@@ -30,6 +30,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Mapping
 
+from application_sdk.common.logger import lazy_logger
 from application_sdk.storage.errors import (
     StorageBindingBrokenError,
     StorageBindingNotFoundError,
@@ -152,18 +153,7 @@ _AZURE_AUTHORITY_HOSTS: dict[str, str] = {
 }
 
 # Lazy logger — deferred to break circular import (observability ↔ storage).
-_logger = None
-
-
-def _get_logger():
-    global _logger
-    if _logger is None:
-        from application_sdk.observability.logger_adaptor import (  # noqa: PLC0415
-            get_logger,
-        )
-
-        _logger = get_logger(__name__)
-    return _logger
+_get_logger = lazy_logger(__name__)
 
 
 # ---------------------------------------------------------------------------

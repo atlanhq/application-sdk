@@ -25,7 +25,7 @@ from typing import (
 )
 from uuid import UUID
 
-from temporalio import activity, workflow
+from temporalio import workflow
 
 from application_sdk import _deprecation
 from application_sdk._context_errors import (  # re-exported; defined in the api distribution
@@ -88,6 +88,8 @@ from application_sdk.contracts.types import FileReference, StorageTier
 from application_sdk.errors._legacy_codes import ErrorCode
 from application_sdk.errors.base import AppError as _NewAppError
 from application_sdk.errors.base import _LegacyErrorCodeMixin
+from application_sdk.execution._temporal._activity_errors import WorkflowIdError
+from application_sdk.execution._temporal.activity_utils import get_workflow_id
 from application_sdk.execution._temporal.run_scope import (
     _current_run_key,
 )
@@ -431,20 +433,21 @@ _STATE_VALUE_CLOSE_TIMEOUT_SECONDS = 10.0
 def _get_execution_id_from_task() -> str:
     """Get the execution ID from current task context.
 
+    A thin wrapper over :func:`~application_sdk.execution._temporal.activity_utils.get_workflow_id`,
+    the one reader of the activity's workflow ID, that re-raises its failure as
+    the app-facing :class:`AppContextError`.
+
     Returns:
         The execution ID string.
 
     Raises:
-        RuntimeError: If called outside a @task method.
+        AppContextError: If called outside a @task method, or the workflow ID
+            is missing or empty.
     """
     try:
-        wid = activity.info().workflow_id
-    # conformance: ignore[E004] probe for Temporal activity context; broad catch is intentional, exception re-raised as typed AppContextError
-    except Exception as e:
+        return get_workflow_id()
+    except WorkflowIdError as e:
         raise AppContextError("Cannot access app state outside of task context") from e
-    if not wid:
-        raise AppContextError("activity workflow_id is empty")
-    return wid
 
 
 def _runs_with_app_state() -> list[tuple[str, str]]:

@@ -40,7 +40,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 517 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
-| `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 95 |
+| `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 96 |
 
 ## Subpackage Details
 
@@ -15426,7 +15426,7 @@ Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus 
 - **Also importable from:** `application_sdk.validation.ndjson`
 - **Signature:** `iter_ndjson_lines(path: str | Path | Sequence[str | Path])`
 - **Summary:** Yield ``(file, 1-based line number, raw bytes)`` for every non-blank line.
-- **Defined in:** `application_sdk/validation/ndjson.py`
+- **Defined in:** `application_sdk/validation/_ndjson_walk.py`
 
 #### `log_artifact_validation_posture`
 
@@ -15801,6 +15801,13 @@ Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus 
 - **Signature:** `MODE_SOFT: Final`
 - **Summary:** A negative verdict is reported as ``would_block`` and the hand-off proceeds.
 - **Defined in:** `application_sdk/validation/artifacts.py`
+
+#### `NDJSON_SUFFIXES`
+
+- **Import:** `from application_sdk.validation.ndjson import NDJSON_SUFFIXES`
+- **Signature:** `NDJSON_SUFFIXES: Final[tuple[str, ...]]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/validation/_ndjson_walk.py`
 
 #### `OUTCOME_ABSENT`
 

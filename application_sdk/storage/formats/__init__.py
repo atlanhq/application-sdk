@@ -32,6 +32,7 @@ from application_sdk.storage.formats.format_errors import (
     FormatCloseError,
     FormatStatisticsWriteError,
     FormatWriteError,
+    ReaderClosedError,
     UnsupportedDataframeTypeError,
     UnsupportedDataTypeError,
     WriterClosedError,
@@ -279,6 +280,68 @@ class Reader(ABC):
             NotImplementedError: If the method is not implemented.
             ValueError: If the reader has been closed.
         """
+        raise AbstractFormatReaderError()
+
+
+class _DataFrameFileReader(Reader):
+    """The ``read`` / ``read_batches`` body the file-format readers share.
+
+    :class:`~application_sdk.storage.formats.parquet.ParquetFileReader` and
+    :class:`~application_sdk.storage.formats.json.JsonFileReader` differ only in
+    how they produce frames — :meth:`_get_dataframe` and
+    :meth:`_get_batched_dataframe` — so the closed check and the dataframe-type
+    dispatch live here once.
+    """
+
+    dataframe_type: DataframeType
+
+    async def read(self) -> "pd.DataFrame":
+        """Read every file under the reader's path into a single DataFrame.
+
+        Returns:
+            pd.DataFrame: The combined dataframe.
+
+        Raises:
+            ReaderClosedError: The reader has been closed.
+            UnsupportedDataframeTypeError: ``dataframe_type`` is not pandas.
+        """
+        if self._is_closed:
+            raise ReaderClosedError()
+
+        if self.dataframe_type == DataframeType.pandas:
+            return await self._get_dataframe()
+        raise UnsupportedDataframeTypeError(observed_type=str(self.dataframe_type))
+
+    def read_batches(
+        self,
+    ) -> AsyncIterator["pd.DataFrame"]:
+        """Read the files as batches of up to ``chunk_size`` rows each.
+
+        Both formats stream, so peak memory is one batch, never the whole
+        artifact: parquet one row group at a time, JSON line by line.
+
+        Returns:
+            AsyncIterator[pd.DataFrame]: Async iterator of pandas DataFrames.
+
+        Raises:
+            ReaderClosedError: The reader has been closed.
+            UnsupportedDataframeTypeError: ``dataframe_type`` is not pandas.
+        """
+        if self._is_closed:
+            raise ReaderClosedError()
+
+        if self.dataframe_type == DataframeType.pandas:
+            return self._get_batched_dataframe()
+        raise UnsupportedDataframeTypeError(observed_type=str(self.dataframe_type))
+
+    @abstractmethod
+    async def _get_dataframe(self) -> "pd.DataFrame":
+        """Read every file into one pandas DataFrame."""
+        raise AbstractFormatReaderError()
+
+    @abstractmethod
+    def _get_batched_dataframe(self) -> AsyncIterator["pd.DataFrame"]:
+        """Yield pandas DataFrame batches of up to ``chunk_size`` rows."""
         raise AbstractFormatReaderError()
 
 

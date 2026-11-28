@@ -26,7 +26,6 @@ from application_sdk.constants import LOCAL_WORKFLOW_ID
 from application_sdk.contracts.base import HeartbeatDetails
 from application_sdk.credentials.errors import CredentialRoutingError
 from application_sdk.credentials.resolver import CredentialResolver
-from application_sdk.observability.context import get_execution_context
 from application_sdk.observability.correlation import (
     get_correlation_context as _get_correlation_context,
 )
@@ -59,15 +58,6 @@ HT = TypeVar("HT", bound=HeartbeatDetails)
 def _utc_now() -> datetime:
     """Return current UTC time (timezone-aware)."""
     return datetime.now(UTC)
-
-
-def _is_in_workflow() -> bool:
-    """Check if we're in a Temporal workflow context.
-
-    Returns True only inside workflow code, False in activities or elsewhere.
-    Reads from the ExecutionContext ContextVar — no Temporal import needed.
-    """
-    return get_execution_context().execution_type == "workflow"
 
 
 def _is_atlan_logger(obj: object) -> bool:
@@ -131,7 +121,10 @@ class _WorkflowSafeLogger:
             except (TypeError, ValueError):
                 pass
 
-        if _is_in_workflow():
+        # Temporal's own ContextVar, not the ExecutionContext one: the latter is
+        # set only once ExecutionContextInterceptor has run, so workflow code
+        # before it would read False and call loguru from the workflow loop.
+        if in_temporal_workflow():
             wf_logger = _workflow.logger
             log_method = getattr(wf_logger, level)
 
@@ -438,10 +431,9 @@ class AppContext:
         Raises:
             SingleStoreUnknownInWorkflowError: Read from workflow code.
         """
-        # in_temporal_workflow() reads Temporal's own ContextVar. The module's
-        # _is_in_workflow() helper reads the ExecutionContext ContextVar, which
-        # is populated only after ExecutionContextInterceptor runs and so fails
-        # *open* — wrong for a guard whose whole job is to refuse a verdict.
+        # in_temporal_workflow() reads Temporal's own ContextVar, so it is
+        # right even before ExecutionContextInterceptor has run — a guard whose
+        # whole job is to refuse a verdict must not fail open.
         if in_temporal_workflow():
             raise SingleStoreUnknownInWorkflowError()
 
