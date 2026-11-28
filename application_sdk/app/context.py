@@ -837,6 +837,10 @@ _DEPRECATED_CONSTANTS: dict[str, tuple[str, str]] = {
         "application_sdk.observability.correlation.get_correlation_context",
         "it was only ever re-exported here as a side effect of an import",
     ),
+    "get_execution_context": (
+        "application_sdk.observability.context.get_execution_context",
+        "it was only ever re-exported here as a side effect of an import",
+    ),
 }
 
 __getattr__ = _deprecation.deprecated_module_getattr(
