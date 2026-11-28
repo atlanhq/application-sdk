@@ -137,8 +137,8 @@ amends "@app-contract-toolkit/App.pkl"
 
 Everything else comes from the toolkit: set only what differs from the
 documented defaults. Do not import `Config.pkl`, `Credential.pkl` or
-`NativeApp.pkl` — they are legacy modules, and conformance flags contracts
-that use them. Widgets (`TextInput`, `SqlTree`, `CredentialInput`, `SageV2`, …)
+`NativeApp.pkl` — they are legacy modules, removed in toolkit 1.0.0, and
+conformance flags contracts that use them. Widgets (`TextInput`, `SqlTree`, `CredentialInput`, `SageV2`, …)
 are re-exported from `App.pkl` and used unqualified.
 
 For a connector with credentials and a schema filter, start from the
