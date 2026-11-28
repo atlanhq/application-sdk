@@ -1,0 +1,376 @@
+"""Tests for mutation_smoke.py (FND-5484).
+
+The runner is stubbed through its one seam (``runner``) for the verdict and
+restore logic; one end-to-end case runs real pytest in a throwaway repo. The
+checked-in seams file is validated against the real tree here, so a refactor
+that moves a seam fails on its own PR rather than on the next nightly run.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from collections.abc import Sequence
+from pathlib import Path
+
+import mutation_smoke
+import pytest
+from _workflows import REPO_ROOT, job, load_workflow, steps
+
+#: The 16 mutations the FND-5484 audit saw survive. They must stay listed: a
+#: survivor is fixed by strengthening a test, never by dropping its entry.
+AUDIT_SURVIVORS = {
+    "main-api-key",
+    "main-tls-enabled",
+    "main-tls-domain",
+    "main-namespace",
+    "main-data-converter",
+    "aws-rds-token-host-user-swapped",
+    "aws-iam-user-keys-dropped",
+    "sql-iam-user-port-default",
+    "task-heartbeat-timeout",
+    "task-summary",
+    "activity-stall-redaction",
+    "activity-eviction-redaction",
+    "activity-record-skipped-redaction",
+    "activity-unwritable-oserror-redaction",
+    "handler-start-memo",
+    "backend-start-retry-policy",
+}
+
+SOURCE = "def flag():\n    return True\n"
+
+
+def _entry(**overrides: object) -> dict[str, object]:
+    entry: dict[str, object] = {
+        "id": "flag-false",
+        "file": "pkg/mod.py",
+        "old": "return True",
+        "new": "return False",
+        "tests": ["tests"],
+        "why": "flag() must be True",
+    }
+    entry.update(overrides)
+    return entry
+
+
+def _write_seams(path: Path, entries: list[dict[str, object]], **top: object) -> Path:
+    doc: dict[str, object] = {
+        "pytest_args": ["-q", "-p", "no:cacheprovider"],
+        "timeout_seconds": 60,
+        "mutations": entries,
+    }
+    doc.update(top)
+    path.write_text(json.dumps(doc), encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def repo(tmp_path: Path) -> Path:
+    """A tiny tree with one module and one test directory."""
+    (tmp_path / "pkg").mkdir()
+    (tmp_path / "pkg" / "mod.py").write_text(SOURCE, encoding="utf-8")
+    (tmp_path / "tests").mkdir()
+    return tmp_path
+
+
+class FakeRunner:
+    """Records each call and the source text it saw; returns scripted statuses."""
+
+    def __init__(self, repo: Path, statuses: Sequence[int | None]) -> None:
+        self.repo = repo
+        self.statuses = list(statuses)
+        self.seen: list[str] = []
+        self.argvs: list[list[str]] = []
+
+    def __call__(self, argv: Sequence[str], cwd: Path, timeout: int) -> int | None:
+        self.argvs.append(list(argv))
+        self.seen.append((self.repo / "pkg" / "mod.py").read_text(encoding="utf-8"))
+        return self.statuses.pop(0)
+
+
+# --- load_seams ---------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("top", "message"),
+    [
+        ({"pytest_args": "-q"}, "'pytest_args' must be a list"),
+        ({"pytest_args": ["-q", "-x"]}, "must not stop early"),
+        ({"pytest_args": ["--maxfail=1"]}, "must not stop early"),
+        ({"timeout_seconds": 0}, "'timeout_seconds' must be a positive"),
+        ({"timeout_seconds": True}, "'timeout_seconds' must be a positive"),
+        ({"mutations": []}, "'mutations' must be a non-empty list"),
+    ],
+)
+def test_load_seams_rejects_a_malformed_top_level(
+    tmp_path: Path, top: dict[str, object], message: str
+) -> None:
+    path = _write_seams(tmp_path / "s.json", [_entry()], **top)
+    with pytest.raises(mutation_smoke.StaleSeamsError, match=message):
+        mutation_smoke.load_seams(path)
+
+
+@pytest.mark.parametrize(
+    ("overrides", "message"),
+    [
+        ({"id": ""}, "'id' must be a non-empty string"),
+        ({"old": ""}, "'old' must be a non-empty string"),
+        ({"new": 3}, "'new' must be a string"),
+        ({"tests": []}, "'tests' must be a non-empty list"),
+        ({"tests": ["ok", ""]}, "'tests' must be a non-empty list"),
+        ({"occurrences": 0}, "'occurrences' must be a positive integer"),
+        ({"occurrences": True}, "'occurrences' must be a positive integer"),
+        ({"why": ""}, "'why' must be a non-empty string"),
+    ],
+)
+def test_load_seams_rejects_a_malformed_entry(
+    tmp_path: Path, overrides: dict[str, object], message: str
+) -> None:
+    path = _write_seams(tmp_path / "s.json", [_entry(**overrides)])
+    with pytest.raises(mutation_smoke.StaleSeamsError, match=message):
+        mutation_smoke.load_seams(path)
+
+
+def test_load_seams_allows_an_empty_replacement(tmp_path: Path) -> None:
+    seams = mutation_smoke.load_seams(
+        _write_seams(tmp_path / "s.json", [_entry(new="")])
+    )
+    assert seams.mutations[0].new == ""
+    assert seams.mutations[0].occurrences == 1
+
+
+# --- check_seams --------------------------------------------------------
+
+
+def _check(repo: Path, mutations: list[dict[str, object]]) -> list[str]:
+    seams = mutation_smoke.load_seams(_write_seams(repo / "s.json", mutations))
+    return mutation_smoke.check_seams(seams, repo)
+
+
+def test_check_seams_passes_a_matching_entry(repo: Path) -> None:
+    assert _check(repo, [_entry()]) == []
+
+
+@pytest.mark.parametrize(
+    ("overrides", "fragment"),
+    [
+        ({"file": "pkg/gone.py"}, "pkg/gone.py does not exist"),
+        ({"old": "return None"}, "found 0; the seam moved"),
+        ({"occurrences": 2}, "expected 2 occurrence(s)"),
+        ({"tests": ["tests/missing"]}, "test path tests/missing does not exist"),
+        ({"new": "return True"}, "'new' equals 'old'"),
+    ],
+)
+def test_check_seams_reports_a_stale_entry(
+    repo: Path, overrides: dict[str, object], fragment: str
+) -> None:
+    problems = _check(repo, [_entry(**overrides)])
+    assert len(problems) == 1
+    assert fragment in problems[0]
+
+
+def test_check_seams_reports_a_duplicate_id(repo: Path) -> None:
+    assert _check(repo, [_entry(), _entry()]) == ["flag-false: duplicate id"]
+
+
+# --- apply_and_run ------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    ("status", "result", "detail"),
+    [
+        (1, mutation_smoke.KILLED, "a test failed"),
+        (0, mutation_smoke.SURVIVED, "every test passed"),
+        (None, mutation_smoke.ERROR, "timed out after 60s"),
+        (2, mutation_smoke.ERROR, "pytest exited 2, not 1"),
+        (5, mutation_smoke.ERROR, "pytest exited 5, not 1"),
+    ],
+)
+def test_apply_and_run_classifies_the_pytest_status(
+    repo: Path, status: int | None, result: str, detail: str
+) -> None:
+    seams = mutation_smoke.load_seams(_write_seams(repo / "s.json", [_entry()]))
+    runner = FakeRunner(repo, [status])
+
+    outcome = mutation_smoke.apply_and_run(seams.mutations[0], seams, repo, runner)
+
+    assert (outcome.result, outcome.detail) == (result, detail)
+    assert runner.seen == ["def flag():\n    return False\n"]
+    assert runner.argvs[0][-1] == "tests"
+
+
+def test_apply_and_run_replaces_every_expected_occurrence(repo: Path) -> None:
+    (repo / "pkg" / "mod.py").write_text(SOURCE + SOURCE, encoding="utf-8")
+    seams = mutation_smoke.load_seams(
+        _write_seams(repo / "s.json", [_entry(occurrences=2)])
+    )
+    runner = FakeRunner(repo, [1])
+    mutation_smoke.apply_and_run(seams.mutations[0], seams, repo, runner)
+    assert runner.seen[0].count("return False") == 2
+
+
+def test_apply_and_run_restores_bytes_and_mtime_even_when_the_run_raises(
+    repo: Path,
+) -> None:
+    source = repo / "pkg" / "mod.py"
+    os.utime(source, ns=(1_000_000_000_000_000_000, 1_000_000_000_000_000_000))
+    before = source.stat().st_mtime_ns
+    seams = mutation_smoke.load_seams(_write_seams(repo / "s.json", [_entry()]))
+
+    def boom(argv: Sequence[str], cwd: Path, timeout: int) -> int | None:
+        assert "return False" in source.read_text(encoding="utf-8")
+        raise KeyboardInterrupt
+
+    with pytest.raises(KeyboardInterrupt):
+        mutation_smoke.apply_and_run(seams.mutations[0], seams, repo, boom)
+
+    assert source.read_text(encoding="utf-8") == SOURCE
+    assert source.stat().st_mtime_ns == before
+
+
+# --- run ----------------------------------------------------------------
+
+
+def _run(
+    repo: Path,
+    mutations: list[dict[str, object]],
+    statuses: Sequence[int | None],
+    only: Sequence[str] = (),
+) -> tuple[int, FakeRunner]:
+    runner = FakeRunner(repo, statuses)
+    seams_path = _write_seams(repo / "s.json", mutations)
+    return mutation_smoke.run(seams_path, repo, only, runner=runner), runner
+
+
+def test_run_returns_0_when_every_mutation_is_killed(
+    repo: Path, capsys: pytest.CaptureFixture[str], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    status, runner = _run(repo, [_entry()], [0, 1])
+    assert status == 0
+    assert runner.seen == [SOURCE, "def flag():\n    return False\n"]
+    out = capsys.readouterr().out
+    assert "1 of 1 mutations killed." in out
+    assert "| `flag-false` | killed |" in out
+
+
+def test_run_returns_1_and_annotates_a_survivor(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    second = _entry(id="other", old="def flag", new="def flog")
+    status, _ = _run(repo, [_entry(), second], [0, 0, 1])
+    assert status == 1
+    err = capsys.readouterr().err
+    assert "::error::mutation flag-false survived" in err
+    assert "other" not in err
+
+
+def test_run_returns_1_on_an_errored_mutation(repo: Path) -> None:
+    status, _ = _run(repo, [_entry()], [0, None])
+    assert status == 1
+
+
+def test_run_returns_2_on_a_red_baseline_without_mutating(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    status, runner = _run(repo, [_entry()], [1])
+    assert status == 2
+    assert runner.seen == [SOURCE]
+    assert "Baseline is red" in capsys.readouterr().err
+
+
+def test_run_returns_2_on_a_stale_seam_without_running_anything(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    status, runner = _run(repo, [_entry(old="return None")], [])
+    assert status == 2
+    assert runner.argvs == []
+    assert "the seam moved" in capsys.readouterr().err
+
+
+def test_run_only_selects_the_named_mutations(repo: Path) -> None:
+    second = _entry(id="other", old="def flag", new="def flog", tests=["pkg"])
+    status, runner = _run(repo, [_entry(), second], [0, 1], only=["other"])
+    assert status == 0
+    assert runner.argvs[0][-1] == "pkg"
+    assert runner.seen[1].startswith("def flog")
+
+
+def test_run_rejects_an_unknown_only_id(repo: Path) -> None:
+    status, runner = _run(repo, [_entry()], [], only=["nope"])
+    assert status == 2
+    assert runner.argvs == []
+
+
+def test_baseline_runs_the_union_of_test_paths_once_each(repo: Path) -> None:
+    second = _entry(id="other", old="def flag", new="def flog", tests=["tests", "pkg"])
+    _, runner = _run(repo, [_entry(), second], [0, 1, 1])
+    assert runner.argvs[0][-2:] == ["tests", "pkg"]
+
+
+# --- end to end ---------------------------------------------------------
+
+
+def test_real_pytest_kills_a_guarded_mutation_and_reports_an_unguarded_one(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (repo / "pytest.ini").write_text("[pytest]\n", encoding="utf-8")
+    (repo / "tests" / "test_mod.py").write_text(
+        "from pkg.mod import flag\n\ndef test_flag():\n    assert flag() is True\n",
+        encoding="utf-8",
+    )
+    (repo / "pkg" / "__init__.py").write_text("", encoding="utf-8")
+    monkeypatch.setenv("PYTHONPATH", str(repo))
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    guarded = _entry()
+    unguarded = _entry(id="docstring", old="def flag():", new="def flag():  # x")
+    seams_path = _write_seams(repo / "s.json", [guarded, unguarded])
+
+    status = mutation_smoke.run(seams_path, repo, ["flag-false"])
+    assert status == 0
+    status = mutation_smoke.run(seams_path, repo, ["docstring"])
+    assert status == 1
+    assert (repo / "pkg" / "mod.py").read_text(encoding="utf-8") == SOURCE
+
+
+def test_run_pytest_reports_a_timeout_as_none(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    def times_out(argv: Sequence[str], **kwargs: object) -> object:
+        assert kwargs["timeout"] == 600
+        env = kwargs["env"]
+        assert isinstance(env, dict)
+        assert env["PYTHONDONTWRITEBYTECODE"] == "1"
+        raise subprocess.TimeoutExpired(list(argv), 600)
+
+    monkeypatch.setattr(mutation_smoke.subprocess, "run", times_out)
+    assert mutation_smoke.run_pytest(["pytest"], tmp_path, 600) is None
+
+
+def test_run_pytest_returns_the_exit_status(tmp_path: Path) -> None:
+    argv = [sys.executable, "-c", "raise SystemExit(3)"]
+    assert mutation_smoke.run_pytest(argv, tmp_path, 60) == 3
+
+
+# --- the checked-in seams and their wiring ------------------------------
+
+
+def test_checked_in_seams_match_the_tree() -> None:
+    seams = mutation_smoke.load_seams(mutation_smoke.SEAMS_FILE)
+    assert mutation_smoke.check_seams(seams, REPO_ROOT) == []
+
+
+def test_every_audit_survivor_stays_must_kill() -> None:
+    seams = mutation_smoke.load_seams(mutation_smoke.SEAMS_FILE)
+    assert AUDIT_SURVIVORS <= {m.id for m in seams.mutations}
+
+
+def test_schedule_runs_the_smoke_nightly() -> None:
+    smoke = job(load_workflow("schedule.yaml"), "mutation-smoke")
+    assert 0 < smoke["timeout-minutes"] < 360
+    assert smoke["permissions"] == {"contents": "read"}
+    runs = [s.get("run", "") for s in steps(smoke)]
+    assert any("mutation_smoke.py" in r for r in runs), runs

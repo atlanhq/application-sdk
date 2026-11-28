@@ -1,0 +1,394 @@
+#!/usr/bin/env python3
+"""Nightly mutation smoke: prove the unit suite fails when a seam breaks (FND-5484).
+
+Why this exists
+---------------
+Coverage is the only test-strength number CI reports, and it cannot see an
+argument that is computed and then not passed, or a test that asserts only a
+mock's own return value. An audit applied 41 one-line mutations to
+runtime-critical seams, every one on a line the unit suite executes, and 16
+survived: the Temporal client's api_key, TLS and namespace in ``main.py``, the
+IAM token arguments, the activity heartbeat timeout, four redaction branches
+in the activity wrapper, the start memo and a workflow retry policy. Tests now
+kill them; this keeps it that way. A refactor that drops one of those
+arguments again turns this job red the next night.
+
+What it does
+------------
+``mutation_smoke_seams.json`` lists ``(file, old, new, tests)`` entries. For
+each one the script replaces the exact text ``old`` with ``new`` in the source
+file, runs pytest over that entry's test paths, and restores the file. A
+mutation is *killed* when pytest exits 1 (a test failed). Anything else fails
+the run:
+
+* ``survived``: pytest exited 0, so no test noticed the change.
+* ``error``: any other exit (collection error, no tests, timeout). The entry
+  proves nothing until that is fixed.
+* ``stale``: ``old`` no longer appears the expected number of times, a test
+  path is gone, or the entry is malformed. The seam moved; update the entry.
+  Stale entries are checked before anything runs, so a refactor that renames
+  a line fails loudly instead of the entry silently testing nothing.
+
+Before the first mutation, the union of every entry's test paths runs once
+unmutated. A red baseline would make every mutation look killed, so it aborts
+the run.
+
+Every listed mutation is must-kill. The entries the audit saw killed are kept
+as controls: they hold the seams that are well guarded today to that standard.
+
+Files are mutated in place and restored byte-for-byte, with their mtime, in a
+``finally``. SIGTERM (a cancelled job, a ``kill``) is turned into ``SystemExit``
+so that ``finally`` still runs; only SIGKILL can leave a file mutated, and
+``git diff`` then shows the one line. Runs set ``PYTHONDONTWRITEBYTECODE`` so no bytecode of a mutated
+file is cached; the restored file's mtime then matches the bytecode Python
+already had for it.
+
+Usage::
+
+    uv run poe mutation-smoke                       # every entry
+    uv run poe mutation-smoke --only main-api-key   # one or more entries
+    python .github/scripts/mutation_smoke.py --list
+
+Exit status: 0 when every mutation is killed, 1 when any survives or errors,
+2 when an entry is stale or the baseline is red.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import signal
+import subprocess
+import sys
+import time
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass
+from pathlib import Path
+from typing import cast
+
+import _gha
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+SEAMS_FILE = Path(__file__).with_name("mutation_smoke_seams.json")
+
+KILLED = "killed"
+SURVIVED = "survived"
+ERROR = "error"
+
+#: pytest's exit status when at least one test failed. 0 is all passed; 2-5
+#: are interrupted, internal error, usage error and no tests collected.
+PYTEST_TESTS_FAILED = 1
+
+#: Refused in ``pytest_args``. Under xdist, stopping at the first failure ends
+#: the run as *interrupted* (status 2), so every killed mutation would read as
+#: an error.
+_STOP_EARLY_FLAGS = ("-x", "--exitfirst", "--maxfail", "--sw", "--stepwise")
+
+
+class StaleSeamsError(Exception):
+    """The seams file no longer matches the tree; each line is one problem."""
+
+    def __init__(self, problems: Sequence[str]) -> None:
+        super().__init__("\n".join(problems))
+        self.problems = list(problems)
+
+
+@dataclass(frozen=True)
+class Mutation:
+    """One exact-text replacement and the tests that must notice it."""
+
+    id: str
+    file: str
+    old: str
+    new: str
+    tests: tuple[str, ...]
+    occurrences: int
+    why: str
+
+
+@dataclass(frozen=True)
+class Seams:
+    """The parsed seams file."""
+
+    pytest_args: tuple[str, ...]
+    timeout_seconds: int
+    mutations: tuple[Mutation, ...]
+
+
+@dataclass(frozen=True)
+class Outcome:
+    """The verdict on one mutation."""
+
+    id: str
+    result: str
+    detail: str
+    seconds: float
+
+
+#: Signature of the one subprocess seam: (argv, cwd, timeout) -> exit status,
+#: or None when the run timed out.
+Runner = Callable[[Sequence[str], Path, int], "int | None"]
+
+
+def run_pytest(argv: Sequence[str], cwd: Path, timeout: int) -> int | None:
+    """Run *argv* in *cwd*; return its exit status, or None on timeout."""
+    env = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    try:
+        completed = subprocess.run(
+            list(argv),
+            cwd=cwd,
+            env=env,
+            timeout=timeout,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        return None
+    return completed.returncode
+
+
+def _require_str(entry: dict[str, object], key: str, where: str) -> str:
+    value = entry.get(key)
+    if not isinstance(value, str) or not value:
+        raise StaleSeamsError([f"{where}: '{key}' must be a non-empty string"])
+    return value
+
+
+def _str_list(value: object) -> list[str] | None:
+    """*value* as a list of non-empty strings, or None when it is not one."""
+    if not isinstance(value, list):
+        return None
+    items = cast("list[object]", value)
+    strings = [item for item in items if isinstance(item, str) and item]
+    return strings if len(strings) == len(items) else None
+
+
+def _parse_mutation(raw: object, index: int) -> Mutation:
+    where = f"mutations[{index}]"
+    if not isinstance(raw, dict):
+        raise StaleSeamsError([f"{where}: must be an object"])
+    entry = cast("dict[str, object]", raw)
+    ident = _require_str(entry, "id", where)
+    where = f"{where} ({ident})"
+    new = entry.get("new")
+    if not isinstance(new, str):
+        raise StaleSeamsError([f"{where}: 'new' must be a string"])
+    tests = _str_list(entry.get("tests"))
+    if not tests:
+        raise StaleSeamsError([f"{where}: 'tests' must be a non-empty list of paths"])
+    occurrences = entry.get("occurrences", 1)
+    if (
+        not isinstance(occurrences, int)
+        or isinstance(occurrences, bool)
+        or occurrences < 1
+    ):
+        raise StaleSeamsError([f"{where}: 'occurrences' must be a positive integer"])
+    return Mutation(
+        id=ident,
+        file=_require_str(entry, "file", where),
+        old=_require_str(entry, "old", where),
+        new=new,
+        tests=tuple(tests),
+        occurrences=occurrences,
+        why=_require_str(entry, "why", where),
+    )
+
+
+def load_seams(path: Path) -> Seams:
+    """Parse the seams file; raise StaleSeamsError on a malformed one."""
+    data: object = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(data, dict):
+        raise StaleSeamsError([f"{path.name}: top level must be an object"])
+    top = cast("dict[str, object]", data)
+    pytest_args = _str_list(top.get("pytest_args"))
+    if pytest_args is None:
+        raise StaleSeamsError([f"{path.name}: 'pytest_args' must be a list of strings"])
+    early = [a for a in pytest_args if a.split("=", 1)[0] in _STOP_EARLY_FLAGS]
+    if early:
+        raise StaleSeamsError(
+            [f"{path.name}: 'pytest_args' must not stop early ({', '.join(early)})"]
+        )
+    timeout = top.get("timeout_seconds")
+    if not isinstance(timeout, int) or isinstance(timeout, bool) or timeout < 1:
+        raise StaleSeamsError(
+            [f"{path.name}: 'timeout_seconds' must be a positive integer"]
+        )
+    raw_mutations = top.get("mutations")
+    if not isinstance(raw_mutations, list) or not raw_mutations:
+        raise StaleSeamsError([f"{path.name}: 'mutations' must be a non-empty list"])
+    items = cast("list[object]", raw_mutations)
+    mutations = tuple(_parse_mutation(raw, i) for i, raw in enumerate(items))
+    return Seams(tuple(pytest_args), timeout, mutations)
+
+
+def check_seams(seams: Seams, root: Path) -> list[str]:
+    """Every way the seams no longer match the tree under *root*; empty if none."""
+    problems: list[str] = []
+    seen: set[str] = set()
+    for m in seams.mutations:
+        if m.id in seen:
+            problems.append(f"{m.id}: duplicate id")
+        seen.add(m.id)
+        if m.old == m.new:
+            problems.append(f"{m.id}: 'new' equals 'old', so nothing is mutated")
+        source = root / m.file
+        if not source.is_file():
+            problems.append(f"{m.id}: {m.file} does not exist")
+        else:
+            count = source.read_text(encoding="utf-8").count(m.old)
+            if count != m.occurrences:
+                problems.append(
+                    f"{m.id}: expected {m.occurrences} occurrence(s) of 'old' in "
+                    f"{m.file}, found {count}; the seam moved, update the entry"
+                )
+        problems.extend(
+            f"{m.id}: test path {t} does not exist"
+            for t in m.tests
+            if not (root / t).exists()
+        )
+    return problems
+
+
+def pytest_argv(seams: Seams, tests: Sequence[str]) -> list[str]:
+    """The pytest command for *tests*, with the seams file's arguments."""
+    return [sys.executable, "-m", "pytest", *seams.pytest_args, *tests]
+
+
+def apply_and_run(
+    mutation: Mutation, seams: Seams, root: Path, runner: Runner
+) -> Outcome:
+    """Apply *mutation*, run its tests, restore the file, and classify."""
+    source = root / mutation.file
+    original = source.read_bytes()
+    stat = source.stat()
+    text = original.decode("utf-8")
+    started = time.monotonic()
+    try:
+        source.write_bytes(text.replace(mutation.old, mutation.new).encode("utf-8"))
+        status = runner(pytest_argv(seams, mutation.tests), root, seams.timeout_seconds)
+    finally:
+        source.write_bytes(original)
+        os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    seconds = time.monotonic() - started
+    if status == PYTEST_TESTS_FAILED:
+        return Outcome(mutation.id, KILLED, "a test failed", seconds)
+    if status == 0:
+        return Outcome(mutation.id, SURVIVED, "every test passed", seconds)
+    detail = (
+        f"timed out after {seams.timeout_seconds}s"
+        if status is None
+        else f"pytest exited {status}, not 1"
+    )
+    return Outcome(mutation.id, ERROR, detail, seconds)
+
+
+def union_tests(mutations: Sequence[Mutation]) -> list[str]:
+    """Every test path the *mutations* name, once each, in first-seen order."""
+    return list(dict.fromkeys(t for m in mutations for t in m.tests))
+
+
+def render_summary(outcomes: Sequence[Outcome]) -> str:
+    """The step summary: one row per mutation, failures first."""
+    order = {SURVIVED: 0, ERROR: 1, KILLED: 2}
+    rows = sorted(outcomes, key=lambda o: order[o.result])
+    killed = sum(o.result == KILLED for o in outcomes)
+    lines = [
+        "## Mutation smoke",
+        "",
+        f"{killed} of {len(outcomes)} mutations killed.",
+        "",
+        "| Mutation | Result | Detail | Seconds |",
+        "|---|---|---|---|",
+    ]
+    lines += [f"| `{o.id}` | {o.result} | {o.detail} | {o.seconds:.0f} |" for o in rows]
+    return "\n".join(lines) + "\n"
+
+
+def select(mutations: Sequence[Mutation], only: Sequence[str]) -> list[Mutation]:
+    """The mutations named in *only*, or all of them when it is empty."""
+    if not only:
+        return list(mutations)
+    known = {m.id for m in mutations}
+    unknown = [ident for ident in only if ident not in known]
+    if unknown:
+        raise StaleSeamsError([f"unknown mutation id: {ident}" for ident in unknown])
+    wanted = set(only)
+    return [m for m in mutations if m.id in wanted]
+
+
+def run(
+    seams_path: Path,
+    root: Path,
+    only: Sequence[str],
+    *,
+    runner: Runner = run_pytest,
+) -> int:
+    """Check, baseline and mutate; return the process exit status."""
+    try:
+        seams = load_seams(seams_path)
+        problems = check_seams(seams, root)
+        if problems:
+            raise StaleSeamsError(problems)
+        chosen = select(seams.mutations, only)
+    except StaleSeamsError as exc:
+        print("Stale mutation seams:", file=sys.stderr)
+        for problem in exc.problems:
+            print(f"  {problem}", file=sys.stderr)
+        return 2
+
+    print(f"Baseline: running {len(union_tests(chosen))} test path(s) unmutated")
+    baseline = runner(
+        pytest_argv(seams, union_tests(chosen)), root, seams.timeout_seconds
+    )
+    if baseline != 0:
+        print(
+            f"Baseline is red (pytest status {baseline}); a mutation verdict "
+            "would mean nothing. Fix the suite first.",
+            file=sys.stderr,
+        )
+        return 2
+
+    outcomes: list[Outcome] = []
+    for mutation in chosen:
+        print(f"Mutation {mutation.id}: {mutation.file}", flush=True)
+        outcome = apply_and_run(mutation, seams, root, runner)
+        print(f"  {outcome.result}: {outcome.detail}", flush=True)
+        outcomes.append(outcome)
+
+    _gha.append_summary(render_summary(outcomes))
+    failed = [o for o in outcomes if o.result != KILLED]
+    for o in failed:
+        print(f"::error::mutation {o.id} {o.result}: {o.detail}", file=sys.stderr)
+    return 1 if failed else 0
+
+
+def _exit_on_sigterm(signum: int, frame: object) -> None:
+    """Raise SystemExit so the restoring ``finally`` runs on SIGTERM too."""
+    raise SystemExit(128 + signum)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    signal.signal(signal.SIGTERM, _exit_on_sigterm)
+    parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
+    parser.add_argument("--seams", type=Path, default=SEAMS_FILE)
+    parser.add_argument("--root", type=Path, default=REPO_ROOT)
+    parser.add_argument(
+        "--only",
+        action="append",
+        default=[],
+        metavar="ID",
+        help="run only this mutation id (repeatable)",
+    )
+    parser.add_argument(
+        "--list", action="store_true", help="print the mutation ids and exit"
+    )
+    args = parser.parse_args(argv)
+    if args.list:
+        for m in load_seams(args.seams).mutations:
+            print(f"{m.id}\t{m.file}")
+        return 0
+    return run(args.seams, args.root, args.only)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
