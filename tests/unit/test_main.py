@@ -1954,6 +1954,91 @@ class TestRunCombinedMode:
         combined_patches["uvicorn_server"].serve.assert_awaited()
         combined_patches["close_infra"].assert_awaited_once()
 
+    async def test_restarted_pod_holds_the_worker_and_clears_on_drain(
+        self, combined_patches
+    ) -> None:
+        """FND-4097: combined mode takes the OOM-restart hold worker mode has.
+
+        The hold runs before any worker is built, and a worker that drains on
+        request removes the marker so the next start is not a restart.
+        """
+        order: list[str] = []
+        with (
+            patch(
+                "application_sdk.main.restart_marker.wait_if_pod_restarted",
+                new=AsyncMock(side_effect=lambda _ev: order.append("hold")),
+            ) as hold,
+            patch(
+                "application_sdk.main.restart_marker.clear",
+                side_effect=lambda: order.append("clear"),
+            ),
+            patch(
+                "application_sdk.execution._temporal.worker.create_worker",
+                side_effect=lambda *a, **k: (
+                    order.append("build_worker") or _make_async_cm()
+                ),
+            ),
+        ):
+            await run_combined_mode(
+                AppConfig(mode="combined", app_module="pkg:FakeApp")
+            )
+
+        hold.assert_awaited_once()
+        assert order == ["hold", "build_worker", "clear"]
+
+    async def test_hold_gates_only_the_worker_not_the_http_server(
+        self, combined_patches
+    ) -> None:
+        """While the worker is held, the handler's HTTP server is already serving.
+
+        The hold only returns once ``serve()`` has started, so a bootstrap that
+        held before serving (or served only after the worker) never finishes.
+        """
+        served = asyncio.get_running_loop().create_future()
+        combined_patches["uvicorn_server"].serve.side_effect = lambda: (
+            served.done() or served.set_result(None)
+        )
+
+        async def _hold(_event: asyncio.Event) -> None:
+            await served
+
+        with (
+            patch(
+                "application_sdk.main.restart_marker.wait_if_pod_restarted",
+                new=_hold,
+            ),
+            patch("application_sdk.main.restart_marker.clear") as clear,
+        ):
+            await asyncio.wait_for(
+                run_combined_mode(AppConfig(mode="combined", app_module="pkg:FakeApp")),
+                timeout=30,
+            )
+
+        clear.assert_called_once()
+
+    async def test_marker_kept_when_the_worker_does_not_drain_cleanly(
+        self, combined_patches
+    ) -> None:
+        """An escape from the supervisor leaves the marker, so the next start
+        in this pod counts as a restart."""
+        with (
+            patch(
+                "application_sdk.main.restart_marker.wait_if_pod_restarted",
+                new=AsyncMock(),
+            ),
+            patch("application_sdk.main.restart_marker.clear") as clear,
+            patch(
+                "application_sdk.main._run_worker_with_restart",
+                new=AsyncMock(side_effect=RuntimeError("worker crashed")),
+            ),
+            pytest.raises(RuntimeError, match="worker crashed"),
+        ):
+            await run_combined_mode(
+                AppConfig(mode="combined", app_module="pkg:FakeApp")
+            )
+
+        clear.assert_not_called()
+
     async def test_exit_deadline_starts_after_drain_before_teardown(
         self, combined_patches
     ) -> None:

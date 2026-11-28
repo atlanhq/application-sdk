@@ -675,61 +675,52 @@ _validated_temp_path = validated_temp_path
 
 
 async def _get_temporal_client() -> Client:
-    """Get or lazily create the singleton Temporal client."""
+    """Get or lazily create the singleton Temporal client.
+
+    Connects through the same helper the worker uses, so the handler's
+    ``/workflows`` routes and the worker cannot disagree on TLS, auth or
+    token refresh.
+    """
     global _temporal_client, _handler_auth_manager
 
     if _temporal_client is not None:
         return _temporal_client
 
-    from application_sdk.execution import (  # noqa: PLC0415 — circular: handler.service is the FastAPI entry point — execution/server modules load app.base which loads handler
-        create_temporal_client,
+    # The handler's one remaining edge into worker code, and the same temporary
+    # allowance as ``temporalio.client``: only the /workflows routes reach it,
+    # and it goes with them in the shared-server migration (docs/concepts/handlers.md).
+    from application_sdk.execution._temporal.auth import (  # noqa: PLC0415 — circular + import boundary: see docs/concepts/handlers.md, "The Handler Never Imports Worker Code"
+        TemporalAuthConfig,
+        TemporalConnectionSettings,
+        connect_temporal_with_auth,
     )
 
-    api_key: str | None = None
-    if _workflow_config.auth_enabled:
-        from application_sdk.execution import (  # noqa: PLC0415 — circular: handler.service is the FastAPI entry point — execution/server modules load app.base which loads handler
-            TemporalAuthConfig,
-            TemporalAuthManager,
+    cfg = _workflow_config
+    connection = await connect_temporal_with_auth(
+        TemporalConnectionSettings(
+            host=cfg.host,
+            namespace=cfg.namespace,
+            data_converter=cfg.data_converter,
+            tls_enabled=cfg.tls_enabled,
+            tls_server_root_ca_cert_path=cfg.tls_server_root_ca_cert_path,
+            tls_client_cert_path=cfg.tls_client_cert_path,
+            tls_client_private_key_path=cfg.tls_client_private_key_path,
+            tls_domain=cfg.tls_domain,
+            auth=TemporalAuthConfig(
+                client_id=cfg.auth_client_id,
+                client_secret=cfg.auth_client_secret,
+                token_url=cfg.auth_token_url,
+                base_url=cfg.auth_base_url,
+                scopes=cfg.auth_scopes,
+            )
+            if cfg.auth_enabled
+            else None,
+            enable_prometheus=cfg.enable_temporal_core_metrics,
+            prometheus_bind_address=cfg.prometheus_bind_address,
         )
-
-        auth_config = TemporalAuthConfig(
-            client_id=_workflow_config.auth_client_id,
-            client_secret=_workflow_config.auth_client_secret,
-            token_url=_workflow_config.auth_token_url,
-            base_url=_workflow_config.auth_base_url,
-            scopes=_workflow_config.auth_scopes,
-        )
-        _handler_auth_manager = TemporalAuthManager(auth_config)
-        api_key = await _handler_auth_manager.acquire_initial_token()
-        logger.info("Acquired auth token for handler Temporal client")
-
-    logger.info(
-        "Connecting to Temporal for workflow execution host=%s namespace=%s tls=%s auth=%s",
-        _workflow_config.host,
-        _workflow_config.namespace,
-        _workflow_config.tls_enabled,
-        _workflow_config.auth_enabled,
     )
-
-    _temporal_client = await create_temporal_client(
-        _workflow_config.host,
-        _workflow_config.namespace,
-        data_converter=_workflow_config.data_converter,
-        api_key=api_key,
-        tls_enabled=_workflow_config.tls_enabled,
-        tls_server_root_ca_cert_path=_workflow_config.tls_server_root_ca_cert_path,
-        tls_client_cert_path=_workflow_config.tls_client_cert_path,
-        tls_client_private_key_path=_workflow_config.tls_client_private_key_path,
-        tls_domain=_workflow_config.tls_domain,
-        enable_prometheus=_workflow_config.enable_temporal_core_metrics,
-        prometheus_bind_address=_workflow_config.prometheus_bind_address,
-    )
-    logger.info("Connected to Temporal")
-
-    if _handler_auth_manager is not None:
-        _handler_auth_manager.start_background_refresh(_temporal_client)
-        logger.info("Background token refresh started for handler")
-
+    _handler_auth_manager = connection.auth_manager
+    _temporal_client = connection.client
     return _temporal_client
 
 

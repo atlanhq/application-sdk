@@ -68,7 +68,7 @@ def reset_temporal_client_singleton():
 class TestGetTemporalClientInlineImports:
     """BLDX-1129 regression: exercise the real _get_temporal_client body so a
     rename of create_temporal_client / TemporalAuthConfig / TemporalAuthManager
-    in application_sdk.execution surfaces here, not in production.
+    in application_sdk.execution._temporal surfaces here, not in production.
     """
 
     async def test_no_auth_uses_create_temporal_client(
@@ -86,7 +86,7 @@ class TestGetTemporalClientInlineImports:
 
         fake_client = object()
         with patch(
-            "application_sdk.execution.create_temporal_client",
+            "application_sdk.execution._temporal.backend.create_temporal_client",
             new=AsyncMock(return_value=fake_client),
         ) as mock_create:
             result = await svc_module._get_temporal_client()
@@ -117,7 +117,7 @@ class TestGetTemporalClientInlineImports:
 
         fake_client = object()
         with patch(
-            "application_sdk.execution.create_temporal_client",
+            "application_sdk.execution._temporal.backend.create_temporal_client",
             new=AsyncMock(return_value=fake_client),
         ) as mock_create:
             result = await svc_module._get_temporal_client()
@@ -139,7 +139,7 @@ class TestGetTemporalClientInlineImports:
         )
         sentinel = object()
         with patch(
-            "application_sdk.execution.create_temporal_client",
+            "application_sdk.execution._temporal.backend.create_temporal_client",
             new=AsyncMock(return_value=sentinel),
         ) as mock_create:
             first = await svc_module._get_temporal_client()
@@ -155,7 +155,7 @@ class TestGetTemporalClientInlineImports:
         """When auth_enabled=True, the inline-imported TemporalAuthConfig and
         TemporalAuthManager must be wired up and the api_key threaded through.
         Catches BLDX-1129-class breakage if either symbol is renamed in
-        application_sdk.execution.
+        application_sdk.execution._temporal.auth.
         """
         from unittest.mock import AsyncMock, MagicMock
 
@@ -179,12 +179,14 @@ class TestGetTemporalClientInlineImports:
         fake_client = object()
         with (
             patch(
-                "application_sdk.execution.TemporalAuthManager",
+                "application_sdk.execution._temporal.auth.TemporalAuthManager",
                 return_value=fake_auth_manager,
             ) as mock_mgr_cls,
-            patch("application_sdk.execution.TemporalAuthConfig") as mock_cfg_cls,
             patch(
-                "application_sdk.execution.create_temporal_client",
+                "application_sdk.execution._temporal.auth.TemporalAuthConfig"
+            ) as mock_cfg_cls,
+            patch(
+                "application_sdk.execution._temporal.backend.create_temporal_client",
                 new=AsyncMock(return_value=fake_client),
             ) as mock_create,
         ):
