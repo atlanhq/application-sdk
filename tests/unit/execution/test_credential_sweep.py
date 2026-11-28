@@ -26,9 +26,11 @@ def _clean_registry(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[
     monkeypatch.setattr(credential_utils, "_DEFAULT_CREDENTIAL_FILE_DIR", str(tmp_path))
     with run_scope._credential_dirs_lock:
         run_scope._credential_dirs_by_run.clear()
+        run_scope._on_removed.clear()
     yield
     with run_scope._credential_dirs_lock:
         run_scope._credential_dirs_by_run.clear()
+        run_scope._on_removed.clear()
 
 
 def _dir_of(run: tuple[str, str]) -> str:

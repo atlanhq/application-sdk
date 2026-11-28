@@ -379,12 +379,14 @@ class TestCleanupCredentialFiles:
             _app_state.clear()
         with run_scope._credential_dirs_lock:
             run_scope._credential_dirs_by_run.clear()
+            run_scope._on_removed.clear()
 
     def teardown_method(self) -> None:
         with _app_state_lock:
             _app_state.clear()
         with run_scope._credential_dirs_lock:
             run_scope._credential_dirs_by_run.clear()
+            run_scope._on_removed.clear()
 
     async def test_same_named_files_for_two_connections_are_private_and_cleaned_up(
         self, tmp_path: Any, monkeypatch: pytest.MonkeyPatch
