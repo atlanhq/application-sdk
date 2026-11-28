@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import subprocess
 import sys
 from collections.abc import Sequence
@@ -172,6 +173,46 @@ def test_check_seams_reports_a_stale_entry(
     assert fragment in problems[0]
 
 
+@pytest.mark.parametrize("field", ["file", "tests"])
+def test_check_seams_refuses_a_path_outside_the_root(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory, field: str
+) -> None:
+    outside = tmp_path_factory.mktemp("outside") / "victim.py"
+    outside.write_text(SOURCE, encoding="utf-8")
+    for escape in (str(outside), os.path.relpath(outside, repo)):
+        value: object = escape if field == "file" else [escape]
+        problems = _check(repo, [_entry(**{field: value})])
+        assert len(problems) == 1
+        assert "is outside" in problems[0]
+    assert outside.read_text(encoding="utf-8") == SOURCE
+
+
+def test_check_seams_refuses_a_symlink_that_leaves_the_root(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    outside = tmp_path_factory.mktemp("outside") / "victim.py"
+    outside.write_text(SOURCE, encoding="utf-8")
+    (repo / "pkg" / "link.py").symlink_to(outside)
+    problems = _check(repo, [_entry(file="pkg/link.py")])
+    assert len(problems) == 1
+    assert "is outside" in problems[0]
+
+
+def test_apply_and_run_refuses_a_path_outside_the_root(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    outside = tmp_path_factory.mktemp("outside") / "victim.py"
+    outside.write_text(SOURCE, encoding="utf-8")
+    seams = mutation_smoke.load_seams(
+        _write_seams(repo / "s.json", [_entry(file=str(outside))])
+    )
+    runner = FakeRunner(repo, [1])
+    with pytest.raises(mutation_smoke.StaleSeamsError, match="is outside"):
+        mutation_smoke.apply_and_run(seams.mutations[0], seams, repo, runner)
+    assert runner.argvs == []
+    assert outside.read_text(encoding="utf-8") == SOURCE
+
+
 def test_check_seams_reports_a_duplicate_id(repo: Path) -> None:
     assert _check(repo, [_entry(), _entry()]) == ["flag-false: duplicate id"]
 
@@ -231,7 +272,66 @@ def test_apply_and_run_restores_bytes_and_mtime_even_when_the_run_raises(
     assert source.stat().st_mtime_ns == before
 
 
+def test_apply_and_run_keeps_a_change_made_during_the_run(repo: Path) -> None:
+    source = repo / "pkg" / "mod.py"
+    edited = "def flag():\n    return 'edited'\n"
+    seams = mutation_smoke.load_seams(_write_seams(repo / "s.json", [_entry()]))
+
+    def editor_saves(argv: Sequence[str], cwd: Path, timeout: int) -> int | None:
+        source.write_text(edited, encoding="utf-8")
+        return 1
+
+    outcome = mutation_smoke.apply_and_run(
+        seams.mutations[0], seams, repo, editor_saves
+    )
+
+    assert outcome.result == mutation_smoke.ERROR
+    assert "changed during the run" in outcome.detail
+    assert source.read_text(encoding="utf-8") == edited
+
+
+def test_sigterm_during_a_mutation_restores_the_file(repo: Path) -> None:
+    source = repo / "pkg" / "mod.py"
+    os.utime(source, ns=(1_000_000_000_000_000_000, 1_000_000_000_000_000_000))
+    before = source.stat().st_mtime_ns
+    seams = mutation_smoke.load_seams(_write_seams(repo / "s.json", [_entry()]))
+
+    def terminated(argv: Sequence[str], cwd: Path, timeout: int) -> int | None:
+        assert "return False" in source.read_text(encoding="utf-8")
+        os.kill(os.getpid(), signal.SIGTERM)
+        return 0  # not reached: the handler raises inside os.kill's return
+
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        mutation_smoke.install_sigterm_handler()
+        with pytest.raises(SystemExit) as exc:
+            mutation_smoke.apply_and_run(seams.mutations[0], seams, repo, terminated)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+    assert exc.value.code == 128 + signal.SIGTERM
+    assert source.read_text(encoding="utf-8") == SOURCE
+    assert source.stat().st_mtime_ns == before
+
+
 # --- run ----------------------------------------------------------------
+
+
+def test_run_refuses_to_overlap_another_run_on_the_same_root(
+    repo: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    with mutation_smoke.run_lock(repo):
+        status, runner = _run(repo, [_entry()], [0, 1])
+    assert status == 2
+    assert runner.argvs == []
+    assert "another mutation run" in capsys.readouterr().err
+    status, _ = _run(repo, [_entry()], [0, 1])
+    assert status == 0
+
+
+def test_lock_path_is_outside_the_checkout(repo: Path) -> None:
+    assert not mutation_smoke.lock_path(repo).is_relative_to(repo)
+    assert mutation_smoke.lock_path(repo) == mutation_smoke.lock_path(repo / ".")
 
 
 def _run(

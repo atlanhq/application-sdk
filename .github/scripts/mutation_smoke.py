@@ -37,7 +37,13 @@ Every listed mutation is must-kill. The entries the audit saw killed are kept
 as controls: they hold the seams that are well guarded today to that standard.
 
 Files are mutated in place and restored byte-for-byte, with their mtime, in a
-``finally``. SIGTERM (a cancelled job, a ``kill``) is turned into ``SystemExit``
+``finally``. Only paths under ``--root`` are accepted, so a seams file cannot
+point the in-place write anywhere else. One run per checkout at a time: an
+exclusive lock (released by the OS when the process dies) refuses a second,
+overlapping run. The restore writes the snapshot back only while the file
+still holds this run's mutation; if something else changed it meanwhile,
+the file is left as found and the run errors, rather than discarding that
+change. SIGTERM (a cancelled job, a ``kill``) is turned into ``SystemExit``
 so that ``finally`` still runs; only SIGKILL can leave a file mutated, and
 ``git diff`` then shows the one line. Runs set ``PYTHONDONTWRITEBYTECODE`` so no bytecode of a mutated
 file is cached; the restored file's mtime then matches the bytecode Python
@@ -50,19 +56,23 @@ Usage::
     python .github/scripts/mutation_smoke.py --list
 
 Exit status: 0 when every mutation is killed, 1 when any survives or errors,
-2 when an entry is stale or the baseline is red.
+2 when an entry is stale, the baseline is red, or another run holds the lock.
 """
 
 from __future__ import annotations
 
 import argparse
+import contextlib
+import fcntl
+import hashlib
 import json
 import os
 import signal
 import subprocess
 import sys
+import tempfile
 import time
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import cast
@@ -221,6 +231,18 @@ def load_seams(path: Path) -> Seams:
     return Seams(tuple(pytest_args), timeout, mutations)
 
 
+def resolve_under(root: Path, relative: str) -> Path | None:
+    """*relative* resolved against *root*, or None when it escapes *root*.
+
+    An absolute path, a ``..`` component or a symlink that lands outside the
+    checkout is refused, so a seams file can only make the script write under
+    *root*.
+    """
+    base = root.resolve()
+    target = (base / relative).resolve()
+    return target if target.is_relative_to(base) else None
+
+
 def check_seams(seams: Seams, root: Path) -> list[str]:
     """Every way the seams no longer match the tree under *root*; empty if none."""
     problems: list[str] = []
@@ -231,8 +253,10 @@ def check_seams(seams: Seams, root: Path) -> list[str]:
         seen.add(m.id)
         if m.old == m.new:
             problems.append(f"{m.id}: 'new' equals 'old', so nothing is mutated")
-        source = root / m.file
-        if not source.is_file():
+        source = resolve_under(root, m.file)
+        if source is None:
+            problems.append(f"{m.id}: {m.file} is outside {root}")
+        elif not source.is_file():
             problems.append(f"{m.id}: {m.file} does not exist")
         else:
             count = source.read_text(encoding="utf-8").count(m.old)
@@ -241,11 +265,12 @@ def check_seams(seams: Seams, root: Path) -> list[str]:
                     f"{m.id}: expected {m.occurrences} occurrence(s) of 'old' in "
                     f"{m.file}, found {count}; the seam moved, update the entry"
                 )
-        problems.extend(
-            f"{m.id}: test path {t} does not exist"
-            for t in m.tests
-            if not (root / t).exists()
-        )
+        for t in m.tests:
+            test_path = resolve_under(root, t)
+            if test_path is None:
+                problems.append(f"{m.id}: test path {t} is outside {root}")
+            elif not test_path.exists():
+                problems.append(f"{m.id}: test path {t} does not exist")
     return problems
 
 
@@ -258,18 +283,30 @@ def apply_and_run(
     mutation: Mutation, seams: Seams, root: Path, runner: Runner
 ) -> Outcome:
     """Apply *mutation*, run its tests, restore the file, and classify."""
-    source = root / mutation.file
+    source = resolve_under(root, mutation.file)
+    if source is None:
+        raise StaleSeamsError([f"{mutation.id}: {mutation.file} is outside {root}"])
     original = source.read_bytes()
     stat = source.stat()
-    text = original.decode("utf-8")
+    mutated = (
+        original.decode("utf-8").replace(mutation.old, mutation.new).encode("utf-8")
+    )
     started = time.monotonic()
+    restored = False
     try:
-        source.write_bytes(text.replace(mutation.old, mutation.new).encode("utf-8"))
+        source.write_bytes(mutated)
         status = runner(pytest_argv(seams, mutation.tests), root, seams.timeout_seconds)
     finally:
-        source.write_bytes(original)
-        os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+        restored = _restore(source, mutated, original, stat)
     seconds = time.monotonic() - started
+    if not restored:
+        return Outcome(
+            mutation.id,
+            ERROR,
+            f"{mutation.file} changed during the run and was left as found; "
+            "check it with git diff",
+            seconds,
+        )
     if status == PYTEST_TESTS_FAILED:
         return Outcome(mutation.id, KILLED, "a test failed", seconds)
     if status == 0:
@@ -280,6 +317,55 @@ def apply_and_run(
         else f"pytest exited {status}, not 1"
     )
     return Outcome(mutation.id, ERROR, detail, seconds)
+
+
+def _restore(
+    source: Path, mutated: bytes, original: bytes, stat: os.stat_result
+) -> bool:
+    """Write *original* back if *source* still holds *mutated*; report whether.
+
+    Anything else in the file now is a change made during the run (an editor
+    save, another tool): overwriting it with the snapshot would discard it.
+    """
+    if source.read_bytes() != mutated:
+        print(
+            f"::error::{source} changed during the mutation run; not restoring it",
+            file=sys.stderr,
+        )
+        return False
+    source.write_bytes(original)
+    os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    return True
+
+
+class RunLockedError(Exception):
+    """Another mutation run holds the lock for this checkout."""
+
+
+def lock_path(root: Path) -> Path:
+    """The lock file for *root*: in the temp dir, so the checkout stays clean."""
+    digest = hashlib.sha256(str(root.resolve()).encode("utf-8")).hexdigest()[:16]
+    return Path(tempfile.gettempdir()) / f"mutation_smoke-{digest}.lock"
+
+
+@contextlib.contextmanager
+def run_lock(root: Path) -> Iterator[None]:
+    """Hold an exclusive, non-blocking lock on *root* for one run.
+
+    ``flock`` is released by the kernel when the process exits, however it
+    exits, so a killed run never leaves a stale lock behind.
+    """
+    with open(lock_path(root), "w", encoding="utf-8") as handle:
+        try:
+            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError as exc:
+            raise RunLockedError(
+                f"another mutation run is using {root}; wait for it to finish"
+            ) from exc
+        try:
+            yield
+        finally:
+            fcntl.flock(handle, fcntl.LOCK_UN)
 
 
 def union_tests(mutations: Sequence[Mutation]) -> list[str]:
@@ -323,7 +409,18 @@ def run(
     *,
     runner: Runner = run_pytest,
 ) -> int:
-    """Check, baseline and mutate; return the process exit status."""
+    """Check, baseline and mutate under the run lock; return the exit status."""
+    try:
+        with run_lock(root):
+            return _run_locked(seams_path, root, only, runner)
+    except RunLockedError as exc:
+        print(str(exc), file=sys.stderr)
+        return 2
+
+
+def _run_locked(
+    seams_path: Path, root: Path, only: Sequence[str], runner: Runner
+) -> int:
     try:
         seams = load_seams(seams_path)
         problems = check_seams(seams, root)
@@ -367,8 +464,13 @@ def _exit_on_sigterm(signum: int, frame: object) -> None:
     raise SystemExit(128 + signum)
 
 
-def main(argv: Sequence[str] | None = None) -> int:
+def install_sigterm_handler() -> None:
+    """Make SIGTERM unwind the stack instead of ending the process at once."""
     signal.signal(signal.SIGTERM, _exit_on_sigterm)
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    install_sigterm_handler()
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument("--seams", type=Path, default=SEAMS_FILE)
     parser.add_argument("--root", type=Path, default=REPO_ROOT)
