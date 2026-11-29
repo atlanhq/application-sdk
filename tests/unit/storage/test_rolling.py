@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import threading
 import time
 import tracemalloc
 import types
@@ -233,6 +234,43 @@ class TestRollingFileWriterFailure:
 
         assert calls == []
         assert os.listdir(writer.output_dir) == []
+
+    async def test_cancel_during_flush_does_not_start_a_second_write(
+        self, base: str
+    ) -> None:
+        """A flush cancelled mid-write must not be repeated on exit.
+
+        A sync ``flush_fn`` runs in a thread that keeps writing after the
+        awaiting task is cancelled. Flushing again on exit would write the same
+        buffer to the same ``chunk-N`` path from a second thread, concurrently
+        with the first.
+        """
+        writing, release = threading.Event(), threading.Event()
+        paths: list[str] = []
+
+        def _flush(batches: list[Any], path: str) -> None:
+            paths.append(path)
+            if len(paths) == 1:
+                writing.set()
+                release.wait(5)
+
+        writer = RollingFileWriter(
+            base, ".json", _flush, rollover_policy=CountPolicy(max_records=1)
+        )
+
+        async def _body() -> None:
+            async with writer:
+                await writer.append([{"id": 1}])  # rolls over: blocks in _flush
+
+        task = asyncio.create_task(_body())
+        try:
+            await asyncio.to_thread(writing.wait, 5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert len(paths) == 1
+        finally:
+            release.set()
 
     @pytest.mark.parametrize("is_async", [False, True])
     async def test_failing_flush_fn_leaves_no_partial_chunk(
