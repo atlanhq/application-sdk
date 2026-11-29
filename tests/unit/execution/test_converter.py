@@ -2,9 +2,12 @@
 
 from __future__ import annotations
 
+import math
 import warnings
+from typing import Optional
 
 import pytest
+from pydantic import BaseModel, create_model
 from temporalio.client import Client as _TemporalClientImpl
 from temporalio.client import WorkflowFailureError as _TemporalWorkflowFailureErrorImpl
 from temporalio.contrib.pydantic import pydantic_data_converter
@@ -16,7 +19,7 @@ from temporalio.exceptions import ChildWorkflowError as _TemporalChildWorkflowEr
 from temporalio.exceptions import TerminatedError as _TemporalTerminatedErrorImpl
 from temporalio.exceptions import TimeoutError as _TemporalTimeoutErrorImpl
 
-from application_sdk.contracts.base import Input, Output
+from application_sdk.contracts.base import HeartbeatDetails, Input, Output, Record
 from application_sdk.execution import (
     ApplicationError,
     TemporalActivityError,
@@ -251,3 +254,39 @@ class TestCreateDataConverterForApp:
             converter = create_data_converter_for_app(_ConverterApp)
         assert converter is pydantic_data_converter
         _assert_round_trips(converter)
+
+
+class TestNonFiniteFloatsRoundTrip:
+    """NaN and +/-Infinity survive the payload converter on every contract base.
+
+    Pydantic's default writes them as ``null``: a ``float`` field then fails
+    to decode in the workflow and a ``float | None`` field comes back
+    ``None``.
+    """
+
+    @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+    @pytest.mark.parametrize("base", [Input, Output, HeartbeatDetails, Record])
+    def test_float_and_optional_float_fields_keep_the_value(
+        self, base: type[BaseModel], value: float
+    ) -> None:
+        model_cls = create_model(
+            f"_NonFinite{base.__name__}",
+            __base__=base,
+            x=(float, ...),
+            y=(Optional[float], None),
+        )
+        extra = {"id": "r-1"} if base is Record else {}
+        original = model_cls(x=value, y=value, **extra)
+        converter = create_data_converter().payload_converter
+
+        (decoded,) = converter.from_payloads(
+            converter.to_payloads([original]), [model_cls]
+        )
+
+        for name in ("x", "y"):
+            got = getattr(decoded, name)
+            assert got is not None
+            if math.isnan(value):
+                assert math.isnan(got)
+            else:
+                assert got == value

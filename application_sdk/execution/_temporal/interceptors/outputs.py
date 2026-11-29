@@ -52,6 +52,8 @@ from temporalio.worker import (
 
 from application_sdk.app.registry import _running_app_name
 from application_sdk.contracts.base import Output, OutputStatus
+from application_sdk.errors import InternalError
+from application_sdk.execution._temporal.converter import create_data_converter
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.outputs import current_outputs
 from application_sdk.outputs.collector import OutputCollector
@@ -192,7 +194,7 @@ class OutputActivityInboundInterceptor(ActivityInboundInterceptor):
             _running_app_name.reset(app_name_token)
 
         try:
-            return _attach_outputs(result, collector)
+            result = _attach_outputs(result, collector)
         except Exception:
             # Output collection is non-critical — never let it fail the activity.
             logger.warning(
@@ -200,7 +202,61 @@ class OutputActivityInboundInterceptor(ActivityInboundInterceptor):
                 "outputs for this activity will be lost.",
                 exc_info=True,
             )
-            return result
+        # Outside the non-critical block on purpose: an undecodable result
+        # must fail the activity, not reach the workflow.
+        _ensure_result_decodes(result)
+        return result
+
+
+def _ensure_result_decodes(result: object) -> None:
+    """Fail the activity when its model result would not decode in the workflow.
+
+    The workflow decodes an activity result into its declared type. A result
+    that does not survive that round trip (a ``None`` assigned to an ``int``
+    field after construction, say: pydantic does not validate assignment)
+    would otherwise fail the workflow task, which Temporal retries forever
+    with an error that names neither the activity nor the field. Encoding
+    and decoding it here with the same converter turns that into a
+    non-retryable activity failure that names both.
+
+    Only pydantic models are checked: they are what the workflow decodes into
+    a typed contract. The error lists field paths and error types, never the
+    values, which may be sensitive.
+
+    Raises:
+        InternalError: The result does not decode back into its own type.
+    """
+    from pydantic import (  # noqa: PLC0415 — cold path: pydantic only when serializing
+        BaseModel,
+        ValidationError,
+    )
+
+    if not isinstance(result, BaseModel):
+        return
+    converter = create_data_converter().payload_converter
+    model_cls = type(result)
+    try:
+        converter.from_payloads(converter.to_payloads([result]), [model_cls])
+    except ValidationError as exc:
+        problems = sorted(
+            {
+                f"{'.'.join(str(part) for part in err['loc']) or '<root>'} "
+                f"({err['type']})"
+                for err in exc.errors(include_input=False, include_url=False)
+            }
+        )
+        activity_type = activity.info().activity_type
+        raise InternalError(
+            message=(
+                f"Activity {activity_type} returned a {model_cls.__name__} that "
+                f"does not decode back into {model_cls.__name__}, so the workflow "
+                f"could not read it: {'; '.join(problems)}. A field holds a value "
+                "its declared type rejects, usually one assigned after the model "
+                "was built; build the model with the final values instead."
+            ),
+            component=f"activity result ({activity_type})",
+            invariant=f"{model_cls.__name__} round-trips through the payload converter",
+        ) from None  # the ValidationError text quotes the values
 
 
 class _OutputWorkflowOutboundInterceptor(WorkflowOutboundInterceptor):

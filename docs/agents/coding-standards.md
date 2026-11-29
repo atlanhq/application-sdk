@@ -41,6 +41,7 @@ Use the right type system for each zone:
 - Use `Field(default_factory=...)` for mutable defaults (lists, dicts, nested models). Do **not** use `__post_init__` — that is a dataclass pattern.
 - Avoid Pydantic on high-volume paths (e.g., every log line). Use plain dicts instead — Pydantic validation overhead accumulates significantly.
 - Always use Pydantic v2 `model_config = ConfigDict(...)` style. Do not use the v1 inner `class Config:` pattern.
+- Do not set `ser_json_inf_nan` on a contract subclass. The contract bases set it to `"constants"` so `NaN` and `Infinity` survive Temporal; the pydantic default (`"null"`) turns them into values the workflow cannot decode.
 
 ## Temporal Determinism (CRITICAL)
 

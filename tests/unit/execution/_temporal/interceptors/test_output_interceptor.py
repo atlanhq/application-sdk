@@ -5,9 +5,10 @@ workflow outputs from activities.
 """
 
 import asyncio
+import math
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping
+from typing import Any, Mapping, Optional
 from unittest import mock
 
 import orjson
@@ -17,6 +18,7 @@ from pydantic import BaseModel, Field
 import application_sdk.outputs as outputs_module
 from application_sdk.app.registry import _running_app_name
 from application_sdk.contracts.base import Output, OutputStatus
+from application_sdk.errors import InternalError
 from application_sdk.execution._temporal.interceptors.outputs import (
     OutputActivityInboundInterceptor,
     OutputInterceptor,
@@ -196,6 +198,68 @@ class TestOutputActivityInboundInterceptor:
         assert result.artifacts is None
         # The activity's own object is not mutated.
         assert returned.metrics is None
+
+    async def test_undecodable_model_result_fails_the_activity(
+        self, interceptor, mock_next_inbound
+    ):
+        """A result that would not decode in the workflow fails the activity.
+
+        Pydantic does not validate assignment, so ``None`` set on an ``int``
+        field after construction serialises as ``null``. Without the check the
+        workflow task fails to decode it and Temporal retries that forever.
+        """
+        broken = _TaskOutput(rows=3)
+        broken.rows = None  # type: ignore[assignment]
+        mock_next_inbound.execute_activity.return_value = broken
+
+        with mock.patch(
+            "application_sdk.execution._temporal.interceptors.outputs.activity"
+        ) as mock_activity:
+            mock_activity.info.return_value = MockActivityInfo(
+                activity_type="extract_rows"
+            )
+            with pytest.raises(InternalError) as excinfo:
+                await interceptor.execute_activity(ExecuteInput())
+
+        err = excinfo.value
+        assert err.effective_retryable is False
+        assert "extract_rows" in err.message
+        assert "_TaskOutput" in err.message
+        assert "rows (int_type)" in err.message
+        assert err.__cause__ is None
+        assert current_outputs.get() is None
+
+    async def test_error_does_not_quote_the_rejected_value(
+        self, interceptor, mock_next_inbound
+    ):
+        """The failure names the field, never its value."""
+        broken = _TaskOutput(rows=3)
+        broken.rows = "secret-token-value"  # type: ignore[assignment]
+        mock_next_inbound.execute_activity.return_value = broken
+
+        with mock.patch(
+            "application_sdk.execution._temporal.interceptors.outputs.activity"
+        ) as mock_activity:
+            mock_activity.info.return_value = MockActivityInfo()
+            with pytest.raises(InternalError) as excinfo:
+                await interceptor.execute_activity(ExecuteInput())
+
+        assert "secret-token-value" not in str(excinfo.value)
+        assert "rows (int_parsing)" in excinfo.value.message
+
+    async def test_non_finite_float_result_passes(self, interceptor, mock_next_inbound):
+        """NaN and Infinity decode, so a result holding them is returned as is."""
+
+        class _AggregateOutput(Output):
+            mean: float = 0.0
+            peak: Optional[float] = None
+
+        returned = _AggregateOutput(mean=math.nan, peak=math.inf)
+        mock_next_inbound.execute_activity.return_value = returned
+
+        result = await interceptor.execute_activity(ExecuteInput())
+
+        assert result is returned
 
     async def test_output_passthrough_does_not_carry_upstream_metrics(
         self, interceptor, mock_next_inbound
