@@ -886,9 +886,10 @@ def _secret_bearing_chain() -> BaseException:
 class TestEveryTranslatingBranchRedactsTheCauseChain:
     """FND-5481: every branch that translates a failure chains the redacted mirror.
 
-    The activity wrapper translates five kinds of failure into an
+    The activity wrapper translates six kinds of failure into an
     ``ApplicationError``: a stall kill, a worker eviction, an ``AppError``, an
-    escaped ``RecordSkipped`` and a read-only ``OSError``. Each must raise
+    escaped ``RecordSkipped``, a read-only ``OSError`` and a disk-full
+    ``OSError``. Each must raise
     ``from _redacted_cause_chain(e)``. ``from e`` hands Temporal the raw chain,
     and its failure converter writes every link's text into workflow history
     verbatim. The redaction primitive is tested on its own in
@@ -918,6 +919,10 @@ class TestEveryTranslatingBranchRedactsTheCauseChain:
             if branch == "unwritable_oserror":
                 raise OSError(
                     errno.EROFS, "Read-only file system", "artifacts"
+                ) from _secret_bearing_chain()
+            if branch == "disk_full_oserror":
+                raise OSError(
+                    errno.ENOSPC, "No space left on device", "artifacts"
                 ) from _secret_bearing_chain()
             # stall and eviction: a cancellation carrying the chain, as when
             # cleanup code re-raises the cancel from the error it was handling.
@@ -992,6 +997,7 @@ class TestEveryTranslatingBranchRedactsTheCauseChain:
             ("app_error", "StorageError"),
             ("record_skipped", "InternalError"),
             ("unwritable_oserror", "LocalVolumeUnwritableError"),
+            ("disk_full_oserror", "DiskFullError"),
         ],
     )
     async def test_no_link_of_the_serialised_failure_carries_the_secret(

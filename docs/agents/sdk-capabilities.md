@@ -19,7 +19,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 84 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 58 |
-| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 239 |
+| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 240 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 72 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
@@ -1780,6 +1780,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `check_and_update_the_marker() -> int`
 - **Summary:** Read the marker left by earlier containers in this pod, then leave one for
 - **Defined in:** `application_sdk/common/restart_marker.py`
+
+#### `classify_disk_full_oserror`
+
+- **Import:** `from application_sdk.common.atomic import classify_disk_full_oserror`
+- **Signature:** `classify_disk_full_oserror(exc: BaseException) -> DiskFullError | None`
+- **Summary:** Return a typed error for a disk-full local-write ``OSError`` that escaped a task.
+- **Defined in:** `application_sdk/common/atomic.py`
 
 #### `classify_unwritable_oserror`
 

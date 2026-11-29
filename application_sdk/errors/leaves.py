@@ -440,7 +440,10 @@ class DiskFullError(ResourceExhaustedError):
     Raised by the SDK's write boundary (:mod:`application_sdk.common.atomic`)
     for ``ENOSPC`` and ``EDQUOT`` — either the volume is out of blocks or the
     writing identity is over its quota. Both mean the same thing to whoever has
-    to act, which is why they share one type.
+    to act, which is why they share one type. A write the SDK does not wrap (an
+    app's own file handle) is typed at the activity boundary instead, by
+    :func:`~application_sdk.common.atomic.classify_disk_full_oserror`, when its
+    path is under the app's local write roots.
 
     A bare ``OSError`` is the failure this replaces. It carries no category, so
     it lands in whatever broad ``except`` happens to be in the call stack and

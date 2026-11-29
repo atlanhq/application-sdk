@@ -97,6 +97,7 @@ __all__ = [
     "atomic_copy",
     "atomic_path",
     "atomic_write",
+    "classify_disk_full_oserror",
     "classify_unwritable_oserror",
     "disk_full_guard",
     "ensure_free_space",
@@ -308,21 +309,21 @@ def _disk_full_class() -> type[DiskFullError]:
     return SdrDiskFullError
 
 
-def _raise_disk_full(
+def _disk_full_error(
     exc: OSError,
     *,
     path: Path,
     operation: str,
     required_bytes: int | None = None,
-) -> NoReturn:
-    """Re-raise a disk-full ``OSError`` as the typed error, chained to its cause."""
+) -> DiskFullError:
+    """Build the typed error for a disk-full ``OSError`` on *path*."""
     free = _free_bytes(path)
     detail = f"{operation} of '{path}' failed: no space left on device"
     if free is not None:
         detail += f" ({_format_bytes(free)} free)"
     if required_bytes is not None:
         detail += f"; the write needs about {_format_bytes(required_bytes)}"
-    raise _disk_full_class()(
+    return _disk_full_class()(
         message=detail,
         path=str(path),
         operation=operation,
@@ -331,7 +332,54 @@ def _raise_disk_full(
         limit=None if free is None else f"{free} bytes free",
         observed=None if required_bytes is None else f"{required_bytes} bytes needed",
         cause=exc,
+    )
+
+
+def _raise_disk_full(
+    exc: OSError,
+    *,
+    path: Path,
+    operation: str,
+    required_bytes: int | None = None,
+) -> NoReturn:
+    """Re-raise a disk-full ``OSError`` as the typed error, chained to its cause."""
+    raise _disk_full_error(
+        exc, path=path, operation=operation, required_bytes=required_bytes
     ) from exc
+
+
+def classify_disk_full_oserror(exc: BaseException) -> DiskFullError | None:
+    """Return a typed error for a disk-full local-write ``OSError`` that escaped a task.
+
+    Maps ``OSError`` with ``ENOSPC``/``EDQUOT`` **on a path under the SDK's own local
+    write roots** to :class:`~application_sdk.errors.DiskFullError` (or
+    :class:`~application_sdk.errors.SdrDiskFullError` on a Self-Deployed Runtime
+    agent, chosen exactly as :func:`disk_full_guard` chooses it), and returns ``None``
+    for anything else so callers fall through to their existing handling.
+
+    The activity boundary calls this beside :func:`classify_unwritable_oserror`. It
+    covers the writes :func:`disk_full_guard` does not wrap — an app's or template's
+    own ``open(...).write``, a ``RollingFileWriter`` flush — which would otherwise
+    reach Temporal as a bare, unclassified ``OSError`` with no "resize the ephemeral
+    volume" remediation. A write already inside the guard arrives as a
+    ``DiskFullError`` and never reaches this function.
+
+    The path gate is the same one :func:`classify_unwritable_oserror` applies, for
+    the same reasons: the boundary sees every exception from an activity body, so an
+    ``ENOSPC`` from a filesystem the app does not own (or one with no filename) is not
+    a statement about the app's volume, and the ``path`` field travels on the
+    Temporal failure wire, so only a path under the write roots may be put there.
+    """
+    if not isinstance(exc, OSError) or not _is_disk_full(exc):
+        return None
+    filename = getattr(exc, "filename", None)
+    if not isinstance(filename, (str, bytes, os.PathLike)):
+        return None
+    if not _is_under_local_write_root(filename):
+        return None
+    return _disk_full_error(
+        exc, path=Path(os.fsdecode(filename)), operation="local write"
+    )
 
 
 @contextmanager
