@@ -314,6 +314,40 @@ def test_sigterm_during_a_mutation_restores_the_file(repo: Path) -> None:
     assert source.stat().st_mtime_ns == before
 
 
+def test_main_installs_the_sigterm_handler() -> None:
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        with pytest.raises(SystemExit):
+            mutation_smoke.main(["--help"])
+        assert signal.getsignal(signal.SIGTERM) is mutation_smoke._exit_on_sigterm
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
+def test_apply_and_run_keeps_a_change_saved_before_the_mutation_is_written(
+    repo: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    source = repo / "pkg" / "mod.py"
+    edited = "def flag():\n    return 'edited'\n"
+    seams = mutation_smoke.load_seams(_write_seams(repo / "s.json", [_entry()]))
+    real = mutation_smoke._replace_if_unchanged
+
+    def save_then_replace(path: Path, expected: bytes, replacement: bytes) -> bool:
+        path.write_text(edited, encoding="utf-8")  # the save lands after the snapshot
+        return real(path, expected, replacement)
+
+    monkeypatch.setattr(mutation_smoke, "_replace_if_unchanged", save_then_replace)
+    runner = FakeRunner(repo, [1])
+
+    outcome = mutation_smoke.apply_and_run(seams.mutations[0], seams, repo, runner)
+
+    assert outcome.result == mutation_smoke.ERROR
+    assert "before the mutation was written" in outcome.detail
+    assert runner.argvs == []
+    assert source.read_text(encoding="utf-8") == edited
+
+
 # --- run ----------------------------------------------------------------
 
 
@@ -327,6 +361,35 @@ def test_run_refuses_to_overlap_another_run_on_the_same_root(
     assert "another mutation run" in capsys.readouterr().err
     status, _ = _run(repo, [_entry()], [0, 1])
     assert status == 0
+
+
+def test_run_lock_refuses_a_symlink_and_leaves_its_target_alone(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    victim = tmp_path / "victim.txt"
+    victim.write_text("keep me\n", encoding="utf-8")
+    link = tmp_path / "planted.lock"
+    link.symlink_to(victim)
+    monkeypatch.setattr(mutation_smoke, "lock_path", lambda root: link)
+
+    with pytest.raises(mutation_smoke.RunLockedError, match="symlink"):
+        with mutation_smoke.run_lock(repo):
+            pass
+
+    assert victim.read_text(encoding="utf-8") == "keep me\n"
+
+
+def test_run_lock_keeps_an_existing_lock_file_contents(
+    repo: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lock = tmp_path / "existing.lock"
+    lock.write_text("left by an earlier run\n", encoding="utf-8")
+    monkeypatch.setattr(mutation_smoke, "lock_path", lambda root: lock)
+
+    with mutation_smoke.run_lock(repo):
+        pass
+
+    assert lock.read_text(encoding="utf-8") == "left by an earlier run\n"
 
 
 def test_lock_path_is_outside_the_checkout(repo: Path) -> None:

@@ -41,9 +41,11 @@ Files are mutated in place and restored byte-for-byte, with their mtime, in a
 point the in-place write anywhere else. One run per checkout at a time: an
 exclusive lock (released by the OS when the process dies) refuses a second,
 overlapping run. The restore writes the snapshot back only while the file
-still holds this run's mutation; if something else changed it meanwhile,
-the file is left as found and the run errors, rather than discarding that
-change. SIGTERM (a cancelled job, a ``kill``) is turned into ``SystemExit``
+still holds this run's mutation, and the mutation is written only while
+the file still holds the snapshot; if something else changed it in either
+window, the file is left as found and the run errors, rather than discarding
+that change. Each check and its write share one open file descriptor, so the
+window left is the few microseconds between that read and that write. SIGTERM (a cancelled job, a ``kill``) is turned into ``SystemExit``
 so that ``finally`` still runs; only SIGKILL can leave a file mutated, and
 ``git diff`` then shows the one line. Runs set ``PYTHONDONTWRITEBYTECODE`` so no bytecode of a mutated
 file is cached; the restored file's mtime then matches the bytecode Python
@@ -63,6 +65,7 @@ from __future__ import annotations
 
 import argparse
 import contextlib
+import errno
 import fcntl
 import hashlib
 import json
@@ -292,9 +295,16 @@ def apply_and_run(
         original.decode("utf-8").replace(mutation.old, mutation.new).encode("utf-8")
     )
     started = time.monotonic()
+    if not _replace_if_unchanged(source, original, mutated):
+        return Outcome(
+            mutation.id,
+            ERROR,
+            f"{mutation.file} changed before the mutation was written; "
+            "left as found, not mutated",
+            time.monotonic() - started,
+        )
     restored = False
     try:
-        source.write_bytes(mutated)
         status = runner(pytest_argv(seams, mutation.tests), root, seams.timeout_seconds)
     finally:
         restored = _restore(source, mutated, original, stat)
@@ -327,14 +337,31 @@ def _restore(
     Anything else in the file now is a change made during the run (an editor
     save, another tool): overwriting it with the snapshot would discard it.
     """
-    if source.read_bytes() != mutated:
+    if not _replace_if_unchanged(source, mutated, original):
         print(
             f"::error::{source} changed during the mutation run; not restoring it",
             file=sys.stderr,
         )
         return False
-    source.write_bytes(original)
     os.utime(source, ns=(stat.st_atime_ns, stat.st_mtime_ns))
+    return True
+
+
+def _replace_if_unchanged(source: Path, expected: bytes, replacement: bytes) -> bool:
+    """Overwrite *source* with *replacement* only if it holds *expected*.
+
+    The read and the write go through one file descriptor, so a save that
+    lands before the read is seen and kept, and the window for one to slip in
+    unseen is the gap between two syscalls rather than a whole pytest run. An
+    editor that saves by renaming a new file over the path replaces the inode
+    this descriptor points at, so such a save is never overwritten at all.
+    """
+    with open(source, "r+b") as handle:
+        if handle.read() != expected:
+            return False
+        handle.seek(0)
+        handle.write(replacement)
+        handle.truncate()
     return True
 
 
@@ -355,9 +382,20 @@ def run_lock(root: Path) -> Iterator[None]:
     ``flock`` is released by the kernel when the process exits, however it
     exits, so a killed run never leaves a stale lock behind.
     """
-    with open(lock_path(root), "w", encoding="utf-8") as handle:
+    path = lock_path(root)
+    # No truncation, and no following a symlink: in a shared temp dir a
+    # pre-planted link must not let this open clobber the file it points at.
+    try:
+        fd = os.open(path, os.O_RDWR | os.O_CREAT | os.O_NOFOLLOW, 0o600)
+    except OSError as exc:
+        if exc.errno == errno.ELOOP:
+            raise RunLockedError(
+                f"{path} is a symlink; refusing to use it as the lock"
+            ) from exc
+        raise
+    try:
         try:
-            fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError as exc:
             raise RunLockedError(
                 f"another mutation run is using {root}; wait for it to finish"
@@ -365,7 +403,9 @@ def run_lock(root: Path) -> Iterator[None]:
         try:
             yield
         finally:
-            fcntl.flock(handle, fcntl.LOCK_UN)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
 
 
 def union_tests(mutations: Sequence[Mutation]) -> list[str]:
