@@ -18,7 +18,7 @@ import re
 import string
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
@@ -53,6 +53,9 @@ from application_sdk.clients.sql_errors import (
 )
 from application_sdk.clients.sql_errors import (
     SqlBindParameterError as _SqlBindParameterError,
+)
+from application_sdk.clients.sql_errors import (
+    SqlDuplicateColumnError as _SqlDuplicateColumnError,
 )
 from application_sdk.clients.sql_errors import (
     SqlPandasResultError as _SqlPandasResultError,
@@ -172,6 +175,28 @@ def _bound_params(
                 message=f"Bind parameter {name!r} is not referenced as a :name placeholder in the query"
             )
     return dict(params)
+
+
+def _unique_column_names(names: Iterable[str]) -> list[str]:
+    """``names`` as a list, or :class:`SqlDuplicateColumnError` if one repeats.
+
+    ``run_query`` keys each row dict by these names, so a repeated name would
+    keep only the last of its values and drop the rest without an error.
+    """
+    column_names = list(names)
+    if len(set(column_names)) != len(column_names):
+        duplicates = tuple(
+            sorted({name for name in column_names if column_names.count(name) > 1})
+        )
+        raise _SqlDuplicateColumnError(
+            message=(
+                "SQL query result has duplicate column names "
+                f"{', '.join(repr(name) for name in duplicates)}; alias them so "
+                "each row keeps every column"
+            ),
+            duplicate_columns=duplicates,
+        )
+    return column_names
 
 
 if TYPE_CHECKING:
@@ -1250,6 +1275,8 @@ class BaseSQLClient(ClientInterface):
         Raises:
             EngineNotInitializedError: If engine is not initialized.
             SqlBindParameterError: If ``params`` does not match the query.
+            SqlDuplicateColumnError: If two result columns have the same
+                lower-cased name.
         """
         if not self.engine:
             raise _EngineNotInitializedError()
@@ -1308,9 +1335,15 @@ class BaseSQLClient(ClientInterface):
             cursor = await run_in_thread(execute, statement, bound)
             if not cursor or not cursor.cursor:
                 raise _UnsupportedSqlCursorError()
-            column_names: list[str] = [
-                description.name.lower() for description in cursor.cursor.description
-            ]
+            # PEP 249: each description entry is a sequence whose first item
+            # is the column name. Some drivers return named tuples, but the
+            # stock sqlite3 driver returns plain tuples with no ``.name``.
+            column_names = _unique_column_names(
+                [
+                    str(description[0]).lower()
+                    for description in cursor.cursor.description
+                ]
+            )
 
             fetchmany = handle.bind(_holding_connection(cursor.fetchmany))
             while True:
@@ -1685,6 +1718,7 @@ class AsyncBaseSQLClient(BaseSQLClient):
 
         Raises:
             EngineNotInitializedError: If engine is not initialized.
+            SqlDuplicateColumnError: If two result columns have the same name.
         """
         if not self.engine:
             raise _EngineNotInitializedError()
@@ -1715,7 +1749,7 @@ class AsyncBaseSQLClient(BaseSQLClient):
                     else await connection.execute(statement, bound)
                 )
 
-                column_names = list(result.keys())
+                column_names = _unique_column_names(result.keys())
 
                 while True:
                     rows = (

@@ -50,7 +50,7 @@ Both SQL client classes are typically **subclassed** for specific database types
 3.  **Executing Queries (`run_query` method):**
     *   Takes a SQL query string, an optional `batch_size` and optional `params`.
     *   Executes the query using the established connection.
-    *   Yields results in batches (lists of dictionaries).
+    *   Yields results in batches (lists of dictionaries), each row keyed by column name. `BaseSQLClient` lower-cases the names; `AsyncBaseSQLClient` keeps the case the driver reports. Two columns with the same key (for example `t.name` and `c.name` selected without aliases, or `Id` and `ID` on `BaseSQLClient`) raise `SqlDuplicateColumnError`, which names them, instead of yielding rows with one value dropped. Alias the columns so each name is distinct.
     *   **Bind user-supplied values with `params`, don't splice them into the SQL.** Write a `:name` placeholder in the query and pass `params={"name": value}`: the driver receives the value as a bound parameter, so text in it (a quote, a semicolon) cannot change the statement.
 
         ```python
