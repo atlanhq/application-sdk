@@ -237,6 +237,15 @@
     {
       "kind": "constant",
       "marker_via": "module-getattr",
+      "message": "get_execution_context is deprecated; use application_sdk.observability.context.get_execution_context \u2014 it was only ever re-exported here as a side effect of an import. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.app.context",
+      "removal_version": "4.0.0",
+      "symbol": "get_execution_context"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
       "message": "CONTRACT_VALIDATION is deprecated; use the code ClassVar of a typed application_sdk.errors.AppError subclass \u2014 AAF-* codes are a second error vocabulary beside code. Will be removed in v4.0.0.",
       "migration_target": true,
       "module": "application_sdk.app.entrypoint",
@@ -2447,6 +2456,15 @@
       "module": "application_sdk.storage.batch",
       "removal_version": "4.0.0",
       "symbol": "upload_file_from_bytes"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "logger is deprecated; use application_sdk.common.logger.get_logger \u2014 this module no longer logs through a stdlib logger. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.storage.binding",
+      "removal_version": "4.0.0",
+      "symbol": "logger"
     },
     {
       "kind": "constant",

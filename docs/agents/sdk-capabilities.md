@@ -17,7 +17,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 
 | Subpackage | Purpose | Exports |
 |---|---|---|
-| `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 83 |
+| `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 84 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 58 |
 | `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 239 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
@@ -35,12 +35,12 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
-| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 143 |
+| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 144 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
 | `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 517 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
-| `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 95 |
+| `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 96 |
 
 ## Subpackage Details
 
@@ -654,6 +654,13 @@ Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPol
 - **Deprecated:** AppRegistry.get_all_versions is deprecated; use AppRegistry.get(name, version) for a known version or AppRegistry.get(name) for the latest. No replacement enumerates every version, and it has no caller in the SDK. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.app.registry import get_all_versions`
 - **Signature:** `get_all_versions`
+- **Summary:** Deprecated alias, served with a warning.
+
+#### `get_execution_context` (deprecated)
+
+- **Deprecated:** get_execution_context is deprecated; use application_sdk.observability.context.get_execution_context — it was only ever re-exported here as a side effect of an import. Will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.app.context import get_execution_context`
+- **Signature:** `get_execution_context`
 - **Summary:** Deprecated alias, served with a warning.
 
 #### `TASK_NOT_FOUND` (deprecated)
@@ -10610,6 +10617,13 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/storage/rolling.py`
 
+#### `logger` (deprecated)
+
+- **Deprecated:** logger is deprecated; use application_sdk.common.logger.get_logger — this module no longer logs through a stdlib logger. Will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.storage.binding import logger`
+- **Signature:** `logger`
+- **Summary:** Deprecated alias, served with a warning.
+
 #### `prune_internal_dirs` (deprecated)
 
 - **Deprecated:** prune_internal_dirs is deprecated; use application_sdk.common._listing.prune_internal_dirs — it was only ever re-exported here by an import. Will be removed in v4.0.0. Do not use in new code.
@@ -15426,7 +15440,7 @@ Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus 
 - **Also importable from:** `application_sdk.validation.ndjson`
 - **Signature:** `iter_ndjson_lines(path: str | Path | Sequence[str | Path])`
 - **Summary:** Yield ``(file, 1-based line number, raw bytes)`` for every non-blank line.
-- **Defined in:** `application_sdk/validation/ndjson.py`
+- **Defined in:** `application_sdk/validation/_ndjson_walk.py`
 
 #### `log_artifact_validation_posture`
 
@@ -15801,6 +15815,13 @@ Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus 
 - **Signature:** `MODE_SOFT: Final`
 - **Summary:** A negative verdict is reported as ``would_block`` and the hand-off proceeds.
 - **Defined in:** `application_sdk/validation/artifacts.py`
+
+#### `NDJSON_SUFFIXES`
+
+- **Import:** `from application_sdk.validation.ndjson import NDJSON_SUFFIXES`
+- **Signature:** `NDJSON_SUFFIXES: Final[tuple[str, ...]]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/validation/_ndjson_walk.py`
 
 #### `OUTCOME_ABSENT`
 

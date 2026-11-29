@@ -95,14 +95,16 @@ def get_workflow_id() -> str:
 
     Raises:
         WorkflowIdError: If called outside an activity context, or if the
-            workflow ID cannot be retrieved.
+            workflow ID is missing or empty.
     """
     try:
         wf_id = activity.info().workflow_id
     # conformance: ignore[E004] re-raises as typed WorkflowIdError; no swallowing occurs
     except Exception as exc:
         raise WorkflowIdError(cause=exc) from exc
-    if wf_id is None:
+    # Empty as well as None: an empty ID would key run-scoped state and paths
+    # to "" and silently share them across runs.
+    if not wf_id:
         raise WorkflowIdError(
             message="workflow_id unavailable outside a workflow-backed activity"
         )

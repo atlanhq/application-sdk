@@ -23,18 +23,17 @@ from application_sdk.storage.batch import delete_prefix as _delete_prefix
 from application_sdk.storage.errors import ObjectStoreNotProvidedError
 from application_sdk.storage.formats import (
     DataframeType,
-    Reader,
+    Reader,  # noqa: F401 — importable from here in past releases
     Writer,
     _close_batch_source,
+    _DataFrameFileReader,
 )
 from application_sdk.storage.formats.format_errors import (
     FormatPathRequiredError,
     FormatReadError,
-    ReaderClosedError,
     ReplacePrefixEmptyError,
     SingleFilePathWithFileNamesError,
     TempFolderPathMissingError,
-    UnsupportedDataframeTypeError,
 )
 from application_sdk.storage.formats.utils import (
     PARQUET_FILE_EXTENSION,
@@ -172,7 +171,7 @@ def _normalize_all_null_string_columns(table: "pa.Table") -> "pa.Table":
     )
 
 
-class ParquetFileReader(Reader):
+class ParquetFileReader(_DataFrameFileReader):
     """Parquet File Reader class to read data from Parquet files using pyarrow and pandas.
 
     Supports reading both single files and directories containing multiple parquet files.
@@ -268,49 +267,6 @@ class ParquetFileReader(Reader):
                 stacklevel=2,
             )
             self.dataframe_type = DataframeType.pandas
-
-    async def read(self) -> "pd.DataFrame":
-        """Read the data from the parquet files and return as a single DataFrame.
-
-        Returns:
-            pd.DataFrame: Combined dataframe from parquet files.
-
-        Raises:
-            ValueError: If the reader has been closed or dataframe_type is unsupported.
-        """
-        if self._is_closed:
-            raise ReaderClosedError()
-
-        if self.dataframe_type == DataframeType.pandas:
-            return await self._get_dataframe()
-        else:
-            raise UnsupportedDataframeTypeError(observed_type=str(self.dataframe_type))
-
-    def read_batches(
-        self,
-    ) -> AsyncIterator["pd.DataFrame"]:
-        """Read the data from the parquet files as batches of pandas DataFrames.
-
-        Each yielded batch is a ``pd.DataFrame`` of up to ``chunk_size`` rows,
-        streamed one pyarrow row-group at a time via
-        ``pyarrow.parquet.ParquetFile.iter_batches()``.
-
-        Note: ``JsonFileReader.read_batches()`` also yields ``pd.DataFrame``
-        objects, so polymorphic consumers can treat both readers uniformly.
-
-        Returns:
-            AsyncIterator[pd.DataFrame]: Async iterator of pandas DataFrames.
-
-        Raises:
-            ValueError: If the reader has been closed or dataframe_type is unsupported.
-        """
-        if self._is_closed:
-            raise ReaderClosedError()
-
-        if self.dataframe_type == DataframeType.pandas:
-            return self._get_batched_dataframe()
-        else:
-            raise UnsupportedDataframeTypeError(observed_type=str(self.dataframe_type))
 
     async def _get_dataframe(self) -> "pd.DataFrame":
         """Read data from parquet file(s) and return as pandas DataFrame.

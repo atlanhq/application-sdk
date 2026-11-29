@@ -42,7 +42,9 @@ from application_sdk.observability.background_loop import (
     register_after_fork,
 )
 from application_sdk.observability.utils import (
+    has_running_loop,
     in_temporal_workflow,
+    running_loop_or_none,
     self_failure_logger,
 )
 
@@ -65,19 +67,6 @@ _DEPRECATED_CONSTANTS: dict[str, tuple[str, str]] = {
 __getattr__ = _deprecation.deprecated_module_getattr(
     __name__, _DEPRECATED_CONSTANTS, remove_in="4.0.0"
 )
-
-
-def _has_running_loop() -> bool:
-    """Whether the calling thread is running an asyncio event loop."""
-    return _running_loop_or_none() is not None
-
-
-def _running_loop_or_none() -> asyncio.AbstractEventLoop | None:
-    """The event loop the calling thread is running, or ``None``."""
-    try:
-        return asyncio.get_running_loop()
-    except RuntimeError:
-        return None
 
 
 # --- Path configuration ---
@@ -141,7 +130,7 @@ def _cancel_flush_task_for_testing(task: "asyncio.Task[None]", deadline: float) 
     loop = task.get_loop()
     if loop.is_closed():
         return  # Never runs again.
-    if loop is _running_loop_or_none() or not loop.is_running():
+    if loop is running_loop_or_none() or not loop.is_running():
         task.cancel()
         return
 
@@ -485,7 +474,7 @@ def _write_and_upload_batch(
 
     future = observability_loop.submit(_upload())
     if future is None:
-        if _has_running_loop():
+        if has_running_loop():
             # Cannot run a coroutine to completion from inside a running loop
             # without blocking it; drop this batch rather than leak its file.
             os.unlink(local_path)
@@ -736,7 +725,7 @@ class AtlanObservability(Generic[T], ABC):
             # ``wait`` must not run on the handle's own loop thread, and a
             # loop that is not running would never finish the task.
             can_wait = (
-                handle.loop.is_running() and handle.loop is not _running_loop_or_none()
+                handle.loop.is_running() and handle.loop is not running_loop_or_none()
             )
             if can_wait and not handle.wait(max(0.0, deadline - monotonic())):
                 logging.warning(
@@ -1174,7 +1163,7 @@ class AtlanObservability(Generic[T], ABC):
             # - when ``_MAX_INFLIGHT_FLUSHES`` are already running (a stalled
             #   object store), so tasks and their batches do not pile up.
             in_workflow = in_temporal_workflow()
-            can_flush_here = not in_workflow and _has_running_loop()
+            can_flush_here = not in_workflow and has_running_loop()
             with self._buffer_lock:
                 self._buffer.append(processed_record)
                 now = monotonic()

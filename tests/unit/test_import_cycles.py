@@ -92,10 +92,6 @@ _DEFERRED_CYCLE_EDGES: dict[tuple[str, str], str] = {
         "application_sdk.storage.transfer",
         "application_sdk.storage.reference",
     ): "transfer and reference share the directory persist engine",
-    (
-        "application_sdk.validation.ndjson",
-        "application_sdk.validation.assets",
-    ): "ndjson and assets validate each other's records (FND-4264 notes the pair)",
 }
 
 #: Ceiling on in-function import statements in application_sdk (FND-4260).
