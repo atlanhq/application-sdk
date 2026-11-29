@@ -169,7 +169,11 @@ def orjson_default(obj: Any) -> Any:
     - A finite value a ``float`` would change (an integer past 2**53, a
       fraction with more than 17 significant digits) is written as a JSON
       number with the ``Decimal``'s own digits. orjson reads an integer of
-      that kind back as the exact ``int``.
+      that kind back as the exact ``int``. A fraction it reads back as the
+      nearest ``float``, so a reader that decodes with plain ``orjson.loads``
+      (``SqlApp``'s transform, which hands the row to ``map_<entity>``) sees
+      the same rounded ``float`` it saw before; the exact digits stay in the
+      file for a reader that parses numbers as ``Decimal``.
     - ``NaN``, ``sNaN``, ``Infinity`` and ``-Infinity`` have no JSON number,
       and a value beyond the ``float`` range is one no JSON reader the SDK
       uses can parse as a number, so these are written as their ``str()``
@@ -214,6 +218,13 @@ def _decimal_to_json(value: Decimal) -> float | str | orjson.Fragment:
         return as_float
     # str() of a finite Decimal is always a valid JSON number ("1E+2",
     # "0E-7", "-0.1"), so the fragment cannot corrupt the document.
+    #
+    # The exact digits are for the file, not for every reader of it: SqlApp's
+    # transform decodes with orjson.loads, which yields the exact int for an
+    # integer but the nearest float for a fraction, as before this change.
+    # Decoding numbers as Decimal there instead would hand every mapper a
+    # Decimal where it gets a float today, and ``Decimal * float`` raises
+    # TypeError, so mappers keep the float and the file keeps the digits.
     return orjson.Fragment(str(value))
 
 

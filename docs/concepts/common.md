@@ -630,7 +630,7 @@ The last one guards a public protocol rather than a live bug — `pyatlan_v9`'s 
 | Value | Written as |
 |-------|-----------|
 | `Decimal` whose shortest float text is the exact value (`1.5`, `0.1`, `42`) | That float, as before |
-| Other finite `Decimal` (an integer past 2^53, more than 17 significant digits) | A JSON number with the `Decimal`'s own digits; orjson reads such an integer back as the exact `int` |
+| Other finite `Decimal` (an integer past 2^53, more than 17 significant digits) | A JSON number with the `Decimal`'s own digits. orjson reads such an integer back as the exact `int`, and a fraction as the nearest float, so `map_<entity>` still receives a float for a fraction |
 | `NaN`, `sNaN`, `Infinity`, `-Infinity`, or a `Decimal` beyond the float range | Its `str()` text as a JSON string (`"NaN"`, `"1E+400"`) |
 | `bytes` / `bytearray` | UTF-8 text. An invalid byte becomes `U+FFFD` and logs the rate-limited WARNING from `application_sdk.clients.sql_typecasters` |
 
