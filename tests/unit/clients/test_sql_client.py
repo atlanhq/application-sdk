@@ -21,6 +21,7 @@ from application_sdk.clients.sql_errors import (
     SqlClientAuthFailedError,
     SqlClientConfigError,
     SqlCredentialsParseError,
+    SqlDuplicateColumnError,
     SqlPandasResultError,
     UnsupportedSqlCursorError,
 )
@@ -45,6 +46,12 @@ def _make_sql_client() -> BaseSQLClient:
     )
     client.get_sqlalchemy_connection_string = lambda: "test_connection_string"
     return client
+
+
+def _column(name: str) -> tuple[Any, ...]:
+    """A ``cursor.description`` entry as PEP 249 specifies it: a plain 7-tuple
+    whose first item is the column name, with no ``.name`` attribute."""
+    return (name, None, None, None, None, None, None)
 
 
 @pytest.fixture
@@ -206,13 +213,7 @@ async def test_run_query(
     # Mock the connection execute and cursor
     mock_cursor = MagicMock()
 
-    col1 = MagicMock()
-    col1.name = "COL1"
-
-    col2 = MagicMock()
-    col2.name = "COL2"
-
-    mock_cursor.cursor.description = [col1, col2]
+    mock_cursor.cursor.description = [_column("COL1"), _column("COL2")]
     mock_cursor.fetchmany = MagicMock(
         side_effect=[
             [row1, row2],  # First batch
@@ -269,13 +270,7 @@ async def test_run_query_with_error(
     # Mock the connection execute and cursor
     mock_cursor = MagicMock()
 
-    col1 = MagicMock()
-    col1.name = "COL1"
-
-    col2 = MagicMock()
-    col2.name = "COL2"
-
-    mock_cursor.cursor.description = [col1, col2]
+    mock_cursor.cursor.description = [_column("COL1"), _column("COL2")]
 
     # Mock engine.connect() to return the connection
     mock_engine.connect.return_value = mock_connection
@@ -363,12 +358,7 @@ async def test_run_query_property_based(batches: list[list[tuple[str, ...]]]):
     ):
         mock_connection = MagicMock()
         mock_cursor = MagicMock()
-        descriptions = []
-        for name in _COLUMN_NAMES:
-            description = MagicMock()
-            description.name = name
-            descriptions.append(description)
-        mock_cursor.cursor.description = descriptions
+        mock_cursor.cursor.description = [_column(name) for name in _COLUMN_NAMES]
 
         mock_run_in_thread.side_effect = [
             mock_connection,  # engine.connect
@@ -410,7 +400,7 @@ async def test_run_query_error_property_based(
 
         # Create mock cursor
         mock_cursor = MagicMock()
-        mock_cursor.cursor.description = [MagicMock(name="col1")]
+        mock_cursor.cursor.description = [_column("col1")]
 
         # Mock engine.connect() to return the connection
         mock_engine.connect.return_value = mock_connection
@@ -839,6 +829,59 @@ async def test_run_query_raises_when_cursor_unsupported(
             pass
 
 
+# ---------- row keys on a real driver (FND-5456) ----------
+
+
+def _sqlite_client() -> BaseSQLClient:
+    """A client on the stock sqlite3 driver, whose ``cursor.description``
+    entries are plain PEP 249 tuples. run_query connects and executes on SDK
+    pool threads, so the one in-memory connection is shared across threads."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+
+    client = _make_sql_client()
+    client.engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    return client
+
+
+async def test_run_query_reads_tuple_descriptions_on_stock_sqlite3():
+    """sqlite3 describes columns as plain tuples with no ``.name``; run_query
+    reads the name positionally and keys rows by it, lower-cased."""
+    client = _sqlite_client()
+
+    rows = [
+        row
+        async for batch in client.run_query("SELECT 1 AS Id, 'x' AS Name")
+        for row in batch
+    ]
+
+    assert rows == [{"id": 1, "name": "x"}]
+
+
+async def test_run_query_raises_on_duplicate_column_names():
+    """Two columns named ``name`` (and ``Id``/``ID``, which lower-case to one
+    key) would collapse into one dict key and lose a value; run_query raises a
+    typed, non-retryable error naming them instead of yielding short rows."""
+    client = _sqlite_client()
+    query = "SELECT 't1' AS name, 'c1' AS name, 1 AS Id, 2 AS ID, 3 AS other"
+
+    with pytest.raises(SqlDuplicateColumnError) as exc_info:
+        async for _ in client.run_query(query):
+            pass
+
+    assert exc_info.value.duplicate_columns == ("id", "name")
+    assert "'id', 'name'" in exc_info.value.message
+    assert exc_info.value.effective_retryable is False
+    assert exc_info.value.to_failure_details().evidence["duplicate_columns"] == (
+        "id",
+        "name",
+    )
+
+
 # ---------- get_supported_sqlalchemy_url ----------
 
 
@@ -998,9 +1041,7 @@ async def test_run_query_escapes_colons(
     sql_client.engine.connect.return_value = connection
 
     cursor = MagicMock()
-    col = MagicMock()
-    col.name = "a"
-    cursor.cursor.description = [col]
+    cursor.cursor.description = [_column("a")]
 
     # run_in_thread is called once for connect, once for execute (returns the
     # cursor), once per fetchmany batch — an empty batch ends the loop — and

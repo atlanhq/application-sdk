@@ -32,6 +32,7 @@ __all__ = [
     "SqlClientConnectUnclassifiedError",
     "SqlClientSourceUnavailableError",
     "SqlCredentialsParseError",
+    "SqlDuplicateColumnError",
     "SqlPandasResultError",
     "UnsupportedSqlCursorError",
 ]
@@ -175,6 +176,27 @@ class SqlBindParameterError(InternalError):
     code: ClassVar[str] = "INTERNAL_SQL_BIND_PARAMETER"
     message: str = "SQL bind parameters do not match the query"
     component: str | None = "sql_client"
+
+
+@dataclass(kw_only=True)
+class SqlDuplicateColumnError(InternalError):
+    """A ``run_query`` result names two of its columns the same.
+
+    Each row is a dict keyed by column name, so a repeated name would keep only
+    the last value under that key and drop the others without a trace: a join
+    that selects ``t.name`` and ``c.name`` without aliases would come back with
+    one ``name``. The sync client lower-cases names first, so ``Id`` and ``ID``
+    collide there too. Alias the columns so every name is distinct.
+    """
+
+    code: ClassVar[str] = "INTERNAL_SQL_DUPLICATE_COLUMN"
+    message: str = "SQL query result has duplicate column names"
+    suggested_action: str | None = (
+        "Alias the columns in the query's SELECT list so that every result "
+        "column has a distinct name."
+    )
+    component: str | None = "sql_client"
+    duplicate_columns: tuple[str, ...] = ()
 
 
 @dataclass(kw_only=True)

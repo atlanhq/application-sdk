@@ -18,7 +18,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | Subpackage | Purpose | Exports |
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 84 |
-| `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 58 |
+| `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 59 |
 | `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 240 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 72 |
@@ -876,6 +876,13 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 - **Import:** `from application_sdk.clients.sql_errors import SqlCredentialsParseError`
 - **Signature:** `class SqlCredentialsParseError(*, ...)`
 - **Summary:** SQL credentials could not be parsed or are missing required fields.
+- **Defined in:** `application_sdk/clients/sql_errors.py`
+
+#### `SqlDuplicateColumnError`
+
+- **Import:** `from application_sdk.clients.sql_errors import SqlDuplicateColumnError`
+- **Signature:** `class SqlDuplicateColumnError(*, ...)`
+- **Summary:** A ``run_query`` result names two of its columns the same.
 - **Defined in:** `application_sdk/clients/sql_errors.py`
 
 #### `SqlPandasResultError`
