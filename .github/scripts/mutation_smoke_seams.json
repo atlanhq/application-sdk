@@ -112,7 +112,7 @@
     },
     {
       "id": "task-heartbeat-timeout",
-      "file": "application_sdk/app/base.py",
+      "file": "application_sdk/execution/_temporal/app_workflow.py",
       "old": "            heartbeat_timeout=heartbeat_timeout,\n            retry_policy=temporal_retry_policy,",
       "new": "            heartbeat_timeout=None,\n            retry_policy=temporal_retry_policy,",
       "tests": [
@@ -124,7 +124,7 @@
     },
     {
       "id": "task-summary",
-      "file": "application_sdk/app/base.py",
+      "file": "application_sdk/execution/_temporal/app_workflow.py",
       "old": "            summary=summary,",
       "new": "            summary=None,",
       "tests": [
@@ -204,7 +204,7 @@
     },
     {
       "id": "task-start-to-close",
-      "file": "application_sdk/app/base.py",
+      "file": "application_sdk/execution/_temporal/app_workflow.py",
       "old": "start_to_close_timeout=start_to_close_timeout,",
       "new": "start_to_close_timeout=None,",
       "tests": [
@@ -216,7 +216,7 @@
     },
     {
       "id": "task-retry-policy",
-      "file": "application_sdk/app/base.py",
+      "file": "application_sdk/execution/_temporal/app_workflow.py",
       "old": "retry_policy=temporal_retry_policy,",
       "new": "retry_policy=None,",
       "tests": [
@@ -228,9 +228,9 @@
     },
     {
       "id": "task-schedule-to-close",
-      "file": "application_sdk/app/base.py",
-      "old": "{\"schedule_to_close_timeout\": schedule_to_close_timeout}",
-      "new": "{}",
+      "file": "application_sdk/execution/_temporal/app_workflow.py",
+      "old": "optional[\"schedule_to_close_timeout\"] = schedule_to_close_timeout",
+      "new": "pass",
       "tests": [
         "tests/unit/app",
         "tests/unit/execution",
@@ -240,9 +240,9 @@
     },
     {
       "id": "task-pool-queue",
-      "file": "application_sdk/app/base.py",
-      "old": "**({\"task_queue\": pool_queue} if pool_queue else {}),",
-      "new": "**({}),",
+      "file": "application_sdk/execution/_temporal/app_workflow.py",
+      "old": "optional[\"task_queue\"] = pool_queue",
+      "new": "pass",
       "tests": [
         "tests/unit/app",
         "tests/unit/execution",
@@ -264,7 +264,7 @@
     },
     {
       "id": "activity-cause-chain-redact",
-      "file": "application_sdk/execution/_temporal/activities.py",
+      "file": "application_sdk/execution/_temporal/_failure_wire.py",
       "old": "mirror = ApplicationError(redact_and_cap(text), type=",
       "new": "mirror = ApplicationError(text, type=",
       "tests": [
