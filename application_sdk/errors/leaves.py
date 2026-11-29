@@ -220,38 +220,84 @@ class InvalidInputValueError(InvalidInputError, ValueError):
 # orjson's integer range: it refuses anything outside signed/unsigned 64-bit.
 _JSON_INT_MIN = -(2**63)
 _JSON_INT_MAX = 2**64 - 1
+# orjson's nesting limit: 254 levels of containers encode, 255 do not.
+_JSON_MAX_DEPTH = 254
+
+_Found = tuple[str, str] | None
 
 
-def _first_non_json_value(value: object) -> tuple[str, str] | None:
+def _first_non_json_value(value: object) -> _Found:
     """Return ``(path, type name)`` of the first value JSON cannot carry unchanged.
 
-    JSON values are ``dict`` (``str`` keys), ``list`` or ``tuple``, ``str``,
-    ``int`` in the 64-bit range, finite ``float``, ``bool`` and ``None``;
-    subclasses of those count, as for the stdlib encoder. A ``tuple`` is
+    JSON values are ``dict`` (``str`` keys), ``list`` or ``tuple``, ``str``
+    (valid UTF-8), ``int`` in the 64-bit range, finite ``float``, ``bool`` and
+    ``None``; subclasses of those count, as for the stdlib encoder, so a
+    ``StrEnum`` or ``IntEnum`` member is written as its value. A ``tuple`` is
     written as an array with the same items: only the container type is lost,
     and apps rely on it (pydantic ``Tuple`` fields through ``model_dump()``).
     Everything else is refused, including values an encoder would accept by
-    changing them: a ``datetime`` becomes a string, ``NaN`` becomes ``null``.
+    changing them: a ``datetime`` becomes a string, ``NaN`` becomes ``null``,
+    a plain ``Enum`` member becomes its value. A container that contains
+    itself, or nesting deeper than the encoder accepts, is refused too.
     """
-    stack: list[tuple[str, object]] = [("$", value)]
-    while stack:
-        path, item = stack.pop()
+    return _walk(value, "$", 0, set())
+
+
+def _walk(item: object, path: str, depth: int, ancestors: set[int]) -> _Found:
+    if not isinstance(item, (dict, list, tuple)):
+        problem = _scalar_problem(item)
+        return None if problem is None else (path, problem)
+    kind = type(item).__name__
+    if id(item) in ancestors:
+        return path, f"{kind} (contains itself)"
+    if depth >= _JSON_MAX_DEPTH:
+        return path, f"{kind} (nested deeper than {_JSON_MAX_DEPTH} levels)"
+    # Ancestors only, not every container seen: a value shared by two
+    # branches is fine, one that contains itself never ends.
+    ancestors.add(id(item))
+    try:
         if isinstance(item, dict):
-            for key, child in item.items():
-                if not isinstance(key, str):
-                    return path, f"{type(key).__name__} (dict key)"
-                stack.append((f"{path}.{key}", child))
-        elif isinstance(item, (list, tuple)):
-            stack.extend((f"{path}[{i}]", child) for i, child in enumerate(item))
-        elif (problem := _scalar_problem(item)) is not None:
-            return path, problem
+            return _walk_dict(item, path, depth, ancestors)
+        for i, child in enumerate(item):
+            if (
+                found := _walk(child, f"{path}[{i}]", depth + 1, ancestors)
+            ) is not None:
+                return found
+        return None
+    finally:
+        ancestors.discard(id(item))
+
+
+def _walk_dict(
+    item: dict[object, object], path: str, depth: int, ancestors: set[int]
+) -> _Found:
+    for key, child in item.items():
+        if not isinstance(key, str):
+            return path, f"{type(key).__name__} (dict key)"
+        if not _is_utf8(key):
+            return path, "str (dict key, not valid UTF-8)"
+        if (found := _walk(child, f"{path}.{key}", depth + 1, ancestors)) is not None:
+            return found
     return None
+
+
+def _is_utf8(text: str) -> bool:
+    """False for a str holding a lone surrogate, which no encoder can write."""
+    if text.isascii():
+        return True
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
 
 
 def _scalar_problem(item: object) -> str | None:
     """Return why a non-container *item* is not a JSON value, or ``None``."""
-    if item is None or isinstance(item, (str, bool)):
+    if item is None or isinstance(item, bool):
         return None
+    if isinstance(item, str):
+        return None if _is_utf8(item) else "str (not valid UTF-8)"
     if isinstance(item, int):
         if _JSON_INT_MIN <= item <= _JSON_INT_MAX:
             return None

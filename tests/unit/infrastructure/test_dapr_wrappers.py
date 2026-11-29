@@ -887,6 +887,8 @@ _NON_JSON_VALUES = [
         {"a": [1, {"inf": math.inf}]}, "$.a[1].inf", "float (inf)", id="nested-inf"
     ),
     pytest.param({"s": {1, 2}}, "$.s", "set", id="set"),
+    # httpx's encoder raised inside save's broad catch: reported as an outage.
+    pytest.param({"s": "\ud800"}, "$.s", "str (not valid UTF-8)", id="lone-surrogate"),
     pytest.param({"k": {1: "x"}}, "$.k", "int (dict key)", id="int-key"),
 ]
 

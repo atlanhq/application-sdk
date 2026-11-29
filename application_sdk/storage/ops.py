@@ -1004,9 +1004,10 @@ async def put_json(
     Args:
         key: Object key / path.  Normalised by default (see :func:`normalize_key`).
         obj: A JSON value: dict (str keys), list, str, int, finite float,
-            bool or None, nested freely. Anything else is refused rather than
-            changed on the way through: a ``datetime`` is not written as a
-            string, nor ``NaN`` as ``null``.
+            bool or None, nested freely. A tuple is written as an array and a
+            ``StrEnum``/``IntEnum`` member as its value. Anything else is
+            refused rather than changed on the way through: a ``datetime`` is
+            not written as a string, nor ``NaN`` as ``null``.
         store: An obstore-compatible store instance, or ``None`` to use the
             store from the current infrastructure context.
         normalize: When ``True`` (default), normalise *key* before use.
