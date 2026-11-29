@@ -369,8 +369,11 @@ that encapsulates the common pattern:
 - If the `async with` block raises or is cancelled, the writer does not
   flush: the unflushed buffer is dropped and the block's exception
   propagates unchanged. Chunks rolled earlier stay on disk.
-- If `flush_fn` raises, the chunk file it was writing is removed before the
-  error propagates, so no partial chunk is uploaded.
+- If `flush_fn` raises, the writer tries to remove the chunk file it was
+  writing before the error propagates. The removal is best-effort: if the
+  unlink fails, a WARNING is logged and the partial file stays in the output
+  directory. A caller that catches an explicit `flush()` failure and still
+  returns `writer.file_reference` would then hand off that partial chunk.
 - Optional `on_chunk_complete(chunk_index, chunk_path)` callback for
   per-chunk checkpointing. Heartbeat with the SDK's `self.heartbeat(...)`.
   A plain-function callback runs in the SDK's blocking pool, like `flush_fn`,

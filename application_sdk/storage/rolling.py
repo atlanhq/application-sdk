@@ -456,8 +456,10 @@ class RollingFileWriter(Generic[T]):
     If the ``async with`` block raises (or is cancelled), ``__aexit__`` does
     not flush: the unflushed buffer is dropped, the writer is closed, and the
     block's exception propagates unchanged. Chunks rolled before the failure
-    stay on disk. If ``flush_fn`` raises, the chunk file it was writing is
-    removed before its exception propagates, so no partial chunk is left.
+    stay on disk. If ``flush_fn`` raises, the writer tries to remove the chunk
+    file it was writing before its exception propagates. The removal is
+    best-effort: if it fails, a WARNING is logged and the partial file stays
+    in ``output_dir``, where ``file_reference`` would include it.
 
     The simplest usage takes the three convenience kwargs:
 
@@ -687,7 +689,7 @@ class RollingFileWriter(Generic[T]):
             # uploaded as if it were complete. A cancelled flush is not
             # handled here — a sync flush_fn's thread runs on after the
             # cancel, and unlinking under it would race its writes.
-            self._remove_partial_chunk(chunk_path)
+            await self._remove_partial_chunk(chunk_path)
             raise
 
         # One rolled chunk on disk is one observable unit (ADR-0018). This class
@@ -726,10 +728,15 @@ class RollingFileWriter(Generic[T]):
         self._chunk_start_monotonic = None
 
     @staticmethod
-    def _remove_partial_chunk(chunk_path: str) -> None:
-        """Delete a chunk file a failed ``flush_fn`` may have partly written."""
+    async def _remove_partial_chunk(chunk_path: str) -> None:
+        """Delete a chunk file a failed ``flush_fn`` may have partly written.
+
+        Best-effort: a failed removal is logged, not raised. The unlink runs
+        in the SDK's blocking pool so a slow filesystem cannot hold the event
+        loop (and the activity's heartbeat) on the failure path.
+        """
         try:
-            SafeFileOps.unlink(chunk_path, missing_ok=True)
+            await run_in_thread(SafeFileOps.unlink, chunk_path, missing_ok=True)
         except OSError:
             # The flush error is what the caller needs; a failed cleanup must
             # not replace it.

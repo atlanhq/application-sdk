@@ -301,6 +301,31 @@ class TestRollingFileWriterFailure:
         assert os.listdir(writer.output_dir) == []
         assert writer.chunk_count == 0
 
+    async def test_partial_chunk_unlink_runs_off_the_event_loop(
+        self, base: str
+    ) -> None:
+        """A slow filesystem on the failure path must not hold the loop."""
+
+        def _flush(batches: list[Any], path: str) -> None:
+            raise RuntimeError("serialise failed")
+
+        unlink_threads: list[int] = []
+
+        def _record_unlink(path: str, missing_ok: bool = False) -> None:
+            unlink_threads.append(threading.get_ident())
+
+        writer = RollingFileWriter(base, ".jsonl", _flush)
+        await writer.append({"id": 1})
+        with patch(
+            "application_sdk.storage.rolling.SafeFileOps.unlink",
+            side_effect=_record_unlink,
+        ):
+            with pytest.raises(RuntimeError, match="serialise failed"):
+                await writer.flush()
+
+        assert len(unlink_threads) == 1
+        assert unlink_threads[0] != threading.get_ident()
+
     async def test_failed_cleanup_does_not_replace_flush_error(self, base: str) -> None:
         def _flush(batches: list[Any], path: str) -> None:
             raise RuntimeError("serialise failed")
