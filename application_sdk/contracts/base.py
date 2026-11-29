@@ -243,7 +243,11 @@ class Input(BaseModel):
         subclasses to exclude additional volatile/per-run fields.
     """
 
-    model_config = ConfigDict()
+    # NaN and +/-Infinity travel as JSON ``NaN`` / ``Infinity`` tokens, which
+    # pydantic decodes back to the same float. Pydantic's default writes them
+    # as ``null``: a ``float`` field then fails to decode on the other side
+    # and a ``float | None`` field silently becomes ``None``.
+    model_config = ConfigDict(ser_json_inf_nan="constants")
 
     workflow_id: str = ""
     """Temporal workflow ID for the current run.
@@ -520,7 +524,7 @@ class Output(BaseModel):
         unchanged does not report the upstream metrics a second time.
     """
 
-    model_config = ConfigDict()
+    model_config = ConfigDict(ser_json_inf_nan="constants")  # see Input
 
     status: OutputStatus = OutputStatus.SUCCESS
     """Coarse-grained run outcome — see :class:`OutputStatus`. Defaults to
@@ -589,7 +593,7 @@ class HeartbeatDetails(BaseModel):
             loaded_count: int = 0  # Progress tracking
     """
 
-    model_config = ConfigDict()
+    model_config = ConfigDict(ser_json_inf_nan="constants")  # see Input
 
 
 class Record(BaseModel):
@@ -609,7 +613,7 @@ class Record(BaseModel):
             in_stock: bool = True
     """
 
-    model_config = ConfigDict()
+    model_config = ConfigDict(ser_json_inf_nan="constants")  # see Input
 
     id: str
     """Unique identifier for this record."""
