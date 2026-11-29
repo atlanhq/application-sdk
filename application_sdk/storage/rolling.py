@@ -453,6 +453,14 @@ class RollingFileWriter(Generic[T]):
     chunk file once a configured rollover policy triggers (or on
     ``__aexit__`` / explicit ``flush()``).
 
+    If the ``async with`` block raises (or is cancelled), ``__aexit__`` does
+    not flush: the unflushed buffer is dropped, the writer is closed, and the
+    block's exception propagates unchanged. Chunks rolled before the failure
+    stay on disk. If ``flush_fn`` raises, the writer tries to remove the chunk
+    file it was writing before its exception propagates. The removal is
+    best-effort: if it fails, a WARNING is logged and the partial file stays
+    in ``output_dir``, where ``file_reference`` would include it.
+
     The simplest usage takes the three convenience kwargs:
 
     * ``chunk_interval_seconds`` — wall-clock interval (default 30 s).
@@ -461,7 +469,8 @@ class RollingFileWriter(Generic[T]):
       opt-in only).
 
     The writer composes these into an :class:`AnyOfPolicy` internally and
-    rolls when *any* limit is hit. Set a kwarg to ``None`` to disable it.
+    rolls when *any* limit is hit. Set a kwarg to ``None`` to disable it; at
+    least one of the three must stay set, so the buffer is always bounded.
 
     For advanced cases (e.g. fixed-size exports, custom hybrid logic) pass
     a ``rollover_policy`` directly — when set, the convenience kwargs are
@@ -481,8 +490,8 @@ class RollingFileWriter(Generic[T]):
             caller controls how they are combined (e.g. ``pd.concat`` for
             parquet, line-delimited writes for JSONL).
         chunk_interval_seconds: Wall-clock interval after which the next
-            ``append`` triggers a rollover. Defaults to 30 s. Ignored when
-            ``rollover_policy`` is set.
+            ``append`` triggers a rollover. Defaults to 30 s; set to ``None``
+            to disable. Ignored when ``rollover_policy`` is set.
         max_buffer_bytes: Best-effort byte ceiling on the in-memory buffer.
             Defaults to 50 MB; set to ``None`` to disable. Ignored when
             ``rollover_policy`` is set.
@@ -518,7 +527,7 @@ class RollingFileWriter(Generic[T]):
         extension: str,
         flush_fn: FlushFn[T],
         *,
-        chunk_interval_seconds: float = _DEFAULT_CHUNK_INTERVAL_SECONDS,
+        chunk_interval_seconds: float | None = _DEFAULT_CHUNK_INTERVAL_SECONDS,
         max_buffer_bytes: int | None = _DEFAULT_MAX_BUFFER_BYTES,
         max_buffer_records: int | None = None,
         rollover_policy: RolloverPolicy | None = None,
@@ -569,7 +578,34 @@ class RollingFileWriter(Generic[T]):
         exc: BaseException | None,
         tb: TracebackType | None,
     ) -> None:
-        await self.close()
+        if exc_type is None:
+            await self.close()
+            return
+        # The block raised (or was cancelled): its exception is the reason the
+        # write failed and must reach the caller unchanged. Flushing now would
+        # spend disk and time on a chunk nothing will upload, start a fresh
+        # blocking flush during cancellation, and — if that flush fails —
+        # replace the original exception with a local write error.
+        await self._discard()
+
+    async def _discard(self) -> None:
+        """Drop the buffered batches unwritten and mark the writer closed.
+
+        Chunks already rolled to disk are left in place; only the buffer that
+        has not been flushed is dropped.
+        """
+        async with self._lock:
+            if self._closed:
+                return
+            if self._buffer:
+                logger.warning(
+                    "RollingFileWriter block raised; discarding unflushed buffer: chunk_index=%d buffered_batches=%d buffered_records=%d",
+                    self._chunk_index,
+                    len(self._buffer),
+                    self._buffered_records,
+                )
+            self._reset_buffer()
+            self._closed = True
 
     async def append(self, batch: T) -> None:
         """Append a batch; trigger a rollover if any policy fires.
@@ -617,7 +653,7 @@ class RollingFileWriter(Generic[T]):
         """Flush the remaining buffer and mark the writer closed.
 
         Idempotent — safe to call multiple times. Called automatically by
-        ``__aexit__``.
+        ``__aexit__`` when the ``async with`` block exits without raising.
         """
         async with self._lock:
             if self._closed:
@@ -648,6 +684,12 @@ class RollingFileWriter(Generic[T]):
                 self._buffered_records,
                 exc_info=True,
             )
+            # flush_fn has returned (it raised), so nothing is still writing
+            # the file: remove whatever it left so a partial chunk is never
+            # uploaded as if it were complete. A cancelled flush is not
+            # handled here — a sync flush_fn's thread runs on after the
+            # cancel, and unlinking under it would race its writes.
+            await self._remove_partial_chunk(chunk_path)
             raise
 
         # One rolled chunk on disk is one observable unit (ADR-0018). This class
@@ -661,10 +703,7 @@ class RollingFileWriter(Generic[T]):
 
         completed_index = self._chunk_index
         self._chunk_index += 1
-        self._buffer = []
-        self._buffered_bytes = 0
-        self._buffered_records = 0
-        self._chunk_start_monotonic = None
+        self._reset_buffer()
         self.rollover_policy.on_flush()
 
         if self.on_chunk_complete is not None:
@@ -681,6 +720,31 @@ class RollingFileWriter(Generic[T]):
                     "RollingFileWriter on_chunk_complete callback raised",
                     exc_info=True,
                 )
+
+    def _reset_buffer(self) -> None:
+        self._buffer = []
+        self._buffered_bytes = 0
+        self._buffered_records = 0
+        self._chunk_start_monotonic = None
+
+    @staticmethod
+    async def _remove_partial_chunk(chunk_path: str) -> None:
+        """Delete a chunk file a failed ``flush_fn`` may have partly written.
+
+        Best-effort: a failed removal is logged, not raised. The unlink runs
+        in the SDK's blocking pool so a slow filesystem cannot hold the event
+        loop (and the activity's heartbeat) on the failure path.
+        """
+        try:
+            await run_in_thread(SafeFileOps.unlink, chunk_path, missing_ok=True)
+        except OSError:
+            # The flush error is what the caller needs; a failed cleanup must
+            # not replace it.
+            logger.warning(
+                "RollingFileWriter could not remove partial chunk: chunk_path=%s",
+                chunk_path,
+                exc_info=True,
+            )
 
     @property
     def file_reference(self) -> FileReference:
@@ -701,7 +765,7 @@ class RollingFileWriter(Generic[T]):
 
 def _resolve_rollover_policy(
     *,
-    chunk_interval_seconds: float,
+    chunk_interval_seconds: float | None,
     max_buffer_bytes: int | None,
     max_buffer_records: int | None,
     override: RolloverPolicy | None,
@@ -710,8 +774,9 @@ def _resolve_rollover_policy(
 
     If ``override`` is set, the three threshold kwargs are ignored entirely
     and the override decides every rollover. Otherwise the kwargs compose
-    into an :class:`AnyOfPolicy` of :class:`TimePolicy` plus whichever
-    size/count limits are set.
+    into an :class:`AnyOfPolicy` of whichever time/size/count limits are
+    set. At least one must be set: with none, nothing but ``close()`` would
+    ever flush and the buffer would grow without bound.
     """
     if override is not None:
         return override
@@ -719,7 +784,20 @@ def _resolve_rollover_policy(
     # Validate convenience kwargs with their user-facing names so error
     # messages match what the caller actually passed (the policy classes'
     # internal field names would be confusing here).
-    if chunk_interval_seconds <= 0:
+    if (
+        chunk_interval_seconds is None
+        and max_buffer_bytes is None
+        and max_buffer_records is None
+    ):
+        raise InvalidRolloverPolicyError(
+            message=(
+                "Rollover policy needs at least one limit: set "
+                "chunk_interval_seconds, max_buffer_bytes or max_buffer_records"
+            ),
+            field="chunk_interval_seconds",
+            received_value="None",
+        )
+    if chunk_interval_seconds is not None and chunk_interval_seconds <= 0:
         raise InvalidRolloverPolicyError(
             field="chunk_interval_seconds", received_value=str(chunk_interval_seconds)
         )
@@ -732,7 +810,9 @@ def _resolve_rollover_policy(
             field="max_buffer_records", received_value=str(max_buffer_records)
         )
 
-    policies: list[RolloverPolicy] = [TimePolicy(chunk_interval_seconds)]
+    policies: list[RolloverPolicy] = []
+    if chunk_interval_seconds is not None:
+        policies.append(TimePolicy(chunk_interval_seconds))
     if max_buffer_bytes is not None:
         policies.append(SizePolicy(max_buffer_bytes))
     if max_buffer_records is not None:
