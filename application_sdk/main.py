@@ -831,9 +831,16 @@ async def _run_worker_runtime(
     # Normally already armed by the worker's on_drained hook; idempotent.
     runtime.post_drain_arm.start()
 
-    await close_infrastructure()
-    await _flush_observability()
-    await connection.shutdown()
+    # Each step runs even if an earlier one raises (a Dapr close failure must
+    # not leave the token-refresh task running or drop the final flush); the
+    # first error still propagates.
+    try:
+        await close_infrastructure()
+    finally:
+        try:
+            await _flush_observability()
+        finally:
+            await connection.shutdown()
 
     logger.info("%s stopped", "Combined mode" if serve_handler else "Worker")
 

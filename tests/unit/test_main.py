@@ -1367,6 +1367,40 @@ class TestRunWorkerMode:
         auth_manager.start_background_refresh.assert_called_once()
         auth_manager.shutdown.assert_awaited_once()
 
+    async def test_a_dapr_close_failure_still_flushes_and_stops_token_refresh(
+        self, worker_patches, auth_manager, wait_patch
+    ) -> None:
+        """A raise from ``close_infrastructure`` must not skip the later steps.
+
+        Otherwise a direct caller whose loop outlives the call keeps a running
+        token-refresh task and loses the final observability flush. The error
+        itself still propagates.
+        """
+        worker_patches["close_infra"].side_effect = RuntimeError("dapr close failed")
+        cfg = AppConfig(
+            mode="worker",
+            app_module="pkg:FakeApp",
+            auth_enabled=True,
+            auth_client_id="cid",
+            auth_client_secret="csec",
+            auth_token_url="https://example.com/token",
+            auth_base_url="https://example.com",
+        )
+        with (
+            patch(
+                "application_sdk.execution._temporal.auth.TemporalAuthManager",
+                return_value=auth_manager,
+            ),
+            patch("application_sdk.execution._temporal.auth.TemporalAuthConfig"),
+            patch(
+                "application_sdk.main._flush_observability", new_callable=AsyncMock
+            ) as flush,
+            pytest.raises(RuntimeError, match="dapr close failed"),
+        ):
+            await run_worker_mode(cfg)
+        flush.assert_awaited_once()
+        auth_manager.shutdown.assert_awaited_once()
+
     @pytest.mark.parametrize("auth_enabled", [False, True], ids=["no-auth", "auth"])
     async def test_client_built_from_config_and_token(
         self, worker_patches, auth_manager, wait_patch, auth_enabled: bool
