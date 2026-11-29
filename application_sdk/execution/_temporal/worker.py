@@ -1068,9 +1068,9 @@ def create_worker(
     task_activities = [*task_activities, *gate_activities]
 
     # SDR (the control-plane test_auth/preflight_check/fetch_metadata workflows)
-    # requires a REAL handler — never the bare DefaultHandler sentinel. Both the
-    # worker path (passes None) and the combined path (passes DefaultHandler() to
-    # also serve HTTP) fall back for handler-less apps; binding that to SDR would
+    # requires a REAL handler — never the bare DefaultHandler sentinel. main.py
+    # passes DefaultHandler() for handler-less apps in worker and combined mode,
+    # and a direct caller may pass None; binding either to SDR would
     # expose sdr:test_auth returning unconditional SUCCESS — a fake green on the
     # Sage "Check". Exact-type check, not isinstance: a DefaultHandler *subclass*
     # with real overrides is a real handler and does get SDR. The gate above uses

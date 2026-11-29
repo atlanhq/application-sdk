@@ -1163,6 +1163,55 @@ class TestRunWorkerMode:
         with patch.object(asyncio.Event, "wait", new=AsyncMock(return_value=None)):
             yield
 
+    async def test_handler_less_app_gets_a_bare_default_handler(
+        self, worker_patches
+    ) -> None:
+        """FND-4097: worker mode used to pass ``handler=None`` for an app with no
+        Handler; it now passes ``DefaultHandler()``, as combined mode does.
+
+        ``create_worker`` treats the two alike only for the *exact* type: a bare
+        ``DefaultHandler`` keeps the preflight gate non-blocking and skips SDR
+        (``test_worker.py::test_sdr_skipped_for_bare_default_handler``). Anything
+        else here would register SDR and fake a green ``sdr:test_auth``.
+        """
+        from application_sdk.handler.base import DefaultHandler
+
+        with (
+            patch("application_sdk.main.load_handler_class", return_value=None),
+            patch(
+                "application_sdk.execution._temporal.worker.create_worker",
+                return_value=_make_async_cm(),
+            ) as create_worker,
+            patch.object(asyncio.Event, "wait", new=AsyncMock(return_value=None)),
+        ):
+            await run_worker_mode(AppConfig(mode="worker", app_module="pkg:FakeApp"))
+
+        handler = create_worker.call_args.kwargs["handler"]
+        assert type(handler) is DefaultHandler
+        # Worker-only mode has no /metrics route, so it pushes instead.
+        assert create_worker.call_args.kwargs["enable_pushgateway"] is True
+
+    async def test_app_handler_is_passed_through_to_the_worker(
+        self, worker_patches
+    ) -> None:
+        """An app that ships a Handler gets that instance, so SDR registers."""
+        from application_sdk.handler.base import DefaultHandler
+
+        class _AppHandler(DefaultHandler):
+            pass
+
+        with (
+            patch("application_sdk.main.load_handler_class", return_value=_AppHandler),
+            patch(
+                "application_sdk.execution._temporal.worker.create_worker",
+                return_value=_make_async_cm(),
+            ) as create_worker,
+            patch.object(asyncio.Event, "wait", new=AsyncMock(return_value=None)),
+        ):
+            await run_worker_mode(AppConfig(mode="worker", app_module="pkg:FakeApp"))
+
+        assert type(create_worker.call_args.kwargs["handler"]) is _AppHandler
+
     async def test_runs_through_to_completion(self, worker_patches) -> None:
         """Worker mode wires infra, loads app, creates client, awaits shutdown."""
         cfg = AppConfig(mode="worker", app_module="pkg:FakeApp")
