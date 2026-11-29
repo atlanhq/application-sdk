@@ -89,6 +89,11 @@ def secret_named_evidence_keys(evidence: Mapping[str, Any]) -> frozenset[str]:
     )
 
 
+# Not a contract: an error envelope a contract may carry. ``evidence`` is the
+# producing error's dataclass fields as ``dict[str, Any]``, so it cannot be typed
+# payload-safely without rejecting non-JSON evidence values; its size is bounded
+# by that dataclass.
+# conformance: ignore[P001] intentional: evidence is Any by wire design, bounded by the producing error class
 class FailureDetails(BaseModel):
     """Pydantic envelope serialized into ``ApplicationError.details=[…]``.
 
