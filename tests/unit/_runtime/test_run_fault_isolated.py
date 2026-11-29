@@ -7,6 +7,7 @@ importable — no closures, no mocks.
 
 import asyncio
 import faulthandler
+import multiprocessing.connection
 import multiprocessing.process
 import threading
 import time
@@ -86,9 +87,19 @@ async def test_timeout_kills_hung_child_and_pool_recycles(
     with pytest.raises(TimeoutError):
         await run_fault_isolated(_sleep_forever, timeout=0.5, max_workers=1)
     assert children
-    for child in children:
-        child.join(timeout=10)
-        assert child.exitcode is not None, "hung child outlived its timeout"
+    # Wait on each child's sentinel, not join()/exitcode: the executor's manager
+    # thread reaps the killed child itself, and a second waitpid racing that reap
+    # gets ECHILD, which multiprocessing reports as "still running" (exitcode
+    # None) until the manager stores the return code. A sentinel is ready once
+    # the child has exited, whoever reaps it.
+    pending = {child.sentinel for child in children}
+    deadline = time.monotonic() + 10
+    while pending and time.monotonic() < deadline:
+        ready = multiprocessing.connection.wait(
+            list(pending), timeout=deadline - time.monotonic()
+        )
+        pending.difference_update(ready)
+    assert not pending, "hung child outlived its timeout"
     assert await run_fault_isolated(_echo, "recovered") == "echo:recovered"
 
 
