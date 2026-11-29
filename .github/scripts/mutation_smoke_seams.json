@@ -1,0 +1,361 @@
+{
+  "_comment": "Must-kill mutations for .github/scripts/mutation_smoke.py (FND-5484). Each entry replaces the exact text 'old' with 'new' in 'file' ('occurrences' times, default 1) and must make a test under 'tests' fail. See docs/standards/testing.md (Mutation smoke).",
+  "pytest_args": [
+    "-q",
+    "-n",
+    "auto",
+    "-p",
+    "no:cacheprovider",
+    "--import-mode=importlib",
+    "--tb=line"
+  ],
+  "timeout_seconds": 600,
+  "mutations": [
+    {
+      "id": "main-api-key",
+      "file": "application_sdk/main.py",
+      "old": "            api_key=key,\n            tls_enabled",
+      "new": "            api_key=None,\n            tls_enabled",
+      "occurrences": 2,
+      "tests": [
+        "tests/unit/test_main.py",
+        "tests/unit/test_main_binding_secrets.py",
+        "tests/unit/execution"
+      ],
+      "why": "FND-5478: worker and combined Temporal client must get the acquired token, or auth-enabled tenants cannot poll"
+    },
+    {
+      "id": "main-tls-enabled",
+      "file": "application_sdk/main.py",
+      "old": "            api_key=key,\n            tls_enabled=config.tls_enabled,",
+      "new": "            api_key=key,\n            tls_enabled=False,",
+      "occurrences": 2,
+      "tests": [
+        "tests/unit/test_main.py",
+        "tests/unit/test_main_binding_secrets.py",
+        "tests/unit/execution"
+      ],
+      "why": "FND-5478: worker and combined Temporal client must keep TLS on when configured"
+    },
+    {
+      "id": "main-tls-domain",
+      "file": "application_sdk/main.py",
+      "old": "            tls_domain=config.tls_domain,\n            enable_prometheus",
+      "new": "            tls_domain=None,\n            enable_prometheus",
+      "occurrences": 2,
+      "tests": [
+        "tests/unit/test_main.py",
+        "tests/unit/test_main_binding_secrets.py",
+        "tests/unit/execution"
+      ],
+      "why": "FND-5478: worker and combined Temporal client must pass the TLS server name"
+    },
+    {
+      "id": "main-namespace",
+      "file": "application_sdk/main.py",
+      "old": "            config.temporal_namespace,\n            data_converter=data_converter,",
+      "new": "            'default',\n            data_converter=data_converter,",
+      "occurrences": 2,
+      "tests": [
+        "tests/unit/test_main.py",
+        "tests/unit/test_main_binding_secrets.py",
+        "tests/unit/execution"
+      ],
+      "why": "FND-5478: a client on the wrong namespace polls nothing"
+    },
+    {
+      "id": "main-data-converter",
+      "file": "application_sdk/main.py",
+      "old": "            data_converter=data_converter,\n            api_key=key,",
+      "new": "            data_converter=None,\n            api_key=key,",
+      "occurrences": 2,
+      "tests": [
+        "tests/unit/test_main.py",
+        "tests/unit/test_main_binding_secrets.py",
+        "tests/unit/execution"
+      ],
+      "why": "FND-5478: without the SDK converter payloads fail to decode at the first activity"
+    },
+    {
+      "id": "aws-rds-token-host-user-swapped",
+      "file": "application_sdk/common/aws_utils.py",
+      "old": "DBHostname=host, Port=port, DBUsername=user",
+      "new": "DBHostname=user, Port=port, DBUsername=host",
+      "occurrences": 2,
+      "tests": [
+        "tests/unit/common",
+        "tests/unit/clients"
+      ],
+      "why": "FND-5479: an RDS token signed for the wrong host or user is rejected at login"
+    },
+    {
+      "id": "aws-iam-user-keys-dropped",
+      "file": "application_sdk/common/aws_utils.py",
+      "old": "            aws_access_key_id=aws_access_key_id,\n            aws_secret_access_key=aws_secret_access_key,\n",
+      "new": "",
+      "tests": [
+        "tests/unit/common",
+        "tests/unit/clients"
+      ],
+      "why": "FND-5479: without the explicit keys the token is minted as the pod's role, not the configured IAM user"
+    },
+    {
+      "id": "sql-iam-user-port-default",
+      "file": "application_sdk/clients/sql.py",
+      "old": "            port=port,\n            region=region,\n        )\n\n        return token",
+      "new": "            port=5432,\n            region=region,\n        )\n\n        return token",
+      "tests": [
+        "tests/unit/common",
+        "tests/unit/clients"
+      ],
+      "why": "FND-5479: the IAM-user token must be signed for the configured port"
+    },
+    {
+      "id": "task-heartbeat-timeout",
+      "file": "application_sdk/execution/_temporal/app_workflow.py",
+      "old": "            heartbeat_timeout=heartbeat_timeout,\n            retry_policy=temporal_retry_policy,",
+      "new": "            heartbeat_timeout=None,\n            retry_policy=temporal_retry_policy,",
+      "tests": [
+        "tests/unit/app",
+        "tests/unit/execution",
+        "tests/unit/test_main.py"
+      ],
+      "why": "FND-5480: without the heartbeat timeout a hung worker is noticed only after start-to-close"
+    },
+    {
+      "id": "task-summary",
+      "file": "application_sdk/execution/_temporal/app_workflow.py",
+      "old": "            summary=summary,",
+      "new": "            summary=None,",
+      "tests": [
+        "tests/unit/app",
+        "tests/unit/execution",
+        "tests/unit/test_main.py"
+      ],
+      "why": "FND-5480: the task summary shown in the Temporal UI must reach the activity dispatch"
+    },
+    {
+      "id": "activity-stall-redaction",
+      "file": "application_sdk/execution/_temporal/activities.py",
+      "old": "                        )\n                    ) from _redacted_cause_chain(e)\n\n                if is_worker_shutting_down():",
+      "new": "                        )\n                    ) from e\n\n                if is_worker_shutting_down():",
+      "tests": [
+        "tests/unit/execution",
+        "tests/unit/app",
+        "tests/unit/errors"
+      ],
+      "why": "FND-5481: the stall branch must not chain the raw cause (credentials) into workflow history"
+    },
+    {
+      "id": "activity-eviction-redaction",
+      "file": "application_sdk/execution/_temporal/activities.py",
+      "old": "                        non_retryable=True,\n                    ) from _redacted_cause_chain(e)",
+      "new": "                        non_retryable=True,\n                    ) from e",
+      "tests": [
+        "tests/unit/execution",
+        "tests/unit/app",
+        "tests/unit/errors"
+      ],
+      "why": "FND-5481: the worker-eviction branch must not chain the raw cause into workflow history"
+    },
+    {
+      "id": "activity-record-skipped-redaction",
+      "file": "application_sdk/execution/_temporal/activities.py",
+      "old": "invariant=\"RecordSkipped is caught by the @task loop\",\n                        )\n                    ) from _redacted_cause_chain(e)",
+      "new": "invariant=\"RecordSkipped is caught by the @task loop\",\n                        )\n                    ) from e",
+      "tests": [
+        "tests/unit/execution",
+        "tests/unit/app",
+        "tests/unit/errors"
+      ],
+      "why": "FND-5481: the escaped-RecordSkipped branch must not chain the raw cause into workflow history"
+    },
+    {
+      "id": "activity-unwritable-oserror-redaction",
+      "file": "application_sdk/execution/_temporal/activities.py",
+      "old": "raise _to_application_error(_typed) from _redacted_cause_chain(e)",
+      "new": "raise _to_application_error(_typed) from e",
+      "tests": [
+        "tests/unit/execution",
+        "tests/unit/app",
+        "tests/unit/errors"
+      ],
+      "why": "FND-5481: the unwritable-OSError branch must not chain the raw cause into workflow history"
+    },
+    {
+      "id": "handler-start-memo",
+      "file": "application_sdk/handler/workflow_routes.py",
+      "old": "memo=corr_ctx.to_temporal_memo(),",
+      "new": "memo=None,",
+      "tests": [
+        "tests/unit/handler"
+      ],
+      "why": "The HTTP start route must stamp the correlation memo, or the run cannot be joined to its request"
+    },
+    {
+      "id": "backend-start-retry-policy",
+      "file": "application_sdk/execution/_temporal/backend.py",
+      "old": "retry_policy=_to_temporal_retry_policy(retry_policy),\n            memo=",
+      "new": "retry_policy=None,\n            memo=",
+      "tests": [
+        "tests/unit/execution"
+      ],
+      "why": "TemporalBackend.start must pass the workflow retry policy the caller chose"
+    },
+    {
+      "id": "task-start-to-close",
+      "file": "application_sdk/execution/_temporal/app_workflow.py",
+      "old": "start_to_close_timeout=start_to_close_timeout,",
+      "new": "start_to_close_timeout=None,",
+      "tests": [
+        "tests/unit/app",
+        "tests/unit/execution",
+        "tests/unit/test_main.py"
+      ],
+      "why": "Control: @task start-to-close timeout reaches the activity dispatch"
+    },
+    {
+      "id": "task-retry-policy",
+      "file": "application_sdk/execution/_temporal/app_workflow.py",
+      "old": "retry_policy=temporal_retry_policy,",
+      "new": "retry_policy=None,",
+      "tests": [
+        "tests/unit/app",
+        "tests/unit/execution",
+        "tests/unit/test_main.py"
+      ],
+      "why": "Control: @task retry policy reaches the activity dispatch"
+    },
+    {
+      "id": "task-schedule-to-close",
+      "file": "application_sdk/execution/_temporal/app_workflow.py",
+      "old": "optional[\"schedule_to_close_timeout\"] = schedule_to_close_timeout",
+      "new": "pass",
+      "tests": [
+        "tests/unit/app",
+        "tests/unit/execution",
+        "tests/unit/test_main.py"
+      ],
+      "why": "Control: a declared schedule-to-close ceiling reaches the activity dispatch"
+    },
+    {
+      "id": "task-pool-queue",
+      "file": "application_sdk/execution/_temporal/app_workflow.py",
+      "old": "optional[\"task_queue\"] = pool_queue",
+      "new": "pass",
+      "tests": [
+        "tests/unit/app",
+        "tests/unit/execution",
+        "tests/unit/test_main.py"
+      ],
+      "why": "Control: a pool task is dispatched to its pool's task queue"
+    },
+    {
+      "id": "activity-apperror-redaction",
+      "file": "application_sdk/execution/_temporal/activities.py",
+      "old": "raise _to_application_error(e) from _redacted_cause_chain(e)",
+      "new": "raise _to_application_error(e) from e",
+      "tests": [
+        "tests/unit/execution",
+        "tests/unit/app",
+        "tests/unit/errors"
+      ],
+      "why": "Control: the AppError branch chains the redacted cause"
+    },
+    {
+      "id": "activity-cause-chain-redact",
+      "file": "application_sdk/execution/_temporal/_failure_wire.py",
+      "old": "mirror = ApplicationError(redact_and_cap(text), type=",
+      "new": "mirror = ApplicationError(text, type=",
+      "tests": [
+        "tests/unit/execution",
+        "tests/unit/app",
+        "tests/unit/errors"
+      ],
+      "why": "Control: each mirrored cause link is redacted and capped"
+    },
+    {
+      "id": "wire-field-redaction",
+      "file": "application_sdk/errors/wire.py",
+      "old": "return v if v is None else redact_secrets(v)",
+      "new": "return v",
+      "tests": [
+        "tests/unit/errors"
+      ],
+      "why": "Control: free-text envelope fields are redacted where the envelope is built"
+    },
+    {
+      "id": "aws-role-temp-credentials",
+      "file": "application_sdk/common/aws_utils.py",
+      "old": "temp_credentials=credentials,",
+      "new": "temp_credentials=None,",
+      "tests": [
+        "tests/unit/common",
+        "tests/unit/clients"
+      ],
+      "why": "Control: the role path builds the RDS client from the assumed-role credentials"
+    },
+    {
+      "id": "aws-role-region",
+      "file": "application_sdk/common/aws_utils.py",
+      "old": "            region=resolved_region,\n            temp_credentials",
+      "new": "            region=None,\n            temp_credentials",
+      "tests": [
+        "tests/unit/common",
+        "tests/unit/clients"
+      ],
+      "why": "Control: the role path builds the RDS client in the resolved region"
+    },
+    {
+      "id": "backend-task-queue",
+      "file": "application_sdk/execution/_temporal/backend.py",
+      "old": "task_queue=self._task_queue,",
+      "new": "task_queue=\"default\",",
+      "occurrences": 2,
+      "tests": [
+        "tests/unit/execution"
+      ],
+      "why": "Control: TemporalBackend dispatches workflows to its own task queue"
+    },
+    {
+      "id": "storage-digest-check",
+      "file": "application_sdk/storage/integrity.py",
+      "old": "    if actual == expected:\n        return\n    from application_sdk.storage.errors import StorageIntegrityError",
+      "new": "    if True:\n        return\n    from application_sdk.storage.errors import StorageIntegrityError",
+      "tests": [
+        "tests/unit/storage"
+      ],
+      "why": "Control: a digest mismatch on transfer raises StorageIntegrityError"
+    },
+    {
+      "id": "storage-size-check",
+      "file": "application_sdk/storage/integrity.py",
+      "old": "    if actual == expected:\n        return\n    from application_sdk.storage.errors import StorageError  #",
+      "new": "    if True:\n        return\n    from application_sdk.storage.errors import StorageError  #",
+      "tests": [
+        "tests/unit/storage"
+      ],
+      "why": "Control: a short transfer raises instead of passing as complete"
+    },
+    {
+      "id": "storage-sensitive-component-guard",
+      "file": "application_sdk/storage/reference.py",
+      "old": "if any(_is_sensitive_component(part) for part in resolved.parts):",
+      "new": "if False:",
+      "tests": [
+        "tests/unit/storage"
+      ],
+      "why": "Control: uploads from credential directories and .env paths are refused"
+    },
+    {
+      "id": "storage-traversal-guard",
+      "file": "application_sdk/storage/reference.py",
+      "old": "    if \"..\" in path.parts:\n        raise UnsafeUploadPathError",
+      "new": "    if False:\n        raise UnsafeUploadPathError",
+      "tests": [
+        "tests/unit/storage"
+      ],
+      "why": "Control: an upload path with '..' is refused"
+    }
+  ]
+}
