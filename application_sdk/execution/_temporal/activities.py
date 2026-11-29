@@ -25,7 +25,10 @@ from application_sdk.app.base import _app_state, _app_state_lock
 from application_sdk.app.context import AppContext, TaskExecutionContext
 from application_sdk.app.registry import AppRegistry, TaskRegistry, _running_app_name
 from application_sdk.app.task import TaskMetadata
-from application_sdk.common.atomic import classify_unwritable_oserror
+from application_sdk.common.atomic import (
+    classify_disk_full_oserror,
+    classify_unwritable_oserror,
+)
 from application_sdk.common.build_identity import build_identity
 from application_sdk.constants import LOCAL_WORKFLOW_ID, TRACKED_FILE_REFS_KEY
 from application_sdk.contracts.base import Input, Output
@@ -703,12 +706,15 @@ def create_activity_from_task(
                             invariant="RecordSkipped is caught by the @task loop",
                         )
                     ) from _redacted_cause_chain(e)
-                # A read-only / permission-denied local-write OSError (the
-                # artifact-filesystem pattern family) otherwise re-raises here
-                # untyped and re-files as a fresh unclassifiable pattern. Type it
-                # once, at this boundary — atomic.py's disk-full guard stays narrow.
+                # A local-write OSError on the app's own volume — read-only /
+                # permission-denied (the artifact-filesystem pattern family), or
+                # disk-full from a write disk_full_guard does not wrap — otherwise
+                # re-raises here untyped and re-files as a fresh unclassifiable
+                # pattern. Type it once, at this boundary.
 
-                _typed = classify_unwritable_oserror(e)
+                _typed: _AppError | None = classify_unwritable_oserror(e)
+                if _typed is None:
+                    _typed = classify_disk_full_oserror(e)
                 if _typed is not None:
                     raise _to_application_error(_typed) from _redacted_cause_chain(e)
                 raise

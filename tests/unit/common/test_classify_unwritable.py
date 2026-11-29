@@ -25,9 +25,12 @@ from unittest import mock
 import pytest
 
 from application_sdk.common import atomic
-from application_sdk.common.atomic import classify_unwritable_oserror
+from application_sdk.common.atomic import (
+    classify_disk_full_oserror,
+    classify_unwritable_oserror,
+)
 from application_sdk.contracts.base import Input, Output
-from application_sdk.errors import LocalVolumeUnwritableError
+from application_sdk.errors import DiskFullError, LocalVolumeUnwritableError
 
 
 class TestClassifyUnwritableOSError:
@@ -275,3 +278,142 @@ class TestActivityBoundaryTranslatesIt:
 
         assert exc_info.value.errno == errno.EACCES
         assert not isinstance(exc_info.value, LocalVolumeUnwritableError)
+
+
+class TestClassifyDiskFullOSError:
+    """ENOSPC/EDQUOT from a write `disk_full_guard` does not wrap (FND-5460).
+
+    An app's or template's own file handle, or a `RollingFileWriter` flush, raises a
+    bare `OSError` on a full volume. The boundary types it as `DiskFullError` under
+    the same write-provenance gate as the read-only family.
+    """
+
+    def test_enospc_under_the_temporary_path_becomes_disk_full(self) -> None:
+        path = os.path.join(atomic.TEMPORARY_PATH, "x")
+        err = classify_disk_full_oserror(
+            OSError(errno.ENOSPC, "No space left on device", path)
+        )
+        assert type(err) is DiskFullError
+        assert err.path == path
+        assert err.operation == "local write"
+        assert "ephemeral-storage" in (err.suggested_action or "")
+
+    def test_it_does_not_probe_free_space(self) -> None:
+        # The boundary runs on the event loop, after the task's cleanup may have
+        # freed the space, so a statvfs here would block and could mislead.
+        path = os.path.join(atomic.TEMPORARY_PATH, "x")
+        with mock.patch.object(atomic, "_free_bytes") as probe:
+            err = classify_disk_full_oserror(
+                OSError(errno.ENOSPC, "No space left on device", path)
+            )
+        probe.assert_not_called()
+        assert err is not None
+        assert err.free_bytes is None
+
+    @pytest.mark.skipif(not hasattr(errno, "EDQUOT"), reason="no EDQUOT here")
+    def test_edquot_under_the_artifact_root_becomes_disk_full(self) -> None:
+        err = classify_disk_full_oserror(
+            OSError(errno.EDQUOT, "Disk quota exceeded", "artifacts/apps/out.json")
+        )
+        assert isinstance(err, DiskFullError)
+
+    def test_enospc_outside_the_roots_is_not_typed(self) -> None:
+        assert (
+            classify_disk_full_oserror(
+                OSError(errno.ENOSPC, "No space left on device", "/mnt/other/x")
+            )
+            is None
+        )
+
+    def test_enospc_with_no_filename_is_not_typed(self) -> None:
+        assert (
+            classify_disk_full_oserror(OSError(errno.ENOSPC, "No space left")) is None
+        )
+
+    def test_a_read_only_error_is_left_for_the_unwritable_classifier(self) -> None:
+        assert (
+            classify_disk_full_oserror(
+                OSError(errno.EROFS, "Read-only file system", "artifacts")
+            )
+            is None
+        )
+
+    def test_a_non_oserror_is_ignored(self) -> None:
+        assert classify_disk_full_oserror(ValueError("not an OSError")) is None
+
+
+async def _run_task_raising(app_cls_name: str, exc: OSError) -> Exception:
+    """Drive *exc* out of a one-task app through the activity boundary."""
+    from application_sdk.app.base import App
+    from application_sdk.app.registry import TaskRegistry
+    from application_sdk.app.task import task
+    from application_sdk.execution._temporal import activities as activities_module
+    from application_sdk.execution._temporal.activities import (
+        TaskContext,
+        create_activity_from_task,
+    )
+    from application_sdk.execution.errors import ApplicationError
+
+    async def write(self, input: _WriteIn) -> _WriteOut:  # type: ignore[no-untyped-def]
+        raise exc
+
+    async def run(self, input: _WriteIn) -> _WriteOut:  # type: ignore[no-untyped-def]
+        return await self.write(input)
+
+    write.__name__ = write.__qualname__ = "write"
+    app_cls = type(
+        app_cls_name, (App,), {"write": task(timeout_seconds=60)(write), "run": run}
+    )
+    app_name = app_cls._app_name  # type: ignore[attr-defined]
+    tasks = TaskRegistry.get_instance().get_tasks_for_app(app_name)
+    activity_fn = create_activity_from_task(next(t for t in tasks if t.name == "write"))
+    ctx = TaskContext(
+        app_name=app_name,
+        task_name="write",
+        run_id="run-1",
+        heartbeat_timeout_seconds=None,
+        auto_heartbeat_seconds=None,
+    )
+    with (
+        mock.patch.object(
+            activities_module.activity,
+            "info",
+            return_value=mock.MagicMock(workflow_id="wf-disk-full"),
+        ),
+        mock.patch(
+            "application_sdk.infrastructure.context.get_infrastructure",
+            return_value=None,
+        ),
+    ):
+        try:
+            await activity_fn(ctx, _WriteIn(x=""))
+        except (ApplicationError, OSError) as raised:
+            # Typed or not, the caller asserts on whichever one escaped.
+            return raised
+    raise AssertionError("the task's OSError did not escape the activity")
+
+
+class TestActivityBoundaryTypesDiskFull:
+    async def test_an_enospc_under_the_temporary_path_becomes_disk_full(
+        self,
+    ) -> None:
+        from application_sdk.execution.errors import ApplicationError
+
+        raised = await _run_task_raising(
+            "_DiskFullApp",
+            OSError(
+                errno.ENOSPC,
+                "No space left on device",
+                os.path.join(atomic.TEMPORARY_PATH, "x"),
+            ),
+        )
+
+        assert isinstance(raised, ApplicationError)
+        assert raised.type == "DiskFullError"
+
+    async def test_an_enospc_outside_the_roots_stays_untyped(self) -> None:
+        exc = OSError(errno.ENOSPC, "No space left on device", "/mnt/other/x")
+
+        raised = await _run_task_raising("_ForeignDiskFullApp", exc)
+
+        assert raised is exc

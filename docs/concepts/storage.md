@@ -434,6 +434,14 @@ the bytes free. A bare `OSError` is what this replaces: it carries no category,
 so it lands in whatever broad `except` is in the call stack and the run reports
 some unrelated downstream symptom instead.
 
+The SDK's own writers raise it at the write. A write the SDK does not wrap — an
+app's or template's own file handle, a `RollingFileWriter` flush — is typed at
+the activity boundary instead: an `ENOSPC` / `EDQUOT` `OSError` whose path is
+under `TEMPORARY_PATH` or `artifacts/` reaches Temporal as `DiskFullError`
+(`SdrDiskFullError` on a Self-Deployed Runtime agent). An `OSError` on any other
+path, or with no path, still reaches Temporal untyped, because it says nothing
+about the app's volume.
+
 This includes a download: `download_file` (and `download_file_chunked` below its
 chunking threshold) raises `StorageDiskFullError` when the local volume runs out
 of space (`ENOSPC` / `EDQUOT`), or has less free space than the store declared
