@@ -25,7 +25,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
 | `application_sdk.dev` | Local-iteration helpers — embedded Dapr and Temporal daemons managed by the SDK, no host install needed | 11 |
 | `application_sdk.discovery` | Dynamic App and Handler loading from "module.path:ClassName" strings at container startup | 5 |
-| `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 85 |
+| `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 86 |
 | `application_sdk.execution` | Task/workflow execution — retry, heartbeat, sandbox, AppWorker, Temporal client | 69 |
 | `application_sdk.handler` | HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service factory | 127 |
 | `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 55 |
@@ -5504,6 +5504,13 @@ Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundE
 - **Also importable from:** `application_sdk.errors.leaves`
 - **Signature:** `class LocalVolumeUnwritableError(*, ...)`
 - **Summary:** A local write failed because the volume is read-only or the path is unwritable.
+- **Defined in:** `application_sdk/errors/leaves.py`
+
+#### `NonJsonValueError`
+
+- **Import:** `from application_sdk.errors.leaves import NonJsonValueError`
+- **Signature:** `class NonJsonValueError(*, ...)`
+- **Summary:** A value handed to a JSON boundary is not a JSON value.
 - **Defined in:** `application_sdk/errors/leaves.py`
 
 #### `NotFoundError`

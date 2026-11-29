@@ -122,6 +122,17 @@ locus varies: a source network timeout is USER-fixable; an internal Temporal
 deadline is PLATFORM-routed. Subclasses override `audience` when the locus is
 known.
 
+**A value the caller handed over is the caller's failure, not the
+dependency's.** Encode or validate a request body before the `try` that turns
+transport and HTTP errors into a `DependencyUnavailableError` leaf; otherwise
+a deterministic caller bug is retried for the whole retry budget and paged to
+PLATFORM. The JSON boundaries (state store `save`, pub/sub `publish`,
+`storage.put_json`) share one rule: `NonJsonValueError.check` refuses any
+value that is not a JSON value, including ones an encoder would accept by
+changing them (`datetime`, `NaN`), with `NonJsonValueError`, an
+`InvalidInputError` leaf that overrides `audience` to `APP_OWNER` because the
+app's code put the value there (FND-5458).
+
 **A timeout waiting on the source is `SOURCE_UNAVAILABLE`, not `TIMEOUT`.**
 When the clock ran out waiting for the customer's source to answer a connect,
 a login or a probe, raise a `SourceUnavailableError` leaf. A source that never

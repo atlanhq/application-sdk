@@ -86,7 +86,7 @@ Bytes already in memory go through `upload_bytes(key, data)`, the one byte-put p
 | A state directory mirrored as-is (RocksDB, DuckDB, a parquet dataset) | `upload_prefix` / `download_prefix` (no local markers, no manifest) |
 | A customer's own bucket | `CloudStore` |
 
-Every row except `put_json` ends in the same primitives: `upload_file` / `upload_bytes` for writes and `download_file` / `download_file_chunked` for reads, so transfer integrity is the same whichever of those you call. `put_json` writes small configs with a plain PUT and skips both the readback and the sidecar; use `upload_bytes(key, orjson.dumps(obj))` when a JSON object needs them. The same table is in the `application_sdk.storage` module docstring.
+Every row except `put_json` ends in the same primitives: `upload_file` / `upload_bytes` for writes and `download_file` / `download_file_chunked` for reads, so transfer integrity is the same whichever of those you call. `put_json` writes small configs with a plain PUT and skips both the readback and the sidecar; use `upload_bytes(key, orjson.dumps(obj))` when a JSON object needs them. `put_json` takes only JSON values — dicts with `str` keys, lists, strings, 64-bit ints, finite floats, booleans and `None` — and raises `NonJsonValueError` before writing anything else, rather than storing a `datetime` as a string or `NaN` as `null`. The state store's `save` and pub/sub `publish` apply the same rule. The same table is in the `application_sdk.storage` module docstring.
 
 ### Additional operations
 

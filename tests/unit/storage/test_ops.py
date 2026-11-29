@@ -5,7 +5,10 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import itertools
+import math
 import os
+from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -14,6 +17,7 @@ import orjson
 import pytest
 
 from application_sdk import constants
+from application_sdk.errors.leaves import NonJsonValueError
 from application_sdk.storage import _ops_seam
 from application_sdk.storage.batch import download_prefix, list_keys
 from application_sdk.storage.chunked import _part_path, _transfer_state_path
@@ -516,6 +520,28 @@ class TestPutJson:
             await put_json(key, value, store)
             raw = await _get_bytes(key, store)
             assert raw == orjson.dumps(value), f"serialisation mismatch for key={key!r}"
+
+    @pytest.mark.parametrize(
+        ("value", "path"),
+        [
+            pytest.param(
+                {"t": datetime(2026, 1, 1, tzinfo=timezone.utc)}, "$.t", id="datetime"
+            ),
+            pytest.param({"d": Decimal("1.5")}, "$.d", id="decimal"),
+            pytest.param({"ratio": math.nan}, "$.ratio", id="nan"),
+            pytest.param({"pair": (1, 2)}, "$.pair", id="tuple"),
+        ],
+    )
+    async def test_refuses_non_json_value_before_writing(
+        self, store, value, path
+    ) -> None:
+        """Same rule as the state store and pub/sub: a value JSON would change
+        (datetime to string, NaN to null) is refused, not written (FND-5458)."""
+        with pytest.raises(NonJsonValueError) as exc:
+            await put_json("configs/bad.json", value, store)
+        assert exc.value.field == path
+        assert exc.value.operation == "put_json"
+        assert await _get_bytes("configs/bad.json", store) is None
 
 
 # ---------------------------------------------------------------------------

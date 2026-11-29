@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -23,6 +24,7 @@ __all__ = [
     "InvalidInputError",
     "InvalidInputValueError",
     "LocalVolumeUnwritableError",
+    "NonJsonValueError",
     "NotFoundError",
     "ObjectStoreDownloadError",
     "ObjectStoreReadError",
@@ -213,6 +215,103 @@ class InvalidInputValueError(InvalidInputError, ValueError):
     """
 
     code: ClassVar[str] = "INVALID_INPUT_VALUE"
+
+
+# orjson's integer range: it refuses anything outside signed/unsigned 64-bit.
+_JSON_INT_MIN = -(2**63)
+_JSON_INT_MAX = 2**64 - 1
+
+
+def _first_non_json_value(value: object) -> tuple[str, str] | None:
+    """Return ``(path, type name)`` of the first value JSON cannot carry unchanged.
+
+    JSON values are ``dict`` (``str`` keys), ``list``, ``str``, ``int`` in the
+    64-bit range, finite ``float``, ``bool`` and ``None``; subclasses of those
+    count, as for the stdlib encoder. Everything else is refused, including
+    values an encoder would accept by changing them: a ``datetime`` becomes a
+    string, ``NaN`` becomes ``null``, a ``tuple`` comes back a ``list``.
+    """
+    stack: list[tuple[str, object]] = [("$", value)]
+    while stack:
+        path, item = stack.pop()
+        if isinstance(item, dict):
+            for key, child in item.items():
+                if not isinstance(key, str):
+                    return path, f"{type(key).__name__} (dict key)"
+                stack.append((f"{path}.{key}", child))
+        elif isinstance(item, list):
+            stack.extend((f"{path}[{i}]", child) for i, child in enumerate(item))
+        elif (problem := _scalar_problem(item)) is not None:
+            return path, problem
+    return None
+
+
+def _scalar_problem(item: object) -> str | None:
+    """Return why a non-container *item* is not a JSON value, or ``None``."""
+    if item is None or isinstance(item, (str, bool)):
+        return None
+    if isinstance(item, int):
+        if _JSON_INT_MIN <= item <= _JSON_INT_MAX:
+            return None
+        return "int (outside the 64-bit range)"
+    if isinstance(item, float):
+        return None if math.isfinite(item) else f"float ({item!r})"
+    return type(item).__name__
+
+
+@dataclass(kw_only=True)
+class NonJsonValueError(InvalidInputError, TypeError):
+    """A value handed to a JSON boundary is not a JSON value.
+
+    Raised before any I/O by the state store's ``save``, pub/sub ``publish``
+    and ``storage.put_json``, so a ``datetime``, ``Decimal``, ``NaN`` or other
+    non-JSON value fails at the call site instead of being changed on the way
+    through or reported as a platform outage. The caller's code put the value
+    there, so it routes to ``APP_OWNER`` and is not retried: the same value
+    fails the same way every time.
+
+    ``field`` is the JSON path of the offending value (``$.a[0].b``) and
+    ``value_summary`` its type; the value itself is never included.
+    ``TypeError`` stays in the bases because that is what an encoder raised
+    for these values before, so ``except TypeError:`` keeps matching.
+    """
+
+    code: ClassVar[str] = "INVALID_INPUT_NON_JSON_VALUE"
+    audience: ClassVar[Audience] = Audience.APP_OWNER
+    constraint: str | None = "json_value"
+    target: str | None = None
+    operation: str | None = None
+
+    @classmethod
+    def check(cls, value: object, *, target: str, operation: str) -> None:
+        """Raise if *value* is not a JSON value.
+
+        Args:
+            value: The value about to be serialised.
+            target: What it is being written to (a state key, a topic, an
+                object key), named in the message.
+            operation: The calling operation (``save``, ``publish``,
+                ``put_json``).
+
+        Raises:
+            NonJsonValueError: Naming the path and type of the first offending
+                value.
+        """
+        found = _first_non_json_value(value)
+        if found is None:
+            return
+        path, type_name = found
+        raise cls(
+            message=(
+                f"{operation} of {target!r}: the value at {path} is a {type_name}, "
+                "which is not a JSON value. Convert it before writing "
+                "(e.g. datetime.isoformat(), str(Decimal), None for NaN)."
+            ),
+            field=path,
+            value_summary=type_name,
+            target=target,
+            operation=operation,
+        )
 
 
 @dataclass(kw_only=True)

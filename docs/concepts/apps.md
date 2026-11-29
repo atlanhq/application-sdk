@@ -1409,6 +1409,8 @@ calls = controller.get_heartbeat_calls()
 
 It is process-local. A task that Temporal schedules on another worker (another replica, a `pool=` queue, a restarted pod) sees an empty slot, so never rely on it for data a later task *needs*; pass that in the task contracts. Once the run has closed, every worker that holds a slot for it releases the slot within about a minute, and closes each value that has `aclose()` or `close()`. A cached client is therefore closed for you; do not store an object another run still uses. Whatever is left is released when the worker shuts down.
 
+State that must outlive the worker goes through the state store: `self.context.save_state(key, value)` and `load_state(key)`. The value must be a JSON value (dicts with `str` keys, lists, strings, 64-bit ints, finite floats, booleans, `None`). A `datetime`, `Decimal` or `NaN` raises `NonJsonValueError` before anything is sent; it is not retried and routes to the app owner, because the same value fails the same way every time. Pub/sub `publish` and `storage.put_json` apply the same rule.
+
 ```python
 class MyConnector(App):
     async def run(self, input: ExtractionInput) -> ExtractionOutput:
