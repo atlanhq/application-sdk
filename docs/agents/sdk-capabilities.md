@@ -4188,7 +4188,7 @@ Typed Pydantic Input/Output base classes, payload safety, storage and type helpe
 - **Import:** `from application_sdk.contracts import MaxItems`
 - **Also importable from:** `application_sdk.contracts.base`, `application_sdk.contracts.types`
 - **Signature:** `class MaxItems(limit: int)`
-- **Summary:** Constraint marker indicating maximum collection size.
+- **Summary:** Maximum collection size, checked at declaration and enforced on validation.
 - **Defined in:** `application_sdk/contracts/base.py`
 
 #### `MergeFetchFailuresInput`
@@ -16471,7 +16471,7 @@ Strongly-typed Pydantic models for SDK methods. Contracts in `application_sdk.co
   - `aws_region: str` `= Field(default='', alias='aws-region')` — AWS region for the secret manager.
   - `aws_auth_method: str` `= Field(default='', alias='aws-auth-method')` — AWS auth method: ``iam``, ``iam-assume-role``, ``access-key``.
   - `azure_auth_method: str` `= Field(default='', alias='azure-auth-method')` — Azure auth method: ``managed_identity``, ``service_principal``.
-  - `value_sources: dict[str, dict[str, str]] | None` `= Field(default=None, alias=VALUE_SOURCES_KEY)` — Declared ``secretKeyRef`` sources, ``{field: {"name", "key"}}``, of a
+  - `value_sources: Annotated[dict[str, Annotated[dict[str, str], MaxItems(16)]], MaxItems(_VALUE_SOURCES_MAX)] | None` `= Field(default=None, alias=VALUE_SOURCES_KEY)` — Declared ``secretKeyRef`` sources, ``{field: {"name", "key"}}``, of a
 - **Defined in:** `application_sdk/credentials/spec.py`
 
 ### `application_sdk.templates.contracts`

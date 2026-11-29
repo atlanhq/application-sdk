@@ -13,7 +13,7 @@ import dataclasses
 import inspect
 import threading
 from collections.abc import Callable, Mapping
-from typing import Any, TypeVar, cast
+from typing import Any, ClassVar, TypeVar, cast
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 
@@ -118,6 +118,11 @@ class FailureDetails(BaseModel):
     """
 
     model_config = ConfigDict(frozen=True, extra="forbid")
+
+    #: A contract may carry this envelope (a task reporting a failure it
+    #: recovered from); ``evidence`` holds the producing error's own dataclass
+    #: fields, bounded by that class, which the payload-safety check cannot see.
+    _allow_unbounded_fields: ClassVar[bool] = True
 
     category: FailureCategory
     code: str

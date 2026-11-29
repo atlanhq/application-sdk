@@ -203,6 +203,7 @@ Follow the exact checklists in `tools/migrate_v3/MIGRATION_PROMPT.md` for the co
 - The `connection` field should use `ConnectionRef` from `application_sdk.contracts.types` — the SDK provides this typed model for the well-known connection shape from AE/Heracles.
 - `metadata: dict[str, Any]` is a contracting failure — the connector must know the shape of its inputs; type them explicitly.
 - Must NOT be used on inter-task Input/Output contracts — use `Annotated[list[T], MaxItems(N)]` or `FileReference` instead.
+- Moving an unbounded field into a nested `BaseModel` or dataclass does not avoid the check: it walks nested models' fields too. And `MaxItems(N)` is enforced on validation, so pick an `N` the real data stays under, or the task fails with `ValidationError`.
 - Conformance `P001 UnboundedContractFields` is **blocking**, not advisory — `allow_unbounded_fields=True` on any `Input`/`Output` fails the app's Conformance check. (The v2 migration checker only WARNs on it; the conformance suite in Phase 7 is the gate that matters.)
 - While you are typing the boundaries: `P013 UntypedEntrypointBoundary` and `P014 UntypedTaskBoundary` are also blocking. Every `@entrypoint` (and a concrete `run()` override, which is the implicit single-entrypoint form) and every `@task` must take an `Input` subclass and return an `Output` subclass — a bare `dict`, `Any`, a subscripted `dict[str, str]`, or a plain pydantic model all fail.
 

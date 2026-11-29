@@ -82,6 +82,7 @@ The framework rejects unsafe field types at class-definition time:
 | `tuple[A, B]` (fixed arity) | Allowed | Bounded by its shape; its members are still checked |
 | bare `set`, `tuple`, `deque`, `Sequence`, `typing.Set`, `typing.List`, ... | Rejected | A bare collection holds anything; parameterise and bound it. Bare builtin `dict` and `list` are still accepted, but bound nothing |
 | `Annotated[dict[str, Any], MaxItems(N)]` | Rejected | `Any` is refused even inside a bound; for a nested tree-widget selection use `TreeSelection` |
+| A `BaseModel` or dataclass field type with an unsafe field of its own | Rejected | The check walks a nested model's fields, at any depth and inside `Optional`, unions and bounded collections; bound the inner field the same way. A nested model that sets `_allow_unbounded_fields: ClassVar[bool] = True` opts its own fields out |
 
 This prevents Temporal's 2 MB payload limit from being hit silently in production.
 
@@ -97,7 +98,7 @@ class BatchInput(Input):
     ids: Annotated[list[str], MaxItems(500)]
 ```
 
-`MaxItems` is a design-time declaration: the payload-safety check reads it at class-definition time to confirm the collection is bounded, but a payload is not rejected at runtime for exceeding it. Choose the bound to fit Temporal's 2 MB limit.
+`MaxItems` is checked twice. The payload-safety check reads it at class-definition time to confirm the collection is bounded, and pydantic enforces it as `max_length` when a payload is validated: constructing or decoding the contract with more than `N` items raises `ValidationError`, where the oversized list is built, instead of failing later when Temporal rejects the payload. The JSON schema carries it as `maxItems` (`maxProperties` for a dict). On a type that is not a collection (`str`, `int`, a model) `MaxItems` has no effect. Choose the bound to fit Temporal's 2 MB limit.
 
 ### TreeSelection
 

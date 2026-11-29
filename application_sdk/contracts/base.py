@@ -63,8 +63,8 @@ import sys
 import types
 import typing
 import warnings
-from collections.abc import Iterable
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable
+from dataclasses import dataclass, is_dataclass
 from enum import StrEnum
 from typing import (
     Annotated,
@@ -81,8 +81,8 @@ from typing import (
 
 import orjson
 import typing_extensions
-from pydantic import BaseModel, ConfigDict, model_validator
-from pydantic_core import PydanticUndefined
+from pydantic import BaseModel, ConfigDict, Field, GetCoreSchemaHandler, model_validator
+from pydantic_core import CoreSchema, PydanticUndefined
 
 from application_sdk import _deprecation
 from application_sdk._logging import get_logger
@@ -118,19 +118,76 @@ __all__ = [
 _logger = get_logger(__name__)
 
 
+_CoreSchemaHook = Callable[[object, GetCoreSchemaHandler], CoreSchema]
+
+
+def _no_bound(source: object, handler: GetCoreSchemaHandler) -> CoreSchema:
+    """Schema for a collection marked with the bare ``MaxItems`` class: no limit."""
+    return handler(source)
+
+
+def _bound_collections(source: object, limit: int) -> object:
+    """*source* with ``max_length=limit`` on it, or on each collection in a union.
+
+    Only a collection takes the bound. ``MaxItems`` on anything else was always
+    inert, and stays so: pydantic would read ``max_length`` on a ``str`` as a
+    character limit and refuse it on an ``int`` or a model at every validation.
+    """
+    if _collection_kind(source) is not None or source in _BARE_ACCEPTED:
+        return Annotated[source, Field(max_length=limit)]
+    if get_origin(source) is Annotated:
+        inner, *metadata = get_args(source)
+        return Annotated[(_bound_collections(inner, limit), *metadata)]
+    if isinstance(source, types.UnionType) or get_origin(source) is typing.Union:
+        members = tuple(_bound_collections(arg, limit) for arg in get_args(source))
+        return typing.Union[members]
+    return source
+
+
+class _MaxItemsSchemaHook:
+    """``MaxItems.__get_pydantic_core_schema__``: applies the limit as ``max_length``.
+
+    A descriptor rather than a method because ``BoundedList`` and ``BoundedDict``
+    put the ``MaxItems`` class itself, not an instance, in ``Annotated``. Pydantic
+    calls the hook it finds on whatever the metadata is, and a plain method looked
+    up on the class would be called without ``self``. The class carries no limit,
+    so it gets a hook that applies none.
+    """
+
+    def __get__(
+        self, instance: "MaxItems | None", owner: object = None
+    ) -> _CoreSchemaHook:
+        if instance is None:
+            return _no_bound
+        limit = instance.limit
+
+        def hook(source: object, handler: GetCoreSchemaHandler) -> CoreSchema:
+            return handler(_bound_collections(source, limit))
+
+        return hook
+
+
 @dataclass(frozen=True)
 class MaxItems:
-    """Constraint marker indicating maximum collection size.
+    """Maximum collection size, checked at declaration and enforced on validation.
 
     Use with Annotated to declare bounded collections in contracts:
 
         class MyInput(Input):
             settings: Annotated[dict[str, str], MaxItems(100)]
             items: Annotated[list[Record], MaxItems(1000)]
+
+    The payload-safety check reads it at class-definition time to confirm the
+    collection is bounded, and pydantic enforces it as ``max_length``: validating
+    a collection with more than ``limit`` items raises ``ValidationError``, so an
+    oversized payload fails where it is built rather than when Temporal rejects it.
+    The JSON schema carries it as ``maxItems`` (``maxProperties`` for a dict).
     """
 
     limit: int
     """Maximum number of items allowed in the collection."""
+
+    __get_pydantic_core_schema__ = _MaxItemsSchemaHook()
 
 
 # =============================================================================
@@ -562,10 +619,8 @@ class Output(BaseModel):
         if allow_unbounded_fields:
             cls._allow_unbounded_fields = True
 
-        # Skip framework-managed fields — metrics and artifacts are populated
-        # by the OutputInterceptor, not by user code, and are bounded in
-        # practice (a handful of metric key-value pairs per workflow).
-        validate_payload_safety(cls, skip_fields={"metrics", "artifacts"})
+        # Skip framework-managed fields (see _OUTPUT_FRAMEWORK_FIELDS).
+        validate_payload_safety(cls, skip_fields=set(_OUTPUT_FRAMEWORK_FIELDS))
 
 
 class HeartbeatDetails(BaseModel):
@@ -832,17 +887,79 @@ def _is_type_arg(arg: object) -> bool:
     )
 
 
+#: Output fields the OutputInterceptor fills, not user code; bounded in practice
+#: (a handful of metric key-value pairs per workflow), so the check skips them.
+_OUTPUT_FRAMEWORK_FIELDS = frozenset({"metrics", "artifacts"})
+
+
+def _is_nested_model(field_type: object) -> typing_extensions.TypeIs[type]:
+    """Whether *field_type* is a model whose own fields reach the payload."""
+    return isinstance(field_type, type) and (
+        issubclass(field_type, BaseModel) or is_dataclass(field_type)
+    )
+
+
+def _first_unsafe_field(
+    cls: type, skip: frozenset[str] | set[str], seen: frozenset[int]
+) -> tuple[str, object, str] | None:
+    """The first field of *cls* whose type is unsafe, as (name, type, reason).
+
+    ``None`` when every field is safe, or when a forward reference cannot be
+    resolved yet: that can happen during module initialisation, so the field
+    types are not known and the class is skipped.
+    """
+    # include_extras=True preserves Annotated metadata (like MaxItems)
+    try:
+        hints = get_type_hints(cls, include_extras=True)
+    except NameError:
+        return None
+
+    for field_name, field_type in hints.items():
+        # Skip internal fields, explicitly skipped fields, Pydantic internals, and
+        # ClassVars (class-level constants, never part of the serialized payload).
+        if (
+            field_name in skip
+            or field_name.startswith("_")
+            or field_name.startswith("model_")
+            or get_origin(field_type) is ClassVar
+        ):
+            continue
+        is_forbidden, reason = _is_forbidden_type(field_type, seen)
+        if is_forbidden:
+            return field_name, field_type, reason
+    return None
+
+
+def _is_forbidden_nested_model(model: type, seen: frozenset[int]) -> tuple[bool, str]:
+    """Check the fields of a ``BaseModel`` or dataclass used as a field type.
+
+    Its fields reach the payload as much as the contract's own do, so wrapping
+    an unbounded ``list[str]`` in a sub-model must not get it past the check.
+    A model already under check (a recursive model) adds nothing new; one that
+    declared ``allow_unbounded_fields=True`` made that choice for its own fields.
+    """
+    if id(model) in seen or getattr(model, "_allow_unbounded_fields", False):
+        return False, ""
+    skip = _OUTPUT_FRAMEWORK_FIELDS if issubclass(model, Output) else frozenset()
+    found = _first_unsafe_field(model, skip, seen | {id(model)})
+    if found is None:
+        return False, ""
+    field_name, _, reason = found
+    return True, f"Field '{field_name}' of nested model {model.__name__}: {reason}"
+
+
 def _is_forbidden_type(
     field_type: object,
-    _aliases: frozenset[int] = frozenset(),
+    _seen: frozenset[int] = frozenset(),
     _namespace: dict[str, Any] | None = None,
 ) -> tuple[bool, str]:
     """Check if a type is forbidden in contracts.
 
     Args:
         field_type: The type to check.
-        _aliases: ids of the type aliases already being checked, so a recursive
-            alias (``TreeSelection``) is checked once rather than forever.
+        _seen: ids of the type aliases and nested models already being checked,
+            so a recursive alias (``TreeSelection``) or model is checked once
+            rather than forever.
         _namespace: globals of the module that defined the alias being checked,
             used to resolve quoted references inside its value.
 
@@ -854,13 +971,13 @@ def _is_forbidden_type(
     # it and an alias over ``Any`` or an unbounded dict would pass. A recursive
     # reference back to an alias already under check adds nothing new.
     if isinstance(field_type, _TYPE_ALIAS_TYPES):
-        if id(field_type) in _aliases:
+        if id(field_type) in _seen:
             return False, ""
         module = sys.modules.get(getattr(field_type, "__module__", "") or "")
         return _is_forbidden_type(
             # The alias classes are not typed as having it; both define it.
             getattr(field_type, "__value__"),
-            _aliases | {id(field_type)},
+            _seen | {id(field_type)},
             vars(module) if module is not None else _namespace,
         )
 
@@ -878,7 +995,11 @@ def _is_forbidden_type(
         resolved = _resolve_alias_reference(name, _namespace or {})
         if resolved is None:
             return False, ""
-        return _is_forbidden_type(resolved, _aliases, _namespace)
+        return _is_forbidden_type(resolved, _seen, _namespace)
+
+    # A BaseModel or dataclass field type: check the fields inside it.
+    if _is_nested_model(field_type):
+        return _is_forbidden_nested_model(field_type, _seen)
 
     origin = get_origin(field_type)
 
@@ -912,13 +1033,13 @@ def _is_forbidden_type(
                 for arg in inner_args:
                     if _is_type_arg(arg):
                         is_forbidden, reason = _is_forbidden_type(
-                            arg, _aliases, _namespace
+                            arg, _seen, _namespace
                         )
                         if is_forbidden:
                             return True, reason
             else:
                 # For other Annotated types, recurse normally
-                return _is_forbidden_type(inner_type, _aliases, _namespace)
+                return _is_forbidden_type(inner_type, _seen, _namespace)
         return False, ""
 
     # Recursively check generic args (e.g., list[dict[str, Any]]). Literal's
@@ -928,7 +1049,7 @@ def _is_forbidden_type(
         for arg in args:
             # Skip non-type args (like constraint instances)
             if _is_type_arg(arg):
-                is_forbidden, reason = _is_forbidden_type(arg, _aliases, _namespace)
+                is_forbidden, reason = _is_forbidden_type(arg, _seen, _namespace)
                 if is_forbidden:
                     return True, reason
 
@@ -952,31 +1073,12 @@ def validate_payload_safety(cls: type, *, skip_fields: set[str] | None = None) -
     if getattr(cls, "_allow_unbounded_fields", False):
         return
 
-    skip = skip_fields or set()
-
-    # Get type hints, handling forward references
-    # include_extras=True preserves Annotated metadata (like MaxItems)
-    try:
-        hints = get_type_hints(cls, include_extras=True)
-    except NameError:
-        # Forward reference couldn't be resolved - skip validation
-        # This can happen during module initialization
-        return
-
-    for field_name, field_type in hints.items():
-        # Skip internal fields, explicitly skipped fields, Pydantic internals, and
-        # ClassVars (class-level constants, never part of the serialized payload).
-        if (
-            field_name in skip
-            or field_name.startswith("_")
-            or field_name.startswith("model_")
-            or get_origin(field_type) is ClassVar
-        ):
-            continue
-
-        is_forbidden, reason = _is_forbidden_type(field_type)
-        if is_forbidden:
-            raise PayloadSafetyError(cls.__name__, field_name, field_type, reason)
+    # A field typed as the contract itself is checked by this same pass.
+    found = _first_unsafe_field(cls, skip_fields or set(), frozenset({id(cls)}))
+    if found is not None:
+        field_name, field_type, reason = found
+        # field_type is any annotation, not only a class; the error only shows it.
+        raise PayloadSafetyError(cls.__name__, field_name, field_type, reason)  # pyright: ignore[reportArgumentType]
 
 
 class PublishInputMixin(BaseModel):

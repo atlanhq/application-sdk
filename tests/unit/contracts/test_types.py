@@ -1,13 +1,19 @@
 """Unit tests for application_sdk.contracts.types."""
 
+import json
+from collections import deque
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Annotated
 
 import pytest
-from pydantic import BaseModel, Field, ValidationError
+from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
+from application_sdk.contracts.base import Input
 from application_sdk.contracts.types import (
     AssetArtifact,
+    BoundedList,
+    ConnectionAttributes,
     FileReference,
     MaxItems,
     StorageTier,
@@ -44,6 +50,103 @@ class TestMaxItems:
     def test_large_limit(self) -> None:
         mi = MaxItems(limit=1_000_000)
         assert mi.limit == 1_000_000
+
+
+class _BoundedInput(Input):
+    ids: Annotated[list[str], MaxItems(10)] = Field(default_factory=list)
+
+
+class TestMaxItemsIsEnforced:
+    """``MaxItems`` was a plain dataclass pydantic ignored: a field bounded at 10
+    validated 100,000 items, and the payload failed only when Temporal refused it."""
+
+    def test_eleven_items_against_a_bound_of_ten_is_rejected(self) -> None:
+        assert len(_BoundedInput(ids=["a"] * 10).ids) == 10
+        with pytest.raises(ValidationError, match="at most 10 items"):
+            _BoundedInput(ids=["a"] * 11)
+
+    def test_oversized_payload_fails_at_construction(self) -> None:
+        # The probe that measured a 2.3 MB payload with no SDK error.
+        with pytest.raises(ValidationError):
+            _BoundedInput(ids=["x" * 20] * 100_000)
+
+    def test_decoding_an_oversized_payload_is_rejected(self) -> None:
+        payload = json.dumps({"ids": ["a"] * 11})
+        with pytest.raises(ValidationError, match="too_long"):
+            _BoundedInput.model_validate_json(payload)
+
+    @pytest.mark.parametrize(
+        ("collection", "make"),
+        [
+            (list[int], list),
+            (set[int], set),
+            (frozenset[int], frozenset),
+            (tuple[int, ...], tuple),
+            (deque[int], deque),
+            (Sequence[int], list),
+            (dict[str, int], lambda r: {str(i): i for i in r}),
+            (Mapping[str, int], lambda r: {str(i): i for i in r}),
+            (list[int] | None, list),
+            (list, list),
+            (dict, lambda r: {i: i for i in r}),
+        ],
+    )
+    def test_every_collection_kind_is_bounded(self, collection, make) -> None:
+        adapter = TypeAdapter(Annotated[collection, MaxItems(3)])
+        adapter.validate_python(make(range(3)))
+        with pytest.raises(ValidationError):
+            adapter.validate_python(make(range(4)))
+
+    def test_optional_collection_still_accepts_none(self) -> None:
+        adapter = TypeAdapter(Annotated[list[int] | None, MaxItems(3)])
+        assert adapter.validate_python(None) is None
+
+    def test_collection_member_of_a_mixed_union_is_bounded(self) -> None:
+        adapter = TypeAdapter(Annotated[list[int] | int, MaxItems(3)])
+        assert adapter.validate_python(1_000_000) == 1_000_000
+        with pytest.raises(ValidationError):
+            adapter.validate_python([1, 2, 3, 4])
+
+    @pytest.mark.parametrize(
+        ("field_type", "value"),
+        [
+            (int, 123456),
+            (str, "longer than three"),
+            (FileReference | None, None),
+            (tuple[int, int, int, int], (1, 2, 3, 4)),
+        ],
+    )
+    def test_non_collection_stays_inert(self, field_type, value) -> None:
+        """On anything but a collection ``MaxItems`` was always a no-op. It stays
+        one: pydantic would read ``max_length`` on a ``str`` as a character limit
+        and refuse it on an ``int`` at every validation."""
+        adapter = TypeAdapter(Annotated[field_type, MaxItems(3)])
+        assert adapter.validate_python(value) == value
+
+    def test_bare_class_marker_applies_no_bound(self) -> None:
+        """``BoundedList`` puts the class, not an instance, in ``Annotated``."""
+
+        class Holder(BaseModel):
+            items: BoundedList[str]
+
+        assert len(Holder(items=["a"] * 50).items) == 50
+
+    def test_json_schema_carries_the_bound(self) -> None:
+        assert (
+            TypeAdapter(Annotated[list[str], MaxItems(3)]).json_schema()["maxItems"]
+            == 3
+        )
+        assert (
+            TypeAdapter(Annotated[dict[str, str], MaxItems(3)]).json_schema()[
+                "maxProperties"
+            ]
+            == 3
+        )
+
+    def test_connection_admin_lists_are_bounded(self) -> None:
+        ConnectionAttributes(admin_users=["u"] * 10_000)
+        with pytest.raises(ValidationError):
+            ConnectionAttributes(admin_users=["u"] * 10_001)
 
 
 # =============================================================================
@@ -471,3 +574,8 @@ class TestTreeSelection:
     def test_non_tree_values_are_rejected(self, bad: object) -> None:
         with pytest.raises(ValidationError):
             _TreeModel(selection=bad)
+
+    def test_each_level_is_bounded_at_1000_children(self) -> None:
+        _TreeModel(selection={"root": {str(i): {} for i in range(1000)}})
+        with pytest.raises(ValidationError):
+            _TreeModel(selection={"root": {str(i): {} for i in range(1001)}})

@@ -434,8 +434,8 @@ that shape validate unchanged. Unlike ``dict[str, Any]`` it is payload-safe: eve
 level is bounded (1000 children per node) and every leaf must be a dict, so a
 non-tree value is a validation error instead of an arbitrary payload.
 
-Like every ``MaxItems`` bound, the limit is a design-time declaration that the
-payload-safety check reads; it is not enforced when a payload is validated.
+Like every ``MaxItems`` bound, the limit is enforced when a payload is validated:
+a node with more than 1000 children is a validation error.
 
 Use it for arbitrary-depth tree selections. For flat database/schema filters use
 ``FilterMap`` (``application_sdk.templates.contracts``).
@@ -589,6 +589,10 @@ class GitReference(BaseModel, frozen=True):
 CONNECTION_QN_MIN_SEGMENTS = 3
 """Segments in the shortest addressable connection QN: ``default/<connector>/<id>``."""
 
+_CONNECTION_ADMINS_MAX = 10000
+"""Bound on each ``admin_*`` list of a Connection, generous enough for any real
+connection while keeping the list inside Temporal's payload limit."""
+
 
 def connection_qualified_name_defect(qualified_name: str) -> str | None:
     """Why *qualified_name* cannot address a Connection, or ``None`` when it can.
@@ -683,9 +687,15 @@ class ConnectionAttributes(BaseModel, frozen=True):
     name: str = ""
     connector_name: str | None = None
     category: str | None = None
-    admin_users: list[str] | None = Field(default_factory=list)
-    admin_roles: list[str] | None = Field(default_factory=list)
-    admin_groups: list[str] | None = Field(default_factory=list)
+    admin_users: Annotated[list[str], MaxItems(_CONNECTION_ADMINS_MAX)] | None = Field(
+        default_factory=list
+    )
+    admin_roles: Annotated[list[str], MaxItems(_CONNECTION_ADMINS_MAX)] | None = Field(
+        default_factory=list
+    )
+    admin_groups: Annotated[list[str], MaxItems(_CONNECTION_ADMINS_MAX)] | None = Field(
+        default_factory=list
+    )
 
     model_config = ConfigDict(
         frozen=True,
