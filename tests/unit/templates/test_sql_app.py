@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import asyncio
 import json
+from decimal import Decimal
 from typing import Any, ClassVar
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import orjson
 import psycopg2.errors
 import pytest
 
@@ -284,6 +286,34 @@ class TestExtractTasks:
         assert len(lines) == 2
         # Raw JSONL contains the verbatim SQL row dicts — no asset wrapping
         assert json.loads(lines[0]) == {"database_name": "db1"}
+
+    async def test_extract_keeps_decimal_digits_and_non_finite_values(
+        self, app, tmp_path
+    ):
+        # Raw JSONL is the verbatim stream change detection compares: a
+        # NUMERIC past 2**53 must keep its digits and NaN must not read as
+        # SQL NULL.
+        rows = [
+            {
+                "database_name": "db1",
+                "big": Decimal("9007199254740993"),
+                "nan": Decimal("NaN"),
+                "missing": None,
+            }
+        ]
+        input_ = _make_task_input(output_path=str(tmp_path))
+
+        with patch.object(app, "_init_sql_client", side_effect=_mock_init_client(rows)):
+            await app.extract_databases(input_)
+
+        raw_file = tmp_path / "raw" / "database" / "records.json"
+        record = orjson.loads(raw_file.read_bytes().splitlines()[0])
+        assert record == {
+            "database_name": "db1",
+            "big": 9007199254740993,
+            "nan": "NaN",
+            "missing": None,
+        }
 
     async def test_extract_no_sql_returns_zero(self, app):
         app.fetch_database_sql = ""

@@ -65,6 +65,7 @@ from typing import Any, ClassVar, Protocol, runtime_checkable
 
 import orjson
 
+from application_sdk.clients.sql_typecasters import _tolerant_utf8_decode
 from application_sdk.common.entity_envelope import (
     DEFAULT_ENVELOPE,
     EntityDecorations,
@@ -156,7 +157,29 @@ def orjson_default(obj: Any) -> Any:
     ``list``, ``dict``, ``datetime``, ``date``, ``time``, ``UUID`` and
     ``dataclass`` instances. SQL drivers commonly return ``Decimal`` for
     numeric columns and occasionally ``bytes`` for blob columns; both fall
-    back to a JSON-safe representation here.
+    back to a JSON-safe representation here. Every SQL row the SDK streams to
+    raw JSONL goes through this function, so it must not change a value's
+    digits or make a value look like SQL NULL.
+
+    ``Decimal`` keeps its exact value:
+
+    - A value whose shortest ``float`` text reads back as the same number
+      (``1.5``, ``0.1``, ``42``) is returned as that ``float``, so its bytes
+      are what they always were.
+    - A finite value a ``float`` would change (an integer past 2**53, a
+      fraction with more than 17 significant digits) is written as a JSON
+      number with the ``Decimal``'s own digits. orjson reads an integer of
+      that kind back as the exact ``int``.
+    - ``NaN``, ``sNaN``, ``Infinity`` and ``-Infinity`` have no JSON number,
+      and a value beyond the ``float`` range is one no JSON reader the SDK
+      uses can parse as a number, so these are written as their ``str()``
+      text (``"NaN"``, ``"Infinity"``, ``"1E+400"``) — never ``null``, which is
+      what SQL NULL looks like.
+
+    ``bytes`` decode as UTF-8 through the same tolerant decoder the SQL
+    clients use (:mod:`application_sdk.clients.sql_typecasters`): a byte that
+    is not valid UTF-8 becomes ``U+FFFD`` and emits that module's rate-limited
+    WARNING, so the loss is visible in the logs rather than only in the data.
 
     Raises:
         UnserializableValue: *obj* is none of those — a ``TypeError`` subclass,
@@ -164,11 +187,34 @@ def orjson_default(obj: Any) -> Any:
             :func:`entity_bytes` to attribute.
     """
     if isinstance(obj, Decimal):
-        return float(obj)
+        return _decimal_to_json(obj)
     if isinstance(obj, (bytes, bytearray)):
-        return obj.decode("utf-8", errors="replace")
+        return _tolerant_utf8_decode(obj)[0]
     # A TypeError as well as an AppError: orjson's default= protocol requires it.
     raise UnserializableValue(type(obj).__name__)
+
+
+def _decimal_to_json(value: Decimal) -> float | str | orjson.Fragment:
+    """Render *value* for :func:`orjson_default` without changing what it says.
+
+    See :func:`orjson_default` for the three cases. The ``float`` case is
+    checked by reading orjson's own output for the ``float`` (its shortest
+    round-trip text, which ``repr`` matches) back as a ``Decimal``: equal means
+    the bytes written already state the exact value.
+    """
+    if not value.is_finite():
+        return str(value)
+    as_float = float(value)
+    if as_float in (float("inf"), float("-inf")):
+        # Finite as a Decimal, but past the float range: orjson.loads rejects
+        # such a number outright, which would make the whole JSONL line
+        # unreadable.
+        return str(value)
+    if Decimal(repr(as_float)) == value:
+        return as_float
+    # str() of a finite Decimal is always a valid JSON number ("1E+2",
+    # "0E-7", "-0.1"), so the fragment cannot corrupt the document.
+    return orjson.Fragment(str(value))
 
 
 def _set_connection_name(asset: object, connection_name: str) -> None:
