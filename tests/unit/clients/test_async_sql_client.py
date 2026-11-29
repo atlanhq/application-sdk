@@ -5,7 +5,10 @@ import pytest
 
 from application_sdk.clients.models import DatabaseConfig
 from application_sdk.clients.sql import AsyncBaseSQLClient
-from application_sdk.clients.sql_errors import SqlPandasResultError
+from application_sdk.clients.sql_errors import (
+    SqlDuplicateColumnError,
+    SqlPandasResultError,
+)
 from tests.unit._doubles import StopConnect, record_connect_params
 
 
@@ -371,6 +374,89 @@ async def test_run_query_wrap_is_retryable_client_side(
             pass
 
     assert exc_info.value.effective_retryable is True
+
+
+# ---------- duplicate column names (FND-5456) ----------
+
+
+def _sqlite_result(query: str) -> MagicMock:
+    """A result whose ``keys()`` and rows come from running ``query`` on stock
+    sqlite3. No async sqlite driver is installed, so the async connection is
+    still a double; the column names it reports are SQLAlchemy's own."""
+    from sqlalchemy import create_engine
+
+    # exec_driver_sql, not text(): the tests patch sqlalchemy.text.
+    with create_engine("sqlite://").connect() as connection:
+        real = connection.exec_driver_sql(query)
+        keys = list(real.keys())
+        rows = real.fetchall()
+    result = MagicMock()
+    result.keys.side_effect = lambda: keys
+    result.cursor = MagicMock()
+    result.cursor.fetchmany = MagicMock(side_effect=[rows, []])
+    result.fetchmany = AsyncMock(side_effect=[rows, []])
+    return result
+
+
+def _point_at(
+    result: MagicMock,
+    client: AsyncBaseSQLClient,
+    engine_with_connection: tuple[Any, Any, Any],
+    server_side: bool,
+) -> None:
+    mock_engine, mock_connection, mock_connection_with_options = engine_with_connection
+    client.engine = mock_engine
+    client.use_server_side_cursor = server_side
+    mock_connection.execute = AsyncMock(return_value=result)
+    mock_connection_with_options.stream = AsyncMock(return_value=result)
+
+
+@pytest.mark.parametrize("server_side", [False, True])
+@patch("sqlalchemy.text", side_effect=lambda q: q)  # type: ignore
+async def test_run_query_yields_rows_for_distinct_column_names(
+    mock_text: MagicMock,
+    server_side: bool,
+    async_sql_client: AsyncBaseSQLClient,
+    mock_async_engine_with_connection,
+):
+    _point_at(
+        _sqlite_result("SELECT 1 AS id, 'x' AS name"),
+        async_sql_client,
+        mock_async_engine_with_connection,
+        server_side,
+    )
+
+    rows = [
+        row async for batch in async_sql_client.run_query("SELECT ...") for row in batch
+    ]
+
+    assert rows == [{"id": 1, "name": "x"}]
+
+
+@pytest.mark.parametrize("server_side", [False, True])
+@patch("sqlalchemy.text", side_effect=lambda q: q)  # type: ignore
+async def test_run_query_raises_on_duplicate_column_names(
+    mock_text: MagicMock,
+    server_side: bool,
+    async_sql_client: AsyncBaseSQLClient,
+    mock_async_engine_with_connection,
+):
+    """A repeated column name would keep one value under the shared key and
+    drop the other; run_query raises a typed, non-retryable error naming it,
+    not the retryable SqlPandasResultError that wraps driver failures."""
+    _point_at(
+        _sqlite_result("SELECT 't1' AS name, 'c1' AS name, 1 AS other"),
+        async_sql_client,
+        mock_async_engine_with_connection,
+        server_side,
+    )
+
+    with pytest.raises(SqlDuplicateColumnError) as exc_info:
+        async for _ in async_sql_client.run_query("SELECT ..."):
+            pass
+
+    assert exc_info.value.duplicate_columns == ("name",)
+    assert exc_info.value.effective_retryable is False
 
 
 _IAM_URL = "postgresql+psycopg://u:{token}@127.0.0.1:1/db"

@@ -240,6 +240,8 @@ Key changes:
 - `@task` decorator instead of `@activity.defn` + manual `execute_activity_method`
 - Override `run()` to customize orchestration (default: parallel extract of all metadata types, then transform through the `map_*` functions)
 
+Every column a `fetch_*_sql` query selects must have its own name. `run_query` keys each row by column name (lower-cased by `BaseSQLClient`), so a join that selects `t.name` and `c.name` without aliases used to come back with one `name` and the other value silently dropped. It now raises `SqlDuplicateColumnError` (from `application_sdk.clients.sql_errors`, not retryable) naming the repeated columns. Alias them: `SELECT t.name AS table_name, c.name AS column_name ...`.
+
 ---
 
 ## Step 2: Upgrade SQL Query Extraction
