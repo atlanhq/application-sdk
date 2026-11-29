@@ -521,6 +521,13 @@ class TestPutJson:
             raw = await _get_bytes(key, store)
             assert raw == orjson.dumps(value), f"serialisation mismatch for key={key!r}"
 
+    async def test_writes_tuples_as_arrays(self, store) -> None:
+        """A tuple keeps its items, so it is written, not refused: apps pass
+        pydantic ``Tuple`` fields through ``model_dump()`` (FND-5458 audit)."""
+        await put_json("tuples.json", {"cands": [("g", "q", "t")]}, store)
+        raw = await _get_bytes("tuples.json", store)
+        assert orjson.loads(raw) == {"cands": [["g", "q", "t"]]}
+
     @pytest.mark.parametrize(
         ("value", "path"),
         [
@@ -529,7 +536,7 @@ class TestPutJson:
             ),
             pytest.param({"d": Decimal("1.5")}, "$.d", id="decimal"),
             pytest.param({"ratio": math.nan}, "$.ratio", id="nan"),
-            pytest.param({"pair": (1, 2)}, "$.pair", id="tuple"),
+            pytest.param({"pairs": [("a", math.inf)]}, "$.pairs[0][1]", id="in-tuple"),
         ],
     )
     async def test_refuses_non_json_value_before_writing(

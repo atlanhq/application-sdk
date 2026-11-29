@@ -225,11 +225,13 @@ _JSON_INT_MAX = 2**64 - 1
 def _first_non_json_value(value: object) -> tuple[str, str] | None:
     """Return ``(path, type name)`` of the first value JSON cannot carry unchanged.
 
-    JSON values are ``dict`` (``str`` keys), ``list``, ``str``, ``int`` in the
-    64-bit range, finite ``float``, ``bool`` and ``None``; subclasses of those
-    count, as for the stdlib encoder. Everything else is refused, including
-    values an encoder would accept by changing them: a ``datetime`` becomes a
-    string, ``NaN`` becomes ``null``, a ``tuple`` comes back a ``list``.
+    JSON values are ``dict`` (``str`` keys), ``list`` or ``tuple``, ``str``,
+    ``int`` in the 64-bit range, finite ``float``, ``bool`` and ``None``;
+    subclasses of those count, as for the stdlib encoder. A ``tuple`` is
+    written as an array with the same items: only the container type is lost,
+    and apps rely on it (pydantic ``Tuple`` fields through ``model_dump()``).
+    Everything else is refused, including values an encoder would accept by
+    changing them: a ``datetime`` becomes a string, ``NaN`` becomes ``null``.
     """
     stack: list[tuple[str, object]] = [("$", value)]
     while stack:
@@ -239,7 +241,7 @@ def _first_non_json_value(value: object) -> tuple[str, str] | None:
                 if not isinstance(key, str):
                     return path, f"{type(key).__name__} (dict key)"
                 stack.append((f"{path}.{key}", child))
-        elif isinstance(item, list):
+        elif isinstance(item, (list, tuple)):
             stack.extend((f"{path}[{i}]", child) for i, child in enumerate(item))
         elif (problem := _scalar_problem(item)) is not None:
             return path, problem

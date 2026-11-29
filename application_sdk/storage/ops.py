@@ -1013,7 +1013,7 @@ async def put_json(
 
     Raises:
         NonJsonValueError: If *obj* holds a non-JSON value (``datetime``,
-            ``Decimal``, ``NaN``, a ``tuple``...); raised before any write.
+            ``Decimal``, ``NaN``...); raised before any write.
             The same rule the state store's ``save`` and pub/sub ``publish``
             apply.
         StorageError: If the write fails.
