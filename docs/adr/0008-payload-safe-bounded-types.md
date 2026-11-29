@@ -103,7 +103,7 @@ Automatically split large payloads into chunks, reassemble transparently.
 - Payload issues caught at import time, not production runtime
 - Clear error messages with actionable fixes
 - `FileReference` pattern encourages proper handling of large data
-- `MaxItems` bounds are enforced on validation, so an oversized collection fails where it is built
+- Zero runtime validation overhead
 
 **Negative:**
 - More verbose type annotations for collections
@@ -116,6 +116,6 @@ Automatically split large payloads into chunks, reassemble transparently.
 
 **`validate_payload_safety()`**: called by `Input.__init_subclass__()` and `Output.__init_subclass__()`. Checks each field, and the fields of any `BaseModel` or dataclass used as a field type, recursively (a recursive model is checked once); respects `allow_unbounded_fields=True`, and a nested model's `_allow_unbounded_fields` for that model's own fields.
 
-**`MaxItems`** (`application_sdk/contracts/types.py`): `@dataclass(frozen=True)` constraint used with `Annotated`. The payload-safety check reads it at class-definition time, and its `__get_pydantic_core_schema__` applies the limit as pydantic `max_length` to the collection (or each collection member of a union), so validating more than `limit` items raises `ValidationError`. It has no effect on a non-collection type, nor when the bare class is used as metadata (`BoundedList`, `BoundedDict`).
+**`MaxItems`** (`application_sdk/contracts/types.py`): `@dataclass(frozen=True)` constraint marker used with `Annotated`. A design-time declaration: payload safety reads it, but a payload that exceeds it is not rejected on validation. What matters at runtime is the encoded size against Temporal's payload limit, not the item count.
 
 **`FileReference`** (`application_sdk/contracts/types.py`): frozen Pydantic `BaseModel` with fields `local_path`, `storage_path`, `is_durable`, `file_count`, and `tier (StorageTier)`. Store large data via `application_sdk.storage.upload_file()` and pass only the reference through Temporal. For the two-store routing of `FileReference` (task-to-task, customer-owned `objectstore`) and `App.upload()` (app-to-app, Atlan-owned `atlan-objectstore`), see [ADR-0014](0014-two-store-storage-architecture.md).

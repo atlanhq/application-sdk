@@ -98,7 +98,7 @@ class BatchInput(Input):
     ids: Annotated[list[str], MaxItems(500)]
 ```
 
-`MaxItems` is checked twice. The payload-safety check reads it at class-definition time to confirm the collection is bounded, and pydantic enforces it as `max_length` when a payload is validated: constructing or decoding the contract with more than `N` items raises `ValidationError`, where the oversized list is built, instead of failing later when Temporal rejects the payload. The JSON schema carries it as `maxItems` (`maxProperties` for a dict). On a type that is not a collection (`str`, `int`, a model) `MaxItems` has no effect. Choose the bound to fit Temporal's 2 MB limit.
+`MaxItems` is a design-time declaration: the payload-safety check reads it at class-definition time to confirm the collection is bounded, but a payload is not rejected at runtime for exceeding it. Choose the bound to fit Temporal's 2 MB limit.
 
 ### TreeSelection
 

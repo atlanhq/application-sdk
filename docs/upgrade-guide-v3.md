@@ -794,7 +794,7 @@ Forbidden field types (raise `PayloadSafetyError` at class definition):
 - Any of the above inside a nested `BaseModel` or dataclass field type
 
 Safe alternatives:
-- `Annotated[list[T], MaxItems(N)]` for bounded lists (enforced on validation: more than `N` items raises `ValidationError`)
+- `Annotated[list[T], MaxItems(N)]` for bounded lists
 - `FileReference` for large data (stored in object store, not in-memory)
 - `allow_unbounded_fields=True` escape hatch (use sparingly)
 

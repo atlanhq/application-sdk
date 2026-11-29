@@ -434,8 +434,8 @@ that shape validate unchanged. Unlike ``dict[str, Any]`` it is payload-safe: eve
 level is bounded (1000 children per node) and every leaf must be a dict, so a
 non-tree value is a validation error instead of an arbitrary payload.
 
-Like every ``MaxItems`` bound, the limit is enforced when a payload is validated:
-a node with more than 1000 children is a validation error.
+Like every ``MaxItems`` bound, the limit is a design-time declaration that the
+payload-safety check reads; it is not enforced when a payload is validated.
 
 Use it for arbitrary-depth tree selections. For flat database/schema filters use
 ``FilterMap`` (``application_sdk.templates.contracts``).

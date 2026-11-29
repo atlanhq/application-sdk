@@ -63,7 +63,7 @@ import sys
 import types
 import typing
 import warnings
-from collections.abc import Callable, Iterable
+from collections.abc import Iterable
 from dataclasses import dataclass, is_dataclass
 from enum import StrEnum
 from typing import (
@@ -81,8 +81,8 @@ from typing import (
 
 import orjson
 import typing_extensions
-from pydantic import BaseModel, ConfigDict, Field, GetCoreSchemaHandler, model_validator
-from pydantic_core import CoreSchema, PydanticUndefined
+from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic_core import PydanticUndefined
 
 from application_sdk import _deprecation
 from application_sdk._logging import get_logger
@@ -118,58 +118,9 @@ __all__ = [
 _logger = get_logger(__name__)
 
 
-_CoreSchemaHook = Callable[[object, GetCoreSchemaHandler], CoreSchema]
-
-
-def _no_bound(source: object, handler: GetCoreSchemaHandler) -> CoreSchema:
-    """Schema for a collection marked with the bare ``MaxItems`` class: no limit."""
-    return handler(source)
-
-
-def _bound_collections(source: object, limit: int) -> object:
-    """*source* with ``max_length=limit`` on it, or on each collection in a union.
-
-    Only a collection takes the bound. ``MaxItems`` on anything else was always
-    inert, and stays so: pydantic would read ``max_length`` on a ``str`` as a
-    character limit and refuse it on an ``int`` or a model at every validation.
-    """
-    if _collection_kind(source) is not None or source in _BARE_ACCEPTED:
-        return Annotated[source, Field(max_length=limit)]
-    if get_origin(source) is Annotated:
-        inner, *metadata = get_args(source)
-        return Annotated[(_bound_collections(inner, limit), *metadata)]
-    if isinstance(source, types.UnionType) or get_origin(source) is typing.Union:
-        members = tuple(_bound_collections(arg, limit) for arg in get_args(source))
-        return typing.Union[members]
-    return source
-
-
-class _MaxItemsSchemaHook:
-    """``MaxItems.__get_pydantic_core_schema__``: applies the limit as ``max_length``.
-
-    A descriptor rather than a method because ``BoundedList`` and ``BoundedDict``
-    put the ``MaxItems`` class itself, not an instance, in ``Annotated``. Pydantic
-    calls the hook it finds on whatever the metadata is, and a plain method looked
-    up on the class would be called without ``self``. The class carries no limit,
-    so it gets a hook that applies none.
-    """
-
-    def __get__(
-        self, instance: "MaxItems | None", owner: object = None
-    ) -> _CoreSchemaHook:
-        if instance is None:
-            return _no_bound
-        limit = instance.limit
-
-        def hook(source: object, handler: GetCoreSchemaHandler) -> CoreSchema:
-            return handler(_bound_collections(source, limit))
-
-        return hook
-
-
 @dataclass(frozen=True)
 class MaxItems:
-    """Maximum collection size, checked at declaration and enforced on validation.
+    """Constraint marker indicating maximum collection size.
 
     Use with Annotated to declare bounded collections in contracts:
 
@@ -177,17 +128,14 @@ class MaxItems:
             settings: Annotated[dict[str, str], MaxItems(100)]
             items: Annotated[list[Record], MaxItems(1000)]
 
-    The payload-safety check reads it at class-definition time to confirm the
-    collection is bounded, and pydantic enforces it as ``max_length``: validating
-    a collection with more than ``limit`` items raises ``ValidationError``, so an
-    oversized payload fails where it is built rather than when Temporal rejects it.
-    The JSON schema carries it as ``maxItems`` (``maxProperties`` for a dict).
+    A design-time declaration: the payload-safety check reads it at
+    class-definition time to confirm the collection is bounded. It is not
+    enforced when a payload is validated, so a payload that exceeds it but stays
+    inside Temporal's payload limit is accepted.
     """
 
     limit: int
     """Maximum number of items allowed in the collection."""
-
-    __get_pydantic_core_schema__ = _MaxItemsSchemaHook()
 
 
 # =============================================================================

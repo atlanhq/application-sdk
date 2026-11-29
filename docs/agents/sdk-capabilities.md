@@ -4188,7 +4188,7 @@ Typed Pydantic Input/Output base classes, payload safety, storage and type helpe
 - **Import:** `from application_sdk.contracts import MaxItems`
 - **Also importable from:** `application_sdk.contracts.base`, `application_sdk.contracts.types`
 - **Signature:** `class MaxItems(limit: int)`
-- **Summary:** Maximum collection size, checked at declaration and enforced on validation.
+- **Summary:** Constraint marker indicating maximum collection size.
 - **Defined in:** `application_sdk/contracts/base.py`
 
 #### `MergeFetchFailuresInput`
