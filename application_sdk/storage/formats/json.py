@@ -22,13 +22,15 @@ from application_sdk.storage.formats.utils import (
 if TYPE_CHECKING:
     import pandas as pd
 
-from application_sdk.storage.formats import Reader, Writer
+from application_sdk.storage.formats import (
+    Reader,  # noqa: F401 — importable from here in past releases
+    Writer,
+    _DataFrameFileReader,
+)
 from application_sdk.storage.formats.format_errors import (
     FormatPathRequiredError,
     FormatReadError,
-    ReaderClosedError,
     SingleFilePathWithFileNamesError,
-    UnsupportedDataframeTypeError,
 )
 
 __all__ = [
@@ -40,7 +42,7 @@ __all__ = [
 logger = get_logger(__name__)
 
 
-class JsonFileReader(Reader):
+class JsonFileReader(_DataFrameFileReader):
     """JSON File Reader class to read data from JSON files using orjson.
 
     Supports reading both single files and directories containing multiple JSON files.
@@ -145,46 +147,6 @@ class JsonFileReader(Reader):
                 stacklevel=2,
             )
             self.dataframe_type = DataframeType.pandas
-
-    async def read(self) -> "pd.DataFrame":
-        """Read the data from the JSON files and return as a single DataFrame.
-
-        Returns:
-            pd.DataFrame: Combined dataframe from JSON files.
-
-        Raises:
-            ValueError: If the reader has been closed or dataframe_type is unsupported.
-        """
-        if self._is_closed:
-            raise ReaderClosedError()
-
-        if self.dataframe_type == DataframeType.pandas:
-            return await self._get_dataframe()
-        else:
-            raise UnsupportedDataframeTypeError(observed_type=str(self.dataframe_type))
-
-    def read_batches(
-        self,
-    ) -> AsyncIterator["pd.DataFrame"]:
-        """Read the data from the JSON files as batched pandas DataFrames.
-
-        Files are read line-by-line via orjson; each yielded batch is a
-        ``pd.DataFrame`` of up to ``chunk_size`` rows. Peak memory is bounded
-        to one batch at a time — the file never fully materialises.
-
-        Returns:
-            AsyncIterator[pd.DataFrame]: Async iterator of pandas DataFrames.
-
-        Raises:
-            ValueError: If the reader has been closed or dataframe_type is unsupported.
-        """
-        if self._is_closed:
-            raise ReaderClosedError()
-
-        if self.dataframe_type == DataframeType.pandas:
-            return self._get_batched_dataframe()
-        else:
-            raise UnsupportedDataframeTypeError(observed_type=str(self.dataframe_type))
 
     async def _get_batched_dataframe(
         self,

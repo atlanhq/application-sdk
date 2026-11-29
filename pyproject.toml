@@ -314,6 +314,9 @@ test-integration = "pytest tests/integration/ -m integration -v --timeout=120"
 # only as a 64 MiB nightly smoke (schedule.yaml); volume runs are manual.
 # Size via ATLAN_LOAD_TEST_SIZE_MIB (default 1024; 51200 = 50 GiB). See tests/load/README.md.
 load-test-storage = "pytest tests/load -m load -v -s --timeout=0"
+# Must-kill mutations of runtime-critical seams (FND-5484); CI runs it nightly
+# (schedule.yaml). Extra args pass through: `--only <id>`, `--list`.
+mutation-smoke = "python .github/scripts/mutation_smoke.py"
 # Re-render the golden fixtures built from a toolkit contract; the freshness
 # test fails with this command when the checked-in copy is stale (FND-4680).
 regen-test-fixtures = "python -m tests.regen_fixtures"

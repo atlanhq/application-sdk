@@ -153,6 +153,12 @@ uv run poe test-integration
 
 # CI's own driver scripts (.github/scripts/tests, its own pytest.ini)
 uv run pytest .github/scripts/tests
+
+# Mutation smoke, as the nightly job runs it (~10 min): each seam in
+# .github/scripts/mutation_smoke_seams.json must make a unit test fail.
+# It edits source files in place and restores them; --only runs one entry.
+uv run poe mutation-smoke
+uv run poe mutation-smoke --only main-api-key
 ```
 
 Measure coverage with `--cov`, not `coverage run -m pytest`: `coverage run` traces only the parent process, so the xdist workers' coverage is lost. Leave out `--capture=no` and `--log-cli-level`: xdist ignores the first in its workers, and live logging cost 42% of the wall time. The exact per-leg command CI builds (socket guard, timeouts, durations) is `.github/scripts/unit_test_command.py`.

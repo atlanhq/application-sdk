@@ -116,6 +116,12 @@
   - Mock external dependencies
   - Assert the failure you expect, not just that something raised. `pytest.raises(Exception)` is refused by ruff (`B017`), and `pytest.raises(ValueError)`, `OSError` or another broad type with no `match=` by `PT011`. Name the concrete type, or add `match=` with the part of the message that names the cause; for a wrapped failure, also check `.cause` / `__cause__`. Where the message differs by platform (an `OSError` from the OS), assert `errno` instead and mark the line `# noqa: PT011`
 
+- **Mutation smoke: tests that can fail (FND-5484)**
+  - Coverage shows a line ran, not that a test would notice it breaking: an argument computed and then not passed, or a test that asserts only a mock's own return value, both count as covered. `.github/scripts/mutation_smoke_seams.json` lists one-line mutations of runtime-critical seams (Temporal client arguments, IAM token arguments, activity dispatch timeouts, redaction branches, storage integrity and path guards). The nightly `mutation-smoke` job in `schedule.yaml` applies each one, runs the entry's unit tests, and fails if any mutation survives.
+  - Every entry is must-kill. When one survives, strengthen the test (assert the call arguments, not just the mocked return value); never delete the entry or weaken the mutation to make it pass.
+  - When you move or rewrite a listed line, update its `old` text in the same PR. `pytest .github/scripts/tests` (`test_mutation_smoke.py`) checks every entry against the tree, so a stale entry fails on the PR that moved it, not on the next night's run.
+  - To add a seam: an `id`, the `file`, the exact `old` text (with `occurrences` when it appears more than once, as in the worker and combined copies in `main.py`), the `new` text, the narrowest `tests` paths that cover it, and a one-line `why`. Run `uv run poe mutation-smoke --only <id>` and confirm it reports `killed` before adding it.
+
 - **Test Categories**
   - Unit Tests: Test individual components in isolation
   - Integration Tests: Test component interactions

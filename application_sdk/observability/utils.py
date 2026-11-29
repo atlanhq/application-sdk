@@ -1,4 +1,5 @@
 # conformance: ignore[L002] self_failure_logger must be stdlib: a failing OTel sink logging through get_logger would recurse into itself
+import asyncio
 import logging
 import os
 import threading
@@ -322,3 +323,25 @@ def build_otel_resource(extra_attrs: dict[str, str] | None = None) -> Resource:
     if extra_attrs:
         resource_attributes.update(extra_attrs)
     return Resource.create(resource_attributes)
+
+
+def running_loop_or_none() -> asyncio.AbstractEventLoop | None:
+    """The event loop the calling thread is running, or ``None``.
+
+    SDK-internal (not in ``__all__``): the one running-loop probe, shared by
+    observability's flush paths and the testing harness's sync bridge.
+
+    :func:`asyncio.get_running_loop` is the only way to ask, and it answers "no"
+    by raising, so the ``except`` here is the negative answer rather than a
+    swallowed failure — there is nothing to log and nothing to recover from.
+    """
+    try:
+        return asyncio.get_running_loop()
+    except RuntimeError:
+        # conformance: ignore[E007] the RuntimeError IS the answer "no loop is running" — asyncio offers no non-raising query, so there is no error here to log
+        return None
+
+
+def has_running_loop() -> bool:
+    """Whether the calling thread is running an asyncio event loop."""
+    return running_loop_or_none() is not None

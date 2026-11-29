@@ -58,6 +58,28 @@ jobs:
           ATLAN_LOAD_TEST_SIZE_MIB: "64"
         run: uv run pytest tests/load -m load -v --timeout=600
 
+  # Nightly mutation smoke (FND-5484): each entry in
+  # .github/scripts/mutation_smoke_seams.json breaks one runtime-critical seam
+  # (a Temporal client argument, an IAM token argument, a redaction branch)
+  # and must make a unit test fail. Coverage cannot see an argument that is
+  # computed and then not passed; this can. A survivor fails the job.
+  mutation-smoke:
+    name: Mutation smoke — nightly
+    runs-on: ubuntu-latest
+    # 30 mutations at ~10-20 s each plus one baseline run: ~10 min locally.
+    timeout-minutes: 60
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: "./.github/actions/setup-deps"
+        with:
+          checkout: "false"
+      - name: Run the mutation smoke
+        run: uv run python .github/scripts/mutation_smoke.py
+
   # Nightly real-cloud storage integration tests against main (no PR context,
   # so no change gate). Same job body as the PR run in pull_request.yaml:
   # storage-integration-reusable.yaml (FND-4928).

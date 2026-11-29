@@ -43,6 +43,7 @@ from application_sdk.app.task import task
 from application_sdk.contracts.base import Input, Output
 from application_sdk.contracts.types import FileReference, StoreTarget
 from application_sdk.errors import APP_ERROR, APP_NON_RETRYABLE
+from application_sdk.execution._temporal._activity_errors import WorkflowIdError
 from application_sdk.execution._temporal.app_workflow import (
     _create_task_activity_wrapper,
     _validate_workflow_input,
@@ -675,7 +676,7 @@ class TestAppState:
 
     def test_get_app_state_returns_value_when_set(self) -> None:
         app = self._app()
-        with mock.patch("application_sdk.app.base.activity.info") as info:
+        with mock.patch("temporalio.activity.info") as info:
             info.return_value = mock.MagicMock(workflow_id="wf-1")
             app.set_app_state("foo", 42)
             assert app.get_app_state("foo") == 42
@@ -683,14 +684,14 @@ class TestAppState:
 
     def test_set_app_state_propagates_via_task_state_accessor(self) -> None:
         app = self._app()
-        with mock.patch("application_sdk.app.base.activity.info") as info:
+        with mock.patch("temporalio.activity.info") as info:
             info.return_value = mock.MagicMock(workflow_id="wf-2")
             app.set_app_state("k", "v")
             assert TaskStateAccessor().get("k") == "v"
 
     def test_app_state_accessor_property_round_trip(self) -> None:
         app = self._app()
-        with mock.patch("application_sdk.app.base.activity.info") as info:
+        with mock.patch("temporalio.activity.info") as info:
             info.return_value = mock.MagicMock(workflow_id="wf-3")
             accessor = app.app_state
             assert isinstance(accessor, AppStateAccessor)
@@ -710,7 +711,7 @@ class TestAppState:
         # API must surface AppContextError, never that RuntimeError.
         app = self._app()
         with mock.patch(
-            "application_sdk.app.base.activity.info",
+            "temporalio.activity.info",
             side_effect=RuntimeError("Not in activity context"),
         ):
             with pytest.raises(AppContextError, match="outside of task context") as exc:
@@ -727,7 +728,7 @@ class TestAppState:
         type(info).workflow_run_id = mock.PropertyMock(
             side_effect=RuntimeError("Not in activity context")
         )
-        with mock.patch("application_sdk.app.base.activity.info", return_value=info):
+        with mock.patch("temporalio.activity.info", return_value=info):
             with pytest.raises(AppContextError, match="outside of task context"):
                 app.get_app_state("k")
             with pytest.raises(AppContextError, match="outside of task context"):
@@ -745,7 +746,7 @@ class TestAppState:
                 return_value="wf-5",
             ),
             mock.patch(
-                "application_sdk.app.base.activity.info",
+                "temporalio.activity.info",
                 side_effect=RuntimeError("Not in activity context"),
             ),
         ):
@@ -757,7 +758,7 @@ class TestAppState:
     def test_app_state_empty_run_id_raises_app_context_error(self) -> None:
         app = self._app()
         with mock.patch(
-            "application_sdk.app.base.activity.info",
+            "temporalio.activity.info",
             return_value=mock.MagicMock(workflow_id="wf-6", workflow_run_id=""),
         ):
             with pytest.raises(AppContextError, match="workflow_run_id is empty"):
@@ -782,12 +783,20 @@ class TestAppState:
 
 class TestGetExecutionIdFromTask:
     def test_wraps_activity_info_failure(self) -> None:
-        with mock.patch(
-            "application_sdk.app.base.activity.info", side_effect=RuntimeError("no act")
-        ):
+        with mock.patch("temporalio.activity.info", side_effect=RuntimeError("no act")):
             with pytest.raises(AppContextError) as exc:
                 _get_execution_id_from_task()
-            assert isinstance(exc.value.__cause__, RuntimeError)
+            # Read through get_workflow_id, the one workflow-ID reader.
+            assert isinstance(exc.value.__cause__, WorkflowIdError)
+            assert isinstance(exc.value.__cause__.__cause__, RuntimeError)
+
+    def test_empty_workflow_id_raises_app_context_error(self) -> None:
+        with mock.patch(
+            "temporalio.activity.info",
+            return_value=mock.MagicMock(workflow_id=""),
+        ):
+            with pytest.raises(AppContextError):
+                _get_execution_id_from_task()
 
 
 # =============================================================================

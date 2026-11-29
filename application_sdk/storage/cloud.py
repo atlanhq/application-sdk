@@ -81,6 +81,7 @@ from application_sdk._obstore_config import (
     build_gcs_store,
     endpoint_is_aws,
 )
+from application_sdk.common.logger import lazy_logger
 from application_sdk.storage._classify import (  # noqa: F401 — _DENIED_* importable from here in past releases
     _DENIED_ERROR_STATUS,
     _DENIED_STATUSES,
@@ -132,21 +133,9 @@ __getattr__ = _deprecation.deprecated_module_getattr(
     __name__, _DEPRECATED_CONSTANTS, remove_in="4.0.0"
 )
 
-# Lazy import: direct get_logger() at module load would create a circular
-# dependency (observability -> storage -> cloud -> observability).
-# Deferred to first log call so all modules finish loading first.
-_logger = None
-
-
-def _log():
-    global _logger
-    if _logger is None:
-        from application_sdk.observability.logger_adaptor import (  # noqa: PLC0415 — deferred to break circular import (observability ↔ storage)
-            get_logger,
-        )
-
-        _logger = get_logger(__name__)
-    return _logger
+# Lazy: a module-level get_logger() would cycle
+# (observability -> storage -> cloud -> observability).
+_log = lazy_logger(__name__)
 
 
 class CloudStore:

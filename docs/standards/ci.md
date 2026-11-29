@@ -173,6 +173,15 @@ path-filtered required checks need (see `sdk-gate.yaml` for that pattern).
 Renaming either job renames the required context: update the ruleset in the
 same change, or every PR waits on a check that never reports.
 
+One guard here reads SDK source rather than YAML: `test_mutation_smoke.py`
+checks that every entry in `.github/scripts/mutation_smoke_seams.json` still
+finds its exact `old` text in `application_sdk/`. A PR that rewrites a listed
+line fails `pytest .github/scripts/tests` with `the seam moved, update the
+entry`; update the entry in that PR. The nightly `mutation-smoke` job in
+`schedule.yaml` then applies each mutation and fails if a test does not notice
+it. What the seams are and how to add one: `docs/standards/testing.md`
+(Mutation smoke).
+
 ## pyright on `.github/scripts`: a baseline that only shrinks
 
 `[tool.pyright]` excludes `.github/**`, so the pre-commit pyright hook (the
