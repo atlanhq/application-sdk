@@ -200,7 +200,9 @@ async def wait_if_pod_restarted(shutdown_event: asyncio.Event) -> None:
 
     Call this after the health server is serving and signal handlers are
     installed, and before anything builds a worker: the process is up and
-    answering probes while it waits, but it has no pollers.
+    answering probes while it waits, but it has no pollers. Worker and combined
+    mode both call it; in combined mode it holds only the worker, and the
+    handler's HTTP routes keep serving while it waits.
 
     Returns when the worker should proceed. A shutdown requested while waiting
     also returns; the caller sees it on ``shutdown_event`` as it would anywhere

@@ -13,10 +13,9 @@
   "mutations": [
     {
       "id": "main-api-key",
-      "file": "application_sdk/main.py",
-      "old": "            api_key=key,\n            tls_enabled",
-      "new": "            api_key=None,\n            tls_enabled",
-      "occurrences": 2,
+      "file": "application_sdk/execution/_temporal/auth.py",
+      "old": "        api_key=api_key,\n        tls_enabled=settings.tls_enabled,",
+      "new": "        api_key=None,\n        tls_enabled=settings.tls_enabled,",
       "tests": [
         "tests/unit/test_main.py",
         "tests/unit/test_main_binding_secrets.py",
@@ -27,9 +26,8 @@
     {
       "id": "main-tls-enabled",
       "file": "application_sdk/main.py",
-      "old": "            api_key=key,\n            tls_enabled=config.tls_enabled,",
-      "new": "            api_key=key,\n            tls_enabled=False,",
-      "occurrences": 2,
+      "old": "        namespace=config.temporal_namespace,\n        data_converter=data_converter,\n        tls_enabled=config.tls_enabled,",
+      "new": "        namespace=config.temporal_namespace,\n        data_converter=data_converter,\n        tls_enabled=False,",
       "tests": [
         "tests/unit/test_main.py",
         "tests/unit/test_main_binding_secrets.py",
@@ -40,9 +38,8 @@
     {
       "id": "main-tls-domain",
       "file": "application_sdk/main.py",
-      "old": "            tls_domain=config.tls_domain,\n            enable_prometheus",
-      "new": "            tls_domain=None,\n            enable_prometheus",
-      "occurrences": 2,
+      "old": "        tls_domain=config.tls_domain,\n        auth=TemporalAuthConfig(",
+      "new": "        tls_domain=None,\n        auth=TemporalAuthConfig(",
       "tests": [
         "tests/unit/test_main.py",
         "tests/unit/test_main_binding_secrets.py",
@@ -53,9 +50,8 @@
     {
       "id": "main-namespace",
       "file": "application_sdk/main.py",
-      "old": "            config.temporal_namespace,\n            data_converter=data_converter,",
-      "new": "            'default',\n            data_converter=data_converter,",
-      "occurrences": 2,
+      "old": "        namespace=config.temporal_namespace,\n        data_converter=data_converter,\n        tls_enabled=config.tls_enabled,",
+      "new": "        namespace='default',\n        data_converter=data_converter,\n        tls_enabled=config.tls_enabled,",
       "tests": [
         "tests/unit/test_main.py",
         "tests/unit/test_main_binding_secrets.py",
@@ -66,9 +62,8 @@
     {
       "id": "main-data-converter",
       "file": "application_sdk/main.py",
-      "old": "            data_converter=data_converter,\n            api_key=key,",
-      "new": "            data_converter=None,\n            api_key=key,",
-      "occurrences": 2,
+      "old": "        namespace=config.temporal_namespace,\n        data_converter=data_converter,\n        tls_enabled=config.tls_enabled,",
+      "new": "        namespace=config.temporal_namespace,\n        data_converter=None,\n        tls_enabled=config.tls_enabled,",
       "tests": [
         "tests/unit/test_main.py",
         "tests/unit/test_main_binding_secrets.py",

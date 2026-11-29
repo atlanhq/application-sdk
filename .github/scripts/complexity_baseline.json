@@ -196,16 +196,6 @@
       "DaprCredentialVault._fetch_credential_config"
     ]
   },
-  "application_sdk/main.py": {
-    "C901": [
-      "run_combined_mode",
-      "run_worker_mode"
-    ],
-    "PLR0915": [
-      "run_combined_mode",
-      "run_worker_mode"
-    ]
-  },
   "application_sdk/observability/_objectstore_metric_exporter.py": {
     "C901": [
       "_serialize_metrics_data"

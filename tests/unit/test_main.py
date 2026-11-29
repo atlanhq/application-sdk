@@ -1163,6 +1163,55 @@ class TestRunWorkerMode:
         with patch.object(asyncio.Event, "wait", new=AsyncMock(return_value=None)):
             yield
 
+    async def test_handler_less_app_gets_a_bare_default_handler(
+        self, worker_patches
+    ) -> None:
+        """FND-4097: worker mode used to pass ``handler=None`` for an app with no
+        Handler; it now passes ``DefaultHandler()``, as combined mode does.
+
+        ``create_worker`` treats the two alike only for the *exact* type: a bare
+        ``DefaultHandler`` keeps the preflight gate non-blocking and skips SDR
+        (``test_worker.py::test_sdr_skipped_for_bare_default_handler``). Anything
+        else here would register SDR and fake a green ``sdr:test_auth``.
+        """
+        from application_sdk.handler.base import DefaultHandler
+
+        with (
+            patch("application_sdk.main.load_handler_class", return_value=None),
+            patch(
+                "application_sdk.execution._temporal.worker.create_worker",
+                return_value=_make_async_cm(),
+            ) as create_worker,
+            patch.object(asyncio.Event, "wait", new=AsyncMock(return_value=None)),
+        ):
+            await run_worker_mode(AppConfig(mode="worker", app_module="pkg:FakeApp"))
+
+        handler = create_worker.call_args.kwargs["handler"]
+        assert type(handler) is DefaultHandler
+        # Worker-only mode has no /metrics route, so it pushes instead.
+        assert create_worker.call_args.kwargs["enable_pushgateway"] is True
+
+    async def test_app_handler_is_passed_through_to_the_worker(
+        self, worker_patches
+    ) -> None:
+        """An app that ships a Handler gets that instance, so SDR registers."""
+        from application_sdk.handler.base import DefaultHandler
+
+        class _AppHandler(DefaultHandler):
+            pass
+
+        with (
+            patch("application_sdk.main.load_handler_class", return_value=_AppHandler),
+            patch(
+                "application_sdk.execution._temporal.worker.create_worker",
+                return_value=_make_async_cm(),
+            ) as create_worker,
+            patch.object(asyncio.Event, "wait", new=AsyncMock(return_value=None)),
+        ):
+            await run_worker_mode(AppConfig(mode="worker", app_module="pkg:FakeApp"))
+
+        assert type(create_worker.call_args.kwargs["handler"]) is _AppHandler
+
     async def test_runs_through_to_completion(self, worker_patches) -> None:
         """Worker mode wires infra, loads app, creates client, awaits shutdown."""
         cfg = AppConfig(mode="worker", app_module="pkg:FakeApp")
@@ -1316,6 +1365,40 @@ class TestRunWorkerMode:
             await run_worker_mode(cfg)
         auth_manager.acquire_initial_token.assert_awaited_once()
         auth_manager.start_background_refresh.assert_called_once()
+        auth_manager.shutdown.assert_awaited_once()
+
+    async def test_a_dapr_close_failure_still_flushes_and_stops_token_refresh(
+        self, worker_patches, auth_manager, wait_patch
+    ) -> None:
+        """A raise from ``close_infrastructure`` must not skip the later steps.
+
+        Otherwise a direct caller whose loop outlives the call keeps a running
+        token-refresh task and loses the final observability flush. The error
+        itself still propagates.
+        """
+        worker_patches["close_infra"].side_effect = RuntimeError("dapr close failed")
+        cfg = AppConfig(
+            mode="worker",
+            app_module="pkg:FakeApp",
+            auth_enabled=True,
+            auth_client_id="cid",
+            auth_client_secret="csec",
+            auth_token_url="https://example.com/token",
+            auth_base_url="https://example.com",
+        )
+        with (
+            patch(
+                "application_sdk.execution._temporal.auth.TemporalAuthManager",
+                return_value=auth_manager,
+            ),
+            patch("application_sdk.execution._temporal.auth.TemporalAuthConfig"),
+            patch(
+                "application_sdk.main._flush_observability", new_callable=AsyncMock
+            ) as flush,
+            pytest.raises(RuntimeError, match="dapr close failed"),
+        ):
+            await run_worker_mode(cfg)
+        flush.assert_awaited_once()
         auth_manager.shutdown.assert_awaited_once()
 
     @pytest.mark.parametrize("auth_enabled", [False, True], ids=["no-auth", "auth"])
@@ -1953,6 +2036,91 @@ class TestRunCombinedMode:
         assert kwargs["worker_health"] is combined_patches["health"].return_value
         combined_patches["uvicorn_server"].serve.assert_awaited()
         combined_patches["close_infra"].assert_awaited_once()
+
+    async def test_restarted_pod_holds_the_worker_and_clears_on_drain(
+        self, combined_patches
+    ) -> None:
+        """FND-4097: combined mode takes the OOM-restart hold worker mode has.
+
+        The hold runs before any worker is built, and a worker that drains on
+        request removes the marker so the next start is not a restart.
+        """
+        order: list[str] = []
+        with (
+            patch(
+                "application_sdk.main.restart_marker.wait_if_pod_restarted",
+                new=AsyncMock(side_effect=lambda _ev: order.append("hold")),
+            ) as hold,
+            patch(
+                "application_sdk.main.restart_marker.clear",
+                side_effect=lambda: order.append("clear"),
+            ),
+            patch(
+                "application_sdk.execution._temporal.worker.create_worker",
+                side_effect=lambda *a, **k: (
+                    order.append("build_worker") or _make_async_cm()
+                ),
+            ),
+        ):
+            await run_combined_mode(
+                AppConfig(mode="combined", app_module="pkg:FakeApp")
+            )
+
+        hold.assert_awaited_once()
+        assert order == ["hold", "build_worker", "clear"]
+
+    async def test_hold_gates_only_the_worker_not_the_http_server(
+        self, combined_patches
+    ) -> None:
+        """While the worker is held, the handler's HTTP server is already serving.
+
+        The hold only returns once ``serve()`` has started, so a bootstrap that
+        held before serving (or served only after the worker) never finishes.
+        """
+        served = asyncio.get_running_loop().create_future()
+        combined_patches["uvicorn_server"].serve.side_effect = lambda: (
+            served.done() or served.set_result(None)
+        )
+
+        async def _hold(_event: asyncio.Event) -> None:
+            await served
+
+        with (
+            patch(
+                "application_sdk.main.restart_marker.wait_if_pod_restarted",
+                new=_hold,
+            ),
+            patch("application_sdk.main.restart_marker.clear") as clear,
+        ):
+            await asyncio.wait_for(
+                run_combined_mode(AppConfig(mode="combined", app_module="pkg:FakeApp")),
+                timeout=30,
+            )
+
+        clear.assert_called_once()
+
+    async def test_marker_kept_when_the_worker_does_not_drain_cleanly(
+        self, combined_patches
+    ) -> None:
+        """An escape from the supervisor leaves the marker, so the next start
+        in this pod counts as a restart."""
+        with (
+            patch(
+                "application_sdk.main.restart_marker.wait_if_pod_restarted",
+                new=AsyncMock(),
+            ),
+            patch("application_sdk.main.restart_marker.clear") as clear,
+            patch(
+                "application_sdk.main._run_worker_with_restart",
+                new=AsyncMock(side_effect=RuntimeError("worker crashed")),
+            ),
+            pytest.raises(RuntimeError, match="worker crashed"),
+        ):
+            await run_combined_mode(
+                AppConfig(mode="combined", app_module="pkg:FakeApp")
+            )
+
+        clear.assert_not_called()
 
     async def test_exit_deadline_starts_after_drain_before_teardown(
         self, combined_patches

@@ -191,7 +191,19 @@ def _log_process_memory_baseline() -> None:
 
 
 if TYPE_CHECKING:
-    pass
+    from types import FrameType
+
+    import uvicorn
+    from fastapi import FastAPI
+
+    from application_sdk.app.base import App
+    from application_sdk.execution._temporal.auth import (
+        TemporalConnection,
+        TemporalConnectionSettings,
+    )
+    from application_sdk.handler.base import Handler
+    from application_sdk.infrastructure.context import InfrastructureContext
+    from application_sdk.server.health import WorkerHealthServer
 
 
 logger = get_logger(__name__)
@@ -586,6 +598,104 @@ def _install_graceful_signal_handlers(
             )
 
 
+def _temporal_connection_settings(
+    config: AppConfig, data_converter: Any
+) -> TemporalConnectionSettings:
+    """The worker's Temporal connection, read off ``config``."""
+    from application_sdk.execution._temporal.auth import (  # noqa: PLC0415 — cold path: only loaded in worker/combined mode (execution backend)
+        TemporalAuthConfig,
+        TemporalConnectionSettings,
+    )
+
+    return TemporalConnectionSettings(
+        host=config.temporal_host,
+        namespace=config.temporal_namespace,
+        data_converter=data_converter,
+        tls_enabled=config.tls_enabled,
+        tls_server_root_ca_cert_path=config.tls_server_root_ca_cert_path,
+        tls_client_cert_path=config.tls_client_cert_path,
+        tls_client_private_key_path=config.tls_client_private_key_path,
+        tls_domain=config.tls_domain,
+        auth=TemporalAuthConfig(
+            client_id=config.auth_client_id,
+            client_secret=config.auth_client_secret,
+            token_url=config.auth_token_url,
+            base_url=config.auth_base_url,
+            scopes=config.auth_scopes,
+        )
+        if config.auth_enabled
+        else None,
+        enable_prometheus=config.enable_temporal_core_metrics,
+        prometheus_bind_address=config.prometheus_bind_address,
+    )
+
+
+def _build_handler_app(
+    config: AppConfig,
+    handler: Handler,
+    *,
+    app_class: type[App],
+    data_converter: Any,
+    infra: InfrastructureContext,
+    enable_temporal_core_metrics: bool,
+    worker_health: WorkerHealthServer | None = None,
+) -> FastAPI:
+    """The handler's FastAPI app, as handler and combined mode both serve it."""
+    from application_sdk.handler import (  # noqa: PLC0415 — cold path: only loaded in handler mode
+        create_app_handler_service,
+    )
+
+    return create_app_handler_service(
+        handler,
+        app_name=app_class._app_name,
+        app_class=app_class,
+        temporal_host=config.temporal_host,
+        temporal_namespace=config.temporal_namespace,
+        task_queue=config.task_queue,
+        data_converter=data_converter,
+        tls_enabled=config.tls_enabled,
+        tls_server_root_ca_cert_path=config.tls_server_root_ca_cert_path,
+        tls_client_cert_path=config.tls_client_cert_path,
+        tls_client_private_key_path=config.tls_client_private_key_path,
+        tls_domain=config.tls_domain,
+        auth_enabled=config.auth_enabled,
+        auth_client_id=config.auth_client_id,
+        auth_client_secret=config.auth_client_secret,
+        auth_token_url=config.auth_token_url,
+        auth_base_url=config.auth_base_url,
+        auth_scopes=config.auth_scopes,
+        enable_temporal_core_metrics=enable_temporal_core_metrics,
+        prometheus_bind_address=config.prometheus_bind_address,
+        workflow_max_timeout_hours=config.workflow_max_timeout_hours,
+        secret_store=infra.secret_store,
+        storage=infra.storage,
+        frontend_assets_path=config.frontend_assets_path,
+        worker_health=worker_health,
+    )
+
+
+def _load_handler(config: AppConfig, app_name: str) -> Handler:
+    """The app's Handler instance, or ``DefaultHandler`` when it ships none."""
+    from application_sdk.handler import (  # noqa: PLC0415 — cold path: only loaded in handler mode
+        DefaultHandler,
+    )
+
+    handler_class = load_handler_class(
+        config.app_module,
+        handler_module_path=config.handler_module,
+    )
+    if handler_class is None:
+        handler_class = DefaultHandler
+        logger.info("Using DefaultHandler for %s", app_name)
+    else:
+        logger.info(
+            "Loaded custom handler %s for %s",
+            handler_class.__name__,
+            app_name,
+        )
+    return handler_class()
+
+
 async def run_worker_mode(
     config: AppConfig, *, bound_post_drain_exit: bool = False
 ) -> None:
@@ -599,28 +709,152 @@ async def run_worker_mode(
     process-owning entry point sets it; leave it off when awaiting this from
     code that keeps the process.
     """
+    await _run_worker_runtime(
+        config, serve_handler=False, bound_post_drain_exit=bound_post_drain_exit
+    )
+
+
+async def run_combined_mode(
+    config: AppConfig, *, bound_post_drain_exit: bool = False
+) -> None:
+    """Run worker + handler in a single process (SDR / docker-compose mode).
+
+    Combines Temporal worker execution with the HTTP handler service,
+    enabling single-container deployment. Both components share the same
+    event loop and shut down together on SIGINT/SIGTERM.
+    ``bound_post_drain_exit`` starts the post-drain exit deadline, which ends
+    the whole process if teardown hangs, and the event-loop stall watchdog,
+    which ends it if the loop stops running during shutdown. Only the
+    process-owning entry point sets it; leave it off when awaiting this from
+    code that keeps the process.
+    """
+    await _run_worker_runtime(
+        config, serve_handler=True, bound_post_drain_exit=bound_post_drain_exit
+    )
+
+
+async def _run_worker_runtime(
+    config: AppConfig, *, serve_handler: bool, bound_post_drain_exit: bool
+) -> None:
+    """The one bootstrap behind worker and combined mode.
+
+    ``serve_handler`` is the only difference between them: combined mode also
+    serves the handler's HTTP app on the same loop, shares one Handler
+    instance between it and the worker, and stops both on one signal.
+    Everything else - infrastructure, the Temporal connection and its token
+    refresh, the health server, the restart supervisor, the OOM-restart hold,
+    shutdown - is this one path, so the two modes cannot drift apart again.
+    """
     global _worker_event_loop
     _worker_event_loop = asyncio.get_running_loop()
 
-    from application_sdk.execution._temporal.backend import (  # noqa: PLC0415 — cold path: only loaded in worker mode (execution backend)
-        create_temporal_client,
+    from application_sdk.execution._temporal.auth import (  # noqa: PLC0415 — cold path: only loaded in worker mode (execution backend)
+        connect_temporal_with_auth,
     )
     from application_sdk.execution._temporal.converter import (  # noqa: PLC0415 — cold path: only loaded in worker mode (execution backend)
         create_data_converter_for_app,
     )
-    from application_sdk.execution._temporal.worker import (  # noqa: PLC0415 — cold path: only loaded in worker mode (execution backend)
-        create_worker,
-    )
     from application_sdk.infrastructure.context import (  # noqa: PLC0415 — cold path: only when infrastructure init is needed
-        set_infrastructure,
+        close_infrastructure,
+    )
+    from application_sdk.server.health import (  # noqa: PLC0415 — cold path: health server only in worker/combined mode
+        build_worker_health_server,
     )
 
     logger.info(
-        "Starting worker mode: app=%s temporal=%s queue=%s",
+        "Starting %s mode: app=%s temporal=%s queue=%s",
+        "combined" if serve_handler else "worker",
         config.app_module,
         config.temporal_host,
         config.task_queue,
     )
+    # run_dev_combined sets infrastructure before calling combined mode; keep it.
+    infra = await _set_up_infrastructure(reuse_existing=serve_handler)
+
+    app_class = load_app_class(config.app_module)
+    validate_app_class(app_class)
+    app_name = app_class._app_name
+    logger.info("Loaded app %s version %s", app_name, app_class._app_version)
+
+    data_converter = create_data_converter_for_app(app_class)
+    connection = await connect_temporal_with_auth(
+        _temporal_connection_settings(config, data_converter)
+    )
+
+    # Loaded before the worker is built so, in combined mode, one instance
+    # serves both the HTTP routes and the SDR workflows.
+    handler = _load_handler(config, app_name)
+    health_server = build_worker_health_server(
+        port=config.health_port, client=connection.client
+    )
+    _log_registrations()
+
+    uvicorn_server = (
+        _build_uvicorn_server(
+            config,
+            _build_handler_app(
+                config,
+                handler,
+                app_class=app_class,
+                data_converter=data_converter,
+                infra=infra,
+                enable_temporal_core_metrics=config.enable_temporal_core_metrics,
+                worker_health=health_server,
+            ),
+        )
+        if serve_handler
+        else None
+    )
+
+    runtime = _WorkerRuntime(
+        config,
+        connection=connection,
+        handler=handler,
+        health_server=health_server,
+        uvicorn_server=uvicorn_server,
+        bound_post_drain_exit=bound_post_drain_exit,
+    )
+    runtime.install_signal_handling()
+    if uvicorn_server is not None:
+        logger.info(
+            "Combined mode started: app=%s queue=%s port=%d",
+            app_name,
+            config.task_queue,
+            config.handler_port,
+        )
+    else:
+        logger.info("Worker started: app=%s queue=%s", app_name, config.task_queue)
+    _log_process_memory_baseline()
+
+    await runtime.run()
+
+    # Normally already armed by the worker's on_drained hook; idempotent.
+    runtime.post_drain_arm.start()
+
+    # Each step runs even if an earlier one raises (a Dapr close failure must
+    # not leave the token-refresh task running or drop the final flush); the
+    # first error still propagates.
+    try:
+        await close_infrastructure()
+    finally:
+        try:
+            await _flush_observability()
+        finally:
+            await connection.shutdown()
+
+    logger.info("%s stopped", "Combined mode" if serve_handler else "Worker")
+
+
+async def _set_up_infrastructure(*, reuse_existing: bool) -> InfrastructureContext:
+    """Create, verify and install infrastructure, or keep what is already set."""
+    from application_sdk.infrastructure.context import (  # noqa: PLC0415 — cold path: only when infrastructure init is needed
+        get_infrastructure,
+        set_infrastructure,
+    )
+
+    existing = get_infrastructure() if reuse_existing else None
+    if existing is not None:
+        return existing
 
     infra = await _create_infrastructure()
     from application_sdk.storage.preflight import (  # noqa: PLC0415 — cold path: SDR-gated; only runs when ENABLE_ATLAN_UPLOAD=true
@@ -629,133 +863,175 @@ async def run_worker_mode(
 
     await verify_object_store_access(infra)
     set_infrastructure(infra)
+    return infra
 
-    app_class = load_app_class(config.app_module)
-    validate_app_class(app_class)
-    app_name = app_class._app_name
 
-    logger.info(
-        "Loaded app %s version %s",
-        app_name,
-        app_class._app_version,
+def _build_uvicorn_server(config: AppConfig, fastapi_app: FastAPI) -> uvicorn.Server:
+    import uvicorn  # noqa: PLC0415 — cold path: uvicorn only loaded in worker/handler runtime modes
+
+    return uvicorn.Server(
+        uvicorn.Config(
+            fastapi_app,
+            host=config.handler_host,
+            port=config.handler_port,
+            log_level=config.log_level.lower(),
+            # Skip uvicorn's logging.config.dictConfig() call - it can deadlock
+            # with background gRPC threads from the Temporal SDK on Windows.
+            # Uvicorn logs still flow through Python's root logger to our
+            # structlog/loguru setup via the installed InterceptHandler.
+            log_config=None,
+        )
     )
 
-    data_converter = create_data_converter_for_app(app_class)
 
-    # Acquire auth token if enabled
-    auth_manager: Any = None
-    api_key: str | None = None
-    if config.auth_enabled:
-        from application_sdk.execution._temporal.auth import (  # noqa: PLC0415 — cold path: only loaded in worker mode (execution backend)
-            TemporalAuthConfig,
-            TemporalAuthManager,
+class _WorkerRuntime:
+    """The running worker, and the HTTP server beside it in combined mode.
+
+    Owns what the worker's callbacks share - the shutdown event, the
+    watchdogs, the Temporal connection - so the supervisor, the signal
+    handlers and the worker builder all read one copy.
+    """
+
+    def __init__(
+        self,
+        config: AppConfig,
+        *,
+        connection: TemporalConnection,
+        handler: Handler,
+        health_server: WorkerHealthServer,
+        uvicorn_server: uvicorn.Server | None,
+        bound_post_drain_exit: bool,
+    ) -> None:
+        self._config = config
+        self._connection = connection
+        self._handler = handler
+        self._health_server = health_server
+        self._uvicorn_server = uvicorn_server
+        self._teardown_watchdog = _FatalTeardownWatchdog.from_settings()
+        self.shutdown_event = asyncio.Event()
+
+        # Like the post-drain deadline it hands over to, the watchdog ends the
+        # whole process, so only the process-owning entry point runs it.
+        loop_stall = _loop_stall_bound()
+        self._stall_watchdog = (
+            LoopStallWatchdog(
+                loop_stall.seconds,
+                loop_stall.exit_by_seconds,
+                on_exit_deadline=_log_exit_deadline_reached,
+            )
+            if bound_post_drain_exit and loop_stall.seconds > 0
+            else None
+        )
+        # Read by _build_worker's on_drained hook, which only runs after this point.
+        self.post_drain_arm = _PostDrainExitArm(
+            enabled=bound_post_drain_exit,
+            shutdown_event=self.shutdown_event,
+            stall_watchdog=self._stall_watchdog,
+        )
+        _log_shutdown_budget(loop_stall if bound_post_drain_exit else None)
+
+    def install_signal_handling(self) -> None:
+        loop = asyncio.get_running_loop()
+        loop.set_exception_handler(_loop_exception_handler)
+        _install_graceful_signal_handlers(loop, self._on_shutdown_signal)
+        watchdog = self._stall_watchdog
+        if watchdog is None:
+            return
+        _install_loop_stall_watchdog(watchdog)
+        server = self._uvicorn_server
+        if server is None:
+            return
+        # While serving, uvicorn replaces the process-level SIGTERM and SIGINT
+        # handlers with its own handle_exit, so the arming has to go there too.
+        uvicorn_handle_exit = server.handle_exit
+
+        def _handle_exit(sig: int, frame: FrameType | None) -> None:
+            watchdog.on_shutdown_signal()
+            uvicorn_handle_exit(sig, frame)
+
+        server.handle_exit = _handle_exit  # type: ignore[method-assign]
+
+    def _on_shutdown_signal(self) -> None:
+        logger.info("Shutdown signal received")
+        if self._stall_watchdog is not None:
+            self._stall_watchdog.start_rearming()
+        self.shutdown_event.set()
+        if self._uvicorn_server is not None:
+            self._uvicorn_server.should_exit = True
+
+    def _on_worker_fatal(self, exc: BaseException) -> None:
+        self._health_server.record_worker_fatal(exc)
+        self._teardown_watchdog.arm()
+
+    def _build_worker(self) -> Any:
+        from application_sdk.execution._temporal.worker import (  # noqa: PLC0415 — cold path: only loaded in worker mode (execution backend)
+            create_worker,
         )
 
-        auth_config = TemporalAuthConfig(
-            client_id=config.auth_client_id,
-            client_secret=config.auth_client_secret,
-            token_url=config.auth_token_url,
-            base_url=config.auth_base_url,
-            scopes=config.auth_scopes,
-        )
-        auth_manager = TemporalAuthManager(auth_config)
-        api_key = await auth_manager.acquire_initial_token()
-        logger.info("Acquired initial auth token")
-
-    logger.info("Connecting to Temporal %s", config.temporal_host)
-
-    async def _connect_temporal(key: str | None) -> Any:
-        return await create_temporal_client(
-            config.temporal_host,
-            config.temporal_namespace,
-            data_converter=data_converter,
-            api_key=key,
-            tls_enabled=config.tls_enabled,
-            tls_server_root_ca_cert_path=config.tls_server_root_ca_cert_path,
-            tls_client_cert_path=config.tls_client_cert_path,
-            tls_client_private_key_path=config.tls_client_private_key_path,
-            tls_domain=config.tls_domain,
-            enable_prometheus=config.enable_temporal_core_metrics,
-            prometheus_bind_address=config.prometheus_bind_address,
-        )
-
-    client = await _connect_temporal(api_key)
-
-    if auth_manager is not None:
-        auth_manager.start_background_refresh(client)
-        logger.info("Background token refresh started")
-
-    # Discover the app's Handler so SDR workflows can be registered on the
-    # worker.  When no Handler is found, create_worker binds DefaultHandler so
-    # the SDR/gate activities are still registered (the preflight gate is
-    # mandatory; DefaultHandler's no-op keeps it non-blocking).
-    handler_class_for_sdr = load_handler_class(
-        config.app_module,
-        handler_module_path=config.handler_module,
-    )
-    handler_for_sdr = (
-        handler_class_for_sdr() if handler_class_for_sdr is not None else None
-    )
-    if handler_for_sdr is not None:
-        logger.info(
-            "Loaded handler %s for SDR workflow registration",
-            type(handler_for_sdr).__name__,
-        )
-
-    from application_sdk.server.health import (  # noqa: PLC0415 — cold path: health server only in worker mode
-        build_worker_health_server,
-    )
-
-    health_server = build_worker_health_server(port=config.health_port, client=client)
-
-    async def _reconnect() -> None:
-        """Rebuild the Temporal client, mirroring what a pod restart does.
-
-        ``_build_worker`` closes over ``client``, so rebinding it here is what
-        makes the next rebuild poll on a fresh channel instead of the poisoned
-        one. Re-points the auth refresh loop and health probes at the new
-        client too. Connect first so a failed reconnect leaves the existing
-        refresh loop running.
-        """
-        from application_sdk.execution._temporal.auth import (  # noqa: PLC0415 — cold path: only on supervised restart
-            reconnect_temporal_client,
-        )
-
-        nonlocal client, api_key
-        client, api_key = await reconnect_temporal_client(
-            connect=_connect_temporal,
-            api_key=api_key,
-            auth_manager=auth_manager,
-            health_server=health_server,
-        )
-        logger.info("Reconnected to Temporal before worker restart")
-
-    # Worker-only mode pushes metrics to a Pushgateway since the process has
-    # no /metrics endpoint to scrape. Combined mode (run_combined_mode below)
-    # leaves enable_pushgateway=False so the FastAPI /metrics endpoint
-    # exposes everything via in-process proxy.
-    teardown_watchdog = _FatalTeardownWatchdog.from_settings()
-
-    def _on_worker_fatal(exc: BaseException) -> None:
-        health_server.record_worker_fatal(exc)
-        teardown_watchdog.arm()
-
-    def _build_worker() -> Any:
-        # Rebuilt on each supervisor restart — Worker instances are single-use.
+        # Rebuilt on each supervisor restart - Worker instances are single-use.
         # on_activity feeds the health server's liveness window (BLDX-1552): the
         # /live probe can then observe a silently stalled poll loop that the
         # restart supervisor cannot (it only fires when run() returns/raises).
+        # Worker-only mode pushes metrics to a Pushgateway since the process
+        # has no /metrics endpoint to scrape; combined mode's FastAPI /metrics
+        # exposes everything via in-process proxy.
         return create_worker(
-            client,
-            task_queue=config.task_queue,
-            handler=handler_for_sdr,
-            enable_pushgateway=True,
-            on_activity=health_server.record_activity,
-            on_fatal_error=_on_worker_fatal,
-            on_drained=post_drain_arm.on_worker_drained,
+            self._connection.client,
+            task_queue=self._config.task_queue,
+            handler=self._handler,
+            enable_pushgateway=self._uvicorn_server is None,
+            on_activity=self._health_server.record_activity,
+            on_fatal_error=self._on_worker_fatal,
+            on_drained=self.post_drain_arm.on_worker_drained,
         )
 
-    # Log registrations
+    async def _reconnect(self) -> None:
+        """Rebuild the Temporal client, mirroring what a pod restart does.
+
+        ``_build_worker`` reads ``connection.client``, so rebinding it is what
+        makes the next rebuild poll on a fresh channel instead of the poisoned
+        one. Also re-points the auth refresh loop and health probes. Connects
+        first so a failed reconnect leaves the existing refresh loop running.
+        """
+        await self._connection.reconnect(self._health_server)
+        logger.info("Reconnected to Temporal before worker restart")
+
+    async def _supervise_worker(self) -> None:
+        # A container that restarted in place after running out of memory comes
+        # back on the limit that killed it, so polling now would take the work
+        # straight back onto a pod that cannot hold it. This has to run before
+        # anything builds a worker, which is why it is here and not in the
+        # supervisor. In combined mode it holds only the worker: the handler's
+        # HTTP routes keep serving while it waits.
+        await restart_marker.wait_if_pod_restarted(self.shutdown_event)
+        await _run_worker_with_restart(
+            build_worker=self._build_worker,
+            shutdown_event=self.shutdown_event,
+            auth_manager=self._connection.auth_manager,
+            client=self._connection.client,
+            health_server=self._health_server,
+            reconnect=self._reconnect,
+            teardown_watchdog=self._teardown_watchdog,
+        )
+        # Reached only when the worker drained on request. Anything that escapes
+        # leaves the marker in place, which is what makes the next start a restart.
+        restart_marker.clear()
+
+    async def run(self) -> None:
+        # health_server stays up across worker restarts so the runtime keeps
+        # answering health checks while the supervisor rebuilds a crashed worker;
+        # uvicorn, in combined mode, likewise keeps serving. A shutdown signal
+        # (which also sets should_exit) stops both.
+        async with self._health_server:
+            if self._uvicorn_server is None:
+                await self._supervise_worker()
+            else:
+                await asyncio.gather(
+                    self._uvicorn_server.serve(), self._supervise_worker()
+                )
+
+
+def _log_registrations() -> None:
     for registered_app in AppRegistry.get_instance().list_apps():
         app_meta = AppRegistry.get_instance().get(registered_app)
         # conformance: ignore[L006] this worker registers a small, statically-configured set of apps (typically one); production logs are collected at INFO floor, so demoting this to DEBUG would delete it from observability entirely
@@ -766,81 +1042,6 @@ async def run_worker_mode(
             logger.debug(
                 "Registered task %s for app %s", task_meta.name, registered_app
             )
-
-    # Graceful shutdown
-    shutdown_event = asyncio.Event()
-
-    # Like the post-drain deadline it hands over to, the watchdog ends the
-    # whole process, so only the process-owning entry point runs it.
-    loop_stall = _loop_stall_bound()
-    stall_watchdog = (
-        LoopStallWatchdog(
-            loop_stall.seconds,
-            loop_stall.exit_by_seconds,
-            on_exit_deadline=_log_exit_deadline_reached,
-        )
-        if bound_post_drain_exit and loop_stall.seconds > 0
-        else None
-    )
-
-    def _signal_handler() -> None:
-        logger.info("Shutdown signal received")
-        if stall_watchdog is not None:
-            stall_watchdog.start_rearming()
-        shutdown_event.set()
-
-    # Read by _build_worker's on_drained hook, which only runs after this point.
-    post_drain_arm = _PostDrainExitArm(
-        enabled=bound_post_drain_exit,
-        shutdown_event=shutdown_event,
-        stall_watchdog=stall_watchdog,
-    )
-    _log_shutdown_budget(loop_stall if bound_post_drain_exit else None)
-
-    loop = asyncio.get_running_loop()
-    loop.set_exception_handler(_loop_exception_handler)
-    _install_graceful_signal_handlers(loop, _signal_handler)
-    if stall_watchdog is not None:
-        _install_loop_stall_watchdog(stall_watchdog)
-
-    logger.info("Worker started: app=%s queue=%s", app_name, config.task_queue)
-    _log_process_memory_baseline()
-    # health_server stays up across worker restarts so the runtime keeps
-    # answering health checks while the supervisor rebuilds a crashed worker.
-    async with health_server:
-        # A container that restarted in place after running out of memory comes
-        # back on the limit that killed it, so polling now would take the work
-        # straight back onto a pod that cannot hold it. This has to run before
-        # anything builds a worker, which is why it is here and not in the
-        # supervisor.
-        await restart_marker.wait_if_pod_restarted(shutdown_event)
-        await _run_worker_with_restart(
-            build_worker=_build_worker,
-            shutdown_event=shutdown_event,
-            auth_manager=auth_manager,
-            client=client,
-            health_server=health_server,
-            reconnect=_reconnect,
-            teardown_watchdog=teardown_watchdog,
-        )
-        # Reached only when the worker drained on request. Anything that escapes
-        # leaves the marker in place, which is what makes the next start a restart.
-        restart_marker.clear()
-
-    # Normally already armed by the worker's on_drained hook; idempotent.
-    post_drain_arm.start()
-
-    from application_sdk.infrastructure.context import (  # noqa: PLC0415 — cold path: only when infrastructure init is needed
-        close_infrastructure,
-    )
-
-    await close_infrastructure()
-    await _flush_observability()
-    if auth_manager is not None:
-        await auth_manager.shutdown()
-        logger.info("Auth manager stopped")
-
-    logger.info("Worker stopped")
 
 
 def run_handler_mode(config: AppConfig) -> None:
@@ -868,10 +1069,6 @@ async def _run_handler_mode(config: AppConfig) -> None:
     from application_sdk.execution._temporal.converter import (  # noqa: PLC0415 — cold path: only loaded in worker mode (execution backend)
         create_data_converter_for_app,
     )
-    from application_sdk.handler import (  # noqa: PLC0415 — cold path: only loaded in handler mode
-        DefaultHandler,
-        create_app_handler_service,
-    )
     from application_sdk.infrastructure.context import (  # noqa: PLC0415 — cold path: only when infrastructure init is needed
         close_infrastructure,
         set_infrastructure,
@@ -894,50 +1091,17 @@ async def _run_handler_mode(config: AppConfig) -> None:
 
         app_class = load_app_class(config.app_module)
         validate_app_class(app_class)
-        app_name = app_class._app_name
 
-        handler_class = load_handler_class(
-            config.app_module,
-            handler_module_path=config.handler_module,
-        )
-        if handler_class is None:
-            handler_class = DefaultHandler
-            logger.info("Using DefaultHandler for %s", app_name)
-        else:
-            logger.info(
-                "Loaded custom handler %s for %s",
-                handler_class.__name__,
-                app_name,
-            )
-
-        handler = handler_class()
+        handler = _load_handler(config, app_class._app_name)
         data_converter = create_data_converter_for_app(app_class)
 
-        fastapi_app = create_app_handler_service(
+        fastapi_app = _build_handler_app(
+            config,
             handler,
-            app_name=app_name,
             app_class=app_class,
-            temporal_host=config.temporal_host,
-            temporal_namespace=config.temporal_namespace,
-            task_queue=config.task_queue,
             data_converter=data_converter,
-            tls_enabled=config.tls_enabled,
-            tls_server_root_ca_cert_path=config.tls_server_root_ca_cert_path,
-            tls_client_cert_path=config.tls_client_cert_path,
-            tls_client_private_key_path=config.tls_client_private_key_path,
-            tls_domain=config.tls_domain,
-            auth_enabled=config.auth_enabled,
-            auth_client_id=config.auth_client_id,
-            auth_client_secret=config.auth_client_secret,
-            auth_token_url=config.auth_token_url,
-            auth_base_url=config.auth_base_url,
-            auth_scopes=config.auth_scopes,
+            infra=infra,
             enable_temporal_core_metrics=False,
-            prometheus_bind_address=config.prometheus_bind_address,
-            secret_store=infra.secret_store,
-            storage=infra.storage,
-            frontend_assets_path=config.frontend_assets_path,
-            workflow_max_timeout_hours=config.workflow_max_timeout_hours,
         )
 
         uvicorn_server = uvicorn.Server(
@@ -957,320 +1121,6 @@ async def _run_handler_mode(config: AppConfig) -> None:
             await close_infrastructure()
         finally:
             await _flush_observability()
-
-
-async def run_combined_mode(
-    config: AppConfig, *, bound_post_drain_exit: bool = False
-) -> None:
-    """Run worker + handler in a single process (SDR / docker-compose mode).
-
-    Combines Temporal worker execution with the HTTP handler service,
-    enabling single-container deployment. Both components share the same
-    event loop and shut down together on SIGINT/SIGTERM.
-    ``bound_post_drain_exit`` starts the post-drain exit deadline, which ends
-    the whole process if teardown hangs, and the event-loop stall watchdog,
-    which ends it if the loop stops running during shutdown. Only the
-    process-owning entry point sets it; leave it off when awaiting this from
-    code that keeps the process.
-    """
-    global _worker_event_loop
-    _worker_event_loop = asyncio.get_running_loop()
-
-    import uvicorn  # noqa: PLC0415 — cold path: uvicorn only loaded in worker/handler runtime modes
-
-    from application_sdk.execution._temporal.backend import (  # noqa: PLC0415 — cold path: only loaded in worker mode (execution backend)
-        create_temporal_client,
-    )
-    from application_sdk.execution._temporal.converter import (  # noqa: PLC0415 — cold path: only loaded in worker mode (execution backend)
-        create_data_converter_for_app,
-    )
-    from application_sdk.execution._temporal.worker import (  # noqa: PLC0415 — cold path: only loaded in worker mode (execution backend)
-        create_worker,
-    )
-    from application_sdk.handler import (  # noqa: PLC0415 — cold path: only loaded in handler mode
-        DefaultHandler,
-        create_app_handler_service,
-    )
-    from application_sdk.infrastructure.context import (  # noqa: PLC0415 — cold path: only when infrastructure init is needed
-        get_infrastructure,
-        set_infrastructure,
-    )
-
-    # Only create infrastructure if not already set (e.g., by run_dev_combined)
-    _existing_infra = get_infrastructure()
-    if _existing_infra is None:
-        infra = await _create_infrastructure()
-        from application_sdk.storage.preflight import (  # noqa: PLC0415 — cold path: SDR-gated; only runs when ENABLE_ATLAN_UPLOAD=true
-            verify_object_store_access,
-        )
-
-        await verify_object_store_access(infra)
-        set_infrastructure(infra)
-    else:
-        infra = _existing_infra
-
-    logger.info(
-        "Starting combined mode: app=%s temporal=%s queue=%s port=%d",
-        config.app_module,
-        config.temporal_host,
-        config.task_queue,
-        config.handler_port,
-    )
-
-    app_class = load_app_class(config.app_module)
-    validate_app_class(app_class)
-    app_name = app_class._app_name
-
-    logger.info(
-        "Loaded app %s version %s",
-        app_name,
-        app_class._app_version,
-    )
-
-    data_converter = create_data_converter_for_app(app_class)
-
-    auth_manager: Any = None
-    api_key: str | None = None
-    if config.auth_enabled:
-        from application_sdk.execution._temporal.auth import (  # noqa: PLC0415 — cold path: only loaded in worker mode (execution backend)
-            TemporalAuthConfig,
-            TemporalAuthManager,
-        )
-
-        auth_config = TemporalAuthConfig(
-            client_id=config.auth_client_id,
-            client_secret=config.auth_client_secret,
-            token_url=config.auth_token_url,
-            base_url=config.auth_base_url,
-            scopes=config.auth_scopes,
-        )
-        auth_manager = TemporalAuthManager(auth_config)
-        api_key = await auth_manager.acquire_initial_token()
-        logger.info("Acquired initial auth token")
-
-    logger.info("Connecting to Temporal %s", config.temporal_host)
-
-    async def _connect_temporal(key: str | None) -> Any:
-        return await create_temporal_client(
-            config.temporal_host,
-            config.temporal_namespace,
-            data_converter=data_converter,
-            api_key=key,
-            tls_enabled=config.tls_enabled,
-            tls_server_root_ca_cert_path=config.tls_server_root_ca_cert_path,
-            tls_client_cert_path=config.tls_client_cert_path,
-            tls_client_private_key_path=config.tls_client_private_key_path,
-            tls_domain=config.tls_domain,
-            enable_prometheus=config.enable_temporal_core_metrics,
-            prometheus_bind_address=config.prometheus_bind_address,
-        )
-
-    client = await _connect_temporal(api_key)
-
-    if auth_manager is not None:
-        auth_manager.start_background_refresh(client)
-        logger.info("Background token refresh started")
-
-    # Discover the handler before building the worker so the same instance
-    # serves both the HTTP service and the SDR Temporal workflows.
-    handler_class = load_handler_class(
-        config.app_module,
-        handler_module_path=config.handler_module,
-    )
-    if handler_class is None:
-        handler_class = DefaultHandler
-        logger.info("Using DefaultHandler for %s", app_name)
-    else:
-        logger.info(
-            "Loaded custom handler %s for %s",
-            handler_class.__name__,
-            app_name,
-        )
-
-    handler = handler_class()
-
-    from application_sdk.server.health import (  # noqa: PLC0415 — cold path: health server only in combined mode
-        build_worker_health_server,
-    )
-
-    health_server = build_worker_health_server(port=config.health_port, client=client)
-
-    async def _reconnect() -> None:
-        """Rebuild the Temporal client, mirroring what a pod restart does.
-
-        ``_build_worker`` closes over ``client``, so rebinding it here is what
-        makes the next rebuild poll on a fresh channel instead of the poisoned
-        one. Re-points the auth refresh loop and health probes at the new
-        client too. Connect first so a failed reconnect leaves the existing
-        refresh loop running.
-        """
-        from application_sdk.execution._temporal.auth import (  # noqa: PLC0415 — cold path: only on supervised restart
-            reconnect_temporal_client,
-        )
-
-        nonlocal client, api_key
-        client, api_key = await reconnect_temporal_client(
-            connect=_connect_temporal,
-            api_key=api_key,
-            auth_manager=auth_manager,
-            health_server=health_server,
-        )
-        logger.info("Reconnected to Temporal before worker restart")
-
-    teardown_watchdog = _FatalTeardownWatchdog.from_settings()
-
-    def _on_worker_fatal(exc: BaseException) -> None:
-        health_server.record_worker_fatal(exc)
-        teardown_watchdog.arm()
-
-    def _build_worker() -> Any:
-        # Rebuilt on each supervisor restart — Worker instances are single-use.
-        # on_activity feeds the /live liveness window (BLDX-1552).
-        return create_worker(
-            client,
-            task_queue=config.task_queue,
-            handler=handler,
-            on_activity=health_server.record_activity,
-            on_fatal_error=_on_worker_fatal,
-            on_drained=post_drain_arm.on_worker_drained,
-        )
-
-    for registered_app in AppRegistry.get_instance().list_apps():
-        app_meta = AppRegistry.get_instance().get(registered_app)
-        # conformance: ignore[L006] this worker registers a small, statically-configured set of apps (typically one); production logs are collected at INFO floor, so demoting this to DEBUG would delete it from observability entirely
-        logger.info("Registered app %s version %s", registered_app, app_meta.version)
-
-    for registered_app, tasks in TaskRegistry.get_instance().get_all_tasks().items():
-        for task_meta in tasks:
-            logger.debug(
-                "Registered task %s for app %s", task_meta.name, registered_app
-            )
-
-    fastapi_app = create_app_handler_service(
-        handler,
-        app_name=app_name,
-        app_class=app_class,
-        temporal_host=config.temporal_host,
-        temporal_namespace=config.temporal_namespace,
-        task_queue=config.task_queue,
-        data_converter=data_converter,
-        tls_enabled=config.tls_enabled,
-        tls_server_root_ca_cert_path=config.tls_server_root_ca_cert_path,
-        tls_client_cert_path=config.tls_client_cert_path,
-        tls_client_private_key_path=config.tls_client_private_key_path,
-        tls_domain=config.tls_domain,
-        auth_enabled=config.auth_enabled,
-        auth_client_id=config.auth_client_id,
-        auth_client_secret=config.auth_client_secret,
-        auth_token_url=config.auth_token_url,
-        auth_base_url=config.auth_base_url,
-        auth_scopes=config.auth_scopes,
-        enable_temporal_core_metrics=config.enable_temporal_core_metrics,
-        prometheus_bind_address=config.prometheus_bind_address,
-        workflow_max_timeout_hours=config.workflow_max_timeout_hours,
-        secret_store=infra.secret_store,
-        storage=infra.storage,
-        frontend_assets_path=config.frontend_assets_path,
-        worker_health=health_server,
-    )
-
-    uvicorn_server = uvicorn.Server(
-        uvicorn.Config(
-            fastapi_app,
-            host=config.handler_host,
-            port=config.handler_port,
-            log_level=config.log_level.lower(),
-            # Skip uvicorn's logging.config.dictConfig() call — it can deadlock
-            # with background gRPC threads from the Temporal SDK on Windows.
-            # Uvicorn logs still flow through Python's root logger to our
-            # structlog/loguru setup via the installed InterceptHandler.
-            log_config=None,
-        )
-    )
-
-    shutdown_event = asyncio.Event()
-
-    # Like the post-drain deadline it hands over to, the watchdog ends the
-    # whole process, so only the process-owning entry point runs it.
-    loop_stall = _loop_stall_bound()
-    stall_watchdog = (
-        LoopStallWatchdog(
-            loop_stall.seconds,
-            loop_stall.exit_by_seconds,
-            on_exit_deadline=_log_exit_deadline_reached,
-        )
-        if bound_post_drain_exit and loop_stall.seconds > 0
-        else None
-    )
-
-    def _signal_handler() -> None:
-        logger.info("Shutdown signal received")
-        if stall_watchdog is not None:
-            stall_watchdog.start_rearming()
-        shutdown_event.set()
-        uvicorn_server.should_exit = True
-
-    # Read by _build_worker's on_drained hook, which only runs after this point.
-    post_drain_arm = _PostDrainExitArm(
-        enabled=bound_post_drain_exit,
-        shutdown_event=shutdown_event,
-        stall_watchdog=stall_watchdog,
-    )
-    _log_shutdown_budget(loop_stall if bound_post_drain_exit else None)
-
-    loop = asyncio.get_running_loop()
-    loop.set_exception_handler(_loop_exception_handler)
-    _install_graceful_signal_handlers(loop, _signal_handler)
-    if stall_watchdog is not None:
-        _install_loop_stall_watchdog(stall_watchdog)
-
-    logger.info(
-        "Combined mode started: app=%s queue=%s port=%d",
-        app_name,
-        config.task_queue,
-        config.handler_port,
-    )
-    _log_process_memory_baseline()
-    if stall_watchdog is not None:
-        # While serving, uvicorn replaces the process-level SIGTERM and SIGINT
-        # handlers with its own handle_exit, so the arming has to go there too.
-        uvicorn_handle_exit = uvicorn_server.handle_exit
-
-        def _handle_exit(sig: int, frame: Any) -> None:
-            stall_watchdog.on_shutdown_signal()
-            uvicorn_handle_exit(sig, frame)
-
-        uvicorn_server.handle_exit = _handle_exit
-    # uvicorn keeps serving while the worker is supervised and restarted
-    # independently; a shutdown signal (which also sets should_exit) stops both.
-    async with health_server:
-        await asyncio.gather(
-            uvicorn_server.serve(),
-            _run_worker_with_restart(
-                build_worker=_build_worker,
-                shutdown_event=shutdown_event,
-                auth_manager=auth_manager,
-                client=client,
-                health_server=health_server,
-                reconnect=_reconnect,
-                teardown_watchdog=teardown_watchdog,
-            ),
-        )
-
-    # Normally already armed by the worker's on_drained hook; idempotent.
-    post_drain_arm.start()
-
-    from application_sdk.infrastructure.context import (  # noqa: PLC0415 — cold path: only when infrastructure init is needed
-        close_infrastructure,
-    )
-
-    await close_infrastructure()
-    await _flush_observability()
-    if auth_manager is not None:
-        await auth_manager.shutdown()
-        logger.info("Auth manager stopped")
-
-    logger.info("Combined mode stopped")
 
 
 def run_main(config: AppConfig) -> None:
