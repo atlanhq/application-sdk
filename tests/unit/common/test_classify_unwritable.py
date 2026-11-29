@@ -298,6 +298,18 @@ class TestClassifyDiskFullOSError:
         assert err.operation == "local write"
         assert "ephemeral-storage" in (err.suggested_action or "")
 
+    def test_it_does_not_probe_free_space(self) -> None:
+        # The boundary runs on the event loop, after the task's cleanup may have
+        # freed the space, so a statvfs here would block and could mislead.
+        path = os.path.join(atomic.TEMPORARY_PATH, "x")
+        with mock.patch.object(atomic, "_free_bytes") as probe:
+            err = classify_disk_full_oserror(
+                OSError(errno.ENOSPC, "No space left on device", path)
+            )
+        probe.assert_not_called()
+        assert err is not None
+        assert err.free_bytes is None
+
     @pytest.mark.skipif(not hasattr(errno, "EDQUOT"), reason="no EDQUOT here")
     def test_edquot_under_the_artifact_root_becomes_disk_full(self) -> None:
         err = classify_disk_full_oserror(

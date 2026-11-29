@@ -315,9 +315,13 @@ def _disk_full_error(
     path: Path,
     operation: str,
     required_bytes: int | None = None,
+    free: int | None,
 ) -> DiskFullError:
-    """Build the typed error for a disk-full ``OSError`` on *path*."""
-    free = _free_bytes(path)
+    """Build the typed error for a disk-full ``OSError`` on *path*.
+
+    *free* is passed in rather than probed here: only a caller at the failing
+    write can measure it meaningfully (see :func:`classify_disk_full_oserror`).
+    """
     detail = f"{operation} of '{path}' failed: no space left on device"
     if free is not None:
         detail += f" ({_format_bytes(free)} free)"
@@ -344,7 +348,11 @@ def _raise_disk_full(
 ) -> NoReturn:
     """Re-raise a disk-full ``OSError`` as the typed error, chained to its cause."""
     raise _disk_full_error(
-        exc, path=path, operation=operation, required_bytes=required_bytes
+        exc,
+        path=path,
+        operation=operation,
+        required_bytes=required_bytes,
+        free=_free_bytes(path),
     ) from exc
 
 
@@ -369,6 +377,14 @@ def classify_disk_full_oserror(exc: BaseException) -> DiskFullError | None:
     ``ENOSPC`` from a filesystem the app does not own (or one with no filename) is not
     a statement about the app's volume, and the ``path`` field travels on the
     Temporal failure wire, so only a path under the write roots may be put there.
+
+    **No free-space probe.** Unlike :func:`disk_full_guard`, this leaves
+    ``free_bytes`` unset. By the time the exception reaches the boundary the task
+    has unwound, and its cleanup (an atomic write discarding its temp file, a
+    ``finally`` removing scratch) may already have freed the space the write ran
+    out of, so a number measured here can show room the write never had. The probe
+    is also a synchronous ``statvfs``, and the boundary runs on the worker's event
+    loop.
     """
     if not isinstance(exc, OSError) or not _is_disk_full(exc):
         return None
@@ -378,7 +394,7 @@ def classify_disk_full_oserror(exc: BaseException) -> DiskFullError | None:
     if not _is_under_local_write_root(filename):
         return None
     return _disk_full_error(
-        exc, path=Path(os.fsdecode(filename)), operation="local write"
+        exc, path=Path(os.fsdecode(filename)), operation="local write", free=None
     )
 
 
