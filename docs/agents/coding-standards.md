@@ -363,6 +363,14 @@ that encapsulates the common pattern:
   - `max_buffer_bytes` — buffer ceiling in bytes (default **50 MB**)
   - `max_buffer_records` — buffer ceiling in records (default `None`,
     opt-in)
+
+  Set any of the three to `None` to disable it. At least one must stay
+  set; disabling all three raises `InvalidRolloverPolicyError`.
+- If the `async with` block raises or is cancelled, the writer does not
+  flush: the unflushed buffer is dropped and the block's exception
+  propagates unchanged. Chunks rolled earlier stay on disk.
+- If `flush_fn` raises, the chunk file it was writing is removed before the
+  error propagates, so no partial chunk is uploaded.
 - Optional `on_chunk_complete(chunk_index, chunk_path)` callback for
   per-chunk checkpointing. Heartbeat with the SDK's `self.heartbeat(...)`.
   A plain-function callback runs in the SDK's blocking pool, like `flush_fn`,
