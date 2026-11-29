@@ -220,6 +220,41 @@ def test_check_seams_reports_a_duplicate_id(repo: Path) -> None:
 # --- apply_and_run ------------------------------------------------------
 
 
+def test_sigterm_during_a_mutation_restores_the_file(repo: Path) -> None:
+    source = repo / "pkg" / "mod.py"
+    os.utime(source, ns=(1_000_000_000_000_000_000, 1_000_000_000_000_000_000))
+    before = source.stat().st_mtime_ns
+    seams = mutation_smoke.load_seams(_write_seams(repo / "s.json", [_entry()]))
+
+    def terminated(argv: Sequence[str], cwd: Path, timeout: int) -> int | None:
+        assert "return False" in source.read_text(encoding="utf-8")
+        os.kill(os.getpid(), signal.SIGTERM)
+        return 0  # not reached: the handler raises inside os.kill's return
+
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        mutation_smoke.install_sigterm_handler()
+        with pytest.raises(SystemExit) as exc:
+            mutation_smoke.apply_and_run(seams.mutations[0], seams, repo, terminated)
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+    assert exc.value.code == 128 + signal.SIGTERM
+    assert source.read_text(encoding="utf-8") == SOURCE
+    assert source.stat().st_mtime_ns == before
+
+
+def test_main_installs_the_sigterm_handler() -> None:
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        signal.signal(signal.SIGTERM, signal.SIG_DFL)
+        with pytest.raises(SystemExit):
+            mutation_smoke.main(["--help"])
+        assert signal.getsignal(signal.SIGTERM) is mutation_smoke._exit_on_sigterm
+    finally:
+        signal.signal(signal.SIGTERM, previous)
+
+
 @pytest.mark.parametrize(
     ("status", "result", "detail"),
     [
@@ -288,41 +323,6 @@ def test_apply_and_run_keeps_a_change_made_during_the_run(repo: Path) -> None:
     assert outcome.result == mutation_smoke.ERROR
     assert "changed during the run" in outcome.detail
     assert source.read_text(encoding="utf-8") == edited
-
-
-def test_sigterm_during_a_mutation_restores_the_file(repo: Path) -> None:
-    source = repo / "pkg" / "mod.py"
-    os.utime(source, ns=(1_000_000_000_000_000_000, 1_000_000_000_000_000_000))
-    before = source.stat().st_mtime_ns
-    seams = mutation_smoke.load_seams(_write_seams(repo / "s.json", [_entry()]))
-
-    def terminated(argv: Sequence[str], cwd: Path, timeout: int) -> int | None:
-        assert "return False" in source.read_text(encoding="utf-8")
-        os.kill(os.getpid(), signal.SIGTERM)
-        return 0  # not reached: the handler raises inside os.kill's return
-
-    previous = signal.getsignal(signal.SIGTERM)
-    try:
-        mutation_smoke.install_sigterm_handler()
-        with pytest.raises(SystemExit) as exc:
-            mutation_smoke.apply_and_run(seams.mutations[0], seams, repo, terminated)
-    finally:
-        signal.signal(signal.SIGTERM, previous)
-
-    assert exc.value.code == 128 + signal.SIGTERM
-    assert source.read_text(encoding="utf-8") == SOURCE
-    assert source.stat().st_mtime_ns == before
-
-
-def test_main_installs_the_sigterm_handler() -> None:
-    previous = signal.getsignal(signal.SIGTERM)
-    try:
-        signal.signal(signal.SIGTERM, signal.SIG_DFL)
-        with pytest.raises(SystemExit):
-            mutation_smoke.main(["--help"])
-        assert signal.getsignal(signal.SIGTERM) is mutation_smoke._exit_on_sigterm
-    finally:
-        signal.signal(signal.SIGTERM, previous)
 
 
 def test_apply_and_run_keeps_a_change_saved_before_the_mutation_is_written(
