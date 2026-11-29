@@ -98,7 +98,7 @@ class BatchInput(Input):
     ids: Annotated[list[str], MaxItems(500)]
 ```
 
-`MaxItems` is a design-time declaration: the payload-safety check reads it at class-definition time to confirm the collection is bounded, but a payload is not rejected at runtime for exceeding it. Choose the bound to fit Temporal's 2 MB limit.
+`MaxItems` is a design-time declaration: the payload-safety check reads it at class-definition time to confirm the collection is bounded, but a payload is not rejected at runtime for exceeding it. What is enforced at runtime is the encoded size: a task result over Temporal's limit fails the task with `PayloadsTooLarge`, without retries. Choose the bound to fit Temporal's 2 MB limit.
 
 ### TreeSelection
 
