@@ -247,6 +247,88 @@ class TestOutputActivityInboundInterceptor:
         assert "secret-token-value" not in str(excinfo.value)
         assert "rows (int_parsing)" in excinfo.value.message
 
+    async def test_result_of_another_class_is_checked_against_the_declared_type(
+        self, interceptor, mock_next_inbound
+    ):
+        """The workflow decodes into the activity's declared return type.
+
+        A result of another class that decodes into its own class but not
+        into the declared one must fail the activity too.
+        """
+
+        class _LooseOutput(Output):
+            rows: Optional[int] = None
+
+        async def declared_activity(input_data: Any) -> _TaskOutput:
+            raise AssertionError("never called; only its annotation is read")
+
+        mock_next_inbound.execute_activity.return_value = _LooseOutput(rows=None)
+
+        with mock.patch(
+            "application_sdk.execution._temporal.interceptors.outputs.activity"
+        ) as mock_activity:
+            mock_activity.info.return_value = MockActivityInfo(
+                activity_type="extract_rows"
+            )
+            with pytest.raises(InternalError) as excinfo:
+                await interceptor.execute_activity(ExecuteInput(fn=declared_activity))
+
+        message = excinfo.value.message
+        assert "_LooseOutput" in message
+        assert "declared return type _TaskOutput" in message
+        assert "rows (int_type)" in message
+
+    async def test_sdk_task_activity_annotation_is_the_declared_type(
+        self, interceptor, mock_next_inbound
+    ):
+        """An SDK task activity carries its output_type in ``__annotations__``."""
+
+        class _LooseOutput(Output):
+            rows: Optional[int] = None
+
+        async def activity_fn(context, input_data):
+            raise AssertionError("never called")
+
+        activity_fn.__annotations__ = {"input_data": Any, "return": _TaskOutput}
+        mock_next_inbound.execute_activity.return_value = _LooseOutput(rows=None)
+
+        with mock.patch(
+            "application_sdk.execution._temporal.interceptors.outputs.activity"
+        ) as mock_activity:
+            mock_activity.info.return_value = MockActivityInfo()
+            with pytest.raises(InternalError):
+                await interceptor.execute_activity(ExecuteInput(fn=activity_fn))
+
+    async def test_subclass_result_of_declared_base_passes(
+        self, interceptor, mock_next_inbound
+    ):
+        """A valid subclass of the declared type decodes, so it is returned."""
+
+        async def declared_activity(input_data: Any) -> Output:
+            raise AssertionError("never called")
+
+        returned = _TaskOutput(rows=3)
+        mock_next_inbound.execute_activity.return_value = returned
+
+        result = await interceptor.execute_activity(ExecuteInput(fn=declared_activity))
+
+        assert result is returned
+
+    async def test_unresolvable_annotation_falls_back_to_the_result_class(
+        self, interceptor, mock_next_inbound
+    ):
+        """A forward reference that cannot resolve checks the result's own class."""
+
+        async def declared_activity(input_data: Any) -> "_NoSuchOutput":  # noqa: F821
+            raise AssertionError("never called")
+
+        returned = _TaskOutput(rows=3)
+        mock_next_inbound.execute_activity.return_value = returned
+
+        result = await interceptor.execute_activity(ExecuteInput(fn=declared_activity))
+
+        assert result is returned
+
     async def test_non_finite_float_result_passes(self, interceptor, mock_next_inbound):
         """NaN and Infinity decode, so a result holding them is returned as is."""
 

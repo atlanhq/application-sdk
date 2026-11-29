@@ -34,8 +34,9 @@ Usage:
 """
 
 import asyncio
+import inspect
 from collections.abc import Awaitable, Mapping
-from typing import TYPE_CHECKING, Any, Optional, Type
+from typing import TYPE_CHECKING, Any, Optional, Type, get_type_hints
 
 from temporalio import activity
 from temporalio.worker import (
@@ -204,27 +205,58 @@ class OutputActivityInboundInterceptor(ActivityInboundInterceptor):
             )
         # Outside the non-critical block on purpose: an undecodable result
         # must fail the activity, not reach the workflow.
-        _ensure_result_decodes(result)
+        _ensure_result_decodes(result, _declared_result_type(input.fn))
         return result
 
 
-def _ensure_result_decodes(result: object) -> None:
+def _declared_result_type(fn: object) -> object:
+    """The activity's annotated return type, or ``None`` when it has none.
+
+    This is the type the workflow decodes the result into: Temporal reads it
+    from the same annotation when an activity is scheduled by reference, and
+    the SDK's ``@task`` activities carry the task's ``output_type`` there.
+    Resolved like Temporal's own ``_type_hints_from_func``: a callable
+    instance is read through its ``__call__``.
+    """
+    if fn is None:
+        return None
+    if not (inspect.isfunction(fn) or inspect.ismethod(fn)):
+        fn = getattr(fn if isinstance(fn, type) else type(fn), "__call__", None)
+        if fn is None:
+            return None
+    try:
+        return get_type_hints(fn).get("return")
+    except (NameError, TypeError):
+        # An unresolvable forward reference, or a callable get_type_hints
+        # cannot read: fall back to the result's own type.
+        return None
+
+
+def _ensure_result_decodes(result: object, declared: object = None) -> None:
     """Fail the activity when its model result would not decode in the workflow.
 
-    The workflow decodes an activity result into its declared type. A result
-    that does not survive that round trip (a ``None`` assigned to an ``int``
-    field after construction, say: pydantic does not validate assignment)
-    would otherwise fail the workflow task, which Temporal retries forever
-    with an error that names neither the activity nor the field. Encoding
-    and decoding it here with the same converter turns that into a
-    non-retryable activity failure that names both.
+    The workflow decodes an activity result into the activity's declared
+    return type. A result that does not survive that decode would otherwise
+    fail the workflow task, which Temporal retries forever with an error that
+    names neither the activity nor the field. Two ways to get there: a value
+    assigned after construction that the field's type rejects (a ``None`` on
+    an ``int`` field; pydantic does not validate assignment), or a returned
+    model of another class than the one declared. Encoding the result and
+    decoding it into the declared type with the same converter turns either
+    into a non-retryable activity failure that names the activity and the
+    fields.
 
-    Only pydantic models are checked: they are what the workflow decodes into
-    a typed contract. The error lists field paths and error types, never the
+    Only pydantic model results are checked: they are what the workflow
+    decodes into a typed contract. With no declared type, the result's own
+    class is used. The error lists field paths and error types, never the
     values, which may be sensitive.
 
+    Args:
+        result: The value the activity returned.
+        declared: The activity's annotated return type, or ``None``.
+
     Raises:
-        InternalError: The result does not decode back into its own type.
+        InternalError: The result does not decode into the declared type.
     """
     from pydantic import (  # noqa: PLC0415 — cold path: pydantic only when serializing
         BaseModel,
@@ -235,8 +267,10 @@ def _ensure_result_decodes(result: object) -> None:
         return
     converter = create_data_converter().payload_converter
     model_cls = type(result)
+    target: Any = model_cls if declared is None else declared
+    target_name = getattr(target, "__name__", None) or repr(target)
     try:
-        converter.from_payloads(converter.to_payloads([result]), [model_cls])
+        converter.from_payloads(converter.to_payloads([result]), [target])
     except ValidationError as exc:
         problems = sorted(
             {
@@ -249,13 +283,14 @@ def _ensure_result_decodes(result: object) -> None:
         raise InternalError(
             message=(
                 f"Activity {activity_type} returned a {model_cls.__name__} that "
-                f"does not decode back into {model_cls.__name__}, so the workflow "
-                f"could not read it: {'; '.join(problems)}. A field holds a value "
-                "its declared type rejects, usually one assigned after the model "
-                "was built; build the model with the final values instead."
+                f"does not decode into its declared return type {target_name}, so "
+                f"the workflow could not read it: {'; '.join(problems)}. Either a "
+                "field holds a value its type rejects, usually one assigned after "
+                "the model was built, or the activity returned another class than "
+                "it declares. Return the declared type, built with its final values."
             ),
             component=f"activity result ({activity_type})",
-            invariant=f"{model_cls.__name__} round-trips through the payload converter",
+            invariant=f"the result decodes into {target_name} through the payload converter",
         ) from None  # the ValidationError text quotes the values
 
 
