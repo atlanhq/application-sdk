@@ -85,6 +85,7 @@ from application_sdk.common.backoff import (  # noqa: F401
     Jitter,
     retry_async,
 )
+from application_sdk.errors.leaves import NonJsonValueError
 
 # Transfer integrity validation (FND-306). ``integrity`` holds no top-level
 # storage-sibling imports — it reaches back into ``ops`` lazily — so this
@@ -1002,15 +1003,24 @@ async def put_json(
 
     Args:
         key: Object key / path.  Normalised by default (see :func:`normalize_key`).
-        obj: A JSON-serialisable value (dict, list, str, int, float, bool, or None).
+        obj: A JSON value: dict (str keys), list, str, int, finite float,
+            bool or None, nested freely. A tuple is written as an array and a
+            ``StrEnum``/``IntEnum`` member as its value. Anything else is
+            refused rather than changed on the way through: a ``datetime`` is
+            not written as a string, nor ``NaN`` as ``null``.
         store: An obstore-compatible store instance, or ``None`` to use the
             store from the current infrastructure context.
         normalize: When ``True`` (default), normalise *key* before use.
 
     Raises:
+        NonJsonValueError: If *obj* holds a non-JSON value (``datetime``,
+            ``Decimal``, ``NaN``...); raised before any write.
+            The same rule the state store's ``save`` and pub/sub ``publish``
+            apply.
         StorageError: If the write fails.
         ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
     """
+    NonJsonValueError.check(obj, target=key, operation="put_json")
     await _put(key, orjson.dumps(obj), store, normalize=normalize)
 
 

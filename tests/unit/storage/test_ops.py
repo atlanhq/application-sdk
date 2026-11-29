@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import enum
 import hashlib
 import itertools
+import math
 import os
+from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -14,6 +18,7 @@ import orjson
 import pytest
 
 from application_sdk import constants
+from application_sdk.errors.leaves import NonJsonValueError
 from application_sdk.storage import _ops_seam
 from application_sdk.storage.batch import download_prefix, list_keys
 from application_sdk.storage.chunked import _part_path, _transfer_state_path
@@ -485,6 +490,10 @@ class _DiscardingWriter:
         return len(buffer)
 
 
+class _PlainEnum(enum.Enum):
+    A = 1
+
+
 class TestPutJson:
     """Tests for the public put_json() helper."""
 
@@ -516,6 +525,90 @@ class TestPutJson:
             await put_json(key, value, store)
             raw = await _get_bytes(key, store)
             assert raw == orjson.dumps(value), f"serialisation mismatch for key={key!r}"
+
+    async def test_writes_tuples_as_arrays(self, store) -> None:
+        """A tuple keeps its items, so it is written, not refused: apps pass
+        pydantic ``Tuple`` fields through ``model_dump()`` (FND-5458 audit)."""
+        await put_json("tuples.json", {"cands": [("g", "q", "t")]}, store)
+        raw = await _get_bytes("tuples.json", store)
+        assert orjson.loads(raw) == {"cands": [["g", "q", "t"]]}
+
+    async def test_writes_str_and_int_enums_as_their_value(self, store) -> None:
+        """A StrEnum/IntEnum member is a str/int, written as its value."""
+
+        class Colour(str, enum.Enum):
+            RED = "red"
+
+        class Size(enum.IntEnum):
+            BIG = 3
+
+        await put_json("enums.json", {"c": Colour.RED, "s": Size.BIG}, store)
+        raw = await _get_bytes("enums.json", store)
+        assert orjson.loads(raw) == {"c": "red", "s": 3}
+
+    async def test_writes_a_value_shared_by_two_branches(self, store) -> None:
+        """Only a container inside itself is a cycle, not one seen twice."""
+        shared = {"x": [1, 2]}
+        await put_json("shared.json", {"a": shared, "b": [shared, shared]}, store)
+        raw = await _get_bytes("shared.json", store)
+        assert orjson.loads(raw)["b"] == [{"x": [1, 2]}, {"x": [1, 2]}]
+
+    async def test_depth_matches_the_encoder_limit(self, store) -> None:
+        def nested(levels: int) -> list:
+            value: list = []
+            for _ in range(levels - 1):
+                value = [value]
+            return value
+
+        await put_json("deep.json", nested(254), store)
+        with pytest.raises(NonJsonValueError) as exc:
+            await put_json("deeper.json", nested(255), store)
+        assert exc.value.value_summary == "list (nested deeper than 254 levels)"
+
+    @pytest.mark.parametrize("shape", ["dict", "list", "fan-out"])
+    async def test_refuses_a_container_that_contains_itself(self, store, shape) -> None:
+        """Refused at once, not walked forever (lens F-721481)."""
+        value: object
+        if shape == "dict":
+            value = {}
+            value["self"] = value
+            path = "$.self"
+        else:
+            value = []
+            value.append(value)
+            if shape == "fan-out":
+                # Two children per level: a depth cap alone would walk 2**254.
+                value.append(value)
+            path = "$[0]"
+        with pytest.raises(NonJsonValueError) as exc:
+            await asyncio.wait_for(put_json("cycle.json", value, store), timeout=5)
+        assert exc.value.field == path
+        assert exc.value.value_summary.endswith("(contains itself)")
+
+    @pytest.mark.parametrize(
+        ("value", "path"),
+        [
+            pytest.param(
+                {"t": datetime(2026, 1, 1, tzinfo=timezone.utc)}, "$.t", id="datetime"
+            ),
+            pytest.param({"d": Decimal("1.5")}, "$.d", id="decimal"),
+            pytest.param({"ratio": math.nan}, "$.ratio", id="nan"),
+            pytest.param({"pairs": [("a", math.inf)]}, "$.pairs[0][1]", id="in-tuple"),
+            pytest.param({"e": _PlainEnum.A}, "$.e", id="plain-enum"),
+            pytest.param({"s": "\ud800"}, "$.s", id="lone-surrogate"),
+            pytest.param({"k": {"\ud800": 1}}, "$.k", id="lone-surrogate-key"),
+        ],
+    )
+    async def test_refuses_non_json_value_before_writing(
+        self, store, value, path
+    ) -> None:
+        """Same rule as the state store and pub/sub: a value JSON would change
+        (datetime to string, NaN to null) is refused, not written (FND-5458)."""
+        with pytest.raises(NonJsonValueError) as exc:
+            await put_json("configs/bad.json", value, store)
+        assert exc.value.field == path
+        assert exc.value.operation == "put_json"
+        assert await _get_bytes("configs/bad.json", store) is None
 
 
 # ---------------------------------------------------------------------------

@@ -322,10 +322,14 @@ class AppContext:
 
         Args:
             key: State key (will be namespaced to this app/run).
-            value: State data to save.
+            value: State data to save. Must be a JSON value: convert a
+                ``datetime``, ``Decimal`` or ``NaN`` before saving.
 
         Raises:
             StateStoreNotConfiguredError: If no state store is configured.
+            NonJsonValueError: If *value* holds a non-JSON value; not retried,
+                since the same value fails the same way every time.
+            StateStoreUnavailableError: If the state store itself failed.
         """
         if self._state_store is None:
             raise StateStoreNotConfiguredError()
