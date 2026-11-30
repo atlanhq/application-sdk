@@ -238,6 +238,21 @@ def test_overrides_vpa_entry_is_the_anchor(tmp_path: Path) -> None:
     ]
 
 
+def test_two_vpa_settings_from_one_contract_line_report_once(tmp_path: Path) -> None:
+    contract = (
+        _HEAD + "deploy = new DeployConfig {\n"
+        "  overrides {\n"
+        '    ["vpa"] = new Mapping { ["enabled"] = false; ["updateMode"] = "Off" }\n'
+        "  }\n"
+        "}\n"
+    )
+    atlan = _atlan(vpa="  vpa:\n    enabled: false\n    updateMode: 'Off'\n")
+    findings = _active(_scan(tmp_path, atlan=atlan, contract=contract))
+    assert [(f.file, f.line, f.discriminator) for f in findings] == [
+        ("contract/app.pkl", 7, "vpa-disabled")
+    ]
+
+
 def test_typed_vpa_without_enabled_anchors_on_its_block(tmp_path: Path) -> None:
     contract = (
         _HEAD + "deploy = new DeployConfig {\n"

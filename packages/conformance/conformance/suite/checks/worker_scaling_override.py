@@ -304,6 +304,7 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
     suppressions = parse_toml_suppressions(text)
     generated = _atlan_yaml_generated(root)
     directives: dict[Path, dict] = {}
+    anchored: set[tuple[Path, int, str]] = set()
     findings: list[Finding] = []
     for hit in _yaml_hits(text):
         anchor = _contract_anchor(root, hit) if generated else None
@@ -322,6 +323,9 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
             )
             continue
         path, line = anchor
+        if (path, line, hit.discriminator) in anchored:
+            continue
+        anchored.add((path, line, hit.discriminator))
         if path not in directives:
             directives[path] = _parse_pkl_directives(safe_read_text(path) or "")
         suppressed, justification = _make_pkl_finding_suppressed(
