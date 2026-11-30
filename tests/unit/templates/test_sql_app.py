@@ -1985,6 +1985,34 @@ class TestRunOutputPrefixes:
         # build_output_path must NOT be called from run() — it would crash in workflow context
         mock_bop.assert_not_called()
 
+    async def test_successful_run_reports_success_true(self):
+        """A successful run used to serialize as
+        ``{"status": "success", "success": false}``: ``run()`` set neither
+        field, ``status`` defaults to ``SUCCESS`` and ``success`` to ``False``.
+        The check reads the serialized payload too, because that is what an
+        Automation Engine JSONPath on ``outputs.success`` sees."""
+        from application_sdk.contracts.base import OutputStatus
+
+        app = self._make_minimal_app()
+        input_ = ExtractionInput(
+            output_path="./local/tmp/artifacts/apps/test/workflows/wf-1/run-1"
+        )
+
+        patches = self._patch_extract_tasks()
+        for p in patches:
+            p.start()
+        try:
+            out = await app.run(input_)
+        finally:
+            for p in patches:
+                p.stop()
+
+        assert out.status == OutputStatus.SUCCESS
+        assert out.success is True
+        dumped = out.model_dump(mode="json")
+        assert dumped["status"] == "success"
+        assert dumped["success"] is True
+
 
 # ---------------------------------------------------------------------------
 # prime_sql_auth (BLDX-1295) — Argo parity: serial probe before parallel burst
