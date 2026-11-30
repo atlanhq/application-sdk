@@ -961,6 +961,11 @@ def _module_exists(module: str) -> bool:
         return False
 
 
+def _report_unreadable_pod(identity: PodIdentity, waited: int = 0) -> None:
+    level = "notice" if identity is RECORDS_ONLY_IDENTITY else "warning"
+    print(f"::{level}::{_unreadable_pod_hint(identity, waited)}")
+
+
 def _unreadable_pod_hint(identity: PodIdentity, waited: int = 0) -> str:
     """Explain an unreadable pod identity, and say what it does NOT establish.
 
@@ -974,6 +979,11 @@ def _unreadable_pod_hint(identity: PodIdentity, waited: int = 0) -> str:
             printed the same sentence and the reader picked the wrong one — see
             FND-2057, where the run's own notice said the pod was not asked.
     """
+    if identity is RECORDS_ONLY_IDENTITY:
+        return (
+            "The pod was not asked (--records-only): the build-identity route "
+            "never reaches this app, so LM's records decide."
+        )
     if identity.transient and waited > 0:
         return (
             f"The app pod never answered the build-identity route across {waited}s "
@@ -2462,6 +2472,7 @@ def _converged_outcome(
     version: str,
     info: dict[str, object],
     current: str,
+    records_only: bool = False,
 ) -> InstallOutcome:
     """The no-op path: LM's install record already names the version under test.
 
@@ -2487,7 +2498,9 @@ def _converged_outcome(
     override fails store-asserting suites closed, as
     ``StoreAssertDisabledError``, whose message names this path.
     """
-    pod = read_pod_build_identity(read_client)
+    pod = (
+        RECORDS_ONLY_IDENTITY if records_only else read_pod_build_identity(read_client)
+    )
     if pod.reachable and pod.build_id and pod.build_id != version:
         raise TenantAppError(
             f"LM's install record says {app_id} is at {version}, but the running "
@@ -2513,7 +2526,7 @@ def _converged_outcome(
             f"(LM's deployment {deployment_id} reports {status}; the pod could "
             "not be asked)"
         )
-        print(f"::warning::{_unreadable_pod_hint(pod)}")
+        _report_unreadable_pod(pod)
     else:
         layer = LAYER_INSTALL_RECORD
         deployment_note = (
@@ -2708,7 +2721,14 @@ def install(args: argparse.Namespace) -> InstallOutcome:
         # before then, and that commit's pinned SDK predates store expectations,
         # so its suite cannot declare any. Should it happen anyway, the suite
         # fails closed with StoreAssertDisabledError, never a pass.
-        return _converged_outcome(read_client, app_id, args.version, info, current)
+        return _converged_outcome(
+            read_client,
+            app_id,
+            args.version,
+            info,
+            current,
+            records_only=getattr(args, "records_only", False),
+        )
     # Recorded BEFORE anything is published, so a failure anywhere below still
     # leaves the workflow what it needs to put the tenant back. Without it a
     # failed prepare-tenant strands a broken build on a shared pool tenant until
@@ -2971,7 +2991,7 @@ def install(args: argparse.Namespace) -> InstallOutcome:
         pod_layer = (
             LAYER_DEPLOYMENT if deploy_verdict == _SUCCEEDED else LAYER_INSTALL_RECORD
         )
-        print(f"::warning::{_unreadable_pod_hint(pod)}")
+        _report_unreadable_pod(pod)
 
     return InstallOutcome(
         version=args.version,
@@ -3202,7 +3222,7 @@ def verify(args: argparse.Namespace) -> str:
     # records, which are written by the install and never revisited — so a pass
     # here is weaker than it looks, and the log has to say so rather than
     # printing the bare "verified" that hid this for as long as it did.
-    print(f"::warning::{_unreadable_pod_hint(pod, pod_wait)}")
+    _report_unreadable_pod(pod, pod_wait)
 
     installed, info = _read_install_record(read_client, app_id)
     if installed and installed == args.expected:

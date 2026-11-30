@@ -233,10 +233,11 @@ DEFAULT_POLL_SECONDS = 30
 # cleared it by 1.5x would start breaking live holders. Raised again to 16800
 # when prepare-tenant grew a 15-min restore-on-failure step (65+120 min hold).
 DEFAULT_TTL_SECONDS = 16800
-# A hosted api app's prepare-tenant also installs the common-app-server e2e host
-# (FND-5377): a 95+120 min hold. Every waiter on a hosted ref is hosted too, so
-# the TTL stays consistent per ref.
-HOSTED_TTL_SECONDS = 19500
+# A hosted api app also waits up to 50 min for the common-app-server lease while
+# it holds its own, and its prepare-tenant installs the e2e host (FND-5377): a
+# 50+95+120 min hold. Every waiter on a hosted ref is hosted too, so the TTL
+# stays consistent per ref.
+HOSTED_TTL_SECONDS = 24000
 
 
 def lease_ref(app: str, cloud: str) -> str:

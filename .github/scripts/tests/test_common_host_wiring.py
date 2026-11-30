@@ -13,6 +13,7 @@ from typing import Any
 
 import pytest
 import yaml
+from _gha_expr import evaluate
 
 _WORKFLOW = (
     Path(__file__).resolve().parents[3] / ".github/workflows/e2e-tests-reusable.yaml"
@@ -114,6 +115,54 @@ def test_host_steps_call_the_tenant_only_over_twingate(
         if "twingate-connect" in str(s.get("uses", ""))
     )
     assert twingate < _index(jobs, job, step)
+
+
+def _leg_gate_contexts(
+    *, hosted: str, host_prep: str, host_merge: str, lease: str, prepare: str
+) -> dict[str, Any]:
+    return {
+        "needs": {
+            "sdk-head-recheck": {"outputs": {"superseded": "false"}},
+            "prepare-host-image": {"result": host_prep, "outputs": {"hosted": hosted}},
+            "merge-host-image": {"result": host_merge},
+            "lease-tenant": {"result": lease},
+            "prepare-tenant": {"result": prepare},
+            "build-e2e-image": {"result": "success"},
+            "merge-e2e-image": {"result": "success"},
+        }
+    }
+
+
+@pytest.mark.parametrize(
+    ("hosted", "host_prep", "host_merge", "lease", "prepare", "runs"),
+    [
+        ("false", "success", "skipped", "success", "success", True),
+        ("true", "success", "success", "success", "success", True),
+        ("", "skipped", "skipped", "skipped", "skipped", True),
+        ("", "failure", "skipped", "skipped", "skipped", False),
+        ("true", "success", "failure", "skipped", "skipped", False),
+        ("true", "success", "skipped", "skipped", "skipped", False),
+    ],
+)
+def test_a_failed_host_job_stops_the_legs(
+    jobs: dict[str, Any],
+    hosted: str,
+    host_prep: str,
+    host_merge: str,
+    lease: str,
+    prepare: str,
+    runs: bool,
+) -> None:
+    """A failed host job skips lease-tenant, which the legs read as benign."""
+    assert {"prepare-host-image", "merge-host-image"} <= set(jobs["e2e"]["needs"])
+    contexts = _leg_gate_contexts(
+        hosted=hosted,
+        host_prep=host_prep,
+        host_merge=host_merge,
+        lease=lease,
+        prepare=prepare,
+    )
+    assert evaluate(jobs["e2e"]["if"], contexts) is runs
 
 
 def test_the_host_is_installed_as_the_e2e_host_on_records_only(

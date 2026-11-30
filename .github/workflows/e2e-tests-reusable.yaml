@@ -942,6 +942,8 @@ jobs:
           repositories: ${{ needs.prepare-host-image.outputs.hosted-repos }}
           permission-actions: read
 
+      # The app tokens above expire after one hour, so this wait stops at 50
+      # minutes, not the 90 the app's own lease allows.
       - name: Acquire the common-app-server leases
         if: needs.prepare-host-image.outputs.hosted == 'true'
         env:
@@ -957,6 +959,7 @@ jobs:
             --app common-app-server \
             --clouds "$CLOUDS" \
             --hosted true \
+            --wait-seconds 3000 \
             --run-id "$GITHUB_RUN_ID" \
             --run-attempt "$GITHUB_RUN_ATTEMPT"
 
@@ -1486,10 +1489,12 @@ jobs:
         sdk-head-recheck,
         lease-tenant,
         prepare-tenant,
-        # Outputs only (FND-5377): whether this is a hosted api app, and the
-        # common-app-server build each leg verifies. lease-tenant already
-        # requires it, and a failed lease stops the legs.
+        # FND-5377: whether this is a hosted api app, and the common-app-server
+        # build each leg verifies. A failed host job SKIPS lease-tenant, which
+        # the clauses below would read as the benign off path, so both are
+        # gated here directly.
         prepare-host-image,
+        merge-host-image,
       ]
     # The superseded clause is gated on the OUTPUT, never on the job result, and
     # it has to be: a skipped lease-tenant is the benign value in the clauses
@@ -1504,6 +1509,8 @@ jobs:
     if: |
       always() &&
       needs.sdk-head-recheck.outputs.superseded != 'true' &&
+      (needs.prepare-host-image.result == 'success' || needs.prepare-host-image.result == 'skipped') &&
+      (needs.prepare-host-image.outputs.hosted != 'true' || needs.merge-host-image.result == 'success') &&
       (needs.lease-tenant.result == 'success' || needs.lease-tenant.result == 'skipped') &&
       (needs.prepare-tenant.result == 'success' || needs.prepare-tenant.result == 'skipped') &&
       (needs.build-e2e-image.result == 'success' || needs.build-e2e-image.result == 'skipped') &&
@@ -1666,6 +1673,8 @@ jobs:
             --fallback-api-key "$FALLBACK_ATLAN_API_KEY" \
             >> "$GITHUB_ENV"
 
+      # See the integration job above for why this is two invocations, why the
+      # `--mask-only` pass has to come first, and why `set -e` is explicit.
       - name: Export connector source credentials
         if: env.E2E_SOURCE_ENV_JSON != ''
         run: |
@@ -1718,8 +1727,6 @@ jobs:
             --expected "$EXPECTED" \
             --records-only true
 
-      # See the integration job above for why this is two invocations, why the
-      # `--mask-only` pass has to come first, and why `set -e` is explicit.
       # ── source resolution (FND-205) ───────────────────────────────────────
       # Precedence is REPO-CREDS-FIRST: when the caller provides
       # E2E_SOURCE_ENV_JSON (repo creds, exported above), the whole dataforge

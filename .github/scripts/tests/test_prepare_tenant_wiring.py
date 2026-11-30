@@ -547,7 +547,30 @@ def test_the_lease_wait_fits_inside_the_job_timeout(jobs: dict) -> None:
     named, and therefore the only actionable output this job produces."""
     wait_seconds = DEFAULT_WAIT_SECONDS
     assert _minutes(jobs["lease-tenant"], hosted=False) * 60 > wait_seconds
-    assert _minutes(jobs["lease-tenant"], hosted=True) * 60 > 2 * wait_seconds
+    assert _minutes(
+        jobs["lease-tenant"], hosted=True
+    ) * 60 > wait_seconds + _host_lease_wait_seconds(jobs)
+
+
+#: GitHub App installation tokens expire after one hour.
+_APP_TOKEN_SECONDS = 3600
+
+
+def _host_lease_wait_seconds(jobs: dict) -> int:
+    steps = cast("list[dict[str, Any]]", jobs["lease-tenant"]["steps"])
+    step = next(
+        s for s in steps if s.get("name") == "Acquire the common-app-server leases"
+    )
+    match = re.search(r"--wait-seconds (\d+)", str(step["run"]))
+    assert match, "the host lease acquire must pass its own --wait-seconds"
+    return int(match.group(1))
+
+
+def test_the_host_lease_wait_ends_before_its_app_tokens_expire(jobs: dict) -> None:
+    """The host lease is read and written with app installation tokens minted
+    just before the wait. One that outlived them would read every holder as
+    denied, then fail with a permissions error instead of naming the holder."""
+    assert _host_lease_wait_seconds(jobs) <= _APP_TOKEN_SECONDS - 10 * 60
 
 
 #: The jobs a lease is actually HELD across: acquired before the install, released
@@ -574,6 +597,8 @@ def test_the_lease_ttl_cannot_fire_on_a_healthy_holder(
     hold_seconds = (
         sum(_minutes(jobs[job], hosted=hosted) for job in _LEASE_HELD_ACROSS) * 60
     )
+    if hosted:
+        hold_seconds += _host_lease_wait_seconds(jobs)
 
     assert ttl_seconds > hold_seconds, (
         f"ttl-seconds ({ttl_seconds}s) does not clear the longest legitimate hold "
@@ -594,7 +619,7 @@ def test_the_lease_wait_budget_is_the_operator_facing_signal(jobs: dict) -> None
     sits silently for hours instead of reporting who holds the tenant."""
     wait_seconds = DEFAULT_WAIT_SECONDS
     assert wait_seconds < DEFAULT_TTL_SECONDS
-    assert 2 * wait_seconds < HOSTED_TTL_SECONDS
+    assert wait_seconds + _host_lease_wait_seconds(jobs) < HOSTED_TTL_SECONDS
 
 
 def test_the_lease_and_install_fan_out_over_the_same_clouds(jobs: dict) -> None:

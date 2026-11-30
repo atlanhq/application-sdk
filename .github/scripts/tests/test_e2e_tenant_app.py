@@ -1179,6 +1179,35 @@ def test_verify_records_only_never_asks_the_pod(
     ]
 
 
+def test_install_records_only_converges_without_asking_the_pod(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A re-run of the same host build takes the converged path. The pod that
+    answers the build-identity route is an app pod, so its build must not fail
+    the host install."""
+    transport = _wire(
+        monkeypatch,
+        StubTransport(
+            routes=[StubRoute("GET", "/info", _ok({"version": _VERSION}))],
+            sticky=[
+                StubRoute(
+                    "GET",
+                    f"/configmaps/{app.BUILD_IDENTITY_CONFIGMAP_ID}",
+                    _pod_identity("some-app-build"),
+                )
+            ],
+        ),
+    )
+    outcome = app.install(_install_args(records_only=True))
+    assert outcome.skipped is True
+    assert not [
+        p for p in transport.paths("GET") if p.endswith(app.BUILD_IDENTITY_CONFIGMAP_ID)
+    ]
+    out = capsys.readouterr().out
+    assert "--records-only" in out
+    assert "::warning::The pod was not asked" not in out
+
+
 def test_verify_records_only_still_fails_on_the_wrong_record(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
