@@ -10,6 +10,8 @@ from __future__ import annotations
 import importlib.util
 import sys
 import textwrap
+import threading
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -258,3 +260,104 @@ class TestDuplicateAppName:
 
         assert classes[0] is not classes[1]
         assert AppRegistry.get_instance().get("dual-import-app").app_cls is classes[1]
+
+    def test_two_same_named_class_statements_in_one_module_collide(self) -> None:
+        """Same module and qualname, but two statements: not a re-definition."""
+
+        class TwinApp(App):
+            name = "twin"
+
+            async def run(self, input: _In) -> _Out:
+                return _Out(result="first")
+
+        first = TwinApp
+
+        with pytest.raises(AppVersionAlreadyRegisteredError):
+
+            class TwinApp(App):
+                name = "twin"
+
+                async def run(self, input: _In) -> _Out:
+                    return _Out(result="second")
+
+        assert AppRegistry.get_instance().get("twin").app_cls is first
+
+    def test_another_version_declaring_the_same_task_differently_raises(
+        self,
+    ) -> None:
+        """Tasks are keyed by app name only, so v2's ``work`` would replace v1's."""
+
+        class VersionOneApp(App):
+            name = "versioned"
+            version = "1.0.0"
+
+            @task
+            async def work(self, input: _In) -> _Out:
+                return _Out(result="v1")
+
+            async def run(self, input: _In) -> _Out:
+                return _Out()
+
+        with pytest.raises(TaskDeclarationError) as exc_info:
+
+            class VersionTwoApp(App):
+                name = "versioned"
+                version = "2.0.0"
+
+                @task
+                async def work(self, input: _In) -> _Out:
+                    return _Out(result="v2")
+
+                async def run(self, input: _In) -> _Out:
+                    return _Out()
+
+        message = str(exc_info.value)
+        assert "['work']" in message
+        assert "VersionOneApp" in message
+        assert "VersionTwoApp" in message
+        registered = TaskRegistry.get_instance().get("versioned", "work")
+        assert registered.func is VersionOneApp.__dict__["work"]._task_metadata.func
+
+    def test_concurrent_claims_on_one_name_let_exactly_one_class_through(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The duplicate check and the registration are one atomic step.
+
+        ``list_all`` (the check's read) stalls so the second thread arrives
+        while the first is between checking and registering. Without a lock
+        both would see an empty registry and both classes would register.
+        """
+        registry = AppRegistry.get_instance()
+        real_list_all = registry.list_all
+        first_checking = threading.Event()
+
+        def slow_list_all() -> list:
+            result = real_list_all()
+            first_checking.set()
+            time.sleep(0.3)
+            return result
+
+        monkeypatch.setattr(registry, "list_all", slow_list_all)
+
+        outcomes: dict[str, BaseException | None] = {}
+
+        def claim(module: str) -> None:
+            try:
+                _define_app_in(module)
+            except BaseException as exc:  # noqa: BLE001 — recorded for the assert
+                outcomes[module] = exc
+            else:
+                outcomes[module] = None
+
+        first = threading.Thread(target=claim, args=("connector_one.app",))
+        second = threading.Thread(target=claim, args=("connector_two.app",))
+        first.start()
+        assert first_checking.wait(timeout=10)
+        second.start()
+        first.join(timeout=10)
+        second.join(timeout=10)
+
+        assert outcomes["connector_one.app"] is None
+        assert isinstance(
+            outcomes["connector_two.app"], AppVersionAlreadyRegisteredError
+        )
