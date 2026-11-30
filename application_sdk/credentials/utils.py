@@ -253,7 +253,7 @@ async def resolve_credential_file(
             whitespace only.
         CredentialParseError: ``raise_on_error`` and ``value`` is an invalid
             ``objectstore://`` key or not valid base64, or ``filename`` is not
-            a bare file name (it has a path separator, or is ``.``/``..``).
+            a bare file name (it has a path separator or a NUL, or is ``.``/``..``).
             For an Atlan upload reference, a bad ``filename`` raises in
             either mode.
         FileExistsError: ``raise_on_error`` and ``dest_dir`` is a
@@ -342,8 +342,7 @@ async def _resolve_upload_reference(
     """
     key = _upload_response_key(value)
     _require_bare_filename(filename)
-    call_dir, owned = _call_dir_for(dest_dir)
-    file_path = _reserve_file_path(call_dir, filename)
+    call_dir, file_path, owned = await _claim_file_path(dest_dir, filename)
     try:
         # download_file_chunked stages into an owner-only (0600) part file and
         # publishes it over the reservation with os.replace, so the file is
@@ -412,8 +411,7 @@ async def _resolve_credential_file_content(
             store = infra.storage
         else:
             store = create_store_from_binding(DEPLOYMENT_OBJECT_STORE_NAME)
-        call_dir, owned = _call_dir_for(dest_dir)
-        file_path = _reserve_file_path(call_dir, filename)
+        call_dir, file_path, owned = await _claim_file_path(dest_dir, filename)
         try:
             # download_file stages into an mkstemp (0600) file and publishes
             # it over the reservation with os.replace, so the file is
@@ -438,8 +436,7 @@ async def _resolve_credential_file_content(
             credential_name=filename,
             cause=exc,
         ) from exc
-    call_dir, owned = _call_dir_for(dest_dir)
-    file_path = _reserve_file_path(call_dir, filename)
+    call_dir, file_path, owned = await _claim_file_path(dest_dir, filename)
     try:
         _write_owner_only(call_dir, file_path, decoded_bytes)
     except BaseException:
@@ -476,8 +473,9 @@ def _require_bare_filename(filename: str) -> None:
 
 
 def _is_bare_filename(filename: str) -> bool:
-    """Whether *filename* names a file, not a path: no separator, no dot segment."""
-    if filename in ("", ".", ".."):
+    """Whether *filename* names a file, not a path: no separator, no dot
+    segment, and no NUL (which no filesystem accepts in a name)."""
+    if filename in ("", ".", "..") or "\0" in filename:
         return False
     separators = {"/", os.sep} | ({os.altsep} if os.altsep else set())
     return not any(sep in filename for sep in separators)
@@ -508,6 +506,31 @@ def _call_dir_for(dest_dir: CredentialDir | str | None) -> tuple[str, bool]:
     return credential_dir(dest_dir), True
 
 
+async def _claim_file_path(
+    dest_dir: CredentialDir | str | None, filename: str
+) -> tuple[str, str, bool]:
+    """This call's directory, its reserved ``filename`` in it, and whether
+    this call made the directory.
+
+    If the reservation fails, a directory this call made is removed before
+    the error propagates: the caller never got a path, so it cannot clean
+    up. A caller's :class:`CredentialDir` is left as it is, and so is any
+    file already in it.
+
+    Raises:
+        FileExistsError: The directory already holds ``filename``.
+        PermissionError: ``dest_dir`` is a CredentialDir not issued here.
+    """
+    call_dir, owned = _call_dir_for(dest_dir)
+    try:
+        file_path = _reserve_file_path(call_dir, filename)
+    except BaseException:
+        if owned:
+            await run_in_thread(_remove_owned_dir, call_dir)
+        raise
+    return call_dir, file_path, owned
+
+
 def _reserve_file_path(call_dir: str, filename: str) -> str:
     """Claim ``call_dir/filename`` atomically, as an empty 0600 file.
 
@@ -533,11 +556,16 @@ def _discard(call_dir: str, file_path: str, owned: bool) -> None:
     """Undo a failed resolution: its whole directory if this call made it,
     else just the name it reserved in the caller's directory."""
     if owned:
-        shutil.rmtree(call_dir, ignore_errors=True)
-        if not os.path.lexists(call_dir):
-            _forget_credential_dir(call_dir)
+        _remove_owned_dir(call_dir)
     elif os.path.lexists(file_path):
         os.remove(file_path)
+
+
+def _remove_owned_dir(call_dir: str) -> None:
+    """Remove a directory this call made, and forget it once it is gone."""
+    shutil.rmtree(call_dir, ignore_errors=True)
+    if not os.path.lexists(call_dir):
+        _forget_credential_dir(call_dir)
 
 
 def _write_owner_only(call_dir: str, file_path: str, data: bytes) -> None:

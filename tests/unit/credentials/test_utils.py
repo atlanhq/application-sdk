@@ -605,7 +605,16 @@ class TestResolveCredentialFilePerCallPaths:
 
     @pytest.mark.parametrize(
         "filename",
-        ["", ".", "..", "./../outside.key", "../outside.key", "sub/keytab", "/abs.key"],
+        [
+            "",
+            ".",
+            "..",
+            "./../outside.key",
+            "../outside.key",
+            "sub/keytab",
+            "/abs.key",
+            "key\0tab",
+        ],
     )
     @pytest.mark.parametrize(
         "value",
@@ -624,6 +633,48 @@ class TestResolveCredentialFilePerCallPaths:
         # Nothing written: not in a call dir, and not beside dest_dir.
         assert os.listdir(tmp_path) == []
         assert not os.path.exists(tmp_path.parent / "outside.key")
+
+    @pytest.mark.skipif(os.name != "posix", reason="NAME_MAX is a POSIX limit")
+    @pytest.mark.parametrize(
+        "value",
+        [
+            base64.b64encode(b"secret").decode(),
+            "objectstore://kerberos/k.keytab",
+            _UPLOAD_REF,
+        ],
+        ids=["base64", "objectstore", "upload"],
+    )
+    @patch(_UPLOAD_DOWNLOAD, new_callable=AsyncMock)
+    @patch("application_sdk.storage.ops.download_file", new_callable=AsyncMock)
+    @patch("application_sdk.storage.binding.create_store_from_binding")
+    async def test_a_failed_reservation_removes_the_dir_it_made(
+        self, _store, _download, _upload_download, value, tmp_path
+    ):
+        """The caller never got a path, so the SDK must not leave the dir."""
+        too_long = "k" * 4096  # past NAME_MAX: os.open raises ENAMETOOLONG
+        with pytest.raises(OSError, match="name too long"):
+            await resolve_credential_file(value, too_long, raise_on_error=True)
+        assert os.listdir(tmp_path) == []
+        with credential_utils._issued_dirs_lock:
+            assert not any(
+                p.startswith(str(tmp_path)) for p in credential_utils._issued_dirs
+            )
+
+    @pytest.mark.skipif(os.name != "posix", reason="NAME_MAX is a POSIX limit")
+    async def test_a_failed_reservation_keeps_the_callers_credential_dir(
+        self, tmp_path
+    ):
+        d = credential_utils.credential_dir()
+        await resolve_credential_file(
+            base64.b64encode(b"first").decode(), "keytab", d, raise_on_error=True
+        )
+        with pytest.raises(OSError, match="name too long"):
+            await resolve_credential_file(
+                base64.b64encode(b"x").decode(), "k" * 4096, d, raise_on_error=True
+            )
+        assert os.listdir(d) == ["keytab"]
+        with credential_utils._issued_dirs_lock:
+            assert str(d) in credential_utils._issued_dirs
 
     @pytest.mark.skipif(
         os.name != "nt", reason="backslash is a separator only on Windows"
