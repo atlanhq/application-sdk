@@ -16,6 +16,19 @@ from application_sdk.observability.lineage.taxonomy import ReasonCategory, Verdi
 if TYPE_CHECKING:
     from application_sdk.observability.lineage.assessment import Assessment
 
+__all__ = [
+    "EXPECTATION_MISMATCH",
+    "LOOKUP_ALL_SOURCES",
+    "NOT_EXTRACTED",
+    "NOT_PUBLISHED",
+    "PARSE_ERROR",
+    "PARTIAL_PARSE",
+    "PROCESS_NOT_CREATED",
+    "SOURCE_SPECIFIC",
+    "funnel_bucket",
+]
+
+
 PARSE_ERROR = "Parse error"
 PARTIAL_PARSE = "Dataflow too complex for parser"
 NOT_EXTRACTED = "Assets and query history not extracted"

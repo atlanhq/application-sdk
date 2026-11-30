@@ -22,6 +22,14 @@ import hashlib
 from collections.abc import Mapping
 from typing import Any
 
+__all__ = [
+    "IDENTITY_FIELDS",
+    "IDENTITY_SCHEMA_VERSION",
+    "canonical_identity_string",
+    "components_hash",
+]
+
+
 #: Bump whenever the hashed fields or the normalisation change. Records with
 #: different versions must never be joined.
 IDENTITY_SCHEMA_VERSION = 2

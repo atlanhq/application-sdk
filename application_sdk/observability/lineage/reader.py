@@ -207,6 +207,197 @@ def _non_empty(value: object) -> bool:
     return bool(value)
 
 
+def _ref_row(
+    target: str, process_qn: str | None, identity: dict[str, Any], resolvable: bool
+) -> bytes:
+    components = identity.get("components") or {}
+    return (
+        orjson.dumps(
+            {
+                "qualifiedName": target,
+                "processQualifiedName": process_qn,
+                "componentsHash": components_hash(components),
+                "identityVersion": IDENTITY_SCHEMA_VERSION,
+                "components": components,
+                "matchTypeNames": identity.get("matchTypeNames"),
+                "noMatchAction": identity.get("noMatchAction"),
+                "expected": resolvable,
+            }
+        )
+        + b"\n"
+    )
+
+
+class _Scan:
+    """State of one read: pass 1 fills it from Processes, pass 2 from entities."""
+
+    def __init__(
+        self, spec: CoverageSpec, refs_out: BinaryIO | None, stats: ReadStats
+    ) -> None:
+        self.spec = spec
+        self.refs_out = refs_out
+        self.stats = stats
+        self.asset_rules = {rule.type_name: rule for rule in spec.assets}
+        self.field_rules = {rule.type_name: rule for rule in spec.fields}
+        self.outputs: dict[str, _Out] = {}
+        # digest of a field with lineage -> [lookup refs, resolvable lookup refs]
+        self.field_lineage: dict[bytes, list[int]] = {}
+        # source typeName -> attributes that may name an asset as its lineage
+        self.inbound: dict[str, list[str]] = {}
+        for rule in spec.assets:
+            for source_type, attribute in rule.inbound_from:
+                self.inbound.setdefault(source_type, []).append(attribute)
+        self.named: set[str] = set()
+        self.parents: dict[str, DerivedAsset] = {}
+        # parent qn -> [fields, with lineage, pending, column refs, resolvable]
+        self.field_counts: dict[str, list[int]] = {}
+
+    # -- pass 1: Process and ColumnProcess ------------------------------------
+
+    def process(self, record: dict[str, Any]) -> None:
+        attributes = record.get("attributes") or {}
+        inputs = attributes.get("inputs") or []
+        identities = [
+            identity
+            for identity in (
+                (item.get("attributes") or {}).get("arsIdentity")
+                for item in inputs
+                if isinstance(item, dict)
+            )
+            if identity
+        ]
+        targets = [t for t in map(_ref_qn, attributes.get("outputs") or []) if t]
+        if record.get("typeName") == _COLUMN_PROCESS:
+            self.stats.column_processes += 1
+            self._column_process(targets, identities)
+            return
+        self.stats.processes += 1
+        process_qn = attributes.get("qualifiedName")
+        for target in targets:
+            self._process_output(target, process_qn, len(inputs), identities)
+
+    def _column_process(
+        self, targets: list[str], identities: list[dict[str, Any]]
+    ) -> None:
+        resolvable = sum(
+            self.spec.ref_resolvable(identity.get("components") or {})
+            for identity in identities
+        )
+        for target in targets:
+            counts = self.field_lineage.setdefault(_digest(target), [0, 0])
+            counts[0] += len(identities)
+            counts[1] += resolvable
+
+    def _process_output(
+        self,
+        target: str,
+        process_qn: str | None,
+        input_count: int,
+        identities: list[dict[str, Any]],
+    ) -> None:
+        out = self.outputs.get(target)
+        if out is None:
+            out = self.outputs[target] = _Out()
+        out.processes += 1
+        out.first = out.first or process_qn
+        out.inputs += input_count
+        for identity in identities:
+            components = identity.get("components") or {}
+            resolvable = self.spec.ref_resolvable(components)
+            out.refs += 1
+            out.resolvable += resolvable
+            out.connectors.add(str(components.get("connectorType") or "").lower())
+            self.stats.refs += 1
+            if self.refs_out is not None:
+                self.refs_out.write(_ref_row(target, process_qn, identity, resolvable))
+
+    # -- pass 2: every other entity -------------------------------------------
+
+    def entity(self, type_name: str, attributes: dict[str, Any]) -> None:
+        qualified_name = attributes.get("qualifiedName")
+        if not qualified_name:
+            return
+        self.stats.entities += 1
+        for attribute in self.inbound.get(type_name, ()):
+            value = attributes.get(attribute)
+            for item in value if isinstance(value, list) else [value]:
+                target = _ref_qn(item)
+                if target:
+                    self.named.add(target)
+        field_rule = self.field_rules.get(type_name)
+        if field_rule is not None:
+            self._field(field_rule, qualified_name, attributes)
+            return
+        rule = self.asset_rules.get(type_name)
+        if rule is not None:
+            self._asset(rule, qualified_name, attributes)
+
+    def _field(
+        self, rule: FieldRule, qualified_name: str, attributes: dict[str, Any]
+    ) -> None:
+        parent = None
+        for name in rule.parent_attributes:
+            parent = _ref_qn(attributes.get(name))
+            if parent:
+                break
+        parent = parent or qualified_name.rsplit("/", 1)[0]
+        counts = self.field_counts.get(parent)
+        if counts is None:
+            counts = self.field_counts[parent] = [0, 0, 0, 0, 0]
+        counts[0] += 1
+        lineage = self.field_lineage.get(_digest(qualified_name))
+        if lineage is not None:
+            counts[1] += 1
+            counts[2] += lineage[0] > 0
+            counts[3] += lineage[0]
+            counts[4] += lineage[1]
+
+    def _asset(
+        self, rule: AssetRule, qualified_name: str, attributes: dict[str, Any]
+    ) -> None:
+        asset = self.parents.get(qualified_name)
+        if asset is None:
+            asset = self.parents[qualified_name] = DerivedAsset(
+                type_name=rule.type_name, qualified_name=qualified_name
+            )
+        asset.name = asset.name or attributes.get("name")
+        for name in rule.keep_attributes:
+            if name in attributes and name not in asset.attributes:
+                asset.attributes[name] = attributes[name]
+        # An app may write one asset in several files (entity, relationships).
+        asset.has_relationship = asset.has_relationship or any(
+            _non_empty(attributes.get(name)) for name in rule.relationship_attributes
+        )
+
+    # -- result ---------------------------------------------------------------
+
+    def assets(self) -> Iterator[DerivedAsset]:
+        for qualified_name, asset in self.parents.items():
+            if qualified_name in self.named and (
+                self.asset_rules[asset.type_name].inbound_from
+            ):
+                asset.has_relationship = True
+            out = self.outputs.pop(qualified_name, None)
+            if out is not None:
+                asset.processes = out.processes
+                asset.process_qualified_name = out.first
+                asset.inputs = out.inputs
+                asset.refs = out.refs
+                asset.resolvable_refs = out.resolvable
+                asset.ref_connectors = frozenset(out.connectors)
+            counts = self.field_counts.get(qualified_name)
+            if counts is not None:
+                (
+                    asset.fields_total,
+                    asset.fields_with_lineage,
+                    asset.fields_pending,
+                    asset.column_refs,
+                    asset.resolvable_column_refs,
+                ) = counts
+            yield asset
+        self.stats.process_outputs_without_an_asset = len(self.outputs)
+
+
 def read_run_output(
     paths: Iterable[str],
     spec: CoverageSpec,
@@ -223,155 +414,17 @@ def read_run_output(
     """
     paths = list(paths)
     stats = stats if stats is not None else ReadStats()
-    asset_rules = {rule.type_name: rule for rule in spec.assets}
-    field_rules = {rule.type_name: rule for rule in spec.fields}
-
-    outputs: dict[str, _Out] = {}
-    # digest of a field with lineage -> [lookup refs, resolvable lookup refs]
-    field_lineage: dict[bytes, list[int]] = {}
+    scan = _Scan(spec, refs_out, stats)
+    lineage_types = (_PROCESS, _COLUMN_PROCESS)
     for path in paths:
         stats.files += 1
         for record in _lines(path, stats):
-            type_name = record.get("typeName")
-            if type_name not in (_PROCESS, _COLUMN_PROCESS):
-                continue
-            attributes = record.get("attributes") or {}
-            process_qn = attributes.get("qualifiedName")
-            identities = [
-                (item.get("attributes") or {}).get("arsIdentity")
-                for item in attributes.get("inputs") or []
-                if isinstance(item, dict)
-            ]
-            identities = [item for item in identities if item]
-            targets = [_ref_qn(o) for o in attributes.get("outputs") or []]
-            if type_name == _COLUMN_PROCESS:
-                stats.column_processes += 1
-                resolvable_count = sum(
-                    spec.ref_resolvable(identity.get("components") or {})
-                    for identity in identities
-                )
-                for target in targets:
-                    if target:
-                        counts = field_lineage.setdefault(_digest(target), [0, 0])
-                        counts[0] += len(identities)
-                        counts[1] += resolvable_count
-                continue
-            stats.processes += 1
-            for target in targets:
-                if not target:
-                    continue
-                out = outputs.get(target)
-                if out is None:
-                    out = outputs[target] = _Out()
-                out.processes += 1
-                out.first = out.first or process_qn
-                out.inputs += len(attributes.get("inputs") or [])
-                for identity in identities:
-                    components = identity.get("components") or {}
-                    resolvable = spec.ref_resolvable(components)
-                    out.refs += 1
-                    out.resolvable += resolvable
-                    out.connectors.add(
-                        str(components.get("connectorType") or "").lower()
-                    )
-                    stats.refs += 1
-                    if refs_out is not None:
-                        refs_out.write(
-                            orjson.dumps(
-                                {
-                                    "qualifiedName": target,
-                                    "processQualifiedName": process_qn,
-                                    "componentsHash": components_hash(components),
-                                    "identityVersion": IDENTITY_SCHEMA_VERSION,
-                                    "components": components,
-                                    "matchTypeNames": identity.get("matchTypeNames"),
-                                    "noMatchAction": identity.get("noMatchAction"),
-                                    "expected": resolvable,
-                                }
-                            )
-                            + b"\n"
-                        )
-
-    inbound: dict[str, list[str]] = {}  # source typeName -> attributes to read
-    for rule in spec.assets:
-        for source_type, attribute in rule.inbound_from:
-            inbound.setdefault(source_type, []).append(attribute)
-    named: set[str] = set()  # qualifiedNames some entity names as its target
-    parents: dict[str, DerivedAsset] = {}
-    # parent qn -> [fields, with lineage, pending, column refs, resolvable column refs]
-    field_counts: dict[str, list[int]] = {}
+            if record.get("typeName") in lineage_types:
+                scan.process(record)
     for path in paths:
+        # Unreadable lines were counted on the first pass.
         for record in _lines(path, None):
             type_name = record.get("typeName")
-            if type_name in (_PROCESS, _COLUMN_PROCESS) or not type_name:
-                continue
-            attributes = record.get("attributes") or {}
-            qualified_name = attributes.get("qualifiedName")
-            if not qualified_name:
-                continue
-            stats.entities += 1
-            for attribute in inbound.get(type_name, ()):
-                value = attributes.get(attribute)
-                for item in value if isinstance(value, list) else [value]:
-                    target = _ref_qn(item)
-                    if target:
-                        named.add(target)
-            field_rule = field_rules.get(type_name)
-            if field_rule is not None:
-                parent = None
-                for name in field_rule.parent_attributes:
-                    parent = _ref_qn(attributes.get(name))
-                    if parent:
-                        break
-                parent = parent or qualified_name.rsplit("/", 1)[0]
-                counts = field_counts.get(parent)
-                if counts is None:
-                    counts = field_counts[parent] = [0, 0, 0, 0, 0]
-                counts[0] += 1
-                lineage = field_lineage.get(_digest(qualified_name))
-                if lineage is not None:
-                    counts[1] += 1
-                    counts[2] += lineage[0] > 0
-                    counts[3] += lineage[0]
-                    counts[4] += lineage[1]
-                continue
-            rule = asset_rules.get(type_name)
-            if rule is None:
-                continue
-            asset = parents.get(qualified_name)
-            if asset is None:
-                asset = parents[qualified_name] = DerivedAsset(
-                    type_name=type_name, qualified_name=qualified_name
-                )
-            asset.name = asset.name or attributes.get("name")
-            for name in rule.keep_attributes:
-                if name in attributes and name not in asset.attributes:
-                    asset.attributes[name] = attributes[name]
-            # An app may write one asset in several files (entity, relationships).
-            asset.has_relationship = asset.has_relationship or any(
-                _non_empty(attributes.get(name))
-                for name in rule.relationship_attributes
-            )
-
-    for qualified_name, asset in parents.items():
-        if qualified_name in named and asset_rules[asset.type_name].inbound_from:
-            asset.has_relationship = True
-        out = outputs.pop(qualified_name, None)
-        if out is not None:
-            asset.processes = out.processes
-            asset.process_qualified_name = out.first
-            asset.inputs = out.inputs
-            asset.refs = out.refs
-            asset.resolvable_refs = out.resolvable
-            asset.ref_connectors = frozenset(out.connectors)
-        counts = field_counts.get(qualified_name)
-        if counts is not None:
-            (
-                asset.fields_total,
-                asset.fields_with_lineage,
-                asset.fields_pending,
-                asset.column_refs,
-                asset.resolvable_column_refs,
-            ) = counts
-        yield asset
-    stats.process_outputs_without_an_asset = len(outputs)
+            if type_name and type_name not in lineage_types:
+                scan.entity(type_name, record.get("attributes") or {})
+    yield from scan.assets()
