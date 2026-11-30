@@ -1260,9 +1260,22 @@ def test_install_step_timeout_leaves_room_for_the_restore(jobs: _Jobs) -> None:
     host = next(s for s in _prepare_steps(jobs) if s.get("id") == "host-install")
     host_minutes = int(str(host["timeout-minutes"]))
     assert host_minutes > install_waits
+    # Every other step with its own timeout before the installs (the Twingate
+    # connect) can use all of it on the success path, so it is budgeted too.
+    steps = _prepare_steps(jobs)
+    pre_install_timeouts = sum(
+        int(str(s["timeout-minutes"]))
+        for s in steps[: steps.index(host)]
+        if "timeout-minutes" in s
+    )
+    assert pre_install_timeouts > 0, "the Twingate connect has its own timeout"
     hosted_job_minutes = _minutes(jobs["prepare-tenant"], hosted=True)
     assert (
-        _PRE_INSTALL_MINUTES + host_minutes + install_minutes + restore_minutes
+        _PRE_INSTALL_MINUTES
+        + pre_install_timeouts
+        + host_minutes
+        + install_minutes
+        + restore_minutes
         <= hosted_job_minutes
     )
 

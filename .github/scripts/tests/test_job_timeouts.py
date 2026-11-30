@@ -35,7 +35,12 @@ DEFAULT_MINUTES = 360
 # The one expression form accepted: a reusable workflow's own input, e.g.
 # ``${{ inputs.timeout-minutes }}``. Its declared default is checked too.
 _INPUT_EXPRESSION = re.compile(r"^\$\{\{\s*inputs\.([A-Za-z0-9_-]+)\s*\}\}$")
-_CHOICE_EXPRESSION = re.compile(r"^\$\{\{[^{}]*&&\s*(\d+)\s*\|\|\s*(\d+)\s*\}\}$")
+# The condition may not itself hold ``&&`` or ``||``: a chain like
+# ``a && 500 || b && 65 || 30`` would otherwise match at its LAST ``&&`` and
+# check only 65 and 30, while GitHub can evaluate it to 500.
+_CHOICE_EXPRESSION = re.compile(
+    r"^\$\{\{(?:(?!&&|\|\|)[^{}])*&&\s*(\d+)\s*\|\|\s*(\d+)\s*\}\}$"
+)
 # A ``steps:`` key at any indentation in an unrendered template. The templates
 # only call reusables, so any ``steps:`` there is one this test cannot check.
 _ANY_STEPS = re.compile(r"^\s+steps\s*:", re.M)
@@ -201,6 +206,18 @@ _FROM_INPUT = "${{ inputs.t }}"
             True,
         ),
         ({"steps": [], "timeout-minutes": "${{ x == 'true' && 95 || 0 }}"}, None, True),
+        # A chained choice can evaluate to its first branch (500); only the
+        # last pair would be checked if the condition could hold && or ||.
+        (
+            {"steps": [], "timeout-minutes": "${{ a && 500 || b && 65 || 30 }}"},
+            None,
+            True,
+        ),
+        (
+            {"steps": [], "timeout-minutes": "${{ a || b && 95 || 65 }}"},
+            None,
+            True,
+        ),
         ({"uses": "./.github/workflows/x.yaml"}, None, False),
     ],
 )

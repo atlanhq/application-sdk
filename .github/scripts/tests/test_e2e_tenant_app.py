@@ -516,7 +516,21 @@ def test_the_cli_parses_records_only_for_install_and_verify(
         == 0
     )
     assert app.main(["verify", "--base-url", _TENANT, "--expected", "v"]) == 0
-    assert [a.records_only for a in seen] == [True, False]
+    assert (
+        app.main(
+            [
+                "verify",
+                "--base-url",
+                _TENANT,
+                "--expected",
+                "v",
+                "--records-only",
+                "true",
+            ]
+        )
+        == 0
+    )
+    assert [a.records_only for a in seen] == [True, False, True]
 
 
 def test_the_cli_parses_the_route_flag(monkeypatch: pytest.MonkeyPatch) -> None:

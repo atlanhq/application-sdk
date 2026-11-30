@@ -99,8 +99,12 @@ class Holder:
     #: lives in: a lease shared by several repos' runs (FND-5377).
     repo: str = ""
 
-    def is_me(self, run_id: int, attempt: int) -> bool:
-        return self.run_id == run_id and self.attempt == attempt
+    def is_me(self, run_id: int, attempt: int, repo: str = "") -> bool:
+        """Is this holder the given run? *repo* is the run's repo when it is
+        not the repo the ref lives in, "" otherwise, the same form ``repo``
+        is recorded in. Run ids are scoped to a repository, so on a lease shared
+        by several repos' runs the same id and attempt can name two runs."""
+        return self.run_id == run_id and self.attempt == attempt and self.repo == repo
 
     def run_url(self, repo: str) -> str:
         """Where to look at the holding run. Derived from its identity, so it is

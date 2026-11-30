@@ -127,10 +127,17 @@ def http(monkeypatch: pytest.MonkeyPatch) -> FakeHTTP:
     return fake
 
 
-def _holder_blob(run_id: int, attempt: int = 1, acquired_at: float | None = 1000.0):
-    record = {"run_id": run_id, "attempt": attempt}
+def _holder_blob(
+    run_id: int,
+    attempt: int = 1,
+    acquired_at: float | None = 1000.0,
+    repo: str = "",
+):
+    record: dict[str, object] = {"run_id": run_id, "attempt": attempt}
     if acquired_at is not None:
         record["acquired_at"] = acquired_at
+    if repo:
+        record["repo"] = repo
     encoded = base64.b64encode(json.dumps(record).encode()).decode()
     return {"content": encoded, "encoding": "base64"}
 
@@ -697,6 +704,57 @@ def test_acquire_treats_its_own_existing_lease_as_held(http: FakeHTTP) -> None:
     http.route("GET", "/git/ref/", (200, _ref_body()))
     http.route("GET", "/git/blobs/", (200, _holder_blob(100, 1)))
     assert _acquire() == ("acquired", None)
+
+
+# Run ids are scoped to a repository, so on a lease shared by several repos'
+# runs (the common-app-server lease, FND-5377) the same id and attempt can name
+# two different runs. Ownership must compare the holder's repo too.
+_OTHER_APP = "atlanhq/other-app"
+_THIS_APP = "atlanhq/this-app"
+
+
+def test_acquire_does_not_take_another_repos_run_with_the_same_id_as_its_own(
+    http: FakeHTTP,
+) -> None:
+    http.route("GET", "/git/ref/", (200, _ref_body()))
+    http.route("GET", "/git/blobs/", (200, _holder_blob(100, 1, repo=_OTHER_APP)))
+    state, blocker = _acquire(
+        wait_seconds=30, poll_seconds=30, holder_repo=_THIS_APP, ttl_seconds=0
+    )
+    assert state == "timeout"
+    assert blocker is not None and blocker.repo == _OTHER_APP
+
+
+def test_acquire_recognises_its_own_cross_repo_holder(http: FakeHTTP) -> None:
+    http.route("GET", "/git/ref/", (200, _ref_body()))
+    http.route("GET", "/git/blobs/", (200, _holder_blob(100, 1, repo=_THIS_APP)))
+    assert _acquire(holder_repo=_THIS_APP) == ("acquired", None)
+
+
+def test_a_same_repo_holder_is_not_a_cross_repo_runs(http: FakeHTTP) -> None:
+    # A holder with no recorded repo belongs to the ref's own repo.
+    http.route("GET", "/git/ref/", (200, _ref_body()))
+    http.route("GET", "/git/blobs/", (200, _holder_blob(100, 1)))
+    assert verify_held(REPO, REF, 100, 1, _THIS_APP) is False
+    assert verify_held(REPO, REF, 100, 1, REPO) is True
+
+
+def test_release_and_verify_leave_another_repos_run_with_the_same_id_alone(
+    http: FakeHTTP,
+) -> None:
+    http.route("GET", "/git/ref/", (200, _ref_body()))
+    http.route("GET", "/git/blobs/", (200, _holder_blob(100, 1, repo=_OTHER_APP)))
+    assert verify_held(REPO, REF, 100, 1, _THIS_APP) is False
+    assert release(REPO, REF, 100, 1, _THIS_APP) is False
+    assert http.count("DELETE", "/git/refs/") == 0
+
+
+def test_release_gives_back_its_own_cross_repo_lease(http: FakeHTTP) -> None:
+    http.route("GET", "/git/ref/", (200, _ref_body()))
+    http.route("GET", "/git/blobs/", (200, _holder_blob(100, 1, repo=_THIS_APP)))
+    http.route("DELETE", "/git/refs/", (204, None))
+    assert verify_held(REPO, REF, 100, 1, _THIS_APP) is True
+    assert release(REPO, REF, 100, 1, _THIS_APP) is True
 
 
 def test_acquire_retries_when_the_holder_is_unreadable(http: FakeHTTP) -> None:
@@ -1591,7 +1649,9 @@ def test_release_all_attempts_every_ref_even_when_one_release_fails(
     is re-raised so the job still goes red."""
     attempted: list[str] = []
 
-    def failing_release(repo: str, ref: str, run_id: int, attempt: int) -> bool:
+    def failing_release(
+        repo: str, ref: str, run_id: int, attempt: int, holder_repo: str = ""
+    ) -> bool:
         attempted.append(ref)
         if ref == _ref_for("gcp"):
             raise SystemExit("::error::curl retries exhausted")

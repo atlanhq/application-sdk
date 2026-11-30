@@ -153,6 +153,15 @@ def test_the_shared_hosts_own_app_id_is_refused(tmp_path: Path) -> None:
     assert host.e2e_host_app_id(path, shared) == APP_ID
 
 
+def test_the_shared_hosts_own_app_id_is_refused_in_any_case(tmp_path: Path) -> None:
+    path = tmp_path / "e2e-host.toml"
+    path.write_text(f'app_id = "{APP_ID.upper()}"\n')
+    shared = tmp_path / "atlan.yaml"
+    shared.write_text(f'name: common-app-server\napp_id: "{APP_ID.lower()}"\n')
+    with pytest.raises(host.CommonHostError, match="shared common-app-server"):
+        host.e2e_host_app_id(path, shared)
+
+
 def test_a_shared_atlan_yaml_without_an_app_id_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "e2e-host.toml"
     path.write_text(f'app_id = "{APP_ID}"\n')

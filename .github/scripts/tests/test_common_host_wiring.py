@@ -84,6 +84,22 @@ def test_the_host_lease_is_released_however_the_legs_ended(
     assert "prepare-host-image" in jobs["release-tenant"]["needs"]
 
 
+@pytest.mark.parametrize(
+    ("job", "name"),
+    [
+        ("lease-tenant", "Acquire the common-app-server leases"),
+        ("prepare-tenant", "Confirm this run holds the common-app-server lease"),
+        ("release-tenant", "Release the common-app-server lease"),
+    ],
+)
+def test_every_host_lease_call_names_this_runs_repo(
+    jobs: dict[str, Any], job: str, name: str
+) -> None:
+    # Run ids are per repo, so ownership of the shared lease is (repo, run,
+    # attempt). A call that left the repo out would never match its own holder.
+    assert '--holder-repo "$GITHUB_REPOSITORY"' in str(_step(jobs, job, name)["run"])
+
+
 def test_the_host_lease_is_confirmed_before_the_host_is_installed(
     jobs: dict[str, Any],
 ) -> None:

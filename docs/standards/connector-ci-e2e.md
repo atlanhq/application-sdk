@@ -554,7 +554,7 @@ when the app was not installed before, because uninstall is not reliable
 (DISTR-921). It has its own 15-minute timeout on top of the install budget,
 which is why the job allows 65 minutes. A hosted api app's common-app-server
 install as the e2e host (below) adds a second install with its own 30-minute
-timeout, so for a hosted api app only, the job allows 95 minutes, `lease-tenant`
+timeout, so for a hosted api app only, the job allows 105 minutes (room for the 8-minute Twingate connect too), `lease-tenant`
 allows 190 instead of 100 (the app's lease wait, then up to 40 minutes for the
 shared one, below the one-hour life of its app tokens), and the lease TTL is
 24000s instead of 16800s (`--hosted true`). The install

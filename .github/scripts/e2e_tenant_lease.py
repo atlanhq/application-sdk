@@ -235,7 +235,7 @@ DEFAULT_POLL_SECONDS = 30
 DEFAULT_TTL_SECONDS = 16800
 # A hosted api app also waits up to 40 min for the common-app-server lease while
 # it holds its own, and its prepare-tenant installs the e2e host (FND-5377): a
-# 40+95+120 min hold. Every waiter on a hosted ref is hosted too, so the TTL
+# 40+105+120 min hold. Every waiter on a hosted ref is hosted too, so the TTL
 # stays consistent per ref.
 HOSTED_TTL_SECONDS = 24000
 
@@ -248,6 +248,12 @@ def lease_ref(app: str, cloud: str) -> str:
     collide, and collision is precisely the signal this design needs.
     """
     return f"refs/{REF_NAMESPACE}/{slug(app, default='app')}/{slug(cloud)}/holder"
+
+
+def _holder_key(repo: str, holder_repo: str) -> str:
+    """The form a holder's repo is recorded in: "" when the run belongs to the
+    repo the ref lives in, so one run's identity has one spelling."""
+    return holder_repo if holder_repo and holder_repo != repo else ""
 
 
 def create_identity_blob(
@@ -274,7 +280,7 @@ def create_identity_blob(
         # have queued for runners first, none of which is lease-hold time.
         "acquired_at": now,
     }
-    if holder_repo and holder_repo != repo:
+    if _holder_key(repo, holder_repo):
         payload["repo"] = holder_repo
     return write_blob(repo, json.dumps(payload))
 
@@ -424,7 +430,7 @@ def acquire(
             # Unreadable record. The CAS on the next pass is authoritative rather
             # than a guess, so just wait for it.
             print("The tenant lease is held but its holder is unreadable; retrying.")
-        elif blocker.is_me(run_id, attempt):
+        elif blocker.is_me(run_id, attempt, _holder_key(repo, holder_repo)):
             # A retried step, or a re-run of this same attempt. Already ours.
             print(f"Tenant lease already held by this run: {ref}")
             return "acquired", None
@@ -581,7 +587,9 @@ def acquire_ordered(
     return OrderedOutcome("acquired", None, tuple(held), ref)
 
 
-def release_all(repo: str, refs: list[str], run_id: int, attempt: int) -> None:
+def release_all(
+    repo: str, refs: list[str], run_id: int, attempt: int, holder_repo: str = ""
+) -> None:
     """Release several leases, ownership-checked one at a time.
 
     Reverse order, so the lock taken last is given back first. It makes no
@@ -597,7 +605,7 @@ def release_all(repo: str, refs: list[str], run_id: int, attempt: int) -> None:
     failure: SystemExit | None = None
     for ref in reversed(refs):
         try:
-            release(repo, ref, run_id, attempt)
+            release(repo, ref, run_id, attempt, holder_repo)
         except SystemExit as exc:
             print(f"::warning::could not release {ref}; continuing with the rest.")
             failure = failure or exc
@@ -626,7 +634,9 @@ def _sleep_for_rate_limit(sleep, poll_seconds: int, retry_after: int | None) -> 
     sleep(delay)
 
 
-def release(repo: str, ref: str, run_id: int, attempt: int) -> bool:
+def release(
+    repo: str, ref: str, run_id: int, attempt: int, holder_repo: str = ""
+) -> bool:
     """Give up this run's lease, but only if it is actually ours.
 
     The ref name is shared by every contender for the tenant, so unlike a
@@ -656,10 +666,10 @@ def release(repo: str, ref: str, run_id: int, attempt: int) -> bool:
             "this run is over."
         )
         return False
-    if not holder.is_me(run_id, attempt):
+    if not holder.is_me(run_id, attempt, _holder_key(repo, holder_repo)):
         print(
             f"::warning::not releasing {ref}: it is held by run {holder.run_id} "
-            f"(attempt {holder.attempt}), not this run. Ours was most likely "
+            f"({holder.run_url(repo)}, attempt {holder.attempt}), not this run. Ours was most likely "
             "broken by the TTL, or reaped after this run was misread as finished."
         )
         return False
@@ -681,7 +691,9 @@ def release(repo: str, ref: str, run_id: int, attempt: int) -> bool:
     return False
 
 
-def verify_held(repo: str, ref: str, run_id: int, attempt: int) -> bool:
+def verify_held(
+    repo: str, ref: str, run_id: int, attempt: int, holder_repo: str = ""
+) -> bool:
     """Does this run hold `ref` right now?
 
     Exists because a matrix job cannot depend on its own leg of an upstream matrix
@@ -705,7 +717,7 @@ def verify_held(repo: str, ref: str, run_id: int, attempt: int) -> bool:
             "re-running this job cannot help."
         )
         return False
-    if not holder.is_me(run_id, attempt):
+    if not holder.is_me(run_id, attempt, _holder_key(repo, holder_repo)):
         print(
             f"::error::this run does not hold the tenant lease {ref}: it is held "
             f"by run {holder.run_id} ({holder.run_url(repo)}), attempt "
@@ -856,6 +868,7 @@ def main(argv: list[str] | None = None) -> int:
             [lease_ref(args.app, cloud) for cloud in sorted(clouds)] or [ref],
             args.run_id,
             args.run_attempt,
+            args.holder_repo,
         )
         return 0
 
@@ -870,7 +883,9 @@ def main(argv: list[str] | None = None) -> int:
                 "::error::--mode verify takes --cloud, not --clouds: each install "
                 "leg must confirm its own tenant rather than the set."
             )
-        held = verify_held(args.repo, ref, args.run_id, args.run_attempt)
+        held = verify_held(
+            args.repo, ref, args.run_id, args.run_attempt, args.holder_repo
+        )
         return 0 if held else 1
 
     if clouds:

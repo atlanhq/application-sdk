@@ -134,7 +134,11 @@ def e2e_host_app_id(path: Path, shared_atlan_yaml: Path | None = None) -> str:
     value = data.get("app_id")
     if not isinstance(value, str) or not _APP_ID.fullmatch(value):
         raise CommonHostError(f"{path}: app_id is not a marketplace app UUID")
-    if shared_atlan_yaml is not None and value == _atlan_yaml_app_id(shared_atlan_yaml):
+    # UUIDs are case-insensitive, and _APP_ID admits either case.
+    if (
+        shared_atlan_yaml is not None
+        and value.casefold() == _atlan_yaml_app_id(shared_atlan_yaml).casefold()
+    ):
         raise CommonHostError(
             f"{path}: app_id is the shared common-app-server's own app id "
             f"({shared_atlan_yaml}); the e2e host must be its own marketplace app"
