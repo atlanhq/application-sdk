@@ -314,8 +314,42 @@ def test_both_jobs_connect_over_twingate(workflow: dict, jobs: dict) -> None:
         assert ".github/actions/twingate-connect" in checkout["with"]["sparse-checkout"]
 
 
+def test_e2e_legs_always_connect_over_twingate(jobs: dict) -> None:
+    # FND-5584: the e2e tenants are behind the VPN, so every leg dials Twingate
+    # (not only the dataforge path) and a failed connect fails the leg: there
+    # is no hermetic fallback for the tenant itself.
+    steps = cast("list[dict[str, Any]]", jobs["e2e"]["steps"])
+    connects = [s for s in steps if "twingate-connect" in s.get("uses", "")]
+    assert len(connects) == 1, "one tunnel carries both the tenant and dataforge"
+    twingate = connects[0]
+    assert "if" not in twingate
+    assert "continue-on-error" not in twingate
+    assert twingate["with"]["service-key"] == "${{ secrets.TWINGATE_SHARED_KEY }}"
+    assert twingate["with"]["mothership-url"] == "${{ env.ATLAN_BASE_URL }}"
+    assert twingate["with"]["resubnet-docker"] == "true"
+    assert "TWINGATE_SHARED_KEY" not in jobs["e2e"]["env"]
+    assert "HAS_TWINGATE_KEY" not in jobs["e2e"]["env"]
+
+    names = [s.get("name", "") for s in steps]
+    tg = steps.index(twingate)
+    # After the resolve (the probe needs ATLAN_BASE_URL), before anything that
+    # reaches the tenant or dataforge.
+    assert names.index("Resolve e2e tenant for this leg") < tg
+    assert tg < names.index("Fetch connector source credentials from dataforge")
+    sdr = next(i for i, s in enumerate(steps) if "sdr-e2e" in s.get("uses", ""))
+    assert tg < sdr
+
+    checkout = next(
+        s
+        for s in steps
+        if cast("dict[str, Any]", s.get("with") or {}).get("path")
+        == "application-sdk-scripts"
+    )
+    assert ".github/actions/twingate-connect" in checkout["with"]["sparse-checkout"]
+
+
 def test_test_jobs_connect_over_twingate(jobs: dict) -> None:
-    for job in ("integration", "e2e"):
+    for job in ("integration",):
         steps = cast("list[dict[str, Any]]", jobs[job]["steps"])
         uses = [s.get("uses", "") for s in steps]
         tg = next(i for i, u in enumerate(uses) if "twingate-connect" in u)
@@ -402,7 +436,8 @@ def test_docker_resubnet_is_not_copy_pasted_back(workflow: dict, jobs: dict) -> 
             if "twingate-connect" not in step.get("uses", ""):
                 continue
             with_ = step.get("with") or {}
-            if with_.get("mothership-url", "").endswith("dataforge.atlan.dev"):
+            mothership = with_.get("mothership-url", "")
+            if mothership.endswith("dataforge.atlan.dev") or name == "e2e":
                 assert with_.get("resubnet-docker") == "true", name
 
 

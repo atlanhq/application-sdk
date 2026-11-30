@@ -16,6 +16,7 @@ backlog is worth its own ticket, not a guard that has to be born disabled.
 from __future__ import annotations
 
 import re
+from typing import Any, cast
 
 import pytest
 from _workflows import load_workflow
@@ -155,3 +156,21 @@ def test_concurrency_is_per_cloud_and_does_not_cancel(workflow: dict) -> None:
     assert "inputs.cloud" in concurrency["group"]
     # Cancelling mid-install leaves the tenant in whatever state LM reached.
     assert concurrency["cancel-in-progress"] is False
+
+
+def test_connects_twingate_before_touching_the_tenant(workflow: dict) -> None:
+    # FND-5584: the e2e tenants are behind the VPN, so the install and the
+    # read-back need the tunnel; the probe targets the resolved tenant.
+    steps = cast("list[dict[str, Any]]", _steps(workflow))
+    names: list[str] = [str(s.get("name", "")) for s in steps]
+    tg = next(
+        i for i, s in enumerate(steps) if "twingate-connect" in str(s.get("uses", ""))
+    )
+    twingate = steps[tg]
+    assert twingate["uses"] == "./.github/actions/twingate-connect"
+    assert "continue-on-error" not in twingate
+    assert twingate["with"]["service-key"] == "${{ secrets.TWINGATE_SHARED_KEY }}"
+    assert twingate["with"]["mothership-url"] == "${{ env.ATLAN_BASE_URL }}"
+    assert names.index("Resolve the target tenant") < tg
+    assert tg < names.index("Install onto the tenant")
+    assert tg < names.index("Verify the tenant reports the installed version")
