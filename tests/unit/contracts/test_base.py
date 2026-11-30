@@ -11,11 +11,23 @@ from collections.abc import (
     Sequence,
 )
 from collections.abc import Set as AbstractSet
-from typing import Annotated, Any, ClassVar, List, Literal, Optional, Tuple, Union
+from dataclasses import dataclass
+from typing import (
+    Annotated,
+    Any,
+    ClassVar,
+    Generic,
+    List,
+    Literal,
+    Optional,
+    Tuple,
+    TypeVar,
+    Union,
+)
 from unittest.mock import patch
 
 import pytest
-from pydantic import ConfigDict, Field, ValidationError
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from typing_extensions import TypeAliasType
 
 from application_sdk.contracts.base import (
@@ -485,6 +497,189 @@ class TestPayloadSafetyThroughTypeAliases:
             selection: PackageTreeSelection = Field(default_factory=dict)
 
         assert OkInput(selection={"SAP": {}}).selection == {"SAP": {}}
+
+
+# =============================================================================
+# Payload safety looks inside a nested BaseModel or dataclass field type
+# =============================================================================
+
+
+class _UnboundedInner(BaseModel):
+    things: list[str]
+    meta: Annotated[dict[str, str], MaxItems(10)] = Field(default_factory=dict)
+
+
+@dataclass
+class _UnboundedInnerDC:
+    mapping: dict[str, str]
+
+
+class _BoundedInner(BaseModel):
+    things: Annotated[list[str], MaxItems(10)] = Field(default_factory=list)
+
+
+class _Tree(BaseModel):
+    """Recursive: the walk must check it once, not forever."""
+
+    name: str = ""
+    children: Annotated[list["_Tree"], MaxItems(10)] = Field(default_factory=list)
+
+
+class _MiddleOfThree(BaseModel):
+    inner: _UnboundedInner
+
+
+class _OptedOutInner(BaseModel):
+    _allow_unbounded_fields: ClassVar[bool] = True
+    things: list[str]
+
+
+_T = TypeVar("_T")
+
+
+@dataclass
+class _GenericEnvelope(Generic[_T]):
+    """Parameterised, ``_GenericEnvelope[int]`` is a typing alias, not a class."""
+
+    value: _T
+    items: list[str]
+
+
+@dataclass
+class _BoundedGenericEnvelope(Generic[_T]):
+    value: _T
+    items: Annotated[list[str], MaxItems(10)]
+
+
+@dataclass
+class _UnresolvedSibling:
+    """One annotation names a class that does not exist when it is checked."""
+
+    later: "_NeverDefined"  # noqa: F821 — the unresolved forward reference under test
+    items: list[str]
+
+
+class _NestedOutput(Output):
+    """An Output used as a field type keeps its framework-field exemption."""
+
+    count: int = 0
+
+
+class TestPayloadSafetyNestedModels:
+    """Before, the check recursed into generic args but never into a model's own
+    fields, so wrapping an unbounded field in a sub-model got it past the check
+    (an Input holding one shipped a 2.3 MB payload)."""
+
+    def test_nested_model_with_unbounded_list_raises(self) -> None:
+        with pytest.raises(PayloadSafetyError) as exc_info:
+
+            class Nested(Input):
+                inner: _UnboundedInner
+
+        assert exc_info.value.field_name == "inner"
+        assert exc_info.value.reason == (
+            "Field 'things' of nested model _UnboundedInner: "
+            "Unbounded list may exceed payload limits"
+        )
+
+    def test_nested_dataclass_raises(self) -> None:
+        with pytest.raises(PayloadSafetyError, match="nested model _UnboundedInnerDC"):
+
+            class Nested(Input):
+                inner: _UnboundedInnerDC
+
+    @pytest.mark.parametrize(
+        "field_type",
+        [
+            Optional[_UnboundedInner],  # noqa: UP045
+            _UnboundedInner | None,
+            Annotated[list[_UnboundedInner], MaxItems(5)],
+            Annotated[dict[str, _UnboundedInner], MaxItems(5)],
+            Annotated[_UnboundedInner, "doc"],
+            tuple[str, _UnboundedInner],
+        ],
+    )
+    def test_nested_model_behind_a_wrapper_raises(self, field_type: object) -> None:
+        cls = type("Holder", (), {"__annotations__": {"held": field_type}})
+        with pytest.raises(PayloadSafetyError, match="nested model _UnboundedInner"):
+            validate_payload_safety(cls)
+
+    def test_two_levels_deep_names_the_whole_path(self) -> None:
+        with pytest.raises(PayloadSafetyError) as exc_info:
+
+            class Nested(Output):
+                outer: _MiddleOfThree
+
+        assert exc_info.value.field_name == "outer"
+        assert exc_info.value.reason == (
+            "Field 'inner' of nested model _MiddleOfThree: "
+            "Field 'things' of nested model _UnboundedInner: "
+            "Unbounded list may exceed payload limits"
+        )
+
+    def test_bounded_nested_model_is_accepted(self) -> None:
+        class Nested(Input):
+            inner: _BoundedInner
+            inners: Annotated[list[_BoundedInner], MaxItems(5)] = Field(
+                default_factory=list
+            )
+
+        assert Nested(inner=_BoundedInner()).inner.things == []
+
+    def test_recursive_model_is_checked_once(self) -> None:
+        class Holder(Input):
+            tree: _Tree = Field(default_factory=_Tree)
+
+        assert Holder().tree.children == []
+
+    def test_contract_typed_as_itself_is_accepted(self) -> None:
+        class Node(Input):
+            parent: "Node | None" = None
+
+        assert Node().parent is None
+
+    def test_nested_opt_out_is_respected(self) -> None:
+        class Holder(Input):
+            inner: _OptedOutInner
+
+        assert Holder(inner=_OptedOutInner(things=["a"])).inner.things == ["a"]
+
+    def test_nested_output_skips_framework_fields(self) -> None:
+        class Holder(Output):
+            upstream: _NestedOutput | None = None
+
+        assert Holder().upstream is None
+
+    def test_parameterised_generic_dataclass_is_walked(self) -> None:
+        cls = type("Holder", (), {"__annotations__": {"held": _GenericEnvelope[int]}})
+        with pytest.raises(PayloadSafetyError, match="nested model _GenericEnvelope"):
+            validate_payload_safety(cls)
+
+    def test_unsafe_type_argument_of_a_generic_dataclass_is_refused(self) -> None:
+        held = _BoundedGenericEnvelope[list[str]]
+        cls = type("Holder", (), {"__annotations__": {"held": held}})
+        with pytest.raises(PayloadSafetyError, match="Unbounded list"):
+            validate_payload_safety(cls)
+
+    def test_bounded_generic_dataclass_is_accepted(self) -> None:
+        held = _BoundedGenericEnvelope[int]
+        validate_payload_safety(type("Holder", (), {"__annotations__": {"held": held}}))
+
+    def test_unresolved_forward_reference_does_not_hide_a_sibling(self) -> None:
+        """Before, one unresolvable annotation skipped the whole nested model."""
+        cls = type("Holder", (), {"__annotations__": {"held": _UnresolvedSibling}})
+        with pytest.raises(PayloadSafetyError) as exc_info:
+            validate_payload_safety(cls)
+        assert exc_info.value.reason == (
+            "Field 'items' of nested model _UnresolvedSibling: "
+            "Unbounded list may exceed payload limits"
+        )
+
+    def test_contract_opt_out_covers_nested_models(self) -> None:
+        class Holder(Input, allow_unbounded_fields=True):
+            inner: _UnboundedInner
+
+        assert Holder(inner=_UnboundedInner(things=["a"])).inner.things == ["a"]
 
 
 # =============================================================================

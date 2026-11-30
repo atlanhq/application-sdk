@@ -32,7 +32,11 @@ from _workflows import (
 # The lease knobs used to live on a composite action's `inputs:`; the driver's own
 # defaults are the single source now that the action is gone (FND-2674), so the
 # sizing assertions below read them from there.
-from e2e_tenant_lease import DEFAULT_TTL_SECONDS, DEFAULT_WAIT_SECONDS
+from e2e_tenant_lease import (
+    DEFAULT_TTL_SECONDS,
+    DEFAULT_WAIT_SECONDS,
+    HOSTED_TTL_SECONDS,
+)
 from marketplace_publish_body import PublishRequest
 
 _WORKFLOW = WORKFLOWS / "tests-reusable.yaml"
@@ -44,6 +48,22 @@ _SDR_ACTION = ACTIONS / "sdr-e2e" / "action.yaml"
 #: publish and read-back cost on a slow runner. A ratio rather than a fixed margin
 #: because it stays correct if a wait's default changes.
 _MAX_WAIT_SHARE = 0.5
+
+
+_HOSTED_SPLIT = re.compile(
+    r"^\$\{\{\s*needs\.prepare-host-image\.outputs\.hosted == 'true' "
+    r"&& (\d+) \|\| (\d+)\s*\}\}$"
+)
+
+
+def _minutes(job: dict, *, hosted: bool) -> int:
+    """A job's timeout for a hosted api app's run, or for any other run."""
+    value = job["timeout-minutes"]
+    if isinstance(value, int):
+        return value
+    match = _HOSTED_SPLIT.match(str(value).strip())
+    assert match, f"unexpected timeout-minutes expression: {value!r}"
+    return int(match.group(1) if hosted else match.group(2))
 
 
 @pytest.fixture(scope="module")
@@ -526,8 +546,31 @@ def test_the_lease_wait_fits_inside_the_job_timeout(jobs: dict) -> None:
     replaces the script's error — which is the one place the holding run is
     named, and therefore the only actionable output this job produces."""
     wait_seconds = DEFAULT_WAIT_SECONDS
-    timeout_seconds = int(jobs["lease-tenant"]["timeout-minutes"]) * 60
-    assert timeout_seconds > wait_seconds
+    assert _minutes(jobs["lease-tenant"], hosted=False) * 60 > wait_seconds
+    assert _minutes(
+        jobs["lease-tenant"], hosted=True
+    ) * 60 > wait_seconds + _host_lease_wait_seconds(jobs)
+
+
+#: GitHub App installation tokens expire after one hour.
+_APP_TOKEN_SECONDS = 3600
+
+
+def _host_lease_wait_seconds(jobs: dict) -> int:
+    steps = cast("list[dict[str, Any]]", jobs["lease-tenant"]["steps"])
+    step = next(
+        s for s in steps if s.get("name") == "Acquire the common-app-server leases"
+    )
+    match = re.search(r"--wait-seconds (\d+)", str(step["run"]))
+    assert match, "the host lease acquire must pass its own --wait-seconds"
+    return int(match.group(1))
+
+
+def test_the_host_lease_wait_ends_before_its_app_tokens_expire(jobs: dict) -> None:
+    """The host lease is read and written with app installation tokens minted
+    just before the wait. One that outlived them would read every holder as
+    denied, then fail with a permissions error instead of naming the holder."""
+    assert _host_lease_wait_seconds(jobs) <= _APP_TOKEN_SECONDS - 20 * 60
 
 
 #: The jobs a lease is actually HELD across: acquired before the install, released
@@ -537,7 +580,13 @@ def test_the_lease_wait_fits_inside_the_job_timeout(jobs: dict) -> None:
 _LEASE_HELD_ACROSS = ("prepare-tenant", "e2e")
 
 
-def test_the_lease_ttl_cannot_fire_on_a_healthy_holder(jobs: dict) -> None:
+@pytest.mark.parametrize(
+    ("hosted", "ttl_seconds"),
+    [(False, DEFAULT_TTL_SECONDS), (True, HOSTED_TTL_SECONDS)],
+)
+def test_the_lease_ttl_cannot_fire_on_a_healthy_holder(
+    jobs: dict, hosted: bool, ttl_seconds: int
+) -> None:
     """The TTL breaking a LIVE holder's lease puts a second installer on the
     tenant — the exact race the lease exists to close — so it has to clear the
     longest legitimate hold with room to spare.
@@ -545,10 +594,11 @@ def test_the_lease_ttl_cannot_fire_on_a_healthy_holder(jobs: dict) -> None:
     Derived from the workflow's own timeouts rather than hard-coded, so raising
     either of them forces the TTL up instead of quietly eating the margin.
     """
-    ttl_seconds = DEFAULT_TTL_SECONDS
     hold_seconds = (
-        sum(int(jobs[job]["timeout-minutes"]) for job in _LEASE_HELD_ACROSS) * 60
+        sum(_minutes(jobs[job], hosted=hosted) for job in _LEASE_HELD_ACROSS) * 60
     )
+    if hosted:
+        hold_seconds += _host_lease_wait_seconds(jobs)
 
     assert ttl_seconds > hold_seconds, (
         f"ttl-seconds ({ttl_seconds}s) does not clear the longest legitimate hold "
@@ -568,8 +618,8 @@ def test_the_lease_wait_budget_is_the_operator_facing_signal(jobs: dict) -> None
     tenant is stuck — the wait budget has to fail long before it, or a blocked run
     sits silently for hours instead of reporting who holds the tenant."""
     wait_seconds = DEFAULT_WAIT_SECONDS
-    ttl_seconds = DEFAULT_TTL_SECONDS
-    assert wait_seconds < ttl_seconds
+    assert wait_seconds < DEFAULT_TTL_SECONDS
+    assert wait_seconds + _host_lease_wait_seconds(jobs) < HOSTED_TTL_SECONDS
 
 
 def test_the_lease_and_install_fan_out_over_the_same_clouds(jobs: dict) -> None:
@@ -981,7 +1031,7 @@ def test_job_timeout_stays_above_the_scripts_own_waits(jobs: dict) -> None:
         + app.DEFAULT_SETTLE_SECONDS
     ) // 60
     required = round(waits / _MAX_WAIT_SHARE)
-    actual = jobs["prepare-tenant"]["timeout-minutes"]
+    actual = _minutes(jobs["prepare-tenant"], hosted=False)
     assert actual >= required, (
         f"prepare-tenant allows {actual} min but the script can spend {waits} min "
         "of it waiting, so a slow runner makes the GHA timeout reachable before "
@@ -1171,7 +1221,7 @@ def test_job_timeout_also_covers_the_restore(jobs: _Jobs) -> None:
     required = round(install_waits / _MAX_WAIT_SHARE) + int(
         str(step["timeout-minutes"])
     )
-    assert int(str(jobs["prepare-tenant"]["timeout-minutes"])) >= required
+    assert _minutes(jobs["prepare-tenant"], hosted=False) >= required
 
 
 #: Minutes the steps before the install (script fetch, lease check, tenant
@@ -1204,8 +1254,30 @@ def test_install_step_timeout_leaves_room_for_the_restore(jobs: _Jobs) -> None:
         "sync reads as a step timeout instead of the script's error"
     )
     restore_minutes = int(str(_restore_step(jobs)["timeout-minutes"]))
-    job_minutes = int(str(jobs["prepare-tenant"]["timeout-minutes"]))
+    job_minutes = _minutes(jobs["prepare-tenant"], hosted=False)
     assert _PRE_INSTALL_MINUTES + install_minutes + restore_minutes <= job_minutes
+
+    host = next(s for s in _prepare_steps(jobs) if s.get("id") == "host-install")
+    host_minutes = int(str(host["timeout-minutes"]))
+    assert host_minutes > install_waits
+    # Every other step with its own timeout before the installs (the Twingate
+    # connect) can use all of it on the success path, so it is budgeted too.
+    steps = _prepare_steps(jobs)
+    pre_install_timeouts = sum(
+        int(str(s["timeout-minutes"]))
+        for s in steps[: steps.index(host)]
+        if "timeout-minutes" in s
+    )
+    assert pre_install_timeouts > 0, "the Twingate connect has its own timeout"
+    hosted_job_minutes = _minutes(jobs["prepare-tenant"], hosted=True)
+    assert (
+        _PRE_INSTALL_MINUTES
+        + pre_install_timeouts
+        + host_minutes
+        + install_minutes
+        + restore_minutes
+        <= hosted_job_minutes
+    )
 
 
 def test_prepare_tenant_connects_twingate_before_touching_the_tenant(
@@ -1225,9 +1297,10 @@ def test_prepare_tenant_connects_twingate_before_touching_the_tenant(
     assert "continue-on-error" not in twingate
     assert twingate["with"]["service-key"] == "${{ secrets.TWINGATE_SHARED_KEY }}"
     assert twingate["with"]["mothership-url"] == "${{ env.ATLAN_BASE_URL }}"
-    assert twingate["timeout-minutes"] < job["timeout-minutes"]
+    assert twingate["timeout-minutes"] < _minutes(job, hosted=False)
     assert names.index("Resolve e2e tenant for this cloud") < tg
     assert tg < names.index("Install the app under test")
+    assert tg < names.index("Install the common-app-server build as the e2e host")
     assert tg < names.index("Restore the previous version")
 
     checkout = next(s for s in steps if s.get("name") == "Fetch SDK CI scripts")
