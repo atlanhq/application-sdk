@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Callable
 from typing import Any
 
+from pydantic import ValidationError
+
 from application_sdk.credentials.atlan import (
     AtlanApiToken,
     AtlanOAuthClient,
@@ -122,6 +124,15 @@ class CredentialTypeRegistry:
         _, parser = entry
         try:
             return parser(data)
+        except ValidationError as exc:
+            # Rebuild the message from each error's location and reason only. A
+            # ValidationError's own text quotes the input (the raw secret dict)
+            # unless the model sets hide_input_in_errors, which a custom type
+            # may not, so it is neither quoted nor chained as the cause.
+            raise CredentialParseError(
+                f"Failed to parse credential of type '{type_name}': "
+                f"{_describe_validation_error(exc)}",
+            ) from None
         # conformance: ignore[E004] always re-raises as CredentialParseError; exception is never swallowed
         except Exception as exc:
             raise CredentialParseError(
@@ -139,6 +150,17 @@ class CredentialTypeRegistry:
         """Return a sorted list of all registered type names."""
         self._ensure_initialized()
         return sorted(self._registry.keys())
+
+
+def _describe_validation_error(exc: ValidationError) -> str:
+    """Summarise a ValidationError as ``field: reason`` pairs, without input values."""
+    parts = []
+    for error in exc.errors(
+        include_url=False, include_input=False, include_context=False
+    ):
+        loc = ".".join(str(part) for part in error["loc"]) or "credential"
+        parts.append(f"{loc}: {error['msg']}")
+    return "; ".join(parts)
 
 
 # Module-level singleton accessor

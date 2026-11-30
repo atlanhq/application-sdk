@@ -43,7 +43,11 @@ All factory functions accept an optional `store_name` keyword argument (default:
 
 ## Credential Types
 
-All credential types are frozen Pydantic models.
+All credential types are frozen Pydantic models. Each one checks its required fields when it is built or resolved: a missing or empty `username`, `password`, `token`, `api_key`, `client_id`, `client_secret` or `token_url` raises (pydantic `ValidationError` on direct construction, `CredentialParseError` from `resolve_credential()`). The message names the field and the reason, never the stored value. A secret stored under the wrong key therefore fails at resolve, not later as a 401 from the source. `AtlanOAuthClient.token_url` is optional; a `CertificateCredential` needs `cert_data` or `key_data`, and a `GitSshCredential` needs `key_data`.
+
+`expires_at` (bearer, OAuth and their subclasses) is a timezone-aware `datetime`, or `None` when no expiry is known. It accepts an ISO 8601 string or a `datetime` (a naive value is read as UTC) and rejects anything else. `scopes` accepts a list or one space-delimited string.
+
+Every type implements `auth_headers() -> dict[str, str]`, the headers that authenticate an HTTP request: `Authorization: Basic …` for `BasicCredential`, `{header_name: prefix + api_key}` for `ApiKeyCredential`, `Authorization: Bearer …` for bearer and OAuth types, and `{}` for types that do not authenticate through headers (certificate, SSH key, `RawCredential`). An OAuth credential with no `access_token` yet raises `CredentialValidationError` rather than sending `Bearer `; exchange it first with `OAuthTokenService`. `to_auth_header()` and `to_headers()` are deprecated (removal in v4.0.0), and so is `validate()`: the field checks it ran now happen at construction. The Atlan types' `validate()` still probes the tenant until removal; use `create_async_atlan_client()` instead.
 
 ```python
 from application_sdk.credentials import (
@@ -70,7 +74,7 @@ print(cred.password)   # str
 
 ```python
 cred: ApiKeyCredential = await self.context.resolve_credential(api_key_ref("my-svc"))
-header = f"{cred.header_name}: {cred.prefix}{cred.api_key}"
+headers = cred.auth_headers()  # {"X-API-Key": "<prefix><api_key>"}
 ```
 
 ### OAuthClientCredential

@@ -132,12 +132,10 @@ class OAuthTokenService:
     async def get_headers(self) -> dict[str, str]:
         """Return HTTP Authorization headers with a valid Bearer token.
 
-        Returns an empty dict when ``client_id`` or ``client_secret`` are
-        not set (auth not configured), so callers can always
-        ``headers.update(await service.get_headers())`` unconditionally.
+        ``OAuthClientCredential`` rejects an empty ``client_id`` or
+        ``client_secret`` when it is built, so there is always a client to
+        exchange.
         """
-        if not self._base.client_id or not self._base.client_secret:
-            return {}
         token = await self.get_token()
         return {"Authorization": f"Bearer {token}"}
 
@@ -148,19 +146,7 @@ class OAuthTokenService:
         Returns ``None`` if no token has been acquired yet or the server
         did not return an ``expires_in`` field.
         """
-        if not self._current.expires_at:
-            return None
-        try:
-            expiry = datetime.fromisoformat(self._current.expires_at)
-            if expiry.tzinfo is None:
-                expiry = expiry.replace(tzinfo=UTC)
-            return expiry
-        except ValueError:
-            logger.warning(
-                "Failed to parse token expiry from ISO format; returning None",
-                exc_info=True,
-            )
-            return None
+        return self._current.expires_at
 
     @property
     def clock_offset_seconds(self) -> float:
@@ -284,17 +270,16 @@ class OAuthTokenService:
 
         expires_in = body.get("expires_in")
         exp_ts = _parse_jwt_exp(access_token)
+        expires_at: datetime | None
         if exp_ts is not None:
             # Prefer the server-issued exp claim: it is set by the OAuth server
             # using the server's own clock and is immune to container clock drift
             # (e.g. after a VM sleep/wake cycle).
-            expires_at = datetime.fromtimestamp(exp_ts, UTC).isoformat()
+            expires_at = datetime.fromtimestamp(exp_ts, UTC)
         elif expires_in is not None:
-            expires_at = (
-                datetime.now(UTC) + timedelta(seconds=int(expires_in))
-            ).isoformat()
+            expires_at = datetime.now(UTC) + timedelta(seconds=int(expires_in))
         else:
-            expires_at = ""
+            expires_at = None
 
         # Calibrate clock offset from JWT iat — best-effort, opaque tokens skipped.
         self._calibrate_clock_offset(access_token, t_before, t_after)

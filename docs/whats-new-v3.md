@@ -538,22 +538,22 @@ class ExtractionInput(Input):
 # In a @task method:
 cred = await self.context.resolve_credential(input.credential_ref)
 assert isinstance(cred, ApiKeyCredential)
-headers = cred.to_headers()  # {"X-API-Key": "secret"}
+headers = cred.auth_headers()  # {"X-API-Key": "secret"}
 ```
 
 **Built-in credential types:**
 
 | Type | Factory | Utility methods |
 |------|---------|----------------|
-| `BasicCredential` | `basic_ref(name)` | `to_auth_header()` |
-| `ApiKeyCredential` | `api_key_ref(name)` | `to_headers()` |
-| `BearerTokenCredential` | `bearer_token_ref(name)` | `to_auth_header()`, `is_expired()` |
-| `OAuthClientCredential` | `oauth_client_ref(name)` | `to_headers()`, `needs_refresh()` |
+| `BasicCredential` | `basic_ref(name)` | `auth_headers()` |
+| `ApiKeyCredential` | `api_key_ref(name)` | `auth_headers()` |
+| `BearerTokenCredential` | `bearer_token_ref(name)` | `auth_headers()`, `is_expired()` |
+| `OAuthClientCredential` | `oauth_client_ref(name)` | `auth_headers()`, `needs_refresh()` |
 | `CertificateCredential` | `certificate_ref(name)` | — |
 | `GitSshCredential` | `git_ssh_ref(name)` | — |
-| `GitTokenCredential` | `git_token_ref(name)` | `to_auth_header()` |
-| `AtlanApiToken` | `atlan_api_token_ref(name)` | `to_auth_header()`, `validate()` |
-| `AtlanOAuthClient` | `atlan_oauth_client_ref(name)` | `to_headers()`, `validate()` |
+| `GitTokenCredential` | `git_token_ref(name)` | `auth_headers()` |
+| `AtlanApiToken` | `atlan_api_token_ref(name)` | `auth_headers()` |
+| `AtlanOAuthClient` | `atlan_oauth_client_ref(name)` | `auth_headers()` |
 
 **`credential_guid` is supported** — it is how the platform names the credential for a
 direct-mode run. When only a GUID is present in the input, the SDK builds the GUID ref itself:
