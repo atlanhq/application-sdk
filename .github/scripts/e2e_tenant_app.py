@@ -122,6 +122,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 from _gha import set_outputs
 from e2e_tenant_api import (
@@ -2586,8 +2587,41 @@ def with_store_assert_override(deploy_config: str, tenant: str) -> str:
     return yaml.safe_dump(parsed, default_flow_style=False, sort_keys=False)
 
 
+COMMON_HOST_ROUTE_FLAG = "routeToCommonAPIServer"
+
+
+def refuse_hosted_app(deploy_config: str) -> None:
+    """Refuse an app that atlan.yaml routes to common-app-server.
+
+    A tenant-scoped release runs a hosted app on its own pods, so its Service
+    must change from the host's ``ExternalName`` to ``ClusterIP``. On the e2e
+    tenants that change fails and the vcluster syncer re-creates the Service in
+    a loop (FND-5588), so the tenant is not touched at all.
+
+    Raises:
+        TenantAppError: *deploy_config* sets ``routeToCommonAPIServer: true``.
+    """
+    if COMMON_HOST_ROUTE_FLAG not in deploy_config:
+        return
+    import yaml  # noqa: PLC0415 — lazy: see resolve_app_id
+
+    parsed = yaml.safe_load(deploy_config)
+    if (
+        isinstance(parsed, dict)
+        and cast("dict[str, object]", parsed).get(COMMON_HOST_ROUTE_FLAG) is True
+    ):
+        raise TenantAppError(
+            f"this app sets deploy.{COMMON_HOST_ROUTE_FLAG}: true, so it serves "
+            "from common-app-server. Its e2e cannot install it on the tenant yet: "
+            "a tenant-scoped release moves it onto its own pods, and that Service "
+            "change breaks the shared e2e tenant (FND-5588). Hosted apps get "
+            "their e2e through an e2e-only host in application-sdk#5079."
+        )
+
+
 def install(args: argparse.Namespace) -> InstallOutcome:
     """Register + install + wait, converging by version."""
+    refuse_hosted_app(args.deploy_config)
     # app_id is a free-text workflow input that lands in request paths; the
     # base URL takes the OAuth secret. Validate both before any API call.
     #

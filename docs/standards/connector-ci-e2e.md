@@ -563,6 +563,13 @@ host-side `ExternalName` left by the API server consolidation, and the vcluster
 syncer recreated the Service many times a second until it was rolled back by
 hand (CONAT-7994).
 
+A hosted api app (`deploy.routeToCommonAPIServer: true` in `atlan.yaml`) is now
+refused before anything is published (FND-5588). Its tenant-scoped release would
+run it on its own pods, and the Service change from the host's `ExternalName` to
+`ClusterIP` starts the same loop. The restore cannot undo that, because Helm is
+stuck too. Hosted apps get their e2e through an e2e-only common-app-server host
+instead (application-sdk#5079).
+
 ### What the e2e registration sends
 
 `prepare-tenant` registers the version under test through the same body builder
