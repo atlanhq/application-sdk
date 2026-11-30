@@ -2,13 +2,65 @@
 
 from __future__ import annotations
 
+import gc
 import os
+from pathlib import Path
 from unittest.mock import patch
 
 import pytest
 
 from application_sdk.common import spillable_dict as dbd_module
-from application_sdk.common.spillable_dict import SpillableDict
+from application_sdk.common.spillable_dict import (
+    SpillableDict,
+    _run_with_spill_parent_dir,
+)
+
+
+@pytest.fixture(autouse=True)
+def _temporary_path(tmp_path: Path):
+    """Point TEMPORARY_PATH at this test's tmp dir, so stores land there."""
+    root = tmp_path / "sdk-tmp"
+    with patch("application_sdk.constants.TEMPORARY_PATH", str(root)):
+        yield root
+
+
+def _open_unclosed() -> str:
+    d = SpillableDict()
+    d["k"] = "v"
+    return d._temp_dir
+
+
+class TestSpillableDictLocation:
+    """FND-5452: stores live under TEMPORARY_PATH and never outlive their instance."""
+
+    def test_store_is_created_under_temporary_path(self, _temporary_path: Path) -> None:
+        with SpillableDict() as d:
+            assert Path(d._temp_dir).parent.resolve() == _temporary_path.resolve()
+            assert Path(d._temp_dir).name.startswith("atlan_spillable_dict_")
+
+    def test_dropped_unclosed_instance_removes_its_dir(self) -> None:
+        # The instance is never closed and never used as a context manager; once
+        # it is collected its finalizer must remove the store. The old atexit
+        # safety net only fired at interpreter exit, so a long-lived worker kept
+        # every dropped store on disk.
+        temp_dir = _open_unclosed()
+        gc.collect()
+        assert not os.path.exists(temp_dir)
+
+    def test_spill_parent_dir_override_applies_only_inside_the_call(
+        self, tmp_path: Path, _temporary_path: Path
+    ) -> None:
+        override = tmp_path / "per-call"
+        override.mkdir()
+
+        def _open() -> str:
+            with SpillableDict() as d:
+                return str(Path(d._temp_dir).parent)
+
+        assert _run_with_spill_parent_dir(str(override), _open) == str(override)
+        # Reset on return: a pooled child's next call is back on TEMPORARY_PATH.
+        with SpillableDict() as d:
+            assert Path(d._temp_dir).parent.resolve() == _temporary_path.resolve()
 
 
 class TestSpillableDict:

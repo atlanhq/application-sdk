@@ -30,6 +30,7 @@ from __future__ import annotations
 import asyncio
 import faulthandler
 import json
+import os
 import time
 import tracemalloc
 from pathlib import Path
@@ -76,6 +77,20 @@ def _segfault(path, source, **kwargs):
 
 
 def _hang(path, source, **kwargs):
+    time.sleep(3600)
+
+
+def _spill_then_hang(path, source, **kwargs):
+    # What a referential scan holds when it times out: two open spill stores.
+    # Record where they are next to the batch so the parent can check them after
+    # the kill, then hang past the timeout.
+    from application_sdk.common.spillable_dict import SpillableDict
+
+    stores = [SpillableDict(), SpillableDict()]
+    for store in stores:
+        store["k"] = "v"
+    ready = Path(path).parent / "spill_dirs.json"
+    ready.write_text(json.dumps([store._temp_dir for store in stores]))
     time.sleep(3600)
 
 
@@ -512,6 +527,34 @@ class TestWarnOnInvalidTransformedAssets:
             logger.warning.assert_called_once()
             assert "timed out" in logger.warning.call_args.args[0]
             logger.info.assert_not_called()
+
+    async def test_killed_scan_leaves_no_spill_dirs(self, tmp_path: Path) -> None:
+        # FND-5452: a scan killed on timeout runs no close(), finally or
+        # finalizer, so its two RocksDB stores used to stay in the system temp
+        # dir for the pod's life. They now live in a per-call dir the parent
+        # removes after the kill.
+        data = tmp_path / "data"
+        _valid_hierarchy(data)
+        scratch = tmp_path / "sdk-tmp"
+        with patch.object(base_module, "logger") as logger:
+            with (
+                patch("application_sdk.validation.validate_artifact", _spill_then_hang),
+                patch("application_sdk.constants.TEMPORARY_PATH", str(scratch)),
+                # Long enough for a cold spawn to open both stores first.
+                patch(
+                    "application_sdk.constants.VALIDATE_ASSETS_TIMEOUT_SECONDS", 10.0
+                ),
+            ):
+                await _warn_on_invalid_transformed_assets(str(data), APP)
+            assert "timed out" in logger.warning.call_args.args[0]
+        spill_dirs = json.loads((data / "spill_dirs.json").read_text())
+        assert len(spill_dirs) == 2
+        # The child opened its stores under the per-call dir, not the system tmp.
+        for spill_dir in spill_dirs:
+            assert Path(spill_dir).resolve().is_relative_to(scratch.resolve())
+            assert not os.path.exists(spill_dir)
+        assert not list(scratch.glob("**/atlan_spillable_dict_*"))
+        assert not list(scratch.glob("atlan_validation_spill_*"))
 
     async def test_concurrent_uploads_both_survive_timeouts(
         self, tmp_path: Path

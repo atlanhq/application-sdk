@@ -12,11 +12,13 @@ from __future__ import annotations
 import asyncio
 import os
 import shutil
-from collections.abc import Iterable
+import tempfile
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import (
     TYPE_CHECKING,
+    ParamSpec,
     Sequence,
     TypeVar,
 )
@@ -91,6 +93,9 @@ logger = get_logger(__name__)
 # feeds it now live in one module. The emitted row is unchanged by that move.
 _VALIDATION_MATRIX_MAX_ROWS = ASSET_VALIDATION_MAX_ITEMS_PER_AXIS
 
+_T = TypeVar("_T")
+_P = ParamSpec("_P")
+
 
 def _resolve_transformed_target(local_path: str) -> "Path | None":
     """Locate the ``transformed/`` asset subtree under ``local_path``, if any.
@@ -111,6 +116,59 @@ def _resolve_transformed_target(local_path: str) -> "Path | None":
     if "transformed" in root.parts:
         return root
     return None
+
+
+async def _run_validation_isolated(
+    func: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs
+) -> _T | None:
+    """Run the validation scan via ``run_best_effort``, spill stores in a per-call dir.
+
+    Same policy as before: isolated child, ``VALIDATE_ASSETS_TIMEOUT_SECONDS``
+    kill, and any failure logged as a warning and returned as ``None``.
+
+    The referential pass opens two :class:`~application_sdk.common.spillable_dict.SpillableDict`
+    stores in the child. A child killed on timeout, or one that dies natively,
+    runs no ``close()``, ``finally`` or finalizer, so its stores would stay on
+    disk for the pod's life. The child therefore creates them under a fresh dir
+    made here, and this parent removes that dir once ``run_best_effort``
+    returns — which it does on success and on every failure it swallows
+    (timeout, broken pool, error). By then the child has finished or been
+    killed, so nothing is writing to the dir.
+
+    A caller cancellation propagates past the removal on purpose: the child is
+    still running then, and removing a live RocksDB store from under it would
+    turn the abandoned scan into an I/O failure in a pool other callers share.
+    That child closes its own stores when it finishes.
+    """
+    from application_sdk import (  # noqa: PLC0415 — deferred-constant import, read at call time so tests can patch it
+        constants,
+    )
+    from application_sdk.common.spillable_dict import (  # noqa: PLC0415 — deferred: rocksdict stays off the import path of an app that never uploads transformed assets
+        _run_with_spill_parent_dir,
+    )
+
+    os.makedirs(constants.TEMPORARY_PATH, exist_ok=True)
+    spill_dir = tempfile.mkdtemp(
+        prefix="atlan_validation_spill_",
+        dir=os.path.abspath(constants.TEMPORARY_PATH),
+    )
+    outcome = await run_best_effort(
+        _run_with_spill_parent_dir,
+        spill_dir,
+        func,
+        *args,
+        label="Transformed-asset validation",
+        logger=logger,
+        timeout=constants.VALIDATE_ASSETS_TIMEOUT_SECONDS,
+        **kwargs,
+    )
+    try:
+        await run_in_thread(shutil.rmtree, spill_dir, ignore_errors=True)
+    except Exception:  # cleanup of a best-effort scan must never break the upload
+        logger.warning(
+            "Failed to remove the validation spill dir; continuing", exc_info=True
+        )
+    return outcome
 
 
 async def _warn_on_invalid_transformed_assets(
@@ -205,7 +263,6 @@ async def _warn_on_invalid_transformed_assets(
     """
     from application_sdk.constants import (  # noqa: PLC0415 — deferred-constant import mirrors upload()'s pattern
         VALIDATE_ASSETS_ON_UPLOAD,
-        VALIDATE_ASSETS_TIMEOUT_SECONDS,
     )
 
     # Cheap checks stay in-parent so a disabled feature or a raw upload never
@@ -257,11 +314,13 @@ async def _warn_on_invalid_transformed_assets(
     # Best-effort: run_best_effort isolates the scan in a child process and, on
     # any native crash / timeout / error, logs a warning and returns None — the
     # upload is never blocked, failed, or crashed by the validation scaffold.
+    # _run_validation_isolated wraps it so the child's spill stores land in a
+    # per-call dir this parent removes, even when the child was killed.
     # summarize_asset_validation builds the event and the capped report text in
     # the child, so only that bounded outcome is pickled back into this worker,
     # never the full report (FND-4088).
     if len(targets) == 1 and check_referential_integrity and not creation_rules:
-        outcome = await run_best_effort(
+        outcome = await _run_validation_isolated(
             summarize_asset_validation,
             validate_artifact,
             targets[0],
@@ -269,12 +328,9 @@ async def _warn_on_invalid_transformed_assets(
             app_name=app_name,
             scope=scope,
             max_items=_VALIDATION_MATRIX_MAX_ROWS,
-            label="Transformed-asset validation",
-            logger=logger,
-            timeout=VALIDATE_ASSETS_TIMEOUT_SECONDS,
         )
     else:
-        outcome = await run_best_effort(
+        outcome = await _run_validation_isolated(
             summarize_asset_validation,
             validate_assets_as_artifact,
             targets,
@@ -283,9 +339,6 @@ async def _warn_on_invalid_transformed_assets(
             max_items=_VALIDATION_MATRIX_MAX_ROWS,
             check_referential_integrity=check_referential_integrity,
             creation_rules=creation_rules,
-            label="Transformed-asset validation",
-            logger=logger,
-            timeout=VALIDATE_ASSETS_TIMEOUT_SECONDS,
         )
 
     if outcome is None:
