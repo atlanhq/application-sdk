@@ -86,6 +86,8 @@ The framework rejects unsafe field types at class-definition time:
 
 This prevents Temporal's 2 MB payload limit from being hit silently in production.
 
+The check reads declared types, so it bounds the shape of a payload, not the size of a value. A 3 MB string, the extra keys of an `extra="allow"` model (such as `ConnectionRef`'s connector-specific attributes) and the contents of a model that opted out are not seen. Those are bounded at runtime: a task whose result encodes larger than Temporal's limit fails with `PayloadsTooLarge`, once, without retries.
+
 Type aliases are checked through, not around: a `TypeAliasType` (or a Python 3.12 `type X = ...` alias) is unwrapped and its value checked like any other annotation, so an alias over `Any` or an unbounded dict is rejected too.
 
 ### MaxItems
@@ -108,11 +110,12 @@ class BatchInput(Input):
 
 ```python
 from typing import Annotated
+from pydantic import Field
 from application_sdk.contracts import JsonScalar, MaxItems, Output
 
 class ScanOutput(Output):
     sample_value: JsonScalar = None
-    evidence: Annotated[dict[str, JsonScalar], MaxItems(50)] = {}
+    evidence: Annotated[dict[str, JsonScalar], MaxItems(50)] = Field(default_factory=dict)
 ```
 
 A nested list or dict is a validation error, so use a model when the value has structure.

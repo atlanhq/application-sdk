@@ -847,22 +847,65 @@ def _is_nested_model(field_type: object) -> typing_extensions.TypeIs[type]:
     )
 
 
+def _raw_annotations(klass: type) -> dict[str, object]:
+    """The annotations *klass* itself declares, unevaluated where they cannot be.
+
+    From 3.14 annotations are evaluated lazily, so one naming a class not yet
+    defined is read as a ``ForwardRef``; before 3.14 such an annotation can only
+    exist as a string, which is stored as written.
+    """
+    if sys.version_info >= (3, 14):
+        import annotationlib  # noqa: PLC0415 — stdlib only from 3.14
+
+        return dict(
+            annotationlib.get_annotations(klass, format=annotationlib.Format.FORWARDREF)
+        )
+    return dict(klass.__dict__.get("__annotations__", {}))
+
+
+def _field_type_hints(cls: type) -> dict[str, object]:
+    """The resolved field annotations of *cls*, inherited ones included.
+
+    ``get_type_hints`` resolves all of them or raises on the first forward
+    reference it cannot resolve yet, which can happen during module
+    initialisation. Rather than skip the whole class then, each annotation is
+    resolved on its own: only the field whose type is not known yet is left
+    out, so an unsafe sibling is still checked.
+    """
+    # include_extras=True preserves Annotated metadata (like MaxItems)
+    try:
+        return get_type_hints(cls, include_extras=True)
+    except NameError:
+        pass
+    hints: dict[str, object] = {}
+    for klass in reversed(cls.__mro__):
+        module = sys.modules.get(klass.__module__)
+        globalns = dict(vars(module)) if module is not None else {}
+        for name, annotation in _raw_annotations(klass).items():
+            # One annotation at a time, through get_type_hints so it resolves
+            # exactly as it would for the whole class.
+            shim = type("_OneAnnotation", (), {"__annotations__": {name: annotation}})
+            try:
+                hints[name] = get_type_hints(
+                    shim,
+                    globalns=globalns,
+                    localns=dict(vars(klass)),
+                    include_extras=True,
+                )[name]
+            except NameError:
+                hints.pop(name, None)
+    return hints
+
+
 def _first_unsafe_field(
     cls: type, skip: frozenset[str] | set[str], seen: frozenset[int]
 ) -> tuple[str, object, str] | None:
     """The first field of *cls* whose type is unsafe, as (name, type, reason).
 
-    ``None`` when every field is safe, or when a forward reference cannot be
-    resolved yet: that can happen during module initialisation, so the field
-    types are not known and the class is skipped.
+    ``None`` when every field it can resolve is safe. A field whose forward
+    reference cannot be resolved yet is skipped (see ``_field_type_hints``).
     """
-    # include_extras=True preserves Annotated metadata (like MaxItems)
-    try:
-        hints = get_type_hints(cls, include_extras=True)
-    except NameError:
-        return None
-
-    for field_name, field_type in hints.items():
+    for field_name, field_type in _field_type_hints(cls).items():
         # Skip internal fields, explicitly skipped fields, Pydantic internals, and
         # ClassVars (class-level constants, never part of the serialized payload).
         if (
@@ -885,6 +928,12 @@ def _is_forbidden_nested_model(model: type, seen: frozenset[int]) -> tuple[bool,
     an unbounded ``list[str]`` in a sub-model must not get it past the check.
     A model already under check (a recursive model) adds nothing new; one that
     declared ``allow_unbounded_fields=True`` made that choice for its own fields.
+
+    Like the rest of the check, this reads declared annotations. It bounds the
+    shape of a field, not the size of a value: a long string, the extras of an
+    ``extra="allow"`` model and the contents of an opted-out model are bounded
+    only by Temporal's payload limit, which fails the task with
+    ``PayloadsTooLarge`` (made non-retryable in ``execution.retry``).
     """
     if id(model) in seen or getattr(model, "_allow_unbounded_fields", False):
         return False, ""
@@ -989,6 +1038,15 @@ def _is_forbidden_type(
                 # For other Annotated types, recurse normally
                 return _is_forbidden_type(inner_type, _seen, _namespace)
         return False, ""
+
+    # A parameterised generic dataclass (``Envelope[int]``) is an alias, not a
+    # class, so the nested-model check above misses it: check its origin's
+    # fields. A field typed by a type variable is left to the argument check
+    # below, which refuses an unsafe argument wherever it is used.
+    if origin is not None and _is_nested_model(origin):
+        is_forbidden, reason = _is_forbidden_nested_model(origin, _seen)
+        if is_forbidden:
+            return True, reason
 
     # Recursively check generic args (e.g., list[dict[str, Any]]). Literal's
     # args are values, not types, even when they are strings.
