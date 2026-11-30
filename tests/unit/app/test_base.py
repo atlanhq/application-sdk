@@ -235,7 +235,7 @@ class TestAppRegistration:
         ):
 
             class NoHintsApp(App):
-                async def run(self, input):  # type: ignore[override]
+                async def run(self, input):
                     return SimpleOutput()
 
     def test_app_with_run_using_base_input_raises_contract_error(self) -> None:
@@ -246,7 +246,7 @@ class TestAppRegistration:
         ):
 
             class BaseInputApp(App):
-                async def run(self, input: Input) -> SimpleOutput:  # type: ignore[override]
+                async def run(self, input: Input) -> SimpleOutput:
                     return SimpleOutput()
 
     def test_app_with_run_using_base_output_raises_contract_error(self) -> None:
@@ -257,7 +257,7 @@ class TestAppRegistration:
         ):
 
             class BaseOutputApp(App):
-                async def run(self, input: SimpleInput) -> Output:  # type: ignore[override]
+                async def run(self, input: SimpleInput) -> Output:
                     return Output()
 
     def test_registered_app_has_correct_input_type(self) -> None:
@@ -304,7 +304,7 @@ class TestAppRegistration:
         with pytest.raises(EntryPointDeclarationError, match="input type"):
 
             class BadInputApp(App):
-                async def run(self, input: str) -> SimpleOutput:  # type: ignore[override]
+                async def run(self, input: str) -> SimpleOutput:
                     return SimpleOutput()
 
     def test_app_with_wrong_output_type_raises_contract_error(self) -> None:
@@ -313,7 +313,7 @@ class TestAppRegistration:
         with pytest.raises(EntryPointDeclarationError, match="output type"):
 
             class BadOutputApp(App):
-                async def run(self, input: SimpleInput) -> str:  # type: ignore[override]
+                async def run(self, input: SimpleInput) -> str:
                     return "bad"
 
     def test_grandchild_inheriting_run_from_intermediate_parent_registers(self) -> None:
