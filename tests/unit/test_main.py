@@ -926,6 +926,15 @@ class TestMainEntryPoint:
         with patch("application_sdk.main._install_debug_handlers"):
             yield
 
+    @pytest.fixture(autouse=True)
+    def _resolvable_app(self) -> Any:
+        """Let main()'s up-front --app check pass for the placeholder pkg:App."""
+        with (
+            patch("application_sdk.main.load_app_class") as load,
+            patch("application_sdk.main.validate_app_class"),
+        ):
+            yield load
+
     def _patch_run(self, **kwargs: object) -> mock.MagicMock:
         return mock.MagicMock(**kwargs)
 
@@ -1026,6 +1035,152 @@ class TestMainEntryPoint:
             main()
         assert order == ["hook", "run"]
 
+    def test_app_is_resolved_before_run_main(
+        self, monkeypatch: pytest.MonkeyPatch, _resolvable_app: MagicMock
+    ) -> None:
+        """--app is imported before run_main starts any infrastructure."""
+        monkeypatch.setenv("ATLAN_APP_MODULE", "pkg:App")
+        monkeypatch.setattr(sys, "argv", ["prog", "--mode", "worker"])
+        order: list[str] = []
+        _resolvable_app.side_effect = lambda path: order.append(f"load {path}")
+        with (
+            patch("application_sdk.main._install_excepthook"),
+            patch(
+                "application_sdk.main.run_main",
+                side_effect=lambda *_: order.append("run"),
+            ),
+            pytest.raises(SystemExit),
+        ):
+            main()
+        assert order == ["load pkg:App", "run"]
+
+    def test_unresolvable_app_exits_1_without_run_main(
+        self, monkeypatch: pytest.MonkeyPatch, _resolvable_app: MagicMock
+    ) -> None:
+        """A bad --app stops main() before run_main, so no infrastructure starts."""
+        from application_sdk.discovery import (  # noqa: PLC0415 — test-local import of the raised leaf
+            DiscoveryClassNotFoundError,
+        )
+
+        monkeypatch.setenv("ATLAN_APP_MODULE", "pkg:App")
+        monkeypatch.setattr(sys, "argv", ["prog", "--mode", "worker"])
+        _resolvable_app.side_effect = DiscoveryClassNotFoundError(
+            message="Class 'App' not found in module 'pkg'"
+        )
+        with (
+            patch("application_sdk.main._install_excepthook"),
+            patch("application_sdk.main.run_main") as run,
+            pytest.raises(SystemExit) as exc,
+        ):
+            main()
+        assert exc.value.code == 1
+        run.assert_not_called()
+
+
+class TestCliStartupErrors:
+    """The installed CLI reports expected startup errors as one line, no traceback.
+
+    Each case runs the real entry point in a child process with no Dapr
+    sidecar configured, so what is asserted is what an author sees.
+    """
+
+    _APP_SOURCE = (
+        "from application_sdk.app import App\n"
+        "from application_sdk.contracts.base import Input, Output\n"
+        "class CliIn(Input):\n"
+        "    pass\n"
+        "class CliOut(Output):\n"
+        "    pass\n"
+        "class CliApp(App):\n"
+        "    name = 'cli-startup-errors-app'\n"
+        "    async def run(self, input: CliIn) -> CliOut:\n"
+        "        return CliOut()\n"
+    )
+
+    @staticmethod
+    def _run_cli(cwd: Any, *args: str, env_extra: dict[str, str] | None = None) -> Any:
+        import subprocess  # noqa: PLC0415 — only these tests spawn a process
+
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k
+            not in {
+                "DAPR_HTTP_PORT",
+                "DAPR_GRPC_PORT",
+                "ATLAN_APP_MODULE",
+                "ATLAN_LOG_LEVEL",
+                "LOG_LEVEL",
+            }
+        }
+        env["PYTHONPATH"] = str(cwd)
+        env.update(env_extra or {})
+        # The same main() that the application-sdk console script calls.
+        return subprocess.run(  # noqa: S603 — fixed argv: this interpreter + a literal probe
+            [
+                sys.executable,
+                "-c",
+                "from application_sdk.main import main; main()",
+                *args,
+            ],
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=cwd,
+            timeout=120,
+            check=False,
+        )
+
+    def test_missing_module_reported_before_dapr(self, tmp_path: Any) -> None:
+        """A mistyped --app names the module, not the missing Dapr sidecar."""
+        result = self._run_cli(tmp_path, "--app", "nomodule:X")
+        assert result.returncode == 1
+        assert "Cannot import module 'nomodule'" in result.stderr
+        assert "Dapr" not in result.stderr
+        assert "Traceback" not in result.stderr
+
+    def test_missing_class_lists_available_classes(self, tmp_path: Any) -> None:
+        (tmp_path / "cli_app_mod.py").write_text(self._APP_SOURCE)
+        result = self._run_cli(tmp_path, "--app", "cli_app_mod:Nope")
+        assert result.returncode == 1
+        assert "Class 'Nope' not found in module 'cli_app_mod'" in result.stderr
+        assert "CliApp" in result.stderr
+        assert "Traceback" not in result.stderr
+
+    def test_no_app_module_is_one_line(self, tmp_path: Any) -> None:
+        result = self._run_cli(tmp_path)
+        assert result.returncode == 1
+        assert "App module is required" in result.stderr
+        assert "Traceback" not in result.stderr
+
+    def test_missing_dapr_is_one_line(self, tmp_path: Any) -> None:
+        """A resolvable app with no sidecar fails on Dapr, without a traceback."""
+        (tmp_path / "cli_app_mod.py").write_text(self._APP_SOURCE)
+        result = self._run_cli(tmp_path, "--app", "cli_app_mod:CliApp")
+        assert result.returncode == 1
+        assert "Dapr sidecar not detected" in result.stderr
+        assert "Traceback" not in result.stderr
+
+    def test_debug_level_shows_the_hidden_traceback(self, tmp_path: Any) -> None:
+        """ATLAN_LOG_LEVEL=DEBUG is the documented way to see the traceback."""
+        result = self._run_cli(
+            tmp_path, "--app", "nomodule:X", env_extra={"ATLAN_LOG_LEVEL": "DEBUG"}
+        )
+        assert result.returncode == 1
+        assert "Discovery error traceback" in result.stdout
+        assert "Traceback" in result.stdout
+
+    def test_app_module_crash_keeps_its_traceback(self, tmp_path: Any) -> None:
+        """An app module that raises on import shows the frames in the app's code."""
+        (tmp_path / "cli_broken_mod.py").write_text(
+            "def _boom():\n    raise RuntimeError('broken at import')\n_boom()\n"
+        )
+        result = self._run_cli(tmp_path, "--app", "cli_broken_mod:X")
+        assert result.returncode == 1
+        assert "Error importing module 'cli_broken_mod'" in result.stderr
+        assert "Traceback" in result.stderr
+        assert "cli_broken_mod.py" in result.stderr
+
 
 class TestDebugHandlers:
     """faulthandler and the SIGUSR1 dump are installed by main(), not by import."""
@@ -1079,6 +1234,8 @@ class TestDebugHandlers:
         with (
             patch("application_sdk.main._install_debug_handlers") as install,
             patch("application_sdk.main._install_excepthook"),
+            patch("application_sdk.main.load_app_class"),
+            patch("application_sdk.main.validate_app_class"),
             patch("application_sdk.main.run_main"),
             pytest.raises(SystemExit),
         ):
