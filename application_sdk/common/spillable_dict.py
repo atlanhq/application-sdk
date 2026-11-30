@@ -21,13 +21,15 @@ that want dict-like semantics want this class.
 
 from __future__ import annotations
 
-import atexit
+import os
 import shutil
 import tempfile
 import weakref
-from collections.abc import Iterator, MutableMapping
-from typing import TYPE_CHECKING, Any, Self, TypeAlias
+from collections.abc import Callable, Iterator, MutableMapping
+from contextvars import ContextVar
+from typing import TYPE_CHECKING, Any, ParamSpec, Self, TypeAlias, TypeVar
 
+from application_sdk import constants
 from application_sdk.observability.logger_adaptor import get_logger
 
 __all__ = [
@@ -68,6 +70,64 @@ else:
 SpillableKey: TypeAlias = str | int | float | bool | bytes
 ROCKSDB_KEY_TYPES: tuple[type, ...] = (str, int, float, bool, bytes)
 
+_T = TypeVar("_T")
+_P = ParamSpec("_P")
+
+#: Parent directory for new stores, set by :func:`_run_with_spill_parent_dir`
+#: for the length of one call. ``None`` means ``TEMPORARY_PATH``.
+_SPILL_PARENT_DIR: ContextVar[str | None] = ContextVar(
+    "_SPILL_PARENT_DIR", default=None
+)
+
+
+def _spill_parent_dir() -> str:
+    """Return the directory a new store's temp dir is created in.
+
+    The per-call override when one is set, else ``TEMPORARY_PATH`` — the SDK's
+    scratch root, never the system temp dir, so a store left behind by a killed
+    process lands somewhere the SDK owns and sweeps rather than on the node's
+    root disk. Absolute, so cleanup still finds it if the cwd changes.
+    """
+    parent = _SPILL_PARENT_DIR.get() or constants.TEMPORARY_PATH
+    os.makedirs(parent, exist_ok=True)
+    return os.path.abspath(parent)
+
+
+def _run_with_spill_parent_dir(
+    spill_dir: str, func: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs
+) -> _T:
+    """Call ``func`` with every SpillableDict it opens created under ``spill_dir``.
+
+    Takes ownership of ``spill_dir``: it is removed when ``func`` returns or
+    raises. That covers a child whose parent stopped waiting (a cancelled
+    caller), which no parent-side cleanup can reach.
+
+    Module-level so it pickles by reference: a parent that runs ``func`` in an
+    isolated child passes this as the child's function, and removes
+    ``spill_dir`` itself if the child is killed — no ``close()``, ``finally``
+    or finalizer runs on SIGKILL. The ContextVar is reset on return, so a
+    pooled child that serves the next call starts clean.
+    """
+    token = _SPILL_PARENT_DIR.set(spill_dir)
+    try:
+        return func(*args, **kwargs)
+    finally:
+        _SPILL_PARENT_DIR.reset(token)
+        shutil.rmtree(spill_dir, ignore_errors=True)
+
+
+def _release_store(db: Rdict, temp_dir: str) -> None:
+    """Close ``db`` and remove ``temp_dir``. The finalizer body.
+
+    Module-level and given only the store and its path — never the instance —
+    so the finalizer holds no reference that would keep the instance alive.
+    """
+    try:
+        db.close()
+    except Exception:
+        logger.warning("Failed to close RocksDB cleanly", exc_info=True)
+    shutil.rmtree(temp_dir, ignore_errors=True)
+
 
 class SpillableDict(MutableMapping):
     """A disk-backed dictionary using RocksDB.
@@ -82,9 +142,10 @@ class SpillableDict(MutableMapping):
     storage. RocksDB handles write buffering internally via MemTable, so
     callers don't need to manage explicit commits.
 
-    The backing store is a temporary directory created on construction and
-    removed on ``close()`` / context-manager exit. Use only for ephemeral
-    per-run state — there is no API for persistent reuse across runs.
+    The backing store is a temporary directory created on construction under
+    ``TEMPORARY_PATH`` (not the system temp dir) and removed on ``close()`` /
+    context-manager exit. Use only for ephemeral per-run state — there is no
+    API for persistent reuse across runs.
 
     **Supported key types**: ``str``, ``int``, ``float``, ``bool``, ``bytes``
     (whatever RocksDB itself accepts via rocksdict). These are exposed as
@@ -129,10 +190,11 @@ class SpillableDict(MutableMapping):
     maps); it is not a hardened deserializer. Auditors of the migration
     follow-up PRs should verify what the caller actually stores here.
 
-    **Cleanup safety net.** Each instance registers an ``atexit`` cleanup so
-    the temp directory doesn't leak if the caller skips both the context
-    manager and an explicit ``close()``. Prefer the context manager —
-    ``atexit`` only fires at interpreter shutdown.
+    **Cleanup safety net.** Each instance registers a ``weakref.finalize``
+    cleanup, so the temp directory is removed when an unclosed instance is
+    garbage-collected, or at interpreter exit if it is still alive then.
+    Prefer the context manager — collection timing is not guaranteed, and
+    nothing runs if the process is killed.
 
     Example::
 
@@ -159,11 +221,13 @@ class SpillableDict(MutableMapping):
                 "has had it removed — reinstall the SDK."
             )
 
-        self._temp_dir = tempfile.mkdtemp(prefix="atlan_spillable_dict_")
+        self._temp_dir = tempfile.mkdtemp(
+            prefix="atlan_spillable_dict_", dir=_spill_parent_dir()
+        )
         # Wrap the rest of init: if Options()/BlockBasedOptions()/Rdict()
         # raises (or KeyboardInterrupt fires mid-construction), the
         # tempfile.mkdtemp above has already created the directory but
-        # cleanup paths (atexit / close / __exit__) aren't reachable yet.
+        # cleanup paths (finalizer / close / __exit__) aren't reachable yet.
         # Catch BaseException so SIGINT-during-init still cleans up.
         try:
             options = Options()
@@ -188,21 +252,14 @@ class SpillableDict(MutableMapping):
             shutil.rmtree(self._temp_dir, ignore_errors=True)
             raise
 
-        self._closed = False
-
-        # Safety net: register an atexit cleanup keyed by weakref so the
-        # instance can still be GC'd. Keep the handle so _cleanup() can
-        # unregister it — otherwise atexit's registry grows by one slot
-        # per SpillableDict() until process exit even after close().
-        self_ref = weakref.ref(self)
-
-        def _atexit_cleanup() -> None:
-            inst = self_ref()
-            if inst is not None:
-                inst._cleanup()
-
-        self._atexit_handle = _atexit_cleanup
-        atexit.register(self._atexit_handle)
+        # Safety net: removes the dir when an unclosed instance is collected,
+        # and at interpreter exit (finalize registers its own atexit hook) if
+        # it is still alive. It holds the store and the path, not self, so the
+        # instance stays collectable. Calling it is idempotent, which is what
+        # makes close() idempotent.
+        self._finalizer = weakref.finalize(
+            self, _release_store, self._db, self._temp_dir
+        )
 
     def __setitem__(self, key: SpillableKey, value: Any) -> None:
         # Reminder: value is pickled. See class docstring's "Caveat on
@@ -345,19 +402,7 @@ class SpillableDict(MutableMapping):
         self._cleanup()
 
     def _cleanup(self) -> None:
-        if self._closed:
-            return
-        self._closed = True
-        # Unregister the atexit hook to keep the registry bounded across
-        # many short-lived instances. atexit.unregister silently no-ops
-        # if the handle was already removed (e.g. atexit already fired
-        # during interpreter shutdown).
-        atexit.unregister(self._atexit_handle)
-        try:
-            self._db.close()
-        except Exception:
-            logger.warning("Failed to close RocksDB cleanly", exc_info=True)
-        shutil.rmtree(self._temp_dir, ignore_errors=True)
+        self._finalizer()
 
     def __enter__(self) -> Self:
         return self
