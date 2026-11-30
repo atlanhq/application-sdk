@@ -570,7 +570,7 @@ def test_the_host_lease_wait_ends_before_its_app_tokens_expire(jobs: dict) -> No
     """The host lease is read and written with app installation tokens minted
     just before the wait. One that outlived them would read every holder as
     denied, then fail with a permissions error instead of naming the holder."""
-    assert _host_lease_wait_seconds(jobs) <= _APP_TOKEN_SECONDS - 10 * 60
+    assert _host_lease_wait_seconds(jobs) <= _APP_TOKEN_SECONDS - 20 * 60
 
 
 #: The jobs a lease is actually HELD across: acquired before the install, released

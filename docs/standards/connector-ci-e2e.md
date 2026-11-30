@@ -555,7 +555,7 @@ when the app was not installed before, because uninstall is not reliable
 which is why the job allows 65 minutes. A hosted api app's common-app-server
 install as the e2e host (below) adds a second install with its own 30-minute
 timeout, so for a hosted api app only, the job allows 95 minutes, `lease-tenant`
-allows 190 instead of 100 (the app's lease wait, then up to 50 minutes for the
+allows 190 instead of 100 (the app's lease wait, then up to 40 minutes for the
 shared one, below the one-hour life of its app tokens), and the lease TTL is
 24000s instead of 16800s (`--hosted true`). The install
 step has its own 45-minute timeout so that a hung install fails the step rather

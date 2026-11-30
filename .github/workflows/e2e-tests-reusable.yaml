@@ -942,8 +942,9 @@ jobs:
           repositories: ${{ needs.prepare-host-image.outputs.hosted-repos }}
           permission-actions: read
 
-      # The app tokens above expire after one hour, so this wait stops at 50
-      # minutes, not the 90 the app's own lease allows.
+      # The app tokens above expire after one hour. The wait counts polls, and
+      # slow API calls stretch it, so it is set to 40 minutes, not the 90 the
+      # app's own lease allows.
       - name: Acquire the common-app-server leases
         if: needs.prepare-host-image.outputs.hosted == 'true'
         env:
@@ -959,7 +960,7 @@ jobs:
             --app common-app-server \
             --clouds "$CLOUDS" \
             --hosted true \
-            --wait-seconds 3000 \
+            --wait-seconds 2400 \
             --run-id "$GITHUB_RUN_ID" \
             --run-attempt "$GITHUB_RUN_ATTEMPT"
 
@@ -1052,7 +1053,7 @@ jobs:
     #
     # 95 for a hosted api app (FND-5377): 65 plus the 30-min common-app-server
     # install before the app's own. Its lease TTL is HOSTED_TTL_SECONDS
-    # (1.5 × (95 + 120) min).
+    # (1.5 × (40 + 95 + 120) min, the 40 being the shared lease's wait).
     timeout-minutes: ${{ needs.prepare-host-image.outputs.hosted == 'true' && 95 || 65 }}
     concurrency:
       # Run-unique, i.e. deliberately NOT a serialising group. Tenant exclusion

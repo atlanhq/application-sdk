@@ -1188,7 +1188,14 @@ def test_install_records_only_converges_without_asking_the_pod(
     transport = _wire(
         monkeypatch,
         StubTransport(
-            routes=[StubRoute("GET", "/info", _ok({"version": _VERSION}))],
+            routes=[
+                StubRoute(
+                    "GET", "/info", _ok({"version": _VERSION, "deployment_id": "d1"})
+                ),
+                StubRoute(
+                    "GET", "/deployments/", _ok({"deployment_status": "SUCCEEDED"})
+                ),
+            ],
             sticky=[
                 StubRoute(
                     "GET",
@@ -1204,8 +1211,9 @@ def test_install_records_only_converges_without_asking_the_pod(
         p for p in transport.paths("GET") if p.endswith(app.BUILD_IDENTITY_CONFIGMAP_ID)
     ]
     out = capsys.readouterr().out
-    assert "--records-only" in out
-    assert "::warning::The pod was not asked" not in out
+    assert outcome.verified_layer == app.LAYER_DEPLOYMENT
+    assert "::notice::The pod was not asked (--records-only)" in out
+    assert "::warning::" not in out
 
 
 def test_verify_records_only_still_fails_on_the_wrong_record(
