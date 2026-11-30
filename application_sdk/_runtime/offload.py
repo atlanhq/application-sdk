@@ -34,6 +34,7 @@ from typing import Any, Generic, ParamSpec, TypeVar
 
 from application_sdk._env import env_float, env_int
 from application_sdk._logging import get_logger
+from application_sdk._runtime import run_holds
 from application_sdk._runtime.cgroup import available_cpus
 from application_sdk._runtime.progress import (
     DEFAULT_MAX_NO_PROGRESS_SECONDS,
@@ -631,13 +632,17 @@ def _report_bad_cap(message: str) -> None:
 class _OffloadSlot:
     """One ``run_in_thread`` call's claim on its app's share of the pool."""
 
-    __slots__ = ("owner", "label", "stranded_at", "finished")
+    __slots__ = ("owner", "label", "stranded_at", "finished", "run")
 
     def __init__(self, owner: str, label: str) -> None:
         self.owner = owner
         self.label = label
         self.stranded_at: float | None = None
         self.finished = False
+        #: The activity run this call holds until its thread is done
+        #: (``run_holds``), so that run's local files are not swept from under
+        #: a stranded thread. ``None`` outside an activity attempt.
+        self.run: run_holds.RunKey | None = None
 
 
 class _AppOffloadLedger:
@@ -769,8 +774,16 @@ def _ensure_stranded_gauge() -> None:
             )
 
 
+def _release_run_hold(slot: _OffloadSlot) -> None:
+    """Give back the run hold *slot* took, once."""
+    run, slot.run = slot.run, None
+    if run is not None:
+        run_holds.release(run)
+
+
 def _on_offload_done(slot: _OffloadSlot) -> None:
     """Executor done callback: release *slot*, reporting a stranded thread's end."""
+    _release_run_hold(slot)
     stranded_for = _LEDGER.release(slot)
     if stranded_for is not None:
         logger.info(
@@ -986,11 +999,14 @@ async def run_in_thread(
     # nothing to unwind (FND-2973).
     slot = _claim_slot(label)
     with _auto_hold(_THREAD_HOLD_PREFIX + label, None):
+        # Held until the thread is done, not until this caller stops waiting.
+        slot.run = run_holds.acquire_current()
         try:
             future = executor.submit(call)
         except BaseException:
             # Never submitted (pool shut down at interpreter exit): no thread
             # will ever release the slot, so release it here.
+            _release_run_hold(slot)
             _LEDGER.release(slot)
             raise
         # Released when the *thread* is done — see the containment notes above.

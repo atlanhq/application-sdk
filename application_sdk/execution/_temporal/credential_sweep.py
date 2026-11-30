@@ -71,11 +71,13 @@ async def sweep_closed_runs(client: Client) -> None:
 
     For each run with credential directories or an app-state slot here that
     Temporal reports closed, removes the directories and releases the slot.
-    A slot with nothing to release (only the App's name, and no scratch
-    directory on this disk) is dropped first, without asking Temporal.
+    A run with nothing to release (no app-state slot, nothing of it running
+    here, and no scratch directory on this disk to delete) is forgotten
+    first, without asking Temporal. A run something of which still runs here
+    is released on a later sweep (``run_holds``).
     """
     from application_sdk.app.base import (  # noqa: PLC0415 — circular: app.base imports the execution package
-        _drop_slot_if_nothing_to_release,
+        _drop_run_if_nothing_to_release,
         _release_run_state,
         _runs_with_app_state,
     )
@@ -85,9 +87,9 @@ async def sweep_closed_runs(client: Client) -> None:
     runs = dict.fromkeys([*credential_runs, *_runs_with_app_state()])
     for workflow_id, run_id in runs:
         run = (workflow_id, run_id)
-        # A slot with nothing to release is dropped without a Temporal call:
-        # every run a worker took any task of holds one, open runs included.
-        if run not in with_credential_dirs and await _drop_slot_if_nothing_to_release(
+        # A run with nothing to release is forgotten without a Temporal call:
+        # this worker tracks every run it took any task of, open runs included.
+        if run not in with_credential_dirs and await _drop_run_if_nothing_to_release(
             run
         ):
             continue
@@ -169,7 +171,7 @@ async def release_all_runs(client: Client | None = None) -> None:
     runs = _runs_with_app_state()
     closed = await _closed_runs(client, runs) if client is not None else set()
     for run in runs:
-        await _release_run_state(run, keep_scratch_dir=run not in closed)
+        await _release_run_state(run, keep_scratch_dir=run not in closed, shutdown=True)
 
 
 async def run_sweeper(

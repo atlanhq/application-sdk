@@ -31,6 +31,7 @@ from application_sdk import _deprecation
 from application_sdk._context_errors import (  # re-exported; defined in the api distribution
     AppContextError,
 )
+from application_sdk._runtime import run_holds
 from application_sdk._runtime.offload import run_in_thread
 from application_sdk.app._app_config_validation import validate_app_config
 from application_sdk.app._ep_registration import (
@@ -435,11 +436,30 @@ _app_state_lock = threading.Lock()
 #: client whose close hangs cannot stall the sweeper.
 _STATE_VALUE_CLOSE_TIMEOUT_SECONDS = 10.0
 
-#: Slot key holding the name of the App a run's tasks ran under on this
-#: worker. Written when each task starts, before its body runs, so a run whose
-#: tasks here only failed (or were cut off by a terminate or timeout) still has
-#: a slot, and releasing it can name the run's scratch directory.
-_RUN_APP_NAME_KEY = "_run_app_name"
+
+@dataclass
+class _RunOnWorker:
+    """What this worker knows of a run any of whose tasks started here.
+
+    Kept beside ``_app_state``, not in it: a slot's keys are the app's own
+    (``set_app_state`` takes any string), so framework bookkeeping there
+    could collide with one.
+    """
+
+    app_name: str
+    """The App the run's tasks ran under, which names its scratch directory."""
+
+    keep_scratch_dir: bool = False
+    """Whether some task of the run here ran with the run's cleanup off, so
+    its scratch directory stays, as ``cleanup_files`` would leave it."""
+
+
+#: Every run a task of which started on this worker and that has not been
+#: released yet: ``(workflow_id, run_id) -> _RunOnWorker``. Guarded by
+#: ``_app_state_lock``. Recorded when each task starts, before its body runs,
+#: so a run whose tasks here only failed (or were cut off by a terminate or
+#: timeout) is still released, scratch directory and all, once it closes.
+_runs_on_worker: dict[tuple[str, str], _RunOnWorker] = {}
 
 
 def _get_execution_id_from_task() -> str:
@@ -462,60 +482,77 @@ def _get_execution_id_from_task() -> str:
         raise AppContextError("Cannot access app state outside of task context") from e
 
 
-def _note_run_on_worker(run: tuple[str, str], app_name: str) -> None:
+def _note_run_on_worker(run: tuple[str, str], app_name: str, *, cleanup: bool) -> None:
     """Record that a task of *run* started on this worker, under *app_name*.
 
     Called by the activity wrapper when a task starts, whatever the task then
-    does. It gives the run a slot here, so the run-state sweeper releases it
-    once the run has closed, and that release removes the run's scratch
-    directory on this worker (``_release_slot``). Tracking only on success
-    would leave a run that only failed here, with its raw outputs and
-    downloaded inputs, on this worker's disk for the life of the process.
+    does, so the run-state sweeper releases the run once it has closed and
+    that release removes the run's scratch directory on this worker
+    (``_release_run_state``). Tracking only on success would leave a run that
+    only failed here, with its raw outputs and downloaded inputs, on this
+    worker's disk for the life of the process.
+
+    Args:
+        run: ``(workflow_id, run_id)`` of the run.
+        app_name: The App the task runs under.
+        cleanup: The run's end-of-run cleanup flag, as pinned on the run.
+            ``False`` keeps the run's scratch directory here.
     """
     with _app_state_lock:
-        _app_state.setdefault(run, {}).setdefault(_RUN_APP_NAME_KEY, app_name)
+        known = _runs_on_worker.get(run)
+        if known is None:
+            _runs_on_worker[run] = _RunOnWorker(app_name, keep_scratch_dir=not cleanup)
+        elif not cleanup:
+            known.keep_scratch_dir = True
 
 
-async def _drop_slot_if_nothing_to_release(run: tuple[str, str]) -> bool:
-    """Drop *run*'s slot locally when releasing it would do nothing; say if it did.
+async def _drop_run_if_nothing_to_release(run: tuple[str, str]) -> bool:
+    """Forget *run* locally when releasing it would do nothing; say if it did.
 
-    A slot that holds only the App's name (no tracked refs, no cached value)
-    has nothing to release but the run's scratch directory. When that
-    directory does not exist on this worker, or cleanup is off, the slot is
-    dropped here, so the sweeper does not ask Temporal about a run that left
-    nothing behind. Most runs a worker only ran a light task of are of this
-    kind. A slot that gained anything in the meantime is kept.
-
-    The activity wrapper notes the run again when each attempt ends, so a
-    slot dropped while an attempt of an open run was still running comes back
-    if that attempt went on to write the scratch directory.
+    A run with no app-state slot here has nothing to release but its scratch
+    directory. When nothing of the run is running here (``run_holds``) and
+    that directory does not exist on this worker, or is to be kept, the run is
+    forgotten here, so the sweeper does not ask Temporal about a run that left
+    nothing behind: most runs a worker only ran a light task of. A task of the
+    run that started or finished meanwhile keeps it.
 
     Returns:
-        ``True`` if the run holds no slot on return, ``False`` if it still
-        does and the sweeper should ask Temporal whether the run has closed.
+        ``True`` if this worker no longer tracks the run on return, ``False``
+        if it does and the sweeper should ask Temporal whether it has closed.
     """
     with _app_state_lock:
-        slot = _app_state.get(run)
-        if slot is None:
+        if run in _app_state:
+            return False
+        known = _runs_on_worker.get(run)
+        if known is None:
             return True
-        if set(slot) != {_RUN_APP_NAME_KEY}:
+        before = run_holds.snapshot(run)
+        holds, _generation = before
+        if holds:
             return False
-        app_name = slot[_RUN_APP_NAME_KEY]
-    if env_bool("APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR", True):
-        path = _checked_run_scratch_dir(run, app_name)
-        if path is not None and await run_in_thread(os.path.lexists, path):
-            return False
+        path = (
+            None
+            if known.keep_scratch_dir
+            else _checked_run_scratch_dir(run, known.app_name)
+        )
+    if path is not None and await run_in_thread(os.path.lexists, path):
+        return False
     with _app_state_lock:
-        if _app_state.get(run) is slot and set(slot) == {_RUN_APP_NAME_KEY}:
-            del _app_state[run]
-            return True
-    return False
+        if (
+            run in _app_state
+            or _runs_on_worker.get(run) is not known
+            or run_holds.snapshot(run) != before
+        ):
+            return False
+        del _runs_on_worker[run]
+    run_holds.forget(run)
+    return True
 
 
 def _runs_with_app_state() -> list[tuple[str, str]]:
-    """The runs that still hold an app-state slot on this worker."""
+    """The runs this worker still tracks: an app-state slot, or a task started here."""
     with _app_state_lock:
-        return list(_app_state)
+        return list(dict.fromkeys([*_app_state, *_runs_on_worker]))
 
 
 def _run_close_in_own_thread(closer: Callable[[], object]) -> "asyncio.Future[object]":
@@ -589,16 +626,23 @@ _releases_in_flight: set["asyncio.Task[None]"] = set()
 
 
 async def _release_run_state(
-    run: tuple[str, str], *, keep_scratch_dir: bool = False
+    run: tuple[str, str], *, keep_scratch_dir: bool = False, shutdown: bool = False
 ) -> None:
-    """Release *run*'s app-state slot on this worker.
+    """Release *run*'s state on this worker.
 
-    Removes the slot, deletes the local files of the ``FileReference`` objects
-    it tracked and the run's scratch directory on this worker (when cleanup is
-    enabled, as for ``cleanup_files``), and closes every value that has
-    ``aclose()`` or ``close()`` — a cached client, a connection pool. Called by the worker's run-state sweeper once Temporal
-    reports the run closed, and for every remaining run at worker shutdown.
-    Each failure is logged and skipped; the slot is gone either way.
+    Removes the run's app-state slot, deletes the local files of the
+    ``FileReference`` objects it tracked (when cleanup is enabled, as for
+    ``cleanup_files``) and the run's scratch directory on this worker (unless
+    the run's pinned cleanup was off), and closes every value that has
+    ``aclose()`` or ``close()`` — a cached client, a connection pool. Called
+    by the worker's run-state sweeper once Temporal reports the run closed,
+    and for every remaining run at worker shutdown. Each failure is logged and
+    skipped; the slot is gone either way.
+
+    Temporal reports a terminated or timed-out run closed while an attempt of
+    it, or a thread an attempt offloaded, may still be running here
+    (``run_holds``). The sweeper's release of such a run is deferred to a
+    later sweep, so nothing is deleted or closed under work still using it.
 
     The work runs as its own task, shielded: cancelling the caller (the
     sweeper, at shutdown) leaves it running, and ``_drain_state_releases``
@@ -610,13 +654,25 @@ async def _release_run_state(
             worker shutdown for a run not known to have closed: another
             process on the same disk, or this container once restarted, may
             still be working in it.
+        shutdown: Release even a run something of which is still running
+            here (the worker is going away), keeping its scratch directory.
     """
     with _app_state_lock:
+        held = run_holds.snapshot(run)[0] > 0
+        if held and not shutdown:
+            return
         slot = _app_state.pop(run, None)
-    if not slot:
+        known = _runs_on_worker.pop(run, None)
+    run_holds.forget(run)
+    if not slot and known is None:
         return
+    scratch_owner = (
+        None
+        if keep_scratch_dir or held or known is None or known.keep_scratch_dir
+        else known.app_name
+    )
     release = asyncio.create_task(
-        _release_slot(run, slot, keep_scratch_dir=keep_scratch_dir),
+        _release_slot(run, slot or {}, scratch_owner=scratch_owner),
         name="app-state-release",
     )
     _releases_in_flight.add(release)
@@ -685,12 +741,13 @@ async def _remove_run_scratch_dir(run: tuple[str, str], app_name: object) -> Non
 
 
 async def _release_slot(
-    run: tuple[str, str], slot: dict[str, Any], *, keep_scratch_dir: bool = False
+    run: tuple[str, str], slot: dict[str, Any], *, scratch_owner: str | None
 ) -> None:
     """Delete a removed slot's local files and close its values.
 
-    The local files are the ``FileReference`` paths the slot tracked and,
-    unless *keep_scratch_dir*, the run's scratch directory on this worker.
+    The local files are the ``FileReference`` paths the slot tracked and, when
+    *scratch_owner* names the run's App, the run's scratch directory on this
+    worker.
     """
     from application_sdk.constants import (  # noqa: PLC0415 — patched at module path in tests; lifting would break mock.patch sites
         TRACKED_FILE_REFS_KEY,
@@ -715,14 +772,12 @@ async def _release_slot(
                         exc_info=True,
                     )
 
-    if cleanup_enabled and not keep_scratch_dir:
-        await _remove_run_scratch_dir(run, slot.get(_RUN_APP_NAME_KEY))
+    if scratch_owner is not None:
+        await _remove_run_scratch_dir(run, scratch_owner)
 
     closed: set[int] = set()
     for key, value in slot.items():
-        if key in (TRACKED_FILE_REFS_KEY, _RUN_APP_NAME_KEY):
-            continue
-        if value is None or id(value) in closed:
+        if key == TRACKED_FILE_REFS_KEY or value is None or id(value) in closed:
             continue
         closed.add(id(value))
         try:
