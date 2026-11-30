@@ -1406,9 +1406,13 @@ def create_app_handler_service(
         observer=_GatePreflightObserver(app_name),
         include_app_routers=False,
         normalize=normalize,
-        warmup_ceiling=getattr(app_class, "preflight_warmup_ceiling_seconds", None),
-        warmup_probe_timeout=getattr(
-            app_class, "preflight_warmup_probe_timeout_seconds", None
+        warmup_ceiling=(
+            None if app_class is None else app_class.preflight_warmup_ceiling_seconds
+        ),
+        warmup_probe_timeout=(
+            None
+            if app_class is None
+            else app_class.preflight_warmup_probe_timeout_seconds
         ),
     )
 

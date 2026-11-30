@@ -30,6 +30,7 @@ from unittest.mock import patch
 import orjson
 import pytest
 
+from application_sdk.app.base import App
 from application_sdk.constants import ARTIFACT_VALIDATION_MODE_ENV
 from application_sdk.contracts.base import Input, Output
 from application_sdk.contracts.types import FileReference
@@ -254,10 +255,16 @@ class TestModeResolution:
         monkeypatch.delenv(ARTIFACT_VALIDATION_MODE_ENV, raising=False)
         assert resolve_artifact_enforcement(None) is False
 
-        class _NoSuchAttribute:
-            pass
+    def test_an_app_that_declares_nothing_is_soft(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Every App subclass inherits App's ``"soft"`` default."""
+        monkeypatch.delenv(ARTIFACT_VALIDATION_MODE_ENV, raising=False)
 
-        assert resolve_artifact_enforcement(_NoSuchAttribute) is False
+        class _InheritsTheDefault:
+            artifact_validation_mode = App.artifact_validation_mode
+
+        assert resolve_artifact_enforcement(_InheritsTheDefault) is False
 
     def test_an_unregistered_app_name_is_soft(
         self, monkeypatch: pytest.MonkeyPatch

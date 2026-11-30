@@ -171,7 +171,7 @@ async def _start_event_workflow(
     # queries and the run's logs were unfindable. Respect an event-supplied
     # correlation_id; otherwise mint one — the same contract as
     # /workflows/v1/start — and return it so the run's logs are addressable.
-    correlation_id = getattr(input_data, "correlation_id", "") or str(uuid4())
+    correlation_id = input_data.correlation_id or str(uuid4())
     input_data.correlation_id = correlation_id
     # The legacy private mirror of correlation_id; the memo below is what the
     # log interceptor reads. Not a declared field, hence setattr.
