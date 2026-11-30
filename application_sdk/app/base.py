@@ -39,7 +39,7 @@ from application_sdk.app._ep_registration import (
     _apply_app_registration,
     _build_entry_points,
     _collect_implicit_ep,
-    _register_tasks,
+    _register_tasks,  # noqa: F401 — private re-export kept importable from app.base (FND-5238)
     _scan_entrypoints,
 )
 from application_sdk.app._run_scratch import run_scratch_dir as _run_scratch_dir
@@ -2309,7 +2309,8 @@ _sandbox_workflow_installer: "Callable[[type[App]], None] | None" = None
 # =============================================================================
 # _register_tasks, _collect_implicit_ep, _scan_entrypoints,
 # _build_entry_points, _apply_app_registration are imported at the top of this
-# module from _ep_registration and re-exported via __all__ for backward compat.
+# module from _ep_registration. They stay importable from here for backward
+# compat, but are private, so they are not listed in __all__ (FND-5238).
 
 
 async def _run_preflight_gate(
@@ -2824,15 +2825,6 @@ __all__ = [
     "PersistentStateAccessor",
     "RetryableError",
     "TaskStateAccessor",
-    "_app_state",
-    "_app_state_lock",
-    "_apply_app_registration",
-    "_pascal_to_kebab",
-    "_register_tasks",
-    "_safe_log",
-    "_safe_now",
-    "_safe_uuid",
-    "_scan_entrypoints",
     "task",
 ]
 
