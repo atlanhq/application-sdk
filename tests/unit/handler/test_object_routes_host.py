@@ -327,33 +327,65 @@ def test_the_worker_refuses_a_prefix_in_a_reserved_tree(prefix: str) -> None:
     assert uploaded == []
 
 
-def _sdk_prefix_templates() -> dict[str, str]:
-    """Every ``*_PREFIX_TEMPLATE`` string constant in ``application_sdk``, by
+def _fold_str(node: ast.expr) -> str | None:
+    """*node* as a string when it is a literal or a ``+`` of literals, else
+    ``None``. Adjacent literals are already one ``Constant`` in the AST."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _fold_str(node.left), _fold_str(node.right)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+
+def _sdk_prefix_templates() -> tuple[dict[str, str], list[str]]:
+    """Every ``*_PREFIX_TEMPLATE`` assignment in ``application_sdk``, by
     ``module:name``, read from the source so a template added anywhere in the
-    package is covered without being listed here."""
+    package is covered without being listed here.
+
+    Returns the templates whose value resolves to a string, and the places of
+    those that do not (an f-string, a call, another name): those are reported
+    rather than skipped, so a template written in a form the scan cannot read
+    fails CI instead of escaping the reserved-root check."""
     package = Path(object_routes.__file__).resolve().parents[1]
     templates: dict[str, str] = {}
+    unresolved: list[str] = []
     for path in sorted(package.rglob("*.py")):
+        module = path.relative_to(package.parent).as_posix()
         for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Assign) and len(node.targets) == 1:
-                target, value = node.targets[0], node.value
+            if isinstance(node, ast.Assign):
+                targets, value = node.targets, node.value
             elif isinstance(node, ast.AnnAssign) and node.value is not None:
-                target, value = node.target, node.value
+                targets, value = [node.target], node.value
             else:
                 continue
-            if not (
-                isinstance(target, ast.Name)
-                and target.id.endswith("_PREFIX_TEMPLATE")
-                and isinstance(value, ast.Constant)
-                and isinstance(value.value, str)
-            ):
-                continue
-            where = f"{path.relative_to(package.parent).as_posix()}:{target.id}"
-            templates[where] = value.value
-    return templates
+            for target in targets:
+                name = (
+                    target.id
+                    if isinstance(target, ast.Name)
+                    else target.attr
+                    if isinstance(target, ast.Attribute)
+                    else None
+                )
+                if name is None or not name.endswith("_PREFIX_TEMPLATE"):
+                    continue
+                where = f"{module}:{name}"
+                folded = _fold_str(value)
+                if folded is None:
+                    unresolved.append(f"{where} (line {node.lineno})")
+                else:
+                    templates[where] = folded
+    return templates, unresolved
 
 
-_SDK_PREFIX_TEMPLATES = _sdk_prefix_templates()
+_SDK_PREFIX_TEMPLATES, _UNRESOLVED_PREFIX_TEMPLATES = _sdk_prefix_templates()
+
+
+def test_every_sdk_prefix_template_is_a_string_the_scan_can_read() -> None:
+    """A ``*_PREFIX_TEMPLATE`` the scan cannot resolve would never reach the
+    refusal test below. Write it as a string literal (or a ``+`` of literals)."""
+    assert _UNRESOLVED_PREFIX_TEMPLATES == []
 
 
 def test_the_template_scan_finds_the_known_templates() -> None:
