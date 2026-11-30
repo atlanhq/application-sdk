@@ -791,6 +791,7 @@ class MyTaskOutput(Output):
 Forbidden field types (raise `PayloadSafetyError` at class definition):
 - `Any`, `bytes`, `bytearray`
 - Unbounded `list[T]` or `dict[K, V]`
+- Any of the above inside a nested `BaseModel` or dataclass field type
 
 Safe alternatives:
 - `Annotated[list[T], MaxItems(N)]` for bounded lists
