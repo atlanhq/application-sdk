@@ -93,6 +93,7 @@ from application_sdk.discovery import (
 from application_sdk.errors import (
     AppError,
     InvalidInputError,
+    sanitize_cause_repr,
 )
 from application_sdk.execution._temporal.supervisor import (
     _FatalTeardownWatchdog,
@@ -100,6 +101,7 @@ from application_sdk.execution._temporal.supervisor import (
 )
 from application_sdk.infrastructure._bootstrap import _create_infrastructure
 from application_sdk.main_errors import (
+    DaprNotDetectedError,
     MissingAppModuleError,
     MultiAppModuleError,
     UnknownModeError,
@@ -1257,6 +1259,38 @@ Examples:
     return parser.parse_args()
 
 
+def _log_startup_error(label: str, exc: ValueError | AppError) -> None:
+    """Log an expected startup failure as its one actionable line.
+
+    Bad config, an ``--app`` path that does not resolve and a missing Dapr
+    sidecar are the operator's to fix, and the message says how. The SDK
+    frames above it only bury that line, so the traceback goes to DEBUG. An
+    import cause is folded into the line, since it names the module that is
+    actually missing. When importing the app module failed inside the app's
+    own code (any other cause), those frames are the diagnosis, so the
+    traceback stays at ERROR.
+    """
+    cause = exc.cause if isinstance(exc, AppError) else None
+    if cause is not None and not isinstance(cause, ImportError):
+        logger.error("%s: %s", label, exc, exc_info=True)
+        return
+    if cause is not None:
+        logger.error("%s: %s (%s)", label, exc, sanitize_cause_repr(cause))
+    else:
+        logger.error("%s: %s", label, exc)
+    logger.debug("%s traceback", label, exc_info=True)
+
+
+def _flush_and_exit_1() -> NoReturn:
+    """Flush observability best-effort, then exit 1 after a fatal error."""
+    try:
+        asyncio.run(_flush_observability())
+    # conformance: ignore[E002,E004] best-effort flush on fatal exit; fatal error already logged by the caller
+    except Exception:  # noqa: S110, BLE001 — best-effort flush on fatal exit; error already logged by the caller
+        pass
+    sys.exit(1)
+
+
 def main() -> NoReturn:
     """CLI entry point."""
     _install_debug_handlers()
@@ -1266,8 +1300,17 @@ def main() -> NoReturn:
 
     try:
         config = AppConfig.from_args_and_env(args)
-    except (ValueError, AppError):
-        logger.error("Configuration error", exc_info=True)
+    except (ValueError, AppError) as exc:
+        _log_startup_error("Configuration error", exc)
+        sys.exit(1)
+
+    # Resolve --app before run_main starts any infrastructure. Importing the
+    # module needs no Dapr, Temporal or object store, so a mistyped path is
+    # reported as itself instead of as whichever dependency is missing first.
+    try:
+        validate_app_class(load_app_class(config.app_module))
+    except InvalidInputError as exc:
+        _log_startup_error("Discovery error", exc)
         sys.exit(1)
 
     logger.info(
@@ -1279,31 +1322,24 @@ def main() -> NoReturn:
 
     try:
         run_main(config)
-    except InvalidInputError:
-        logger.error("Discovery error", exc_info=True)
+    except InvalidInputError as exc:
+        _log_startup_error("Discovery error", exc)
         sys.exit(1)
     except KeyboardInterrupt:
         logger.info("Interrupted by user")
-    except Exception as exc:
-        if isinstance(exc, ObjectStorePreflightError):
-            logger.error(
-                "SDR object-store preflight failed — cannot start:\n%s",
-                exc,
-                exc_info=True,
-            )
-            try:
-                asyncio.run(_flush_observability())
-            # conformance: ignore[E002,E004] best-effort flush on fatal exit; fatal error already logged above
-            except Exception:  # noqa: S110, BLE001 — best-effort flush on fatal exit; error already logged above
-                pass
-            sys.exit(1)
+    except DaprNotDetectedError as exc:
+        _log_startup_error("Dependency error", exc)
+        _flush_and_exit_1()
+    except ObjectStorePreflightError as exc:
+        logger.error(
+            "SDR object-store preflight failed — cannot start:\n%s",
+            exc,
+            exc_info=True,
+        )
+        _flush_and_exit_1()
+    except Exception:
         logger.error("Fatal error", exc_info=True)
-        try:
-            asyncio.run(_flush_observability())
-        # conformance: ignore[E002,E004] best-effort flush on fatal exit; fatal error already logged above
-        except Exception:  # noqa: S110, BLE001 — best-effort flush on fatal exit; error already logged above
-            pass
-        sys.exit(1)
+        _flush_and_exit_1()
 
     sys.exit(0)
 
