@@ -1085,6 +1085,20 @@ class TestConfigHash:
         with pytest.raises(TypeError, match=r"MyInput\.config_hash\(\).*Opaque"):
             obj.config_hash()
 
+    def test_set_member_with_no_canonical_form_names_the_type(self) -> None:
+        """orjson wraps the hook's error once per nesting level; unwrap them all."""
+
+        class Opaque:
+            pass
+
+        class MyInput(Input):
+            model_config = ConfigDict(arbitrary_types_allowed=True)
+            things: Annotated[frozenset[Opaque], MaxItems(10)] = frozenset()
+
+        obj = MyInput(things=frozenset({Opaque(), Opaque()}))
+        with pytest.raises(TypeError, match=r"Opaque has no canonical form"):
+            obj.config_hash()
+
     def test_field_with_no_canonical_form_can_be_excluded(self) -> None:
         class Opaque:
             pass

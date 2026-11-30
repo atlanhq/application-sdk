@@ -273,8 +273,11 @@ _STR_CANONICAL_TYPES: tuple[type, ...] = (
 )
 
 
-class _NoCanonicalFormError(TypeError):
-    """A value reached ``config_hash()`` with no process-independent encoding."""
+#: Marks the ``TypeError`` :func:`_canonical_default` raises, so
+#: ``config_hash()`` can tell it apart from orjson's own encoder errors after
+#: orjson wraps it. A plain ``TypeError``, not a subclass: it never escapes
+#: ``config_hash()``, and every SDK exception class must be an ``AppError``.
+_NO_CANONICAL_FORM = "has no canonical form"
 
 
 def _canonical_default(obj: object) -> object:
@@ -292,9 +295,9 @@ def _canonical_default(obj: object) -> object:
         return sorted(obj, key=_canonical_json)
     if isinstance(obj, _STR_CANONICAL_TYPES):
         return str(obj)
-    raise _NoCanonicalFormError(
-        f"a value of type {type(obj).__module__}.{type(obj).__qualname__} has no"
-        " canonical form; exclude the field via _config_hash_exclude or"
+    raise TypeError(
+        f"a value of type {type(obj).__module__}.{type(obj).__qualname__}"
+        f" {_NO_CANONICAL_FORM}; exclude the field via _config_hash_exclude or"
         " declare it with a JSON-native, Enum, BaseModel, set or frozenset type"
     )
 
@@ -562,10 +565,14 @@ class Input(BaseModel):
         try:
             content = _canonical_json(data)
         except orjson.JSONEncodeError as exc:
-            # orjson wraps whatever ``default=`` raised; surface our own
-            # message (it names the type, never the value) when it is ours.
-            cause = exc.__cause__
-            detail = str(cause) if isinstance(cause, _NoCanonicalFormError) else ""
+            # orjson wraps whatever ``default=`` raised, once per nesting
+            # level (a set member encodes through a nested dumps call).
+            # Surface our own message, which names the type and never the
+            # value; any other cause stays on the traceback only.
+            cause: BaseException | None = exc.__cause__
+            while isinstance(cause, orjson.JSONEncodeError) and cause.__cause__:
+                cause = cause.__cause__
+            detail = str(cause) if _NO_CANONICAL_FORM in str(cause) else ""
             raise TypeError(
                 f"{type(self).__name__}.config_hash() cannot hash this input"
                 + (f": {detail}" if detail else "")
