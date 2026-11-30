@@ -81,6 +81,28 @@ A static `manifest.json` is enough for most apps. An app that must **compute** i
 
 > **Deprecated: the `core.py` hook.** The per-entry-point `app/<segment>/core.py` `compute_manifest` hook below is deprecated and will be removed in v4.0.0. It runs only on the worker, so an app that has one serves a different manifest depending on which host answers. The worker's handler service logs a WARNING and emits a `DeprecationWarning` for each one at startup; the API host logs a WARNING that it never runs it. Move the body into `Handler.compute_manifest` and branch on `input.entrypoint`.
 
+Migrating keeps the existing function: rename it so it is no longer discovered as a hook, and call it from the app's handler. `input.entrypoint` is the same entry point the hook was looked up for, so the worker serves the same manifest:
+
+```python
+# app/my_app.py, next to the App class, so the SDK discovers MyAppHandler
+from typing import Any
+
+from application_sdk.handler import DefaultHandler
+from application_sdk.handler.contracts import ManifestInput
+
+from app.asset_export_advanced.core import build_manifest as aea_manifest
+
+_MANIFEST_BUILDERS = {"asset-export-advanced": aea_manifest}
+
+
+class MyAppHandler(DefaultHandler):
+    async def compute_manifest(self, input: ManifestInput) -> dict[str, Any] | None:
+        build = _MANIFEST_BUILDERS.get(input.entrypoint)
+        return None if build is None else await build(input.manifest, input.fe_inputs)
+```
+
+Returning `None` serves the generated manifest. To serve the app from the consolidated API host as well, the handler's imports must also pass `gen_app_api.py check`.
+
 The deprecated hook is a module-level function in the entry point's package:
 
 ```python
