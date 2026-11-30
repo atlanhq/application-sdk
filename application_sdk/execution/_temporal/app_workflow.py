@@ -757,20 +757,19 @@ def _correlation_id_for(run_id: str) -> str:
 def _log_input_summary(input_data: Input, context: AppContext) -> None:
     """Log that the run has an input summary; never raises."""
     try:
-        if hasattr(input_data, "_log_summary"):
-            # The summary itself is not attached: ``_log_summary`` drops
-            # fields by name only, so a value such as a URL carrying
-            # userinfo would pass through unredacted to OTLP and the
-            # object-store log sink. It was never exported before either.
-            input_summary = input_data._log_summary()
-            if input_summary:
-                _safe_log(
-                    "info",
-                    "App input",
-                    app_name=context.app_name,
-                    run_id=str(context.run_id),
-                    correlation_id=context.correlation_id,
-                )
+        # The summary itself is not attached: ``_log_summary`` drops
+        # fields by name only, so a value such as a URL carrying
+        # userinfo would pass through unredacted to OTLP and the
+        # object-store log sink. It was never exported before either.
+        input_summary = input_data._log_summary()
+        if input_summary:
+            _safe_log(
+                "info",
+                "App input",
+                app_name=context.app_name,
+                run_id=str(context.run_id),
+                correlation_id=context.correlation_id,
+            )
     except Exception:  # noqa: BLE001 — logged via _safe_log with exc_info=True; checker does not recognise _safe_log as a logger attribute call
         _safe_log("warning", "Failed to log input summary", exc_info=True)
 
@@ -945,12 +944,12 @@ def _make_run(
                 validated,
                 app_name,
                 entrypoint_name,
-                getattr(app_cls, "preflight_gate_timeout_seconds", None),
-                getattr(app_cls, "preflight_gate_max_attempts", None),
-                getattr(app_cls, "preflight_gate_mode", None),
-                getattr(app_cls, "preflight_warmup_ceiling_seconds", None),
-                getattr(app_cls, "preflight_warmup_probe_timeout_seconds", None),
-                getattr(app_cls, "preflight_warmup_mode", None),
+                app_cls.preflight_gate_timeout_seconds,
+                app_cls.preflight_gate_max_attempts,
+                app_cls.preflight_gate_mode,
+                app_cls.preflight_warmup_ceiling_seconds,
+                app_cls.preflight_warmup_probe_timeout_seconds,
+                app_cls.preflight_warmup_mode,
             )
             entry_method = getattr(app_instance, entry_method_name)
             result = await entry_method(validated)
@@ -1312,8 +1311,11 @@ def _create_task_activity_wrapper(
         # still received them, and cleanup_storage must still see them.
         _record_stored_refs(input_data)
 
-        # Extract summary from input for Temporal UI display
-        summary = input_data.summary() if hasattr(input_data, "summary") else None
+        # Extract summary from input for Temporal UI display. ``input_data`` is
+        # whatever ``run()`` passed: only the task's *declared* type is checked,
+        # and a dict or another model decodes fine on the activity side, so a
+        # non-Input must still dispatch (it has no summary).
+        summary = input_data.summary() if isinstance(input_data, Input) else None
 
         # Execute as activity, routed through the SDK eviction-retry loop so
         # worker pod evictions (SIGTERM mid-activity) re-dispatch as fresh

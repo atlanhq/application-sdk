@@ -998,7 +998,7 @@ def create_worker(
 
         mode = resolve_gate_mode(app_cls)
         budget_seconds, budget_complaint = gate_budget_seconds(
-            getattr(app_cls, "preflight_gate_timeout_seconds", None)
+            None if app_cls is None else app_cls.preflight_gate_timeout_seconds
         )
         if budget_complaint:
             logger.warning(
@@ -1007,7 +1007,7 @@ def create_worker(
                 budget_seconds,
             )
         attempts, attempts_complaint = gate_attempts(
-            getattr(app_cls, "preflight_gate_max_attempts", None)
+            None if app_cls is None else app_cls.preflight_gate_max_attempts
         )
         if attempts_complaint:
             logger.warning(
@@ -1035,7 +1035,7 @@ def create_worker(
                 budget_seconds,
             )
         ceiling, ceiling_complaint = warmup_ceiling_seconds(
-            getattr(app_cls, "preflight_warmup_ceiling_seconds", None)
+            None if app_cls is None else app_cls.preflight_warmup_ceiling_seconds
         )
         if ceiling_complaint:
             logger.warning(
@@ -1044,7 +1044,8 @@ def create_worker(
                 ceiling,
             )
         probe_timeout, probe_complaint = warmup_probe_timeout_seconds(
-            getattr(app_cls, "preflight_warmup_probe_timeout_seconds", None), ceiling
+            None if app_cls is None else app_cls.preflight_warmup_probe_timeout_seconds,
+            ceiling,
         )
         if probe_complaint:
             logger.warning(
@@ -1385,7 +1386,10 @@ def _resolve_gate_enforcement(app_cls: type | None) -> bool:
         return declared_env.strip().lower() == "hard"
 
     from application_sdk.execution._temporal.preflight_gate import (  # noqa: PLC0415 — lazy: mirrors create_worker's gate import, avoids a module cycle
-        resolve_gate_mode,
+        coerce_gate_mode,
     )
 
-    return resolve_gate_mode(app_cls).enforces
+    # Not ``resolve_gate_mode(app_cls)``: that one takes ``type[App]`` and reads
+    # the attribute directly, while this shim keeps 3.35's tolerance of any
+    # class (consumer tests pass bare ``type(...)`` doubles).
+    return coerce_gate_mode(getattr(app_cls, "preflight_gate_mode", None)).enforces

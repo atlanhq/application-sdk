@@ -15511,7 +15511,7 @@ Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus 
 
 - **Import:** `from application_sdk.validation import resolve_artifact_enforcement`
 - **Also importable from:** `application_sdk.validation.interceptor`
-- **Signature:** `resolve_artifact_enforcement(app_cls: type | None)`
+- **Signature:** `resolve_artifact_enforcement(app_cls: type[App] | None)`
 - **Summary:** Resolve one app's artifact-validation posture. ``True`` = hard.
 - **Defined in:** `application_sdk/validation/interceptor.py`
 

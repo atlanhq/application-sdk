@@ -104,6 +104,7 @@ from application_sdk.validation.sources import (
 )
 
 if TYPE_CHECKING:
+    from application_sdk.app.base import App
     from application_sdk.app.registry import AppMetadata
     from application_sdk.storage.file_ref_sync import NamedFileRef
     from application_sdk.validation.protocols import SchemaSource
@@ -261,7 +262,7 @@ def entrypoint_index(app_name: str) -> Mapping[str, str]:
     }
 
 
-def resolve_artifact_enforcement(app_cls: type | None) -> bool:
+def resolve_artifact_enforcement(app_cls: type[App] | None) -> bool:
     """Resolve one app's artifact-validation posture. ``True`` = hard.
 
     Two features can redden a healthy run: artifact validation on a validator
@@ -306,8 +307,9 @@ def resolve_artifact_enforcement(app_cls: type | None) -> bool:
     val = os.environ.get(ARTIFACT_VALIDATION_MODE_ENV)
     if val:
         return val.strip().lower() == "hard"
-    declared = getattr(app_cls, "artifact_validation_mode", "soft")
-    return str(declared).strip().lower() == "hard"
+    if app_cls is None:
+        return False
+    return str(app_cls.artifact_validation_mode).strip().lower() == "hard"
 
 
 def artifact_validation_enforced(app_name: str) -> bool:

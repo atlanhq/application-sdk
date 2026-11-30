@@ -617,6 +617,7 @@ def _prebuilt_credential_ref(input_data: object) -> CredentialRef | None:
 
 
 if TYPE_CHECKING:
+    from application_sdk.app.base import App
     from application_sdk.execution._temporal.preflight_transport import (
         PreflightTransport,
     )
@@ -1248,13 +1249,15 @@ def coerce_gate_mode(declared: object) -> PreflightGateMode:
     return PreflightGateMode.SOFT
 
 
-def resolve_gate_mode(app_cls: type | None) -> PreflightGateMode:
+def resolve_gate_mode(app_cls: type[App] | None) -> PreflightGateMode:
     """One app's gate posture, from its class alone.
 
     There is no deploy-time override: the worker bakes this into the activity
     and the workflow reads the same attribute, so the two frames cannot disagree.
     """
-    return coerce_gate_mode(getattr(app_cls, "preflight_gate_mode", None))
+    if app_cls is None:
+        return PreflightGateMode.SOFT
+    return coerce_gate_mode(app_cls.preflight_gate_mode)
 
 
 def gate_retry_policy(attempts: int | str | None) -> RetryPolicy:

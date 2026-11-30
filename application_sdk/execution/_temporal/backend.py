@@ -259,9 +259,7 @@ class TemporalExecutorBackend:
 
         workflow_name, ep_meta = _resolve_workflow_name(app_cls, entry_point)
         output_type = (
-            ep_meta.output_type
-            if ep_meta is not None
-            else getattr(app_cls, "_output_type", None)
+            ep_meta.output_type if ep_meta is not None else app_cls._output_type
         )
         result = await self._client.execute_workflow(
             workflow_name,
