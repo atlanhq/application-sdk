@@ -31,6 +31,7 @@ import asyncio
 import faulthandler
 import json
 import os
+import shutil
 import time
 import tracemalloc
 from pathlib import Path
@@ -45,7 +46,10 @@ from application_sdk.observability.logger_adaptor import (
     ASSET_VALIDATION_SUMMARY_KEY,
 )
 from application_sdk.storage import _app_tasks as base_module
-from application_sdk.storage._app_tasks import _warn_on_invalid_transformed_assets
+from application_sdk.storage._app_tasks import (
+    _remove_spill_dir,
+    _warn_on_invalid_transformed_assets,
+)
 from application_sdk.validation import AssetCreationRules
 
 APP = "test-app"
@@ -730,3 +734,35 @@ class TestWarnOnInvalidTransformedAssets:
         assert event["assets_total"] == records
         assert event["assets_undeserializable"] == records
         assert peak < 50 * 1024 * 1024, f"worker peak {peak / 2**20:.1f} MiB"
+
+
+class TestRemoveSpillDir:
+    """FND-5452: a killed child's files can stay locked briefly (Windows)."""
+
+    def test_retries_until_the_locked_files_are_released(self, tmp_path: Path) -> None:
+        spill_dir = tmp_path / "spill"
+        spill_dir.mkdir()
+        attempts: list[str] = []
+
+        def _locked_twice(path: str, ignore_errors: bool = False) -> None:
+            # What Windows does while the killed child is still exiting: the
+            # delete fails (silently, under ignore_errors) and the dir remains.
+            attempts.append(path)
+            if len(attempts) > 2:
+                shutil.rmtree(path, ignore_errors=ignore_errors)
+
+        assert _remove_spill_dir(str(spill_dir), rmtree=_locked_twice)
+        assert len(attempts) == 3
+        assert not spill_dir.exists()
+
+    def test_gives_up_after_the_grace_period(self, tmp_path: Path) -> None:
+        spill_dir = tmp_path / "spill"
+        spill_dir.mkdir()
+
+        def _always_locked(path: str, ignore_errors: bool = False) -> None:
+            return None
+
+        assert not _remove_spill_dir(
+            str(spill_dir), grace_seconds=0.2, rmtree=_always_locked
+        )
+        assert spill_dir.exists()

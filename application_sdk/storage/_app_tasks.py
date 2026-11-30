@@ -13,6 +13,7 @@ import asyncio
 import os
 import shutil
 import tempfile
+import time
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
@@ -124,6 +125,36 @@ def _make_validation_spill_dir(root: str) -> str:
     return tempfile.mkdtemp(prefix="atlan_validation_spill_", dir=os.path.abspath(root))
 
 
+#: How long the parent keeps retrying to remove a killed scan's spill dir. On
+#: Windows a killed child's open RocksDB files stay locked until the process has
+#: fully exited, which lands shortly after the kill returns; on Linux the first
+#: attempt succeeds.
+_SPILL_DIR_REMOVE_GRACE_SECONDS = 5.0
+
+
+def _remove_spill_dir(
+    path: str,
+    *,
+    grace_seconds: float = _SPILL_DIR_REMOVE_GRACE_SECONDS,
+    rmtree: Callable[..., object] = shutil.rmtree,
+) -> bool:
+    """Remove ``path``, retrying while a just-killed child still holds its files.
+
+    Returns whether the dir is gone. ``rmtree`` is injectable so a test can
+    simulate a locked file without patching the global ``shutil``.
+    """
+    deadline = time.monotonic() + grace_seconds
+    delay = 0.05
+    while True:
+        rmtree(path, ignore_errors=True)
+        if not os.path.exists(path):
+            return True
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(delay)
+        delay = min(delay * 2, 0.5)
+
+
 async def _run_validation_isolated(
     func: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs
 ) -> _T | None:
@@ -139,7 +170,9 @@ async def _run_validation_isolated(
     made here, and this parent removes that dir once ``run_best_effort``
     returns — which it does on success and on every failure it swallows
     (timeout, broken pool, error). By then the child has finished or been
-    killed, so nothing is writing to the dir.
+    killed, so nothing is writing to the dir. On Windows a killed child's files
+    stay locked until it has fully exited, so the removal retries for a short
+    grace period (:func:`_remove_spill_dir`).
 
     A caller cancellation propagates past the parent's removal on purpose: the
     child is still running then, and removing a live RocksDB store from under
@@ -182,11 +215,17 @@ async def _run_validation_isolated(
         **kwargs,
     )
     try:
-        await run_in_thread(shutil.rmtree, spill_dir, ignore_errors=True)
+        removed = await run_in_thread(_remove_spill_dir, spill_dir)
     except Exception:  # cleanup of a best-effort scan must never break the upload
         logger.warning(
             "Failed to remove the validation spill dir; continuing", exc_info=True
         )
+    else:
+        if not removed:
+            logger.warning(
+                "Validation spill dir still held after %ss; leaving it",
+                _SPILL_DIR_REMOVE_GRACE_SECONDS,
+            )
     return outcome
 
 
