@@ -19,7 +19,7 @@ from collections.abc import (
 )
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import (
     Annotated,
     Any,
@@ -1047,7 +1047,8 @@ class TestConfigHash:
             inner: Inner | None = None
             mapping: Annotated[dict[str, int], MaxItems(10)] = {}
             pair: tuple[str, int] | None = None
-            path: Path | None = None
+            # PurePosixPath, not Path: a WindowsPath renders with backslashes.
+            path: PurePosixPath | None = None
             amount: decimal.Decimal | None = None
             url: AnyUrl | None = None
             secret: SecretStr | None = None
@@ -1064,7 +1065,7 @@ class TestConfigHash:
             inner=Inner(name="n", tags=["a", "b"]),
             mapping={"b": 2, "a": 1},
             pair=("x", 1),
-            path=Path("/data/in"),
+            path=PurePosixPath("/data/in"),
             amount=decimal.Decimal("1.50"),
             url=AnyUrl("https://example.com/a"),
             secret=SecretStr("s3cret"),
