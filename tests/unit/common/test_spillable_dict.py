@@ -62,6 +62,32 @@ class TestSpillableDictLocation:
         with SpillableDict() as d:
             assert Path(d._temp_dir).parent.resolve() == _temporary_path.resolve()
 
+    def test_spill_parent_dir_is_removed_when_the_call_returns(
+        self, tmp_path: Path
+    ) -> None:
+        # The wrapper owns the dir: a child whose caller was cancelled still
+        # removes it when the scan finishes, which no parent-side cleanup reaches.
+        override = tmp_path / "per-call"
+        override.mkdir()
+        assert _run_with_spill_parent_dir(str(override), _open_unclosed)
+        gc.collect()
+        assert not override.exists()
+
+    def test_spill_parent_dir_is_removed_when_the_call_raises(
+        self, tmp_path: Path
+    ) -> None:
+        override = tmp_path / "per-call"
+        override.mkdir()
+
+        def _spill_then_raise() -> None:
+            with SpillableDict() as d:
+                d["k"] = "v"
+            raise RuntimeError("boom")
+
+        with pytest.raises(RuntimeError):
+            _run_with_spill_parent_dir(str(override), _spill_then_raise)
+        assert not override.exists()
+
 
 class TestSpillableDict:
     def test_setitem_and_getitem(self) -> None:

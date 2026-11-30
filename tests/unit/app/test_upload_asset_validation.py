@@ -94,6 +94,22 @@ def _spill_then_hang(path, source, **kwargs):
     time.sleep(3600)
 
 
+def _spill_then_finish(path, source, **kwargs):
+    # A scan whose caller is cancelled mid-run: it opens and closes its stores
+    # as a real referential pass does, a few seconds after the parent stopped
+    # waiting, and returns normally.
+    from application_sdk.common.spillable_dict import SpillableDict
+    from application_sdk.validation import ArtifactValidationReport
+
+    stores = [SpillableDict(), SpillableDict()]
+    ready = Path(path).parent / "spill_dirs.json"
+    ready.write_text(json.dumps([store._temp_dir for store in stores]))
+    time.sleep(3)
+    for store in stores:
+        store.close()
+    return ArtifactValidationReport.absent(reason="test")
+
+
 def _absent_report(path, source, **kwargs):
     # What the wrapper returns when a plug-in seam breaks: a report, never a raise.
     from application_sdk.validation import ArtifactValidationReport
@@ -555,6 +571,51 @@ class TestWarnOnInvalidTransformedAssets:
             assert not os.path.exists(spill_dir)
         assert not list(scratch.glob("**/atlan_spillable_dict_*"))
         assert not list(scratch.glob("atlan_validation_spill_*"))
+
+    async def test_cancelled_scan_leaves_no_spill_dir(self, tmp_path: Path) -> None:
+        # FND-5452 review: a cancelled caller skips the parent-side removal on
+        # purpose (the child is still running), so the child removes its
+        # per-call dir itself when the scan finishes.
+        data = tmp_path / "data"
+        _valid_hierarchy(data)
+        scratch = tmp_path / "sdk-tmp"
+        ready = data / "spill_dirs.json"
+        with (
+            patch("application_sdk.validation.validate_artifact", _spill_then_finish),
+            patch("application_sdk.constants.TEMPORARY_PATH", str(scratch)),
+            patch("application_sdk.constants.VALIDATE_ASSETS_TIMEOUT_SECONDS", 60.0),
+        ):
+            task = asyncio.create_task(
+                _warn_on_invalid_transformed_assets(str(data), APP)
+            )
+            deadline = time.monotonic() + 30
+            while not ready.exists():
+                assert time.monotonic() < deadline, "child never opened its stores"
+                await asyncio.sleep(0.05)
+            # The per-call dir exists while the child runs.
+            assert list(scratch.glob("atlan_validation_spill_*"))
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        deadline = time.monotonic() + 30
+        while list(scratch.glob("atlan_validation_spill_*")):
+            assert time.monotonic() < deadline, "cancelled scan left its spill dir"
+            await asyncio.sleep(0.1)
+
+    async def test_spill_dir_failure_skips_the_scan(self, tmp_path: Path) -> None:
+        # Creating the per-call dir is part of a warn-only hook: a failure
+        # (full or read-only scratch volume) skips validation, never the upload.
+        _valid_hierarchy(tmp_path)
+
+        def _fail(root: str) -> str:
+            raise OSError("read-only file system")
+
+        with patch.object(base_module, "logger") as logger:
+            with patch.object(base_module, "_make_validation_spill_dir", _fail):
+                await _warn_on_invalid_transformed_assets(str(tmp_path), APP)
+            logger.warning.assert_called_once()
+            assert "could not create its spill dir" in logger.warning.call_args.args[0]
+            logger.info.assert_not_called()
 
     async def test_concurrent_uploads_both_survive_timeouts(
         self, tmp_path: Path

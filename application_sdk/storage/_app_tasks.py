@@ -118,6 +118,12 @@ def _resolve_transformed_target(local_path: str) -> "Path | None":
     return None
 
 
+def _make_validation_spill_dir(root: str) -> str:
+    """Create a fresh per-call spill dir under ``root``; return its absolute path."""
+    os.makedirs(root, exist_ok=True)
+    return tempfile.mkdtemp(prefix="atlan_validation_spill_", dir=os.path.abspath(root))
+
+
 async def _run_validation_isolated(
     func: Callable[_P, _T], *args: _P.args, **kwargs: _P.kwargs
 ) -> _T | None:
@@ -135,10 +141,15 @@ async def _run_validation_isolated(
     (timeout, broken pool, error). By then the child has finished or been
     killed, so nothing is writing to the dir.
 
-    A caller cancellation propagates past the removal on purpose: the child is
-    still running then, and removing a live RocksDB store from under it would
-    turn the abandoned scan into an I/O failure in a pool other callers share.
-    That child closes its own stores when it finishes.
+    A caller cancellation propagates past the parent's removal on purpose: the
+    child is still running then, and removing a live RocksDB store from under
+    it would turn the abandoned scan into an I/O failure in a pool other
+    callers share. The child-side wrapper removes ``spill_dir`` itself when
+    the scan finishes, so a cancelled call leaves nothing behind either.
+
+    Creating the dir is offloaded like its removal, so a slow scratch volume
+    cannot stall the event loop. If it cannot be created, the scan is skipped
+    with a warning: this hook never breaks the upload.
     """
     from application_sdk import (  # noqa: PLC0415 — deferred-constant import, read at call time so tests can patch it
         constants,
@@ -147,11 +158,19 @@ async def _run_validation_isolated(
         _run_with_spill_parent_dir,
     )
 
-    os.makedirs(constants.TEMPORARY_PATH, exist_ok=True)
-    spill_dir = tempfile.mkdtemp(
-        prefix="atlan_validation_spill_",
-        dir=os.path.abspath(constants.TEMPORARY_PATH),
-    )
+    try:
+        spill_dir = await run_in_thread(
+            _make_validation_spill_dir, constants.TEMPORARY_PATH
+        )
+    except (
+        Exception
+    ):  # best-effort scan: a scratch-dir failure must never break the upload
+        logger.warning(
+            "Transformed-asset validation skipped: could not create its spill "
+            "dir under TEMPORARY_PATH",
+            exc_info=True,
+        )
+        return None
     outcome = await run_best_effort(
         _run_with_spill_parent_dir,
         spill_dir,

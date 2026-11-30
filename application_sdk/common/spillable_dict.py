@@ -98,6 +98,10 @@ def _run_with_spill_parent_dir(
 ) -> _T:
     """Call ``func`` with every SpillableDict it opens created under ``spill_dir``.
 
+    Takes ownership of ``spill_dir``: it is removed when ``func`` returns or
+    raises. That covers a child whose parent stopped waiting (a cancelled
+    caller), which no parent-side cleanup can reach.
+
     Module-level so it pickles by reference: a parent that runs ``func`` in an
     isolated child passes this as the child's function, and removes
     ``spill_dir`` itself if the child is killed — no ``close()``, ``finally``
@@ -109,6 +113,7 @@ def _run_with_spill_parent_dir(
         return func(*args, **kwargs)
     finally:
         _SPILL_PARENT_DIR.reset(token)
+        shutil.rmtree(spill_dir, ignore_errors=True)
 
 
 def _release_store(db: Rdict, temp_dir: str) -> None:
