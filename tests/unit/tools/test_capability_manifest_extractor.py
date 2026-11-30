@@ -704,6 +704,15 @@ def test_a_package_keeps_the_deprecated_names_its_all_lists(tmp_path: Path) -> N
     assert extractor.extract_all_from_init(pkg) == ["go", "Old"]
 
 
+def test_a_private_name_in_all_is_not_offered_as_an_import(tmp_path: Path) -> None:
+    # An ``_`` name in __all__ is still private: the manifest must not print an
+    # "Import:" line that steers an app into conformance B008 (FND-5238).
+    # A dunder such as __version__ is not private and stays.
+    leaf = tmp_path / "leaf.py"
+    leaf.write_text("__all__ = ['go', '_helper', '__version__']\n")
+    assert extractor.extract_all_from_init(leaf) == ["go", "__version__"]
+
+
 # ---------------------------------------------------------------------------
 # Deprecated symbols are listed as deprecated, not as recommended (FND-4095)
 # ---------------------------------------------------------------------------

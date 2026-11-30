@@ -17,7 +17,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 
 | Subpackage | Purpose | Exports |
 |---|---|---|
-| `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 84 |
+| `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 75 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 60 |
 | `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 242 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
@@ -369,55 +369,6 @@ Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPol
 
 ### Functions
 
-#### `_apply_app_registration`
-
-- **Import:** `from application_sdk.app.base import _apply_app_registration`
-- **Signature:** `_apply_app_registration(cls: type[App], ...)`
-- **Summary:** Register an App class with the AppRegistry.
-- **Defined in:** `application_sdk/app/_ep_registration.py`
-
-#### `_pascal_to_kebab`
-
-- **Import:** `from application_sdk.app.base import _pascal_to_kebab`
-- **Signature:** `_pascal_to_kebab(name: str) -> str`
-- **Summary:** Convert PascalCase to kebab-case.
-- **Defined in:** `application_sdk/app/base.py`
-
-#### `_register_tasks`
-
-- **Import:** `from application_sdk.app.base import _register_tasks`
-- **Signature:** `_register_tasks(cls: type, app_name: str)`
-- **Summary:** Register all @task decorated methods for an App class.
-- **Defined in:** `application_sdk/app/_ep_registration.py`
-
-#### `_safe_log`
-
-- **Import:** `from application_sdk.app.base import _safe_log`
-- **Signature:** `_safe_log(level: str, message: str, **attrs: object) -> None`
-- **Summary:** Log using Temporal's workflow logger.
-- **Defined in:** `application_sdk/app/base.py`
-
-#### `_safe_now`
-
-- **Import:** `from application_sdk.app.base import _safe_now`
-- **Signature:** `_safe_now() -> datetime`
-- **Summary:** Get current time (deterministic for Temporal replay).
-- **Defined in:** `application_sdk/app/base.py`
-
-#### `_safe_uuid`
-
-- **Import:** `from application_sdk.app.base import _safe_uuid`
-- **Signature:** `_safe_uuid() -> UUID`
-- **Summary:** Generate UUID (deterministic for Temporal replay).
-- **Defined in:** `application_sdk/app/base.py`
-
-#### `_scan_entrypoints`
-
-- **Import:** `from application_sdk.app.base import _scan_entrypoints`
-- **Signature:** `_scan_entrypoints(cls: type)`
-- **Summary:** Scan a class for @entrypoint-decorated methods.
-- **Defined in:** `application_sdk/app/_ep_registration.py`
-
 #### `build_workflow_type_index`
 
 - **Import:** `from application_sdk.app.entrypoint import build_workflow_type_index`
@@ -514,20 +465,6 @@ Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPol
 - **Defined in:** `application_sdk/observability/correlation.py`
 
 ### Constants and Enums
-
-#### `_app_state`
-
-- **Import:** `from application_sdk.app.base import _app_state`
-- **Signature:** `_app_state: dict[tuple[str, str], dict[str, Any]]`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/app/base.py`
-
-#### `_app_state_lock`
-
-- **Import:** `from application_sdk.app.base import _app_state_lock`
-- **Signature:** `_app_state_lock`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/app/base.py`
 
 #### `HEARTBEAT_TIMEOUT_ENV`
 

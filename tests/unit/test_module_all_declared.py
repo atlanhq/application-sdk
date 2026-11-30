@@ -70,6 +70,40 @@ def test_every_public_module_declares_all() -> None:
     )
 
 
+def _all_names(source: str) -> list[str]:
+    for node in ast.parse(source).body:
+        targets = (
+            node.targets
+            if isinstance(node, ast.Assign)
+            else [node.target]
+            if isinstance(node, ast.AnnAssign)
+            else []
+        )
+        if any(isinstance(t, ast.Name) and t.id == "__all__" for t in targets):
+            if isinstance(node.value, (ast.List, ast.Tuple)):
+                return [
+                    e.value
+                    for e in node.value.elts
+                    if isinstance(e, ast.Constant) and isinstance(e.value, str)
+                ]
+    return []
+
+
+def test_no_public_module_lists_a_private_name_in_all() -> None:
+    """``__all__`` is a module's public surface; an ``_`` name promises nothing
+    (``docs/standards/symbols.md``). Listing one publishes it in the capability
+    manifest as importable API and steers apps into conformance B008. Callers
+    inside the SDK import a private helper by name, which needs no ``__all__``
+    entry (FND-5238). Dunders such as ``__version__`` are not private."""
+    listed = [
+        f"{m}: {name}"
+        for m in _public_modules()
+        for name in _all_names((_PACKAGE_ROOT.parent / m).read_text(encoding="utf-8"))
+        if name.startswith("_") and not name.startswith("__")
+    ]
+    assert listed == [], f"drop these private names from __all__: {listed}"
+
+
 #: (module, name, home): imported names connector apps imported from a module
 #: that only imported them. Each is now a deprecated alias of its home.
 _ALIASES = [

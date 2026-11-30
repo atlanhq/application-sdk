@@ -39,7 +39,6 @@ from application_sdk.app._ep_registration import (
     _apply_app_registration,
     _build_entry_points,
     _collect_implicit_ep,
-    _register_tasks,
     _scan_entrypoints,
 )
 from application_sdk.app._run_scratch import run_scratch_dir as _run_scratch_dir
@@ -2824,15 +2823,6 @@ __all__ = [
     "PersistentStateAccessor",
     "RetryableError",
     "TaskStateAccessor",
-    "_app_state",
-    "_app_state_lock",
-    "_apply_app_registration",
-    "_pascal_to_kebab",
-    "_register_tasks",
-    "_safe_log",
-    "_safe_now",
-    "_safe_uuid",
-    "_scan_entrypoints",
     "task",
 ]
 
