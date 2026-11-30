@@ -11,10 +11,12 @@ chart-injected env with the worker's own constructors.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import base64
 import hashlib
 import os
+import string
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -314,6 +316,7 @@ def test_the_worker_refuses_an_unsafe_prefix(prefix: str) -> None:
         "persistent-artifacts",
         "artifacts/apps/redshift/workflows/run-1",
         "connection-cache",
+        "argo-artifacts/default/snowflake/123/current-state",
     ],
 )
 def test_the_worker_refuses_a_prefix_in_a_reserved_tree(prefix: str) -> None:
@@ -321,6 +324,67 @@ def test_the_worker_refuses_a_prefix_in_a_reserved_tree(prefix: str) -> None:
     client, uploaded = _worker()
     response = _worker_upload(client, prefix)
     assert response.status_code == 400
+    assert uploaded == []
+
+
+def _sdk_prefix_templates() -> dict[str, str]:
+    """Every ``*_PREFIX_TEMPLATE`` string constant in ``application_sdk``, by
+    ``module:name``, read from the source so a template added anywhere in the
+    package is covered without being listed here."""
+    package = Path(object_routes.__file__).resolve().parents[1]
+    templates: dict[str, str] = {}
+    for path in sorted(package.rglob("*.py")):
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Assign) and len(node.targets) == 1:
+                target, value = node.targets[0], node.value
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                target, value = node.target, node.value
+            else:
+                continue
+            if not (
+                isinstance(target, ast.Name)
+                and target.id.endswith("_PREFIX_TEMPLATE")
+                and isinstance(value, ast.Constant)
+                and isinstance(value.value, str)
+            ):
+                continue
+            where = f"{path.relative_to(package.parent).as_posix()}:{target.id}"
+            templates[where] = value.value
+    return templates
+
+
+_SDK_PREFIX_TEMPLATES = _sdk_prefix_templates()
+
+
+def test_the_template_scan_finds_the_known_templates() -> None:
+    """The scan below is only a guard if it finds something: pin the
+    templates known today so a scanner that silently matches nothing fails."""
+    names = {where.rsplit(":", 1)[1] for where in _SDK_PREFIX_TEMPLATES}
+    assert {
+        "PERSISTENT_ARTIFACTS_S3_PREFIX_TEMPLATE",
+        "PUBLISH_STATE_PREFIX_TEMPLATE",
+        "STAGING_DATA_PREFIX_TEMPLATE",
+        "CURRENT_STATE_PREFIX_TEMPLATE",
+    } <= names
+
+
+@pytest.mark.parametrize(
+    "template", list(_SDK_PREFIX_TEMPLATES.values()), ids=list(_SDK_PREFIX_TEMPLATES)
+)
+def test_the_worker_refuses_every_sdk_prefix_template_root(template: str) -> None:
+    """A tree the SDK builds from a ``*_PREFIX_TEMPLATE`` is SDK-owned: its
+    root must be in ``_RESERVED_UPLOAD_ROOTS``, or a caller of the upload route
+    can plant a file in it (a connection's ``current-state``, which the
+    publish/diff path lists as state)."""
+    fields = {
+        name: "default/snowflake/123"
+        for _, name, _, _ in string.Formatter().parse(template)
+        if name
+    }
+    prefix = template.format(**fields)
+    client, uploaded = _worker()
+    response = _worker_upload(client, prefix)
+    assert response.status_code == 400, prefix
     assert uploaded == []
 
 
