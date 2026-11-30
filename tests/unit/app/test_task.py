@@ -1,7 +1,9 @@
 """Tests for the @task decorator and TaskMetadata."""
 
 import functools
+import inspect
 import re
+import sys
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -266,6 +268,48 @@ class TestTaskContractValidation:
                 return fn(*args, **kwargs)
 
             return wrapper
+
+        class MyApp:
+            @task
+            @passthrough
+            async def work(self, input: SimpleInput) -> SimpleOutput:
+                return SimpleOutput()
+
+        assert is_task(MyApp.work)
+
+    def test_sync_wrapper_without_wraps_rejected_with_the_escape_hatch(
+        self,
+    ) -> None:
+        """A wrapper that hides what it wraps is indistinguishable from a sync task.
+
+        The error names ``functools.wraps`` so the decorator's author can fix it.
+        """
+
+        def passthrough(fn):  # type: ignore[no-untyped-def]
+            def wrapper(self, input: SimpleInput) -> SimpleOutput:  # type: ignore[no-untyped-def]
+                return fn(self, input)
+
+            return wrapper
+
+        with pytest.raises(TaskDeclarationError, match=r"functools\.wraps\(fn\)"):
+
+            class MyApp:
+                @task
+                @passthrough
+                async def work(self, input: SimpleInput) -> SimpleOutput:
+                    return SimpleOutput()
+
+    @pytest.mark.skipif(
+        sys.version_info < (3, 12), reason="inspect.markcoroutinefunction is 3.12+"
+    )
+    def test_sync_wrapper_marked_as_coroutine_function_accepted(self) -> None:
+        """``inspect.markcoroutinefunction`` declares a sync wrapper awaitable."""
+
+        def passthrough(fn):  # type: ignore[no-untyped-def]
+            def wrapper(self, input: SimpleInput) -> SimpleOutput:  # type: ignore[no-untyped-def]
+                return fn(self, input)
+
+            return inspect.markcoroutinefunction(wrapper)  # type: ignore[attr-defined]
 
         class MyApp:
             @task

@@ -383,14 +383,21 @@ def _validate_task_signature(
     """
     # Every caller awaits a task, so a plain ``def`` passes every other check
     # and fails on its first call with a TypeError that names neither the task
-    # nor ``async``. Unwrap first: a sync ``functools.wraps`` wrapper around an
-    # ``async def`` still returns an awaitable.
-    if not inspect.iscoroutinefunction(inspect.unwrap(fn)):
+    # nor ``async``. A decorator's sync wrapper that returns the task's
+    # coroutine looks identical to a sync task here, so it must say what it
+    # wraps: ``functools.wraps`` (followed by ``inspect.unwrap``) or, on 3.12+,
+    # ``inspect.markcoroutinefunction`` (honoured by ``iscoroutinefunction``).
+    if not (
+        inspect.iscoroutinefunction(fn)
+        or inspect.iscoroutinefunction(inspect.unwrap(fn))
+    ):
         fn_name = getattr(fn, "__name__", repr(fn))
         raise TaskDeclarationError(
             message=f"Task '{fn_name}' must be declared 'async def'; "
             "the SDK awaits every task, so a plain 'def' would fail on its "
-            "first call."
+            "first call. If a decorator's sync wrapper returns the task's "
+            "coroutine, apply functools.wraps(fn) to the wrapper (or "
+            "inspect.markcoroutinefunction on Python 3.12+)."
         )
     return validate_contract_signature(
         fn,
