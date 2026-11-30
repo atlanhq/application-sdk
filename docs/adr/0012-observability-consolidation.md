@@ -318,7 +318,7 @@ Now `application_sdk.observability.background_loop` owns one daemon thread
 (`atlan-observability-loop`) running one event loop, started on first use.
 Every sink starts its periodic flush through
 `AtlanObservability._start_periodic_flush()`, always on that loop, and the
-Segment sender runs there as a task. One `atexit` shutdown, bounded by
+Segment sender runs there as a task. One exit-time shutdown, bounded by
 `ATLAN_OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS` (default 10 s), cancels each
 started task once (its `CancelledError` handler makes the final flush or sends
 the last batch), awaits any other task on the loop without cancelling it
@@ -327,6 +327,11 @@ Tasks stop in stages: the periodic flushes first, then the Segment worker, so
 the metrics final flush drains the Segment queue through an HTTP client that
 is still open. A cancel that arrives before a task's first step is deferred
 until the task has started, so its final flush still runs.
+The shutdown is a threading-exit hook (`threading._register_atexit`), not
+`atexit`: interpreter exit closes every thread pool before `atexit` runs, and
+the final upload reads its file through `run_in_thread` (FND-5464). The OTel
+`MeterProvider`, whose object-store reader uploads its last export, is shut
+down from the same hook for the same reason.
 
 The metrics and sizing sinks each run one periodic flush per class, and so
 does the logs sink when the object-store sink is on
