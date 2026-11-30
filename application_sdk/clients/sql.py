@@ -48,6 +48,7 @@ from application_sdk.clients.sql_errors import (
     SqlClientConfigError,
     SqlClientConnectTimeoutError,
     SqlClientConnectUnclassifiedError,
+    SqlClientDependencyMissingError,
     SqlClientSourceUnavailableError,
     SqlCredentialsParseError,
 )
@@ -710,17 +711,84 @@ def _load_budget_expired() -> SqlClientConnectTimeoutError:
     )
 
 
+_SQL_EXTRA = "atlan-application-sdk[sql]"
+
+
+def _missing_dependency(exc: Exception) -> SqlClientDependencyMissingError | None:
+    """The typed error for a ``load()`` that failed on a missing package, if it did.
+
+    Three packaging mistakes fail before anything is sent to the source: no
+    ``[sql]`` extra (``sqlalchemy`` does not import), no driver for the URL's
+    dialect (``create_engine`` cannot import ``psycopg``), or a dialect name
+    SQLAlchemy has no plugin for (``NoSuchModuleError``). Each used to reach the
+    author as an unclassified connect failure, pointing them at host, firewall
+    and credentials.
+
+    The message carries the module name and SQLAlchemy's plugin text, neither
+    of which holds the connection string.
+    """
+    if isinstance(exc, ImportError):
+        module = exc.name
+        if module is not None and module.partition(".")[0] == "sqlalchemy":
+            # ``from sqlalchemy.ext.asyncio import ...`` names the submodule.
+            module = "sqlalchemy"
+            message = (
+                "Python module 'sqlalchemy' is not installed: install the "
+                f"{_SQL_EXTRA} extra, which provides it"
+            )
+        elif module is not None:
+            message = (
+                f"Python module '{module}' needed to connect is not installed: "
+                "add the package that provides it (usually the database driver "
+                "the connection string names) to the app's dependencies, "
+                f"alongside the {_SQL_EXTRA} extra"
+            )
+        else:
+            message = (
+                f"An import needed to connect failed ({exc.msg}): check the "
+                f"app's dependencies and the {_SQL_EXTRA} extra"
+            )
+        return SqlClientDependencyMissingError(
+            message=message, missing_module=module, cause=exc
+        )
+    try:
+        from sqlalchemy.exc import (  # noqa: PLC0415 — optional dep: sqlalchemy
+            NoSuchModuleError,
+        )
+    except ImportError:
+        # No SQLAlchemy, yet the failure was not its ImportError: whatever it
+        # is, it is not a dialect lookup, so the caller classifies it.
+        return None
+    if isinstance(exc, NoSuchModuleError):
+        # args[0] is SQLAlchemy's own text ("Can't load plugin:
+        # sqlalchemy.dialects:<name>"), without the error-page suffix str() adds.
+        detail = exc.args[0] if exc.args else type(exc).__name__
+        return SqlClientDependencyMissingError(
+            message=(
+                f"SQLAlchemy has no dialect for the connection string ({detail}): "
+                "check the dialect name in DB_CONFIG.template, and install the "
+                "package that provides the dialect if it is not built in"
+            ),
+            cause=exc,
+        )
+    return None
+
+
 def _load_failure(exc: Exception) -> AppError:
     """Type a failed ``load()`` by its root cause instead of calling it auth.
 
-    Classified by the same reader ``SqlApp.prime_sql_auth`` uses. An
-    unrecognised failure is reported as pending classification, not as a
-    rejected password.
+    A missing package or unknown dialect is a packaging mistake, typed as
+    such. Anything else is classified by the same reader
+    ``SqlApp.prime_sql_auth`` uses. An unrecognised failure is reported as
+    pending classification, not as a rejected password.
 
     No message carries driver text: SQLAlchemy embeds the connection string,
     password included. The driver error rides ``cause``, which serialises
     sanitised.
     """
+    missing = _missing_dependency(exc)
+    if missing is not None:
+        return missing
     kind = classify_sql_exception(exc)
     if kind is SqlFailureKind.AUTH:
         return SqlClientAuthFailedError(cause=exc)
@@ -898,6 +966,8 @@ class BaseSQLClient(ClientInterface):
                 (DNS, refused or filtered connection, TLS).
             SqlClientConnectTimeoutError: If the connect or login timed out, or
                 ``load()`` as a whole outran ``ATLAN_SQL_CLIENT_CONNECT_TIMEOUT_SECONDS``.
+            SqlClientDependencyMissingError: If SQLAlchemy, the database
+                driver, or the dialect could not be loaded.
             SqlClientConnectUnclassifiedError: If the failure matched none of
                 the above.
             AppError: Any typed error raised while connecting, unchanged — e.g.
@@ -1610,6 +1680,8 @@ class AsyncBaseSQLClient(BaseSQLClient):
                 (DNS, refused or filtered connection, TLS).
             SqlClientConnectTimeoutError: If the connect or login timed out, or
                 ``load()`` as a whole outran ``ATLAN_SQL_CLIENT_CONNECT_TIMEOUT_SECONDS``.
+            SqlClientDependencyMissingError: If SQLAlchemy, the database
+                driver, or the dialect could not be loaded.
             SqlClientConnectUnclassifiedError: If the failure matched none of
                 the above.
             AppError: Any typed error raised while connecting, unchanged — e.g.
