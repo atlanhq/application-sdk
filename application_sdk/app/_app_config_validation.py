@@ -18,9 +18,9 @@ at the class that wrote it, not again for every subclass that inherits it.
 from __future__ import annotations
 
 import re
-import warnings
 from collections.abc import Callable, Mapping
 
+from application_sdk import _deprecation
 from application_sdk.handler.contracts import PreflightGateMode
 from application_sdk.observability.logger_adaptor import get_logger
 
@@ -39,7 +39,7 @@ _APP_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 _POSTURES = frozenset({"hard", "soft"})
 
-#: ``warnings.warn`` stacklevel that lands on the ``class X(App):`` statement
+#: ``warn_deprecated`` stacklevel that lands on the ``class X(App):`` statement
 #: for a direct ``App`` subclass: ``warn_config_problem`` →
 #: ``validate_app_config`` → ``App.__init_subclass__`` → ``ABCMeta.__new__`` → the
 #: class statement.
@@ -187,12 +187,16 @@ def config_problems(cls: type) -> list[tuple[str, object, str]]:
 
 def warn_config_problem(cls: type, attr: str, value: object, problem: str) -> None:
     """Emit one class-definition complaint as a warning and a log line."""
-    message = (
-        f"{cls.__module__}.{cls.__qualname__}: {attr} = {value!r} {problem}. "
-        f"Declare a valid value instead; this warning will be an error in "
-        f"v{APP_CONFIG_ERROR_VERSION} (EntryPointDeclarationError)."
+    # The literals must match APP_CONFIG_ERROR_VERSION: conformance B002/B003
+    # read a removal version only from a literal argument.
+    message = _deprecation.warn_deprecated(
+        "An App configuration ClassVar declared with an invalid value",
+        "a valid value",
+        "4.0.0",
+        note=f"{cls.__module__}.{cls.__qualname__}: {attr} = {value!r} {problem}; "
+        "this warning will be an error in v4.0.0 (EntryPointDeclarationError)",
+        stacklevel=_STACKLEVEL,
     )
-    warnings.warn(message, DeprecationWarning, stacklevel=_STACKLEVEL)
     logger.warning("%s", message)
 
 
