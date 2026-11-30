@@ -348,7 +348,9 @@ These fields appear on every log entry without any manual binding — use `self.
 > name, so each entry-point's logs are queryable on their own. This is the value
 > the run UI queries a node's logs by. When the workflow input carries no
 > `app_name` (an older, not-yet-regenerated app), it falls back to the process-wide
-> `ATLAN_APPLICATION_NAME` env — i.e. prior behaviour. The per-entry-point value
+> `ATLAN_APPLICATION_NAME` env — i.e. prior behaviour. A log call that passes its
+> own non-empty `app_name` (as a keyword or inside `extra=`) keeps it; the SDK
+> fills in the default only when the call names none. The per-entry-point value
 > is a **log-only** field: metrics (both the `temporal_*` lifecycle families and
 > `record_metric()` custom metrics) and the trace-level `app.name` (OTel
 > Resource) deliberately stay **connector-level**, so for a bundle a metric's or

@@ -61,22 +61,36 @@ def pytest_configure(config):
     )
 
 
-#: A ticket key such as ``FND-1234``. An unconditional skip must name the issue
-#: that will lift it, so it cannot become permanent unnoticed. See FND-4286.
+#: A ticket key such as ``FND-1234``. An unconditional skip or strict xfail
+#: must name the issue that will lift it, so it cannot become permanent
+#: unnoticed. See FND-4286 (skip) and FND-5241 (strict xfail).
 _TICKET_REFERENCE = re.compile(r"\b[A-Z][A-Z0-9]{1,9}-\d+\b")
 
 
-_UNTICKETED_SKIP = pytest.StashKey[str]()
+_UNTICKETED_MARK = pytest.StashKey[tuple[str, str]]()
+
+
+def _is_unconditional_strict_xfail(marker: pytest.Mark, config: pytest.Config) -> bool:
+    """A strict ``xfail`` with no condition: it pins a defect until someone lifts it.
+
+    A conditional xfail (a platform, an optional dependency) is left alone, as
+    ``skipif`` is. ``strict`` falls back to the ``xfail_strict`` ini option, the
+    way pytest resolves it.
+    """
+    if marker.args or "condition" in marker.kwargs:
+        return False
+    return bool(marker.kwargs.get("strict", config.getini("xfail_strict")))
 
 
 def pytest_collection_modifyitems(
     config: pytest.Config, items: list[pytest.Item]
 ) -> None:
-    """Reject any ``@pytest.mark.skip`` whose reason names no ticket.
+    """Reject a ``skip``, or an unconditional strict ``xfail``, whose reason names no ticket.
 
     Covers the decorator, ``pytestmark`` and ``pytest.param(marks=...)``: each
-    puts a ``skip`` marker on the item. ``skipif`` is left alone — its condition
-    (a platform, a missing optional dependency) is what makes it temporary.
+    puts the marker on the item. ``skipif`` and a conditional ``xfail`` are left
+    alone — the condition (a platform, a missing optional dependency) is what
+    makes them temporary.
 
     The offending test fails rather than the session aborting: under xdist an
     exception here surfaces as a worker INTERNALERROR that hides the reason.
@@ -87,18 +101,28 @@ def pytest_collection_modifyitems(
                 marker.kwargs.get("reason", marker.args[0] if marker.args else "")
             )
             if not _TICKET_REFERENCE.search(reason):
-                item.stash[_UNTICKETED_SKIP] = reason
+                item.stash[_UNTICKETED_MARK] = ("skip", reason)
+                break
+        if _UNTICKETED_MARK in item.stash:
+            continue
+        for marker in item.iter_markers(name="xfail"):
+            if not _is_unconditional_strict_xfail(marker, config):
+                continue
+            reason = str(marker.kwargs.get("reason", ""))
+            if not _TICKET_REFERENCE.search(reason):
+                item.stash[_UNTICKETED_MARK] = ("strict xfail", reason)
                 break
 
 
 @pytest.hookimpl(tryfirst=True)
 def pytest_runtest_setup(item: pytest.Item) -> None:
-    """Fail an unticketed skip before pytest's own setup hook skips it."""
-    reason = item.stash.get(_UNTICKETED_SKIP, None)
-    if reason is not None:
+    """Fail an unticketed mark before pytest's own setup hook skips or xfails it."""
+    unticketed = item.stash.get(_UNTICKETED_MARK, None)
+    if unticketed is not None:
+        kind, reason = unticketed
         pytest.fail(
-            f"skip reason {reason!r} names no ticket: an unconditional skip must "
-            "name the issue that lifts it (e.g. reason='... FND-1234'), or the "
-            "test must be fixed or deleted",
+            f"{kind} reason {reason!r} names no ticket: an unconditional skip or "
+            "strict xfail must name the issue that lifts it (e.g. reason='... "
+            "FND-1234'), or the test must be fixed or deleted",
             pytrace=False,
         )

@@ -963,10 +963,7 @@ class TestPostureEvent:
         log_gate_posture("myapp", mode=mode, budget_seconds=60)
         (record,) = gate_records("INFO")
         assert record["message"] == PREFLIGHT_POSTURE_EVENT
-        # No ``app_name`` pin: the logger adapter stamps its own context app name
-        # over the caller's ``app_name`` kwarg, so the sink never sees "myapp"
-        # here — see the strict xfail ``test_row_carries_the_gates_app_name`` in
-        # test_preflight_gate_activity.
+        assert record["extra"]["app_name"] == "myapp"
         assert record["extra"][GATE_MODE_KEY] == expected
         assert record["extra"][GATE_TIMEOUT_KEY] == 60
 

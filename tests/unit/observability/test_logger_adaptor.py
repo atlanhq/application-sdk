@@ -131,6 +131,26 @@ def test_process_prefers_context_app_name_over_env():
         _execution_ctx.reset(token)
 
 
+def test_process_keeps_a_callers_app_name_over_the_context_default():
+    """FND-5241: a caller's ``app_name`` kwarg (the preflight gate's outcome row
+    names the app it gated) reaches the sink; only a missing or empty one gets
+    the context default. The stdlib bridge already behaves this way."""
+    from application_sdk.observability.context import (
+        ExecutionContext,
+        _execution_ctx,
+    )
+
+    token = _execution_ctx.set(ExecutionContext(app_name="powerbi-crawler"))
+    try:
+        with create_logger_adapter() as logger_adapter:
+            _, kwargs = logger_adapter.process("m", {"app_name": "myapp"})
+            assert kwargs["app_name"] == "myapp"
+            _, kwargs = logger_adapter.process("m", {"app_name": ""})
+            assert kwargs["app_name"] == "powerbi-crawler"
+    finally:
+        _execution_ctx.reset(token)
+
+
 @given(st.text(min_size=1))
 def test_process_with_various_messages(message: str):
     """Test process() method with various message inputs."""

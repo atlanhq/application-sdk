@@ -759,15 +759,6 @@ class TestPreflightGateActivity:
 class TestPreflightGateOutcomeEvent:
     """The activity emits the queryable 'Preflight gate outcome' event (connector-pulse)."""
 
-    @pytest.mark.xfail(
-        strict=True,
-        reason=(
-            "The logger adapter overwrites a caller-supplied app_name kwarg with "
-            "its context app name (APPLICATION_NAME outside a run), so the row "
-            "the sink receives does not carry the gate's app_name. Hidden while "
-            "these tests read a mocked logger; turns green when fixed."
-        ),
-    )
     async def test_row_carries_the_gates_app_name(
         self, capture_preflight_outcomes
     ) -> None:
