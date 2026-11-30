@@ -1241,6 +1241,7 @@ def test_install_step_timeout_leaves_room_for_the_restore(jobs: _Jobs) -> None:
         <= hosted_job_minutes
     )
 
+
 def test_prepare_tenant_connects_twingate_before_touching_the_tenant(
     jobs: dict,
 ) -> None:
