@@ -1,16 +1,18 @@
-"""K034 WorkerIdleCapacityPinned — worker scaling overrides that hold idle capacity.
+"""K034 WorkerScalingOverride — the main worker overrides the platform's scaling defaults.
 
-The main worker scales to zero when its queue drains and, with VPA on, has its
-requests sized from what it uses. Four settings in the rendered ``atlan.yaml``
-``deploy:`` block turn that off on every tenant, and the reserved CPU and memory
-are billed while the worker does nothing:
+The platform decides how the main worker scales and how VPA sizes it (the
+atlan-app chart, the tenant's profile, the marketplace's injected defaults). An
+app-level override of those settings is not recommended, so the rule flags it:
 
 * ``keda.enabled: false`` — the worker never scales to zero;
-* ``keda.minReplicaCount`` above 0 — that many workers always run;
-* ``keda.cooldownPeriod`` above 300 s — each worker stays up that long after
-  its last task;
+* a ``keda.minReplicaCount`` that keeps workers running while the queue is
+  empty;
+* any ``keda.cooldownPeriod`` — the platform's idle time no longer applies;
 * ``vpa.enabled: false`` or ``vpa.updateMode: "Off"`` — the requests stay at
   fixed values.
+
+The rule states no default values: those live in the platform and change there.
+A deliberate override is kept with its reason in a suppression.
 
 The rendered ``atlan.yaml`` decides what is reported: it is what deploys. For an
 app with a ``contract/``, each finding anchors on the contract line that sets
@@ -46,9 +48,7 @@ from conformance.suite.schema.findings import Finding
 SERIES = "K"
 _RULE_ID = "K034"
 
-__all__ = ["SERIES", "COOLDOWN_CEILING_SECONDS", "discover", "main", "scan_all"]
-
-COOLDOWN_CEILING_SECONDS = 300
+__all__ = ["SERIES", "discover", "main", "scan_all"]
 
 _BOOL_FALSE = frozenset(
     {"false", "False", "FALSE", "no", "No", "NO", "off", "Off", "OFF"}
@@ -62,34 +62,31 @@ _EMIT_OFF_RE = re.compile(r"\bemitAtlanYaml\s*=\s*false\b")
 
 _EFFECT = {
     "keda-disabled": (
-        "keda.enabled is false: the main worker never scales to zero, so its "
+        "keda.enabled is false: the main worker never scales to zero and its "
         "requests are billed on every tenant while it is idle."
     ),
     "min-replicas": (
-        "keda.minReplicaCount is {value}: that many main workers run on every "
-        "tenant even when the queue is empty."
+        "keda.minReplicaCount is {value}: that many main workers keep running on "
+        "every tenant while the queue is empty."
     ),
     "cooldown": (
-        "keda.cooldownPeriod is {value} s, above "
-        f"{COOLDOWN_CEILING_SECONDS} s: each main worker stays up that long after "
-        "its last task. A running task already keeps its worker, so a long "
-        "cooldown only adds idle time."
+        "keda.cooldownPeriod is set to {value}: the main worker no longer follows "
+        "the platform's idle time. A running task already keeps its worker, so a "
+        "custom cooldown is not needed to protect a long task."
     ),
     "vpa-disabled": (
-        "VPA is off ({value}): the main worker's requests stay at fixed values "
-        "instead of following what the app uses."
+        "VPA is off ({value}): the main worker's requests stay fixed instead of "
+        "following what the app uses."
     ),
 }
 _FIX = {
-    "keda-disabled": "Set keda.enabled to true.",
-    "min-replicas": "Remove keda.minReplicaCount (the default is 0).",
+    "keda-disabled": "Not recommended: set keda.enabled to true.",
+    "min-replicas": "Not recommended: remove keda.minReplicaCount.",
     "cooldown": (
-        "Remove keda.cooldownPeriod so the tenant's default applies (300 s on "
-        "production tenants, lower on lean ones)."
+        "Not recommended: remove keda.cooldownPeriod so the platform default applies."
     ),
     "vpa-disabled": (
-        'Set vpa.enabled to true and do not set updateMode "Off" (Initial sizes '
-        "a pod only when it starts; the chart default is Auto)."
+        'Not recommended: set vpa.enabled to true and do not set updateMode "Off".'
     ),
 }
 _KEEP = " Keep a deliberate override with its reason in a conformance ignore directive."
@@ -121,7 +118,7 @@ def _int(value: str) -> int | None:
 
 
 def _classify(block: str, key: str, value: str) -> tuple[str, str] | None:
-    """``(discriminator, shown value)`` when *key* = *value* in *block* holds idle capacity.
+    """``(discriminator, shown value)`` when *key* = *value* in *block* overrides the platform.
 
     A quoted ``"false"`` is a non-empty string, which the chart reads as true,
     and an unquoted YAML ``Off`` loads as ``false``, which the chart replaces
@@ -143,12 +140,8 @@ def _classify(block: str, key: str, value: str) -> tuple[str, str] | None:
         number = None if quoted else _int(bare)
         if key == "minReplicaCount" and number is not None and number > 0:
             return "min-replicas", str(number)
-        if (
-            key == "cooldownPeriod"
-            and number is not None
-            and number > COOLDOWN_CEILING_SECONDS
-        ):
-            return "cooldown", str(number)
+        if key == "cooldownPeriod" and bare:
+            return "cooldown", bare
     if block == "vpa" and key == "updateMode" and quoted and bare == "Off":
         return "vpa-disabled", 'updateMode: "Off"'
     return None
@@ -183,7 +176,7 @@ def _yaml_line_hits(keys: list[str], key: str, value: str, lineno: int) -> list[
 
 
 def _yaml_hits(text: str) -> list[_Hit]:
-    """Each idle-capacity setting under ``deploy.keda`` / ``deploy.vpa`` of *text*."""
+    """Each override under ``deploy.keda`` / ``deploy.vpa`` of *text*."""
     path: list[tuple[int, str]] = []
     hits: list[_Hit] = []
     for lineno, raw in enumerate(text.splitlines(), start=1):
@@ -234,7 +227,7 @@ def _member_hits(
 
 
 def _contract_hits(text: str) -> tuple[list[_Hit], list[int]]:
-    """Main-worker idle-capacity settings in *text*, and the lines of its typed ``vpa`` blocks."""
+    """Main-worker overrides in *text*, and the lines of its typed ``vpa`` blocks."""
     keys = pkl_mapping_keys(text, "pools", within="deploy")
     first_pool = keys[0][0] if keys else None
     raw_lines = text.splitlines()
@@ -303,7 +296,7 @@ def _contract_anchor(root: Path, hit: _Hit) -> tuple[Path, int] | None:
 
 
 def scan_all(paths: list[Path], root: Path) -> list[Finding]:
-    """Emit K034 for each idle-capacity setting the rendered atlan.yaml carries."""
+    """Emit K034 for each override the rendered atlan.yaml carries."""
     if not paths:
         return []
     atlan = root / "atlan.yaml"
@@ -352,7 +345,7 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
 main = make_cli_main(
     scan_all=scan_all,
     discover=discover,
-    description="K034: worker scaling overrides that hold idle capacity.",
+    description="K034: the main worker overrides the platform's scaling defaults.",
 )
 
 

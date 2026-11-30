@@ -80,7 +80,7 @@ from conformance.suite.checks import (
     test_structure,
     text_io_encoding,
     transform_templates,
-    worker_idle_capacity,
+    worker_scaling_override,
 )
 from conformance.suite.checks._ast_common import (
     TOOL_VERSION,
@@ -224,7 +224,7 @@ _CHECK_MODULES: tuple[ModuleType, ...] = (
     dapr_secretstore,
     pinned_task_queue,
     pool_key_alignment,
-    worker_idle_capacity,
+    worker_scaling_override,
     sdr_checks,
     transform_templates,
     sdr_test_checks,

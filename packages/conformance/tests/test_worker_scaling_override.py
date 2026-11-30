@@ -1,9 +1,9 @@
-"""Tests for K034 WorkerIdleCapacityPinned.
+"""Tests for K034 WorkerScalingOverride.
 
-K034 reports the main worker's settings in the rendered ``atlan.yaml`` that hold
-idle capacity: ``keda.enabled: false``, ``keda.minReplicaCount`` above 0,
-``keda.cooldownPeriod`` above 300, and ``vpa.enabled: false`` /
-``vpa.updateMode: "Off"``. For an app with a contract, the finding anchors on
+K034 reports the main worker's overrides of the platform's defaults in the
+rendered ``atlan.yaml``: ``keda.enabled: false``, a ``keda.minReplicaCount``
+that keeps workers running, any ``keda.cooldownPeriod``, and
+``vpa.enabled: false`` / ``vpa.updateMode: "Off"``. It states no default values. For an app with a contract, the finding anchors on
 the contract line that sets the value: the first pool's ``keda`` / ``vpa`` block
 or a ``["keda"]`` / ``["vpa"]`` entry of ``overrides`` (the shapes
 contract-toolkit's ``DeployConfig`` accepts; it has no ``keda`` or ``vpa`` of
@@ -14,7 +14,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from conformance.suite.checks.worker_idle_capacity import discover, scan_all
+from conformance.suite.checks.worker_scaling_override import discover, scan_all
 from conformance.suite.rules import get_rule
 from conformance.suite.schema.disposition import EnforcementTier, RuleScope
 from conformance.suite.schema.findings import Finding
@@ -47,7 +47,7 @@ def _discs(findings: list[Finding]) -> list[str | None]:
 
 def test_rule_metadata() -> None:
     rule = get_rule(_RULE)
-    assert rule.name == "WorkerIdleCapacityPinned"
+    assert rule.name == "WorkerScalingOverride"
     assert rule.tier is EnforcementTier.WARN
     assert rule.scope is RuleScope.APP
     assert rule.category == "contract-toolkit"
@@ -67,9 +67,10 @@ def test_long_cooldown_and_vpa_off_are_flagged_in_hand_written_atlan_yaml(
         ("vpa-disabled", 9),
     ]
     assert all(f.file == "atlan.yaml" for f in findings)
-    assert "3600 s" in findings[0].message
+    assert "set to 3600" in findings[0].message
+    assert all("Not recommended" in f.message for f in findings)
     assert "Change it in atlan.yaml" in findings[0].message
-    assert "Set vpa.enabled to true" in findings[1].message
+    assert "set vpa.enabled to true" in findings[1].message
 
 
 def test_keda_disabled_and_pinned_replicas_are_flagged(tmp_path: Path) -> None:
@@ -91,7 +92,7 @@ def test_bare_off_and_quoted_false_are_not_flagged(tmp_path: Path) -> None:
 
 
 def test_flow_mapping_is_read(tmp_path: Path) -> None:
-    atlan = _atlan(keda="  keda: {enabled: false, cooldownPeriod: 900}\n")
+    atlan = _atlan(keda="  keda: {enabled: false, cooldownPeriod: 90}\n")
     findings = _active(_scan(tmp_path, atlan=atlan))
     assert [(f.discriminator, f.line) for f in findings] == [
         ("keda-disabled", 4),
@@ -99,12 +100,32 @@ def test_flow_mapping_is_read(tmp_path: Path) -> None:
     ]
 
 
-def test_defaults_and_shorter_cooldowns_are_not_flagged(tmp_path: Path) -> None:
+def test_settings_that_follow_the_platform_are_not_flagged(tmp_path: Path) -> None:
     atlan = _atlan(
-        keda="  keda:\n    enabled: true\n    minReplicaCount: 0\n    cooldownPeriod: 300\n",
+        keda="  keda:\n    enabled: true\n    minReplicaCount: 0\n",
         vpa="  vpa:\n    enabled: true\n    updateMode: Initial\n",
     )
     assert _active(_scan(tmp_path, atlan=atlan)) == []
+
+
+def test_any_custom_cooldown_is_flagged(tmp_path: Path) -> None:
+    for value in ("30", "300", "7200"):
+        root = tmp_path / value
+        root.mkdir()
+        atlan = _atlan(
+            keda=f"  keda:\n    enabled: true\n    cooldownPeriod: {value}\n"
+        )
+        assert _discs(_scan(root, atlan=atlan)) == ["cooldown"]
+
+
+def test_messages_state_no_default_values(tmp_path: Path) -> None:
+    atlan = _atlan(
+        keda="  keda:\n    enabled: false\n    minReplicaCount: 1\n    cooldownPeriod: 45\n",
+        vpa="  vpa:\n    enabled: false\n",
+    )
+    for f in _active(_scan(tmp_path, atlan=atlan)):
+        rest = f.message.replace("45", "").replace("is 1", "")
+        assert not any(ch.isdigit() for ch in rest), f.message
 
 
 def test_server_scaling_and_other_pools_are_out_of_scope(tmp_path: Path) -> None:

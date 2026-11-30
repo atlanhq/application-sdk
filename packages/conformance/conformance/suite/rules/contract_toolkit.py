@@ -2453,10 +2453,9 @@ RULES: tuple[RuleDefinition, ...] = (
         id="K034",
         canonical_reference=(
             "atlan-mysql-app contract/app.pkl — its first pool sets no keda block, "
-            "so the main worker renders keda.enabled: true and minReplicaCount: 0 "
-            "and scales to zero once its queue drains; its overrides "
-            '["vpa"] entry sets enabled = true and updateMode = "Auto", so VPA '
-            "sizes the worker's requests."
+            "so the main worker takes the platform's scaling defaults; its "
+            'overrides ["vpa"] entry sets enabled = true and updateMode = '
+            '"Auto", so VPA sizes the worker\'s requests.'
         ),
         rule_interactions=(
             "When the finding anchors on a generated atlan.yaml, a hand-edit is "
@@ -2465,49 +2464,50 @@ RULES: tuple[RuleDefinition, ...] = (
             "generate task."
         ),
         scope=RuleScope.APP,
-        name="WorkerIdleCapacityPinned",
+        name="WorkerScalingOverride",
         tier=EnforcementTier.WARN,
         category="contract-toolkit",
         autofixable=False,
         since="0.63.0",
         rationale=(
-            "A main worker that scales to zero once its queue drains, and whose "
-            "requests VPA sizes, is billed only for the work it does. Four settings "
-            "in the rendered atlan.yaml turn that off on every tenant: "
-            "keda.enabled: false, keda.minReplicaCount above 0, a "
-            "keda.cooldownPeriod above 300 s, and vpa.enabled: false or "
-            'vpa.updateMode "Off". The reserved CPU and memory are then billed '
-            "while the worker is idle. These settings are rarely deliberate: a "
-            "fleet sweep found KEDA turned off with no recorded reason on apps "
-            "that kept 200+ idle pods running, and a one-hour cooldown with VPA "
-            "off on an app that parsed for about 14 hours a week on about 1,400 "
-            "pod-hours. A running activity already keeps its worker, so a shorter "
-            "cooldown does not cut a task short. WARN, not BLOCK: some settings "
-            "are deliberate (an always-on host, a first-run memory spike VPA has "
-            "no history for), and the rule asks for that reason in a suppression "
-            "so the choice is visible. "
-            "Customer impact: none directly; idle capacity is cost."
+            "The platform decides how the main worker scales and how VPA sizes "
+            "it: the atlan-app chart, the tenant's profile and the marketplace's "
+            "injected defaults, all of which change over time. An app-level "
+            "override of those settings freezes one app's choice on every tenant, "
+            "and it is rarely deliberate: a fleet sweep found KEDA turned off with "
+            "no recorded reason on apps that kept 200+ idle pods running, and a "
+            "one-hour cooldown with VPA off on an app that parsed for about 14 "
+            "hours a week on about 1,400 pod-hours. So the rule flags the "
+            "override itself, without comparing it to a default value: "
+            "keda.enabled: false, a keda.minReplicaCount that keeps workers "
+            "running while the queue is empty, any keda.cooldownPeriod, and "
+            'vpa.enabled: false or vpa.updateMode "Off". A running activity '
+            "already keeps its worker, so no cooldown is needed to protect a long "
+            "task. WARN, not BLOCK: some overrides are deliberate (an always-on "
+            "host, a first-run memory spike VPA has no history for), and the rule "
+            "asks for that reason in a suppression so the choice is visible. "
+            "Customer impact: none directly; idle workers and fixed requests are "
+            "cost."
         ),
         short_description=(
-            "The main worker's keda or vpa settings keep its capacity reserved "
-            "while it is idle"
+            "The main worker overrides the platform's scaling or VPA defaults"
         ),
         full_description=(
             "The app's rendered ``atlan.yaml`` sets one of these under the "
-            "``deploy:`` block's ``keda`` or ``vpa``:\n"
+            "``deploy:`` block's ``keda`` or ``vpa``. Each is not recommended, so "
+            "each is flagged:\n"
             "\n"
             "* ``keda.enabled: false`` — the main worker never scales to zero;\n"
-            "* ``keda.minReplicaCount`` above ``0`` — that many workers always "
-            "run;\n"
-            "* ``keda.cooldownPeriod`` above ``300`` — each worker stays up that "
-            "long after its last task (300 s is the worker default on production "
-            "tenants; a tenant profile can lower it);\n"
+            "* a ``keda.minReplicaCount`` that keeps workers running while the "
+            "queue is empty;\n"
+            "* any ``keda.cooldownPeriod`` — the platform's idle time no longer "
+            "applies;\n"
             '* ``vpa.enabled: false`` or ``vpa.updateMode: "Off"`` — the '
-            'requests stay at fixed values. Only a quoted ``"Off"`` counts: an '
-            "unquoted ``Off`` loads as ``false``, which the chart replaces with "
-            "``Auto``.\n"
+            'requests stay fixed. Only a quoted ``"Off"`` counts: an unquoted '
+            "``Off`` loads as ``false``, which the chart does not read as off.\n"
             "\n"
-            "Only the main worker is checked; server scaling (``serverKeda``, "
+            "The rule states no default values; those live in the platform. Only "
+            "the main worker is checked; server scaling (``serverKeda``, "
             "``serverScaling``, ``kedaHttpAddOn``) and the other worker pools are "
             "not. For an app whose contract renders ``atlan.yaml``, the finding "
             "anchors on the contract line that sets the value: the first pool's "
@@ -2524,7 +2524,7 @@ RULES: tuple[RuleDefinition, ...] = (
             "default (off) applies. Then regenerate ``atlan.yaml`` with the repo's "
             "generate task, or edit it when it is hand-maintained.\n"
             "\n"
-            "**Suppress** a deliberate setting with "
+            "**Suppress** a deliberate override with "
             "``// conformance: ignore[K034] <reason>`` on its contract line (or "
             "the comment-only line above it), or "
             "``# conformance: ignore[K034] <reason>`` on its line of "
