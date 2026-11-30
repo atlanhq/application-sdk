@@ -10,8 +10,8 @@ extends ``application-sdk//renovate-config/default.json``. Repos that have not
 adopted the preset are left out (the runner also sets ``onboarding=false``, so an
 un-adopted repo is never onboarded even if it slipped in).
 
-Fleet repos the pattern cannot name (atlan-app-template) are admitted through
-``FLEET_REPO_ALLOWLIST``. The atlan-*-app name filter naturally excludes ``application-sdk`` and the
+SDK consumers the pattern cannot name (atlan-app-template and a few others) are
+admitted through ``FLEET_REPO_ALLOWLIST``. The atlan-*-app name filter naturally excludes ``application-sdk`` and the
 read-only connector mirror monorepos (``connectors-sql`` / ``-api`` /
 ``-pipeline``), which also extend the preset but must not be managed here;
 ``--exclude`` is kept as a belt-and-suspenders override.
@@ -62,9 +62,23 @@ DEFAULT_NAME_PATTERN = r"^atlan-[a-z0-9-]+-app$"
 # wider pattern, so admitting one repo cannot sweep in its look-alikes.
 #
 # atlan-app-template extends the preset but is not named atlan-*-app, so before
-# this entry fleet Renovate never ran there and its contract toolkit fell twelve
+# its entry fleet Renovate never ran there and its contract toolkit fell twelve
 # minors behind the fleet (FND-5596).
-FLEET_REPO_ALLOWLIST = frozenset({"atlanhq/atlan-app-template"})
+#
+# The other entries are SDK consumers that do not extend the preset yet. Their
+# entries do nothing until they do; listing them now means adopting the preset
+# is the only step a repo needs to join the fleet, not a second edit here that
+# is easy to miss.
+FLEET_REPO_ALLOWLIST = frozenset(
+    {
+        "atlanhq/app-runtime-test-suite",
+        "atlanhq/atlan-app-template",
+        "atlanhq/custom-agent-marketplace",
+        "atlanhq/global-marketplace",
+        "atlanhq/native-migration-app",
+        "atlanhq/service-now-frontend-app",
+    }
+)
 
 # `gh repo list` returns at most --limit repos, ordered most-recently-pushed
 # first, so a cap below the org's repo count would silently drop an
