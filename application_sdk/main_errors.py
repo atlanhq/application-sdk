@@ -40,7 +40,11 @@ class MultiAppModuleError(InvalidInputError):
 
 @dataclass(kw_only=True)
 class DaprNotDetectedError(DependencyUnavailableError):
-    """Dapr sidecar is not running (DAPR_HTTP_PORT not set)."""
+    """Dapr sidecar is not running (DAPR_HTTP_PORT not set).
+
+    ``message`` is guidance for the person running the app and may change;
+    match on ``code``.
+    """
 
     code: ClassVar[str] = "DEPENDENCY_UNAVAILABLE_DAPR_SIDECAR"
     message: str = (
