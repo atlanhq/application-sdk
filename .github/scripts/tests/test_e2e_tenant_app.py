@@ -192,6 +192,59 @@ def _install_args(**overrides: object) -> argparse.Namespace:
     return argparse.Namespace(**values)
 
 
+# ── Hosted apps ──────────────────────────────────────────────────────────────
+
+
+def test_install_refuses_a_hosted_app_before_any_request(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    transport = _wire(monkeypatch, StubTransport(routes=[]))
+    with pytest.raises(app.TenantAppError, match="FND-5588"):
+        app.install(_install_args(deploy_config="routeToCommonAPIServer: true\n"))
+    assert transport.paths("GET") == []
+    assert transport.paths("POST") == []
+
+
+@pytest.mark.parametrize(
+    "deploy_config",
+    [
+        "",
+        "routeToCommonAPIServer: false\n",
+        "env_overrides: {}\n",
+        "# routeToCommonAPIServer: true\nenv_overrides: {}\n",
+    ],
+)
+def test_a_non_hosted_deploy_config_is_not_refused(deploy_config: str) -> None:
+    app.refuse_hosted_app(deploy_config)
+
+
+def test_main_reports_a_refused_hosted_app(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _wire(monkeypatch, StubTransport(routes=[]))
+    code = app.main(
+        [
+            "install",
+            "--base-url",
+            _TENANT,
+            "--app-id",
+            _APP_ID,
+            "--image",
+            _IMAGE,
+            "--version",
+            _VERSION,
+            "--branch",
+            "main",
+            "--tenant",
+            "example-tenant",
+            "--deploy-config",
+            "routeToCommonAPIServer: true\n",
+        ]
+    )
+    assert code == 1
+    assert "routeToCommonAPIServer" in capsys.readouterr().err
+
+
 # ── Converge by version ──────────────────────────────────────────────────────
 
 
