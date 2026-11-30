@@ -533,7 +533,7 @@ These are code-level constants (not environment variables). Documented here for 
 
 ### Local development
 
-Most defaults work out of the box for local development with `uv run poe start-deps` (starts Dapr + Temporal). The key variables to override:
+Most defaults work out of the box for local development with `run_dev_combined()`, which starts its own embedded Dapr and in-process Temporal (see [Getting Started](guides/getting-started.md)). The key variables to override:
 
 ```bash
 ATLAN_APP_MODULE=app.app:MyExtractor

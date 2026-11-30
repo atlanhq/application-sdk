@@ -301,8 +301,11 @@ start-dapr = """python -c "import subprocess, sys; from application_sdk.dev._dap
 # before running the task.
 
 start-temporal = "temporal server start-dev --db-filename ./temporal.db"
-# Export Dapr ports before backgrounding so `uv run main.py` (run separately)
-# sees them. Without this, devs must manually `export DAPR_HTTP_PORT=3500`.
+# SDK-repo convenience only: apps do not get these tasks. The `export` below
+# lives in poe's child shell and never reaches a later `uv run` in yours, so
+# an app run against this sidecar still needs DAPR_HTTP_PORT=3500 and
+# DAPR_GRPC_PORT=50001 in its own environment. App authors follow
+# docs/guides/getting-started.md (run_dev_combined, or daprd directly).
 start-deps.shell = "export DAPR_HTTP_PORT=3500 DAPR_GRPC_PORT=50001 && poe start-dapr & poe start-temporal &"
 stop-deps.shell = "lsof -ti:3000,3500,7233,8233,50001 | xargs kill -9 2>/dev/null || true"
 # Temporal and Dapr are provisioned in-process by the integration suite's
