@@ -51,7 +51,8 @@ Both SQL client classes are typically **subclassed** for specific database types
 3.  **Executing Queries (`run_query` method):**
     *   Takes a SQL query string, an optional `batch_size` and optional `params`.
     *   Executes the query using the established connection.
-    *   Yields results in batches (lists of dictionaries), each row keyed by column name. `BaseSQLClient` lower-cases the names; `AsyncBaseSQLClient` keeps the case the driver reports. Two columns with the same key (for example `t.name` and `c.name` selected without aliases, or `Id` and `ID` on `BaseSQLClient`) raise `SqlDuplicateColumnError`, which names them, instead of yielding rows with one value dropped. Alias the columns so each name is distinct.
+    *   Yields results in batches (lists of dictionaries), each row keyed by its column name, lower-cased. Both clients key rows the same way, so a source that reports `DATABASE_NAME` still yields `row["database_name"]`, and swapping `sql_client_class` between them does not change the keys. Two columns with the same key (for example `t.name` and `c.name` selected without aliases, or `Id` and `ID`) raise `SqlDuplicateColumnError`, which names them, instead of yielding rows with one value dropped. Alias the columns so each name is distinct.
+    *   **A driver failure raises `SqlPandasResultError` in both clients**, whether it happens on connect, execute or fetch. It is `retryable=True`, with the driver's exception as its `__cause__`: the SDK has not classified it, so the activity's declared retry policy decides. Typed SDK errors (`SqlDuplicateColumnError`, `SqlBindParameterError`, ...) and cancellation pass through unchanged.
     *   **Bind user-supplied values with `params`, don't splice them into the SQL.** Write a `:name` placeholder in the query and pass `params={"name": value}`: the driver receives the value as a bound parameter, so text in it (a quote, a semicolon) cannot change the statement.
 
         ```python
