@@ -22,10 +22,12 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from application_sdk.clients.sql import BaseSQLClient
+from application_sdk.contracts import ConnectionRef
 
 _REPO = Path(__file__).resolve().parents[2]
 _SKILL = _REPO / ".claude" / "skills" / "scaffold-app" / "SKILL.md"
@@ -38,7 +40,7 @@ _MARKED_BLOCK = re.compile(
 _PLACEHOLDERS = {"{Name}": "Example", "{app_name}": "example-app"}
 
 _EXPECTED_FILES = {
-    "sql": {"app/contracts.py", "app/clients.py", "app/connector.py", "run_dev.py"},
+    "sql": {"app/clients.py", "app/connector.py", "run_dev.py"},
     "rest": {"app/contracts.py", "app/connector.py", "run_dev.py"},
 }
 
@@ -87,13 +89,24 @@ def test_variant_assembles_the_expected_files(variant: str) -> None:
     assert set(_files_for(variant)) == _EXPECTED_FILES[variant]
 
 
-def _run_dev_credentials() -> dict[str, object]:
-    """The ``credentials=`` dict the skill's ``run_dev.py`` provisions."""
+def _run_dev_kwarg(name: str) -> dict[str, Any]:
+    """A literal keyword argument the skill's ``run_dev.py`` passes to ``run_dev_combined``."""
     tree = ast.parse(_files_for("sql")["run_dev.py"])
     for node in ast.walk(tree):
-        if isinstance(node, ast.keyword) and node.arg == "credentials":
+        if isinstance(node, ast.keyword) and node.arg == name:
             return ast.literal_eval(node.value)
-    raise AssertionError("run_dev.py passes no credentials= to run_dev_combined")
+    raise AssertionError(f"run_dev.py passes no {name}= to run_dev_combined")
+
+
+def test_run_dev_connection_names_a_connection() -> None:
+    """``ConnectionRef`` allows extra keys, so a flat ``connection_qualified_name``
+    validates and is silently dropped: the run then has no connection identity."""
+    connection = ConnectionRef.model_validate(
+        _run_dev_kwarg("example_input")["connection"]
+    )
+    assert connection.attributes.qualified_name == "default/example-app/1234567890"
+    assert connection.attributes.name == "test-connection"
+    assert not connection.is_unidentifiable
 
 
 def test_sql_client_builds_a_url_from_the_run_dev_credentials() -> None:
@@ -106,7 +119,7 @@ def test_sql_client_builds_a_url_from_the_run_dev_credentials() -> None:
     client_class = namespace["ExampleClient"]
     assert isinstance(client_class, type) and issubclass(client_class, BaseSQLClient)
 
-    client = client_class(credentials=_run_dev_credentials())
+    client = client_class(credentials=_run_dev_kwarg("credentials"))
     assert client.get_sqlalchemy_connection_string() == (
         "postgresql+psycopg://admin:secret@localhost:5432/mydb"
     )

@@ -80,8 +80,9 @@ version = "1.0.0"
 requires-python = ">=3.11"
 dependencies = [
     # Bounded at both ends (conformance D001): the floor is the SDK release
-    # you scaffold against, the ceiling the next major.
-    "atlan-application-sdk>={sdk_version},<4.0.0",
+    # you scaffold against, the ceiling the next major. {sdk_extra} is `[sql]`
+    # for a SQL connector and empty for REST.
+    "atlan-application-sdk{sdk_extra}>={sdk_version},<4.0.0",
     "poethepoet>=0.34.0",
 ]
 
@@ -113,6 +114,12 @@ shutil.copytree(src, 'components', dirs_exist_ok=True)
 ```
 
 Set `{sdk_version}` to the latest `atlan-application-sdk` release on PyPI.
+
+For `connector_type: sql`, set `{sdk_extra}` to `[sql]`. The `[sql]` extra installs
+SQLAlchemy, which `BaseSQLClient` imports when it connects; without it the first
+extract fails with `SqlClientDependencyMissingError`. Also add the database
+driver that `DB_CONFIG.template` names (step 8), e.g. `"psycopg[binary]"` for
+`postgresql+psycopg`. For `connector_type: rest`, leave `{sdk_extra}` empty.
 
 `download-components` copies the Dapr component YAMLs out of the installed `atlan-application-sdk` wheel — never curl them from `raw.githubusercontent.com` or the GitHub API; that pattern is blocked by conformance rule D009 (see `docs/standards/build-security.md`). Run it after `uv sync` and before starting `daprd` locally or in the Docker build. `poethepoet` (which provides the `poe` CLI) must be a main dependency, not a `dev`-only one — the Dockerfile's `uv sync --no-dev` would otherwise leave `poe` unavailable during the build.
 
@@ -148,12 +155,13 @@ ENV ATLAN_CONTRACT_GENERATED_DIR=app/generated
 
 ### 5. Generate `app/contracts.py`
 
-The REST connector's `run()` input and output. A SQL connector's `SqlApp`
-brings its own (`ExtractionInput` / `ExtractionOutput`), so for SQL this file
-holds only the credential model. Every field has a default: `run_dev_combined`
-builds the input from `example_input` plus the `credential_guid` it provisions.
+REST connectors only get this block: their `run()` input and output. A SQL
+connector's `SqlApp` brings its own (`ExtractionInput` / `ExtractionOutput`), so
+for SQL generate this file with only the credential model below. Every field has
+a default: `run_dev_combined` builds the input from `example_input` plus the
+`credential_guid` it provisions.
 
-<!-- scaffold-file: app/contracts.py variants=sql,rest -->
+<!-- scaffold-file: app/contracts.py variants=rest -->
 ```python
 from pydantic import Field
 
@@ -172,7 +180,7 @@ class {Name}Output(Output):
     record_count: int = 0
 ```
 
-Add a credential model matching the selected `auth_type`.
+For both connector types, add a credential model matching the selected `auth_type`.
 
 ### 6. Generate `app/handler.py`
 
@@ -297,8 +305,12 @@ asyncio.run(
         },
         example_input={
             "connection": {
-                "connection_name": "test-connection",
-                "connection_qualified_name": "default/{app_name}/1234567890",
+                # ConnectionRef's wire shape: identity lives under "attributes",
+                # in camelCase. Flat keys here validate but are ignored.
+                "attributes": {
+                    "name": "test-connection",
+                    "qualifiedName": "default/{app_name}/1234567890",
+                },
             },
         },
     )
@@ -320,7 +332,10 @@ Tell the user:
    section of [Getting Started](../../docs/guides/getting-started.md).
 5. Run the `make-contract` skill to generate the Pkl contract and `app/generated/`
    artifacts.
-6. Run `uv run atlan-application-sdk-conformance gen-contract-ledger` to write
-   `contract_schema.lock.json`, the ledger of the entrypoint contract's fields.
-   Without it conformance reports every field as B006. Re-run it whenever
+6. Run `uvx atlan-application-sdk-conformance==<version> gen-contract-ledger` to
+   write `contract_schema.lock.json`, the ledger of the entrypoint contract's
+   fields. Without it conformance reports every field as B006. `<version>` is the
+   conformance version that runs `detect` in CI (the B006 finding prints this exact
+   command); pin it rather than `uv run`, which uses the app's locked version and
+   can write a ledger the newer checker still rejects. Re-run it whenever
    `contract/app.pkl` changes.
