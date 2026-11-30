@@ -662,7 +662,7 @@ class TestS3AssumeRole:
             "bindings.aws.s3",
             {
                 "bucket": "b",
-                "region": "us-east-1",
+                "region": "eu-south-2",
                 "assumeRoleArn": "arn:aws:iam::123:role/MyRole",
                 "sessionName": "my-session",
             },
@@ -678,6 +678,35 @@ class TestS3AssumeRole:
         config = call_kwargs.get("config") or {}
         assert "aws_access_key_id" not in config
         assert "aws_secret_access_key" not in config
+
+    @patch("application_sdk.storage._credential_providers.make_s3_assume_role_provider")
+    @patch("obstore.store.S3Store")
+    def test_assume_role_fallback_region_is_the_store_region_from_env(
+        self,
+        mock_s3_cls: MagicMock,
+        mock_factory: MagicMock,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+    ) -> None:
+        # No metadata.region: the store's region comes from AWS_REGION, and
+        # boto3 would resolve a different one from AWS_DEFAULT_REGION. The STS
+        # fallback must be the region the store actually uses.
+        monkeypatch.setenv("AWS_REGION", "eu-south-2")
+        monkeypatch.setenv("AWS_DEFAULT_REGION", "eu-west-1")
+        mock_s3_cls.return_value = MagicMock()
+        mock_factory.return_value = MagicMock()
+
+        components_dir = _write_component(
+            tmp_path,
+            "objectstore",
+            "bindings.aws.s3",
+            {"bucket": "b", "assumeRoleArn": "arn:aws:iam::123:role/MyRole"},
+        )
+        create_store_from_binding("objectstore", components_dir=components_dir)
+
+        assert mock_factory.call_args.kwargs["fallback_region"] == "eu-south-2"
+        config = mock_s3_cls.call_args.kwargs.get("config") or {}
+        assert config.get("aws_region") == "eu-south-2"
 
     @pytest.mark.parametrize(
         ("external_id", "expected"),
@@ -773,6 +802,9 @@ class TestS3AssumeRole:
 
     @patch.dict(os.environ, {"AWS_REGION": "ap-south-1"}, clear=False)
     @patch(
+        "application_sdk.storage._credential_providers._RegionFallbackStsCredentialProvider"
+    )
+    @patch(
         "application_sdk.storage._credential_providers._UtcExpiryStsCredentialProvider"
     )
     @patch("boto3.Session")
@@ -782,6 +814,7 @@ class TestS3AssumeRole:
         mock_s3_cls: MagicMock,
         mock_session_cls: MagicMock,
         mock_sts_cls: MagicMock,
+        mock_fallback_cls: MagicMock,
         tmp_path: Path,
     ) -> None:
         # resolved_region (env fallback here) still lands on the S3 store's own
@@ -789,7 +822,9 @@ class TestS3AssumeRole:
         # for opt-in AWS regions (e.g. me-central-1).
         mock_s3_cls.return_value = MagicMock()
         mock_sts_cls.return_value = MagicMock()
-        mock_session_cls.return_value = MagicMock()
+        mock_fallback_cls.return_value = MagicMock()
+        # A pod whose region comes only from AWS_REGION: boto3 resolves none.
+        mock_session_cls.return_value = MagicMock(region_name=None)
 
         components_dir = _write_component(
             tmp_path,
@@ -800,7 +835,9 @@ class TestS3AssumeRole:
         create_store_from_binding("objectstore", components_dir=components_dir)
 
         assert mock_s3_cls.call_args.kwargs["config"]["aws_region"] == "ap-south-1"
-        session_kwargs = mock_session_cls.call_args.kwargs
+        # The base session carries no region; resolved_region only ever
+        # reaches STS as a separate fallback session.
+        session_kwargs = mock_session_cls.call_args_list[0].kwargs
         assert "region_name" not in session_kwargs
 
 

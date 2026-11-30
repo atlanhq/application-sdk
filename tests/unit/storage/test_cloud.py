@@ -211,7 +211,7 @@ class TestFromCredentials:
                 "extra": {
                     "s3_bucket": "customer-cross-account-bucket",
                     "aws_role_arn": "arn:aws:iam::222222222222:role/CrossAccount",
-                    "region": "us-east-1",
+                    "region": "eu-south-2",
                 },
             }
         )
@@ -233,11 +233,15 @@ class TestFromCredentials:
         assert "aws_role_session_name" not in config
         # Region stays on the S3 store's config. It is never the base STS
         # session's region (that broke AssumeRole for opt-in regions); it is
-        # a separate fallback session, tried before the global endpoint.
-        assert config.get("aws_region") == "us-east-1"
+        # a separate session tried first, then us-east-1's regional endpoint
+        # (never the global one).
+        assert config.get("aws_region") == "eu-south-2"
         session_calls = [c.kwargs for c in mock_session_cls.call_args_list]
         assert "region_name" not in session_calls[0]
-        assert session_calls[1].get("region_name") == "us-east-1"
+        assert [c.get("region_name") for c in session_calls[1:]] == [
+            "eu-south-2",
+            "us-east-1",
+        ]
         sessions = mock_fallback_cls.call_args.args[0]
         assert len(sessions) == 2
 

@@ -82,6 +82,15 @@ _STS_ENDPOINT_FALLBACK_CODES = frozenset(
     {"InvalidClientTokenId", "RegionDisabledException"}
 )
 
+#: STS region tried after the bucket's region when the caller has no ambient
+#: region. A regional endpoint, never the global one: the global endpoint
+#: issues version 1 session tokens by default (``GlobalEndpointTokenVersion``),
+#: which S3 in an opt-in region rejects with ``InvalidToken``, while every
+#: regional endpoint issues version 2 tokens, valid in every region.
+#: ``us-east-1`` is enabled by default in every account, so the caller can
+#: always reach it.
+_STS_DEFAULT_REGIONAL_FALLBACK = "us-east-1"
+
 
 class _RegionFallbackStsCredentialProvider(_UtcExpiryStsCredentialProvider):
     """``AssumeRole`` against an ordered list of STS endpoints.
@@ -163,16 +172,18 @@ def make_s3_assume_role_provider(
       the pod's ``AWS_REGION``): STS is
       called there first, then in *fallback_region*.
     * The session has no region: STS is called in *fallback_region* first,
-      then on the session default (the global endpoint). The global endpoint
-      can issue a session token that S3 in an opt-in region rejects with
-      ``InvalidToken``, while STS in an opt-in region the caller's account
-      has not enabled rejects the call with ``InvalidClientTokenId``. Trying
-      the bucket's region first and falling back covers both.
+      then in ``us-east-1`` (its regional endpoint, not the global one). STS
+      in an opt-in region the caller's account has not enabled rejects the
+      call with ``InvalidClientTokenId``; the global endpoint would serve it
+      but issues a version 1 session token that S3 in an opt-in region
+      rejects with ``InvalidToken``. A regional endpoint always issues a
+      version 2 token, valid in every region, so both cases get a usable
+      credential.
 
     The next endpoint is tried only on ``InvalidClientTokenId`` or
     ``RegionDisabledException``; the endpoint that works is kept for later
-    refreshes. When *fallback_region* is unset or equals the session's region,
-    the provider is the plain single-endpoint one.
+    refreshes. When *fallback_region* is unset, or both endpoints are the same
+    region, the provider is the plain single-endpoint one.
     """
     session_kwargs: dict[str, Any] = {}
     if region:
@@ -202,21 +213,25 @@ def make_s3_assume_role_provider(
         session = boto3.Session(
             **{**session_kwargs, "region_name": os.environ["AWS_REGION"]}
         )
-    ambient_region = session.region_name
-    if fallback_region == ambient_region:
-        return _UtcExpiryStsCredentialProvider(session, **sts_kwargs)
-
-    regional_session = boto3.Session(
-        **{**session_kwargs, "region_name": fallback_region}
-    )
     # With an ambient region (the pod's own region, or an explicit *region*)
     # its regional endpoint is tried first: a caller can always reach STS in
     # the region it runs in. Without one, the bucket's regional endpoint goes
-    # first, ahead of the session default (the global endpoint), because the
-    # global endpoint can issue a token that an opt-in region's S3 rejects.
-    sessions = (
-        [session, regional_session] if ambient_region else [regional_session, session]
-    )
+    # first, then us-east-1's regional endpoint — never the session default
+    # (the global endpoint), whose version 1 token an opt-in region's S3
+    # rejects after AssumeRole has already succeeded, too late to fall back.
+    if session.region_name:
+        regions = [session.region_name, fallback_region]
+    else:
+        regions = [fallback_region, _STS_DEFAULT_REGIONAL_FALLBACK]
+    regions = list(dict.fromkeys(regions))
+    sessions = [
+        session
+        if region == session.region_name
+        else boto3.Session(**{**session_kwargs, "region_name": region})
+        for region in regions
+    ]
+    if len(sessions) == 1:
+        return _UtcExpiryStsCredentialProvider(sessions[0], **sts_kwargs)
     return _RegionFallbackStsCredentialProvider(sessions, **sts_kwargs)
 
 

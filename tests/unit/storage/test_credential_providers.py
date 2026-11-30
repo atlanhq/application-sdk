@@ -339,23 +339,44 @@ class TestS3AssumeRoleStsEndpointOrder:
         assert not isinstance(provider, _RegionFallbackStsCredentialProvider)
         assert provider.session.region_name is None  # global endpoint, as before
 
-    def test_no_ambient_region_tries_bucket_region_before_global(
+    def test_no_ambient_region_never_falls_back_to_global(
         self, no_ambient_region: None
     ) -> None:
-        # Pod with no AWS_REGION, bucket in an opt-in region.
+        # Pod with no AWS_REGION, bucket in an opt-in region. The fallback is
+        # us-east-1's regional endpoint: the global endpoint's default v1
+        # token is rejected by an opt-in region's S3 after AssumeRole has
+        # already succeeded, too late to try another endpoint.
         provider = make_s3_assume_role_provider(
             role_arn=ROLE_ARN, fallback_region="eu-south-2"
         )
         assert isinstance(provider, _RegionFallbackStsCredentialProvider)
-        assert [s.region_name for s in provider._sessions] == ["eu-south-2", None]
+        assert [s.region_name for s in provider._sessions] == [
+            "eu-south-2",
+            "us-east-1",
+        ]
         # Static keys, so building the client never walks the credential
         # chain (IMDS) — sockets are blocked in unit tests.
-        sts = provider.session.client(
-            "sts", aws_access_key_id="test", aws_secret_access_key="test"
-        )
-        assert sts.meta.endpoint_url == "https://sts.eu-south-2.amazonaws.com"
+        endpoints = [
+            s.client(
+                "sts", aws_access_key_id="test", aws_secret_access_key="test"
+            ).meta.endpoint_url
+            for s in provider._sessions
+        ]
+        assert endpoints == [
+            "https://sts.eu-south-2.amazonaws.com",
+            "https://sts.us-east-1.amazonaws.com",
+        ]
         # Store region stays the bucket's region.
         assert provider.config == {"region": "eu-south-2"}
+
+    def test_no_ambient_region_us_east_1_bucket_is_single_regional_endpoint(
+        self, no_ambient_region: None
+    ) -> None:
+        provider = make_s3_assume_role_provider(
+            role_arn=ROLE_ARN, fallback_region="us-east-1"
+        )
+        assert not isinstance(provider, _RegionFallbackStsCredentialProvider)
+        assert provider.session.region_name == "us-east-1"
 
     def test_ambient_region_goes_first(
         self, no_ambient_region: None, monkeypatch: pytest.MonkeyPatch
@@ -395,57 +416,57 @@ class TestS3AssumeRoleStsEndpointOrder:
         assert provider.kwargs["ExternalId"] == "ext-1"
 
     def test_bucket_region_success_uses_regional_endpoint_only(self) -> None:
-        # Pod and bucket in the same opt-in region: the regional call works
-        # and the global endpoint is never called.
+        # The bucket's regional call works and the fallback endpoint is
+        # never called.
         regional = RegionalFakeSession("eu-south-2")
-        global_ = RegionalFakeSession(None)
+        fallback = RegionalFakeSession("us-east-1")
         provider = _RegionFallbackStsCredentialProvider(
-            [regional, global_], RoleArn=ROLE_ARN, RoleSessionName="s"
+            [regional, fallback], RoleArn=ROLE_ARN, RoleSessionName="s"
         )
 
         credential = provider()
 
         assert credential["token"] == "temp-token"
         assert len(regional.sts.assume_role_calls) == 1
-        assert global_.client_requests == []
+        assert fallback.client_requests == []
 
     @pytest.mark.parametrize(
         "code", ["InvalidClientTokenId", "RegionDisabledException"]
     )
     def test_region_rejection_falls_back_and_is_remembered(self, code: str) -> None:
         # Bucket in an opt-in region the caller's account has not enabled:
-        # STS there rejects the call, the global endpoint serves it, and the
-        # next refresh goes straight to the global endpoint.
+        # STS there rejects the call, us-east-1 serves it, and the next
+        # refresh goes straight to us-east-1.
         regional = RegionalFakeSession("me-central-1", error_code=code)
-        global_ = RegionalFakeSession(None)
+        fallback = RegionalFakeSession("us-east-1")
         provider = _RegionFallbackStsCredentialProvider(
-            [regional, global_], RoleArn=ROLE_ARN, RoleSessionName="s"
+            [regional, fallback], RoleArn=ROLE_ARN, RoleSessionName="s"
         )
 
         assert provider()["access_key_id"] == "ASIA-TEMP"
         assert provider()["access_key_id"] == "ASIA-TEMP"
 
         assert regional.client_requests == ["sts"]  # tried once, then skipped
-        assert len(global_.sts.assume_role_calls) == 2
+        assert len(fallback.sts.assume_role_calls) == 2
 
     def test_other_errors_are_raised_without_fallback(self) -> None:
         # AccessDenied (trust policy, ExternalId) is the same on every
         # endpoint, so it is raised at once.
         regional = RegionalFakeSession("eu-south-2", error_code="AccessDenied")
-        global_ = RegionalFakeSession(None)
+        fallback = RegionalFakeSession("us-east-1")
         provider = _RegionFallbackStsCredentialProvider(
-            [regional, global_], RoleArn=ROLE_ARN, RoleSessionName="s"
+            [regional, fallback], RoleArn=ROLE_ARN, RoleSessionName="s"
         )
 
         with pytest.raises(ClientError, match="AccessDenied"):
             provider()
-        assert global_.client_requests == []
+        assert fallback.client_requests == []
 
     def test_last_endpoint_error_is_raised(self) -> None:
         regional = RegionalFakeSession("eu-south-2", error_code="InvalidClientTokenId")
-        global_ = RegionalFakeSession(None, error_code="InvalidClientTokenId")
+        fallback = RegionalFakeSession("us-east-1", error_code="InvalidClientTokenId")
         provider = _RegionFallbackStsCredentialProvider(
-            [regional, global_], RoleArn=ROLE_ARN, RoleSessionName="s"
+            [regional, fallback], RoleArn=ROLE_ARN, RoleSessionName="s"
         )
 
         with pytest.raises(ClientError, match="InvalidClientTokenId"):

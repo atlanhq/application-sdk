@@ -961,8 +961,9 @@ def _create_s3_store(
             # The bucket's region is a fallback STS endpoint, not the session
             # region: STS in an opt-in region the caller's account has not
             # enabled rejects the call (InvalidClientTokenId), while the global
-            # endpoint can issue a token an opt-in region's S3 rejects
-            # (InvalidToken). The provider tries both in a safe order.
+            # endpoint issues a token an opt-in region's S3 rejects
+            # (InvalidToken). The provider tries regional endpoints only, in
+            # a safe order.
             fallback_region=extra.get("region") or None,
             base_access_key=access_key or None,
             base_secret_key=secret_key or None,
