@@ -8,10 +8,10 @@ described in :mod:`application_sdk.testing.e2e._base_config` (FND-4267).
 from __future__ import annotations
 
 import os
-import warnings
 from collections.abc import Awaitable, Callable
 from typing import TYPE_CHECKING, Any
 
+from application_sdk import _deprecation
 from application_sdk.common.task_queue import (
     QUEUE_PREFIX,
     application_name_from_env,
@@ -785,16 +785,19 @@ class _E2ESeedMixin(_E2ETeardownMixin):
         the log line so it is visible in a CI job's captured output where
         nobody is reading Python's warning filter.
         """
-        message = (
-            f"{type(self).__name__}: DatabaseSpec.connector_config_name is "
-            f"deprecated and is removed in "
-            f"v{DATABASE_SPEC_CREDENTIAL_TYPE_REMOVAL_VERSION}. {disposition} "
-            f"Declare the credential-config name once, on the "
-            f"`connector_config_name` ClassVar of the test class (a bundle "
-            f"gets it generated into app/generated/<entrypoint>/_e2e_base.py), "
-            f"and drop it from database_spec()."
+        # The literal must match DATABASE_SPEC_CREDENTIAL_TYPE_REMOVAL_VERSION:
+        # conformance B002/B003 read a removal version only from a literal.
+        message = _deprecation.warn_deprecated(
+            "DatabaseSpec.connector_config_name",
+            "the connector_config_name ClassVar of the test class",
+            "4.0.0",
+            note=f"{type(self).__name__}: {disposition} Declare the "
+            f"credential-config name once, on the `connector_config_name` "
+            f"ClassVar of the test class (a bundle gets it generated into "
+            f"app/generated/<entrypoint>/_e2e_base.py), and drop it from "
+            f"database_spec()",
+            stacklevel=3,
         )
-        warnings.warn(message, DeprecationWarning, stacklevel=3)
         logger.warning("%s", message)
 
     def resolved_connector_config_name(self) -> str:

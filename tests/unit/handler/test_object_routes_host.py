@@ -11,10 +11,12 @@ chart-injected env with the worker's own constructors.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import base64
 import hashlib
 import os
+import string
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -314,6 +316,7 @@ def test_the_worker_refuses_an_unsafe_prefix(prefix: str) -> None:
         "persistent-artifacts",
         "artifacts/apps/redshift/workflows/run-1",
         "connection-cache",
+        "argo-artifacts/default/snowflake/123/current-state",
     ],
 )
 def test_the_worker_refuses_a_prefix_in_a_reserved_tree(prefix: str) -> None:
@@ -321,6 +324,99 @@ def test_the_worker_refuses_a_prefix_in_a_reserved_tree(prefix: str) -> None:
     client, uploaded = _worker()
     response = _worker_upload(client, prefix)
     assert response.status_code == 400
+    assert uploaded == []
+
+
+def _fold_str(node: ast.expr) -> str | None:
+    """*node* as a string when it is a literal or a ``+`` of literals, else
+    ``None``. Adjacent literals are already one ``Constant`` in the AST."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _fold_str(node.left), _fold_str(node.right)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+
+def _sdk_prefix_templates() -> tuple[dict[str, str], list[str]]:
+    """Every ``*_PREFIX_TEMPLATE`` assignment in ``application_sdk``, by
+    ``module:name``, read from the source so a template added anywhere in the
+    package is covered without being listed here.
+
+    Returns the templates whose value resolves to a string, and the places of
+    those that do not (an f-string, a call, another name): those are reported
+    rather than skipped, so a template written in a form the scan cannot read
+    fails CI instead of escaping the reserved-root check."""
+    package = Path(object_routes.__file__).resolve().parents[1]
+    templates: dict[str, str] = {}
+    unresolved: list[str] = []
+    for path in sorted(package.rglob("*.py")):
+        module = path.relative_to(package.parent).as_posix()
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Assign):
+                targets, value = node.targets, node.value
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                targets, value = [node.target], node.value
+            else:
+                continue
+            for target in targets:
+                name = (
+                    target.id
+                    if isinstance(target, ast.Name)
+                    else target.attr
+                    if isinstance(target, ast.Attribute)
+                    else None
+                )
+                if name is None or not name.endswith("_PREFIX_TEMPLATE"):
+                    continue
+                where = f"{module}:{name}"
+                folded = _fold_str(value)
+                if folded is None:
+                    unresolved.append(f"{where} (line {node.lineno})")
+                else:
+                    templates[where] = folded
+    return templates, unresolved
+
+
+_SDK_PREFIX_TEMPLATES, _UNRESOLVED_PREFIX_TEMPLATES = _sdk_prefix_templates()
+
+
+def test_every_sdk_prefix_template_is_a_string_the_scan_can_read() -> None:
+    """A ``*_PREFIX_TEMPLATE`` the scan cannot resolve would never reach the
+    refusal test below. Write it as a string literal (or a ``+`` of literals)."""
+    assert _UNRESOLVED_PREFIX_TEMPLATES == []
+
+
+def test_the_template_scan_finds_the_known_templates() -> None:
+    """The scan below is only a guard if it finds something: pin the
+    templates known today so a scanner that silently matches nothing fails."""
+    names = {where.rsplit(":", 1)[1] for where in _SDK_PREFIX_TEMPLATES}
+    assert {
+        "PERSISTENT_ARTIFACTS_S3_PREFIX_TEMPLATE",
+        "PUBLISH_STATE_PREFIX_TEMPLATE",
+        "STAGING_DATA_PREFIX_TEMPLATE",
+        "CURRENT_STATE_PREFIX_TEMPLATE",
+    } <= names
+
+
+@pytest.mark.parametrize(
+    "template", list(_SDK_PREFIX_TEMPLATES.values()), ids=list(_SDK_PREFIX_TEMPLATES)
+)
+def test_the_worker_refuses_every_sdk_prefix_template_root(template: str) -> None:
+    """A tree the SDK builds from a ``*_PREFIX_TEMPLATE`` is SDK-owned: its
+    root must be in ``_RESERVED_UPLOAD_ROOTS``, or a caller of the upload route
+    can plant a file in it (a connection's ``current-state``, which the
+    publish/diff path lists as state)."""
+    fields = {
+        name: "default/snowflake/123"
+        for _, name, _, _ in string.Formatter().parse(template)
+        if name
+    }
+    prefix = template.format(**fields)
+    client, uploaded = _worker()
+    response = _worker_upload(client, prefix)
+    assert response.status_code == 400, prefix
     assert uploaded == []
 
 

@@ -18,8 +18,8 @@ do-not-edit:   re-run the skill instead of hand-editing
 | Subpackage | Purpose | Exports |
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 84 |
-| `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 59 |
-| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 240 |
+| `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 60 |
+| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 242 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
@@ -864,6 +864,13 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 - **Summary:** The SQL client failed to connect for a reason the classifier does not know.
 - **Defined in:** `application_sdk/clients/sql_errors.py`
 
+#### `SqlClientDependencyMissingError`
+
+- **Import:** `from application_sdk.clients.sql_errors import SqlClientDependencyMissingError`
+- **Signature:** `class SqlClientDependencyMissingError(*, ...)`
+- **Summary:** The SQL client cannot load SQLAlchemy, the database driver, or the dialect.
+- **Defined in:** `application_sdk/clients/sql_errors.py`
+
 #### `SqlClientSourceUnavailableError`
 
 - **Import:** `from application_sdk.clients.sql_errors import SqlClientSourceUnavailableError`
@@ -1426,6 +1433,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `class InvalidSqlFilterValueError(*, ...)`
 - **Summary:** A filter value was refused before SQL substitution on a raw-dict path.
 - **Defined in:** `application_sdk/common/sql_filters_errors.py`
+
+#### `InvalidWorkflowIdError`
+
+- **Import:** `from application_sdk.common.errors import InvalidWorkflowIdError`
+- **Signature:** `class InvalidWorkflowIdError(*, ...)`
+- **Summary:** A caller-supplied workflow ID is not a string, or has a ``.``/``..`` segment.
+- **Defined in:** `application_sdk/common/errors.py`
 
 #### `IOError`
 
@@ -2376,6 +2390,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `validate_filter_regex_syntax(v: Any) -> Any`
 - **Summary:** Reject filter patterns that no regex dialect can compile.
 - **Defined in:** `application_sdk/common/sql_filters.py`
+
+#### `validate_workflow_id`
+
+- **Import:** `from application_sdk.common.dispatch import validate_workflow_id`
+- **Signature:** `validate_workflow_id(workflow_id: object) -> str`
+- **Summary:** Return *workflow_id* if it is safe to compose into a run's paths.
+- **Defined in:** `application_sdk/common/dispatch.py`
 
 #### `wait_for_pod_to_get_replaced`
 

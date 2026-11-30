@@ -142,6 +142,16 @@ bootstrap_managed = [
   ".github/workflows/e2e-tests-feature.yaml",
   # Never bootstrap-managed: a hand-written weekly uv-upgrade job Renovate replaces.
   ".github/workflows/update-deps.yml",
+  # Never bootstrap-managed: hand-added callers of the mothership reviewers the
+  # connector reviewer replaces; bootstrap only removes them (see render.py).
+  ".github/workflows/security-review.yml",
+  ".github/workflows/security-review-agent.yml",
+  ".github/workflows/code-review-agent.yml",
+  # Never bootstrap-managed: hand-added per-repo AI reviewers; bootstrap only
+  # removes them (see render.py).
+  ".github/workflows/claude-review.yml",
+  ".github/workflows/claude-code-review.yml",
+  ".github/workflows/codex-review.yml",
   ".github/dependabot.yml",
   ".github/dependabot.yaml",
   ".github/actions/run-conformance-detect/**",

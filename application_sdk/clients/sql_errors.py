@@ -15,6 +15,7 @@ from application_sdk.errors.leaves import (
     AuthError,
     InternalError,
     InvalidInputError,
+    PreconditionError,
     SourceUnavailableError,
     UnimplementedError,
 )
@@ -30,6 +31,7 @@ __all__ = [
     "SqlClientConfigError",
     "SqlClientConnectTimeoutError",
     "SqlClientConnectUnclassifiedError",
+    "SqlClientDependencyMissingError",
     "SqlClientSourceUnavailableError",
     "SqlCredentialsParseError",
     "SqlDuplicateColumnError",
@@ -115,6 +117,37 @@ class SqlClientConnectUnclassifiedError(InternalError):
     message: str = "SQL client failed to connect for an unclassified reason"
     component: str | None = "sql_client"
     classification_pending: bool = True
+
+
+@dataclass(kw_only=True)
+class SqlClientDependencyMissingError(PreconditionError):
+    """The SQL client cannot load SQLAlchemy, the database driver, or the dialect.
+
+    A packaging mistake, not a connectivity failure: the app was installed
+    without the ``atlan-application-sdk[sql]`` extra, without the driver
+    package its connection string names (``psycopg``, ``pymysql``, ...), or
+    with a dialect name SQLAlchemy has no plugin for. Nothing was sent to the
+    source, so host, firewall and credentials are not the problem.
+
+    ``PRECONDITION`` rather than ``DEPENDENCY_UNAVAILABLE``: nothing is down and
+    no retry helps, an install or a fix to the app has to happen first.
+    ``APP_OWNER`` because the app's packaging and ``DB_CONFIG`` are what is
+    wrong, which the user filling in the connection form cannot change.
+
+    Attributes:
+        missing_module: The module that failed to import, or None for a
+            dialect SQLAlchemy has no plugin for.
+    """
+
+    code: ClassVar[str] = "PRECONDITION_SQL_CLIENT_DEPENDENCY_MISSING"
+    audience: ClassVar[Audience] = Audience.APP_OWNER
+    message: str = "SQL client dependency is not installed"
+    suggested_action: str | None = (
+        "Install the atlan-application-sdk[sql] extra and the driver package "
+        "for the connection string's dialect, and check the dialect name in "
+        "the client's DB_CONFIG template."
+    )
+    missing_module: str | None = None
 
 
 @dataclass(kw_only=True)

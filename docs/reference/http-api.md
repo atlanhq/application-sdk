@@ -213,6 +213,7 @@ POST /workflows/v1/start?entrypoint=extract-metadata
 
 - `400 {"detail": "Invalid entrypoint."}` — `?entrypoint=<name>` does not match any registered entry point.
 - `400 {"detail": "entrypoint is required for this app."}` — multi-entry-point app called without `?entrypoint=`.
+- `400 {"detail": "Invalid workflow_id: it must be a string with no '.' or '..' path segments"}` — the optional body `workflow_id` is present but not a string (`null` included), or has a `.` or `..` segment (split on `/` and `\`). The ID is a segment of the run's object-store prefix and scratch directory, so such a segment would move them out of the run's own tree. A `/` on its own is allowed.
 - `503 {"detail": "Workflow execution not configured. Set ATLAN_TEMPORAL_HOST."}` — Temporal is not configured (missing `ATLAN_TEMPORAL_HOST`).
 
 ---
@@ -372,7 +373,7 @@ Same manifest, with the inputs in the request body instead of the query string. 
 
 Upload a file to be used as workflow input (e.g. CSV for file-based connectors).
 
-**Request body:** `multipart/form-data` with a `file` field, and optional `filename`, `prefix` and `contentType` fields. `prefix` (default `workflow_file_upload`) is the object-store prefix the file is stored under, as `{prefix}/{uuid}.{ext}`. It must be relative `/`-separated segments of letters, digits, `_`, `-` and `.`, with no `.` or `..` segment, at most 256 characters. On the worker it is kept as given but may not start with an SDK-owned root (`persistent-artifacts`, `artifacts`, `connection-cache`); on the consolidated API host it is placed under `persistent-artifacts/apps/{app}/uploads/`.
+**Request body:** `multipart/form-data` with a `file` field, and optional `filename`, `prefix` and `contentType` fields. `prefix` (default `workflow_file_upload`) is the object-store prefix the file is stored under, as `{prefix}/{uuid}.{ext}`. It must be relative `/`-separated segments of letters, digits, `_`, `-` and `.`, with no `.` or `..` segment, at most 256 characters. On the worker it is kept as given but may not start with an SDK-owned root (`persistent-artifacts`, `artifacts`, `connection-cache`, `argo-artifacts`); on the consolidated API host it is placed under `persistent-artifacts/apps/{app}/uploads/`.
 
 **Error responses:**
 

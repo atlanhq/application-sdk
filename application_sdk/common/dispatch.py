@@ -17,12 +17,20 @@ from typing import Any, Protocol
 
 from pydantic import ValidationError
 
+from application_sdk.common.errors import InvalidWorkflowIdError
+
 __all__ = [
     "canonical_workflow_type",
     "EntryPointIdentity",
     "resolve_dispatch_workflow_id",
     "StampFailurePolicy",
+    "validate_workflow_id",
 ]
+
+# Both separators: a backslash is the path separator on Windows workers, and
+# ``normalize_key`` turns it into ``/`` in a store key.
+_SEGMENT_SEPARATORS = ("/", "\\")
+_DOT_SEGMENTS = frozenset({".", ".."})
 
 
 class EntryPointIdentity(Protocol):
@@ -48,6 +56,37 @@ def canonical_workflow_type(app_name: str, ep: EntryPointIdentity) -> str:
     ``{app-name}:{entry-point-name}`` for every explicit ``@entrypoint``.
     """
     return app_name if ep.implicit else f"{app_name}:{ep.name}"
+
+
+def validate_workflow_id(workflow_id: object) -> str:
+    """Return *workflow_id* if it is safe to compose into a run's paths.
+
+    The workflow ID is a segment of the run prefix
+    (``artifacts/apps/{app}/workflows/{workflow_id}/{run_id}``) that names
+    both the run's object-store keys and its local scratch directory. A ``.``
+    or ``..`` segment (split on ``/`` and ``\\``) would resolve that prefix
+    out of the run's own tree, into another run's or another app's, so it is
+    refused. A ``/`` on its own is allowed: it nests the prefix deeper inside
+    the app's tree and never leaves it.
+
+    Args:
+        workflow_id: The caller-supplied workflow ID.
+
+    Returns:
+        The same ID, unchanged.
+
+    Raises:
+        InvalidWorkflowIdError: If the ID is not a string, or has a ``.`` or
+            ``..`` segment. The value is never put in the error.
+    """
+    if not isinstance(workflow_id, str):
+        raise InvalidWorkflowIdError()
+    segments = [workflow_id]
+    for sep in _SEGMENT_SEPARATORS:
+        segments = [part for segment in segments for part in segment.split(sep)]
+    if _DOT_SEGMENTS.intersection(segments):
+        raise InvalidWorkflowIdError()
+    return workflow_id
 
 
 class StampFailurePolicy(StrEnum):
@@ -91,6 +130,10 @@ def resolve_dispatch_workflow_id(
     ``{app_name}-{short_id}`` instead. Either way the resolved ID is stamped
     back onto ``input_data.workflow_id``.
 
+    A caller-supplied ID is checked by :func:`validate_workflow_id` first, on
+    both dispatch paths, so one with a ``..`` segment never reaches Temporal
+    or the run's paths.
+
     Unlike the correlation stamp there is no memo fallback, so a rejected
     stamp cannot be repaired: that run's field diverges from its dispatch ID,
     which is exactly the shape this function exists to rule out. The two
@@ -104,13 +147,28 @@ def resolve_dispatch_workflow_id(
     from the body before validation, so the field is always at its ``""``
     default there unless a subclass declares another), and an input without
     ``config_hash`` (every real ``Input`` has it).
+
+    Raises:
+        InvalidWorkflowIdError: If the caller-supplied ID is not a string or
+            has a ``.`` or ``..`` segment (:func:`validate_workflow_id`).
     """
     # Coerced rather than compared: an untyped caller passing a bare string
     # gets a loud ValueError on an unknown value, where ``is`` would have
     # quietly fallen through to the *less* strict branch.
     policy = StampFailurePolicy(on_stamp_failure)
-    workflow_id = explicit_workflow_id or getattr(input_data, "workflow_id", "")
-    if not workflow_id:
+    # A value that is not a string is refused before the truthiness fallback
+    # below, so a falsey one (``0``, ``False``, ``None`` from a JSON body)
+    # cannot pass as "absent" and dispatch under a minted ID. The workflow ID
+    # identifies the run, so a null is refused, not read as "mint one". Only
+    # ``""`` (the field's default) is absent.
+    input_workflow_id = getattr(input_data, "workflow_id", "")
+    for supplied in (explicit_workflow_id, input_workflow_id):
+        if not isinstance(supplied, str):
+            raise InvalidWorkflowIdError()
+    workflow_id = explicit_workflow_id or input_workflow_id
+    if workflow_id:
+        validate_workflow_id(workflow_id)
+    else:
         from uuid import uuid4  # noqa: PLC0415 — stdlib uuid; lazy use
 
         config_hash = (

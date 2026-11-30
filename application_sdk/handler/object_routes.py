@@ -141,11 +141,16 @@ def valid_upload_prefix(prefix: str) -> bool:
 #: First segments a worker refuses in an upload prefix: the object-store trees
 #: the SDK itself writes, in the bucket every app on the tenant shares. Apps'
 #: configs and state live under ``persistent-artifacts/apps/<app>/``, run
-#: outputs under ``artifacts/apps/<app>/``, and connector caches under
-#: ``connection-cache/``, each listed and read back by its owner. The host needs
-#: no such list: it puts every upload under the app's own namespace.
+#: outputs under ``artifacts/apps/<app>/``, connector caches under
+#: ``connection-cache/``, and each connection's published current state under
+#: ``argo-artifacts/<connection_qn>/current-state``
+#: (``PublishInputMixin.CURRENT_STATE_PREFIX_TEMPLATE``), each listed and read
+#: back by its owner. The root of every SDK ``*_PREFIX_TEMPLATE`` constant
+#: must be here; ``tests/unit/handler/test_object_routes_host.py`` fails
+#: when a new template's root is missing. The host needs no such list: it puts
+#: every upload under the app's own namespace.
 _RESERVED_UPLOAD_ROOTS = frozenset(
-    {"persistent-artifacts", "artifacts", "connection-cache"}
+    {"persistent-artifacts", "artifacts", "connection-cache", "argo-artifacts"}
 )
 
 

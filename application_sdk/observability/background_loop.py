@@ -11,8 +11,9 @@ flushes at exit.
 Now one daemon thread (``atlan-observability-loop``) runs one loop, started on
 first use. Long-lived work is started with :meth:`ObservabilityLoop.start`,
 which returns a :class:`BackgroundTask` handle. :meth:`ObservabilityLoop.shutdown`
-runs once at interpreter exit (``atexit``) and stops everything within one
-bound, ``OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS``:
+runs once at interpreter exit (a threading-exit hook, see the end of this
+module) and stops everything within one bound,
+``OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS``:
 
 1. started tasks are cancelled once each, in ascending ``stop_order`` stages:
    a stage is cancelled only after the one before it has finished. The
@@ -42,6 +43,10 @@ from __future__ import annotations
 import asyncio
 import atexit
 import concurrent.futures
+
+# Imported here, not left to ``concurrent.futures``' lazy loading: its
+# threading-exit hook must be registered before ours (see the end of the module).
+import concurrent.futures.thread  # noqa: F401
 import logging
 import os
 import threading
@@ -368,7 +373,11 @@ def register_after_fork(
 
 
 def _after_fork_in_child() -> None:
+    global _exit_flushes_lock
     observability_loop._reset_after_fork()
+    # Another parent thread may have held it at the fork; the child's exit hook
+    # would then wait on it forever.
+    _exit_flushes_lock = threading.Lock()
     for callback in [*_after_fork_resets, *_after_fork_restarts]:
         try:
             callback()
@@ -380,11 +389,69 @@ def _after_fork_in_child() -> None:
 #: The process-wide observability loop.
 observability_loop = ObservabilityLoop()
 
+# Exit-time flushes that upload, other than the loop's own (the OTel metric
+# reader's last export). See ``_run_exit_flushes``.
+_exit_flushes: list[Callable[[], object]] = []
+_exit_flushes_lock = threading.Lock()
+
+
+def _register_exit_flush(callback: Callable[[], object]) -> None:
+    """Run *callback* at interpreter exit, while thread pools still accept work.
+
+    For a final flush that uploads to the object store, which reads its file
+    through ``run_in_thread``: plain ``atexit`` runs too late for it (see
+    ``_run_exit_flushes``). Callbacks run in reverse registration order, before
+    the observability loop shuts down; one registered while the exit flushes
+    are already running (a sink first built inside a final flush) runs after
+    the loop shutdown. Callbacks must not raise. SDK-internal.
+    """
+    with _exit_flushes_lock:
+        _exit_flushes.append(callback)
+
+
+def _drain_exit_flushes() -> None:
+    while True:
+        with _exit_flushes_lock:
+            if not _exit_flushes:
+                return
+            callback = _exit_flushes.pop()
+        try:
+            callback()
+        # conformance: ignore[E004] shutdown path; one failed final flush must not stop the rest or exit
+        except Exception:
+            logging.warning("Observability exit flush failed", exc_info=True)
+
+
+def _run_exit_flushes() -> None:
+    """Every final observability flush, then the loop shutdown. Idempotent.
+
+    Registered with ``threading._register_atexit``, not ``atexit``: interpreter
+    exit runs ``threading._shutdown`` before any ``atexit`` handler, and
+    ``concurrent.futures.thread`` hooks into it to refuse every later
+    ``ThreadPoolExecutor.submit`` ("cannot schedule new futures after
+    interpreter shutdown"). From ``atexit``, the final flush's upload
+    (``run_in_thread`` file reads) and OpenTelemetry's resource detection both
+    failed, so a short-lived script ended on a traceback and lost its last
+    batch (FND-5464). Threading-exit hooks run in reverse registration order,
+    and ``concurrent.futures.thread`` is imported at the top of this module, so
+    this hook runs before the pools close.
+    """
+    _drain_exit_flushes()
+    observability_loop.shutdown()
+    _drain_exit_flushes()
+
+
 # The background thread is a daemon, which interpreter exit stops where it
-# stands; give the final flushes one bounded window first. atexit runs
-# handlers in reverse registration order, so handlers registered after this
-# import (none of the sinks need one any more) run before it.
-atexit.register(observability_loop.shutdown)
+# stands; give the final flushes one bounded window first.
+# ``threading._register_atexit`` is CPython-internal (3.9+), so ``atexit`` stays
+# as the backstop; ``_run_exit_flushes`` is idempotent, so its second run is a
+# no-op.
+_register_threading_atexit: Callable[[Callable[[], object]], None] | None = getattr(
+    threading, "_register_atexit", None
+)
+if _register_threading_atexit is not None:
+    _register_threading_atexit(_run_exit_flushes)
+atexit.register(_run_exit_flushes)
 
 # ``os.register_at_fork`` does not exist on Windows, which has no fork.
 if hasattr(os, "register_at_fork"):

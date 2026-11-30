@@ -918,7 +918,7 @@ await self.upload(UploadInput(local_path="output/"))
 
 ### Local development with credentials
 
-For production-equivalent local testing, run the Dapr sidecar (`uv run poe start-deps`) and let the app pick it up automatically via `DAPR_HTTP_PORT`. For quick local runs without a sidecar, pass credentials directly — `run_dev_combined` auto-provisions them via the local vault:
+For local runs, use `run_dev_combined`. It starts its own embedded `daprd` and in-process Temporal, and auto-provisions the credentials you pass into the local vault:
 
 ```python
 from application_sdk.main import run_dev_combined
@@ -929,6 +929,8 @@ asyncio.run(run_dev_combined(
                  "username": "dev", "password": "test-value"},
 ))
 ```
+
+To mirror production instead, run Temporal and the SDK-pinned `daprd` yourself and start the app with `DAPR_HTTP_PORT` and `DAPR_GRPC_PORT` set; see [Getting Started](guides/getting-started.md#optional-run-against-external-dapr-temporal).
 
 ---
 
