@@ -18,6 +18,7 @@ from typing import (
     TYPE_CHECKING,
     Any,
     ClassVar,
+    Generic,
     Literal,
     Never,
     ParamSpec,
@@ -166,6 +167,15 @@ _STORE_TRANSFER_MAX_INTERVAL_SECONDS = 60
 T = TypeVar("T")
 _P = ParamSpec("_P")
 HT = TypeVar("HT", bound=HeartbeatDetails)
+
+# What ``run()`` takes and returns. No defaults on purpose: a bare ``App``
+# subclass leaves both unsolved, so ``run(self, input: MyInput) -> MyOutput``
+# is a legal override under pyright ``standard``. A default (``Input``) would
+# fix the base parameter at ``Input`` again and every narrowed override would
+# be ``reportIncompatibleMethodOverride`` once more. Subclass
+# ``App[MyInput, MyOutput]`` to have the override checked against both.
+_RunInputT = TypeVar("_RunInputT", bound=Input)
+_RunOutputT = TypeVar("_RunOutputT", bound=Output)
 
 # BLDX-878: inter-app calls deactivated pending review.
 # TChildInput = TypeVar("TChildInput", bound=Input)
@@ -1000,7 +1010,7 @@ def _require_aliases_not_expired(cls: type, app_name: str) -> None:
         )
 
 
-class App(ABC):
+class App(ABC, Generic[_RunInputT, _RunOutputT]):
     """Base class for all Apps.
 
     Apps are the fundamental unit of execution in Application SDK.
@@ -1024,6 +1034,12 @@ class App(ABC):
                 # run() is deterministic - only call tasks
                 result = await self.fetch_data(FetchInput(url=input.url))
                 return MyOutput(data=result.data)
+
+    ``run()`` takes the app's own ``Input`` subclass and returns its own
+    ``Output`` subclass; that override type-checks on a bare ``App``.
+    Subclass ``App[MyInput, MyOutput]`` instead to have pyright check the
+    override against those two types. Runtime contract validation is the same
+    either way.
 
     Override class attributes when needed::
 
@@ -1693,7 +1709,7 @@ class App(ABC):
         """Get the execution ID from current task context."""
         return _get_execution_id_from_task()
 
-    async def run(self, input: Input) -> Output:
+    async def run(self, input: _RunInputT) -> _RunOutputT:
         """Execute the App with the given input.
 
         This is the main entry point for App logic. Implement this method

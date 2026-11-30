@@ -658,9 +658,7 @@ class SqlApp(_SqlPrimeAuthMixin, _SqlFinalizeMixin, App):
     # run() — default orchestration
     # =====================================================================
 
-    async def run(  # pyright: ignore[reportIncompatibleMethodOverride]
-        self, input: ExtractionInput
-    ) -> _ExtractionOutput:
+    async def run(self, input: ExtractionInput) -> _ExtractionOutput:
         """Default extraction orchestration.
 
         1. Resolve credentials
