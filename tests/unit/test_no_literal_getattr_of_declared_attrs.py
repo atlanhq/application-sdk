@@ -15,8 +15,10 @@ This scan flags ``getattr(<recv>, "<name>", ...)`` and ``hasattr(<recv>,
   and can be absent on an unregistered class, so a defaulted probe of one is
   meaningful and is left alone.
 * ``<recv>`` holds an App class or an Input: it is named ``app_cls`` /
-  ``app_class`` (or is ``<x>.app_cls``), or it is a parameter whose annotation
-  names ``App`` or ``Input``.
+  ``app_class`` (or is ``<x>.app_cls``), or it is a parameter or annotated local
+  (``x: Input = ...``) whose annotation names ``App`` or ``Input``. A local the
+  scan cannot see the type of is out of reach, so annotate a local that holds
+  an App class or an Input.
 
 A function decorated ``@deprecated`` is exempt: a compatibility shim keeps its
 old signature, which may accept any class, and a typed read there would break
@@ -58,15 +60,24 @@ def _is_deprecated(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
     return False
 
 
-def _typed_params(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> frozenset[str]:
+def _typed_names(fn: ast.FunctionDef | ast.AsyncFunctionDef) -> frozenset[str]:
+    """Parameters and annotated locals of ``fn`` typed as an App or Input."""
     args = fn.args
     every = [*args.posonlyargs, *args.args, *args.kwonlyargs]
-    return frozenset(
+    names = {
         a.arg
         for a in every
         if a.annotation is not None
         and _TYPED_ANNOTATION.search(ast.unparse(a.annotation))
+    }
+    names.update(
+        node.target.id
+        for node in ast.walk(fn)
+        if isinstance(node, ast.AnnAssign)
+        and isinstance(node.target, ast.Name)
+        and _TYPED_ANNOTATION.search(ast.unparse(node.annotation))
     )
+    return frozenset(names)
 
 
 def _holds_app_or_input(recv: ast.expr, typed: frozenset[str]) -> bool:
@@ -83,7 +94,7 @@ def find_literal_reads(source: str, declared: frozenset[str]) -> list[str]:
     for fn in ast.walk(tree):
         if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
             continue
-        params = _typed_params(fn)
+        params = _typed_names(fn)
         deprecated = _is_deprecated(fn)
         for node in ast.walk(fn):
             if deprecated:
@@ -130,6 +141,8 @@ _DECLARED = frozenset({"preflight_gate_mode", "summary"})
         'def f(m):\n    return getattr(m.app_cls, "preflight_gate_mode", None)\n',
         'def f(x: type[App] | None):\n    return getattr(x, "preflight_gate_mode")\n',
         'def f(x: "Input"):\n    return hasattr(x, "summary")\n',
+        # An annotated local, as in the event route's ``input_data: Input = ...``.
+        'def f(t):\n    d: Input = t()\n    return getattr(d, "summary", "")\n',
     ],
 )
 def test_the_scan_flags_a_literal_read(source: str) -> None:

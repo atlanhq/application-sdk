@@ -41,6 +41,7 @@ if TYPE_CHECKING:
     from temporalio.client import Client
 
     from application_sdk.app.base import App
+    from application_sdk.contracts.base import Input
     from application_sdk.handler.service import WorkflowClientConfig
 
 __all__ = [
@@ -158,7 +159,7 @@ async def _start_event_workflow(
         raise TypeError(f"event body is a {type(body).__name__}, not a JSON object")
     envelope = cast("dict[str, Any]", body)
     event_data = envelope.get("data", envelope)
-    input_data = (
+    input_data: Input = (
         input_type(**event_data) if isinstance(event_data, dict) else input_type()
     )
 
