@@ -1098,15 +1098,23 @@ class TestCliStartupErrors:
     )
 
     @staticmethod
-    def _run_cli(cwd: Any, *args: str) -> Any:
+    def _run_cli(cwd: Any, *args: str, env_extra: dict[str, str] | None = None) -> Any:
         import subprocess  # noqa: PLC0415 — only these tests spawn a process
 
         env = {
             k: v
             for k, v in os.environ.items()
-            if k not in {"DAPR_HTTP_PORT", "DAPR_GRPC_PORT", "ATLAN_APP_MODULE"}
+            if k
+            not in {
+                "DAPR_HTTP_PORT",
+                "DAPR_GRPC_PORT",
+                "ATLAN_APP_MODULE",
+                "ATLAN_LOG_LEVEL",
+                "LOG_LEVEL",
+            }
         }
         env["PYTHONPATH"] = str(cwd)
+        env.update(env_extra or {})
         # The same main() that the application-sdk console script calls.
         return subprocess.run(  # noqa: S603 — fixed argv: this interpreter + a literal probe
             [
@@ -1152,6 +1160,15 @@ class TestCliStartupErrors:
         assert result.returncode == 1
         assert "Dapr sidecar not detected" in result.stderr
         assert "Traceback" not in result.stderr
+
+    def test_debug_level_shows_the_hidden_traceback(self, tmp_path: Any) -> None:
+        """ATLAN_LOG_LEVEL=DEBUG is the documented way to see the traceback."""
+        result = self._run_cli(
+            tmp_path, "--app", "nomodule:X", env_extra={"ATLAN_LOG_LEVEL": "DEBUG"}
+        )
+        assert result.returncode == 1
+        assert "Discovery error traceback" in result.stdout
+        assert "Traceback" in result.stdout
 
     def test_app_module_crash_keeps_its_traceback(self, tmp_path: Any) -> None:
         """An app module that raises on import shows the frames in the app's code."""

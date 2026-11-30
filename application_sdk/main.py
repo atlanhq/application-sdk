@@ -1264,7 +1264,8 @@ def _log_startup_error(label: str, exc: ValueError | AppError) -> None:
 
     Bad config, an ``--app`` path that does not resolve and a missing Dapr
     sidecar are the operator's to fix, and the message says how. The SDK
-    frames above it only bury that line, so the traceback goes to DEBUG. An
+    frames above it only bury that line, so the traceback goes to DEBUG
+    (shown with ``ATLAN_LOG_LEVEL=DEBUG``; ``--log-level`` sets only Uvicorn's). An
     import cause is folded into the line, since it names the module that is
     actually missing. When importing the app module failed inside the app's
     own code (any other cause), those frames are the diagnosis, so the

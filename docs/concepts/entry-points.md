@@ -29,7 +29,7 @@ The `--app` flag takes a Python module path in `module:ClassName` format. The CL
 
 Alternatively, set the `ATLAN_APP_MODULE` environment variable. This is mandatory in production -- the entrypoint hard-fails at startup if it is not set and `--app` is not provided.
 
-The CLI resolves the app class first, before it starts Dapr, the object store or Temporal, in every mode. A path that does not resolve exits with code 1 and one line that names the problem, such as `Cannot import module 'my_pkg'` or `Class 'MyApp' not found in module 'my_pkg.apps'. Available classes: [...]`. Expected startup errors (a missing or malformed `--app`, bad configuration, no Dapr sidecar) are logged without a traceback; set `--log-level DEBUG` to see it. If the app module itself raises while it is imported, the traceback is kept, because its frames point into the app's code.
+The CLI resolves the app class first, before it starts Dapr, the object store or Temporal, in every mode. A path that does not resolve exits with code 1 and one line that names the problem, such as `Cannot import module 'my_pkg'` or `Class 'MyApp' not found in module 'my_pkg.apps'. Available classes: [...]`. Expected startup errors (a missing or malformed `--app`, bad configuration, no Dapr sidecar) are logged without a traceback; set `ATLAN_LOG_LEVEL=DEBUG` to see it (as a DEBUG record on stdout). If the app module itself raises while it is imported, the traceback is kept, because its frames point into the app's code.
 
 ## Dockerfile Configuration
 
