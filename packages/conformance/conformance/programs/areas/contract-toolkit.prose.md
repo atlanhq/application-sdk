@@ -1214,27 +1214,32 @@ no pools.
    `// conformance: ignore[K033] <reason>` on the contract key line (or
    `# conformance: ignore[K033] <reason>` on the `atlan.yaml` key line).
 
-**K034 WorkerIdleCapacityPinned** — the worker's top-level `deploy.keda` or
-`deploy.vpa` sets `keda.enabled = false`, `keda.minReplicaCount` above 0,
-`keda.cooldownPeriod` above the chart's 300 s, `vpa.enabled = false` or
-`vpa.updateMode = "Off"`. Each keeps the worker's requested CPU and memory
+**K034 WorkerIdleCapacityPinned** — the rendered `atlan.yaml` sets the main
+worker's `keda.enabled: false`, `keda.minReplicaCount` above 0,
+`keda.cooldownPeriod` above 300 s, `vpa.enabled: false` or
+`vpa.updateMode: "Off"`. Each keeps the worker's requested CPU and memory
 reserved while it is idle. `classification = "judgment"`.
 
 A **migration** rule (`autofixable = false`): apply nothing, and return the
-`migration_brief`. The finding anchors on the assignment in the contract's
-`deploy` block, or on the key under `deploy.keda` / `deploy.vpa` in
-`atlan.yaml` when the contract does not set it (or the app has no contract).
+`migration_brief`. When the contract renders `atlan.yaml`, the finding anchors
+on the line that sets the value: the first pool's `keda` / `vpa` block, or a
+`["keda"]` / `["vpa"]` entry of `overrides` (`DeployConfig` itself has no
+`keda` or `vpa`). Otherwise it anchors on `atlan.yaml`.
 
 *Procedure (for the human who picks up the brief):*
 
-1. Find why the override exists (a comment, the commit that added it). When
-   there is no reason, delete it so the chart default applies, and regenerate
-   with the repo's generate task (**requires `pkl`**). With no contract, edit
-   `atlan.yaml`. **Never hand-edit a generated `atlan.yaml`.**
-2. A running activity keeps its worker, so a long `cooldownPeriod` is never
-   needed to protect a long task; delete it.
-3. When the override is deliberate (an always-on host, a first-run memory
-   spike VPA has no history for), keep it and move the reason into
+1. Find why the setting exists (a comment, the commit that added it).
+2. When there is no reason: set `enabled` to `true`, remove `minReplicaCount`
+   and `cooldownPeriod`, and do not set `updateMode` to `"Off"`. Removing only
+   an `enabled` key is not enough: while the `keda` or `vpa` block stays, the
+   chart's own default (off) applies. A pool `vpa = new VpaConfig { … }` needs
+   `enabled = true`, since `VpaConfig.enabled` defaults to `false`. Regenerate
+   with the repo's generate task (**requires `pkl`**), or edit `atlan.yaml`
+   when the app keeps it by hand. **Never hand-edit a generated `atlan.yaml`.**
+3. A running activity keeps its worker, so a long `cooldownPeriod` is never
+   needed to protect a long task.
+4. When the setting is deliberate (an always-on host, a first-run memory spike
+   VPA has no history for), keep it and move the reason into
    `// conformance: ignore[K034] <reason>` on the contract line, or
    `# conformance: ignore[K034:<setting>] <reason>` on the `atlan.yaml` line,
    where `<setting>` is `keda-disabled`, `min-replicas`, `cooldown` or

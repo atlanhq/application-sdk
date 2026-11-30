@@ -1,10 +1,13 @@
 """Tests for K034 WorkerIdleCapacityPinned.
 
-The atlan-app chart scales a worker to zero when its queue drains and lets VPA
-size its requests. K034 flags the worker's top-level ``deploy.keda`` /
-``deploy.vpa`` overrides that turn that off: ``keda.enabled: false``,
-``keda.minReplicaCount`` above 0, ``keda.cooldownPeriod`` above 300, and
-``vpa.enabled: false`` / ``vpa.updateMode: Off``.
+K034 reports the main worker's settings in the rendered ``atlan.yaml`` that hold
+idle capacity: ``keda.enabled: false``, ``keda.minReplicaCount`` above 0,
+``keda.cooldownPeriod`` above 300, and ``vpa.enabled: false`` /
+``vpa.updateMode: "Off"``. For an app with a contract, the finding anchors on
+the contract line that sets the value: the first pool's ``keda`` / ``vpa`` block
+or a ``["keda"]`` / ``["vpa"]`` entry of ``overrides`` (the shapes
+contract-toolkit's ``DeployConfig`` accepts; it has no ``keda`` or ``vpa`` of
+its own).
 """
 
 from __future__ import annotations
@@ -65,7 +68,8 @@ def test_long_cooldown_and_vpa_off_are_flagged_in_hand_written_atlan_yaml(
     ]
     assert all(f.file == "atlan.yaml" for f in findings)
     assert "3600 s" in findings[0].message
-    assert "generated" not in findings[0].message
+    assert "Change it in atlan.yaml" in findings[0].message
+    assert "Set vpa.enabled to true" in findings[1].message
 
 
 def test_keda_disabled_and_pinned_replicas_are_flagged(tmp_path: Path) -> None:
@@ -73,12 +77,29 @@ def test_keda_disabled_and_pinned_replicas_are_flagged(tmp_path: Path) -> None:
     assert _discs(_scan(tmp_path, atlan=atlan)) == ["keda-disabled", "min-replicas"]
 
 
-def test_quoted_vpa_update_mode_off_is_flagged(tmp_path: Path) -> None:
-    atlan = _atlan(vpa='  vpa:\n    enabled: true\n    updateMode: "Off"\n')
+def test_quoted_update_mode_off_is_flagged(tmp_path: Path) -> None:
+    atlan = _atlan(vpa="  vpa:\n    enabled: true\n    updateMode: 'Off'\n")
     assert _discs(_scan(tmp_path, atlan=atlan)) == ["vpa-disabled"]
 
 
-def test_chart_defaults_and_shorter_cooldowns_are_not_flagged(tmp_path: Path) -> None:
+def test_bare_off_and_quoted_false_are_not_flagged(tmp_path: Path) -> None:
+    atlan = _atlan(
+        keda='  keda:\n    enabled: "false"\n',
+        vpa="  vpa:\n    enabled: true\n    updateMode: Off\n",
+    )
+    assert _active(_scan(tmp_path, atlan=atlan)) == []
+
+
+def test_flow_mapping_is_read(tmp_path: Path) -> None:
+    atlan = _atlan(keda="  keda: {enabled: false, cooldownPeriod: 900}\n")
+    findings = _active(_scan(tmp_path, atlan=atlan))
+    assert [(f.discriminator, f.line) for f in findings] == [
+        ("keda-disabled", 4),
+        ("cooldown", 4),
+    ]
+
+
+def test_defaults_and_shorter_cooldowns_are_not_flagged(tmp_path: Path) -> None:
     atlan = _atlan(
         keda="  keda:\n    enabled: true\n    minReplicaCount: 0\n    cooldownPeriod: 300\n",
         vpa="  vpa:\n    enabled: true\n    updateMode: Initial\n",
@@ -86,7 +107,7 @@ def test_chart_defaults_and_shorter_cooldowns_are_not_flagged(tmp_path: Path) ->
     assert _active(_scan(tmp_path, atlan=atlan)) == []
 
 
-def test_server_scaling_and_pools_are_out_of_scope(tmp_path: Path) -> None:
+def test_server_scaling_and_other_pools_are_out_of_scope(tmp_path: Path) -> None:
     atlan = _atlan(
         extra=(
             "  serverKeda:\n    minReplicaCount: 1\n    cooldownPeriod: 1800\n"
@@ -125,73 +146,172 @@ def test_atlan_yaml_suppression_can_name_one_setting(tmp_path: Path) -> None:
     assert not by_disc["vpa-disabled"].suppressed
 
 
-_CONTRACT_HEAD = 'amends "@app-contract-toolkit/App.pkl"\n\nname = "x"\n\n'
+def test_atlan_yaml_suppression_without_a_setting_covers_the_line(
+    tmp_path: Path,
+) -> None:
+    atlan = _atlan(
+        keda=(
+            "  keda:\n"
+            "    # conformance: ignore[K034] always-on host serving interactive calls\n"
+            "    enabled: false\n"
+        )
+    )
+    findings = [f for f in _scan(tmp_path, atlan=atlan) if f.rule_id == _RULE]
+    assert len(findings) == 1 and findings[0].suppressed
 
 
-def test_contract_override_is_flagged_at_the_source(tmp_path: Path) -> None:
+_HEAD = 'amends "@app-contract-toolkit/App.pkl"\n\nname = "x"\n\n'
+
+
+def test_first_pool_keda_is_the_anchor(tmp_path: Path) -> None:
     contract = (
-        _CONTRACT_HEAD + "deploy = new DeployConfig {\n"
-        "  keda {\n"
-        "    cooldownPeriod = 3600\n"
+        _HEAD + "deploy = new DeployConfig {\n"
+        "  pools {\n"
+        '    ["default"] = new Pool {\n'
+        "      keda {\n"
+        "        cooldownPeriod = 3600 // one hour\n"
+        "      }\n"
+        "    }\n"
+        "  }\n"
+        "}\n"
+    )
+    atlan = _atlan(keda="  keda:\n    enabled: true\n    cooldownPeriod: 3600\n")
+    findings = _active(_scan(tmp_path, atlan=atlan, contract=contract))
+    assert [(f.file, f.line, f.discriminator) for f in findings] == [
+        ("contract/app.pkl", 9, "cooldown")
+    ]
+    assert "regenerate" in findings[0].message
+
+
+def test_one_line_pool_block_with_space_separated_members(tmp_path: Path) -> None:
+    contract = (
+        _HEAD + "deploy = new DeployConfig {\n"
+        "  pools {\n"
+        '    ["default"] = new Pool { keda { enabled = false minReplicaCount = 2 } }\n'
+        "  }\n"
+        "}\n"
+    )
+    atlan = _atlan(keda="  keda:\n    enabled: false\n    minReplicaCount: 2\n")
+    findings = _active(_scan(tmp_path, atlan=atlan, contract=contract))
+    assert [(f.line, f.discriminator) for f in findings] == [
+        (7, "keda-disabled"),
+        (7, "min-replicas"),
+    ]
+
+
+def test_overrides_vpa_entry_is_the_anchor(tmp_path: Path) -> None:
+    contract = (
+        _HEAD + "deploy = new DeployConfig {\n"
+        "  overrides {\n"
+        '    ["vpa"] = new Mapping {\n'
+        '      ["enabled"] = true\n'
+        '      ["updateMode"] = "Off"\n'
+        "    }\n"
+        "  }\n"
+        "}\n"
+    )
+    atlan = _atlan(vpa="  vpa:\n    enabled: true\n    updateMode: 'Off'\n")
+    findings = _active(_scan(tmp_path, atlan=atlan, contract=contract))
+    assert [(f.file, f.line, f.discriminator) for f in findings] == [
+        ("contract/app.pkl", 9, "vpa-disabled")
+    ]
+
+
+def test_typed_vpa_without_enabled_anchors_on_its_block(tmp_path: Path) -> None:
+    contract = (
+        _HEAD + "deploy = new DeployConfig {\n"
+        "  pools {\n"
+        '    ["default"] = new Pool {\n'
+        "      vpa = new VpaConfig {\n"
+        '        minAllowed { ["cpu"] = "250m" }\n'
+        "      }\n"
+        "    }\n"
+        "  }\n"
+        "}\n"
+    )
+    atlan = _atlan(vpa="  vpa:\n    enabled: false\n    minAllowed:\n      cpu: 250m\n")
+    findings = _active(_scan(tmp_path, atlan=atlan, contract=contract))
+    assert [(f.file, f.line, f.discriminator) for f in findings] == [
+        ("contract/app.pkl", 8, "vpa-disabled")
+    ]
+
+
+def test_a_later_pool_is_not_the_anchor(tmp_path: Path) -> None:
+    contract = (
+        _HEAD + "deploy = new DeployConfig {\n"
+        "  pools {\n"
+        '    ["default"] = new Pool { env { ["A"] = "b" } }\n'
+        '    ["heavy"] = new Pool { keda { minReplicaCount = 1 } }\n'
+        "  }\n"
+        "}\n"
+    )
+    atlan = _atlan(keda="  keda:\n    enabled: true\n    minReplicaCount: 1\n")
+    findings = _active(_scan(tmp_path, atlan=atlan, contract=contract))
+    assert [(f.file, f.discriminator) for f in findings] == [
+        ("atlan.yaml", "min-replicas")
+    ]
+
+
+def test_a_commented_out_member_is_not_the_anchor(tmp_path: Path) -> None:
+    contract = (
+        _HEAD + "deploy = new DeployConfig {\n"
+        "  pools {\n"
+        '    ["default"] = new Pool {\n'
+        "      keda {\n"
+        "        // cooldownPeriod = 3600\n"
+        "        cooldownPeriod = 3600\n"
+        "      }\n"
+        "    }\n"
         "  }\n"
         "}\n"
     )
     atlan = _atlan(keda="  keda:\n    cooldownPeriod: 3600\n")
     findings = _active(_scan(tmp_path, atlan=atlan, contract=contract))
-    assert [(f.file, f.line, f.discriminator) for f in findings] == [
-        ("contract/app.pkl", 7, "cooldown")
-    ]
-
-
-def test_contract_one_line_block_flags_only_the_override(tmp_path: Path) -> None:
-    contract = (
-        _CONTRACT_HEAD + "deploy = new DeployConfig {\n"
-        "  keda { minReplicaCount = 1; cooldownPeriod = 300 }\n"
-        '  vpa { enabled = true; updateMode = "Off" }\n'
-        "}\n"
-    )
-    findings = _active(_scan(tmp_path, contract=contract))
-    assert [(f.line, f.discriminator) for f in findings] == [
-        (6, "min-replicas"),
-        (7, "vpa-disabled"),
-    ]
-
-
-def test_contract_pool_keda_is_out_of_scope(tmp_path: Path) -> None:
-    contract = (
-        _CONTRACT_HEAD + "deploy = new DeployConfig {\n"
-        "  pools {\n"
-        '    ["heavy"] = new Pool {\n'
-        "      keda { minReplicaCount = 1 }\n"
-        "    }\n"
-        "  }\n"
-        "}\n"
-    )
-    assert _active(_scan(tmp_path, contract=contract)) == []
-
-
-def test_generated_atlan_yaml_finding_points_back_to_the_contract(
-    tmp_path: Path,
-) -> None:
-    atlan = _atlan(keda="  keda:\n    minReplicaCount: 1\n")
-    findings = _active(_scan(tmp_path, atlan=atlan, contract=_CONTRACT_HEAD))
-    assert len(findings) == 1
-    assert "atlan.yaml is generated" in findings[0].message
+    assert [(f.file, f.line) for f in findings] == [("contract/app.pkl", 10)]
 
 
 def test_contract_finding_can_be_suppressed(tmp_path: Path) -> None:
     contract = (
-        _CONTRACT_HEAD + "deploy = new DeployConfig {\n"
-        "  keda {\n"
-        "    // conformance: ignore[K034] always-on host serving interactive calls\n"
-        "    enabled = false\n"
+        _HEAD + "deploy = new DeployConfig {\n"
+        "  pools {\n"
+        '    ["default"] = new Pool {\n'
+        "      keda {\n"
+        "        // conformance: ignore[K034] always-on host serving interactive calls\n"
+        "        enabled = false\n"
+        "      }\n"
+        "    }\n"
         "  }\n"
         "}\n"
     )
-    findings = [f for f in _scan(tmp_path, contract=contract) if f.rule_id == _RULE]
-    assert len(findings) == 1 and findings[0].suppressed
+    atlan = _atlan(keda="  keda:\n    enabled: false\n")
+    findings = [
+        f for f in _scan(tmp_path, atlan=atlan, contract=contract) if f.rule_id == _RULE
+    ]
+    assert len(findings) == 1
+    assert findings[0].file == "contract/app.pkl" and findings[0].suppressed
 
 
-def test_repo_without_atlan_yaml_or_contract_is_skipped(tmp_path: Path) -> None:
+def test_generated_atlan_yaml_finding_without_a_contract_source(tmp_path: Path) -> None:
+    atlan = _atlan(keda="  keda:\n    minReplicaCount: 1\n")
+    findings = _active(_scan(tmp_path, atlan=atlan, contract=_HEAD))
+    assert [f.file for f in findings] == ["atlan.yaml"]
+    assert "atlan.yaml is generated" in findings[0].message
+
+
+def test_contract_that_does_not_emit_atlan_yaml_keeps_it_hand_edited(
+    tmp_path: Path,
+) -> None:
+    contract = (
+        _HEAD + "/// emitAtlanYaml = false keeps atlan.yaml hand-edited.\n"
+        "emitAtlanYaml = false\n"
+    )
+    atlan = _atlan(vpa='  vpa:\n    enabled: true\n    updateMode: "Off"\n')
+    findings = _active(_scan(tmp_path, atlan=atlan, contract=contract))
+    assert [f.file for f in findings] == ["atlan.yaml"]
+    assert "Change it in atlan.yaml" in findings[0].message
+
+
+def test_repo_without_atlan_yaml_is_skipped(tmp_path: Path) -> None:
+    (tmp_path / "contract").mkdir()
     assert discover(tmp_path) == []
     assert scan_all([], tmp_path) == []

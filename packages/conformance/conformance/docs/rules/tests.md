@@ -1514,14 +1514,15 @@ would have run it in CI does not exist.
 
 ### What correct looks like
 
-- **Compliant example:** application_sdk/testing/e2e/base.py — no reference app is in bundle mode (each of the
-  three emits a single generated manifest, so T025 inspects none of them), and the
-  coverage T025 asks for is this SDK harness surface: one collectable class per
-  entrypoint, resolved through `BaseE2ETest.entrypoint` / `manifest_path`
-  (`_derive_entrypoint` maps `.../generated/<ep>/manifest.json` to `<ep>`). Metabase's
-  contract — two @entrypoint methods on one marketplace card (the BLDX-1342 route/card
-  split), with extract-lineage run as a DAG node inside the single full-DAG e2e — is the
-  multi-entrypoint shape T025 deliberately does not flag.
+- **Compliant example:** application_sdk/testing/e2e/base.py and application_sdk/testing/e2e/_base_tenant.py — no
+  reference app is in bundle mode (each of the three emits a single generated manifest,
+  so T025 inspects none of them), and the coverage T025 asks for is this SDK harness
+  surface: one collectable class per entrypoint, resolved through
+  `BaseE2ETest.entrypoint` / `manifest_path` (`_derive_entrypoint` maps
+  `.../generated/<ep>/manifest.json` to `<ep>`). Metabase's contract — two @entrypoint
+  methods on one marketplace card (the BLDX-1342 route/card split), with extract-lineage
+  run as a DAG node inside the single full-DAG e2e — is the multi-entrypoint shape T025
+  deliberately does not flag.
 - **Migrate with:** [`programs/areas/tests.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/tests.prose.md)
 
 A person has to close this, not the remediation lane: covering an entrypoint means an

@@ -1741,52 +1741,61 @@ on the key line of `atlan.yaml` — for a pool the app routes to by other means.
 
 **Tier:** `warn` · **Scope:** `app` · **Category:** `contract-toolkit` · **Autofixable:** — · **Since:** 0.63.0
 
-> A deploy.keda or deploy.vpa override keeps the app's worker capacity reserved while it is idle
+> The main worker's keda or vpa settings keep its capacity reserved while it is idle
 
-**Rationale:** The atlan-app chart scales a worker to zero when its queue is empty and lets VPA size
-its requests. An app-level override of deploy.keda (enabled: false, minReplicaCount
-above 0, a cooldownPeriod above the chart's 300 s) or deploy.vpa (enabled: false,
-updateMode: Off) turns that off on every tenant, and the reserved CPU and memory are
-billed while the worker is idle. These overrides are rarely deliberate: a fleet sweep
-found KEDA turned off with no recorded reason on apps that kept 200+ idle pods running,
-and a one-hour cooldown with VPA off on an app that parsed for about 14 hours a week on
-about 1,400 pod-hours. A running activity already keeps its worker, so a shorter
-cooldown does not cut a task short. WARN, not BLOCK: some overrides are deliberate (an
-always-on host, a first-run memory spike VPA has no history for), and the rule asks for
-that reason in a suppression so the choice is visible. Customer impact: none directly;
-idle capacity is cost.
+**Rationale:** A main worker that scales to zero once its queue drains, and whose requests VPA sizes,
+is billed only for the work it does. Four settings in the rendered atlan.yaml turn that
+off on every tenant: keda.enabled: false, keda.minReplicaCount above 0, a
+keda.cooldownPeriod above 300 s, and vpa.enabled: false or vpa.updateMode "Off". The
+reserved CPU and memory are then billed while the worker is idle. These settings are
+rarely deliberate: a fleet sweep found KEDA turned off with no recorded reason on apps
+that kept 200+ idle pods running, and a one-hour cooldown with VPA off on an app that
+parsed for about 14 hours a week on about 1,400 pod-hours. A running activity already
+keeps its worker, so a shorter cooldown does not cut a task short. WARN, not BLOCK: some
+settings are deliberate (an always-on host, a first-run memory spike VPA has no history
+for), and the rule asks for that reason in a suppression so the choice is visible.
+Customer impact: none directly; idle capacity is cost.
 
 ### What correct looks like
 
-- **Compliant example:** atlan-mysql-app contract/app.pkl — its deploy block sets no keda or vpa override, so the
-  atlan-app chart scales the worker to zero 300 s after its queue drains and VPA sizes
-  its requests.
+- **Compliant example:** atlan-mysql-app contract/app.pkl — its first pool sets no keda block, so the main worker
+  renders keda.enabled: true and minReplicaCount: 0 and scales to zero once its queue
+  drains; its overrides ["vpa"] entry sets enabled = true and updateMode = "Auto", so
+  VPA sizes the worker's requests.
 - **Migrate with:** [`programs/areas/contract-toolkit.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/contract-toolkit.prose.md)
-- **Interacts with:** When the finding anchors on atlan.yaml and the app has a contract/, the file is
-  generated: a hand-edit is erased by the next regeneration and trips the freshness gate
-  (K005). Fix contract/app.pkl and run the repo's own generate task.
+- **Interacts with:** When the finding anchors on a generated atlan.yaml, a hand-edit is erased by the next
+  regeneration and trips the freshness gate (K005): fix the contract's first pool or
+  overrides and run the repo's own generate task.
 
-The app's contract `deploy` block, or its `atlan.yaml` `deploy:` block, sets one of:
+The app's rendered `atlan.yaml` sets one of these under the `deploy:` block's `keda` or
+`vpa`:
 
-* `keda.enabled` to `false` — the worker never scales to zero;
+* `keda.enabled: false` — the main worker never scales to zero;
 * `keda.minReplicaCount` above `0` — that many workers always run;
-* `keda.cooldownPeriod` above `300` — each worker stays up that long after its last
-  task;
-* `vpa.enabled` to `false` or `vpa.updateMode` to `Off` — the requests stay at fixed
-  values.
+* `keda.cooldownPeriod` above `300` — each worker stays up that long after its last task
+  (300 s is the worker default on production tenants; a tenant profile can lower it);
+* `vpa.enabled: false` or `vpa.updateMode: "Off"` — the requests stay at fixed values.
+  Only a quoted `"Off"` counts: an unquoted `Off` loads as `false`, which the chart
+  replaces with `Auto`.
 
-Only the worker's top-level `keda` and `vpa` are checked; server scaling (`serverKeda`,
-`serverScaling`, `kedaHttpAddOn`) and worker pools are not. The finding anchors on the
-assignment in `contract/*.pkl` when there is one, and otherwise on `atlan.yaml`. An app
-with only `atlan.yaml` is checked too.
+Only the main worker is checked; server scaling (`serverKeda`, `serverScaling`,
+`kedaHttpAddOn`) and the other worker pools are not. For an app whose contract renders
+`atlan.yaml`, the finding anchors on the contract line that sets the value: the first
+pool's `keda` or `vpa` block, or a `["keda"]` / `["vpa"]` entry of `overrides`. A pool
+`vpa = new VpaConfig { … }` without `enabled = true` renders `enabled: false`, so the
+finding anchors on that block. Otherwise, including a contract with `emitAtlanYaml =
+false`, it anchors on `atlan.yaml`.
 
-**Fix:** remove the override so the chart default applies, then regenerate `atlan.yaml`
-with the repo's generate task (or, with no contract, edit `atlan.yaml`).
+**Fix:** set `keda.enabled` / `vpa.enabled` to `true`, remove `keda.minReplicaCount` and
+`keda.cooldownPeriod`, and do not set `updateMode` to `"Off"`. Removing only an
+`enabled` key is not enough: while the `keda` or `vpa` block stays, the chart's own
+default (off) applies. Then regenerate `atlan.yaml` with the repo's generate task, or
+edit it when it is hand-maintained.
 
-**Suppress** a deliberate override with `// conformance: ignore[K034] <reason>` on its
-line in the contract (or the comment-only line above it), or `# conformance:
-ignore[K034] <reason>` on its line of `atlan.yaml`. In `atlan.yaml` a suppression can
-name one setting: `ignore[K034:keda-disabled]`, `ignore[K034:min-replicas]`,
+**Suppress** a deliberate setting with `// conformance: ignore[K034] <reason>` on its
+contract line (or the comment-only line above it), or `# conformance: ignore[K034]
+<reason>` on its line of `atlan.yaml`. In `atlan.yaml` a suppression can name one
+setting: `ignore[K034:keda-disabled]`, `ignore[K034:min-replicas]`,
 `ignore[K034:cooldown]` or `ignore[K034:vpa-disabled]`.
 
 ---
