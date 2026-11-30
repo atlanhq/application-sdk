@@ -875,8 +875,15 @@ def _field_type_hints(cls: type) -> dict[str, object]:
     # include_extras=True preserves Annotated metadata (like MaxItems)
     try:
         return get_type_hints(cls, include_extras=True)
-    except NameError:
-        pass
+    except NameError as exc:
+        _logger.debug(
+            "Resolving %s field annotations one at a time: %s", cls.__qualname__, exc
+        )
+        return _field_type_hints_one_at_a_time(cls)
+
+
+def _field_type_hints_one_at_a_time(cls: type) -> dict[str, object]:
+    """``_field_type_hints`` for a class with an unresolvable forward reference."""
     hints: dict[str, object] = {}
     for klass in reversed(cls.__mro__):
         module = sys.modules.get(klass.__module__)
@@ -892,7 +899,15 @@ def _field_type_hints(cls: type) -> dict[str, object]:
                     localns=dict(vars(klass)),
                     include_extras=True,
                 )[name]
-            except NameError:
+            except NameError as exc:
+                # Not defined yet during module initialisation: the field's type
+                # is unknown, so it is skipped; its siblings are still checked.
+                _logger.debug(
+                    "Skipping %s.%s in payload safety, unresolved: %s",
+                    cls.__qualname__,
+                    name,
+                    exc,
+                )
                 hints.pop(name, None)
     return hints
 
