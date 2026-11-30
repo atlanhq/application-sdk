@@ -127,7 +127,7 @@ def run_files(tmp_path: Path) -> list[str]:
         process("c1", "pending/f1", [ref(table="A")], column=True),
         process("c2", "pending/f2", [link("x")], column=True),
         process("c3", "m1", [link("pending/f1")], column=True),
-        process("p9", "not-an-asset", [ref()]),
+        process("p9", "ignored", [ref()]),
     ]
     files = [
         write(tmp_path / "t" / "assets" / "result-0.json", assets),
@@ -219,6 +219,29 @@ def test_rows_come_from_the_output_and_the_recorder(run_files, tmp_path):
     assert [r["expected"] for r in refs if r["qualifiedName"].endswith("/file")] == [
         False
     ]
+
+
+def test_an_incomplete_copy_of_the_output_is_degraded_not_ok(run_files, tmp_path):
+    # The Process file is there but the entity files are not: every Process
+    # names an output no entity file contains, so rows would undercount.
+    only_processes = [p for p in run_files if "resolvable" in p]
+    summary = run_coverage_step(
+        only_processes, str(tmp_path / "cov"), SPEC, CoverageRecorder(), REGISTRY
+    )
+    assert summary["coverageStatus"] == "DEGRADED"
+    assert summary["readWarning"] == "PROCESS_OUTPUTS_WITHOUT_AN_ENTITY"
+    assert summary["read"]["processOutputsWithoutAnEntity"] == 8
+    assert summary["totals"]["assets"] == 0
+
+
+def test_an_output_of_an_undeclared_type_is_not_a_warning(run_files, tmp_path):
+    summary = run_coverage_step(
+        run_files, str(tmp_path / "cov"), SPEC, CoverageRecorder(), REGISTRY
+    )
+    # "ignored" is a BiFolder: an entity exists, the app just didn't declare it.
+    assert summary["read"]["processOutputsWithoutAnAsset"] == 1
+    assert summary["read"]["processOutputsWithoutAnEntity"] == 0
+    assert (summary["coverageStatus"], summary["readWarning"]) == ("OK", None)
 
 
 def test_a_partial_failure_explains_an_asset_with_no_lineage(run_files, tmp_path):

@@ -156,7 +156,11 @@ class ReadStats:
     column_processes: int = 0
     refs: int = 0
     unreadable_lines: int = 0
+    #: Process outputs that got no row: an undeclared type, or no entity at all.
     process_outputs_without_an_asset: int = 0
+    #: Process outputs with no entity of any type in the files read. Above zero
+    #: means the entity files were incomplete, so some assets have no row.
+    process_outputs_without_an_entity: int = 0
 
 
 @dataclass
@@ -240,6 +244,8 @@ class _Scan:
         self.asset_rules = {rule.type_name: rule for rule in spec.assets}
         self.field_rules = {rule.type_name: rule for rule in spec.fields}
         self.outputs: dict[str, _Out] = {}
+        # Process outputs not yet seen as an entity of any type (pass 2 clears it).
+        self.unseen_outputs: set[str] = set()
         # digest of a field with lineage -> [lookup refs, resolvable lookup refs]
         self.field_lineage: dict[bytes, list[int]] = {}
         # source typeName -> attributes that may name an asset as its lineage
@@ -298,6 +304,7 @@ class _Scan:
         out = self.outputs.get(target)
         if out is None:
             out = self.outputs[target] = _Out()
+            self.unseen_outputs.add(target)
         out.processes += 1
         out.first = out.first or process_qn
         out.inputs += input_count
@@ -318,6 +325,7 @@ class _Scan:
         if not qualified_name:
             return
         self.stats.entities += 1
+        self.unseen_outputs.discard(qualified_name)
         for attribute in self.inbound.get(type_name, ()):
             value = attributes.get(attribute)
             for item in value if isinstance(value, list) else [value]:
@@ -396,6 +404,7 @@ class _Scan:
                 ) = counts
             yield asset
         self.stats.process_outputs_without_an_asset = len(self.outputs)
+        self.stats.process_outputs_without_an_entity = len(self.unseen_outputs)
 
 
 def read_run_output(

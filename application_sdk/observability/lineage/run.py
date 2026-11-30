@@ -8,9 +8,12 @@ step only reads the app's output and writes under its own directory.
 Statuses:
 
 - ``OK``: rows written from the output and the recorder.
-- ``DEGRADED``: the recorder stopped after an error during the lineage step.
-  Rows are still written from the output, but reasons recorded after the error
-  are missing, so a miss may read as uninstrumented.
+- ``DEGRADED``: rows were written but are known to be incomplete. Either the
+  recorder stopped after an error during the lineage step (``recorderError``;
+  reasons recorded after it are missing, so a miss may read as uninstrumented),
+  or some Processes name an output that no entity file contains
+  (``readWarning``; the step read an incomplete copy of the app's output, so
+  those assets have no row).
 - ``FAILED``: the step itself failed; ``coverageError`` names the exception type.
 """
 
@@ -210,11 +213,17 @@ def write_coverage(
             assets_out.write(b"\n")
             rows += 1
     recorder_error = getattr(recorder, "error", None)
+    read_warning = (
+        "PROCESS_OUTPUTS_WITHOUT_AN_ENTITY"
+        if stats.process_outputs_without_an_entity
+        else None
+    )
     summary: dict[str, Any] = {
         "appName": spec.app_name,
         "ledgerVersion": LEDGER_VERSION,
-        "coverageStatus": "DEGRADED" if recorder_error else "OK",
+        "coverageStatus": "DEGRADED" if recorder_error or read_warning else "OK",
         "recorderError": recorder_error,
+        "readWarning": read_warning,
         "run": run or {},
         "totals": {
             "assets": rows,
@@ -234,6 +243,7 @@ def write_coverage(
             "columnProcesses": stats.column_processes,
             "unreadableLines": stats.unreadable_lines,
             "processOutputsWithoutAnAsset": stats.process_outputs_without_an_asset,
+            "processOutputsWithoutAnEntity": stats.process_outputs_without_an_entity,
         },
         "outcome": coverage_outcome_fields(counts, spec.app_name),
     }
