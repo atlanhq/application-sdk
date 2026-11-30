@@ -83,7 +83,7 @@ on:
         description: "Marketplace API base URL (Heracles gateway)"
         required: false
         type: string
-        default: "https://home.atlan.com"
+        default: "https://marketplace-customer.atlan.com"
       release_tag:
         description: "Git tag of the release (e.g. v1.2.3) — when set, pushes a version-tag ladder to GHCR in addition to the standard branch tags. Pass github.event.release.tag_name for release events."
         required: false
