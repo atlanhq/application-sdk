@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import pytest
 
 from application_sdk.app.base import App
@@ -12,22 +10,18 @@ from application_sdk.contracts.base import Input, Output
 from application_sdk.execution._temporal.workflows import get_all_app_workflows
 
 
-@dataclass
 class _WfInput(Input):
     value: str = ""
 
 
-@dataclass
 class _WfOutput(Output):
     result: str = ""
 
 
-@dataclass
 class _WfInput2(Input):
     value: str = ""
 
 
-@dataclass
 class _WfOutput2(Output):
     result: str = ""
 

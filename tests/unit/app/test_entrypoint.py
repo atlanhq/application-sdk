@@ -23,22 +23,18 @@ from application_sdk.contracts.base import Input, Output
 # ---------------------------------------------------------------------------
 
 
-@dataclass
 class _EpInput(Input):
     value: str = ""
 
 
-@dataclass
 class _EpOutput(Output):
     result: str = ""
 
 
-@dataclass
 class _EpInput2(Input):
     name: str = ""
 
 
-@dataclass
 class _EpOutput2(Output):
     count: int = 0
 
@@ -127,6 +123,20 @@ class TestEntrypointDecorator:
 # ---------------------------------------------------------------------------
 
 
+@dataclass
+class _DcEpInput(Input):
+    """Input wrongly decorated with ``@dataclass``; ``@entrypoint`` must refuse it."""
+
+    value: str = ""
+
+
+@dataclass
+class _DcEpOutput(Output):
+    """Output wrongly decorated with ``@dataclass``; ``@entrypoint`` must refuse it."""
+
+    count: int = 0
+
+
 class TestEntrypointContractErrors:
     """Tests for EntryPointDeclarationError raised on invalid signatures."""
 
@@ -155,6 +165,22 @@ class TestEntrypointContractErrors:
             @entrypoint
             async def bad3(self: object, input: str) -> _EpOutput:  # type: ignore[misc]
                 return _EpOutput()
+
+    def test_dataclass_input_raises_contract_error(self) -> None:
+        """A ``@dataclass`` Input is refused at ``@entrypoint``."""
+        with pytest.raises(EntryPointDeclarationError, match="_DcEpInput.*@dataclass"):
+
+            @entrypoint
+            async def bad5(self: object, input: _DcEpInput) -> _EpOutput:  # type: ignore[misc]
+                return _EpOutput()
+
+    def test_dataclass_output_raises_contract_error(self) -> None:
+        """A ``@dataclass`` Output is refused at ``@entrypoint``."""
+        with pytest.raises(EntryPointDeclarationError, match="_DcEpOutput.*@dataclass"):
+
+            @entrypoint
+            async def bad6(self: object, input: _EpInput) -> _DcEpOutput:  # type: ignore[misc]
+                return _DcEpOutput()
 
     def test_wrong_return_type_raises_contract_error(self) -> None:
         """Return type not extending Output raises EntryPointDeclarationError."""
@@ -393,32 +419,26 @@ class TestEntrypointAppRegistration:
 # ---------------------------------------------------------------------------
 
 
-@dataclass
 class _RunInput(Input):
     source: str = ""
 
 
-@dataclass
 class _RunOutput(Output):
     count: int = 0
 
 
-@dataclass
 class _AlphaInput(Input):
     alpha: str = ""
 
 
-@dataclass
 class _AlphaOutput(Output):
     alpha_result: str = ""
 
 
-@dataclass
 class _BetaInput(Input):
     beta: str = ""
 
 
-@dataclass
 class _BetaOutput(Output):
     beta_result: str = ""
 

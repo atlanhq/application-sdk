@@ -1015,8 +1015,8 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
 
     Apps are the fundamental unit of execution in Application SDK.
     Each App:
-    - Has a single typed input (dataclass)
-    - Has a single typed output (dataclass)
+    - Has a single typed input (a pydantic model extending Input)
+    - Has a single typed output (a pydantic model extending Output)
     - Is durable and resumable
 
     The run() method must be deterministic - use @task methods for side effects.
@@ -1515,7 +1515,7 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         return self._task_context.get_last_heartbeat_details()
 
     def get_heartbeat_details(self, cls: type[HT]) -> HT | None:
-        """Get last heartbeat details deserialized as a typed dataclass.
+        """Get last heartbeat details deserialized as a typed pydantic model.
 
         Args:
             cls: HeartbeatDetails subclass to deserialize into.
@@ -1721,10 +1721,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         - File I/O, network calls - use @task methods instead
 
         Args:
-            input: The typed input dataclass.
+            input: The typed input model.
 
         Returns:
-            The typed output dataclass.
+            The typed output model.
         """
         raise AbstractRunNotImplementedError(app_class=type(self).__name__)
 

@@ -476,8 +476,8 @@ def _apply_app_registration(
         description: Human-readable description.
         tags: Optional tags for categorization.
         passthrough_modules: Modules to pass through sandbox.
-        input_type: Input dataclass type.
-        output_type: Output dataclass type.
+        input_type: Input model type.
+        output_type: Output model type.
         entry_points: Entry point metadata keyed by entry point name.
         legacy_workflow_types: Inbound-only Temporal type aliases declared on
             the class itself (``{alias: entry-point name}``).

@@ -12,7 +12,6 @@ import sys
 import textwrap
 import threading
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -28,12 +27,10 @@ from application_sdk.app.task import TaskDeclarationError
 from application_sdk.contracts.base import Input, Output
 
 
-@dataclass
 class _In(Input):
     value: str = ""
 
 
-@dataclass
 class _Out(Output):
     result: str = ""
 

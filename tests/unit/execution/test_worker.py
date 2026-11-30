@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Iterator
-from dataclasses import dataclass
 from unittest import mock
 
 import pydantic
@@ -49,32 +48,26 @@ _MINIMAL_START_PARAMS = {
 
 
 # Module-level types so get_type_hints can resolve them
-@dataclass
 class _WorkerInput(Input, allow_unbounded_fields=True):
     name: str = "test"
 
 
-@dataclass
 class _WorkerOutput(Output, allow_unbounded_fields=True):
     result: str = ""
 
 
-@dataclass
 class _FilterIn1(Input, allow_unbounded_fields=True):
     x: str = ""
 
 
-@dataclass
 class _FilterOut1(Output, allow_unbounded_fields=True):
     y: str = ""
 
 
-@dataclass
 class _FilterIn2(Input, allow_unbounded_fields=True):
     x: str = ""
 
 
-@dataclass
 class _FilterOut2(Output, allow_unbounded_fields=True):
     y: str = ""
 

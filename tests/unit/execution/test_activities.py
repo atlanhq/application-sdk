@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import timedelta
 from unittest import mock
 
@@ -26,82 +25,66 @@ from application_sdk.execution._temporal.activities import (
 
 
 # Module-level types so get_type_hints can resolve them
-@dataclass
 class _ActInput(Input, allow_unbounded_fields=True):
     name: str = "default"
 
 
-@dataclass
 class _ActOutput(Output, allow_unbounded_fields=True):
     greeting: str = ""
 
 
-@dataclass
 class _AppAInput(Input, allow_unbounded_fields=True):
     x: str = ""
 
 
-@dataclass
 class _AppAOutput(Output, allow_unbounded_fields=True):
     y: str = ""
 
 
-@dataclass
 class _AppBInput(Input, allow_unbounded_fields=True):
     x: str = ""
 
 
-@dataclass
 class _AppBOutput(Output, allow_unbounded_fields=True):
     y: str = ""
 
 
-@dataclass
 class _In1(Input, allow_unbounded_fields=True):
     x: str = ""
 
 
-@dataclass
 class _Out1(Output, allow_unbounded_fields=True):
     y: str = ""
 
 
-@dataclass
 class _In2(Input, allow_unbounded_fields=True):
     x: str = ""
 
 
-@dataclass
 class _Out2(Output, allow_unbounded_fields=True):
     y: str = ""
 
 
-@dataclass
 class _PrimaryIn(Input, allow_unbounded_fields=True):
     x: str = ""
 
 
-@dataclass
 class _PrimaryOut(Output, allow_unbounded_fields=True):
     y: str = ""
 
 
-@dataclass
 class _SecondaryIn(Input, allow_unbounded_fields=True):
     x: str = ""
 
 
-@dataclass
 class _SecondaryOut(Output, allow_unbounded_fields=True):
     y: str = ""
 
 
-@dataclass
 class _UnrelatedIn(Input, allow_unbounded_fields=True):
     x: str = ""
 
 
-@dataclass
 class _UnrelatedOut(Output, allow_unbounded_fields=True):
     y: str = ""
 
