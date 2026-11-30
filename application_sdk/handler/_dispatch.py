@@ -126,7 +126,8 @@ def _discover_handler_fn(
 
     Per request these are logged at DEBUG only. :func:`audit_entrypoint_hooks`
     runs once at service start and WARNs about each sync hook and each hook
-    that shadows an overridden ``Handler`` method.
+    that shadows an overridden ``Handler`` method, for the entry points the
+    services pass it (those with a generated setup form).
 
     Returns the callable or ``None`` if absent.
     """
@@ -306,7 +307,9 @@ def audit_entrypoint_hooks(
 
     Args:
         handler: The app's handler instance.
-        entrypoints: The entry points the service serves.
+        entrypoints: The entry points to check. Both services pass
+            :func:`~application_sdk.common._generated_tree.form_entrypoints`,
+            so an entry point without a generated setup form is not checked.
         app_package: Package holding the per-entry-point modules.
         serves_core_hooks: Whether this service runs ``core.compute_manifest``
             hooks (the worker's handler service does, the API host does not).
