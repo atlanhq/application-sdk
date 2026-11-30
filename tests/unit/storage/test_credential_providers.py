@@ -348,9 +348,12 @@ class TestS3AssumeRoleStsEndpointOrder:
         )
         assert isinstance(provider, _RegionFallbackStsCredentialProvider)
         assert [s.region_name for s in provider._sessions] == ["eu-south-2", None]
-        assert provider.session.client("sts").meta.endpoint_url == (
-            "https://sts.eu-south-2.amazonaws.com"
+        # Static keys, so building the client never walks the credential
+        # chain (IMDS) — sockets are blocked in unit tests.
+        sts = provider.session.client(
+            "sts", aws_access_key_id="test", aws_secret_access_key="test"
         )
+        assert sts.meta.endpoint_url == "https://sts.eu-south-2.amazonaws.com"
         # Store region stays the bucket's region.
         assert provider.config == {"region": "eu-south-2"}
 
