@@ -235,9 +235,7 @@ class {Name}App(App):
         # ... fetch and write results under input.output_path, counting them ...
         return {Name}Output(output_path=input.output_path, record_count=record_count)
 
-    # The ignore is needed while App.run is typed as run(self, input: Input):
-    # pyright reports narrowing it to {Name}Input as an incompatible override.
-    async def run(self, input: {Name}Input) -> {Name}Output:  # pyright: ignore[reportIncompatibleMethodOverride]
+    async def run(self, input: {Name}Input) -> {Name}Output:
         fetch_out = await self.fetch_entities(input)
 
         # Required: push output to Atlan's upstream store (atlan-objectstore in SDR)

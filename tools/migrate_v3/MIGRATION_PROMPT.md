@@ -303,7 +303,7 @@ class ModeExtractor(App):
         # ... read parquet, transform to Atlan entity JSON
         return TransformOutput(record_count=count)
 
-    async def run(self, input: MyExtractionInput) -> MyExtractionOutput:  # type: ignore[override]
+    async def run(self, input: MyExtractionInput) -> MyExtractionOutput:
         # Preflight
         await self.preflight_check(preflight_input)
         # Extract all API data
@@ -362,7 +362,6 @@ class ModeExtractor(App):
 - [ ] Handle `credential_guid` (production) vs `credentials` dict (local dev) in client construction.
 - [ ] Compute `output_path` from `TEMPORARY_PATH + build_output_path()` when not provided.
 - [ ] Default `output_prefix` to `TEMPORARY_PATH` for prefix stripping.
-- [ ] Add `# type: ignore[override]` on `run()` if narrowing the Input type from the base class.
 
 ---
 

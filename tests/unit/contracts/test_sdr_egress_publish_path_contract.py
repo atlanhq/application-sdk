@@ -56,7 +56,7 @@ class _EgressApp(App):
     _app_registered: ClassVar[bool] = True
     _app_name: ClassVar[str] = _APP
 
-    async def run(self, input):  # type: ignore[override]
+    async def run(self, input):
         pass  # not exercised
 
 

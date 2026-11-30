@@ -67,7 +67,7 @@ class _UploadApp(App):
     _app_registered: ClassVar[bool] = True
     _app_name: ClassVar[str] = "upload-routing-test"
 
-    async def run(self, input):  # type: ignore[override]
+    async def run(self, input):
         pass  # not exercised by these tests
 
 

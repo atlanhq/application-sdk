@@ -16,11 +16,7 @@ a renamed import then fails here instead of in the author's first CI run.
 from __future__ import annotations
 
 import ast
-import json
 import re
-import subprocess
-import sys
-import tomllib
 from pathlib import Path
 from typing import Any
 
@@ -28,8 +24,9 @@ import pytest
 
 from application_sdk.clients.sql import BaseSQLClient
 from application_sdk.contracts import ConnectionRef
+from tests.unit._pyright import REPO as _REPO
+from tests.unit._pyright import run_pyright
 
-_REPO = Path(__file__).resolve().parents[2]
 _SKILL = _REPO / ".claude" / "skills" / "scaffold-app" / "SKILL.md"
 
 _MARKED_BLOCK = re.compile(
@@ -61,20 +58,6 @@ def _files_for(variant: str) -> dict[str, str]:
             code = code.replace(placeholder, value)
         files[path] = code + "\n"
     return files
-
-
-def _pyright_config() -> dict[str, object]:
-    """The repo's pyright rules, scoped to the assembled app instead of the SDK."""
-    pyproject = tomllib.loads((_REPO / "pyproject.toml").read_text(encoding="utf-8"))
-    config: dict[str, object] = dict(pyproject["tool"]["pyright"])
-    # The interpreter is passed on the command line, so the repo-relative venv
-    # settings would only point pyright at the wrong place.
-    for key in ("venvPath", "venv", "exclude", "include", "extraPaths"):
-        config.pop(key, None)
-    # The scaffold's own requires-python floor; Linux, as the app ships on it.
-    config["pythonVersion"] = "3.11"
-    config["pythonPlatform"] = "Linux"
-    return config
 
 
 def test_every_python_block_is_marked() -> None:
@@ -128,44 +111,11 @@ def test_sql_client_builds_a_url_from_the_run_dev_credentials() -> None:
 @pytest.mark.parametrize("variant", sorted(_EXPECTED_FILES))
 def test_scaffolded_app_has_no_pyright_errors(variant: str, tmp_path: Path) -> None:
     files = _files_for(variant)
-    (tmp_path / "app").mkdir()
-    (tmp_path / "app" / "__init__.py").write_text("", encoding="utf-8")
-    for rel, code in files.items():
-        (tmp_path / rel).write_text(code, encoding="utf-8")
-    (tmp_path / "pyrightconfig.json").write_text(
-        json.dumps(_pyright_config()), encoding="utf-8"
-    )
-
-    result = subprocess.run(
-        [
-            sys.executable,
-            "-m",
-            "pyright",
-            "--outputjson",
-            "--pythonpath",
-            sys.executable,
-            "--project",
-            str(tmp_path),
-        ],
-        capture_output=True,
-        text=True,
-        cwd=tmp_path,
-        timeout=300,
-        check=False,
-    )
-    # 0: no errors, 1: errors reported. Anything else is pyright failing to run.
-    assert result.returncode in (0, 1), result.stderr or result.stdout[:2000]
-    report = json.loads(result.stdout)
+    report = run_pyright(tmp_path, {"app/__init__.py": "", **files})
 
     # +1 for app/__init__.py: every assembled file was analysed, not skipped.
-    assert report["summary"]["filesAnalyzed"] == len(files) + 1
-    errors = [
-        f"{Path(d['file']).relative_to(tmp_path).as_posix()}:"
-        f"{d['range']['start']['line'] + 1}: {d['message']} ({d.get('rule', '')})"
-        for d in report["generalDiagnostics"]
-        if d["severity"] == "error"
-    ]
-    assert not errors, (
+    assert report.files_analyzed == len(files) + 1
+    assert not report.errors, (
         f"The scaffold-app skill's {variant} app fails pyright. Fix the block in "
-        f"{_SKILL.relative_to(_REPO).as_posix()}:\n" + "\n".join(errors)
+        f"{_SKILL.relative_to(_REPO).as_posix()}:\n" + "\n".join(report.errors)
     )

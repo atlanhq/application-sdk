@@ -452,7 +452,7 @@ class SqlMetadataExtractor(BaseMetadataExtractor):
             operation="transform_data",
         )
 
-    async def run(self, input: ExtractionInput) -> ExtractionOutput:  # pyright: ignore[reportIncompatibleMethodOverride]
+    async def run(self, input: ExtractionInput) -> ExtractionOutput:
         """Orchestrate the full metadata extraction pipeline.
 
         Default orchestration:

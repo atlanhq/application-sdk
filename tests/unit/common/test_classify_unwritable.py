@@ -195,7 +195,7 @@ class TestActivityBoundaryTranslatesIt:
                     os.path.join("artifacts", "apps", "out.json"),
                 )
 
-            async def run(self, input: _WriteIn) -> _WriteOut:  # type: ignore[override]
+            async def run(self, input: _WriteIn) -> _WriteOut:
                 return await self.write_artifact(input)
 
         tasks = TaskRegistry.get_instance().get_tasks_for_app("_unwritable-app")
@@ -247,7 +247,7 @@ class TestActivityBoundaryTranslatesIt:
                     errno.EACCES, "Permission denied", "/etc/ssl/private/key.pem"
                 )
 
-            async def run(self, input: _WriteIn) -> _WriteOut:  # type: ignore[override]
+            async def run(self, input: _WriteIn) -> _WriteOut:
                 return await self.read_secret(input)
 
         tasks = TaskRegistry.get_instance().get_tasks_for_app("_unrelated-denial-app")
