@@ -8,9 +8,12 @@ step only reads the app's output and writes under its own directory.
 Statuses:
 
 - ``OK``: rows written from the output and the recorder.
-- ``DEGRADED``: the recorder stopped after an error during the lineage step.
-  Rows are still written from the output, but reasons recorded after the error
-  are missing, so a miss may read as uninstrumented.
+- ``DEGRADED``: rows were written but are known to be incomplete. Either the
+  recorder stopped after an error during the lineage step (``recorderError``;
+  reasons recorded after it are missing, so a miss may read as uninstrumented),
+  or some Processes name an output that no entity file contains
+  (``readWarning``; the step read an incomplete copy of the app's output, so
+  those assets have no row).
 - ``FAILED``: the step itself failed; ``coverageError`` names the exception type.
 """
 
@@ -20,7 +23,7 @@ import contextlib
 import os
 from collections import Counter
 from collections.abc import Callable, Iterable
-from typing import Any
+from typing import Any, Protocol
 
 import orjson
 
@@ -67,6 +70,12 @@ SUMMARY_FILE = "lineage-coverage.json"
 Refine = Callable[[DerivedAsset, Recorded | None, Assessment], Assessment | None]
 
 
+class RecorderLike(Protocol):
+    """What the coverage step needs from a recorder: what was recorded per key."""
+
+    def get(self, key: str) -> Recorded | None: ...
+
+
 def classify(
     asset: DerivedAsset,
     recorded: Recorded | None,
@@ -111,6 +120,30 @@ def classify(
     )
 
 
+def _recorded_columns(recorded: Recorded, assessment: Assessment) -> dict[str, Any]:
+    """What the recorder held for the asset, as row keys (absent when empty)."""
+    out: dict[str, Any] = {}
+    # The code string as recorded, so one the registry doesn't know stays visible.
+    codes = recorded.unusable or recorded.missing
+    if (
+        codes
+        and assessment.verdict is Verdict.MISSING
+        and assessment.reason is UninstrumentedPath
+    ):
+        out["recordedCode"] = codes[0]
+    for key, value in (
+        ("failedAttempts", list(recorded.missing)),
+        ("partialFailures", list(recorded.partial)),
+        ("unusable", list(recorded.unusable)),
+        ("reasonDetails", recorded.details),
+        ("attributes", recorded.attributes),
+        ("fieldReasons", dict(recorded.field_missing)),
+    ):
+        if value:
+            out[key] = value
+    return out
+
+
 def _row(
     asset: DerivedAsset,
     recorded: Recorded | None,
@@ -139,23 +172,7 @@ def _row(
     if asset.attributes:
         row["entityAttributes"] = asset.attributes
     if recorded is not None:
-        # The code string as recorded, so one the registry doesn't know stays visible.
-        if assessment.verdict is Verdict.MISSING:
-            codes = recorded.unusable or recorded.missing
-            if codes and assessment.reason is UninstrumentedPath:
-                row["recordedCode"] = codes[0]
-        if recorded.missing:
-            row["failedAttempts"] = list(recorded.missing)
-        if recorded.partial:
-            row["partialFailures"] = list(recorded.partial)
-        if recorded.unusable:
-            row["unusable"] = list(recorded.unusable)
-        if recorded.details:
-            row["reasonDetails"] = recorded.details
-        if recorded.attributes:
-            row["attributes"] = recorded.attributes
-        if recorded.field_missing:
-            row["fieldReasons"] = dict(recorded.field_missing)
+        row.update(_recorded_columns(recorded, assessment))
     return row
 
 
@@ -163,7 +180,7 @@ def write_coverage(
     paths: Iterable[str],
     output_dir: str,
     spec: CoverageSpec,
-    recorder: Any,
+    recorder: RecorderLike,
     registry: ReasonRegistry,
     run: dict[str, Any] | None = None,
     refine: Refine | None = None,
@@ -196,11 +213,17 @@ def write_coverage(
             assets_out.write(b"\n")
             rows += 1
     recorder_error = getattr(recorder, "error", None)
+    read_warning = (
+        "PROCESS_OUTPUTS_WITHOUT_AN_ENTITY"
+        if stats.process_outputs_without_an_entity
+        else None
+    )
     summary: dict[str, Any] = {
         "appName": spec.app_name,
         "ledgerVersion": LEDGER_VERSION,
-        "coverageStatus": "DEGRADED" if recorder_error else "OK",
+        "coverageStatus": "DEGRADED" if recorder_error or read_warning else "OK",
         "recorderError": recorder_error,
+        "readWarning": read_warning,
         "run": run or {},
         "totals": {
             "assets": rows,
@@ -220,6 +243,7 @@ def write_coverage(
             "columnProcesses": stats.column_processes,
             "unreadableLines": stats.unreadable_lines,
             "processOutputsWithoutAnAsset": stats.process_outputs_without_an_asset,
+            "processOutputsWithoutAnEntity": stats.process_outputs_without_an_entity,
         },
         "outcome": coverage_outcome_fields(counts, spec.app_name),
     }
@@ -232,7 +256,7 @@ def run_coverage_step(
     paths: Iterable[str],
     output_dir: str,
     spec: CoverageSpec,
-    recorder: Any,
+    recorder: RecorderLike,
     registry: ReasonRegistry,
     run: dict[str, Any] | None = None,
     refine: Refine | None = None,
@@ -244,7 +268,7 @@ def run_coverage_step(
     """
     try:
         return write_coverage(paths, output_dir, spec, recorder, registry, run, refine)
-    except Exception as exc:  # noqa: BLE001 - coverage must not fail the run
+    except Exception as exc:
         failed = {
             "appName": getattr(spec, "app_name", None),
             "ledgerVersion": LEDGER_VERSION,
@@ -254,8 +278,9 @@ def run_coverage_step(
         }
         with contextlib.suppress(Exception):
             logger.warning(
-                "Lineage coverage step failed; lineage is unaffected",
-                error_type=type(exc).__name__,
+                "Lineage coverage step failed with %s; lineage is unaffected",
+                type(exc).__name__,
+                exc_info=True,
             )
             os.makedirs(output_dir, exist_ok=True)
             for name in (ASSETS_FILE, REFS_FILE):

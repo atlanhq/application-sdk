@@ -22,6 +22,14 @@ import hashlib
 from collections.abc import Mapping
 from typing import Any
 
+__all__ = [
+    "IDENTITY_FIELDS",
+    "IDENTITY_SCHEMA_VERSION",
+    "canonical_identity_string",
+    "components_hash",
+]
+
+
 #: Bump whenever the hashed fields or the normalisation change. Records with
 #: different versions must never be joined.
 IDENTITY_SCHEMA_VERSION = 2
@@ -31,7 +39,7 @@ IDENTITY_FIELDS = ("connectorType", "databaseName", "schemaName", "tableName", "
 _SEP = "|"
 
 
-def _normalize(field: str, value: Any) -> str:
+def _normalize(field: str, value: object) -> str:
     text = "" if value is None else str(value).strip()
     return text.lower() if field == "connectorType" else text.upper()
 

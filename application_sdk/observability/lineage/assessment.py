@@ -26,6 +26,15 @@ from application_sdk.observability.lineage.taxonomy import (
     Verdict,
 )
 
+__all__ = [
+    "Assessment",
+    "CoverageCounts",
+    "LineageStatus",
+    "RefOutcome",
+    "assess",
+    "settle",
+]
+
 
 class LineageStatus(StrEnum):
     """What the app itself did for an asset. Same values as application-sdk#2204."""
