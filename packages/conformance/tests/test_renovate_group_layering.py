@@ -100,12 +100,20 @@ def _branch(config: dict, update_type: str = "minor") -> str:
 HARD = json.loads(render("renovate.json"))
 SOFT = json.loads(render("renovate.json", automerge="false"))
 GROUP_BRANCH = "renovate/atlan-framework-dependencies"
+TOOLKIT_BRANCH = "renovate/app-contract-toolkit"
 
 
-@pytest.mark.parametrize("dep", [SDK, CONFORMANCE, TOOLKIT], ids=lambda d: d["depName"])
-def test_hard_mode_groups_every_first_party_bump_and_auto_merges(dep: dict) -> None:
+@pytest.mark.parametrize("dep", [SDK, CONFORMANCE], ids=lambda d: d["depName"])
+def test_hard_mode_groups_sdk_and_conformance_and_auto_merges(dep: dict) -> None:
     config = _effective(HARD, dep)
     assert _branch(config) == GROUP_BRANCH
+    assert config.get("automerge") is True
+
+
+def test_hard_mode_puts_the_toolkit_on_its_own_auto_merged_branch() -> None:
+    # FND-5597: a red SDK bump in the framework group must not hold the toolkit.
+    config = _effective(HARD, TOOLKIT)
+    assert _branch(config) == TOOLKIT_BRANCH
     assert config.get("automerge") is True
 
 
@@ -115,10 +123,15 @@ def test_soft_mode_splits_conformance_onto_its_own_auto_merged_branch() -> None:
     assert config.get("automerge") is True
 
 
-@pytest.mark.parametrize("dep", [SDK, TOOLKIT], ids=lambda d: d["depName"])
-def test_soft_mode_keeps_the_rest_grouped_for_a_human(dep: dict) -> None:
-    config = _effective(SOFT, dep)
+def test_soft_mode_keeps_the_sdk_grouped_for_a_human() -> None:
+    config = _effective(SOFT, SDK)
     assert _branch(config) == GROUP_BRANCH
+    assert config.get("automerge") is False
+
+
+def test_soft_mode_toolkit_has_its_own_branch_and_waits_for_a_human() -> None:
+    config = _effective(SOFT, TOOLKIT)
+    assert _branch(config) == TOOLKIT_BRANCH
     assert config.get("automerge") is False
 
 

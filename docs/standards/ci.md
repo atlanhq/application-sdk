@@ -1527,9 +1527,9 @@ and all declared in `renovate-config/default.json`:
 | `renovate-contract-ledger` | conformance package | regenerates `contract_schema.lock.json` at the conformance version the branch locked |
 
 The lanes are disjoint by design (FND-3481). "update atlan framework
-dependencies" is the only lane that moves `atlan-application-sdk`,
-`atlan-application-sdk-conformance`, `app-contract-toolkit` and their generated
-outputs. Lock maintenance moves only third-party packages, and it also holds back
+dependencies" is the only lane that moves `atlan-application-sdk` and
+`atlan-application-sdk-conformance`, and the `app-contract-toolkit` lane is the
+only one that moves the toolkit pin and its generated outputs. Lock maintenance moves only third-party packages, and it also holds back
 the transitives a first-party release drags along, so normally the two PRs never
 edit the same lines whichever merges first. Two cases can still overlap: the
 replay that finds those transitives fails, or a held transitive moves anyway
@@ -1683,7 +1683,8 @@ pass (~4h) later, because Renovate never opens a PR on the pass that pushed
 the commit under `status-success`. And Renovate may call the merge API on a PR
 it has just opened, before CI registers, so a repo whose `main` ruleset
 requires no checks could merge an untested refresh. Both stay confined to the
-lock lane: the atlan framework dependencies rules keep `prCreation: immediate`,
+lock lane: the first-party rules (atlan framework dependencies and
+`app-contract-toolkit`) keep `prCreation: immediate`,
 and `test_renovate_lock_pr_creation.py` pins that.
 
 **The fleet dashboard names both, and one of them alarms.**

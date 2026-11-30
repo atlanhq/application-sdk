@@ -1,4 +1,5 @@
-"""Guard: the SDK, conformance and contract-toolkit lanes share one Renovate PR (FND-2868)."""
+"""Guard: the SDK and conformance lanes share one Renovate PR (FND-2868); the
+contract-toolkit lane has its own (FND-5597), so a red SDK bump cannot hold it."""
 
 from __future__ import annotations
 
@@ -7,6 +8,7 @@ from pathlib import Path
 
 _PRESET = Path(__file__).resolve().parents[3] / "renovate-config/default.json"
 _GROUP = "atlan framework dependencies"
+_TOOLKIT_GROUP = "app-contract-toolkit"
 
 
 def _first_party_rules() -> list[dict]:
@@ -23,12 +25,47 @@ def _first_party_rules() -> list[dict]:
     ]
 
 
-def test_first_party_lanes_share_one_group() -> None:
+def _group_of(name: str) -> object:
+    rules: list[dict[str, object]] = _first_party_rules()
+    for rule in rules:
+        names: object = rule.get("matchPackageNames") or rule.get("matchDepNames")
+        if names == [name]:
+            return rule.get("groupName")
+    raise AssertionError(f"no first-party rule for {name}")
+
+
+def _toolkit_rules() -> list[dict[str, object]]:
+    rules: list[dict[str, object]] = json.loads(_PRESET.read_text())["packageRules"]
+    return [r for r in rules if r.get("matchDepNames") == ["app-contract-toolkit"]]
+
+
+def test_sdk_and_conformance_share_one_group_and_the_toolkit_has_its_own() -> None:
     rules = _first_party_rules()
     assert len(rules) == 3
-    assert {r.get("groupName") for r in rules} == {_GROUP}
+    assert _group_of("atlan-application-sdk") == _GROUP
+    assert _group_of("atlan-application-sdk-conformance") == _GROUP
+    assert _group_of("app-contract-toolkit") == _TOOLKIT_GROUP
     assert {r.get("prPriority") for r in rules} == {10}
     assert not any("groupSlug" in r for r in rules)
+
+
+def test_toolkit_lane_keeps_auto_merge_regeneration_and_disabled_majors() -> None:
+    # FND-5597 moved the toolkit out of the framework group; it must keep what it
+    # had there: auto-merge on green and the in-branch pkl-sync regeneration.
+    # Majors stay disabled until FND-5568 enables the 0->1 rollout.
+    toolkit = _toolkit_rules()
+    enabled = [r for r in toolkit if r.get("enabled", True)]
+    assert len(enabled) == 1
+    lane = enabled[0]
+    assert lane["matchUpdateTypes"] == ["minor", "patch"]
+    assert lane["automerge"] is True
+    assert lane["platformAutomerge"] is True
+    assert (
+        "renovate-pkl-sync --contract-dir contract --regenerate true --no-commit"
+        in str(lane["postUpgradeTasks"])
+    )
+    disabled = [r.get("matchUpdateTypes") for r in toolkit if r.get("enabled") is False]
+    assert disabled == [["major"]]
 
 
 def test_group_rules_name_their_dependency() -> None:
