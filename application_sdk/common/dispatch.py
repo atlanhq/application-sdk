@@ -156,7 +156,15 @@ def resolve_dispatch_workflow_id(
     # gets a loud ValueError on an unknown value, where ``is`` would have
     # quietly fallen through to the *less* strict branch.
     policy = StampFailurePolicy(on_stamp_failure)
-    workflow_id = explicit_workflow_id or getattr(input_data, "workflow_id", "")
+    # A supplied value that is not a string is refused before the truthiness
+    # fallback below, so a falsey one (``0``, ``False`` from a JSON body)
+    # cannot pass as "absent" and dispatch under a minted ID. ``None`` and
+    # ``""`` are absent.
+    input_workflow_id = getattr(input_data, "workflow_id", "")
+    for supplied in (explicit_workflow_id, input_workflow_id):
+        if supplied is not None and not isinstance(supplied, str):
+            raise InvalidWorkflowIdError()
+    workflow_id = explicit_workflow_id or input_workflow_id
     if workflow_id:
         validate_workflow_id(workflow_id)
     else:

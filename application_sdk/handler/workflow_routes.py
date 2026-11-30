@@ -496,7 +496,13 @@ async def _start_workflow(
         workflow_id = resolve_dispatch_workflow_id(
             parsed.input_data,
             app_name,
-            explicit_workflow_id=parsed.explicit_workflow_id or "",
+            # Only an omitted or null ID maps to "": any other value, falsey
+            # or not, reaches the resolver's check.
+            explicit_workflow_id=(
+                ""
+                if parsed.explicit_workflow_id is None
+                else parsed.explicit_workflow_id
+            ),
         )
         client = await source.temporal_client()
         return await _dispatch_start(source, client, parsed, workflow_id)

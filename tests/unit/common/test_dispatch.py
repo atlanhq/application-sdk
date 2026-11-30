@@ -211,3 +211,28 @@ class TestValidateWorkflowId:
             resolve_dispatch_workflow_id(
                 inp, "my-app", on_stamp_failure=StampFailurePolicy.WARN
             )
+
+    @pytest.mark.parametrize("workflow_id", [0, False, 0.0, [], {}])
+    def test_resolve_refuses_a_falsey_non_string_explicit_id(
+        self, workflow_id: object
+    ) -> None:
+        """A falsey non-string is a supplied value, not an absent one."""
+        inp = _WfInput()
+        with pytest.raises(InvalidWorkflowIdError):
+            resolve_dispatch_workflow_id(
+                inp,
+                "my-app",
+                explicit_workflow_id=workflow_id,  # type: ignore[arg-type]
+            )
+        assert inp.workflow_id == ""
+
+    def test_resolve_refuses_a_falsey_non_string_input_id(self) -> None:
+        inp = _WfInput()
+        inp.workflow_id = 0  # type: ignore[assignment]
+        with pytest.raises(InvalidWorkflowIdError):
+            resolve_dispatch_workflow_id(inp, "my-app")
+
+    def test_a_none_input_id_is_absent(self) -> None:
+        inp = _WfInput()
+        inp.workflow_id = None  # type: ignore[assignment]
+        assert resolve_dispatch_workflow_id(inp, "my-app").startswith("my-app-")

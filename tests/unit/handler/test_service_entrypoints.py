@@ -625,12 +625,12 @@ class TestAgentJsonIngressOnTheHandlerPath:
         get_client.assert_not_awaited()
 
     @pytest.mark.parametrize(
-        "workflow_id", ["../../x/workflows/y", "..", "wf/../other"]
+        "workflow_id", ["../../x/workflows/y", "..", "wf/../other", 0, False, 7]
     )
-    def test_start_refuses_a_workflow_id_with_a_dot_segment(
-        self, workflow_id: str
+    def test_start_refuses_a_dot_segment_or_non_string_workflow_id(
+        self, workflow_id: object
     ) -> None:
-        """FND-5449: an ID that would climb out of the run's tree is a 400.
+        """FND-5449: an ID that would climb out of the run's tree, or is not a string, is a 400.
 
         The ID is a segment of the run's object-store prefix and scratch
         directory, so ``..`` would send the run's uploads into another app's
@@ -662,8 +662,8 @@ class TestAgentJsonIngressOnTheHandlerPath:
 
         assert response.status_code == 400
         assert "workflow_id" in response.json()["detail"]
-        if len(workflow_id) > 2:  # ".." is in the fixed message
-            assert workflow_id not in response.text
+        if isinstance(workflow_id, str) and len(workflow_id) > 2:
+            assert workflow_id not in response.text  # ".." is in the message
         get_client.assert_not_awaited()
 
     def test_start_internal_validation_failure_stays_a_500(self) -> None:
