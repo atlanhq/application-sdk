@@ -37,10 +37,9 @@ class AtlanApiToken(BearerTokenCredential, frozen=True):
         return "atlan_api_token"
 
     @deprecated(
-        "AtlanApiToken.validate() is deprecated and will be removed in v4.0.0. "
-        "The token is checked when the credential is constructed; to prove it "
-        "against the tenant, build a client with create_async_atlan_client(), "
-        "whose first call fails on a rejected token."
+        "AtlanApiToken.validate() is deprecated and will be removed in v4.0.0; "
+        "use create_async_atlan_client() instead, whose first call fails on a "
+        "rejected token. The token itself is checked at construction."
     )
     async def validate(self) -> None:
         """Check ``base_url`` and probe the tenant with the token.
@@ -180,9 +179,9 @@ class AtlanOAuthClient(OAuthClientCredential, frozen=True):
 
     @deprecated(
         "AtlanOAuthClient.validate() is deprecated and will be removed in "
-        "v4.0.0. client_id and client_secret are checked when the credential "
-        "is constructed; to prove them against the tenant, build a client with "
-        "create_async_atlan_client(), whose token manager runs the exchange."
+        "v4.0.0; use create_async_atlan_client() instead, whose token manager "
+        "runs the exchange. client_id and client_secret are checked at "
+        "construction."
     )
     async def validate(self) -> None:
         """Check ``base_url`` and ``access_token`` and probe the tenant.

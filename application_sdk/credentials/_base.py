@@ -26,11 +26,11 @@ class _TypedCredentialModel(BaseModel, frozen=True):
     # async instance method has to shadow it until v4.0.0 removes the shim.
     # This is the only shadow: every built-in type inherits it.
     @deprecated(
-        "Credential.validate() is deprecated and will be removed in v4.0.0. "
-        "A typed credential now checks its required fields when it is "
-        "constructed or parsed (a missing or empty one raises "
-        "CredentialParseError from the resolver), so there is nothing left "
-        "for validate() to check. Drop the call."
+        "Credential.validate() is deprecated and will be removed in v4.0.0; "
+        "use field validation at construction instead: a typed credential "
+        "now checks its required fields when it is built or parsed (a missing "
+        "or empty one raises CredentialParseError from the resolver), so drop "
+        "the call."
     )
     async def validate(self) -> None:  # pyright: ignore[reportIncompatibleMethodOverride]
         """No-op: required fields are checked at construction.

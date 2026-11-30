@@ -1038,6 +1038,15 @@
     {
       "kind": "method",
       "marker_via": "decorator",
+      "message": "Credential.validate() is deprecated and will be removed in v4.0.0; use field validation at construction instead: a typed credential now checks its required fields when it is built or parsed (a missing or empty one raises CredentialParseError from the resolver), so drop the call.",
+      "migration_target": true,
+      "module": "application_sdk.credentials._base",
+      "removal_version": "4.0.0",
+      "symbol": "validate"
+    },
+    {
+      "kind": "method",
+      "marker_via": "decorator",
       "message": "AtlanOAuthClient.build_token_request_data is deprecated and will be removed in v4.0.0. No SDK token exchange sends this payload (OAuthTokenService always form-encodes, and the Atlan OAuth exchange runs in pyatlan's token manager), so ATLAN_INTERNAL_HERACLES_URL has no effect through it. Use create_async_atlan_client().",
       "migration_target": true,
       "module": "application_sdk.credentials.atlan",
@@ -1052,6 +1061,24 @@
       "module": "application_sdk.credentials.atlan",
       "removal_version": "4.0.0",
       "symbol": "effective_token_url"
+    },
+    {
+      "kind": "method",
+      "marker_via": "decorator",
+      "message": "AtlanApiToken.validate() is deprecated and will be removed in v4.0.0; use create_async_atlan_client() instead, whose first call fails on a rejected token. The token itself is checked at construction.",
+      "migration_target": true,
+      "module": "application_sdk.credentials.atlan",
+      "removal_version": "4.0.0",
+      "symbol": "validate"
+    },
+    {
+      "kind": "method",
+      "marker_via": "decorator",
+      "message": "AtlanOAuthClient.validate() is deprecated and will be removed in v4.0.0; use create_async_atlan_client() instead, whose token manager runs the exchange. client_id and client_secret are checked at construction.",
+      "migration_target": true,
+      "module": "application_sdk.credentials.atlan",
+      "removal_version": "4.0.0",
+      "symbol": "validate"
     },
     {
       "kind": "constant",
@@ -1106,6 +1133,51 @@
       "module": "application_sdk.credentials.ref",
       "removal_version": "4.0.0",
       "symbol": "legacy_credential_ref"
+    },
+    {
+      "kind": "method",
+      "marker_via": "decorator",
+      "message": "BasicCredential.to_auth_header() is deprecated and will be removed in v4.0.0. Use auth_headers(), which every credential type implements: auth_headers()['Authorization'].",
+      "migration_target": true,
+      "module": "application_sdk.credentials.types",
+      "removal_version": "4.0.0",
+      "symbol": "to_auth_header"
+    },
+    {
+      "kind": "method",
+      "marker_via": "decorator",
+      "message": "BearerTokenCredential.to_auth_header() is deprecated and will be removed in v4.0.0. Use auth_headers(), which every credential type implements: auth_headers()['Authorization'].",
+      "migration_target": true,
+      "module": "application_sdk.credentials.types",
+      "removal_version": "4.0.0",
+      "symbol": "to_auth_header"
+    },
+    {
+      "kind": "method",
+      "marker_via": "decorator",
+      "message": "ApiKeyCredential.to_headers() is deprecated and will be removed in v4.0.0. Use auth_headers(), which every credential type implements.",
+      "migration_target": true,
+      "module": "application_sdk.credentials.types",
+      "removal_version": "4.0.0",
+      "symbol": "to_headers"
+    },
+    {
+      "kind": "method",
+      "marker_via": "decorator",
+      "message": "OAuthClientCredential.to_headers() is deprecated and will be removed in v4.0.0. Use auth_headers(), which every credential type implements and which raises instead of sending 'Bearer ' when no access token has been obtained.",
+      "migration_target": true,
+      "module": "application_sdk.credentials.types",
+      "removal_version": "4.0.0",
+      "symbol": "to_headers"
+    },
+    {
+      "kind": "method",
+      "marker_via": "decorator",
+      "message": "Credential.validate() is deprecated and will be removed in v4.0.0; use field validation at construction instead (a missing or empty required field raises when the credential is built or parsed).",
+      "migration_target": true,
+      "module": "application_sdk.credentials.types",
+      "removal_version": "4.0.0",
+      "symbol": "validate"
     },
     {
       "kind": "constant",

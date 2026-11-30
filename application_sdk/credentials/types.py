@@ -69,8 +69,9 @@ class Credential(Protocol):
         ...
 
     @deprecated(
-        "Credential.validate() is deprecated and will be removed in v4.0.0. "
-        "Check required fields when the credential is constructed or parsed."
+        "Credential.validate() is deprecated and will be removed in v4.0.0; "
+        "use field validation at construction instead (a missing or empty "
+        "required field raises when the credential is built or parsed)."
     )
     async def validate(self) -> None:
         """Validate this credential.
