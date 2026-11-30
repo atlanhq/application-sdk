@@ -64,7 +64,7 @@ import types
 import typing
 import warnings
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, is_dataclass
 from enum import StrEnum
 from typing import (
     Annotated,
@@ -127,6 +127,11 @@ class MaxItems:
         class MyInput(Input):
             settings: Annotated[dict[str, str], MaxItems(100)]
             items: Annotated[list[Record], MaxItems(1000)]
+
+    A design-time declaration: the payload-safety check reads it at
+    class-definition time to confirm the collection is bounded. It is not
+    enforced when a payload is validated, so a payload that exceeds it but stays
+    inside Temporal's payload limit is accepted.
     """
 
     limit: int
@@ -562,10 +567,8 @@ class Output(BaseModel):
         if allow_unbounded_fields:
             cls._allow_unbounded_fields = True
 
-        # Skip framework-managed fields — metrics and artifacts are populated
-        # by the OutputInterceptor, not by user code, and are bounded in
-        # practice (a handful of metric key-value pairs per workflow).
-        validate_payload_safety(cls, skip_fields={"metrics", "artifacts"})
+        # Skip framework-managed fields (see _OUTPUT_FRAMEWORK_FIELDS).
+        validate_payload_safety(cls, skip_fields=set(_OUTPUT_FRAMEWORK_FIELDS))
 
 
 class HeartbeatDetails(BaseModel):
@@ -832,17 +835,143 @@ def _is_type_arg(arg: object) -> bool:
     )
 
 
+#: Output fields the OutputInterceptor fills, not user code; bounded in practice
+#: (a handful of metric key-value pairs per workflow), so the check skips them.
+_OUTPUT_FRAMEWORK_FIELDS = frozenset({"metrics", "artifacts"})
+
+
+def _is_nested_model(field_type: object) -> typing_extensions.TypeIs[type]:
+    """Whether *field_type* is a model whose own fields reach the payload."""
+    return isinstance(field_type, type) and (
+        issubclass(field_type, BaseModel) or is_dataclass(field_type)
+    )
+
+
+def _raw_annotations(klass: type) -> dict[str, object]:
+    """The annotations *klass* itself declares, unevaluated where they cannot be.
+
+    From 3.14 annotations are evaluated lazily, so one naming a class not yet
+    defined is read as a ``ForwardRef``; before 3.14 such an annotation can only
+    exist as a string, which is stored as written.
+    """
+    if sys.version_info >= (3, 14):
+        import annotationlib  # noqa: PLC0415 — stdlib only from 3.14
+
+        return dict(
+            annotationlib.get_annotations(klass, format=annotationlib.Format.FORWARDREF)
+        )
+    return dict(klass.__dict__.get("__annotations__", {}))
+
+
+def _field_type_hints(cls: type) -> dict[str, object]:
+    """The resolved field annotations of *cls*, inherited ones included.
+
+    ``get_type_hints`` resolves all of them or raises on the first forward
+    reference it cannot resolve yet, which can happen during module
+    initialisation. Rather than skip the whole class then, each annotation is
+    resolved on its own: only the field whose type is not known yet is left
+    out, so an unsafe sibling is still checked.
+    """
+    # include_extras=True preserves Annotated metadata (like MaxItems)
+    try:
+        return get_type_hints(cls, include_extras=True)
+    except NameError as exc:
+        _logger.debug(
+            "Resolving %s field annotations one at a time: %s", cls.__qualname__, exc
+        )
+        return _field_type_hints_one_at_a_time(cls)
+
+
+def _field_type_hints_one_at_a_time(cls: type) -> dict[str, object]:
+    """``_field_type_hints`` for a class with an unresolvable forward reference."""
+    hints: dict[str, object] = {}
+    for klass in reversed(cls.__mro__):
+        module = sys.modules.get(klass.__module__)
+        globalns = dict(vars(module)) if module is not None else {}
+        for name, annotation in _raw_annotations(klass).items():
+            # One annotation at a time, through get_type_hints so it resolves
+            # exactly as it would for the whole class.
+            shim = type("_OneAnnotation", (), {"__annotations__": {name: annotation}})
+            try:
+                hints[name] = get_type_hints(
+                    shim,
+                    globalns=globalns,
+                    localns=dict(vars(klass)),
+                    include_extras=True,
+                )[name]
+            except NameError as exc:
+                # Not defined yet during module initialisation: the field's type
+                # is unknown, so it is skipped; its siblings are still checked.
+                _logger.debug(
+                    "Skipping %s.%s in payload safety, unresolved: %s",
+                    cls.__qualname__,
+                    name,
+                    exc,
+                )
+                hints.pop(name, None)
+    return hints
+
+
+def _first_unsafe_field(
+    cls: type, skip: frozenset[str] | set[str], seen: frozenset[int]
+) -> tuple[str, object, str] | None:
+    """The first field of *cls* whose type is unsafe, as (name, type, reason).
+
+    ``None`` when every field it can resolve is safe. A field whose forward
+    reference cannot be resolved yet is skipped (see ``_field_type_hints``).
+    """
+    for field_name, field_type in _field_type_hints(cls).items():
+        # Skip internal fields, explicitly skipped fields, Pydantic internals, and
+        # ClassVars (class-level constants, never part of the serialized payload).
+        if (
+            field_name in skip
+            or field_name.startswith("_")
+            or field_name.startswith("model_")
+            or get_origin(field_type) is ClassVar
+        ):
+            continue
+        is_forbidden, reason = _is_forbidden_type(field_type, seen)
+        if is_forbidden:
+            return field_name, field_type, reason
+    return None
+
+
+def _is_forbidden_nested_model(model: type, seen: frozenset[int]) -> tuple[bool, str]:
+    """Check the fields of a ``BaseModel`` or dataclass used as a field type.
+
+    Its fields reach the payload as much as the contract's own do, so wrapping
+    an unbounded ``list[str]`` in a sub-model must not get it past the check.
+    A model already under check (a recursive model) adds nothing new; one that
+    declared ``allow_unbounded_fields=True`` made that choice for its own fields.
+
+    Like the rest of the check, this reads declared annotations. It bounds the
+    shape of a field, not the size of a value: a long string, the extras of an
+    ``extra="allow"`` model and the contents of an opted-out model are bounded
+    only by Temporal's payload limit, which fails the task with
+    ``PayloadsTooLarge`` (made non-retryable in ``execution.retry``).
+    """
+    if id(model) in seen or getattr(model, "_allow_unbounded_fields", False):
+        return False, ""
+    skip = _OUTPUT_FRAMEWORK_FIELDS if issubclass(model, Output) else frozenset()
+    found = _first_unsafe_field(model, skip, seen | {id(model)})
+    if found is None:
+        return False, ""
+    field_name, _, reason = found
+    return True, f"Field '{field_name}' of nested model {model.__name__}: {reason}"
+
+
 def _is_forbidden_type(
     field_type: object,
-    _aliases: frozenset[int] = frozenset(),
+    _seen: frozenset[int] = frozenset(),
     _namespace: dict[str, Any] | None = None,
 ) -> tuple[bool, str]:
     """Check if a type is forbidden in contracts.
 
     Args:
         field_type: The type to check.
-        _aliases: ids of the type aliases already being checked, so a recursive
-            alias (``TreeSelection``) is checked once rather than forever.
+        _seen: ids of the type aliases and nested models already being checked,
+            so a recursive alias (``TreeSelection``) or model is checked once
+            rather than forever.
         _namespace: globals of the module that defined the alias being checked,
             used to resolve quoted references inside its value.
 
@@ -854,13 +983,13 @@ def _is_forbidden_type(
     # it and an alias over ``Any`` or an unbounded dict would pass. A recursive
     # reference back to an alias already under check adds nothing new.
     if isinstance(field_type, _TYPE_ALIAS_TYPES):
-        if id(field_type) in _aliases:
+        if id(field_type) in _seen:
             return False, ""
         module = sys.modules.get(getattr(field_type, "__module__", "") or "")
         return _is_forbidden_type(
             # The alias classes are not typed as having it; both define it.
             getattr(field_type, "__value__"),
-            _aliases | {id(field_type)},
+            _seen | {id(field_type)},
             vars(module) if module is not None else _namespace,
         )
 
@@ -878,7 +1007,11 @@ def _is_forbidden_type(
         resolved = _resolve_alias_reference(name, _namespace or {})
         if resolved is None:
             return False, ""
-        return _is_forbidden_type(resolved, _aliases, _namespace)
+        return _is_forbidden_type(resolved, _seen, _namespace)
+
+    # A BaseModel or dataclass field type: check the fields inside it.
+    if _is_nested_model(field_type):
+        return _is_forbidden_nested_model(field_type, _seen)
 
     origin = get_origin(field_type)
 
@@ -912,14 +1045,23 @@ def _is_forbidden_type(
                 for arg in inner_args:
                     if _is_type_arg(arg):
                         is_forbidden, reason = _is_forbidden_type(
-                            arg, _aliases, _namespace
+                            arg, _seen, _namespace
                         )
                         if is_forbidden:
                             return True, reason
             else:
                 # For other Annotated types, recurse normally
-                return _is_forbidden_type(inner_type, _aliases, _namespace)
+                return _is_forbidden_type(inner_type, _seen, _namespace)
         return False, ""
+
+    # A parameterised generic dataclass (``Envelope[int]``) is an alias, not a
+    # class, so the nested-model check above misses it: check its origin's
+    # fields. A field typed by a type variable is left to the argument check
+    # below, which refuses an unsafe argument wherever it is used.
+    if origin is not None and _is_nested_model(origin):
+        is_forbidden, reason = _is_forbidden_nested_model(origin, _seen)
+        if is_forbidden:
+            return True, reason
 
     # Recursively check generic args (e.g., list[dict[str, Any]]). Literal's
     # args are values, not types, even when they are strings.
@@ -928,7 +1070,7 @@ def _is_forbidden_type(
         for arg in args:
             # Skip non-type args (like constraint instances)
             if _is_type_arg(arg):
-                is_forbidden, reason = _is_forbidden_type(arg, _aliases, _namespace)
+                is_forbidden, reason = _is_forbidden_type(arg, _seen, _namespace)
                 if is_forbidden:
                     return True, reason
 
@@ -952,31 +1094,12 @@ def validate_payload_safety(cls: type, *, skip_fields: set[str] | None = None) -
     if getattr(cls, "_allow_unbounded_fields", False):
         return
 
-    skip = skip_fields or set()
-
-    # Get type hints, handling forward references
-    # include_extras=True preserves Annotated metadata (like MaxItems)
-    try:
-        hints = get_type_hints(cls, include_extras=True)
-    except NameError:
-        # Forward reference couldn't be resolved - skip validation
-        # This can happen during module initialization
-        return
-
-    for field_name, field_type in hints.items():
-        # Skip internal fields, explicitly skipped fields, Pydantic internals, and
-        # ClassVars (class-level constants, never part of the serialized payload).
-        if (
-            field_name in skip
-            or field_name.startswith("_")
-            or field_name.startswith("model_")
-            or get_origin(field_type) is ClassVar
-        ):
-            continue
-
-        is_forbidden, reason = _is_forbidden_type(field_type)
-        if is_forbidden:
-            raise PayloadSafetyError(cls.__name__, field_name, field_type, reason)
+    # A field typed as the contract itself is checked by this same pass.
+    found = _first_unsafe_field(cls, skip_fields or set(), frozenset({id(cls)}))
+    if found is not None:
+        field_name, field_type, reason = found
+        # field_type is any annotation, not only a class; the error only shows it.
+        raise PayloadSafetyError(cls.__name__, field_name, field_type, reason)  # pyright: ignore[reportArgumentType]
 
 
 class PublishInputMixin(BaseModel):
