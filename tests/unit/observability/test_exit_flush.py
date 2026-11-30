@@ -9,6 +9,7 @@ a fresh interpreter, because only a real exit runs that order.
 
 from __future__ import annotations
 
+import asyncio
 import gzip
 import os
 import subprocess
@@ -21,6 +22,7 @@ import orjson
 import pytest
 
 from application_sdk.observability import background_loop
+from application_sdk.observability import observability as observability_module
 
 _FAILURE_MARKERS = (
     "Traceback",
@@ -31,8 +33,12 @@ _FAILURE_MARKERS = (
 
 
 def _run(code: str, cwd: Path, extra_env: dict[str, str]) -> str:
-    """Run *code* in a fresh interpreter in *cwd*; return its stderr."""
-    env = {**os.environ, **extra_env}
+    """Run *code* in a fresh interpreter in *cwd*; return its stdout and stderr.
+
+    faulthandler is on, so a native crash in the child (a signal such as
+    SIGABRT, -6) leaves the Python stack of every thread in its stderr.
+    """
+    env = {**os.environ, "PYTHONFAULTHANDLER": "1", **extra_env}
     result = subprocess.run(
         [sys.executable, "-c", code],
         capture_output=True,
@@ -41,7 +47,11 @@ def _run(code: str, cwd: Path, extra_env: dict[str, str]) -> str:
         cwd=cwd,
         env=env,
     )
-    assert result.returncode == 0, result.stderr[-4000:]
+    assert result.returncode == 0, (
+        f"exit code {result.returncode}\n"
+        f"--- stdout ---\n{result.stdout[-4000:]}\n"
+        f"--- stderr ---\n{result.stderr[-4000:]}"
+    )
     return result.stdout + result.stderr
 
 
@@ -208,3 +218,116 @@ class TestRunExitFlushes:
         finally:
             release.set()
             holder.join(5)
+
+
+class TestThreadsafeCallsAtExit:
+    """FND-5618: obstore resolves each ``*_async`` call's future from a tokio
+    thread through ``loop.call_soon_threadsafe``, whose self-pipe write
+    releases the GIL. If the process finalizes before that thread takes the
+    GIL back, Python 3.13 and earlier end it with ``pthread_exit``, which
+    aborts the process from inside Rust. The exit hook waits for such threads.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _isolated(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(background_loop, "_exit_flushes", [])
+        monkeypatch.setattr(background_loop, "_exit_flushes_lock", threading.Lock())
+        monkeypatch.setattr(
+            background_loop, "observability_loop", background_loop.ObservabilityLoop()
+        )
+
+    @staticmethod
+    def _thread_inside_call(
+        loop: asyncio.AbstractEventLoop, release: threading.Event
+    ) -> tuple[threading.Thread, threading.Event]:
+        """Start a thread that stays inside ``loop.call_soon_threadsafe``
+        until *release* is set: where obstore's thread is while its self-pipe
+        write has the GIL released."""
+        inside = threading.Event()
+        real_write_to_self = loop._write_to_self  # type: ignore[attr-defined]
+
+        def blocking_write_to_self() -> None:
+            inside.set()
+            release.wait(10)
+            real_write_to_self()
+
+        loop._write_to_self = blocking_write_to_self  # type: ignore[attr-defined]
+        thread = threading.Thread(
+            target=loop.call_soon_threadsafe, args=(lambda: None,), daemon=True
+        )
+        thread.start()
+        assert inside.wait(5)
+        return thread, inside
+
+    def test_wait_returns_only_once_no_thread_is_inside(self) -> None:
+        loop = background_loop._new_event_loop()
+        release = threading.Event()
+        try:
+            thread, _ = self._thread_inside_call(loop, release)
+            assert not background_loop._wait_for_threadsafe_calls(0.05)
+            release.set()
+            assert background_loop._wait_for_threadsafe_calls(5)
+            thread.join(5)
+        finally:
+            release.set()
+            loop.close()
+
+    def test_exit_hook_waits_for_a_thread_inside_the_call(self) -> None:
+        loop = background_loop._new_event_loop()
+        release = threading.Event()
+        try:
+            thread, _ = self._thread_inside_call(loop, release)
+            threading.Timer(0.2, release.set).start()
+            background_loop._run_exit_flushes()
+            assert release.is_set()
+            assert background_loop._wait_for_threadsafe_calls(0)
+            thread.join(5)
+        finally:
+            release.set()
+            loop.close()
+
+    def test_wait_restores_the_switch_interval(self) -> None:
+        before = sys.getswitchinterval()
+        assert background_loop._wait_for_threadsafe_calls(0.5)
+        assert sys.getswitchinterval() == before
+
+    def test_observability_loop_is_tracked(self) -> None:
+        loop = background_loop.observability_loop
+
+        async def running_loop_type() -> type:
+            return type(asyncio.get_running_loop())
+
+        future = loop.submit(running_loop_type())
+        assert future is not None
+        try:
+            assert future.result(5) is background_loop._ExitSafeEventLoop
+        finally:
+            loop.shutdown(5)
+
+    def test_upload_after_loop_shutdown_runs_on_a_tracked_loop(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The last upload before exit, once the observability loop is closed:
+        # the metric reader's final export from ``MeterProvider.shutdown``.
+        closed = background_loop.ObservabilityLoop()
+        closed.shutdown()
+        monkeypatch.setattr(observability_module, "observability_loop", closed)
+        loop_types: list[type] = []
+
+        async def fake_upload(
+            local_path: str, *_args: object, **_kwargs: object
+        ) -> None:
+            loop_types.append(type(asyncio.get_running_loop()))
+            os.unlink(local_path)
+
+        monkeypatch.setattr(
+            observability_module, "_upload_to_observability_stores", fake_upload
+        )
+        observability_module._write_and_upload_batch(
+            [{"message": "x"}],
+            signal="metrics",
+            data_dir=str(tmp_path),
+            seq=0,
+            timeout=5,
+        )
+        assert loop_types == [background_loop._ExitSafeEventLoop]

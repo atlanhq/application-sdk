@@ -47,8 +47,10 @@ import concurrent.futures
 # Imported here, not left to ``concurrent.futures``' lazy loading: its
 # threading-exit hook must be registered before ours (see the end of the module).
 import concurrent.futures.thread  # noqa: F401
+import contextvars
 import logging
 import os
+import sys
 import threading
 import time
 from collections.abc import Callable, Coroutine
@@ -66,6 +68,87 @@ __all__ = [
 
 
 THREAD_NAME = "atlan-observability-loop"
+
+# How long the exit hook waits for other threads to leave a tracked loop's
+# ``call_soon_threadsafe``. A call never blocks (the self-pipe write is
+# non-blocking), so this only covers a thread the OS has not scheduled yet.
+_THREADSAFE_CALLS_TIMEOUT_SECONDS = 1.0
+
+_threadsafe_calls = 0
+_threadsafe_calls_lock = threading.Lock()
+
+
+if sys.platform == "win32":
+    _DefaultEventLoop = asyncio.ProactorEventLoop
+else:
+    _DefaultEventLoop = asyncio.SelectorEventLoop
+
+
+class _ExitSafeEventLoop(_DefaultEventLoop):
+    """The default event loop, counting the threads inside ``call_soon_threadsafe``.
+
+    obstore runs each ``*_async`` call on its own tokio threads and resolves
+    the awaiting future from there with ``loop.call_soon_threadsafe``.
+    Holding the GIL, that call queues the callback and then writes the loop's
+    self-pipe, which releases the GIL. The awaiting coroutine can then resume
+    and the process exit before the tokio thread takes the GIL back. On Python
+    3.13 and earlier, a thread taking the GIL while the interpreter finalizes
+    is ended with ``pthread_exit``, which cannot unwind through Rust frames:
+    the process aborts (SIGABRT), printing nothing (FND-5618).
+
+    The count lets :func:`_run_exit_flushes` wait for those threads before
+    finalization. A completed call is counted before its awaiter can resume,
+    because the awaiter resumes only through the callback the call queues.
+    """
+
+    def call_soon_threadsafe(
+        self,
+        callback: Callable[..., object],
+        *args: object,
+        context: contextvars.Context | None = None,
+    ) -> asyncio.Handle:
+        global _threadsafe_calls
+        with _threadsafe_calls_lock:
+            _threadsafe_calls += 1
+        try:
+            return super().call_soon_threadsafe(callback, *args, context=context)
+        finally:
+            with _threadsafe_calls_lock:
+                _threadsafe_calls -= 1
+
+
+def _new_event_loop() -> asyncio.AbstractEventLoop:
+    """A new event loop whose cross-thread wake-ups the exit hook waits for.
+
+    For every loop the SDK creates that may await obstore: an upload finishing
+    on it right before interpreter exit must not abort the process (see
+    :class:`_ExitSafeEventLoop`). SDK-internal.
+    """
+    return _ExitSafeEventLoop()
+
+
+def _wait_for_threadsafe_calls(timeout: float) -> bool:
+    """Wait up to *timeout* seconds until no thread is inside a tracked
+    ``call_soon_threadsafe``. Returns ``True`` if none is.
+
+    The switch interval is raised meanwhile. A thread that has just left the
+    call still holds the GIL and has a little C to run before it lets the GIL
+    go; with the default 5 ms interval this thread could take the GIL from it
+    first, and finalize while it still needs the GIL back.
+    """
+    deadline = time.monotonic() + max(0.0, timeout)
+    previous_interval = sys.getswitchinterval()
+    sys.setswitchinterval(max(previous_interval, timeout))
+    try:
+        while True:
+            with _threadsafe_calls_lock:
+                if _threadsafe_calls == 0:
+                    return True
+            if time.monotonic() >= deadline:
+                return False
+            time.sleep(0.001)
+    finally:
+        sys.setswitchinterval(previous_interval)
 
 
 class BackgroundTask:
@@ -176,7 +259,7 @@ class ObservabilityLoop:
         if self._loop is not None and self._thread is not None:
             if self._thread.is_alive():
                 return self._loop
-        loop = asyncio.new_event_loop()
+        loop = _new_event_loop()
         thread = threading.Thread(
             target=self._run, args=(loop,), name=THREAD_NAME, daemon=True
         )
@@ -373,11 +456,14 @@ def register_after_fork(
 
 
 def _after_fork_in_child() -> None:
-    global _exit_flushes_lock
+    global _exit_flushes_lock, _threadsafe_calls, _threadsafe_calls_lock
     observability_loop._reset_after_fork()
-    # Another parent thread may have held it at the fork; the child's exit hook
-    # would then wait on it forever.
+    # Another parent thread may have held them at the fork; the child's exit
+    # hook would then wait on them forever. The parent's threads inside a
+    # ``call_soon_threadsafe`` do not exist in the child.
     _exit_flushes_lock = threading.Lock()
+    _threadsafe_calls_lock = threading.Lock()
+    _threadsafe_calls = 0
     for callback in [*_after_fork_resets, *_after_fork_restarts]:
         try:
             callback()
@@ -435,10 +521,20 @@ def _run_exit_flushes() -> None:
     batch (FND-5464). Threading-exit hooks run in reverse registration order,
     and ``concurrent.futures.thread`` is imported at the top of this module, so
     this hook runs before the pools close.
+
+    Last, it waits for obstore's threads to finish resolving the uploads'
+    futures, so none still needs the GIL once the interpreter finalizes
+    (FND-5618, see :class:`_ExitSafeEventLoop`).
     """
     _drain_exit_flushes()
     observability_loop.shutdown()
     _drain_exit_flushes()
+    if not _wait_for_threadsafe_calls(_THREADSAFE_CALLS_TIMEOUT_SECONDS):
+        logging.warning(
+            "A thread was still resolving an observability upload at exit "
+            "after %ss; the interpreter may abort as it finalizes",
+            _THREADSAFE_CALLS_TIMEOUT_SECONDS,
+        )
 
 
 # The background thread is a daemon, which interpreter exit stops where it

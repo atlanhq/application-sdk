@@ -47,6 +47,7 @@ from application_sdk.constants import (
 from application_sdk.errors.base import redact_secrets
 from application_sdk.observability.background_loop import (  # noqa: F401 — re-exported (named here before FND-4918)
     BackgroundTask,
+    _new_event_loop,
 )
 from application_sdk.observability.console_sink import (
     console_writer,
@@ -1696,7 +1697,7 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
                 loop.create_task(owner._flush_buffer())
             except RuntimeError:
                 # No running loop in this thread. Safe to create one.
-                loop = asyncio.new_event_loop()
+                loop = _new_event_loop()
                 try:
                     loop.run_until_complete(owner._flush_buffer())
                 finally:
