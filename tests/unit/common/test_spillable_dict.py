@@ -9,7 +9,6 @@ from unittest.mock import patch
 
 import pytest
 
-from application_sdk.common import spillable_dict as dbd_module
 from application_sdk.common.spillable_dict import (
     SpillableDict,
     _run_with_spill_parent_dir,
@@ -241,15 +240,6 @@ class TestSpillableDict:
             )
             assert wal_bytes == 0
             assert d["k999"] == "v" * 100
-
-    def test_import_error_when_rocksdict_unavailable(self) -> None:
-        """Constructor must raise ImportError with an actionable message when
-        rocksdict isn't installed."""
-        with (
-            patch.object(dbd_module, "Rdict", None),
-            pytest.raises(ImportError, match="rocksdict is required"),
-        ):
-            SpillableDict()
 
     def test_is_mutablemapping(self) -> None:
         """Inheriting from MutableMapping gives pop/update/setdefault/keys/

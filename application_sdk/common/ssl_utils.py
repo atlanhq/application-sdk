@@ -12,6 +12,8 @@ import functools
 import os
 import ssl
 
+import certifi
+
 from application_sdk._logging import get_logger
 
 __all__ = [
@@ -143,21 +145,16 @@ def _get_default_ca_bundle_path() -> str | None:
     Get the path to the default CA certificate bundle.
 
     Tries multiple sources in order:
-    1. certifi package (if available) - provides Mozilla CA bundle
+    1. certifi package - provides Mozilla CA bundle
     2. SSL default verify paths from the system
 
     Returns:
         Path to the default CA bundle file, or None if not found.
     """
-    try:
-        import certifi  # noqa: PLC0415 — optional dep: certifi
-
-        certifi_path = certifi.where()
-        if certifi_path and os.path.isfile(certifi_path):
-            logger.debug("Using certifi CA bundle: %s", certifi_path)
-            return certifi_path
-    except ImportError:
-        logger.debug("certifi not available, falling back to system CA paths")
+    certifi_path = certifi.where()
+    if certifi_path and os.path.isfile(certifi_path):
+        logger.debug("Using certifi CA bundle: %s", certifi_path)
+        return certifi_path
 
     default_paths = ssl.get_default_verify_paths()
 

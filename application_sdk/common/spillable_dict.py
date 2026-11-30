@@ -27,7 +27,9 @@ import tempfile
 import weakref
 from collections.abc import Callable, Iterator, MutableMapping
 from contextvars import ContextVar
-from typing import TYPE_CHECKING, Any, ParamSpec, Self, TypeAlias, TypeVar
+from typing import Any, ParamSpec, Self, TypeAlias, TypeVar
+
+from rocksdict import BlockBasedOptions, Options, Rdict, WriteOptions
 
 from application_sdk import constants
 from application_sdk.observability.logger_adaptor import get_logger
@@ -40,21 +42,6 @@ __all__ = [
 
 
 logger = get_logger(__name__)
-
-# Optional dependency. For static type checking we always reference the real
-# rocksdict symbols so pyright sees the proper types throughout the file. At
-# runtime we fall back to None and raise a clear ImportError in __init__ if
-# the [storage] extra isn't installed.
-if TYPE_CHECKING:
-    from rocksdict import BlockBasedOptions, Options, Rdict, WriteOptions
-else:
-    try:
-        from rocksdict import BlockBasedOptions, Options, Rdict, WriteOptions
-    except ImportError:  # conformance: ignore[E008,E009] optional dep rocksdict not installed; sentinel fallback
-        Rdict = None
-        Options = None
-        BlockBasedOptions = None
-        WriteOptions = None
 
 # The key types rocksdict itself accepts. Anything outside this union is
 # rejected internally by ``key_may_exist`` / ``__getitem__`` with an
@@ -212,15 +199,6 @@ class SpillableDict(MutableMapping):
     """
 
     def __init__(self) -> None:
-        if Rdict is None:
-            # rocksdict ships Rdict/Options/BlockBasedOptions/WriteOptions as a unit;
-            # checking one is sufficient.
-            raise ImportError(
-                "rocksdict is required for SpillableDict. It is a core "
-                "dependency of atlan-application-sdk, so this environment "
-                "has had it removed — reinstall the SDK."
-            )
-
         self._temp_dir = tempfile.mkdtemp(
             prefix="atlan_spillable_dict_", dir=_spill_parent_dir()
         )

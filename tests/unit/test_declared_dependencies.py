@@ -268,3 +268,102 @@ def test_namespace_submodules_map_to_their_own_distribution() -> None:
     assert proto not in _declared()
     assert _dist_for("azure.core.exceptions") == "azure-core"
     assert _dist_for("google.auth.transport") == "google-auth"
+
+
+#: Exception names whose handler turns a failed import into a fallback.
+_IMPORT_ERRORS = frozenset({"ImportError", "ModuleNotFoundError"})
+
+
+@cache
+def _api_core() -> set[str]:
+    api = tomllib.loads(
+        (ROOT / "packages/api/pyproject.toml").read_text(encoding="utf-8")
+    )
+    return _names(api["project"]["dependencies"])
+
+
+@cache
+def _api_files() -> frozenset[str]:
+    lines = (ROOT / "packages/api/api-files.txt").read_text().splitlines()
+    return frozenset(ln for ln in lines if ln and not ln.startswith("#"))
+
+
+def _core_for(rel_path: str) -> set[str]:
+    """The distributions every install that ships ``rel_path`` is guaranteed.
+
+    A file in the api wheel runs on the API host, which installs only the api
+    distribution's core; any other file runs only under the SDK, whose core
+    includes the api distribution's (it pins it).
+    """
+    if rel_path in _api_files():
+        return _api_core()
+    return _core() | _api_core()
+
+
+def _catches_import_error(handler: ast.ExceptHandler) -> bool:
+    if handler.type is None:
+        return False
+    types = handler.type.elts if isinstance(handler.type, ast.Tuple) else [handler.type]
+    return any(isinstance(t, ast.Name) and t.id in _IMPORT_ERRORS for t in types)
+
+
+def _guarded_imports(tree: ast.AST) -> list[tuple[int, str]]:
+    """``(line, module)`` for each import inside a ``try`` that catches ImportError."""
+    found: list[tuple[int, str]] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Try | ast.TryStar):
+            continue
+        if not any(_catches_import_error(h) for h in node.handlers):
+            continue
+        for stmt in node.body:
+            for module in _module_imports(stmt):
+                found.append((stmt.lineno, module))
+    return found
+
+
+def _core_import_fallbacks() -> list[str]:
+    sites: list[str] = []
+    for path in sorted(SDK_DIR.rglob("*.py")):
+        rel = path.relative_to(ROOT).as_posix()
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        core = _core_for(rel)
+        for line, module in _guarded_imports(tree):
+            dist = _dist_for(module)
+            if dist is not None and dist in core:
+                sites.append(f"{rel}:{line} ({module} -> {dist})")
+    return sites
+
+
+def test_no_import_fallback_for_a_core_dependency() -> None:
+    """A core dependency is always installed, so an ImportError fallback for it
+    is a dead, untestable branch: import it unconditionally."""
+    sites = _core_import_fallbacks()
+    assert not sites, (
+        "try/except ImportError around a core dependency (import it "
+        f"unconditionally and delete the fallback): {sites}"
+    )
+
+
+def test_guarded_imports_finds_imports_under_an_import_error_handler() -> None:
+    src = (
+        "try:\n    import rocksdict\nexcept ImportError:\n    rocksdict = None\n"
+        "def f():\n    try:\n        from certifi import where\n"
+        "    except (OSError, ModuleNotFoundError):\n        pass\n"
+        "try:\n    import yaml\nexcept ValueError:\n    pass\n"
+        "try:\n    import orjson\nexcept ImportError:\n    pass\nelse:\n"
+        "    import pyarrow\n"
+    )
+    assert sorted(_guarded_imports(ast.parse(src))) == [
+        (2, "rocksdict"),
+        (7, "certifi"),
+        (15, "orjson"),
+    ]
+
+
+def test_core_for_an_api_file_is_the_api_distributions_core() -> None:
+    """obstore is SDK core but only an api extra, so an api file may guard it."""
+    api_file = "application_sdk/storage/ops.py"
+    assert api_file in _api_files()
+    assert "obstore" not in _core_for(api_file)
+    assert "certifi" in _core_for(api_file)
+    assert "obstore" in _core_for("application_sdk/storage/cloud.py")

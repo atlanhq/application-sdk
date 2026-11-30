@@ -49,23 +49,15 @@ class TraceInterceptor(Interceptor):
             )
 
             setup_tracer_provider()
-            try:
-                from temporalio.contrib.opentelemetry import (  # noqa: PLC0415 — optional dependency soft-import; ImportError handled below
-                    TracingInterceptor as _TracingInterceptor,
-                )
+            from temporalio.contrib.opentelemetry import (  # noqa: PLC0415 — only loaded when tracing is on
+                TracingInterceptor as _TracingInterceptor,
+            )
 
-                self._delegate = _TracingInterceptor()
-                logger.info(
-                    "Temporal OTel TracingInterceptor enabled — "
-                    "ATLAN_ENABLE_OTLP_TRACES=true"
-                )
-            except ImportError:
-                logger.warning(
-                    "ATLAN_ENABLE_OTLP_TRACES=true but "
-                    "temporalio.contrib.opentelemetry is not installed; "
-                    "tracing disabled",
-                    exc_info=True,
-                )
+            self._delegate = _TracingInterceptor()
+            logger.info(
+                "Temporal OTel TracingInterceptor enabled — "
+                "ATLAN_ENABLE_OTLP_TRACES=true"
+            )
 
     def workflow_interceptor_class(
         self,
