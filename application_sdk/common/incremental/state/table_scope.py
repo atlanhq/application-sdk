@@ -20,6 +20,7 @@ from __future__ import annotations
 from collections.abc import Iterator
 from pathlib import Path
 
+from application_sdk.common.incremental.incremental_errors import TableScopeLoadError
 from application_sdk.common.incremental.models import EntityType, TableScope, TableState
 from application_sdk.common.incremental.storage.duckdb_utils import (
     DuckDBConnection,
@@ -36,6 +37,17 @@ from application_sdk.common.incremental.storage.rocksdb_utils import (
 )
 from application_sdk.constants import INCREMENTAL_DEFAULT_STATE
 from application_sdk.observability.logger_adaptor import get_logger
+
+__all__ = [
+    "add_table_to_scope",
+    "close_scope",
+    "get_current_table_scope",
+    "get_scope_length",
+    "get_table_qns_from_columns",
+    "get_table_state",
+    "iter_scope_table_qns",
+]
+
 
 logger = get_logger(__name__)
 
@@ -210,9 +222,6 @@ def get_current_table_scope(
     # conformance: ignore[E004] cleanup-and-rethrow handler; exception preserved in TableScopeLoadError cause chain
     except Exception as e:
         close_scope(scope)
-        from application_sdk.common.incremental.incremental_errors import (  # noqa: PLC0415
-            TableScopeLoadError,
-        )
 
         raise TableScopeLoadError(cause=e) from e
 

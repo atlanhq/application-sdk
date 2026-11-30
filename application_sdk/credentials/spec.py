@@ -12,7 +12,7 @@ example.
 
 from __future__ import annotations
 
-from typing import Any, cast
+from typing import Annotated, Any, cast
 
 import orjson
 from pydantic import (
@@ -28,6 +28,16 @@ from pydantic import (
 from pydantic.json_schema import JsonSchemaValue
 from pydantic_core import CoreSchema
 
+from application_sdk.contracts.base import MaxItems
+
+__all__ = [
+    "AgentCredentialSpec",
+    "DECLARED_SOURCE_KEYS",
+    "DECLARED_SOURCES_FORMAT",
+    "VALUE_SOURCES_KEY",
+]
+
+
 #: ``agent_json`` wire format in which every field declares its own source
 #: (FND-4361). Without it, ``key-type: single-key`` has to look every value up
 #: as a secret name and guess from the store's answer.
@@ -42,6 +52,9 @@ _FORMAT_KEY = "format"
 
 #: Keys whose presence means a payload opted into declared sources: the wire
 #: ``format`` or the normalized round-trip ``value-sources`` (either spelling).
+#: Bound on the declared sources of one credential: one per credential field.
+_VALUE_SOURCES_MAX = 1000
+
 DECLARED_SOURCE_KEYS: tuple[str, ...] = (
     _FORMAT_KEY,
     VALUE_SOURCES_KEY,
@@ -263,9 +276,13 @@ class AgentCredentialSpec(BaseModel):
     azure_auth_method: str = Field(default="", alias="azure-auth-method")
     """Azure auth method: ``managed_identity``, ``service_principal``."""
 
-    value_sources: dict[str, dict[str, str]] | None = Field(
-        default=None, alias=VALUE_SOURCES_KEY
-    )
+    value_sources: (
+        Annotated[
+            dict[str, Annotated[dict[str, str], MaxItems(16)]],
+            MaxItems(_VALUE_SOURCES_MAX),
+        ]
+        | None
+    ) = Field(default=None, alias=VALUE_SOURCES_KEY)
     """Declared ``secretKeyRef`` sources, ``{field: {"name", "key"}}``, of a
     format-2 payload. ``None`` for a legacy payload; an empty dict when every
     field is a literal or a file reference. Resolution looks up only these

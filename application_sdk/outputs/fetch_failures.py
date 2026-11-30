@@ -76,12 +76,31 @@ from typing import Final
 import orjson
 
 from application_sdk._logging import get_logger
+from application_sdk.outputs.collector import get_outputs
 from application_sdk.outputs.models import Metric
 from application_sdk.outputs.skipped import (
     MAX_SKIPPED_RECORDS,
     RunLogLayout,
     activity_part_stem,
 )
+
+__all__ = [
+    "current_fetch_failures",
+    "FETCH_FAILURES_ARTIFACT",
+    "FETCH_FAILURES_FILE",
+    "FETCH_FAILURES_LAYOUT",
+    "FETCH_FAILURES_METRIC",
+    "FETCH_FAILURES_PARTS_DIR",
+    "FETCH_FAILURES_TRUNCATED_METRIC",
+    "FETCH_FAILURES_UNPERSISTED_METRIC",
+    "FetchFailureReason",
+    "FetchFailureSink",
+    "FetchFailureSnapshot",
+    "persist_activity_fetch_failures",
+    "reason_metric_name",
+    "record_fetch_failure",
+]
+
 
 _logger = get_logger(__name__)
 
@@ -314,8 +333,6 @@ async def persist_activity_fetch_failures(sink: FetchFailureSink) -> None:
     always land as metrics; a write or upload failure is logged and recorded
     as ``fetch-failures-unpersisted`` (the lines that part held).
     """
-    from application_sdk.outputs import get_outputs  # noqa: PLC0415 — circular
-
     snapshot = sink.close()
     if snapshot.seen == 0:
         return

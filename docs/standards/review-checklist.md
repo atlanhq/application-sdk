@@ -83,7 +83,7 @@ Review for critical issues first - these take priority over everything else.
 
 **Import Organization Standards:**
 
-- Imports must be at the top of files (flag any imports inside functions unless required)
+- Imports must be at the top of files. Flag an import inside a function unless its comment gives a checkable reason (optional dependency, api-only install, sandbox, measured import cost); "circular" is not one (see [coding.md](coding.md#code-formatting) and `tests/unit/test_import_cycles.py`)
 - Import order: standard library -> third-party -> local application
 - Group imports by source and separate with blank lines
 - Remove unused imports immediately
@@ -99,8 +99,8 @@ Review for critical issues first - these take priority over everything else.
 
 ```python
 # REJECT: Poor file organization
-# Decorators far from their consumers
-application_sdk/utils/lock_helpers.py  # Used only by execution/_temporal/
+# Decorators far from their consumers (hypothetical path)
+application_sdk/utils/lock_decorators.py  # Used only by execution/
 
 # REQUIRE: Colocate decorators with consumers
 application_sdk/execution/decorators.py  # Lock decorators near lock interceptor
@@ -234,7 +234,7 @@ def create_distributed_lock(
 - Minimum test coverage: 85% for new code
 - Critical business logic must have comprehensive edge case testing
 
-**Testing command:** `uv run coverage run -m pytest --import-mode=importlib --capture=no --log-cli-level=INFO tests/ -v --full-trace --hypothesis-show-statistics`
+**Testing command:** see [Development Commands](../agents/dev-commands.md#testing).
 
 #### Test Quality Standards
 

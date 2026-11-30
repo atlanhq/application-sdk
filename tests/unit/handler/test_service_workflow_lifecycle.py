@@ -30,10 +30,9 @@ _OWNED_QUEUE = "lifecycle-test-queue"
 def _owned_workflow_type() -> str:
     """A workflow type registered by the most recently built service's app."""
     from application_sdk.handler import service as svc_module
+    from application_sdk.handler.workflow_routes import _registered_workflow_types
 
-    return next(
-        iter(svc_module._registered_workflow_types(svc_module._workflow_config))
-    )
+    return next(iter(_registered_workflow_types(svc_module._workflow_config)))
 
 
 def _owned_desc():
@@ -69,7 +68,7 @@ def reset_temporal_client_singleton():
 class TestGetTemporalClientInlineImports:
     """BLDX-1129 regression: exercise the real _get_temporal_client body so a
     rename of create_temporal_client / TemporalAuthConfig / TemporalAuthManager
-    in application_sdk.execution surfaces here, not in production.
+    in application_sdk.execution._temporal surfaces here, not in production.
     """
 
     async def test_no_auth_uses_create_temporal_client(
@@ -87,7 +86,7 @@ class TestGetTemporalClientInlineImports:
 
         fake_client = object()
         with patch(
-            "application_sdk.execution.create_temporal_client",
+            "application_sdk.execution._temporal.backend.create_temporal_client",
             new=AsyncMock(return_value=fake_client),
         ) as mock_create:
             result = await svc_module._get_temporal_client()
@@ -118,7 +117,7 @@ class TestGetTemporalClientInlineImports:
 
         fake_client = object()
         with patch(
-            "application_sdk.execution.create_temporal_client",
+            "application_sdk.execution._temporal.backend.create_temporal_client",
             new=AsyncMock(return_value=fake_client),
         ) as mock_create:
             result = await svc_module._get_temporal_client()
@@ -140,7 +139,7 @@ class TestGetTemporalClientInlineImports:
         )
         sentinel = object()
         with patch(
-            "application_sdk.execution.create_temporal_client",
+            "application_sdk.execution._temporal.backend.create_temporal_client",
             new=AsyncMock(return_value=sentinel),
         ) as mock_create:
             first = await svc_module._get_temporal_client()
@@ -156,7 +155,7 @@ class TestGetTemporalClientInlineImports:
         """When auth_enabled=True, the inline-imported TemporalAuthConfig and
         TemporalAuthManager must be wired up and the api_key threaded through.
         Catches BLDX-1129-class breakage if either symbol is renamed in
-        application_sdk.execution.
+        application_sdk.execution._temporal.auth.
         """
         from unittest.mock import AsyncMock, MagicMock
 
@@ -180,12 +179,14 @@ class TestGetTemporalClientInlineImports:
         fake_client = object()
         with (
             patch(
-                "application_sdk.execution.TemporalAuthManager",
+                "application_sdk.execution._temporal.auth.TemporalAuthManager",
                 return_value=fake_auth_manager,
             ) as mock_mgr_cls,
-            patch("application_sdk.execution.TemporalAuthConfig") as mock_cfg_cls,
             patch(
-                "application_sdk.execution.create_temporal_client",
+                "application_sdk.execution._temporal.auth.TemporalAuthConfig"
+            ) as mock_cfg_cls,
+            patch(
+                "application_sdk.execution._temporal.backend.create_temporal_client",
                 new=AsyncMock(return_value=fake_client),
             ) as mock_create,
         ):
@@ -206,7 +207,7 @@ class TestGetWorkflowResultHelper:
     async def test_typed_dict_result_returned_as_dict(self) -> None:
         from unittest.mock import AsyncMock, MagicMock
 
-        from application_sdk.handler.service import _get_workflow_result
+        from application_sdk.handler.workflow_routes import _get_workflow_result
 
         mock_handle = MagicMock()
         mock_handle.result = AsyncMock(return_value={"foo": "bar"})
@@ -223,7 +224,7 @@ class TestGetWorkflowResultHelper:
 
         from pydantic import BaseModel
 
-        from application_sdk.handler.service import _get_workflow_result
+        from application_sdk.handler.workflow_routes import _get_workflow_result
 
         class _Out(BaseModel):
             x: int = 1
@@ -242,7 +243,7 @@ class TestGetWorkflowResultHelper:
     async def test_unknown_result_type_returns_empty_dict(self) -> None:
         from unittest.mock import AsyncMock, MagicMock
 
-        from application_sdk.handler.service import _get_workflow_result
+        from application_sdk.handler.workflow_routes import _get_workflow_result
 
         mock_handle = MagicMock()
         mock_handle.result = AsyncMock(return_value="not-a-dict-or-model")
@@ -260,7 +261,7 @@ class TestGetWorkflowResultHelper:
         """
         from unittest.mock import AsyncMock, MagicMock
 
-        from application_sdk.handler.service import _get_workflow_result
+        from application_sdk.handler.workflow_routes import _get_workflow_result
 
         # First call (typed) raises; second (untyped) succeeds
         first_handle = MagicMock()
@@ -564,7 +565,7 @@ class TestGetResultEndpoint:
                 new=AsyncMock(return_value=mock_client),
             ),
             patch(
-                "application_sdk.handler.service._get_workflow_result",
+                "application_sdk.handler.workflow_routes._get_workflow_result",
                 new=AsyncMock(return_value={"a": 1}),
             ),
         ):
@@ -643,7 +644,7 @@ class TestGetResultEndpoint:
                 new=AsyncMock(return_value=mock_client),
             ),
             patch(
-                "application_sdk.handler.service._get_workflow_result",
+                "application_sdk.handler.workflow_routes._get_workflow_result",
                 new=AsyncMock(return_value={"final": "value"}),
             ),
         ):
@@ -676,7 +677,7 @@ class TestGetResultEndpoint:
                 new=AsyncMock(return_value=mock_client),
             ),
             patch(
-                "application_sdk.handler.service._get_workflow_result",
+                "application_sdk.handler.workflow_routes._get_workflow_result",
                 new=AsyncMock(side_effect=RuntimeError("internal-error-xxx")),
             ),
         ):
@@ -940,7 +941,7 @@ class TestGetResultMultiEntrypointOutputType:
                 new=AsyncMock(return_value=mock_client),
             ),
             patch(
-                "application_sdk.handler.service._get_workflow_result",
+                "application_sdk.handler.workflow_routes._get_workflow_result",
                 side_effect=_spy,
             ),
         ):
@@ -986,7 +987,7 @@ class TestGetResultMultiEntrypointOutputType:
                 new=AsyncMock(return_value=mock_client),
             ),
             patch(
-                "application_sdk.handler.service._get_workflow_result",
+                "application_sdk.handler.workflow_routes._get_workflow_result",
                 side_effect=_spy,
             ),
         ):

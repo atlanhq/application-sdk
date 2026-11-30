@@ -11,9 +11,12 @@ chart-injected env with the worker's own constructors.
 
 from __future__ import annotations
 
+import ast
 import asyncio
 import base64
+import hashlib
 import os
+import string
 import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
@@ -38,6 +41,17 @@ def _stored(store: MemoryStore) -> dict[str, bytes]:
     """Every object in *store*, by key."""
     keys = [meta["path"] for batch in obstore.list(store) for meta in batch]
     return {key: bytes(obstore.get(store, key).bytes()) for key in keys}
+
+
+@pytest.fixture(autouse=True)
+def _sidecars_on(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Sidecar emission at its default, whatever the runner's env says.
+
+    ``constants`` is loaded in this process, as on the worker, so its value is
+    the one ``storage._settings`` reads; on the host the env is read.
+    """
+    monkeypatch.setenv("ATLAN_STORAGE_WRITE_SIDECARS", "true")
+    monkeypatch.setattr("application_sdk.constants.STORAGE_WRITE_SIDECARS", True)
 
 
 @pytest.fixture
@@ -112,10 +126,13 @@ def test_an_unreadable_object_raises_rather_than_reads_as_missing(
     locked.mkdir()
     (locked / "config.json").write_text("{}")
     locked.chmod(0)
+    from application_sdk.storage.errors import StorageError
+
     try:
         store = HostObjectStore(LocalStore(tmp_path), kind="local")
-        with pytest.raises(obstore.exceptions.BaseError):
+        with pytest.raises(StorageError) as raised:
             asyncio.run(store.get_json("persistent-artifacts/config.json"))
+        assert isinstance(raised.value.__cause__, obstore.exceptions.BaseError)
         assert asyncio.run(store.get_json("absent/config.json")) is None
     finally:
         locked.chmod(0o700)
@@ -151,13 +168,21 @@ def test_a_file_upload_is_stored_under_its_key(
     )
     assert data["key"].endswith(".csv")
     assert data["fileSize"] == 8
-    assert _stored(memory) == {data["key"]: b"a,b\n1,2\n"}
+    # Beside it, the worker's integrity sidecar: the digest of what was stored.
+    assert _stored(memory) == {
+        data["key"]: b"a,b\n1,2\n",
+        data["key"] + ".sha256": hashlib.sha256(b"a,b\n1,2\n").hexdigest().encode(),
+    }
 
 
 def test_an_empty_upload_is_stored(host: TestClient, memory: MemoryStore) -> None:
     response = host.post("/workflows/v1/file", files={"file": ("e.csv", b"")})
     assert response.status_code == 200
-    assert _stored(memory) == {response.json()["data"]["key"]: b""}
+    key = response.json()["data"]["key"]
+    assert _stored(memory) == {
+        key: b"",
+        key + ".sha256": hashlib.sha256(b"").hexdigest().encode(),
+    }
 
 
 @pytest.mark.parametrize(
@@ -197,8 +222,11 @@ def test_a_prefix_naming_another_app_stays_in_this_apps_namespace(
         data={"prefix": "persistent-artifacts/apps/redshift/credentials"},
     )
     assert response.status_code == 200
-    (key,) = _stored(memory)
-    assert key.startswith("persistent-artifacts/apps/mysql/uploads/")
+    stored = _stored(memory)
+    assert len(stored) == 2  # the object and its sidecar
+    assert all(
+        key.startswith("persistent-artifacts/apps/mysql/uploads/") for key in stored
+    )
 
 
 def _worker(
@@ -288,6 +316,7 @@ def test_the_worker_refuses_an_unsafe_prefix(prefix: str) -> None:
         "persistent-artifacts",
         "artifacts/apps/redshift/workflows/run-1",
         "connection-cache",
+        "argo-artifacts/default/snowflake/123/current-state",
     ],
 )
 def test_the_worker_refuses_a_prefix_in_a_reserved_tree(prefix: str) -> None:
@@ -295,6 +324,99 @@ def test_the_worker_refuses_a_prefix_in_a_reserved_tree(prefix: str) -> None:
     client, uploaded = _worker()
     response = _worker_upload(client, prefix)
     assert response.status_code == 400
+    assert uploaded == []
+
+
+def _fold_str(node: ast.expr) -> str | None:
+    """*node* as a string when it is a literal or a ``+`` of literals, else
+    ``None``. Adjacent literals are already one ``Constant`` in the AST."""
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left, right = _fold_str(node.left), _fold_str(node.right)
+        if left is not None and right is not None:
+            return left + right
+    return None
+
+
+def _sdk_prefix_templates() -> tuple[dict[str, str], list[str]]:
+    """Every ``*_PREFIX_TEMPLATE`` assignment in ``application_sdk``, by
+    ``module:name``, read from the source so a template added anywhere in the
+    package is covered without being listed here.
+
+    Returns the templates whose value resolves to a string, and the places of
+    those that do not (an f-string, a call, another name): those are reported
+    rather than skipped, so a template written in a form the scan cannot read
+    fails CI instead of escaping the reserved-root check."""
+    package = Path(object_routes.__file__).resolve().parents[1]
+    templates: dict[str, str] = {}
+    unresolved: list[str] = []
+    for path in sorted(package.rglob("*.py")):
+        module = path.relative_to(package.parent).as_posix()
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
+            if isinstance(node, ast.Assign):
+                targets, value = node.targets, node.value
+            elif isinstance(node, ast.AnnAssign) and node.value is not None:
+                targets, value = [node.target], node.value
+            else:
+                continue
+            for target in targets:
+                name = (
+                    target.id
+                    if isinstance(target, ast.Name)
+                    else target.attr
+                    if isinstance(target, ast.Attribute)
+                    else None
+                )
+                if name is None or not name.endswith("_PREFIX_TEMPLATE"):
+                    continue
+                where = f"{module}:{name}"
+                folded = _fold_str(value)
+                if folded is None:
+                    unresolved.append(f"{where} (line {node.lineno})")
+                else:
+                    templates[where] = folded
+    return templates, unresolved
+
+
+_SDK_PREFIX_TEMPLATES, _UNRESOLVED_PREFIX_TEMPLATES = _sdk_prefix_templates()
+
+
+def test_every_sdk_prefix_template_is_a_string_the_scan_can_read() -> None:
+    """A ``*_PREFIX_TEMPLATE`` the scan cannot resolve would never reach the
+    refusal test below. Write it as a string literal (or a ``+`` of literals)."""
+    assert _UNRESOLVED_PREFIX_TEMPLATES == []
+
+
+def test_the_template_scan_finds_the_known_templates() -> None:
+    """The scan below is only a guard if it finds something: pin the
+    templates known today so a scanner that silently matches nothing fails."""
+    names = {where.rsplit(":", 1)[1] for where in _SDK_PREFIX_TEMPLATES}
+    assert {
+        "PERSISTENT_ARTIFACTS_S3_PREFIX_TEMPLATE",
+        "PUBLISH_STATE_PREFIX_TEMPLATE",
+        "STAGING_DATA_PREFIX_TEMPLATE",
+        "CURRENT_STATE_PREFIX_TEMPLATE",
+    } <= names
+
+
+@pytest.mark.parametrize(
+    "template", list(_SDK_PREFIX_TEMPLATES.values()), ids=list(_SDK_PREFIX_TEMPLATES)
+)
+def test_the_worker_refuses_every_sdk_prefix_template_root(template: str) -> None:
+    """A tree the SDK builds from a ``*_PREFIX_TEMPLATE`` is SDK-owned: its
+    root must be in ``_RESERVED_UPLOAD_ROOTS``, or a caller of the upload route
+    can plant a file in it (a connection's ``current-state``, which the
+    publish/diff path lists as state)."""
+    fields = {
+        name: "default/snowflake/123"
+        for _, name, _, _ in string.Formatter().parse(template)
+        if name
+    }
+    prefix = template.format(**fields)
+    client, uploaded = _worker()
+    response = _worker_upload(client, prefix)
+    assert response.status_code == 400, prefix
     assert uploaded == []
 
 
@@ -704,3 +826,339 @@ def test_building_the_store_loads_no_sql_client() -> None:
         timeout=60,
     )
     assert out.stdout.strip() == "[]"
+
+
+# --- the shared storage seam: sidecar, gateway retry, classified failures ----
+
+# The shapes object_store renders a backend HTTP failure in. Hosts synthetic.
+_GATEWAY_NO_ROUTE = (
+    "Generic S3 error: Error performing GET "
+    "https://gateway.example.invalid/api/blobstorage/k in 8ms - "
+    "Server returned non-2xx status code: 404 Not Found: "
+    '{"message":"no Route matched with those values"}'
+)
+_GATEWAY_AUTH_UNAVAILABLE = (
+    "Generic S3 error: Error performing PUT "
+    "https://gateway.example.invalid/api/blobstorage/k in 8ms - "
+    "Server returned non-2xx status code: 401 Unauthorized: "
+    '{"code": 1005, "error": "invalid_client", "message": "x"}'
+)
+
+
+def _failing_writer(put: Callable[..., Any]) -> Callable[..., Any]:
+    """``obstore.open_writer_async`` (the upload's multipart writer) failing as
+    the async *put* does: it is entered with ``async with``, not awaited."""
+
+    class _Writer:
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            self._call = (args, kwargs)
+
+        async def __aenter__(self) -> Any:
+            args, kwargs = self._call
+            return await put(*args, **kwargs)
+
+        async def __aexit__(self, *_: object) -> None:
+            return None
+
+    return _Writer
+
+
+@pytest.fixture
+def no_sleep(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Record the gateway retry's backoff instead of sleeping through it."""
+    slept: list[float] = []
+
+    async def _sleep(delay: float) -> None:
+        slept.append(delay)
+
+    from application_sdk.storage import _ops_seam
+
+    # The host's requests go through the worker's store seam, and its retry.
+    monkeypatch.setattr(_ops_seam, "_retry_sleep", _sleep)
+    return slept
+
+
+def test_an_uploaded_file_verifies_through_the_workers_download(
+    host: TestClient, memory: MemoryStore, tmp_path: Path
+) -> None:
+    """The host's sidecar is the one the worker's download checks."""
+    from application_sdk.storage import ops
+
+    payload = b"id,name\n1,a\n"
+    key = host.post(
+        "/workflows/v1/file", files={"file": ("rows.csv", payload, "text/csv")}
+    ).json()["data"]["key"]
+    target = tmp_path / "rows.csv"
+    digest = asyncio.run(ops.download_file(key, target, memory, compute_hash=True))
+    assert digest == hashlib.sha256(payload).hexdigest()
+    # A corrupted object now fails the worker's check against the host's sidecar.
+    obstore.put(memory, key, b"id,name\n1,b\n")
+    from application_sdk.storage.errors import StorageIntegrityError
+
+    with pytest.raises(StorageIntegrityError):
+        asyncio.run(ops.download_file(key, tmp_path / "again.csv", memory))
+
+
+def test_sidecars_off_writes_only_the_object(
+    host: TestClient, memory: MemoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("application_sdk.constants.STORAGE_WRITE_SIDECARS", False)
+    response = host.post("/workflows/v1/file", files={"file": ("a.csv", b"x\n")})
+    assert response.status_code == 200
+    assert list(_stored(memory)) == [response.json()["data"]["key"]]
+
+
+def test_a_failed_sidecar_write_still_stores_the_upload(
+    host: TestClient, memory: MemoryStore, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    real_put = obstore.put_async
+
+    async def _put(store: Any, key: str, *args: Any, **kwargs: Any) -> Any:
+        if key.endswith(".sha256"):
+            raise RuntimeError("sidecar refused")
+        return await real_put(store, key, *args, **kwargs)
+
+    monkeypatch.setattr(obstore, "put_async", _put)
+    response = host.post("/workflows/v1/file", files={"file": ("a.csv", b"x\n")})
+    assert response.status_code == 200
+    assert _stored(memory) == {response.json()["data"]["key"]: b"x\n"}
+
+
+def test_a_gateway_no_route_read_is_retried(
+    host: TestClient, monkeypatch: pytest.MonkeyPatch, no_sleep: list[float]
+) -> None:
+    """The gateway's not-yet-routed 404 is retried, as on the worker, and is
+    never read as a missing config."""
+    body = {"host": "db.example"}
+    assert host.post("/workflows/v1/config/g?type=credentials", json=body).is_success
+    real_get = obstore.get_async
+    failures = iter([RuntimeError(_GATEWAY_NO_ROUTE)] * 2)
+
+    async def _get(store: Any, key: str, *args: Any, **kwargs: Any) -> Any:
+        failure = next(failures, None)
+        if failure is not None:
+            raise failure
+        return await real_get(store, key, *args, **kwargs)
+
+    monkeypatch.setattr(obstore, "get_async", _get)
+    fetched = host.get("/workflows/v1/config/g?type=credentials")
+    assert fetched.status_code == 200
+    assert fetched.json()["data"] == body
+    assert len(no_sleep) == 2
+
+
+def test_a_gateway_that_stays_unrouted_is_503_not_404(
+    host: TestClient, monkeypatch: pytest.MonkeyPatch, no_sleep: list[float]
+) -> None:
+    async def _get(*_: Any, **__: Any) -> Any:
+        raise RuntimeError(_GATEWAY_NO_ROUTE)
+
+    monkeypatch.setattr(obstore, "get_async", _get)
+    response = host.get("/workflows/v1/config/g?type=credentials")
+    assert response.status_code == 503
+    assert response.json()["detail"] == (
+        "Object store gateway is not ready; retry shortly"
+    )
+    assert len(no_sleep) == 3
+
+
+def test_a_missing_bucket_read_is_503_not_404(
+    host: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A 404 the listing cannot confirm is the bucket, not the config."""
+
+    async def _get(*_: Any, **__: Any) -> Any:
+        raise FileNotFoundError("object missing")
+
+    async def _list(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("Server returned non-2xx status code: 404 NoSuchBucket")
+
+    monkeypatch.setattr(obstore, "get_async", _get)
+    monkeypatch.setattr(obstore, "list_with_delimiter_async", _list)
+    response = host.get("/workflows/v1/config/g?type=credentials")
+    assert response.status_code == 503
+    assert response.json()["detail"] == "Object store unavailable"
+
+
+@pytest.mark.parametrize(
+    ("message", "detail"),
+    [
+        (
+            _GATEWAY_AUTH_UNAVAILABLE,
+            "Object store gateway could not verify the request; retry shortly",
+        ),
+        (
+            "Server returned non-2xx status code: 404 Not Found: "
+            "<Error><Code>ContainerNotFound</Code></Error>",
+            "Object store container does not exist",
+        ),
+        ("connection reset by peer", "Object store unavailable"),
+    ],
+)
+def test_a_failed_write_is_a_classified_503(
+    host: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    message: str,
+    detail: str,
+) -> None:
+    """Config writes and uploads answer the shared table's verdict, not a 500."""
+
+    async def _put(*_: Any, **__: Any) -> Any:
+        raise RuntimeError(message)
+
+    # A config is one PUT; an upload goes through the worker's multipart writer.
+    monkeypatch.setattr(obstore, "put_async", _put)
+    monkeypatch.setattr(obstore, "open_writer_async", _failing_writer(_put))
+    config = host.post("/workflows/v1/config/g?type=credentials", json={"a": 1})
+    upload = host.post("/workflows/v1/file", files={"file": ("a.csv", b"x\n")})
+    for response in (config, upload):
+        assert response.status_code == 503
+        assert response.json()["detail"] == detail
+
+
+def test_an_upload_named_like_a_sidecar_is_stored_as_data(
+    host: TestClient, memory: MemoryStore, tmp_path: Path
+) -> None:
+    """An ``x.sha256`` upload must not take a bookkeeping key: the worker would
+    neither verify it nor list it as data."""
+    from application_sdk.storage import ops
+
+    payload = b"not a digest\n"
+    response = host.post("/workflows/v1/file", files={"file": ("x.sha256", payload)})
+    assert response.status_code == 200
+    data = response.json()["data"]
+    assert data["extension"] == "sha256"
+    key = data["key"]
+    assert not key.endswith(".sha256")
+    assert _stored(memory)[key + ".sha256"] == (
+        hashlib.sha256(payload).hexdigest().encode()
+    )
+    obstore.put(memory, key, b"tampered\n")
+    from application_sdk.storage.errors import StorageIntegrityError
+
+    with pytest.raises(StorageIntegrityError):
+        asyncio.run(ops.download_file(key, tmp_path / "x", memory))
+
+
+def test_a_store_failure_logs_no_driver_text(
+    host: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """obstore's message can quote a signed URL or the store's credential: the
+    host logs the classified evidence and the type, never the text or traceback."""
+    from unittest.mock import MagicMock
+
+    secret = "https://b.example.invalid/k?X-Amz-Signature=deadbeef"
+
+    async def _put(*_: Any, **__: Any) -> Any:
+        raise RuntimeError(f"Server returned non-2xx status code: 403 {secret}")
+
+    log = MagicMock()
+    monkeypatch.setattr(object_routes, "logger", log)
+    monkeypatch.setattr(obstore, "put_async", _put)
+    monkeypatch.setattr(obstore, "open_writer_async", _failing_writer(_put))
+    assert (
+        host.post("/workflows/v1/file", files={"file": ("a.csv", b"x")}).status_code
+        == 503
+    )
+    assert (
+        host.post("/workflows/v1/config/g?type=credentials", json={}).status_code == 503
+    )
+    assert log.warning.call_count == 2
+    for call in log.warning.call_args_list:
+        assert "exc_info" not in call.kwargs
+        assert all(secret not in str(arg) for arg in call.args)
+        assert 403 in call.args
+
+
+def test_a_failed_sidecar_write_logs_no_driver_text(
+    host: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from unittest.mock import MagicMock
+
+    secret = "account_key=c2VjcmV0"
+    real_put = obstore.put_async
+
+    async def _put(store: Any, key: str, *args: Any, **kwargs: Any) -> Any:
+        if key.endswith(".sha256"):
+            raise RuntimeError(secret)
+        return await real_put(store, key, *args, **kwargs)
+
+    from application_sdk.storage import integrity
+
+    # The sidecar write is the worker's (storage.integrity), so is its log.
+    log = MagicMock()
+    monkeypatch.setattr(integrity, "logger", log)
+    monkeypatch.setattr(obstore, "put_async", _put)
+    assert (
+        host.post("/workflows/v1/file", files={"file": ("a.csv", b"x")}).status_code
+        == 200
+    )
+    (call,) = log.warning.call_args_list
+    assert "exc_info" not in call.kwargs
+    assert all(secret not in str(arg) for arg in call.args)
+    assert "RuntimeError" in call.args
+
+
+def test_on_the_host_a_failed_upload_event_carries_no_driver_text(
+    host: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker's per-attempt storage event copies the driver's (redacted)
+    message for its OTLP pipeline; on an api-only install it carries only the
+    error class, as the host's own failure log does."""
+    from unittest.mock import MagicMock
+
+    from application_sdk.storage import _ops_seam
+
+    signed = "https://b.example.invalid/k?X-Goog-Signature=deadbeef"
+
+    async def _put(*_: Any, **__: Any) -> Any:
+        raise RuntimeError(f"Server returned non-2xx status code: 403 {signed}")
+
+    log = MagicMock()
+    monkeypatch.setattr(_ops_seam, "logger", log)
+    monkeypatch.setattr(_ops_seam, "api_only_install", lambda: True)
+    monkeypatch.setattr(obstore, "open_writer_async", _failing_writer(_put))
+    response = host.post("/workflows/v1/file", files={"file": ("a.csv", b"x")})
+    assert response.status_code == 503
+    (call,) = log.log.call_args_list
+    assert call.kwargs["extra"]["error_class"] == "RuntimeError"
+    assert "error_message" not in call.kwargs["extra"]
+    assert signed not in str(call)
+
+
+def test_an_upload_is_size_checked_after_the_write(
+    host: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker's post-write check runs on the host: a store that reports a
+    different size than was sent fails the upload instead of answering 200."""
+    real_head = obstore.head_async
+
+    async def _head(store: Any, key: str, *args: Any, **kwargs: Any) -> Any:
+        meta = dict(await real_head(store, key, *args, **kwargs))
+        meta["size"] = 0
+        return meta
+
+    monkeypatch.setattr(obstore, "head_async", _head)
+    response = host.post("/workflows/v1/file", files={"file": ("a.csv", b"x,y\n")})
+    assert response.status_code == 503
+
+
+@pytest.mark.parametrize(
+    ("given", "stored"),
+    [("dir\\file.csv", "dir/file.csv"), ("/dir/file.csv/", "dir/file.csv")],
+)
+def test_a_direct_put_file_normalises_its_key(
+    memory: MemoryStore, tmp_path: Path, given: str, stored: str
+) -> None:
+    """``put_file`` is public: a direct caller's key is normalised as it always
+    was, so the object (and its sidecar) sit where the worker's download looks."""
+    from application_sdk.storage import ops
+
+    local = tmp_path / "f.csv"
+    local.write_bytes(b"a,b\n")
+    asyncio.run(HostObjectStore(memory, kind="memory").put_file(given, str(local)))
+    assert set(_stored(memory)) == {stored, stored + ".sha256"}
+    digest = asyncio.run(
+        ops.download_file(given, tmp_path / "back.csv", memory, compute_hash=True)
+    )
+    assert digest == hashlib.sha256(b"a,b\n").hexdigest()

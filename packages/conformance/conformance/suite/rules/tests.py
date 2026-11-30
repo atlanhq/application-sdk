@@ -2027,7 +2027,8 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="T025",
         canonical_reference=(
-            "application_sdk/testing/e2e/base.py — no reference app is in bundle mode "
+            "application_sdk/testing/e2e/base.py and "
+            "application_sdk/testing/e2e/_base_tenant.py — no reference app is in bundle mode "
             "(each of the three emits a single generated manifest, so T025 inspects "
             "none of them), and the coverage T025 asks for is this SDK harness surface: "
             "one collectable class per entrypoint, resolved through "

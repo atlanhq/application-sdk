@@ -118,10 +118,10 @@ async def run_dev_combined(
 ) -> None:
     """Run worker + handler in a single process for local development.
 
-    Boots an **in-process workflow runtime** and uses **in-process backends**
-    for state, secrets, and object storage — no Temporal CLI, no Dapr
-    sidecar, no Redis required. The customer's only prerequisite is
-    Python + ``uv``.
+    Boots an **in-process workflow runtime** and an **embedded ``daprd``**
+    on free ports, both downloaded and managed by the SDK — no Temporal
+    CLI, no Dapr CLI, no Redis required. The customer's only prerequisite
+    is Python + ``uv``.
 
     Use this in ``run_dev.py`` scripts; production containers use
     ``run_combined_mode()`` via CLI flags, which goes through Dapr.

@@ -26,13 +26,30 @@ from application_sdk.common.models import TaskStatistics
 from application_sdk.common.types import DataframeType
 from application_sdk.contracts.types import FileReference
 from application_sdk.observability.logger_adaptor import get_logger
-from application_sdk.observability.metrics_adaptor import MetricType
+from application_sdk.observability.models import MetricType
+from application_sdk.storage.formats.format_errors import (
+    AbstractFormatReaderError,
+    FormatCloseError,
+    FormatStatisticsWriteError,
+    FormatWriteError,
+    ReaderClosedError,
+    UnsupportedDataframeTypeError,
+    UnsupportedDataTypeError,
+    WriterClosedError,
+)
 from application_sdk.storage.formats.utils import (
     estimate_dataframe_record_size,
     is_empty_dataframe,
     path_gen,
 )
 from application_sdk.storage.ops import upload_file as _upload_file
+
+__all__ = [
+    "Reader",
+    "WriteMode",
+    "Writer",
+    "WriterResult",
+]
 
 
 @dataclass
@@ -250,10 +267,6 @@ class Reader(ABC):
             NotImplementedError: If the method is not implemented.
             ValueError: If the reader has been closed.
         """
-        from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-            AbstractFormatReaderError,
-        )
-
         raise AbstractFormatReaderError()
 
     @abstractmethod
@@ -267,10 +280,68 @@ class Reader(ABC):
             NotImplementedError: If the method is not implemented.
             ValueError: If the reader has been closed.
         """
-        from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-            AbstractFormatReaderError,
-        )
+        raise AbstractFormatReaderError()
 
+
+class _DataFrameFileReader(Reader):
+    """The ``read`` / ``read_batches`` body the file-format readers share.
+
+    :class:`~application_sdk.storage.formats.parquet.ParquetFileReader` and
+    :class:`~application_sdk.storage.formats.json.JsonFileReader` differ only in
+    how they produce frames — :meth:`_get_dataframe` and
+    :meth:`_get_batched_dataframe` — so the closed check and the dataframe-type
+    dispatch live here once.
+    """
+
+    dataframe_type: DataframeType
+
+    async def read(self) -> "pd.DataFrame":
+        """Read every file under the reader's path into a single DataFrame.
+
+        Returns:
+            pd.DataFrame: The combined dataframe.
+
+        Raises:
+            ReaderClosedError: The reader has been closed.
+            UnsupportedDataframeTypeError: ``dataframe_type`` is not pandas.
+        """
+        if self._is_closed:
+            raise ReaderClosedError()
+
+        if self.dataframe_type == DataframeType.pandas:
+            return await self._get_dataframe()
+        raise UnsupportedDataframeTypeError(observed_type=str(self.dataframe_type))
+
+    def read_batches(
+        self,
+    ) -> AsyncIterator["pd.DataFrame"]:
+        """Read the files as batches of up to ``chunk_size`` rows each.
+
+        Both formats stream, so peak memory is one batch, never the whole
+        artifact: parquet one row group at a time, JSON line by line.
+
+        Returns:
+            AsyncIterator[pd.DataFrame]: Async iterator of pandas DataFrames.
+
+        Raises:
+            ReaderClosedError: The reader has been closed.
+            UnsupportedDataframeTypeError: ``dataframe_type`` is not pandas.
+        """
+        if self._is_closed:
+            raise ReaderClosedError()
+
+        if self.dataframe_type == DataframeType.pandas:
+            return self._get_batched_dataframe()
+        raise UnsupportedDataframeTypeError(observed_type=str(self.dataframe_type))
+
+    @abstractmethod
+    async def _get_dataframe(self) -> "pd.DataFrame":
+        """Read every file into one pandas DataFrame."""
+        raise AbstractFormatReaderError()
+
+    @abstractmethod
+    def _get_batched_dataframe(self) -> AsyncIterator["pd.DataFrame"]:
+        """Yield pandas DataFrame batches of up to ``chunk_size`` rows."""
         raise AbstractFormatReaderError()
 
 
@@ -540,10 +611,6 @@ class Writer(ABC):
         ):
             return pd.DataFrame([data] if isinstance(data, dict) else data)
 
-        from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-            UnsupportedDataTypeError,
-        )
-
         raise UnsupportedDataTypeError(observed_type=type(data).__name__)
 
     async def write(
@@ -565,10 +632,6 @@ class Writer(ABC):
             TypeError: If data type is not supported.
         """
         if self._is_closed:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                WriterClosedError,
-            )
-
             raise WriterClosedError()
 
         # Convert to DataFrame if needed
@@ -587,10 +650,6 @@ class Writer(ABC):
             )
             await self._write_dataframe(dataframe, **kwargs)
         else:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                UnsupportedDataframeTypeError,
-            )
-
             raise UnsupportedDataframeTypeError(observed_type=str(self.dataframe_type))
 
     async def write_batches(
@@ -607,10 +666,6 @@ class Writer(ABC):
             ValueError: If the writer has been closed or dataframe_type is unsupported.
         """
         if self._is_closed:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                WriterClosedError,
-            )
-
             raise WriterClosedError()
 
         if self.dataframe_type == DataframeType.pandas:
@@ -626,10 +681,6 @@ class Writer(ABC):
             )
             await self._write_batched_dataframe(dataframe)
         else:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                UnsupportedDataframeTypeError,
-            )
-
             raise UnsupportedDataframeTypeError(observed_type=str(self.dataframe_type))
 
     async def _write_batched_dataframe(
@@ -671,10 +722,6 @@ class Writer(ABC):
                 raise
         # conformance: ignore[E004] re-raises as typed FormatWriteError; no information is discarded
         except Exception as e:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                FormatWriteError,
-            )
-
             raise FormatWriteError(cause=e) from e
 
     async def _write_dataframe(self, dataframe: "pd.DataFrame", **kwargs):
@@ -901,10 +948,6 @@ class Writer(ABC):
 
         # conformance: ignore[E004] re-raises as typed FormatCloseError; no information is discarded
         except Exception as e:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                FormatCloseError,
-            )
-
             raise FormatCloseError(cause=e) from e
 
     def _build_file_reference(self) -> "FileReference | None":
@@ -1063,8 +1106,4 @@ class Writer(ABC):
             return statistics
         # conformance: ignore[E004] re-raises as typed FormatStatisticsWriteError; no information is discarded
         except Exception as e:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                FormatStatisticsWriteError,
-            )
-
             raise FormatStatisticsWriteError(cause=e) from e

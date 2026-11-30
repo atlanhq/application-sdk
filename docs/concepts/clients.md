@@ -38,6 +38,7 @@ Both SQL client classes are typically **subclassed** for specific database types
     *   **`defaults` (dict[str, Any], optional):** Default URL parameters always appended unless already in the template.
     *   **`connect_args` (dict[str, Any], optional):** Additional connection arguments to be passed directly to SQLAlchemy's `create_engine` or `create_async_engine`. Useful for driver-specific connection parameters that are not part of the connection URL. Defaults to `{}`. For psycopg2, psycopg and MySQLdb, which have no connect timeout of their own, `load()` adds `connect_timeout` (from `ATLAN_SQL_CLIENT_CONNECT_TIMEOUT_SECONDS`) unless `connect_args` or the URL already sets one.
     *   **Connect budget:** `load()` (building the connection string, including any STS `AssumeRole`, plus the first connect) is bounded by `ATLAN_SQL_CLIENT_CONNECT_TIMEOUT_SECONDS` (default 60). Connection-string construction runs off the event loop on both clients, with any STS call's timeouts shrunk to fit the budget. So does `BaseSQLClient`'s first connect, whose driver timeout is capped at the budget left by then. `AsyncBaseSQLClient` awaits its first connect on the loop. On expiry `load()` raises `SqlClientConnectTimeoutError`, a `SourceUnavailableError` (code `SOURCE_UNAVAILABLE_SQL_CLIENT_CONNECT_TIMEOUT`): like the network probe's connect timeout, a hard preflight gate retries it and blocks on it at the final attempt. Credential errors from `load()` (`SqlCredentialsParseError`, `SqlAwsCredentialsError`) are `CredentialError`s, so `except CredentialError` catches them.
+    *   **Missing packages:** a missing `atlan-application-sdk[sql]` extra, a missing driver for the URL's dialect (e.g. `psycopg`), or a dialect name SQLAlchemy has no plugin for makes `load()` raise `SqlClientDependencyMissingError`, a `PreconditionError` (code `PRECONDITION_SQL_CLIENT_DEPENDENCY_MISSING`, audience `APP_OWNER`, not retryable) whose message names the missing module or dialect. Nothing reached the source, so it is not reported as a connect failure.
     *   **`pool_pre_ping` (bool, optional):** Whether SQLAlchemy should test pooled connections for liveness before checkout. Defaults to `True` for backward compatibility; connector subclasses can set this to `False` when a dialect or endpoint has an unsafe ping/close path and the connector performs its own explicit validation query.
     *   **Credentials Note:** The `credentials` dictionary can include an `extra` field (JSON or dict). Lookups for `required` and `parameters` first check `credentials`, then `extra`.
 
@@ -50,7 +51,8 @@ Both SQL client classes are typically **subclassed** for specific database types
 3.  **Executing Queries (`run_query` method):**
     *   Takes a SQL query string, an optional `batch_size` and optional `params`.
     *   Executes the query using the established connection.
-    *   Yields results in batches (lists of dictionaries).
+    *   Yields results in batches (lists of dictionaries), each row keyed by its column name, lower-cased. Both clients key rows the same way, so a source that reports `DATABASE_NAME` still yields `row["database_name"]`, and swapping `sql_client_class` between them does not change the keys. Two columns with the same key (for example `t.name` and `c.name` selected without aliases, or `Id` and `ID`) raise `SqlDuplicateColumnError`, which names them, instead of yielding rows with one value dropped. Alias the columns so each name is distinct.
+    *   **A driver failure raises `SqlPandasResultError` in both clients**, whether it happens on connect, execute or fetch. It is `retryable=True`, with the driver's exception as its `__cause__`: the SDK has not classified it, so the activity's declared retry policy decides. Typed SDK errors (`SqlDuplicateColumnError`, `SqlBindParameterError`, ...) and cancellation pass through unchanged.
     *   **Bind user-supplied values with `params`, don't splice them into the SQL.** Write a `:name` placeholder in the query and pass `params={"name": value}`: the driver receives the value as a bound parameter, so text in it (a quote, a semicolon) cannot change the statement.
 
         ```python
@@ -84,13 +86,14 @@ class SnowflakeClient(BaseSQLClient):
 
 *   **Role of `BaseSQLClient`:** Creates and manages the underlying database connection (`self.engine`) based on `DB_CONFIG` and credentials. Provides the configured engine and the `run_query` method to other components.
 *   **Role of `@task` methods:**
-    *   Tasks (e.g., `fetch_tables`, `fetch_columns` in your `SqlMetadataExtractor` subclass) orchestrate the extraction process.
-    *   They create a client instance and call `load()` with a credentials dict.
-    *   They call `client.run_query(query)` to execute queries and yield row batches.
-    *   They process the resulting data (e.g., pass to asset mappers for transformation).
+    *   On a `SqlApp` subclass, the `extract_*` tasks (e.g., `extract_tables`, `extract_columns`) load a `sql_client_class` instance with the run's credentials and stream each `fetch_*_sql` query's rows through `client.run_query(query)`.
+    *   The matching `transform_*` tasks pass those rows to the `map_*` asset mappers.
+    *   A custom `@task` that needs its own query creates a client instance, calls `load()` with a credentials dict, and calls `client.run_query(query)` the same way.
 
 **Simplified Flow:**
 `@task method` → creates `BaseSQLClient` → `client.load(credentials=cred_dict)` → `client.run_query(query=...)` → yields row batches → asset mapper.
+
+`get_results` and `get_batched_results` read through `pd.read_sql_query`, passing the query as a SQLAlchemy `text()` clause (literal colons escaped) on the SQLAlchemy connection. There is no raw DBAPI path. pandas uses SQLAlchemy only when the installed sqlalchemy meets its own minimum, which is why the `[sql]` extra requires `sqlalchemy>=2.0.42`.
 
 ### Cancelling a running query
 

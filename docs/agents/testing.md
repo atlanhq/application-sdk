@@ -1,6 +1,6 @@
 # Testing
 
-- Test command and conventions: `docs/standards/testing.md`.
+- Test commands: `docs/agents/dev-commands.md` (Testing), the one place they are written down. Conventions: `docs/standards/testing.md`.
 - New code should target 85% coverage per `docs/standards/review-checklist.md` (the tooling threshold in `pyproject.toml` is 85% — CI fails below it). The same floor applies to each top-level `application_sdk` subpackage on its own, except those listed with a different floor in `[tool.application-sdk.coverage.package-floors]`; the coverage leg uploads `coverage.xml` and `htmlcov/` as the `sdk-unit-test-coverage` artifact (14 days).
 - Current tests live in `tests/unit/`, which mirrors `application_sdk/`: `application_sdk/a/b/c.py` → `tests/unit/a/b/test_c.py` (so `_runtime/` → `tests/unit/_runtime/`, `execution/_temporal/interceptors/` → `tests/unit/execution/_temporal/interceptors/`). `tests/unit/test_unit_tree_mirrors_package.py` fails a test directory with no package counterpart; a deliberate exception goes in its `_NOT_MIRRORED` with what it tests instead.
 - Before writing a local double, look for a shared one. `tests/unit/_doubles.py` holds `FakeClock` (an injected monotonic clock with `advance`), `StaticHandler` (a `Handler` whose entry points succeed empty), `SiblingProbe` (fan-out first-failure), `loaded_after_importing` / `loaded_after_running` (fresh-interpreter import probes), `record_connect_params` (SQLAlchemy `do_connect` recorder) and the Temporal interceptor inputs; `MockSecretStore` records `get_optional` calls (`get_get_optional_calls()`), so a store that only records or answers from a dict is a `MockSecretStore`. Directory fixtures live in the nearest `conftest.py`: `store` in `tests/unit/storage/` (memory) and `tests/integration/` (local), `mock_next` in `tests/unit/execution/_temporal/interceptors/`, and the emulator guards `require_minio` / `require_azurite` / `require_testbench` in `tests/integration/storage/` (opt in with `pytestmark = pytest.mark.usefixtures("require_minio")`). A double used by one module stays in it; move it to `_doubles.py` when a second module needs it.
@@ -11,6 +11,8 @@
 - When a fixture stands in for a **generated artifact** (`app/generated/**`, `atlan.yaml`, a served API envelope), build it from a real one and say in a comment which repo it was read from. A fixture with the shape inverted still passes — for a reason unrelated to its claim — and it flatters the code under test, which is APP-TESTS-001's self-certifying PR arriving through the fixture rather than the assertion. FND-1667 shipped one: a credential template written as `{"id": ...}` with no `config`, where the toolkit emits `config` and no `id`. Nothing caught it until someone ran the selector against a real tree.
 - When the generated artifact can be rendered here, render it instead of copying it. Each fixture listed in `tests/regen_fixtures.py` (today `tests/unit/handler/fixtures/generated_bigquery_credentials/`, rendered from `fixtures/bigquery_contract/app.pkl`) is toolkit output; `tests/unit/test_rendered_fixtures.py` renders each one again with the pinned pkl and fails when a copy is stale. To add one, write its contract and add an entry to `FIXTURES`. After changing a contract or `contract-toolkit/src`, run `uv run poe regen-test-fixtures` and review the diff. The Linux unit legs install pkl and set `SDK_TESTS_REQUIRE_PKL`, so the check cannot pass there by skipping. `tests/unit/validation/resources/artifact_schemas.json` is held to its toolkit example the same way, by `test_fixture_is_the_generated_example`.
 - `addopts` has `--strict-markers`: a mark not listed in `[tool.pytest.ini_options].markers` (or registered by a plugin) fails collection. Register a new mark there before using it.
+- `filterwarnings` turns a `DeprecationWarning` attributed to an `application_sdk` module into a test failure. A third-party or stdlib deprecation reached from SDK code (warned with `stacklevel` pointing at its caller, as most libraries do) therefore fails the PR that introduces it, instead of surfacing at a forced upgrade. Fix the call site; do not add an `ignore` entry. A warning attributed to a test module or a library frame still only warns. The `default` entries after the `error` one are known debt, not policy: SDK v4 deprecations that other SDK code still reaches, by message, plus the deprecated `application_sdk.testing.full_dag` package. Delete an entry with the call site that reaches it. `tests/unit/test_pytest_config.py` pins the policy (FND-5474).
+- `asyncio_default_fixture_loop_scope = "function"` is set in the root, conformance and `.github/scripts` configs. Unset, pytest-asyncio warns at configure time and `pytest -W error::DeprecationWarning` aborts before collecting a test.
 - No reruns and no flaky marker: CI runs each test once. Fix a flaky test in place.
 - The conformance package's own tests (`packages/conformance/tests/`) share helpers through `tests/_helpers.py`: `ids` / `active_ids` (all findings vs unsuppressed only — the runner gate's view), `write_py`, `scan_files(scan_all, tmp_path, files)`, `uv_lock`, `extract_node` and `sdk_root()`. Import them (`from tests._helpers import active_ids`) instead of copying a helper from the nearest test file. Seven drift guards (`test_contract_ledger_drift`, `test_dependency_audience`, `test_deprecations_manifest`, `test_public_errors_drift`, `test_removed_imports`, `test_sdk_type_aliases_drift`, `test_toolkit_baseline_drift`) get the monorepo root from `sdk_root()`, which fails under `CI` and skips only locally: a miss in CI means the layout changed, which is when the guard is needed. Other drift tests (for example `test_sdk_contract_fields_drift`) do not use it yet; a new path-based drift guard should.
 - The CI script tests (`.github/scripts/tests/`) run under `.github/scripts/pytest.ini`, not the root config. Its `pythonpath` makes every script and every shared helper there (`_workflows.py`, `_frozen_clock.py`, `_gha_expr.py`, …) importable by name, so never add a `sys.path.insert` for either directory (`test_pytest_ini.py` fails one). Read workflow YAML through `_workflows.py` instead of a per-file `_load` / `_job` / `_step`. See `docs/standards/ci.md` ("Running the script tests").
@@ -92,6 +94,24 @@ and one matrix leg goes red at random (FND-4233). Assert the property instead:
 
 `tests/unit/test_no_wall_clock_asserts.py` fails on any new ordered assertion
 over a clock delta or a value named `elapsed`/`lag`/`ticks`/`gap(s)`/`took`.
+
+## A "Must Not Raise" Test Asserts the Failure Was Reached
+
+A test that sets `side_effect=SomeError(...)` and only checks that nothing
+raised cannot tell "the call failed and was swallowed" from "the call never
+ran": a flipped gate, an early return or a renamed patch target leaves it green.
+After the call under test:
+
+- assert the fault-injected mock ran: `assert_called_once()` /
+  `assert_awaited_once()`;
+- when the contract is "logged and swallowed", assert the log line too (patch
+  the module's `logger`; `caplog` cannot see SDK loggers);
+- when the failure only proves a call is *not* made
+  (`side_effect=AssertionError("listed")`), assert `assert_not_called()`, which
+  also fails if a broad `except` swallowed the `AssertionError`.
+
+`tests/unit/test_no_unasserted_fault_injection.py` fails on a test function that
+sets an exception `side_effect` and contains no assertion.
 
 ## Asserting a Preflight Gate Verdict
 

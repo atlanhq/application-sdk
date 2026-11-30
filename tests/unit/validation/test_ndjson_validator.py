@@ -724,7 +724,22 @@ def test_the_ndjson_walk_is_defined_exactly_once() -> None:
         if isinstance(node, ast.FunctionDef) and node.name.endswith("iter_ndjson_lines")
     ]
 
-    assert definitions == [package_root / "ndjson.py"]
+    assert definitions == [package_root / "_ndjson_walk.py"]
+
+
+def test_the_asset_validator_does_not_import_the_ndjson_validator() -> None:
+    """``assets`` reads the walk from its leaf module, so the two validators do
+    not import each other: ``ndjson`` -> ``assets`` (deferred, for laziness) is
+    the only edge between them."""
+    package_root = Path(validation_pkg.__file__).parent
+    tree = ast.parse((package_root / "assets.py").read_text())
+    imported = {
+        node.module
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module
+    }
+    assert "application_sdk.validation.ndjson" not in imported
+    assert "application_sdk.validation._ndjson_walk" in imported
 
 
 def test_the_asset_validator_uses_the_lifted_walk() -> None:
@@ -881,14 +896,14 @@ def test_the_suffix_tuple_is_the_single_source_for_both_branches(
     tuple's literals would pass even if both branches hard-coded the same
     literals and ignored it, so swap in a suffix no branch could have
     hard-coded and assert both walks follow it — in *and* out."""
-    from application_sdk.validation import ndjson as ndjson_module
+    from application_sdk.validation import _ndjson_walk as walk_module
 
     sentinel = tmp_path / "part-0.sentinelnd"
     sentinel.write_bytes(b'{"a": 1}\n')
     declared = tmp_path / "part-0.json"
     declared.write_bytes(b'{"a": 2}\n')
 
-    monkeypatch.setattr(ndjson_module, "NDJSON_SUFFIXES", (".sentinelnd",))
+    monkeypatch.setattr(walk_module, "NDJSON_SUFFIXES", (".sentinelnd",))
 
     assert list(iter_ndjson_lines(sentinel)) == [(str(sentinel), 1, b'{"a": 1}')]
     assert list(iter_ndjson_lines(tmp_path)) == [(str(sentinel), 1, b'{"a": 1}')]

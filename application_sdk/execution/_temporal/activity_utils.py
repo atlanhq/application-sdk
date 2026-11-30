@@ -39,8 +39,14 @@ from typing import Any, TypeVar
 from temporalio import activity
 
 from application_sdk import _deprecation, constants
+from application_sdk.app._run_scratch import run_scratch_dir
 from application_sdk.app.registry import AppRegistry
 from application_sdk.constants import _run_prefix
+from application_sdk.execution._temporal._activity_errors import (
+    RunTempDirEscapeError,
+    WorkflowIdError,
+    WorkflowRunIdError,
+)
 from application_sdk.observability.logger_adaptor import get_logger
 
 logger = get_logger(__name__)
@@ -89,18 +95,16 @@ def get_workflow_id() -> str:
 
     Raises:
         WorkflowIdError: If called outside an activity context, or if the
-            workflow ID cannot be retrieved.
+            workflow ID is missing or empty.
     """
-    from application_sdk.execution._temporal._activity_errors import (  # noqa: PLC0415
-        WorkflowIdError,
-    )
-
     try:
         wf_id = activity.info().workflow_id
     # conformance: ignore[E004] re-raises as typed WorkflowIdError; no swallowing occurs
     except Exception as exc:
         raise WorkflowIdError(cause=exc) from exc
-    if wf_id is None:
+    # Empty as well as None: an empty ID would key run-scoped state and paths
+    # to "" and silently share them across runs.
+    if not wf_id:
         raise WorkflowIdError(
             message="workflow_id unavailable outside a workflow-backed activity"
         )
@@ -122,10 +126,6 @@ def get_workflow_run_id() -> str:
     run ID (e.g. cleanup of artifacts written under the current
     attempt's prefix).
     """
-    from application_sdk.execution._temporal._activity_errors import (  # noqa: PLC0415
-        WorkflowRunIdError,
-    )
-
     try:
         wf_run_id = activity.info().workflow_run_id
     # conformance: ignore[E004,E007] re-raises immediately as typed WorkflowRunIdError; broad catch is intentional to wrap any unexpected SDK error
@@ -176,31 +176,43 @@ def run_temp_dir() -> str:
     string ``App.run_scratch_dir`` returns for the run, in workflow code or in
     a task: both are composed by ``application_sdk.app._run_scratch``.
 
-    The workflow ID is caller-chosen (``/workflows/v1/start`` accepts it
-    verbatim), so the result is checked to resolve strictly *inside*
-    ``TEMPORARY_PATH``: not outside it via ``..`` segments, and not the root
-    itself, whose removal would take every other run's scratch with it. On
-    top of the lexical check the shared helper makes, this one resolves
-    symlinks, because its result is what ``cleanup_files`` deletes.
+    The workflow ID is caller-chosen, so the shared helper checks lexically
+    that the result stays strictly inside the app's own workflows root under
+    ``TEMPORARY_PATH``. On top of that, this one checks that it resolves
+    strictly *inside* ``TEMPORARY_PATH`` after following symlinks, and is not
+    the root itself, whose removal would take every other run's scratch with
+    it, because its result is what ``cleanup_files`` deletes.
 
     Raises:
         WorkflowIdError: Outside an activity context.
         WorkflowRunIdError: Outside a workflow-backed activity.
         RunTempDirEscapeError: If the directory would not be strictly inside
-            ``TEMPORARY_PATH``.
+            the app's workflows root, or not strictly inside ``TEMPORARY_PATH``
+            once symlinks are resolved.
     """
-    from application_sdk.app._run_scratch import (  # noqa: PLC0415 — circular: app/__init__.py loads app.base, which imports execution
-        run_scratch_dir,
-    )
-    from application_sdk.execution._temporal._activity_errors import (  # noqa: PLC0415
-        RunTempDirEscapeError,
-    )
-
     path = run_scratch_dir(
         AppRegistry.resolve_running_app_name(),
         get_workflow_id(),
         get_workflow_run_id(),
     )
+    _check_resolves_inside_temporary_path(path)
+    return path
+
+
+def _check_resolves_inside_temporary_path(path: str) -> None:
+    """SDK-internal: refuse *path* unless it resolves strictly inside ``TEMPORARY_PATH``.
+
+    Follows symlinks on both sides, so a run scratch directory that is (or
+    sits under) a symlink pointing out of ``TEMPORARY_PATH`` is refused, and
+    so is ``TEMPORARY_PATH`` itself, whose removal would take every other
+    run's scratch with it. Used before a run scratch directory is deleted:
+    by ``run_temp_dir()`` (which ``cleanup_files`` deletes) and by the
+    worker's run-state sweeper.
+
+    Raises:
+        RunTempDirEscapeError: If *path* does not resolve strictly inside
+            ``TEMPORARY_PATH``.
+    """
     root = os.path.realpath(constants.TEMPORARY_PATH)
     resolved = os.path.realpath(path)
     try:
@@ -209,7 +221,6 @@ def run_temp_dir() -> str:
         contained = False
     if not contained:
         raise RunTempDirEscapeError()
-    return path
 
 
 def get_object_store_prefix(path: str) -> str:

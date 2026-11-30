@@ -3,14 +3,17 @@
 import asyncio
 import base64
 import json
+import os
 import ssl
 from pathlib import Path
 from unittest.mock import MagicMock, patch
 
+import obstore
 import pytest
 from obstore.exceptions import PermissionDeniedError, UnauthenticatedError
 from obstore.store import GCSStore, LocalStore, MemoryStore
 
+from application_sdk.storage import batch as _batch_module
 from application_sdk.storage import cloud as _cloud_module
 from application_sdk.storage.cloud import CloudStore, _infer_auth_type
 from application_sdk.storage.errors import (
@@ -22,6 +25,7 @@ from application_sdk.storage.errors import (
     StoragePermissionError,
 )
 from tests.unit._doubles import SiblingProbe
+from tests.unit.private_stdlib import private_stdlib
 
 
 def _async_return(value):
@@ -171,6 +175,9 @@ class TestFromCredentials:
         assert store.provider == "s3"
 
     @patch(
+        "application_sdk.storage._credential_providers._RegionFallbackStsCredentialProvider"
+    )
+    @patch(
         "application_sdk.storage._credential_providers._UtcExpiryStsCredentialProvider"
     )
     @patch("boto3.Session")
@@ -180,6 +187,8 @@ class TestFromCredentials:
         mock_s3_cls: MagicMock,
         mock_session_cls: MagicMock,
         mock_sts_cls: MagicMock,
+        mock_fallback_cls: MagicMock,
+        monkeypatch: pytest.MonkeyPatch,
     ):
         """BLDX-1441: cross-account ``aws_role_arn`` with no base keys must wire
         an STS assume-role credential provider against the *user-entered* bucket.
@@ -189,9 +198,12 @@ class TestFromCredentials:
         (tenant) identity and can't reach the customer's cross-account bucket.
         The role must be assumed via a credential provider (as ``binding.py`` does).
         """
+        monkeypatch.delenv("AWS_REGION", raising=False)
         mock_s3_cls.return_value = MagicMock()
         mock_sts_cls.return_value = MagicMock()
-        mock_session_cls.return_value = MagicMock()
+        mock_fallback_cls.return_value = MagicMock()
+        # A pod with no ambient region: the session resolves none.
+        mock_session_cls.return_value = MagicMock(region_name=None)
 
         store = CloudStore.from_credentials(
             {
@@ -199,14 +211,17 @@ class TestFromCredentials:
                 "extra": {
                     "s3_bucket": "customer-cross-account-bucket",
                     "aws_role_arn": "arn:aws:iam::222222222222:role/CrossAccount",
-                    "region": "us-east-1",
+                    "region": "eu-south-2",
                 },
             }
         )
 
         assert store.provider == "s3"
-        # The STS assume-role provider was actually constructed (not skipped).
-        mock_sts_cls.assert_called_once()
+        # The STS assume-role provider was actually constructed (not skipped):
+        # with a bucket region and no ambient region it is the endpoint-
+        # fallback provider.
+        mock_fallback_cls.assert_called_once()
+        mock_sts_cls.assert_not_called()
         call_kwargs = mock_s3_cls.call_args.kwargs
         # The user-entered bucket is honored, not swapped for a default.
         assert call_kwargs["bucket"] == "customer-cross-account-bucket"
@@ -216,10 +231,19 @@ class TestFromCredentials:
         config = call_kwargs.get("config") or {}
         assert "aws_role_arn" not in config
         assert "aws_role_session_name" not in config
-        # Region stays on the S3 store's config; must not reach the STS session.
-        assert config.get("aws_region") == "us-east-1"
-        session_kwargs = mock_session_cls.call_args.kwargs
-        assert "region_name" not in session_kwargs
+        # Region stays on the S3 store's config. It is never the base STS
+        # session's region (that broke AssumeRole for opt-in regions); it is
+        # a separate session tried first, then us-east-1's regional endpoint
+        # (never the global one).
+        assert config.get("aws_region") == "eu-south-2"
+        session_calls = [c.kwargs for c in mock_session_cls.call_args_list]
+        assert "region_name" not in session_calls[0]
+        assert [c.get("region_name") for c in session_calls[1:]] == [
+            "eu-south-2",
+            "us-east-1",
+        ]
+        sessions = mock_fallback_cls.call_args.args[0]
+        assert len(sessions) == 2
 
     @pytest.mark.parametrize(
         ("external_id", "expected"),
@@ -709,7 +733,7 @@ class TestCloudStoreOps:
                 new=_async_return(None),
             ),
             patch(
-                "application_sdk.storage.ops._list_items",
+                "application_sdk.storage._ops_listing._list_items",
                 new=_async_return([]),
             ),
             pytest.raises(StorageError, match="absent from the store"),
@@ -1059,14 +1083,35 @@ class TestCloudStorePutAttributes:
     async def test_from_credentials_s3_storage_class_passed_to_upload_bytes(
         self,
     ) -> None:
-        """from_credentials with storageClass → upload_bytes() calls put_async with attributes."""
+        """from_credentials with storageClass → upload_bytes() writes with the attributes."""
         from unittest.mock import AsyncMock, MagicMock, patch
 
         from application_sdk.storage.cloud import CloudStore
 
+        seen: list[dict[str, object]] = []
+
+        class _Writer:
+            def __init__(self, *_a, **kwargs):
+                seen.append(kwargs)
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_e):
+                return None
+
+            async def write(self, buffer):
+                return len(buffer)
+
         with (
             patch("application_sdk.storage.cloud._create_s3_store") as mock_create,
-            patch("obstore.put_async", new_callable=AsyncMock) as mock_put,
+            patch("obstore.open_writer_async", _Writer),
+            # The post-write readback HEAD the shared primitive runs.
+            patch(
+                "obstore.head_async",
+                new_callable=AsyncMock,
+                return_value={"size": 5, "e_tag": None},
+            ),
         ):
             mock_store = MagicMock()
             put_attrs = {"Storage-Class": "STANDARD_IA"}
@@ -1082,9 +1127,8 @@ class TestCloudStorePutAttributes:
             )
             await cs.upload_bytes("out/f.bin", b"hello")
 
-        mock_put.assert_awaited_once()
-        _, call_kwargs = mock_put.call_args[0], mock_put.call_args
-        assert call_kwargs.kwargs.get("attributes") == put_attrs
+        assert len(seen) == 1
+        assert seen[0].get("attributes") == put_attrs
 
     def test_from_credentials_s3_no_storage_class_gives_none_put_attrs(self) -> None:
         """When storageClass is absent, _put_attributes is None."""
@@ -1619,18 +1663,50 @@ class TestReadWritePermissionDenied:
         async def _boom(*_a, **_k):
             raise PermissionDeniedError(_GCS_VPC_SC_403)
 
-        monkeypatch.setattr(_cloud_module.obs, "get_async", _boom)
+        monkeypatch.setattr(obstore, "get_async", _boom)
         with pytest.raises(StoragePermissionError) as ei:
             await _gcs_store().get_bytes("data/a.json")
         assert ei.value.target == "gs://example-bucket/data/a.json"
         assert ei.value.provider_code == "SecurityPolicyViolated"
         assert ei.value.effective_retryable is False
 
-    async def test_upload_bytes_403(self, monkeypatch):
+    async def test_get_bytes_outage_carries_the_shared_evidence(self, monkeypatch):
+        """A failed read gets the primitives' evidence, not a bare StorageError."""
+
         async def _boom(*_a, **_k):
+            raise RuntimeError(
+                "Generic GCS error: Error performing GET "
+                "https://storage.example.invalid/data/a.json in 3ms - Server "
+                "returned non-2xx status code: 503 Service Unavailable: "
+                "<Error><Code>ServiceUnavailable</Code></Error>"
+            )
+
+        monkeypatch.setattr(obstore, "get_async", _boom)
+        with pytest.raises(StorageError) as ei:
+            await _gcs_store().get_bytes("data/a.json")
+        assert type(ei.value) is StorageError
+        assert ei.value.http_status == 503
+        assert ei.value.provider_code == "ServiceUnavailable"
+        assert ei.value.target == "gs://example-bucket/data/a.json"
+        assert ei.value.effective_retryable is True
+
+    async def test_get_bytes_typed_not_found(self, monkeypatch):
+        from obstore.exceptions import NotFoundError
+
+        async def _boom(*_a, **_k):
+            raise NotFoundError("Object at location data/a.json not found")
+
+        monkeypatch.setattr(obstore, "get_async", _boom)
+        with pytest.raises(StorageNotFoundError) as ei:
+            await _gcs_store().get_bytes("data/a.json")
+        assert ei.value.key == "data/a.json"
+        assert ei.value.target == "gs://example-bucket/data/a.json"
+
+    async def test_upload_bytes_403(self, monkeypatch):
+        def _boom_open(*_a, **_k):
             raise RuntimeError(_S3_ACCESS_DENIED_403)
 
-        monkeypatch.setattr(_cloud_module.obs, "put_async", _boom)
+        monkeypatch.setattr(obstore, "open_writer_async", _boom_open)
         with pytest.raises(StoragePermissionError) as ei:
             await _gcs_store().upload_bytes("out/a.json", b"x")
         assert ei.value.provider_code == "AccessDenied"
@@ -1724,7 +1800,7 @@ class TestAuthenticationRejected:
         async def _boom(*_a, **_k):
             raise RuntimeError(_AZURE_TOKEN_401)
 
-        monkeypatch.setattr(_cloud_module.obs, "get_async", _boom)
+        monkeypatch.setattr(obstore, "get_async", _boom)
         with pytest.raises(StoragePermissionError):
             await _gcs_store().get_bytes("specs/api.json")
 
@@ -1732,7 +1808,7 @@ class TestAuthenticationRejected:
         async def _boom(*_a, **_k):
             raise PermissionDeniedError(_GCS_VPC_SC_403)
 
-        monkeypatch.setattr(_cloud_module.obs, "get_async", _boom)
+        monkeypatch.setattr(obstore, "get_async", _boom)
         with pytest.raises(StoragePermissionError) as ei:
             await _gcs_store().get_bytes("data/a.json")
         assert not isinstance(ei.value, StorageAuthError)
@@ -1755,7 +1831,7 @@ class TestAuthenticationRejected:
         async def _boom(*_a, **_k):
             raise RuntimeError(_GATEWAY_1005_401)
 
-        monkeypatch.setattr(_cloud_module.obs, "get_async", _boom)
+        monkeypatch.setattr(obstore, "get_async", _boom)
         with pytest.raises(StorageError) as ei:
             await _gcs_store().get_bytes("data/a.json")
         assert not isinstance(ei.value, StoragePermissionError)
@@ -1775,13 +1851,14 @@ class TestFirstFailureStopsSiblings:
         probe = SiblingProbe(siblings=2)
         order = {"p/a.txt": 0, "p/c.txt": 1}
 
-        async def _download(key, local_path, **kwargs):
+        async def _download(key, local_path, *args, **kwargs):
             if key == "p/bad.txt":
                 await probe.fail(StorageError("bad object"))
             await probe.sibling(order[key])
 
+        # CloudStore's prefix download runs on batch's engine.
         with (
-            patch.object(_cloud_module, "download_file_chunked", _download),
+            patch.object(_batch_module, "download_file_chunked", _download),
             pytest.raises(StorageError, match="bad object"),
         ):
             await store.download(prefix="p", output_dir=tmp_path / "out")
@@ -1811,3 +1888,162 @@ class TestFirstFailureStopsSiblings:
         # A lone failure keeps the bare shape asyncio.gather gave callers.
         assert not isinstance(exc_info.value, BaseExceptionGroup)
         await probe.assert_no_sibling_outlived_the_raise()
+
+
+# ---------------------------------------------------------------------------
+# CloudStore runs on the shared primitives and engines (FND-4684)
+# ---------------------------------------------------------------------------
+
+
+class TestCloudStoreDelegatesToBatch:
+    async def test_upload_dir_ships_local_sha256_files_and_writes_no_sidecars(
+        self, tmp_path
+    ):
+        """A customer's ``.sha256`` file is data, and no SDK sidecar is added."""
+        mem = MemoryStore()
+        store = CloudStore(mem, provider="memory")
+        src = tmp_path / "src"
+        (src / "sub").mkdir(parents=True)
+        (src / "a.json").write_bytes(b"{}")
+        (src / "sub" / "release.tar.gz.sha256").write_bytes(b"abc")
+
+        keys = await store.upload_dir(src, "out")
+
+        assert sorted(keys) == ["out/a.json", "out/sub/release.tar.gz.sha256"]
+        assert await store.list("out") == sorted(keys)
+
+    async def test_prefix_download_keeps_sha256_keys(self, tmp_path):
+        store = CloudStore(MemoryStore(), provider="memory")
+        await store.upload_bytes("p/data.bin", b"d")
+        await store.upload_bytes("p/data.bin.sha256", b"customer digest")
+
+        paths = await store.download(prefix="p", output_dir=tmp_path)
+
+        assert sorted(p.name for p in paths) == ["data.bin", "data.bin.sha256"]
+        assert (tmp_path / "data.bin.sha256").read_bytes() == b"customer digest"
+
+    async def test_prefix_download_403_names_the_failing_key(
+        self, monkeypatch, tmp_path
+    ):
+        from application_sdk.storage import batch as batch_module
+
+        store = CloudStore(MemoryStore(), provider="memory")
+        await store.upload_bytes("p/a.json", b"{}")
+
+        async def _denied(key, *_a, **_k):
+            raise StorageError(
+                "denied", key=key, cause=PermissionDeniedError(_GCS_VPC_SC_403)
+            )
+
+        monkeypatch.setattr(batch_module, "download_file_chunked", _denied)
+        with pytest.raises(StoragePermissionError) as ei:
+            await store.download(prefix="p", output_dir=tmp_path)
+        assert ei.value.key == "p/a.json"
+
+    async def test_upload_bytes_readback_catches_a_dropped_object(self):
+
+        class _Discarding:
+            def __init__(self, *_a, **_k):
+                pass
+
+            async def __aenter__(self):
+                return self
+
+            async def __aexit__(self, *_e):
+                return None
+
+            async def write(self, buffer):
+                return len(buffer)
+
+        store = CloudStore(MemoryStore(), provider="memory")
+        with (
+            patch("obstore.open_writer_async", _Discarding),
+            pytest.raises(StorageError, match="absent from the store"),
+        ):
+            await store.upload_bytes("out/x.bin", b"data")
+
+    async def test_upload_bytes_reads_back_by_default(self):
+        """Same protection as upload: one HEAD confirms the write landed."""
+        from unittest.mock import AsyncMock
+
+        store = CloudStore(MemoryStore(), provider="memory")
+        with patch(
+            "obstore.head_async",
+            AsyncMock(return_value={"size": 4, "e_tag": None}),
+        ) as head:
+            await store.upload_bytes("out/x.bin", b"data")
+        head.assert_awaited_once()
+
+    async def test_upload_bytes_verify_false_sends_only_the_write(self):
+        """A PUT-only bucket policy can opt out per call."""
+        from unittest.mock import AsyncMock
+
+        store = CloudStore(MemoryStore(), provider="memory")
+        with (
+            patch(
+                "obstore.head_async",
+                AsyncMock(side_effect=AssertionError("HEAD sent")),
+            ) as head,
+            patch("obstore.list", side_effect=AssertionError("LIST sent")),
+        ):
+            assert await store.upload_bytes("out/x.bin", b"data", verify=False) == 4
+        head.assert_not_called()
+        assert await store.get_bytes("out/x.bin") == b"data"
+
+    async def test_upload_dir_file_vanishing_after_walk_is_a_keyed_storage_error(
+        self, tmp_path
+    ):
+        """A source file gone before its upload surfaces typed, not as OSError."""
+        from application_sdk.storage import batch as batch_module
+
+        store = CloudStore(MemoryStore(), provider="memory")
+        src = tmp_path / "src"
+        src.mkdir()
+        (src / "gone.txt").write_bytes(b"x")
+        real_walk = os.walk
+
+        def _walk_then_delete(*args, **kwargs):
+            entries = list(real_walk(*args, **kwargs))
+            (src / "gone.txt").unlink()
+            return iter(entries)
+
+        with (
+            private_stdlib(batch_module, "os") as local_os,
+            patch.object(local_os, "walk", _walk_then_delete),
+            pytest.raises(StorageError) as ei,
+        ):
+            await store.upload_dir(src, "out")
+        assert "gone.txt" in str(ei.value)
+        assert isinstance(ei.value.__cause__, FileNotFoundError)
+
+    async def test_mixed_prefix_download_failure_still_types_the_403(
+        self, monkeypatch, tmp_path
+    ):
+        """A 403 grouped with a non-storage failure is still a USER error."""
+        from application_sdk.storage import batch as batch_module
+
+        store = CloudStore(MemoryStore(), provider="memory")
+        await store.upload_bytes("p/a.json", b"{}")
+        await store.upload_bytes("p/b.json", b"{}")
+        both_started = asyncio.Event()
+        started: list[str] = []
+
+        async def _fail(key, *_a, **_k):
+            started.append(key)
+            if len(started) == 2:
+                both_started.set()
+            await both_started.wait()
+            if key == "p/a.json":
+                raise StorageError(
+                    "denied", key=key, cause=PermissionDeniedError(_GCS_VPC_SC_403)
+                )
+            raise RuntimeError("local failure")
+
+        monkeypatch.setattr(batch_module, "download_file_chunked", _fail)
+        with pytest.raises(BaseExceptionGroup) as ei:
+            await store.download(prefix="p", output_dir=tmp_path, max_concurrency=2)
+        denied, rest = ei.value.split(StoragePermissionError)
+        assert denied is not None and rest is not None
+        (leaf,) = denied.exceptions
+        assert leaf.key == "p/a.json"
+        assert leaf.audience.name == "USER"

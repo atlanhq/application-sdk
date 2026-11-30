@@ -49,10 +49,32 @@ from pathlib import Path
 
 import httpx
 
+from application_sdk._env import pod_name
 from application_sdk.constants import DIRTY_RESTART_IDLE_MAX_SECONDS, OOM_RESTART_CHECK
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.observability.metrics_adaptor import get_metrics
 from application_sdk.observability.models import MetricType
+
+__all__ = [
+    "act_on_restart",
+    "ADVICE_TIMEOUT_SECONDS",
+    "ADVICE_URL_ENV",
+    "ask_what_this_restart_earns",
+    "check_and_update_the_marker",
+    "CHECK_API",
+    "clear",
+    "HEARTBEAT_SECONDS",
+    "MARKER_DIR",
+    "MARKER_NAME",
+    "PARK_METRIC",
+    "PARK_REPLACED",
+    "PARK_SECONDS_METRIC",
+    "PARK_SPENT",
+    "RECHECK_SECONDS",
+    "wait_for_pod_to_get_replaced",
+    "wait_if_pod_restarted",
+]
+
 
 logger = get_logger(__name__)
 
@@ -178,7 +200,9 @@ async def wait_if_pod_restarted(shutdown_event: asyncio.Event) -> None:
 
     Call this after the health server is serving and signal handlers are
     installed, and before anything builds a worker: the process is up and
-    answering probes while it waits, but it has no pollers.
+    answering probes while it waits, but it has no pollers. Worker and combined
+    mode both call it; in combined mode it holds only the worker, and the
+    handler's HTTP routes keep serving while it waits.
 
     Returns when the worker should proceed. A shutdown requested while waiting
     also returns; the caller sees it on ``shutdown_event`` as it would anywhere
@@ -302,7 +326,7 @@ async def ask_what_this_restart_earns() -> tuple[bool, str, int] | None:
     # Same source the OTel resource attributes and the sizing interceptor use, so
     # a pod names itself one way across the SDK. HOSTNAME is the kubelet's own
     # copy of the pod name, which makes the explicit variable optional.
-    pod = (os.getenv("K8S_POD_NAME") or os.getenv("HOSTNAME") or "").strip()
+    pod = pod_name()
     if not url or not pod:
         logger.info(
             "cannot ask what this restart earns (%s=%r, pod=%r), so this worker "

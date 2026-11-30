@@ -32,16 +32,19 @@ class WorkflowRunIdError(InternalError):
 
 @dataclass(kw_only=True)
 class RunTempDirEscapeError(InvalidInputError):
-    """The run's scratch directory does not resolve strictly inside ``TEMPORARY_PATH``.
+    """The run's scratch directory does not resolve strictly inside its app's tree.
 
     The directory is built from the workflow ID, which a caller of
     ``/workflows/v1/start`` may choose; a value carrying ``..`` segments would
-    otherwise point downloads, and ``cleanup_files``' delete, outside the SDK's
-    temp root.
+    otherwise point downloads, uploads and ``cleanup_files``' delete at
+    another app's tree, or outside the SDK's temp root.
     """
 
     code: ClassVar[str] = "INVALID_INPUT_RUN_TEMP_DIR"
-    message: str = "The run's scratch directory resolves outside TEMPORARY_PATH"
+    message: str = (
+        "The run's scratch directory resolves outside the app's workflows "
+        "directory under TEMPORARY_PATH"
+    )
     field: str | None = "workflow_id"
 
 

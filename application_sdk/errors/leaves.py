@@ -2,11 +2,43 @@
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
 from typing import ClassVar
 
 from application_sdk.errors.base import AppError
 from application_sdk.errors.categories import Audience, FailureCategory
+
+__all__ = [
+    "AlreadyExistsError",
+    "AppPermissionDeniedError",
+    "AppTimeoutError",
+    "AuthError",
+    "CancelledError",
+    "ColdStartRaceError",
+    "DaprSidecarUnreachableError",
+    "DataIntegrityError",
+    "DependencyUnavailableError",
+    "DiskFullError",
+    "InternalError",
+    "InvalidInputError",
+    "InvalidInputValueError",
+    "LocalVolumeUnwritableError",
+    "NonJsonValueError",
+    "NotFoundError",
+    "ObjectStoreDownloadError",
+    "ObjectStoreReadError",
+    "PreconditionError",
+    "RateLimitedError",
+    "ResourceExhaustedError",
+    "SDR_DISK_FULL_ACTION",
+    "SdrDiskFullError",
+    "SourceUnavailableError",
+    "SourceWarmupExhaustedError",
+    "TaskStalledError",
+    "UnimplementedError",
+    "WORKER_EVICTED_TYPE",
+]
 
 
 @dataclass(kw_only=True)
@@ -183,6 +215,151 @@ class InvalidInputValueError(InvalidInputError, ValueError):
     """
 
     code: ClassVar[str] = "INVALID_INPUT_VALUE"
+
+
+# orjson's integer range: it refuses anything outside signed/unsigned 64-bit.
+_JSON_INT_MIN = -(2**63)
+_JSON_INT_MAX = 2**64 - 1
+# orjson's nesting limit: 254 levels of containers encode, 255 do not.
+_JSON_MAX_DEPTH = 254
+
+_Found = tuple[str, str] | None
+
+
+def _first_non_json_value(value: object) -> _Found:
+    """Return ``(path, type name)`` of the first value JSON cannot carry unchanged.
+
+    JSON values are ``dict`` (``str`` keys), ``list`` or ``tuple``, ``str``
+    (valid UTF-8), ``int`` in the 64-bit range, finite ``float``, ``bool`` and
+    ``None``; subclasses of those count, as for the stdlib encoder, so a
+    ``StrEnum`` or ``IntEnum`` member is written as its value. A ``tuple`` is
+    written as an array with the same items: only the container type is lost,
+    and apps rely on it (pydantic ``Tuple`` fields through ``model_dump()``).
+    Everything else is refused, including values an encoder would accept by
+    changing them: a ``datetime`` becomes a string, ``NaN`` becomes ``null``,
+    a plain ``Enum`` member becomes its value. A container that contains
+    itself, or nesting deeper than the encoder accepts, is refused too.
+    """
+    return _walk(value, "$", 0, set())
+
+
+def _walk(item: object, path: str, depth: int, ancestors: set[int]) -> _Found:
+    if not isinstance(item, (dict, list, tuple)):
+        problem = _scalar_problem(item)
+        return None if problem is None else (path, problem)
+    kind = type(item).__name__
+    if id(item) in ancestors:
+        return path, f"{kind} (contains itself)"
+    if depth >= _JSON_MAX_DEPTH:
+        return path, f"{kind} (nested deeper than {_JSON_MAX_DEPTH} levels)"
+    # Ancestors only, not every container seen: a value shared by two
+    # branches is fine, one that contains itself never ends.
+    ancestors.add(id(item))
+    try:
+        if isinstance(item, dict):
+            return _walk_dict(item, path, depth, ancestors)
+        for i, child in enumerate(item):
+            if (
+                found := _walk(child, f"{path}[{i}]", depth + 1, ancestors)
+            ) is not None:
+                return found
+        return None
+    finally:
+        ancestors.discard(id(item))
+
+
+def _walk_dict(
+    item: dict[object, object], path: str, depth: int, ancestors: set[int]
+) -> _Found:
+    for key, child in item.items():
+        if not isinstance(key, str):
+            return path, f"{type(key).__name__} (dict key)"
+        if not _is_utf8(key):
+            return path, "str (dict key, not valid UTF-8)"
+        if (found := _walk(child, f"{path}.{key}", depth + 1, ancestors)) is not None:
+            return found
+    return None
+
+
+def _is_utf8(text: str) -> bool:
+    """False for a str holding a lone surrogate, which no encoder can write."""
+    if text.isascii():
+        return True
+    try:
+        text.encode("utf-8")
+    except UnicodeEncodeError:
+        return False
+    return True
+
+
+def _scalar_problem(item: object) -> str | None:
+    """Return why a non-container *item* is not a JSON value, or ``None``."""
+    if item is None or isinstance(item, bool):
+        return None
+    if isinstance(item, str):
+        return None if _is_utf8(item) else "str (not valid UTF-8)"
+    if isinstance(item, int):
+        if _JSON_INT_MIN <= item <= _JSON_INT_MAX:
+            return None
+        return "int (outside the 64-bit range)"
+    if isinstance(item, float):
+        return None if math.isfinite(item) else f"float ({item!r})"
+    return type(item).__name__
+
+
+@dataclass(kw_only=True)
+class NonJsonValueError(InvalidInputError, TypeError):
+    """A value handed to a JSON boundary is not a JSON value.
+
+    Raised before any I/O by the state store's ``save``, pub/sub ``publish``
+    and ``storage.put_json``, so a ``datetime``, ``Decimal``, ``NaN`` or other
+    non-JSON value fails at the call site instead of being changed on the way
+    through or reported as a platform outage. The caller's code put the value
+    there, so it routes to ``APP_OWNER`` and is not retried: the same value
+    fails the same way every time.
+
+    ``field`` is the JSON path of the offending value (``$.a[0].b``) and
+    ``value_summary`` its type; the value itself is never included.
+    ``TypeError`` stays in the bases because that is what an encoder raised
+    for these values before, so ``except TypeError:`` keeps matching.
+    """
+
+    code: ClassVar[str] = "INVALID_INPUT_NON_JSON_VALUE"
+    audience: ClassVar[Audience] = Audience.APP_OWNER
+    constraint: str | None = "json_value"
+    target: str | None = None
+    operation: str | None = None
+
+    @classmethod
+    def check(cls, value: object, *, target: str, operation: str) -> None:
+        """Raise if *value* is not a JSON value.
+
+        Args:
+            value: The value about to be serialised.
+            target: What it is being written to (a state key, a topic, an
+                object key), named in the message.
+            operation: The calling operation (``save``, ``publish``,
+                ``put_json``).
+
+        Raises:
+            NonJsonValueError: Naming the path and type of the first offending
+                value.
+        """
+        found = _first_non_json_value(value)
+        if found is None:
+            return
+        path, type_name = found
+        raise cls(
+            message=(
+                f"{operation} of {target!r}: the value at {path} is a {type_name}, "
+                "which is not a JSON value. Convert it before writing "
+                "(e.g. datetime.isoformat(), str(Decimal), None for NaN)."
+            ),
+            field=path,
+            value_summary=type_name,
+            target=target,
+            operation=operation,
+        )
 
 
 @dataclass(kw_only=True)
@@ -410,7 +587,10 @@ class DiskFullError(ResourceExhaustedError):
     Raised by the SDK's write boundary (:mod:`application_sdk.common.atomic`)
     for ``ENOSPC`` and ``EDQUOT`` — either the volume is out of blocks or the
     writing identity is over its quota. Both mean the same thing to whoever has
-    to act, which is why they share one type.
+    to act, which is why they share one type. A write the SDK does not wrap (an
+    app's own file handle) is typed at the activity boundary instead, by
+    :func:`~application_sdk.common.atomic.classify_disk_full_oserror`, when its
+    path is under the app's local write roots.
 
     A bare ``OSError`` is the failure this replaces. It carries no category, so
     it lands in whatever broad ``except`` happens to be in the call stack and

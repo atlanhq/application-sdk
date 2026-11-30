@@ -1,6 +1,6 @@
 # HTTP API Reference
 
-The Application SDK handler exposes a FastAPI HTTP service. All endpoints below are registered by `create_app_handler_service()` in `application_sdk/handler/service.py`.
+The Application SDK handler exposes a FastAPI HTTP service. All endpoints below are registered by `create_app_handler_service()` in `application_sdk/handler/service.py`, from one route module per group: `handler/routes.py` (auth, check, warmup, metadata), `handler/metadata_routes.py` (configmaps, manifest, input contract, validate), `handler/object_routes.py` (config, file), `handler/workflow_routes.py` (start, stop, result, status) and `handler/event_routes.py` (Dapr subscriptions and events).
 
 Base URL (local): `http://localhost:8000`
 
@@ -213,6 +213,7 @@ POST /workflows/v1/start?entrypoint=extract-metadata
 
 - `400 {"detail": "Invalid entrypoint."}` — `?entrypoint=<name>` does not match any registered entry point.
 - `400 {"detail": "entrypoint is required for this app."}` — multi-entry-point app called without `?entrypoint=`.
+- `400 {"detail": "Invalid workflow_id: it must be a string with no '.' or '..' path segments"}` — the optional body `workflow_id` is present but not a string (`null` included), or has a `.` or `..` segment (split on `/` and `\`). The ID is a segment of the run's object-store prefix and scratch directory, so such a segment would move them out of the run's own tree. A `/` on its own is allowed.
 - `503 {"detail": "Workflow execution not configured. Set ATLAN_TEMPORAL_HOST."}` — Temporal is not configured (missing `ATLAN_TEMPORAL_HOST`).
 
 ---
@@ -278,6 +279,12 @@ Retrieve a named configuration object from the state store.
 
 **Query params:** `type` (string, default `"workflows"`) — namespace key used to scope the config in the state store.
 
+**Error responses:**
+
+- `404` — no config is stored under this id and type.
+- `503 {"detail": "No object store configured"}` — no store.
+- `503` — the store could not answer. On the consolidated API host the detail names the failure: `"Object store gateway is not ready; retry shortly"` (the gateway's transient `404 "no Route matched"`, after the same retries the worker makes), `"Object store gateway could not verify the request; retry shortly"`, `"Object store container does not exist"`, or `"Object store unavailable"` for anything else, including a missing bucket.
+
 ### `POST /workflows/v1/config/{config_id}`
 
 Store a named configuration object.
@@ -285,6 +292,11 @@ Store a named configuration object.
 **Query params:** `type` (string, default `"workflows"`) — namespace key. Using `type=workflows` is deprecated; pass a specific config type instead.
 
 **Request body:** Any JSON object.
+
+**Error responses:**
+
+- `503 {"detail": "No object store configured"}` — no store.
+- `503` — on the consolidated API host, a failed write, with the same details as the `GET`.
 
 ---
 
@@ -361,12 +373,15 @@ Same manifest, with the inputs in the request body instead of the query string. 
 
 Upload a file to be used as workflow input (e.g. CSV for file-based connectors).
 
-**Request body:** `multipart/form-data` with a `file` field, and optional `filename`, `prefix` and `contentType` fields. `prefix` (default `workflow_file_upload`) is the object-store prefix the file is stored under, as `{prefix}/{uuid}.{ext}`. It must be relative `/`-separated segments of letters, digits, `_`, `-` and `.`, with no `.` or `..` segment, at most 256 characters. On the worker it is kept as given but may not start with an SDK-owned root (`persistent-artifacts`, `artifacts`, `connection-cache`); on the consolidated API host it is placed under `persistent-artifacts/apps/{app}/uploads/`.
+**Request body:** `multipart/form-data` with a `file` field, and optional `filename`, `prefix` and `contentType` fields. `prefix` (default `workflow_file_upload`) is the object-store prefix the file is stored under, as `{prefix}/{uuid}.{ext}`. It must be relative `/`-separated segments of letters, digits, `_`, `-` and `.`, with no `.` or `..` segment, at most 256 characters. On the worker it is kept as given but may not start with an SDK-owned root (`persistent-artifacts`, `artifacts`, `connection-cache`, `argo-artifacts`); on the consolidated API host it is placed under `persistent-artifacts/apps/{app}/uploads/`.
 
 **Error responses:**
 
 - `400` — `prefix` is unsafe, or (on the worker) starts with an SDK-owned root.
 - `503 {"detail": "Storage not configured"}`
+- `503` — on the consolidated API host, a failed upload, with the same details as `GET /workflows/v1/config/{config_id}`.
+
+The stored object gets a `{key}.sha256` integrity sidecar beside it, on the worker and on the host alike, unless `ATLAN_STORAGE_WRITE_SIDECARS=false`.
 
 **Response:** `FileUploadResponse` serialized with camelCase aliases:
 ```json

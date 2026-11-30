@@ -18,26 +18,55 @@ from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 from temporalio import activity
-from temporalio.exceptions import FailureError
 from typing_extensions import deprecated
 
 from application_sdk._runtime.progress import ProgressTracker, bind_progress_tracker
+from application_sdk.app.base import _app_state, _app_state_lock, _note_run_on_worker
+from application_sdk.app.context import AppContext, TaskExecutionContext
 from application_sdk.app.registry import AppRegistry, TaskRegistry, _running_app_name
 from application_sdk.app.task import TaskMetadata
+from application_sdk.common._env import env_bool
+from application_sdk.common.atomic import (
+    classify_disk_full_oserror,
+    classify_unwritable_oserror,
+)
 from application_sdk.common.build_identity import build_identity
 from application_sdk.constants import LOCAL_WORKFLOW_ID, TRACKED_FILE_REFS_KEY
 from application_sdk.contracts.base import Input, Output
 from application_sdk.contracts.types import FileReference
+from application_sdk.errors.base import AppError as _AppError
+from application_sdk.errors.leaves import WORKER_EVICTED_TYPE
+from application_sdk.errors.leaves import InternalError as _InternalError
+from application_sdk.execution._temporal._failure_wire import (
+    _MAX_CHAIN_DEPTH,  # noqa: F401 — read by tests/unit/execution/test_cause_chain_guard.py
+    _redacted_cause_chain,
+    _sever_cause_chain,
+    _to_application_error,
+)
+from application_sdk.execution._temporal.run_flags import CLEANUP_ENV
 from application_sdk.execution.progress import (
     ProgressWatchdogMode,
     resolve_max_no_progress_seconds,
     resolve_watchdog_mode,
 )
+from application_sdk.execution.retry import (
+    RetryPolicy,
+    _to_temporal_retry_policy,
+    resolve_activity_time_bounds,
+)
+from application_sdk.execution.run_length import build_run_length_watch
+from application_sdk.execution.shutdown import is_worker_shutting_down
 from application_sdk.observability.logger_adaptor import get_logger
+from application_sdk.validation.interceptor import (
+    ARTIFACT_SIDE_HANDOFF,
+    ARTIFACT_SIDE_INGEST,
+    artifact_validation_enforced,
+    boundary_contract_types,
+    entrypoint_index,
+    validate_artifacts,
+)
 
 if TYPE_CHECKING:
-    from application_sdk.errors.base import AppError
-    from application_sdk.execution.errors import ApplicationError
     from application_sdk.execution.heartbeat import (
         NoopHeartbeatController,
         TemporalHeartbeatController,
@@ -45,18 +74,6 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-# Temporal's failure serializer (_error_to_failure) recurses into __cause__ /
-# __context__ chains without a depth bound.  A deep or cyclic chain hits
-# Python's recursion limit and the serializer's own crash replaces the real
-# error with "Failed building exception result: maximum recursion depth
-# exceeded" (BLDX-1512).  We sever the chain at this depth before raising
-# ApplicationError so the serializer can always complete safely.
-#
-# Safety maths: serializer uses 2 call frames per level; baseline async call
-# stack is ~30–50 frames; at depth 50 we reach ~150 frames total vs. Python's
-# default limit of 1000.  Each stack trace is typically 1–5 KB, so 50 levels ≈
-# 50–250 KB — well inside Temporal's default 2 MB payload limit.
-_MAX_CHAIN_DEPTH = 50
 
 #: Tick interval for the stall-watchdog loop on an attempt that has heartbeating
 #: disabled. The loop there exists only to run the watchdog — the heartbeat
@@ -65,168 +82,6 @@ _MAX_CHAIN_DEPTH = 50
 #: attempt observed at a heartbeat-like cadence; it is not derived from the
 #: auto-heartbeat default (10s, per the ``@task`` decorator).
 _WATCHDOG_ONLY_TICK_SECONDS = 20
-
-
-def _sever_cause_chain(exc: BaseException) -> None:
-    """Sever the __cause__/__context__ chain at _MAX_CHAIN_DEPTH.
-
-    Walks the chain iteratively (safe against deep stacks) and cuts the link
-    once we hit the depth cap or detect a cycle via object identity.  Mutates
-    the exception objects in place — safe because this is called immediately
-    before we raise a fresh ApplicationError that will own the chain.
-
-    At the cut point both ``__cause__`` and ``__context__`` are nulled out so
-    that neither link re-opens the chain.  Any un-traversed alternate link
-    (e.g. a ``__context__`` branch not followed because ``__cause__`` was
-    taken) is also discarded — this is a deliberate trade-off to guarantee
-    termination; the primary causal path up to the depth cap is preserved.
-    """
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    depth = 0
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        depth += 1
-        nxt = current.__cause__ or (
-            current.__context__ if not current.__suppress_context__ else None
-        )
-        if nxt is not None and (depth >= _MAX_CHAIN_DEPTH or id(nxt) in seen):
-            current.__cause__ = None
-            current.__context__ = None
-            break
-        current = nxt
-
-
-def _redacted_cause_chain(exc: BaseException) -> BaseException:
-    """Mirror ``exc``'s cause chain as ``ApplicationError``s with redacted messages.
-
-    Raise a translated failure ``from`` this, never ``from`` the original
-    exception. Temporal's failure converter serialises every link it walks
-    into workflow history as ``str(link)`` verbatim, and many
-    ``AppError.__str__`` overrides append ``{type(cause).__name__}: {cause}``
-    without redaction — so redacting only the top-level message leaves each
-    cause's credentials one level down.
-
-    The mirror has the shape Temporal would record for the original: each link
-    keeps its class name as the wire ``type`` and its traceback, and only its
-    message changes (redacted and capped by :func:`redact_and_cap`). The walk
-    follows the converter's own rule — ``__cause__`` for a plain exception,
-    ``__cause__`` then an unsuppressed ``__context__`` for a ``FailureError``
-    — stops at ``_MAX_CHAIN_DEPTH`` links, and stops at a revisited link, so a
-    cyclic chain terminates.
-
-    Args:
-        exc: The head of the chain, usually the exception the activity caught.
-            Not mutated.
-
-    Returns:
-        The head of the mirrored chain, to pass to ``raise ... from``.
-    """
-    from application_sdk.errors.base import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + errors imports observability transitively
-        redact_and_cap,
-    )
-    from application_sdk.execution.errors import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
-        ApplicationError,
-    )
-
-    head: BaseException | None = None
-    tail: BaseException | None = None
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while (
-        current is not None and id(current) not in seen and len(seen) < _MAX_CHAIN_DEPTH
-    ):
-        seen.add(id(current))
-        try:
-            text = str(current)
-        except Exception:  # noqa: BLE001 — a broken __str__ must not replace the real failure
-            text = f"<unprintable {type(current).__name__}>"
-        mirror = ApplicationError(redact_and_cap(text), type=type(current).__name__)
-        mirror.__traceback__ = current.__traceback__
-        mirror.__suppress_context__ = True
-        if tail is None:
-            head = mirror
-        else:
-            tail.__cause__ = mirror
-        tail = mirror
-        nxt = current.__cause__
-        if (
-            nxt is None
-            and isinstance(current, FailureError)
-            and not current.__suppress_context__
-        ):
-            nxt = current.__context__
-        current = nxt
-    assert head is not None  # exc is not None, so the loop ran at least once
-    return head
-
-
-def _to_application_error(e: AppError) -> ApplicationError:
-    """Translate a typed :class:`AppError` into the ``ApplicationError`` we raise.
-
-    Shared by every site in this module that fails an activity with a typed
-    error — the stall branch of the cancellation handler and the general
-    ``AppError`` branch — because all three things it does are easy to get
-    subtly different in a second copy, and each one silently degrades a failure
-    that a human has to read later:
-
-    - the ``FailureDetails`` guard, so non-serialisable evidence costs the
-      structured details rather than replacing the real error with a secondary
-      one;
-    - ``_sever_cause_chain``, so Temporal's failure serializer can always
-      complete (BLDX-1512);
-    - ``non_retryable=not e.effective_retryable``, so the error's own retry
-      policy reaches Temporal instead of the default;
-    - ``redact_and_cap`` on the message, so the free text written to workflow
-      history is redacted and length-capped like the ``details`` envelope
-      beside it.
-
-    Args:
-        e: The typed error to translate. Mutated by the cause-chain severing,
-            which is safe because the caller raises the returned
-            ``ApplicationError`` immediately.
-
-    Returns:
-        The ``ApplicationError`` to raise, with the error's class name as its
-        wire ``type``. Callers ``raise ... from _redacted_cause_chain(<caught>)``,
-        not ``from <caught>``: the message is redacted here, and the cause
-        chain must be too, because Temporal serialises every link of it.
-    """
-    from application_sdk.errors.base import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + errors imports observability transitively
-        redact_and_cap,
-    )
-    from application_sdk.execution.errors import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
-        ApplicationError,
-    )
-
-    # Guard FailureDetails construction: evidence fields may contain
-    # non-serialisable values; fall back to details-free ApplicationError
-    # rather than letting a secondary error mask the original.
-    try:
-        details: tuple[Any, ...] = (e.to_failure_details(),)
-    except Exception:
-        logger.warning(
-            "Failed to build FailureDetails for %s; raising without structured details",
-            type(e).__name__,
-            exc_info=True,
-        )
-        details = ()
-
-    # Sever deep / cyclic __cause__ / __context__ chains before Temporal's
-    # failure serializer walks them (BLDX-1512).
-    _sever_cause_chain(e)
-
-    # The message sits in workflow history beside the redacted ``details``
-    # envelope, so it gets the same treatment: many ``AppError.__str__``
-    # overrides append ``{type(cause).__name__}: {cause}`` verbatim, and a
-    # driver's cause can carry a connection string. Redact and cap at this one
-    # seam rather than in each ``__str__`` copy.
-    return ApplicationError(
-        redact_and_cap(str(e)),
-        *details,
-        type=type(e).__name__,
-        non_retryable=not e.effective_retryable,
-    )
 
 
 @dataclasses.dataclass
@@ -293,6 +148,16 @@ class TaskContext:
     ``get_heartbeat_details()`` keeps resuming from the last checkpoint across
     pod shutdowns. ``None`` (the default, and for runs dispatched by a workflow
     that predates this field) means nothing to carry."""
+
+    cleanup_enabled: bool | None = None
+    """The run's pinned end-of-run cleanup flag (``run_flags``), as the
+    dispatching workflow read it.
+
+    The worker that releases the run's state reads it to decide whether to
+    delete the run's scratch directory, so a run started with cleanup off keeps
+    its files on every pod, whatever that pod's own setting. ``None`` (a run
+    whose flags were not pinned, or a workflow that predates this field) means
+    the worker's own ``APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR`` decides."""
 
 
 def _evicted_heartbeat_details(
@@ -400,10 +265,6 @@ def _track_file_refs(run: tuple[str, str], *refs: FileReference) -> None:
     """
     if not refs:
         return
-    from application_sdk.app.base import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
-        _app_state,
-        _app_state_lock,
-    )
 
     with _app_state_lock:
         state = _app_state.setdefault(run, {})
@@ -439,14 +300,6 @@ def create_activity_from_task(
     # running activity because an env var was edited mid-run, and the posture row
     # the worker emitted at boot has to describe the posture its activities
     # actually run.
-    from application_sdk.validation.interceptor import (  # noqa: PLC0415 — deferred to worker build: importing any `validation` submodule loads the package __init__, which pulls pyatlan_v9 in via `assets`. A module-scope import here would put that on the import path of every process that touches `execution` — the handler and server processes included, neither of which ever runs an activity.
-        ARTIFACT_SIDE_HANDOFF,
-        ARTIFACT_SIDE_INGEST,
-        artifact_validation_enforced,
-        boundary_contract_types,
-        entrypoint_index,
-        validate_artifacts,
-    )
 
     boundary_contracts = boundary_contract_types(task_metadata.app_name)
     entrypoint_by_workflow_type = entrypoint_index(task_metadata.app_name)
@@ -454,11 +307,6 @@ def create_activity_from_task(
 
     async def activity_fn(context: TaskContext, input_data: Input) -> Output:
         """Execute the task as a Temporal activity."""
-        from application_sdk.app.context import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
-            AppContext,
-            TaskExecutionContext,
-        )
-
         # Resolved per call through the `heartbeat` module rather than bound at
         # module scope, and deliberately so: `application_sdk.execution.heartbeat.
         # auto_heartbeat_loop` is a patch target consumers rely on to neutralise the
@@ -475,9 +323,6 @@ def create_activity_from_task(
         )
         from application_sdk.execution.progress_telemetry import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
             closed_hold_observer,
-        )
-        from application_sdk.execution.run_length import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
-            build_run_length_watch,
         )
 
         app_registry = AppRegistry.get_instance()
@@ -523,6 +368,21 @@ def create_activity_from_task(
         # interceptor persists skipped records after this wrapper returns, and
         # owns the activity-wide scope (it resets the name with its token).
         _running_app_name.set(context.app_name)
+
+        # Record the run on this worker before the body runs, so the run-state
+        # sweeper releases it, scratch directory and all, once the run closes —
+        # also when every attempt here fails or is cut off. The worker's
+        # run-hold interceptor keeps the sweeper off it while the attempt, or a
+        # thread it offloaded, still runs.
+        _note_run_on_worker(
+            _state_run_key(context),
+            context.app_name,
+            cleanup=(
+                context.cleanup_enabled
+                if context.cleanup_enabled is not None
+                else env_bool(CLEANUP_ENV, True)
+            ),
+        )
 
         # Create heartbeat controller based on configuration
         carried_details = tuple(context.evicted_heartbeat_details or ())
@@ -829,14 +689,7 @@ def create_activity_from_task(
                         )
                     ) from _redacted_cause_chain(e)
 
-                from application_sdk.execution.shutdown import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
-                    is_worker_shutting_down,
-                )
-
                 if is_worker_shutting_down():
-                    from application_sdk.errors.leaves import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + errors imports observability transitively
-                        WORKER_EVICTED_TYPE,
-                    )
                     from application_sdk.execution.errors import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
                         ApplicationError,
                     )
@@ -858,10 +711,6 @@ def create_activity_from_task(
 
             # conformance: ignore[E004] exception translator: both branches re-raise; nothing is swallowed
             except Exception as e:
-                from application_sdk.errors.base import (  # noqa: PLC0415 — circular
-                    AppError as _AppError,
-                )
-
                 if isinstance(e, _AppError):
                     raise _to_application_error(e) from _redacted_cause_chain(e)
                 from application_sdk.outputs.skipped import (  # noqa: PLC0415 — circular
@@ -872,9 +721,6 @@ def create_activity_from_task(
                     # A mapper skipped a record and the @task never caught it:
                     # an app bug, and deterministic, so retrying cannot help.
                     # str(e) names ids and reason only, never the record.
-                    from application_sdk.errors.leaves import (  # noqa: PLC0415 — circular
-                        InternalError as _InternalError,
-                    )
 
                     raise _to_application_error(
                         _InternalError(
@@ -887,15 +733,15 @@ def create_activity_from_task(
                             invariant="RecordSkipped is caught by the @task loop",
                         )
                     ) from _redacted_cause_chain(e)
-                # A read-only / permission-denied local-write OSError (the
-                # artifact-filesystem pattern family) otherwise re-raises here
-                # untyped and re-files as a fresh unclassifiable pattern. Type it
-                # once, at this boundary — atomic.py's disk-full guard stays narrow.
-                from application_sdk.common.atomic import (  # noqa: PLC0415 — circular
-                    classify_unwritable_oserror,
-                )
+                # A local-write OSError on the app's own volume — read-only /
+                # permission-denied (the artifact-filesystem pattern family), or
+                # disk-full from a write disk_full_guard does not wrap — otherwise
+                # re-raises here untyped and re-files as a fresh unclassifiable
+                # pattern. Type it once, at this boundary.
 
-                _typed = classify_unwritable_oserror(e)
+                _typed: _AppError | None = classify_unwritable_oserror(e)
+                if _typed is None:
+                    _typed = classify_disk_full_oserror(e)
                 if _typed is not None:
                     raise _to_application_error(_typed) from _redacted_cause_chain(e)
                 raise
@@ -955,7 +801,7 @@ def get_activity_options(task_metadata: TaskMetadata) -> dict[str, Any]:
 
     .. deprecated:: 3.59
         Not on any dispatch path: a ``@task`` method's options are built by
-        ``app.base._create_task_activity_wrapper``. Declare them on
+        ``execution._temporal.app_workflow._create_task_activity_wrapper``. Declare them on
         ``@task(...)``. Will be removed in v4.0.0.
 
     Args:
@@ -966,12 +812,6 @@ def get_activity_options(task_metadata: TaskMetadata) -> dict[str, Any]:
         ``schedule_to_close_timeout`` only when the task declares a ceiling on
         its retry product — omitted, as before, when it does not.
     """
-    from application_sdk.execution.retry import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + retry imports errors transitively
-        RetryPolicy,
-        _to_temporal_retry_policy,
-        resolve_activity_time_bounds,
-    )
-
     retry_policy = _to_temporal_retry_policy(
         task_metadata.retry_policy
         if task_metadata.retry_policy is not None

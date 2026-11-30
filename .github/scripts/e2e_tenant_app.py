@@ -122,6 +122,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import cast
 
 from _gha import set_outputs
 from e2e_tenant_api import (
@@ -825,6 +826,15 @@ def parse_pod_identity(payload: dict[str, object]) -> PodIdentity:
     )
 
 
+#: What ``--records-only`` answers instead of asking a pod (FND-5377): the
+#: build-identity route reaches an app pod, never a host, so for a host there
+#: is nothing to ask and the records decide.
+RECORDS_ONLY_IDENTITY = PodIdentity(
+    reachable=False,
+    detail="--records-only: the build-identity route does not reach this app",
+)
+
+
 def read_pod_build_identity(client: TenantClient) -> PodIdentity:
     """Ask the running pod which build it is.
 
@@ -951,6 +961,11 @@ def _module_exists(module: str) -> bool:
         return False
 
 
+def _report_unreadable_pod(identity: PodIdentity, waited: int = 0) -> None:
+    level = "notice" if identity is RECORDS_ONLY_IDENTITY else "warning"
+    print(f"::{level}::{_unreadable_pod_hint(identity, waited)}")
+
+
 def _unreadable_pod_hint(identity: PodIdentity, waited: int = 0) -> str:
     """Explain an unreadable pod identity, and say what it does NOT establish.
 
@@ -964,6 +979,11 @@ def _unreadable_pod_hint(identity: PodIdentity, waited: int = 0) -> str:
             printed the same sentence and the reader picked the wrong one — see
             FND-2057, where the run's own notice said the pod was not asked.
     """
+    if identity is RECORDS_ONLY_IDENTITY:
+        return (
+            "The pod was not asked (--records-only): the build-identity route "
+            "never reaches this app, so LM's records decide."
+        )
     if identity.transient and waited > 0:
         return (
             f"The app pod never answered the build-identity route across {waited}s "
@@ -2452,6 +2472,7 @@ def _converged_outcome(
     version: str,
     info: dict[str, object],
     current: str,
+    records_only: bool = False,
 ) -> InstallOutcome:
     """The no-op path: LM's install record already names the version under test.
 
@@ -2477,7 +2498,9 @@ def _converged_outcome(
     override fails store-asserting suites closed, as
     ``StoreAssertDisabledError``, whose message names this path.
     """
-    pod = read_pod_build_identity(read_client)
+    pod = (
+        RECORDS_ONLY_IDENTITY if records_only else read_pod_build_identity(read_client)
+    )
     if pod.reachable and pod.build_id and pod.build_id != version:
         raise TenantAppError(
             f"LM's install record says {app_id} is at {version}, but the running "
@@ -2503,7 +2526,7 @@ def _converged_outcome(
             f"(LM's deployment {deployment_id} reports {status}; the pod could "
             "not be asked)"
         )
-        print(f"::warning::{_unreadable_pod_hint(pod)}")
+        _report_unreadable_pod(pod)
     else:
         layer = LAYER_INSTALL_RECORD
         deployment_note = (
@@ -2586,8 +2609,91 @@ def with_store_assert_override(deploy_config: str, tenant: str) -> str:
     return yaml.safe_dump(parsed, default_flow_style=False, sort_keys=False)
 
 
+#: The flag a hosted api app sets to serve its routes from common-app-server.
+COMMON_HOST_ROUTE_FLAG = "routeToCommonAPIServer"
+#: Read by local-marketplace (``route_target``): a tenant-targeted release
+#: carrying it, set to :data:`COMMON_HOST_E2E`, serves from the e2e-only host
+#: instead of the app's own pods. Only this install sets it (FND-5377).
+COMMON_HOST_TARGETED_ROUTE_FLAG = "routeToCommonAPIServerOnTargetedRelease"
+#: The e2e-only common-app-server: the only value local-marketplace accepts.
+COMMON_HOST_E2E = "common-api-server-e2e"
+
+
+def with_common_host_route(deploy_config: str) -> str:
+    """Return *deploy_config* routing the app to the e2e-only host.
+
+    The run installs a common-app-server build carrying this PR's code as the
+    e2e host, so the app's routes must be served there even though its release
+    is targeted at one tenant. GM strips the ``deploy:`` wrapper, so the key
+    sits at the top level of the block, beside ``routeToCommonAPIServer``.
+
+    Raises:
+        TenantAppError: *deploy_config* is not a YAML mapping, or the app does
+            not route to common-app-server at all.
+    """
+    try:
+        import yaml  # noqa: PLC0415 — lazy: see resolve_app_id
+    except ModuleNotFoundError as exc:
+        raise TenantAppError(
+            "PyYAML is needed to add the common-host route flag; run the "
+            "install on the runner's system Python, which has it."
+        ) from exc
+    parsed = yaml.safe_load(deploy_config) if deploy_config.strip() else None
+    if not isinstance(parsed, dict):
+        raise TenantAppError("deploy config is not a YAML mapping")
+    if cast("dict[str, object]", parsed).get(COMMON_HOST_ROUTE_FLAG) is not True:
+        raise TenantAppError(
+            f"--route-to-common-host needs deploy.{COMMON_HOST_ROUTE_FLAG}: true "
+            "in atlan.yaml; this app does not serve from common-app-server"
+        )
+    parsed[COMMON_HOST_TARGETED_ROUTE_FLAG] = COMMON_HOST_E2E
+    return yaml.safe_dump(parsed, default_flow_style=False, sort_keys=False)
+
+
+def _install_deploy_config(args: argparse.Namespace, tenant: str) -> str:
+    deploy_config = with_store_assert_override(args.deploy_config, tenant)
+    if getattr(args, "route_to_common_host", False):
+        deploy_config = with_common_host_route(deploy_config)
+    return deploy_config
+
+
+def refuse_hosted_app(deploy_config: str, *, routed: bool = False) -> None:
+    """Refuse an app that atlan.yaml routes to common-app-server.
+
+    A tenant-scoped release runs a hosted app on its own pods, so its Service
+    must change from the host's ``ExternalName`` to ``ClusterIP``. On the e2e
+    tenants that change fails and the vcluster syncer re-creates the Service in
+    a loop (FND-5588), so the tenant is not touched at all. *routed* is
+    ``--route-to-common-host``: the release is then served by the e2e-only
+    host (FND-5377), the Service stays ``ExternalName``, and nothing is refused.
+
+    Raises:
+        TenantAppError: *deploy_config* sets ``routeToCommonAPIServer: true``.
+    """
+    if routed or COMMON_HOST_ROUTE_FLAG not in deploy_config:
+        return
+    import yaml  # noqa: PLC0415 — lazy: see resolve_app_id
+
+    parsed = yaml.safe_load(deploy_config)
+    if (
+        isinstance(parsed, dict)
+        and cast("dict[str, object]", parsed).get(COMMON_HOST_ROUTE_FLAG) is True
+    ):
+        raise TenantAppError(
+            f"this app sets deploy.{COMMON_HOST_ROUTE_FLAG}: true, so it serves "
+            "from common-app-server. Its e2e cannot install it on the tenant yet: "
+            "a tenant-scoped release moves it onto its own pods, and that Service "
+            "change breaks the shared e2e tenant (FND-5588). Install it with "
+            "--route-to-common-host, as the e2e workflow does, so the e2e-only "
+            "host serves it."
+        )
+
+
 def install(args: argparse.Namespace) -> InstallOutcome:
     """Register + install + wait, converging by version."""
+    refuse_hosted_app(
+        args.deploy_config, routed=getattr(args, "route_to_common_host", False)
+    )
     # app_id is a free-text workflow input that lands in request paths; the
     # base URL takes the OAuth secret. Validate both before any API call.
     #
@@ -2615,7 +2721,14 @@ def install(args: argparse.Namespace) -> InstallOutcome:
         # before then, and that commit's pinned SDK predates store expectations,
         # so its suite cannot declare any. Should it happen anyway, the suite
         # fails closed with StoreAssertDisabledError, never a pass.
-        return _converged_outcome(read_client, app_id, args.version, info, current)
+        return _converged_outcome(
+            read_client,
+            app_id,
+            args.version,
+            info,
+            current,
+            records_only=getattr(args, "records_only", False),
+        )
     # Recorded BEFORE anything is published, so a failure anywhere below still
     # leaves the workflow what it needs to put the tenant back. Without it a
     # failed prepare-tenant strands a broken build on a shared pool tenant until
@@ -2689,7 +2802,7 @@ def install(args: argparse.Namespace) -> InstallOutcome:
         # Every publish carries the override. The converged early return above
         # skips it; see the comment there for why that cannot reach a suite
         # with store expectations, and why it fails closed if it does.
-        deploy_config=with_store_assert_override(args.deploy_config, tenant),
+        deploy_config=_install_deploy_config(args, tenant),
         self_deployed_runtime=args.self_deployed_runtime,
         sdk_version=args.sdk_version,
         entrypoints=args.entrypoints,
@@ -2858,7 +2971,10 @@ def install(args: argparse.Namespace) -> InstallOutcome:
     # and is where the race actually costs a leg. If the reconcile window is ever
     # measured to outlast a leg's own wait, this is the place to spend it, and
     # raising the job's ceiling is the price.
-    pod = read_pod_build_identity(read_client)
+    if getattr(args, "records_only", False):
+        pod = RECORDS_ONLY_IDENTITY
+    else:
+        pod = read_pod_build_identity(read_client)
     if pod.reachable and pod.build_id and pod.build_id != args.version:
         raise TenantAppError(
             f"the tenant's install record and deployment both report "
@@ -2875,7 +2991,7 @@ def install(args: argparse.Namespace) -> InstallOutcome:
         pod_layer = (
             LAYER_DEPLOYMENT if deploy_verdict == _SUCCEEDED else LAYER_INSTALL_RECORD
         )
-        print(f"::warning::{_unreadable_pod_hint(pod)}")
+        _report_unreadable_pod(pod)
 
     return InstallOutcome(
         version=args.version,
@@ -3078,7 +3194,10 @@ def verify(args: argparse.Namespace) -> str:
     _, read_client = _clients(base_url)
 
     pod_wait = int(getattr(args, "pod_wait_seconds", DEFAULT_POD_WAIT_SECONDS))
-    pod = await_pod_build_identity(read_client, pod_wait, _progress)
+    if getattr(args, "records_only", False):
+        pod = RECORDS_ONLY_IDENTITY
+    else:
+        pod = await_pod_build_identity(read_client, pod_wait, _progress)
     if pod.reachable and pod.build_id:
         if pod.build_id != args.expected:
             raise TenantAppError(
@@ -3103,7 +3222,7 @@ def verify(args: argparse.Namespace) -> str:
     # records, which are written by the install and never revisited — so a pass
     # here is weaker than it looks, and the log has to say so rather than
     # printing the bare "verified" that hid this for as long as it did.
-    print(f"::warning::{_unreadable_pod_hint(pod, pod_wait)}")
+    _report_unreadable_pod(pod, pod_wait)
 
     installed, info = _read_install_record(read_client, app_id)
     if installed and installed == args.expected:
@@ -3217,6 +3336,31 @@ def main(argv: list[str] | None = None) -> int:
     p_install.add_argument("--release-model", default="")
     p_install.add_argument("--created-by", default="")
     p_install.add_argument(
+        "--route-to-common-host",
+        type=_true_false,
+        nargs="?",
+        const=True,
+        default=False,
+        help=(
+            "'true' for a hosted api app whose e2e runs through common-app-server "
+            f"(FND-5377): sets {COMMON_HOST_TARGETED_ROUTE_FLAG} in the deploy "
+            "config, so LM serves the app's routes from the host this run "
+            "installed. 'false' (the default) changes nothing."
+        ),
+    )
+    p_install.add_argument(
+        "--records-only",
+        type=_true_false,
+        nargs="?",
+        const=True,
+        default=False,
+        help=(
+            "Skip the pod read and settle on LM's records. For common-app-server "
+            "(FND-5377): the build-identity route answers for an app pod, never "
+            "for the host."
+        ),
+    )
+    p_install.add_argument(
         "--scan-wait-seconds",
         type=int,
         default=0,
@@ -3273,6 +3417,18 @@ def main(argv: list[str] | None = None) -> int:
     p_verify = sub.add_parser("verify", help="assert the installed version")
     _add_common(p_verify)
     p_verify.add_argument("--expected", required=True)
+    p_verify.add_argument(
+        "--records-only",
+        type=_true_false,
+        nargs="?",
+        const=True,
+        default=False,
+        help=(
+            "Skip the pod layer and decide on LM's records. For common-app-server "
+            "(FND-5377): the build-identity route answers for an app pod, never "
+            "for the host."
+        ),
+    )
     p_verify.add_argument(
         "--pod-wait-seconds",
         type=int,

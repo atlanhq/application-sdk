@@ -26,33 +26,12 @@ from application_sdk.clients.sql import (
 from application_sdk.clients.sql_errors import SqlBindParameterError
 
 
-class _NamedColumn:
-    def __init__(self, column: tuple) -> None:
-        self.name = column[0]
-
-
-class _Result:
-    """sqlite3 reports cursor.description rows as plain tuples; run_query reads
-    `.name`, as psycopg's and oracledb's column objects provide. Only that is
-    adapted -- the statement and its bound values go through real SQLAlchemy
-    and SQLite."""
-
-    def __init__(self, result: Any) -> None:
-        self._result = result
-        self.cursor = MagicMock(
-            description=[_NamedColumn(c) for c in result.cursor.description]
-        )
-
-    def fetchmany(self, size: int) -> list:
-        return self._result.fetchmany(size)
-
-
 class _Connection:
     def __init__(self, connection: Any) -> None:
         self._connection = connection
 
-    def execute(self, *args: Any) -> _Result:
-        return _Result(self._connection.execute(*args))
+    def execute(self, *args: Any) -> Any:
+        return self._connection.execute(*args)
 
     def execution_options(self, **options: Any) -> "_Connection":
         self._connection = self._connection.execution_options(**options)

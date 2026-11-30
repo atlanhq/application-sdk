@@ -193,6 +193,17 @@ jobs:
             --fallback-api-key "$FALLBACK_ATLAN_API_KEY" \
             >> "$GITHUB_ENV"
 
+      # The e2e tenants sit behind the VPN (FND-5584): Cloudflare answers 403
+      # to a GitHub-hosted runner's IP. Same step, and same reasons, as
+      # prepare-tenant in e2e-tests-reusable.yaml: required, and after the
+      # resolve so the probe targets the resolved tenant.
+      - name: Connect to Twingate (e2e tenant)
+        timeout-minutes: 8
+        uses: ./.github/actions/twingate-connect
+        with:
+          service-key: ${{ secrets.TWINGATE_SHARED_KEY }}
+          mothership-url: ${{ env.ATLAN_BASE_URL }}
+
       # No env: block re-exporting the credentials. The script reads
       # SDR_CLIENT_ID / SDR_CLIENT_SECRET straight out of the environment the
       # resolver wrote, so the secret is not interpolated through a GitHub

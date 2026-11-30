@@ -15,9 +15,29 @@ from application_sdk.errors.leaves import (
     AuthError,
     InternalError,
     InvalidInputError,
+    PreconditionError,
     SourceUnavailableError,
     UnimplementedError,
 )
+
+__all__ = [
+    "AbstractClientLoadError",
+    "EngineNotInitializedError",
+    "InvalidSqlEngineTypeError",
+    "MissingSqlParamError",
+    "SqlAwsCredentialsError",
+    "SqlBindParameterError",
+    "SqlClientAuthFailedError",
+    "SqlClientConfigError",
+    "SqlClientConnectTimeoutError",
+    "SqlClientConnectUnclassifiedError",
+    "SqlClientDependencyMissingError",
+    "SqlClientSourceUnavailableError",
+    "SqlCredentialsParseError",
+    "SqlDuplicateColumnError",
+    "SqlPandasResultError",
+    "UnsupportedSqlCursorError",
+]
 
 
 @dataclass(kw_only=True)
@@ -100,6 +120,37 @@ class SqlClientConnectUnclassifiedError(InternalError):
 
 
 @dataclass(kw_only=True)
+class SqlClientDependencyMissingError(PreconditionError):
+    """The SQL client cannot load SQLAlchemy, the database driver, or the dialect.
+
+    A packaging mistake, not a connectivity failure: the app was installed
+    without the ``atlan-application-sdk[sql]`` extra, without the driver
+    package its connection string names (``psycopg``, ``pymysql``, ...), or
+    with a dialect name SQLAlchemy has no plugin for. Nothing was sent to the
+    source, so host, firewall and credentials are not the problem.
+
+    ``PRECONDITION`` rather than ``DEPENDENCY_UNAVAILABLE``: nothing is down and
+    no retry helps, an install or a fix to the app has to happen first.
+    ``APP_OWNER`` because the app's packaging and ``DB_CONFIG`` are what is
+    wrong, which the user filling in the connection form cannot change.
+
+    Attributes:
+        missing_module: The module that failed to import, or None for a
+            dialect SQLAlchemy has no plugin for.
+    """
+
+    code: ClassVar[str] = "PRECONDITION_SQL_CLIENT_DEPENDENCY_MISSING"
+    audience: ClassVar[Audience] = Audience.APP_OWNER
+    message: str = "SQL client dependency is not installed"
+    suggested_action: str | None = (
+        "Install the atlan-application-sdk[sql] extra and the driver package "
+        "for the connection string's dialect, and check the dialect name in "
+        "the client's DB_CONFIG template."
+    )
+    missing_module: str | None = None
+
+
+@dataclass(kw_only=True)
 class SqlCredentialsParseError(CredentialParseError):
     """SQL credentials could not be parsed or are missing required fields.
 
@@ -158,6 +209,27 @@ class SqlBindParameterError(InternalError):
     code: ClassVar[str] = "INTERNAL_SQL_BIND_PARAMETER"
     message: str = "SQL bind parameters do not match the query"
     component: str | None = "sql_client"
+
+
+@dataclass(kw_only=True)
+class SqlDuplicateColumnError(InternalError):
+    """A ``run_query`` result names two of its columns the same.
+
+    Each row is a dict keyed by column name, so a repeated name would keep only
+    the last value under that key and drop the others without a trace: a join
+    that selects ``t.name`` and ``c.name`` without aliases would come back with
+    one ``name``. Both clients lower-case names first, so ``Id`` and ``ID``
+    collide too. Alias the columns so every name is distinct.
+    """
+
+    code: ClassVar[str] = "INTERNAL_SQL_DUPLICATE_COLUMN"
+    message: str = "SQL query result has duplicate column names"
+    suggested_action: str | None = (
+        "Alias the columns in the query's SELECT list so that every result "
+        "column has a distinct name."
+    )
+    component: str | None = "sql_client"
+    duplicate_columns: tuple[str, ...] = ()
 
 
 @dataclass(kw_only=True)

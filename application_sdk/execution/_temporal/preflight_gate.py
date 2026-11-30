@@ -50,6 +50,11 @@ from temporalio.exceptions import TimeoutType
 from typing_extensions import deprecated
 
 from application_sdk import _deprecation
+from application_sdk.app.registry import get_activity_name
+from application_sdk.infrastructure.credential_vault import (
+    CredentialConfigNotFoundError,
+)
+from application_sdk.infrastructure.secrets import SecretNotFoundError
 
 with workflow.unsafe.imports_passed_through():
     from application_sdk.constants import (
@@ -70,7 +75,10 @@ with workflow.unsafe.imports_passed_through():
     from application_sdk.credentials.ingress import normalize_agent_json
     from application_sdk.credentials.ref import CredentialRef, CredentialResolvable
     from application_sdk.credentials.resolver import CredentialResolver
-    from application_sdk.credentials.routing import find_prebuilt_credential_ref
+    from application_sdk.credentials.routing import (
+        _connection_credential_fallback_guid,
+        find_prebuilt_credential_ref,
+    )
     from application_sdk.credentials.spec import AgentCredentialSpec
     from application_sdk.errors.base import (
         AppError,
@@ -609,6 +617,7 @@ def _prebuilt_credential_ref(input_data: object) -> CredentialRef | None:
 
 
 if TYPE_CHECKING:
+    from application_sdk.app.base import App
     from application_sdk.execution._temporal.preflight_transport import (
         PreflightTransport,
     )
@@ -769,6 +778,13 @@ class PreflightGateInput(BaseModel):
         ``model_dump`` snapshot so the gate activity can derive form config in the
         activity frame. If a field does not fit (an oddly-shaped custom input),
         degrades to a minimal input — the gate must fail open *before* dispatch.
+
+        When the input names no credential at all (no ``credential_guid``,
+        ``credential_ref``, ``agent_json`` or declared named refs) and is not in
+        agent mode, the GUID is taken from the connection's
+        ``defaultCredentialGuid``. An explicit credential always wins, and an
+        agent run is never sent to the vault on the connection's GUID. Only the
+        gate envelope changes; the input the entrypoint body sees does not.
         """
         snapshot: dict[str, Any] = {}
         if hasattr(input_data, "model_dump"):
@@ -797,17 +813,25 @@ class PreflightGateInput(BaseModel):
                 "single-credential resolution — declare it as ClassVar[dict[str, str]]",
                 input_type=input_type.__name__,
             )
+        extraction_method = getattr(input_data, "extraction_method", "") or ""
+        credential_guid = getattr(input_data, "credential_guid", "") or ""
+        # Normalised, not passed through: a custom input may still carry the
+        # raw wire value (a JSON string, or the marketplace-package
+        # placeholder that fails typed validation). Before this, such a value
+        # failed the construction below and cost the gate its
+        # extraction_method and credential_guid too — degrading credential
+        # resolution silently instead of just having no agent reference.
+        agent_json = normalize_agent_json(getattr(input_data, "agent_json", None))
+        credential_ref = _prebuilt_credential_ref(input_data)
+        if not credential_guid:
+            # The rule is shared with SqlApp.resolve_credential_ref, so the gate
+            # checks the credential the tasks will use.
+            credential_guid = _connection_credential_fallback_guid(input_data, snapshot)
         base_kw: dict[str, Any] = dict(
-            extraction_method=getattr(input_data, "extraction_method", "") or "",
-            credential_guid=getattr(input_data, "credential_guid", "") or "",
-            # Normalised, not passed through: a custom input may still carry the
-            # raw wire value (a JSON string, or the marketplace-package
-            # placeholder that fails typed validation). Before this, such a value
-            # failed the construction below and cost the gate its
-            # extraction_method and credential_guid too — degrading credential
-            # resolution silently instead of just having no agent reference.
-            agent_json=normalize_agent_json(getattr(input_data, "agent_json", None)),
-            credential_ref=_prebuilt_credential_ref(input_data),
+            extraction_method=extraction_method,
+            credential_guid=credential_guid,
+            agent_json=agent_json,
+            credential_ref=credential_ref,
             entrypoint=entrypoint,
             workflow_slug=getattr(input_data, "workflow_slug", "") or "",
             credential_ref_fields=credential_ref_fields,
@@ -847,10 +871,6 @@ def preflight_gate_activity_name(app_name: str) -> str:
     ``_run`` and the worker registration must derive the name from the same
     ``app_name``.
     """
-    from application_sdk.app.registry import (  # noqa: PLC0415 — avoid import cycle at module load
-        get_activity_name,
-    )
-
     return get_activity_name(app_name, "preflight")
 
 
@@ -862,10 +882,6 @@ def preflight_warmup_activity_name(app_name: str) -> str:
     names by the same worker guard as ``{app}:preflight``. Dispatched only when
     a run's first probe was not ``READY``.
     """
-    from application_sdk.app.registry import (  # noqa: PLC0415 — avoid import cycle at module load
-        get_activity_name,
-    )
-
     return get_activity_name(app_name, "preflight_warmup")
 
 
@@ -1233,13 +1249,15 @@ def coerce_gate_mode(declared: object) -> PreflightGateMode:
     return PreflightGateMode.SOFT
 
 
-def resolve_gate_mode(app_cls: type | None) -> PreflightGateMode:
+def resolve_gate_mode(app_cls: type[App] | None) -> PreflightGateMode:
     """One app's gate posture, from its class alone.
 
     There is no deploy-time override: the worker bakes this into the activity
     and the workflow reads the same attribute, so the two frames cannot disagree.
     """
-    return coerce_gate_mode(getattr(app_cls, "preflight_gate_mode", None))
+    if app_cls is None:
+        return PreflightGateMode.SOFT
+    return coerce_gate_mode(app_cls.preflight_gate_mode)
 
 
 def gate_retry_policy(attempts: int | str | None) -> RetryPolicy:
@@ -1467,7 +1485,7 @@ def _plumbing_error(
     serialised, which is why ``details[0]`` is built here and never left empty.
     ``status`` is ``None``: no verdict was reached and the run proceeds.
     """
-    from application_sdk.execution._temporal.activities import (  # noqa: PLC0415 — avoid import cycle at module load
+    from application_sdk.execution._temporal._failure_wire import (  # noqa: PLC0415 — keeps the gate's import list light at worker boot
         _to_application_error,
     )
     from application_sdk.execution.errors import ApplicationError  # noqa: PLC0415
@@ -1631,17 +1649,20 @@ def _deprecated_fail_open_leaf(exc: BaseException) -> AppError | None:
 
 
 def _warn_deprecated_fail_open(app_name: str, leaf: str, code: str) -> None:
-    message = (
-        f"{app_name}: preflight_check raised {leaf} ({code}). Raising this category "
-        "is deprecated; raise a retryable SourceUnavailableError "
-        "leaf instead, which the gate reports as an unverifiable source and a "
-        "hard gate retries, blocking only if it persists to the final attempt. "
-        "Its fail-open treatment is removed in "
-        f"v{DEPRECATED_FAIL_OPEN_REMOVED_IN}: from then this raise "
-        "is reported as an unverifiable source; it never blocks a hard gate."
+    # The literal must match DEPRECATED_FAIL_OPEN_REMOVED_IN: conformance
+    # B002/B003 read a removal version only from a literal argument.
+    message = _deprecation.warn_deprecated(
+        "Raising a fail-open category from preflight_check",
+        "a retryable SourceUnavailableError leaf",
+        "3.40.0",
+        note=f"{app_name}: preflight_check raised {leaf} ({code}). The gate "
+        "reports that leaf as an unverifiable source, and a hard gate retries, "
+        "blocking only if it persists to the final attempt. "
+        "The fail-open treatment is removed in v3.40.0: from then this raise "
+        "is reported as an unverifiable source; it never blocks a hard gate",
+        stacklevel=2,
     )
-    warnings.warn(message, DeprecationWarning, stacklevel=2)
-    logger.warning(message)
+    logger.warning("%s", message)
 
 
 def _is_definitive_credential_absence(exc: BaseException) -> bool:
@@ -1660,13 +1681,6 @@ def _is_definitive_credential_absence(exc: BaseException) -> bool:
     raised only after the object store's not-found re-read ladder is exhausted.
     Anything else is a collapsed plumbing failure and fails open.
     """
-    from application_sdk.infrastructure.credential_vault import (  # noqa: PLC0415 — avoid import cycle at module load
-        CredentialConfigNotFoundError,
-    )
-    from application_sdk.infrastructure.secrets import (  # noqa: PLC0415 — avoid import cycle at module load
-        SecretNotFoundError,
-    )
-
     if not isinstance(exc, CredentialNotFoundError):
         return False
     cause = exc.__cause__ or exc.cause
@@ -1788,11 +1802,11 @@ def _storage_failure_details(
     # module load); the bucket name and the relocation code come from their
     # single definitions rather than copied literals, so a rename breaks
     # loudly here instead of silently dropping the code stamp.
+    from application_sdk.storage._classify import (  # noqa: PLC0415 — activity frame only
+        RELOCATION_BUCKET,
+    )
     from application_sdk.storage.errors import (  # noqa: PLC0415 — activity frame only
         StorageBucketRelocationError,
-    )
-    from application_sdk.storage.preflight import (  # noqa: PLC0415 — activity frame only
-        RELOCATION_BUCKET,
     )
 
     if sdr_mode:

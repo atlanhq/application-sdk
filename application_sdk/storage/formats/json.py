@@ -22,12 +22,27 @@ from application_sdk.storage.formats.utils import (
 if TYPE_CHECKING:
     import pandas as pd
 
-from application_sdk.storage.formats import Reader, Writer
+from application_sdk.storage.formats import (
+    Reader,  # noqa: F401 — importable from here in past releases
+    Writer,
+    _DataFrameFileReader,
+)
+from application_sdk.storage.formats.format_errors import (
+    FormatPathRequiredError,
+    FormatReadError,
+    SingleFilePathWithFileNamesError,
+)
+
+__all__ = [
+    "JsonFileReader",
+    "JsonFileWriter",
+]
+
 
 logger = get_logger(__name__)
 
 
-class JsonFileReader(Reader):
+class JsonFileReader(_DataFrameFileReader):
     """JSON File Reader class to read data from JSON files using orjson.
 
     Supports reading both single files and directories containing multiple JSON files.
@@ -110,10 +125,6 @@ class JsonFileReader(Reader):
 
         # Validate that single file path and file_names are not both specified
         if path.endswith(self.extension) and file_names:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                SingleFilePathWithFileNamesError,
-            )
-
             raise SingleFilePathWithFileNamesError(path=path)
 
         # Initialise the Reader base class so `_is_closed` and
@@ -136,62 +147,6 @@ class JsonFileReader(Reader):
                 stacklevel=2,
             )
             self.dataframe_type = DataframeType.pandas
-
-    async def read(self) -> "pd.DataFrame":
-        """Read the data from the JSON files and return as a single DataFrame.
-
-        Returns:
-            pd.DataFrame: Combined dataframe from JSON files.
-
-        Raises:
-            ValueError: If the reader has been closed or dataframe_type is unsupported.
-        """
-        if self._is_closed:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                ReaderClosedError,
-            )
-
-            raise ReaderClosedError()
-
-        if self.dataframe_type == DataframeType.pandas:
-            return await self._get_dataframe()
-        else:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                UnsupportedDataframeTypeError,
-            )
-
-            raise UnsupportedDataframeTypeError(observed_type=str(self.dataframe_type))
-
-    def read_batches(
-        self,
-    ) -> AsyncIterator["pd.DataFrame"]:
-        """Read the data from the JSON files as batched pandas DataFrames.
-
-        Files are read line-by-line via orjson; each yielded batch is a
-        ``pd.DataFrame`` of up to ``chunk_size`` rows. Peak memory is bounded
-        to one batch at a time — the file never fully materialises.
-
-        Returns:
-            AsyncIterator[pd.DataFrame]: Async iterator of pandas DataFrames.
-
-        Raises:
-            ValueError: If the reader has been closed or dataframe_type is unsupported.
-        """
-        if self._is_closed:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                ReaderClosedError,
-            )
-
-            raise ReaderClosedError()
-
-        if self.dataframe_type == DataframeType.pandas:
-            return self._get_batched_dataframe()
-        else:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                UnsupportedDataframeTypeError,
-            )
-
-            raise UnsupportedDataframeTypeError(observed_type=str(self.dataframe_type))
 
     async def _get_batched_dataframe(
         self,
@@ -253,10 +208,6 @@ class JsonFileReader(Reader):
             raise
         # conformance: ignore[E004] pure re-raise into typed FormatReadError; exception is not swallowed
         except Exception as e:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                FormatReadError,
-            )
-
             raise FormatReadError(cause=e) from e
 
     async def _get_dataframe(self) -> "pd.DataFrame":
@@ -295,10 +246,6 @@ class JsonFileReader(Reader):
             raise
         # conformance: ignore[E004] pure re-raise into typed FormatReadError; exception is not swallowed
         except Exception as e:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                FormatReadError,
-            )
-
             raise FormatReadError(cause=e) from e
 
 
@@ -404,10 +351,6 @@ class JsonFileWriter(Writer):
         self._statistics = None
 
         if not self.path:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                FormatPathRequiredError,
-            )
-
             raise FormatPathRequiredError()
 
         if dataframe_type == DataframeType.daft:

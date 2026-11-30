@@ -1,12 +1,17 @@
 """Unit tests for Dapr wrapper classes."""
 
 import json
+import math
+from datetime import datetime, timezone
+from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import orjson
 import pytest
 
+from application_sdk.errors.categories import Audience
+from application_sdk.errors.leaves import NonJsonValueError
 from application_sdk.infrastructure._dapr._dapr_errors import (
     DaprListKeysUnsupportedError,
 )
@@ -863,3 +868,110 @@ class TestIsDaprComponentRegistered:
             return_value=mock_client,
         ):
             assert await is_dapr_component_registered("statestore") is False
+
+
+# ---------------------------------------------------------------------------
+# Non-JSON values (FND-5458)
+# ---------------------------------------------------------------------------
+
+_NON_JSON_VALUES = [
+    pytest.param(
+        {"t": datetime(2026, 1, 1, tzinfo=timezone.utc)},
+        "$.t",
+        "datetime",
+        id="datetime",
+    ),
+    pytest.param({"d": Decimal("1.5")}, "$.d", "Decimal", id="decimal"),
+    pytest.param({"ratio": math.nan}, "$.ratio", "float (nan)", id="nan"),
+    pytest.param(
+        {"a": [1, {"inf": math.inf}]}, "$.a[1].inf", "float (inf)", id="nested-inf"
+    ),
+    pytest.param({"s": {1, 2}}, "$.s", "set", id="set"),
+    # httpx's encoder raised inside save's broad catch: reported as an outage.
+    pytest.param({"s": "\ud800"}, "$.s", "str (not valid UTF-8)", id="lone-surrogate"),
+    pytest.param({"k": {1: "x"}}, "$.k", "int (dict key)", id="int-key"),
+]
+
+
+def _client_counting_requests(requests: list[httpx.Request]) -> AsyncDaprClient:
+    """A real AsyncDaprClient whose transport records every request it gets."""
+
+    async def _handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(204)
+
+    client = AsyncDaprClient()
+    client._client = httpx.AsyncClient(
+        transport=httpx.MockTransport(_handler), base_url="http://localhost:3500"
+    )
+    return client
+
+
+class TestNonJsonValueIsACallerError:
+    """A non-JSON value is the caller's bug: refused before any request, not
+    reported as a retryable sidecar outage (FND-5458)."""
+
+    @pytest.mark.parametrize(("value", "path", "type_name"), _NON_JSON_VALUES)
+    async def test_state_save_refuses_without_sending(self, value, path, type_name):
+        requests: list[httpx.Request] = []
+        client = _client_counting_requests(requests)
+        try:
+            with pytest.raises(NonJsonValueError) as exc:
+                await DaprStateStore(client).save("k1", value)
+        finally:
+            await client.close()
+        assert requests == []
+        err = exc.value
+        assert not isinstance(err, StateStoreUnavailableError)
+        assert err.effective_retryable is False
+        assert err.audience is Audience.APP_OWNER
+        assert (err.field, err.value_summary) == (path, type_name)
+        assert (err.target, err.operation) == ("k1", "save")
+        assert isinstance(err, TypeError)
+
+    @pytest.mark.parametrize(("value", "path", "type_name"), _NON_JSON_VALUES)
+    async def test_publish_refuses_without_sending(self, value, path, type_name):
+        requests: list[httpx.Request] = []
+        client = _client_counting_requests(requests)
+        try:
+            with pytest.raises(NonJsonValueError) as exc:
+                await DaprPubSub(client).publish("orders", value)
+        finally:
+            await client.close()
+        assert requests == []
+        err = exc.value
+        assert not isinstance(err, PubSubUnavailableError)
+        assert err.effective_retryable is False
+        assert err.audience is Audience.APP_OWNER
+        assert (err.field, err.value_summary) == (path, type_name)
+        assert (err.target, err.operation) == ("orders", "publish")
+
+    async def test_json_value_still_sends(self):
+        requests: list[httpx.Request] = []
+        client = _client_counting_requests(requests)
+        value = {"a": [1, 2.5, None, True, "x"], "n": {"m": -(2**63)}}
+        try:
+            await DaprStateStore(client).save("k1", value)
+            await DaprPubSub(client).publish("orders", value)
+        finally:
+            await client.close()
+        assert [orjson.loads(r.content) for r in requests] == [
+            [{"key": "k1", "value": value}],
+            value,
+        ]
+
+    async def test_transport_failure_stays_unavailable(self):
+        """Only the request itself failing is a store outage."""
+
+        async def _handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(500)
+
+        client = AsyncDaprClient(retries=0)
+        client._client = httpx.AsyncClient(
+            transport=httpx.MockTransport(_handler), base_url="http://localhost:3500"
+        )
+        try:
+            with pytest.raises(StateStoreUnavailableError):
+                await DaprStateStore(client).save("k1", {"x": 1})
+        finally:
+            await client.close()

@@ -153,6 +153,44 @@ SARIF_UPLOAD_WORKFLOW = "conformance-upload-sarif.yaml"
 # runner job per PR. Retired here so the removal reaches every repo that
 # carries a copy without a hand-raised PR per repo.
 #
+# ``security-review.yml``, ``security-review-agent.yml`` and
+# ``code-review-agent.yml``: never bootstrap-managed. Hand-added callers of the
+# mothership reviewers (``atlanhq/mothership``'s ``security-review-reusable.yml``
+# and ``pr-reviewer-reusable.yml`` at ``@beta``) that ran on every pull request.
+# The connector reviewer (``connector-reviewer.yaml``, FND-5317) replaces the
+# mothership reviewers, and none of the three was a required check, so each
+# only spent a runner job and posted a second review per pull request. They
+# called no application-sdk reusable.
+#
+# ``claude-review.yml``, ``claude-code-review.yml`` and ``codex-review.yml``:
+# never bootstrap-managed. Per-repo AI reviewers some apps added by hand
+# (inline ``anthropics/claude-code-action`` or Codex jobs). Retired for the same
+# reason: the connector reviewer is the one reviewer every app runs, and it is
+# installed by the same bootstrap run that removes these. ``claude.yml`` (the
+# general ``@claude`` assistant on issues and comments) is not a reviewer and
+# is left alone.
+#
+# ``e2e-pr-init-check.yaml`` and ``e2e-tests-feature.yaml``: never
+# bootstrap-managed. Hand-copied per-repo callers of
+# ``atlanhq/marketplace-releases``' ``e2e-pr-init.yaml`` and
+# ``e2e-app-test.yaml``, the dev-tenant Playwright path. The first runs on
+# every pull request to post a ``Playwright E2E — Feature Branch`` status
+# that stays pending and a tenant-availability comment, and fails on about a
+# quarter of runs. The second fires on every PR comment to look for a
+# ``/trigger-dev-tenant-tests`` command. Measured 2026-11-26 across the 16
+# app repos carrying them: neither status is required by any repo's
+# rules, no human comment issued the command on any of the last 100 pull
+# requests that mention it (every mention is the bot's own availability
+# comment), and every comment-triggered run in each repo's last 100 was
+# skipped. The managed ``tests.yaml`` e2e tier is the e2e path these repos
+# run. The Playwright specs themselves live elsewhere and are untouched.
+#
+# ``update-deps.yml``: never bootstrap-managed. A hand-written weekly job
+# that ran ``uv sync --upgrade --all-groups`` and opened a lock-bump PR with
+# a shared org PAT. The upgrade has no release-age bound, so it bypasses the
+# dependency cooldown, and it duplicates the Renovate preset bootstrap
+# always leaves behind in ``renovate.json``.
+#
 # Retirements are repo-root-relative so the same mechanism can remove a
 # previously-managed hook or script, or a config bootstrap supersedes, not
 # only a workflow.
@@ -164,6 +202,15 @@ RETIRED_FILES: tuple[str, ...] = (
     ".github/workflows/porter-bundle-cnab.yaml",
     ".github/workflows/connector-review-gate.yaml",
     ".github/workflows/dep-cooldown.yml",
+    ".github/workflows/security-review.yml",
+    ".github/workflows/security-review-agent.yml",
+    ".github/workflows/code-review-agent.yml",
+    ".github/workflows/claude-review.yml",
+    ".github/workflows/claude-code-review.yml",
+    ".github/workflows/codex-review.yml",
+    ".github/workflows/e2e-pr-init-check.yaml",
+    ".github/workflows/e2e-tests-feature.yaml",
+    ".github/workflows/update-deps.yml",
     ".github/scripts/connector_review_gate.py",
     ".github/scripts/release_gate.py",
     ".github/dependabot.yml",
@@ -223,6 +270,38 @@ RETIRED_SHIMS_WITHOUT_REUSABLE: dict[str, str] = {
     "dep-cooldown.yml": (
         "never bootstrap-managed; called atlanhq/.github's"
         " reusable-dep-cooldown.yml, not an SDK reusable"
+    ),
+    "e2e-pr-init-check.yaml": (
+        "never bootstrap-managed; called marketplace-releases'"
+        " e2e-pr-init.yaml, not an SDK reusable"
+    ),
+    "e2e-tests-feature.yaml": (
+        "never bootstrap-managed; called marketplace-releases'"
+        " e2e-app-test.yaml, not an SDK reusable"
+    ),
+    "update-deps.yml": "never bootstrap-managed; an inline job, called no SDK reusable",
+    "security-review.yml": (
+        "never bootstrap-managed; called atlanhq/mothership's"
+        " security-review-reusable.yml, not an SDK reusable"
+    ),
+    "security-review-agent.yml": (
+        "never bootstrap-managed; called atlanhq/mothership's"
+        " security-review-reusable.yml, not an SDK reusable"
+    ),
+    "code-review-agent.yml": (
+        "never bootstrap-managed; called atlanhq/mothership's"
+        " pr-reviewer-reusable.yml, not an SDK reusable"
+    ),
+    "claude-review.yml": (
+        "never bootstrap-managed; an inline claude-code-action review job,"
+        " called no SDK reusable"
+    ),
+    "claude-code-review.yml": (
+        "never bootstrap-managed; an inline claude-code-action review job,"
+        " called no SDK reusable"
+    ),
+    "codex-review.yml": (
+        "never bootstrap-managed; an inline Codex review job, called no SDK reusable"
     ),
 }
 

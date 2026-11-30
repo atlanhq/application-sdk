@@ -5,7 +5,8 @@
 
 ## Context
 
-Before this work, `application_sdk/errors.py` was a 100-line file containing
+Before this work, `application_sdk/errors.py` (now the `application_sdk/errors/`
+package) was a 100-line file containing
 only a frozen `ErrorCode("APP", 1)` dataclass and ~30 `AAF-{COMP}-{ID:03d}`
 string constants. A parallel `application_sdk/common/error_codes.py` provided
 an `Atlan-{Component}-{HTTP}-{ID}` taxonomy that coupled failure classification
@@ -121,6 +122,17 @@ locus varies: a source network timeout is USER-fixable; an internal Temporal
 deadline is PLATFORM-routed. Subclasses override `audience` when the locus is
 known.
 
+**A value the caller handed over is the caller's failure, not the
+dependency's.** Encode or validate a request body before the `try` that turns
+transport and HTTP errors into a `DependencyUnavailableError` leaf; otherwise
+a deterministic caller bug is retried for the whole retry budget and paged to
+PLATFORM. The JSON boundaries (state store `save`, pub/sub `publish`,
+`storage.put_json`) share one rule: `NonJsonValueError.check` refuses any
+value that is not a JSON value, including ones an encoder would accept by
+changing them (`datetime`, `NaN`), with `NonJsonValueError`, an
+`InvalidInputError` leaf that overrides `audience` to `APP_OWNER` because the
+app's code put the value there (FND-5458).
+
 **A timeout waiting on the source is `SOURCE_UNAVAILABLE`, not `TIMEOUT`.**
 When the clock ran out waiting for the customer's source to answer a connect,
 a login or a probe, raise a `SourceUnavailableError` leaf. A source that never
@@ -209,6 +221,31 @@ denylist (`auth_header`, `authorization`, `cookie`, `token`, `password`,
 `object_key` or `cache_key`. This is **the single layer where sensitivity
 is decided** — domain classes promote their context as dataclass fields
 without duplicating the policy.
+
+**Reverse lookup: envelope → typed error.** Only the envelope crosses an
+activity boundary, so a workflow that needs the typed error back calls
+`error_from_failure_details(details)` in `application_sdk/errors/wire.py`. It
+keys on `code` through an explicit leaf registry (`register_wire_leaf`), not
+through `AppError.__subclasses__()`: several classes share a code today (a
+subclass inheriting its parent's, or two packages naming the same failure), so
+an implicit map would rebuild whichever class imported last. Registering a code
+already bound to a different class raises `TypeError`. The registry is seeded
+with `AuthError`, `AppTimeoutError`, `SourceUnavailableError` and
+`InternalError`; a template registers the leaves it emits (`SqlApp` registers
+`SqlProbeTimeoutError`). An unregistered code rebuilds on a private
+reconstruction leaf (`_EnvelopeError`) whose `category` / `audience` / `code`
+come from the envelope, so a newer producer's verdict keeps its routing on an
+older consumer instead of degrading to `INTERNAL` / `APP_OWNER`. That leaf is
+the one sanctioned exception to per-class identity (§2;
+`tests/unit/errors/test_identity_classvars.py` allowlists it):
+it stands in for a class this consumer does not have. No producer defines or
+raises it as its own verdict; it reaches a `raise` only as a rebuilt verdict
+(`SqlApp` re-raises a failed prime this way), and then serialises back with
+the envelope's routing, code and evidence unchanged. A registered leaf must
+take the base fields as constructor keywords; `register_wire_leaf` rejects an
+`init=False` leaf whose hand-written `__init__` does not. When a verdict cannot serialise — in practice a connector leaf with a
+secret-named evidence field — `degraded_failure_details(err)` drops evidence,
+never routing.
 
 ---
 

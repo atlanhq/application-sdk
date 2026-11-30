@@ -97,7 +97,7 @@ GET  /workflows/v1/manifest?entrypoint=<name>&fe_inputs=<url-encoded-json>      
 
 The `core.py` hook runs on the worker only: the consolidated API host serves the handler, not `core.py`, and `gen_app_api.py check` refuses an app that has one. An app served by the host computes the manifest in its handler instead, with [`Handler.compute_manifest`](handlers.md#manifestinput-and-compute_manifest), which both the worker and the host call (a `core.py` hook for the same entry point wins on the worker).
 
-The hook must be **`async def`** and return a `dict` — a sync `def` is not discovered and the route serves the static manifest unchanged. If the hook does CPU/IO-bound work (SQL generation, full DAG rewrite) it owns offloading that off the event loop via the SDK's `run_in_thread()` (never the shared default executor — see conformance rule P031). Exceptions are logged internally and surface as a generic `500` (no internals leaked). See [Entry Points — Per-entry-point handler & core modules](entry-points.md#per-entry-point-handler--core-modules) for the module-naming convention.
+The hook must be **`async def`** and return a `dict` — a sync `def` is not discovered and the route serves the static manifest unchanged. If the hook does CPU/IO-bound work (SQL generation, full DAG rewrite) it owns offloading that off the event loop via the SDK's `run_in_thread()` (never the shared default executor — see conformance rule P031). Exceptions are logged internally and surface as a generic `500` (no internals leaked). See [Entry Points — Per-entry-point handler and core modules](entry-points.md#per-entry-point-handler-and-core-modules) for the module-naming convention.
 
 > **Use `POST` when you send `fe_inputs`.** On `GET`, `fe_inputs` rides in the query string and is bounded by the request line. The SDK rejects a decoded `fe_inputs` larger than **8 KB** with `413 Payload Too Large`, *before* the hook runs, so oversize surfaces as a clear error instead of an opaque truncation. That cap is not conservative padding: past **~64 KB of request line** the URL is silently mangled by the HTTP parser — the app receives a fragment and answers `200` on a corrupt value — which is strictly worse than a rejection. A near-"select-all" asset-export-advanced submission decodes to ~11 KB and hit exactly this (CSA-539). `POST` puts the payload in the body, where neither limit applies. `GET` remains supported and uncapped for requests that send no `fe_inputs` at all — static manifest fetches, the app playground, and AE/marketplace registration probes.
 
@@ -144,86 +144,54 @@ You never register tasks or apps manually. When Python imports your `App` subcla
 3. The `App` subclass itself is registered in `AppRegistry`.
 4. At startup, `create_worker()` reads both registries and configures the Temporal worker.
 
+Both registries key by name, so a name collision fails at class definition rather than letting one claimant silently replace the other:
+
+- Two distinct `@task` functions with the same task name raise `TaskDeclarationError` naming both methods. That includes a task of yours named like an inherited framework task (`upload`, `download`, `upload_refs`, `verify_refs`, `cleanup_files`, `cleanup_storage`, `merge_skipped_records`, `merge_fetch_failures`). Overriding an inherited task under its own method name is fine.
+- A second class that resolves to an already-registered app `name` and `version` raises `AppVersionAlreadyRegisteredError` naming both classes' module paths. Re-running the same class statement (a module reload, or one file imported as both `__main__` and its package name) re-registers it instead. Tasks are registered per app name, not per version, so a different class registering another version of the name raises `TaskDeclarationError` if it implements a task the first one also declares. A test subclass of your app inherits its `name`, so give it a `name` of its own.
+
 ## Templates
 
 The SDK provides pre-built `App` subclasses for common patterns. Override only the tasks you need to customize.
 
-### SqlMetadataExtractor
+### SqlApp
 
-Deprecated (removal in v4.0.0): subclass `SqlApp` instead (reference: atlan-mysql-app). The example below is the legacy API, kept for apps that still use it; new and migrating apps do not copy it.
-
-Extracts metadata (databases, schemas, tables, columns, procedures) from SQL sources:
+Extracts metadata (databases, schemas, tables and columns) from SQL sources. Set the client and the SQL templates, and write one `map_*` function per entity; the default `run()` extracts those four entities in parallel, transforms each through its mapper, and verifies the output before publish (reference: atlan-mysql-app):
 
 ```python
-from application_sdk.templates import SqlMetadataExtractor
-from application_sdk.templates.contracts import (
-    FetchDatabasesInput, FetchDatabasesOutput,
-    ExtractionInput, ExtractionOutput,
-)
-from application_sdk.app import task
+from application_sdk.templates import SqlApp
 
-class MyExtractor(SqlMetadataExtractor):
-    @task(timeout_seconds=1800)
-    async def fetch_databases(
-        self, input: FetchDatabasesInput
-    ) -> FetchDatabasesOutput:
-        # Custom database fetching logic
-        return FetchDatabasesOutput(chunk_count=1, total_record_count=10)
+class MyExtractor(SqlApp):
+    sql_client_class = MyClient
+
+    fetch_database_sql = "SELECT ..."
+    fetch_schema_sql = "SELECT ..."
+    fetch_table_sql = "SELECT ..."
+    fetch_column_sql = "SELECT ..."
+
+    def map_database(self, record, connection_qn):
+        from pyatlan_v9.model.assets import Database
+        return Database.creator(
+            name=record["database_name"],
+            connection_qualified_name=connection_qn,
+        )
+
+    # map_schema / map_table / map_column likewise. All four are required for
+    # the default run(): the base ones raise Map*UnimplementedError.
 ```
 
-### SqlQueryExtractor
+The default `run()` never calls the view and procedure tasks: setting `fetch_view_sql` or `fetch_procedure_sql` alone extracts nothing. A connector that needs them, whose fetches must run in sequence, or that adds another entity overrides `run()` and calls the `extract_*` / `transform_*` tasks itself, ending in `finalize_extraction`. Views go through `map_table` (a View is a Table specialisation); procedures through `map_procedure`. The `SqlApp` class docstring lists that override surface, and the [SQL application guide](../guides/sql-application-guide.md) shows the hand-off to publish in an SDR deployment.
 
-Extracts query history/logs from SQL sources:
+### Deprecated SQL templates
 
-```python
-from application_sdk.templates import SqlQueryExtractor
-from application_sdk.templates.contracts import (
-    QueryBatchInput, QueryBatchOutput,
-    QueryFetchInput, QueryFetchOutput,
-)
-from application_sdk.app import task
+`SqlMetadataExtractor`, `SqlQueryExtractor` and `IncrementalSqlMetadataExtractor` are deprecated (removal in v4.0.0):
 
-class MyQueryExtractor(SqlQueryExtractor):
-    @task(timeout_seconds=600)
-    async def get_query_batches(
-        self, input: QueryBatchInput
-    ) -> QueryBatchOutput: ...
-
-    @task(timeout_seconds=3600)
-    async def fetch_queries(
-        self, input: QueryFetchInput
-    ) -> QueryFetchOutput: ...
-```
-
-### IncrementalSqlMetadataExtractor
-
-Deprecated (removal in v4.0.0): subclass `SqlApp` and override `run()` with the incremental phases as `@task` methods. The phases and example below are the legacy API, kept for apps that still use it; new and migrating apps do not copy them.
-
-Runs a 5-phase incremental extraction:
-
-1. **Prerequisites** — fetch the prior run marker and the previous state snapshot.
-2. **Base extraction** — extract databases, schemas (in parallel), then tables.
-3. **Incremental columns** — batch preparation followed by parallel column discovery.
-4. **Write state** — create and upload the new current-state snapshot.
-5. **Update marker** — persist the new run marker after the state write succeeds.
-
-```python
-from application_sdk.templates import IncrementalSqlMetadataExtractor
-from application_sdk.templates.contracts import (
-    FetchColumnsIncrementalInput, FetchColumnsOutput,
-)
-from application_sdk.app import task
-
-class MyIncrementalExtractor(IncrementalSqlMetadataExtractor):
-    @task(timeout_seconds=1800)
-    async def fetch_columns(
-        self, input: FetchColumnsIncrementalInput
-    ) -> FetchColumnsOutput: ...
-```
+- **`SqlMetadataExtractor`**: subclass `SqlApp` as above.
+- **`IncrementalSqlMetadataExtractor`**: subclass `SqlApp` and override `run()`, writing the incremental phases (marker, fetch, diff, state write) as `@task` methods. See [Step 3 of the upgrade guide](../upgrade-guide-v3.md#step-3-upgrade-incremental-sql-extraction).
+- **`SqlQueryExtractor`**: still the target for query-log connectors, because `SqlApp` has no query-log capability yet (FND-4313). See [Step 2 of the upgrade guide](../upgrade-guide-v3.md#step-2-upgrade-sql-query-extraction).
 
 ### BaseMetadataExtractor
 
-Deprecated (removal in v4.0.0): subclass `App` for a non-SQL source, or `SqlApp` for a SQL source. It is `App` plus the deprecated `upload_to_atlan` task. `SqlMetadataExtractor` extends this with SQL-specific defaults and task structure.
+Deprecated (removal in v4.0.0): subclass `App` for a non-SQL source, or `SqlApp` for a SQL source. It is `App` plus the deprecated `upload_to_atlan` task.
 
 ## Offloading Blocking Work (`run_in_thread` and auto-holds)
 
@@ -297,6 +265,11 @@ for files a run writes locally, instead of `tempfile.gettempdir()`:
   the workflow builds and passes to a task is the one the task writes to.
 - `cleanup_files` **removes it** when the run ends (the default `on_complete`), so
   nothing is left on the worker's disk. The system temp dir is never cleaned.
+  `cleanup_files` reaches only the worker it runs on, and does not run at all
+  when the run is terminated or times out, so every worker that ran one of the
+  run's tasks, even one whose attempts all failed, also removes its own copy
+  within about a minute of the run closing. A worker that shuts down removes
+  the copies of runs that have closed and keeps those of runs still open.
 - It is **safe in workflow code**: it is computed from the run's identity with
   string-only `os.path` calls. `tempfile` is refused by the workflow sandbox.
 - It sits under `TEMPORARY_PATH`, so a file under it maps to an object-store key
@@ -1370,7 +1343,7 @@ from application_sdk.common.sql_filters import read_sql_files
 
 SQL_QUERIES = read_sql_files("/path/to/queries")
 
-class MyExtractor(SqlMetadataExtractor):
+class MyExtractor(SqlApp):
     fetch_database_sql = SQL_QUERIES.get("FETCH_DATABASES")
     fetch_table_sql = SQL_QUERIES.get("FETCH_TABLES")
 ```
@@ -1444,7 +1417,9 @@ calls = controller.get_heartbeat_calls()
 
 `app_state` is in-memory state scoped to the current run (`workflow_id`, `run_id`) **on the current worker**. Use it to cache values between tasks on the same worker without encoding them in task contracts: a client, a lookup table.
 
-It is process-local. A task that Temporal schedules on another worker (another replica, a `pool=` queue, a restarted pod) sees an empty slot, so never rely on it for data a later task *needs*; pass that in the task contracts. Once the run has closed, every worker that holds a slot for it releases the slot within about a minute, and closes each value that has `aclose()` or `close()`. A cached client is therefore closed for you; do not store an object another run still uses. Whatever is left is released when the worker shuts down.
+It is process-local. A task that Temporal schedules on another worker (another replica, a `pool=` queue, a restarted pod) sees an empty slot, so never rely on it for data a later task *needs*; pass that in the task contracts. Once the run has closed, every worker that ran any of its tasks releases what it holds for the run within about a minute: it deletes the run's [scratch directory](#run-scratch-directory-selfrun_scratch_dir) on that worker (unless the run started with cleanup off), and closes each value in the slot that has `aclose()` or `close()`. A worker waits until nothing of the run still runs there, neither an attempt of a terminated run nor a thread such an attempt left running in `run_in_thread`. A cached client is therefore closed for you; do not store an object another run still uses. Whatever is left is released when the worker shuts down.
+
+State that must outlive the worker goes through the state store: `self.context.save_state(key, value)` and `load_state(key)`. The value must be a JSON value (dicts with `str` keys, lists, strings, 64-bit ints, finite floats, booleans, `None`); tuples are written as arrays and `StrEnum` / `IntEnum` members as their value. A `datetime`, `Decimal` or `NaN` raises `NonJsonValueError` before anything is sent; it is not retried and routes to the app owner, because the same value fails the same way every time. Pub/sub `publish` and `storage.put_json` apply the same rule.
 
 ```python
 class MyConnector(App):

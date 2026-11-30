@@ -96,14 +96,41 @@ def test_a_workflow_id_escaping_temporary_path_raises(workflow_id: str) -> None:
         _ = _app_with(workflow_id, "run-1").run_scratch_dir
 
 
-@pytest.mark.parametrize("workflow_id", ["../other-wf", "../../..", "../../../.."])
-def test_dotdot_that_stays_inside_is_allowed(workflow_id: str, _tmp_root: str) -> None:
-    """``..`` segments that land back inside ``TEMPORARY_PATH`` are not an escape.
+@pytest.mark.parametrize(
+    "workflow_id",
+    [
+        # FND-5449: back inside TEMPORARY_PATH, but in another app's tree.
+        "../../b/workflows/c",
+        # Out of the app's workflows root, into the app's own directory.
+        "../other-wf",
+        "../../..",
+        "../../../..",
+    ],
+)
+def test_dotdot_out_of_the_apps_workflows_root_raises(workflow_id: str) -> None:
+    """Staying inside ``TEMPORARY_PATH`` is not enough: the run stays in its app.
 
-    The same verdict ``run_temp_dir()``'s realpath check reaches for them.
+    The run prefix is also the run's object-store prefix, so a scratch path
+    in another app's tree would upload into that app's keys.
     """
+    with pytest.raises(RunTempDirEscapeError):
+        run_scratch_dir("a", workflow_id, "r")
+
+
+@pytest.mark.parametrize("workflow_id", ["x/../wf", "nested/wf", "./wf"])
+def test_a_path_that_stays_in_the_apps_workflows_root_is_allowed(
+    workflow_id: str, _tmp_root: str
+) -> None:
     path = run_scratch_dir("app", workflow_id, "run")
-    assert path.startswith(_tmp_root)
+    assert os.path.normpath(path).startswith(
+        os.path.join(_tmp_root, "artifacts", "apps", "app", "workflows") + os.sep
+    )
+
+
+def test_the_apps_workflows_root_itself_is_refused() -> None:
+    """A prefix that normalises to the workflows root would sweep every run."""
+    with pytest.raises(RunTempDirEscapeError):
+        run_scratch_dir("app", "wf/..", ".")
 
 
 def test_the_root_itself_is_refused() -> None:

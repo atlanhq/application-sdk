@@ -1,13 +1,13 @@
 [project]
 name = "atlan-application-sdk"
-version = "3.59.0"
+version = "3.60.0"
 description = "Atlan Application SDK is a Python library for developing applications on the Atlan Platform"
 license = "Apache-2.0"
 authors = [
     {name = "Atlan App Team", email = "connect@atlan.com"}
 ]
 readme = "README.md"
-requires-python = ">=3.11"
+requires-python = ">=3.11,<3.15"
 classifiers = [
     "Intended Audience :: Developers",
     "License :: OSI Approved :: Apache Software License",
@@ -21,7 +21,7 @@ classifiers = [
 ]
 keywords = ["atlan", "sdk", "platform", "app", "development"]
 dependencies = [
-    "atlan-application-sdk-api==3.59.0",
+    "atlan-application-sdk-api==3.60.0",
     # The OTLP gRPC exporters only, not the opentelemetry-exporter-otlp meta
     # package: that also pulls the HTTP exporter, which nothing imports.
     "opentelemetry-exporter-otlp-proto-grpc>=1.45.0,<2.0.0",
@@ -39,7 +39,7 @@ dependencies = [
     # was never imported and shipped in every connector image.
     "fastapi>=0.165.0,<0.166.0",
     "uvicorn[standard]>=0.30.0,<1.0.0",
-    "pyatlan>=11.8.0,<12",  # floor carries authlib~=1.9.1 (CVE-2026-96760) to consumers
+    "pyatlan>=11.9.0,<12",  # floor carries authlib~=1.9.1 (CVE-2026-96760) to consumers
     "httpx>=0.27.0,<0.29.0",
     "httpx-retries>=0.6.0,<0.7.0",
     # Published floor (not just [tool.uv] constraint-dependencies, which only
@@ -62,6 +62,10 @@ dependencies = [
     # but it is imported directly, so it is declared directly.
     "typing-extensions>=4.12.2,<5",
     "packaging>=24.0",
+    # The cap guards loguru-private symbols the SDK reads:
+    # logger._core.min_level (the %-format pre-flight guard in
+    # observability/logger_adaptor.py, which fails open on AttributeError).
+    # Before widening it, check the new minor still has _core.min_level.
     "loguru>=0.8.0,<0.9.0",
     "python-dotenv>=1.2.2,<2.0.0",  # CVE-2026-28684 (symlink file overwrite)
     "pyyaml>=6.0.2,<7.0.0",
@@ -112,7 +116,7 @@ workflows = [
 sql = [
     "pandas>=2.2.3,<4.0.0",
     "pyarrow>=23.0.1,<27.0.0",
-    "sqlalchemy[asyncio]>=2.0.36,<3.0.0",
+    "sqlalchemy[asyncio]>=2.0.42,<3.0.0",
     "duckdb>=1.1.3,<1.6.0",
 ]
 # Deprecated shim: alias for [sql], removed in v4.0.0. Install [sql] (or
@@ -163,7 +167,11 @@ distributed_lock = [
     "redis[hiredis]>=5.2.0,<9.0.0",
 ]
 mcp = [
-    "fastmcp>=3.2.0,<4.0.0",
+    # The <5 cap is a review gate, not a pin: a fastmcp major changes what apps
+    # using [mcp] serve, so Renovate raises it as a reviewed major PR. That PR
+    # can pass checks/dep-cooldown because renovate-lock-cooldown.yaml bounds
+    # its relock (FND-5472); before that, the 3.x cap sat 83 days unliftable.
+    "fastmcp>=4.2.3,<5.0.0",
     # Published CVE floor: arrives via fastmcp -> pydantic[email] ->
     # email-validator. Not core: the SDK never imports it, and only this extra
     # installs it.
@@ -206,7 +214,7 @@ scale_data_generator = [
 ]
 # Deprecated shim, removed in v4.0.0: a subset of [sql]. Use [sql] instead.
 sqlalchemy = [
-    "sqlalchemy[asyncio]>=2.0.36,<3.0.0",
+    "sqlalchemy[asyncio]>=2.0.42,<3.0.0",
 ]
 # Deprecated shim, removed in v4.0.0: a subset of [sql]. Use [sql] instead.
 pandas = [
@@ -281,15 +289,23 @@ docs = [
 
 [tool.poe.tasks]
 download-components.shell = "ls -l components/*.yaml"
-# Dapr and Temporal service tasks
-start-dapr = "dapr run --enable-api-logging --log-level debug --app-id app --app-port 8000 --dapr-http-port 3500 --dapr-grpc-port 50001 --scheduler-host-address '' --placement-host-address '' --max-body-size 1024Mi --config components/configuration.yaml --resources-path components"
+# Dapr and Temporal service tasks. start-dapr runs the daprd the SDK pins
+# (application_sdk.dev._dapr downloads it on first use), as production does, so
+# no Dapr CLI or `dapr init` is needed; start-deps needs only the Temporal CLI.
+# It is a cmd task that execs through Python, not a shell task, so it runs the
+# same on Windows (no `$(...)` substitution). The daprd flags follow `-c`.
+# Prerequisites are listed once, in docs/standards/setup.md.
+start-dapr = """python -c "import subprocess, sys; from application_sdk.dev._dapr import _ensure_daprd_binary; sys.exit(subprocess.call([str(_ensure_daprd_binary()), *sys.argv[1:]]))" --enable-api-logging --log-level debug --app-id app --app-port 8000 --dapr-http-port 3500 --dapr-grpc-port 50001 --scheduler-host-address '' --placement-host-address '' --max-body-size 1024Mi --config components/configuration.yaml --resources-path components"""
 
-# if you need to test dapr with environment values for an app
-#start-dapr.shell = "set -a && source .env && set +a && dapr run --enable-api-logging --log-level debug --app-id app --app-port 8000 --dapr-http-port 3500 --dapr-grpc-port 50001 --scheduler-host-address '' --placement-host-address '' --max-body-size 1024Mi --config components/configuration.yaml --resources-path components"
+# To give daprd an app's environment, source the app's .env into your shell
+# before running the task.
 
 start-temporal = "temporal server start-dev --db-filename ./temporal.db"
-# Export Dapr ports before backgrounding so `uv run main.py` (run separately)
-# sees them. Without this, devs must manually `export DAPR_HTTP_PORT=3500`.
+# SDK-repo convenience only: apps do not get these tasks. The `export` below
+# lives in poe's child shell and never reaches a later `uv run` in yours, so
+# an app run against this sidecar still needs DAPR_HTTP_PORT=3500 and
+# DAPR_GRPC_PORT=50001 in its own environment. App authors follow
+# docs/guides/getting-started.md (run_dev_combined, or daprd directly).
 start-deps.shell = "export DAPR_HTTP_PORT=3500 DAPR_GRPC_PORT=50001 && poe start-dapr & poe start-temporal &"
 stop-deps.shell = "lsof -ti:3000,3500,7233,8233,50001 | xargs kill -9 2>/dev/null || true"
 # Temporal and Dapr are provisioned in-process by the integration suite's
@@ -301,7 +317,9 @@ test-integration = "pytest tests/integration/ -m integration -v --timeout=120"
 # only as a 64 MiB nightly smoke (schedule.yaml); volume runs are manual.
 # Size via ATLAN_LOAD_TEST_SIZE_MIB (default 1024; 51200 = 50 GiB). See tests/load/README.md.
 load-test-storage = "pytest tests/load -m load -v -s --timeout=0"
-test-scripts = "bats .github/scripts/tests"  # requires: bats-core (apt-get install -y bats)
+# Must-kill mutations of runtime-critical seams (FND-5484); CI runs it nightly
+# (schedule.yaml). Extra args pass through: `--only <id>`, `--list`.
+mutation-smoke = "python .github/scripts/mutation_smoke.py"
 # Re-render the golden fixtures built from a toolkit contract; the freshness
 # test fails with this command when the checked-in copy is stale (FND-4680).
 regen-test-fixtures = "python -m tests.regen_fixtures"
@@ -380,6 +398,8 @@ exclude = [
     "application_sdk/_runtime/cgroup.py",
     "application_sdk/_runtime/offload.py",
     "application_sdk/_runtime/progress.py",
+    "application_sdk/_runtime/run_holds.py",
+    "application_sdk/_storage_classify.py",
     "application_sdk/clients/__init__.py",
     "application_sdk/clients/_interface.py",
     "application_sdk/clients/_sql_failure_classifier.py",
@@ -393,6 +413,7 @@ exclude = [
     "application_sdk/common/__init__.py",
     "application_sdk/common/_generated_tree.py",
     "application_sdk/common/_listing.py",
+    "application_sdk/common/atomic.py",
     "application_sdk/common/aws_utils.py",
     "application_sdk/common/aws_utils_errors.py",
     "application_sdk/common/backoff.py",
@@ -402,6 +423,7 @@ exclude = [
     "application_sdk/common/filter_matching.py",
     "application_sdk/common/logger.py",
     "application_sdk/common/models.py",
+    "application_sdk/common/path.py",
     "application_sdk/common/sql_filters.py",
     "application_sdk/common/sql_filters_errors.py",
     "application_sdk/common/ssl_utils.py",
@@ -444,7 +466,24 @@ exclude = [
     "application_sdk/handler/routes.py",
     "application_sdk/handler/service_errors.py",
     "application_sdk/server/__init__.py",
+    "application_sdk/server/fastapi/__init__.py",
     "application_sdk/server/fastapi/models.py",
+    "application_sdk/storage/__init__.py",
+    "application_sdk/storage/_budget.py",
+    "application_sdk/storage/_classify.py",
+    "application_sdk/storage/_concurrency.py",
+    "application_sdk/storage/_locks.py",
+    "application_sdk/storage/_ops_errors.py",
+    "application_sdk/storage/_ops_listing.py",
+    "application_sdk/storage/_ops_seam.py",
+    "application_sdk/storage/_ops_stream.py",
+    "application_sdk/storage/_settings.py",
+    "application_sdk/storage/_telemetry.py",
+    "application_sdk/storage/chunked.py",
+    "application_sdk/storage/errors.py",
+    "application_sdk/storage/factory.py",
+    "application_sdk/storage/integrity.py",
+    "application_sdk/storage/ops.py",
     "application_sdk/templates/__init__.py",
     "application_sdk/templates/contracts/__init__.py",
     "application_sdk/templates/contracts/base_metadata_extraction.py",
@@ -496,6 +535,7 @@ reportInvalidTypeForm = "warning"
 # mark. Do not add `@pytest.mark.asyncio`; only a non-default argument such as
 # `@pytest.mark.asyncio(loop_scope="session")` needs one.
 asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
 testpaths = ["tests"]
 pythonpath = ["."]
 # --dist loadgroup: ungrouped tests distribute exactly as under the default
@@ -507,6 +547,32 @@ pythonpath = ["."]
 # as `@pytest.mark.integraton` cannot slip past the -m filter and run a
 # Temporal-bound test in the unit legs. Register new marks in `markers` below.
 addopts = "-m 'not integration and not e2e and not s3_integration and not azure_integration and not gcs_integration and not storage_emulator and not load and not perf' --dist loadgroup --strict-markers"
+# A DeprecationWarning attributed to an application_sdk module (the usual
+# stacklevel=2 attribution when SDK code calls a deprecated third-party or
+# stdlib API) fails the test, so a deprecation lands on the PR that reaches it,
+# not on a forced upgrade (FND-5474). The regex is matched against the module
+# name; `(\.|$)` keeps `application_sdk_*` lookalikes out. Fix the call site
+# rather than adding an `ignore` here. tests/unit/test_pytest_config.py pins it.
+filterwarnings = [
+    "error::DeprecationWarning:application_sdk(\\.|$)",
+    # Known debt, not a policy: the SDK's own v4 deprecations that other SDK
+    # code still reaches (a deprecated client raising a deprecated error, a
+    # deprecated package importing its deprecated names). They stay warnings.
+    # Remove an entry with the call site that reaches it; add one only for an
+    # SDK notice whose internal caller is itself deprecated, never for a
+    # third-party message.
+    # application_sdk.testing.full_dag is itself deprecated (FND-4659) and
+    # imports its deprecated names; exempt the package, not each name.
+    "default::DeprecationWarning:application_sdk\\.testing\\.full_dag(\\.|$)",
+    "default:NonRetryableError is deprecated:DeprecationWarning:application_sdk(\\.|$)",
+    "default:PreflightStatus\\.PARTIAL is deprecated:DeprecationWarning:application_sdk(\\.|$)",
+    "default:the error_code= keyword of an SDK error is deprecated:DeprecationWarning:application_sdk(\\.|$)",
+    # The message starts "App <name>: ..."; pytest splits entries on ":", so
+    # `.+?` stands in for the name and its colon.
+    "default:App .+? 'workflow_type' body field is deprecated:DeprecationWarning:application_sdk(\\.|$)",
+    "default:application_sdk\\.clients\\.redis_errors\\.\\w+ is deprecated:DeprecationWarning:application_sdk(\\.|$)",
+    "default:application_sdk\\.execution\\._temporal\\._lock_errors\\.\\w+ is deprecated:DeprecationWarning:application_sdk(\\.|$)",
+]
 markers = [
     "perf: throughput comparisons and large-scale probes (≥10s each); excluded from the unit matrix, run once in the `Unit Perf Tests` job via `pytest tests/unit -m perf`",
     "load: opt-in large-file storage load tests — real bytes at ATLAN_LOAD_TEST_SIZE_MIB (50 GiB-class); run via `poe load-test-storage`; CI runs them only as a 64 MiB nightly smoke (schedule.yaml)",
@@ -616,6 +682,8 @@ extend-select = [
     "BLE001",  # blind `except Exception` / `except BaseException` (FND-4294)
     "RUF100",  # unused `noqa` — keeps every suppression live (FND-4294)
     "DTZ",     # naive datetime: now()/fromtimestamp()/strptime() without a tz read host-local time (FND-5226)
+    "B017",    # `pytest.raises(Exception)`: passes whatever went wrong (FND-5483)
+    "PT011",   # `pytest.raises(ValueError)` etc. with no `match=`: passes on the wrong ValueError (FND-5483)
 ]
 # ANN401 (`typing.Any` in a signature) is deliberately NOT selected here: ~490
 # existing sites would make every run red. .github/scripts/check_ann401_baseline.py
@@ -623,6 +691,12 @@ extend-select = [
 # that file is the only suppression: the check runs ruff --isolated, so an
 # ignore or per-file-ignores entry for ANN401 here would have no effect
 # (FND-4301, docs/standards/ci.md).
+# C901 (McCabe complexity > 10) and PLR0915 (> 50 statements) are not selected
+# either: application_sdk/ had 126 over-limit functions when they were enabled.
+# .github/scripts/check_complexity_baseline.py names each one in
+# .github/scripts/complexity_baseline.json, which only shrinks. It also runs
+# ruff --isolated, so a select, ignore, per-file-ignores entry or raised
+# max-complexity / max-statements here would have no effect (FND-4266).
 
 [tool.ruff.lint.per-file-ignores]
 "application_sdk/main.py" = ["T201"]
@@ -675,7 +749,6 @@ extend-select = [
 ".github/scripts/build_and_publish/publish.py" = ["RUF100"]
 ".github/scripts/build_conformance_args.py" = ["RUF100"]
 ".github/scripts/build_scorecard_args.py" = ["RUF100"]
-".github/scripts/check_conformance_lock.py" = ["RUF100"]
 ".github/scripts/check_generated_freshness.py" = ["RUF100"]
 ".github/scripts/check_mkdocs_script_hosts.py" = ["RUF100"]
 ".github/scripts/check_symbol_removals.py" = ["RUF100"]
@@ -724,13 +797,11 @@ extend-select = [
 ".github/scripts/tests/test_bump_pr_ci_gates.py" = ["RUF100"]
 ".github/scripts/tests/test_check_allowlist.py" = ["RUF100"]
 ".github/scripts/tests/test_check_api_surface.py" = ["RUF100"]
-".github/scripts/tests/test_check_conformance_lock.py" = ["RUF100"]
 ".github/scripts/tests/test_check_mkdocs_script_hosts.py" = ["RUF100"]
 ".github/scripts/tests/test_check_pyright_baseline.py" = ["RUF100"]
 ".github/scripts/tests/test_check_test_write_hygiene.py" = ["RUF100"]
 ".github/scripts/tests/test_check_uv_lock.py" = ["RUF100"]
 ".github/scripts/tests/test_conformance_apt_packages.py" = ["RUF100"]
-".github/scripts/tests/test_conformance_release.py" = ["RUF100"]
 ".github/scripts/tests/test_conformance_resync.py" = ["RUF100"]
 ".github/scripts/tests/test_conformance_series_globs.py" = ["RUF100"]
 ".github/scripts/tests/test_conformance_single_job.py" = ["RUF100"]
@@ -889,12 +960,22 @@ constraint-dependencies = [
     "dnspython>=2.9.2",          # CVE-2026-128089
 ]
 
+# packages/conformance is a workspace member, so this uv.lock is the only lock
+# in the tree that covers it (FND-4671). It used to carry its own lock, which
+# re-resolved the whole SDK through its `test` extra and needed sync lanes to
+# follow every dependency bump here. As a member it resolves together with the
+# SDK, takes the [tool.uv] constraints and index below, and its tests run
+# against this tree's SDK, installed editable. packages/api stays an editable
+# path source, as before.
+[tool.uv.workspace]
+members = ["packages/conformance"]
+
 [tool.uv.sources]
 # Source-pinned, not version-pinned: the conformance package's source lives
-# in this same repo (packages/conformance) and is published from it. Using
-# the local path means a packages/conformance change is picked up here
-# immediately, with no separate release-then-bump-the-pin cycle.
-atlan-application-sdk-conformance = { path = "packages/conformance" }
+# in this same repo (packages/conformance) and is published from it. As a
+# workspace member it is installed editable here, so a packages/conformance
+# change is picked up immediately, with no release-then-bump-the-pin cycle.
+atlan-application-sdk-conformance = { workspace = true }
 atlan-application-sdk-api = { path = "packages/api", editable = true }
 
 # Uncomment the following section in case you want to publish to testpypi

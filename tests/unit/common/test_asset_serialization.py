@@ -12,6 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from decimal import Decimal
 from typing import Any
+from unittest.mock import patch
 
 import msgspec
 import orjson
@@ -20,6 +21,7 @@ from pyatlan.model.enums import EntityStatus
 from pyatlan_v9.model.assets import Table
 from pydantic import BaseModel, ConfigDict
 
+from application_sdk.clients import sql_typecasters
 from application_sdk.common.asset_serialization import (
     ModelDumpAsset,
     NestedBytesAsset,
@@ -576,11 +578,80 @@ class TestOrjsonDefault:
     def test_decimal_becomes_float(self):
         assert orjson_default(Decimal("1.5")) == 1.5
 
+    @pytest.mark.parametrize("text", ["1.5", "1.50", "0.1", "42", "-0", "1E+2"])
+    def test_decimal_a_float_states_exactly_keeps_its_old_bytes(self, text):
+        # Values whose float text already says the exact number must not
+        # change bytes: raw JSONL feeds change detection between runs.
+        assert orjson.dumps(Decimal(text), default=orjson_default) == orjson.dumps(
+            float(text)
+        )
+
+    def test_decimal_past_2_53_round_trips_to_the_same_integer(self):
+        # float() would give 9007199254740992.0 — one digit off.
+        value = Decimal("9007199254740993")
+
+        out = orjson.loads(orjson.dumps({"n": value}, default=orjson_default))
+
+        assert out["n"] == 9007199254740993
+        assert isinstance(out["n"], int)
+
+    def test_decimal_with_more_digits_than_a_float_keeps_them_in_the_text(self):
+        value = Decimal("0.12345678901234567890123")
+
+        raw = orjson.dumps(value, default=orjson_default)
+
+        assert Decimal(raw.decode()) == value
+
+    @pytest.mark.parametrize(
+        ("text", "expected"),
+        [
+            ("NaN", "NaN"),
+            ("sNaN", "sNaN"),
+            ("Infinity", "Infinity"),
+            ("-Infinity", "-Infinity"),
+        ],
+    )
+    def test_non_finite_decimal_is_not_null(self, text, expected):
+        out = orjson.loads(orjson.dumps({"n": Decimal(text)}, default=orjson_default))
+
+        assert out["n"] == expected
+
+    def test_decimal_beyond_the_float_range_stays_readable(self):
+        # A JSON number this large makes orjson.loads reject the whole line.
+        out = orjson.loads(
+            orjson.dumps({"n": Decimal("1E+400")}, default=orjson_default)
+        )
+
+        assert out["n"] == "1E+400"
+
     def test_bytes_become_text(self):
         assert orjson_default(b"hello") == "hello"
 
+    def test_bytearray_becomes_text(self):
+        assert orjson_default(bytearray(b"hello")) == "hello"
+
     def test_undecodable_bytes_are_replaced_not_raised(self):
         assert orjson_default(b"\xff") == "�"
+
+    def test_undecodable_bytes_log_the_replacement_warning(self, monkeypatch):
+        monkeypatch.setattr(sql_typecasters, "_replacement_total", 0)
+        with patch.object(sql_typecasters, "logger") as mock_logger:
+            out = orjson_default(b"caf\xe9")
+
+        assert out == "caf�"
+        mock_logger.warning.assert_called_once()
+        # The offending byte is named; the value's letters are masked.
+        args = mock_logger.warning.call_args.args
+        assert 0xE9 in args
+        assert "caf" not in str(args)
+
+    def test_valid_utf8_bytes_log_nothing(self, monkeypatch):
+        monkeypatch.setattr(sql_typecasters, "_replacement_total", 0)
+        with patch.object(sql_typecasters, "logger") as mock_logger:
+            out = orjson_default("café".encode())
+
+        assert out == "café"
+        mock_logger.warning.assert_not_called()
 
     def test_unknown_type_raises_typeerror_for_the_orjson_protocol(self):
         with pytest.raises(TypeError):

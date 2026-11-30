@@ -9,6 +9,11 @@ import orjson
 from typing_extensions import deprecated
 
 from application_sdk import _deprecation
+from application_sdk.errors.leaves import NonJsonValueError
+from application_sdk.infrastructure._dapr._dapr_errors import (
+    DaprBinaryPayloadError,
+    DaprListKeysUnsupportedError,
+)
 from application_sdk.infrastructure._dapr.http import AsyncDaprClient
 from application_sdk.infrastructure.bindings import (
     BindingError,  # noqa: F401 — deprecated names kept importable from this module (shipped surface); removed with the class in v4.0
@@ -91,7 +96,15 @@ class DaprStateStore:
         self._store_name = store_name
 
     async def save(self, key: str, value: dict[str, Any]) -> None:
-        """Save state via Dapr."""
+        """Save state via Dapr.
+
+        Raises:
+            NonJsonValueError: *value* holds a non-JSON value (``datetime``,
+                ``Decimal``, ``NaN``...); raised before any request is sent.
+            StateStoreUnavailableError: The sidecar or the store failed.
+        """
+        # Outside the try: a caller's bad value is not a store outage (FND-5458).
+        NonJsonValueError.check(value, target=key, operation="save")
         try:
             await self._client.save_state(
                 store_name=self._store_name,
@@ -149,10 +162,6 @@ class DaprStateStore:
         Note: Not all Dapr state stores support listing keys.
         This may raise NotImplementedError for some backends.
         """
-        from application_sdk.infrastructure._dapr._dapr_errors import (  # noqa: PLC0415 — avoid circular import on module load
-            DaprListKeysUnsupportedError,
-        )
-
         raise DaprListKeysUnsupportedError()
 
 
@@ -587,12 +596,21 @@ class DaprPubSub:
         *,
         metadata: dict[str, str] | None = None,
     ) -> None:
-        """Publish a message via Dapr."""
+        """Publish a message via Dapr.
+
+        Raises:
+            NonJsonValueError: *data* holds a non-JSON value (``datetime``,
+                ``Decimal``, ``NaN``...); raised before any request is sent.
+            PubSubUnavailableError: The sidecar or the broker failed.
+        """
+        # Outside the try: a caller's bad value is not a broker outage (FND-5458).
+        NonJsonValueError.check(data, target=topic, operation="publish")
+        body = orjson.dumps(data).decode()
         try:
             await self._client.publish_event(
                 pubsub_name=self._pubsub_name,
                 topic=topic,
-                data=orjson.dumps(data).decode(),
+                data=body,
                 metadata=metadata or {},
             )
         # conformance: ignore[E007] re-raises as typed PubSubUnavailableError with cause chain; no silent swallow
@@ -696,10 +714,6 @@ class DaprBinding:
         metadata: dict[str, str] | None = None,
     ) -> BindingResponse:
         """Invoke the binding via Dapr."""
-        from application_sdk.infrastructure._dapr._dapr_errors import (  # noqa: PLC0415 — avoid circular import on module load
-            DaprBinaryPayloadError,
-        )
-
         try:
             result = await self._client.invoke_binding(
                 binding_name=self._binding_name,

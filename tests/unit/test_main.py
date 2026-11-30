@@ -635,6 +635,63 @@ def _fake_app_class() -> mock.MagicMock:
     return cls
 
 
+_ACQUIRED_TOKEN = "api-key-xyz"
+
+
+def _non_default_temporal_config(mode: str, *, auth_enabled: bool) -> AppConfig:
+    """An AppConfig whose every Temporal connection field differs from its default.
+
+    A connection kwarg that main.py drops or hardcodes back to its default
+    (namespace "default", TLS off, no api_key) then fails the call assertion.
+    """
+    auth: dict[str, Any] = (
+        {
+            "auth_enabled": True,
+            "auth_client_id": "cid",
+            "auth_client_secret": "csec",
+            "auth_token_url": "https://example.com/token",
+            "auth_base_url": "https://example.com",
+        }
+        if auth_enabled
+        else {}
+    )
+    return AppConfig(
+        mode=mode,
+        app_module="pkg:FakeApp",
+        temporal_host="temporal.example.test:7233",
+        temporal_namespace="tenant-namespace",
+        tls_enabled=True,
+        tls_server_root_ca_cert_path="/certs/ca.pem",
+        tls_client_cert_path="/certs/client.pem",
+        tls_client_private_key_path="/certs/client.key",
+        tls_domain="temporal.example.test",
+        enable_temporal_core_metrics=False,
+        prometheus_bind_address="0.0.0.0:9999",
+        **auth,
+    )
+
+
+def _assert_client_built_from_non_default_config(
+    create_client: AsyncMock, *, data_converter: Any, api_key: str | None
+) -> None:
+    """The Temporal client was built once, from every field of
+    ``_non_default_temporal_config`` plus the app's converter and the token."""
+    assert data_converter is not None
+    create_client.assert_awaited_once_with(
+        "temporal.example.test:7233",
+        "tenant-namespace",
+        data_converter=data_converter,
+        api_key=api_key,
+        tls_enabled=True,
+        tls_server_root_ca_cert_path="/certs/ca.pem",
+        tls_client_cert_path="/certs/client.pem",
+        tls_client_private_key_path="/certs/client.key",
+        tls_domain="temporal.example.test",
+        enable_prometheus=False,
+        prometheus_bind_address="0.0.0.0:9999",
+    )
+
+
 # --------------------------------------------------------------------------- #
 # AppConfig — additional edge cases                                           #
 # --------------------------------------------------------------------------- #
@@ -869,6 +926,15 @@ class TestMainEntryPoint:
         with patch("application_sdk.main._install_debug_handlers"):
             yield
 
+    @pytest.fixture(autouse=True)
+    def _resolvable_app(self) -> Any:
+        """Let main()'s up-front --app check pass for the placeholder pkg:App."""
+        with (
+            patch("application_sdk.main.load_app_class") as load,
+            patch("application_sdk.main.validate_app_class"),
+        ):
+            yield load
+
     def _patch_run(self, **kwargs: object) -> mock.MagicMock:
         return mock.MagicMock(**kwargs)
 
@@ -969,6 +1035,152 @@ class TestMainEntryPoint:
             main()
         assert order == ["hook", "run"]
 
+    def test_app_is_resolved_before_run_main(
+        self, monkeypatch: pytest.MonkeyPatch, _resolvable_app: MagicMock
+    ) -> None:
+        """--app is imported before run_main starts any infrastructure."""
+        monkeypatch.setenv("ATLAN_APP_MODULE", "pkg:App")
+        monkeypatch.setattr(sys, "argv", ["prog", "--mode", "worker"])
+        order: list[str] = []
+        _resolvable_app.side_effect = lambda path: order.append(f"load {path}")
+        with (
+            patch("application_sdk.main._install_excepthook"),
+            patch(
+                "application_sdk.main.run_main",
+                side_effect=lambda *_: order.append("run"),
+            ),
+            pytest.raises(SystemExit),
+        ):
+            main()
+        assert order == ["load pkg:App", "run"]
+
+    def test_unresolvable_app_exits_1_without_run_main(
+        self, monkeypatch: pytest.MonkeyPatch, _resolvable_app: MagicMock
+    ) -> None:
+        """A bad --app stops main() before run_main, so no infrastructure starts."""
+        from application_sdk.discovery import (  # noqa: PLC0415 — test-local import of the raised leaf
+            DiscoveryClassNotFoundError,
+        )
+
+        monkeypatch.setenv("ATLAN_APP_MODULE", "pkg:App")
+        monkeypatch.setattr(sys, "argv", ["prog", "--mode", "worker"])
+        _resolvable_app.side_effect = DiscoveryClassNotFoundError(
+            message="Class 'App' not found in module 'pkg'"
+        )
+        with (
+            patch("application_sdk.main._install_excepthook"),
+            patch("application_sdk.main.run_main") as run,
+            pytest.raises(SystemExit) as exc,
+        ):
+            main()
+        assert exc.value.code == 1
+        run.assert_not_called()
+
+
+class TestCliStartupErrors:
+    """The installed CLI reports expected startup errors as one line, no traceback.
+
+    Each case runs the real entry point in a child process with no Dapr
+    sidecar configured, so what is asserted is what an author sees.
+    """
+
+    _APP_SOURCE = (
+        "from application_sdk.app import App\n"
+        "from application_sdk.contracts.base import Input, Output\n"
+        "class CliIn(Input):\n"
+        "    pass\n"
+        "class CliOut(Output):\n"
+        "    pass\n"
+        "class CliApp(App):\n"
+        "    name = 'cli-startup-errors-app'\n"
+        "    async def run(self, input: CliIn) -> CliOut:\n"
+        "        return CliOut()\n"
+    )
+
+    @staticmethod
+    def _run_cli(cwd: Any, *args: str, env_extra: dict[str, str] | None = None) -> Any:
+        import subprocess  # noqa: PLC0415 — only these tests spawn a process
+
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k
+            not in {
+                "DAPR_HTTP_PORT",
+                "DAPR_GRPC_PORT",
+                "ATLAN_APP_MODULE",
+                "ATLAN_LOG_LEVEL",
+                "LOG_LEVEL",
+            }
+        }
+        env["PYTHONPATH"] = str(cwd)
+        env.update(env_extra or {})
+        # The same main() that the application-sdk console script calls.
+        return subprocess.run(  # noqa: S603 — fixed argv: this interpreter + a literal probe
+            [
+                sys.executable,
+                "-c",
+                "from application_sdk.main import main; main()",
+                *args,
+            ],
+            capture_output=True,
+            text=True,
+            env=env,
+            cwd=cwd,
+            timeout=120,
+            check=False,
+        )
+
+    def test_missing_module_reported_before_dapr(self, tmp_path: Any) -> None:
+        """A mistyped --app names the module, not the missing Dapr sidecar."""
+        result = self._run_cli(tmp_path, "--app", "nomodule:X")
+        assert result.returncode == 1
+        assert "Cannot import module 'nomodule'" in result.stderr
+        assert "Dapr" not in result.stderr
+        assert "Traceback" not in result.stderr
+
+    def test_missing_class_lists_available_classes(self, tmp_path: Any) -> None:
+        (tmp_path / "cli_app_mod.py").write_text(self._APP_SOURCE)
+        result = self._run_cli(tmp_path, "--app", "cli_app_mod:Nope")
+        assert result.returncode == 1
+        assert "Class 'Nope' not found in module 'cli_app_mod'" in result.stderr
+        assert "CliApp" in result.stderr
+        assert "Traceback" not in result.stderr
+
+    def test_no_app_module_is_one_line(self, tmp_path: Any) -> None:
+        result = self._run_cli(tmp_path)
+        assert result.returncode == 1
+        assert "App module is required" in result.stderr
+        assert "Traceback" not in result.stderr
+
+    def test_missing_dapr_is_one_line(self, tmp_path: Any) -> None:
+        """A resolvable app with no sidecar fails on Dapr, without a traceback."""
+        (tmp_path / "cli_app_mod.py").write_text(self._APP_SOURCE)
+        result = self._run_cli(tmp_path, "--app", "cli_app_mod:CliApp")
+        assert result.returncode == 1
+        assert "Dapr sidecar not detected" in result.stderr
+        assert "Traceback" not in result.stderr
+
+    def test_debug_level_shows_the_hidden_traceback(self, tmp_path: Any) -> None:
+        """ATLAN_LOG_LEVEL=DEBUG is the documented way to see the traceback."""
+        result = self._run_cli(
+            tmp_path, "--app", "nomodule:X", env_extra={"ATLAN_LOG_LEVEL": "DEBUG"}
+        )
+        assert result.returncode == 1
+        assert "Discovery error traceback" in result.stdout
+        assert "Traceback" in result.stdout
+
+    def test_app_module_crash_keeps_its_traceback(self, tmp_path: Any) -> None:
+        """An app module that raises on import shows the frames in the app's code."""
+        (tmp_path / "cli_broken_mod.py").write_text(
+            "def _boom():\n    raise RuntimeError('broken at import')\n_boom()\n"
+        )
+        result = self._run_cli(tmp_path, "--app", "cli_broken_mod:X")
+        assert result.returncode == 1
+        assert "Error importing module 'cli_broken_mod'" in result.stderr
+        assert "Traceback" in result.stderr
+        assert "cli_broken_mod.py" in result.stderr
+
 
 class TestDebugHandlers:
     """faulthandler and the SIGUSR1 dump are installed by main(), not by import."""
@@ -1022,6 +1234,8 @@ class TestDebugHandlers:
         with (
             patch("application_sdk.main._install_debug_handlers") as install,
             patch("application_sdk.main._install_excepthook"),
+            patch("application_sdk.main.load_app_class"),
+            patch("application_sdk.main.validate_app_class"),
             patch("application_sdk.main.run_main"),
             pytest.raises(SystemExit),
         ):
@@ -1061,7 +1275,7 @@ class TestRunWorkerMode:
             ) as mock_create_client,
             patch(
                 "application_sdk.execution._temporal.converter.create_data_converter_for_app"
-            ),
+            ) as mock_converter,
             patch(
                 "application_sdk.execution._temporal.worker.create_worker",
                 return_value=_make_async_cm(),
@@ -1086,6 +1300,7 @@ class TestRunWorkerMode:
             yield {
                 "infra": infra,
                 "create_client": mock_create_client,
+                "converter": mock_converter,
                 "set_infra": mock_set_infra,
                 "close_infra": mock_close_infra,
                 "health": mock_health,
@@ -1094,7 +1309,7 @@ class TestRunWorkerMode:
     @pytest.fixture
     def auth_manager(self):
         auth_mgr = MagicMock()
-        auth_mgr.acquire_initial_token = AsyncMock(return_value="api-key-xyz")
+        auth_mgr.acquire_initial_token = AsyncMock(return_value=_ACQUIRED_TOKEN)
         auth_mgr.start_background_refresh = MagicMock()
         auth_mgr.restart_background_refresh = AsyncMock()
         auth_mgr.shutdown = AsyncMock()
@@ -1104,6 +1319,55 @@ class TestRunWorkerMode:
     def wait_patch(self):
         with patch.object(asyncio.Event, "wait", new=AsyncMock(return_value=None)):
             yield
+
+    async def test_handler_less_app_gets_a_bare_default_handler(
+        self, worker_patches
+    ) -> None:
+        """FND-4097: worker mode used to pass ``handler=None`` for an app with no
+        Handler; it now passes ``DefaultHandler()``, as combined mode does.
+
+        ``create_worker`` treats the two alike only for the *exact* type: a bare
+        ``DefaultHandler`` keeps the preflight gate non-blocking and skips SDR
+        (``test_worker.py::test_sdr_skipped_for_bare_default_handler``). Anything
+        else here would register SDR and fake a green ``sdr:test_auth``.
+        """
+        from application_sdk.handler.base import DefaultHandler
+
+        with (
+            patch("application_sdk.main.load_handler_class", return_value=None),
+            patch(
+                "application_sdk.execution._temporal.worker.create_worker",
+                return_value=_make_async_cm(),
+            ) as create_worker,
+            patch.object(asyncio.Event, "wait", new=AsyncMock(return_value=None)),
+        ):
+            await run_worker_mode(AppConfig(mode="worker", app_module="pkg:FakeApp"))
+
+        handler = create_worker.call_args.kwargs["handler"]
+        assert type(handler) is DefaultHandler
+        # Worker-only mode has no /metrics route, so it pushes instead.
+        assert create_worker.call_args.kwargs["enable_pushgateway"] is True
+
+    async def test_app_handler_is_passed_through_to_the_worker(
+        self, worker_patches
+    ) -> None:
+        """An app that ships a Handler gets that instance, so SDR registers."""
+        from application_sdk.handler.base import DefaultHandler
+
+        class _AppHandler(DefaultHandler):
+            pass
+
+        with (
+            patch("application_sdk.main.load_handler_class", return_value=_AppHandler),
+            patch(
+                "application_sdk.execution._temporal.worker.create_worker",
+                return_value=_make_async_cm(),
+            ) as create_worker,
+            patch.object(asyncio.Event, "wait", new=AsyncMock(return_value=None)),
+        ):
+            await run_worker_mode(AppConfig(mode="worker", app_module="pkg:FakeApp"))
+
+        assert type(create_worker.call_args.kwargs["handler"]) is _AppHandler
 
     async def test_runs_through_to_completion(self, worker_patches) -> None:
         """Worker mode wires infra, loads app, creates client, awaits shutdown."""
@@ -1259,6 +1523,59 @@ class TestRunWorkerMode:
         auth_manager.acquire_initial_token.assert_awaited_once()
         auth_manager.start_background_refresh.assert_called_once()
         auth_manager.shutdown.assert_awaited_once()
+
+    async def test_a_dapr_close_failure_still_flushes_and_stops_token_refresh(
+        self, worker_patches, auth_manager, wait_patch
+    ) -> None:
+        """A raise from ``close_infrastructure`` must not skip the later steps.
+
+        Otherwise a direct caller whose loop outlives the call keeps a running
+        token-refresh task and loses the final observability flush. The error
+        itself still propagates.
+        """
+        worker_patches["close_infra"].side_effect = RuntimeError("dapr close failed")
+        cfg = AppConfig(
+            mode="worker",
+            app_module="pkg:FakeApp",
+            auth_enabled=True,
+            auth_client_id="cid",
+            auth_client_secret="csec",
+            auth_token_url="https://example.com/token",
+            auth_base_url="https://example.com",
+        )
+        with (
+            patch(
+                "application_sdk.execution._temporal.auth.TemporalAuthManager",
+                return_value=auth_manager,
+            ),
+            patch("application_sdk.execution._temporal.auth.TemporalAuthConfig"),
+            patch(
+                "application_sdk.main._flush_observability", new_callable=AsyncMock
+            ) as flush,
+            pytest.raises(RuntimeError, match="dapr close failed"),
+        ):
+            await run_worker_mode(cfg)
+        flush.assert_awaited_once()
+        auth_manager.shutdown.assert_awaited_once()
+
+    @pytest.mark.parametrize("auth_enabled", [False, True], ids=["no-auth", "auth"])
+    async def test_client_built_from_config_and_token(
+        self, worker_patches, auth_manager, wait_patch, auth_enabled: bool
+    ) -> None:
+        """Host, namespace, TLS, metrics, the app's converter and the acquired
+        token all reach create_temporal_client."""
+        cfg = _non_default_temporal_config("worker", auth_enabled=auth_enabled)
+        with patch(
+            "application_sdk.execution._temporal.auth.TemporalAuthManager",
+            return_value=auth_manager,
+        ):
+            await run_worker_mode(cfg)
+
+        _assert_client_built_from_non_default_config(
+            worker_patches["create_client"],
+            data_converter=worker_patches["converter"].return_value,
+            api_key=_ACQUIRED_TOKEN if auth_enabled else None,
+        )
 
     async def test_failure_in_create_client_propagates(self, worker_patches) -> None:
         """If create_temporal_client raises, the exception bubbles up (not swallowed)."""
@@ -1794,7 +2111,7 @@ class TestRunCombinedMode:
             ) as mock_create_client,
             patch(
                 "application_sdk.execution._temporal.converter.create_data_converter_for_app"
-            ),
+            ) as mock_converter,
             patch(
                 "application_sdk.execution._temporal.worker.create_worker",
                 return_value=_make_async_cm(),
@@ -1828,11 +2145,39 @@ class TestRunCombinedMode:
             yield {
                 "infra": infra,
                 "create_client": mock_create_client,
+                "converter": mock_converter,
                 "create_svc": mock_create_svc,
                 "close_infra": mock_close_infra,
                 "uvicorn_server": uvicorn_server,
                 "health": mock_health,
             }
+
+    @pytest.fixture
+    def auth_manager(self):
+        auth_mgr = MagicMock()
+        auth_mgr.acquire_initial_token = AsyncMock(return_value=_ACQUIRED_TOKEN)
+        auth_mgr.start_background_refresh = MagicMock()
+        auth_mgr.shutdown = AsyncMock()
+        return auth_mgr
+
+    @pytest.mark.parametrize("auth_enabled", [False, True], ids=["no-auth", "auth"])
+    async def test_client_built_from_config_and_token(
+        self, combined_patches, auth_manager, auth_enabled: bool
+    ) -> None:
+        """Host, namespace, TLS, metrics, the app's converter and the acquired
+        token all reach create_temporal_client."""
+        cfg = _non_default_temporal_config("combined", auth_enabled=auth_enabled)
+        with patch(
+            "application_sdk.execution._temporal.auth.TemporalAuthManager",
+            return_value=auth_manager,
+        ):
+            await run_combined_mode(cfg)
+
+        _assert_client_built_from_non_default_config(
+            combined_patches["create_client"],
+            data_converter=combined_patches["converter"].return_value,
+            api_key=_ACQUIRED_TOKEN if auth_enabled else None,
+        )
 
     async def test_combined_runs_to_completion(self, combined_patches) -> None:
         """Combined mode creates client, FastAPI app, runs uvicorn, closes infra."""
@@ -1848,6 +2193,91 @@ class TestRunCombinedMode:
         assert kwargs["worker_health"] is combined_patches["health"].return_value
         combined_patches["uvicorn_server"].serve.assert_awaited()
         combined_patches["close_infra"].assert_awaited_once()
+
+    async def test_restarted_pod_holds_the_worker_and_clears_on_drain(
+        self, combined_patches
+    ) -> None:
+        """FND-4097: combined mode takes the OOM-restart hold worker mode has.
+
+        The hold runs before any worker is built, and a worker that drains on
+        request removes the marker so the next start is not a restart.
+        """
+        order: list[str] = []
+        with (
+            patch(
+                "application_sdk.main.restart_marker.wait_if_pod_restarted",
+                new=AsyncMock(side_effect=lambda _ev: order.append("hold")),
+            ) as hold,
+            patch(
+                "application_sdk.main.restart_marker.clear",
+                side_effect=lambda: order.append("clear"),
+            ),
+            patch(
+                "application_sdk.execution._temporal.worker.create_worker",
+                side_effect=lambda *a, **k: (
+                    order.append("build_worker") or _make_async_cm()
+                ),
+            ),
+        ):
+            await run_combined_mode(
+                AppConfig(mode="combined", app_module="pkg:FakeApp")
+            )
+
+        hold.assert_awaited_once()
+        assert order == ["hold", "build_worker", "clear"]
+
+    async def test_hold_gates_only_the_worker_not_the_http_server(
+        self, combined_patches
+    ) -> None:
+        """While the worker is held, the handler's HTTP server is already serving.
+
+        The hold only returns once ``serve()`` has started, so a bootstrap that
+        held before serving (or served only after the worker) never finishes.
+        """
+        served = asyncio.get_running_loop().create_future()
+        combined_patches["uvicorn_server"].serve.side_effect = lambda: (
+            served.done() or served.set_result(None)
+        )
+
+        async def _hold(_event: asyncio.Event) -> None:
+            await served
+
+        with (
+            patch(
+                "application_sdk.main.restart_marker.wait_if_pod_restarted",
+                new=_hold,
+            ),
+            patch("application_sdk.main.restart_marker.clear") as clear,
+        ):
+            await asyncio.wait_for(
+                run_combined_mode(AppConfig(mode="combined", app_module="pkg:FakeApp")),
+                timeout=30,
+            )
+
+        clear.assert_called_once()
+
+    async def test_marker_kept_when_the_worker_does_not_drain_cleanly(
+        self, combined_patches
+    ) -> None:
+        """An escape from the supervisor leaves the marker, so the next start
+        in this pod counts as a restart."""
+        with (
+            patch(
+                "application_sdk.main.restart_marker.wait_if_pod_restarted",
+                new=AsyncMock(),
+            ),
+            patch("application_sdk.main.restart_marker.clear") as clear,
+            patch(
+                "application_sdk.main._run_worker_with_restart",
+                new=AsyncMock(side_effect=RuntimeError("worker crashed")),
+            ),
+            pytest.raises(RuntimeError, match="worker crashed"),
+        ):
+            await run_combined_mode(
+                AppConfig(mode="combined", app_module="pkg:FakeApp")
+            )
+
+        clear.assert_not_called()
 
     async def test_exit_deadline_starts_after_drain_before_teardown(
         self, combined_patches

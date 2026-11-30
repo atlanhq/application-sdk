@@ -22,17 +22,39 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import TYPE_CHECKING, Any
 
-from application_sdk.common._env import env_str
+from application_sdk import _deprecation
+from application_sdk._env import deployment_name as _deployment_name
 from application_sdk.common.backoff import Backoff, Jitter
 from application_sdk.constants import APPLICATION_NAME, APPLICATION_VERSION, COMMIT_SHA
+from application_sdk.execution._temporal._activity_errors import (
+    TemporalAuthConfigError,
+    TemporalAuthTokenAcquireError,
+)
 from application_sdk.observability.logger_adaptor import get_logger
 
 logger = get_logger(__name__)
 
+
+#: name -> (replacement, why). The shared sentence and the removal version live
+#: in __getattr__ below.
+_DEPRECATED_CONSTANTS: dict[str, tuple[str, str]] = {
+    "env_str": (
+        "application_sdk.common._env.env_str",
+        "it was only ever re-exported here as a side effect of an import",
+    ),
+}
+
+
+__getattr__ = _deprecation.deprecated_module_getattr(
+    __name__, _DEPRECATED_CONSTANTS, remove_in="4.0.0"
+)
+
 if TYPE_CHECKING:
     from temporalio.client import Client
+    from temporalio.converter import DataConverter
 
     from application_sdk.credentials.oauth import OAuthTokenService
+    from application_sdk.server.health import WorkerHealthServer
 
 # Refresh timing constants
 _MIN_REFRESH_INTERVAL_SECONDS = 30
@@ -106,10 +128,6 @@ class TemporalAuthManager:
             access_token = await self._get_token_service().get_token(force_refresh=True)
         # conformance: ignore[E004] re-raises immediately as typed TemporalAuthTokenAcquireError; no swallowing occurs
         except Exception as exc:
-            from application_sdk.execution._temporal._activity_errors import (  # noqa: PLC0415
-                TemporalAuthTokenAcquireError,
-            )
-
             raise TemporalAuthTokenAcquireError(cause=exc) from exc
 
         expires_at = self._get_token_service().current_expires_at
@@ -212,9 +230,6 @@ class TemporalAuthManager:
         if self.config.base_url:
             base = self.config.base_url.rstrip("/")
             return f"{base}/auth/realms/default/protocol/openid-connect/token"
-        from application_sdk.execution._temporal._activity_errors import (  # noqa: PLC0415
-            TemporalAuthConfigError,
-        )
 
         raise TemporalAuthConfigError(
             message="Either token_url or base_url must be set", field="token_url"
@@ -330,7 +345,7 @@ class TemporalAuthManager:
             )
 
             app_name = APPLICATION_NAME
-            deployment_name = env_str("ATLAN_DEPLOYMENT_NAME", app_name)
+            deployment_name = _deployment_name()
             now = time.time()
             expires_at_ts = expires_at.timestamp() if expires_at else 0.0
             remaining = max(0.0, expires_at_ts - now)
@@ -421,3 +436,119 @@ async def reconnect_temporal_client(
     if health_server is not None:
         health_server.set_temporal_client(client)
     return client, key
+
+
+@dataclass(frozen=True)
+class TemporalConnectionSettings:
+    """Everything needed to open an authenticated Temporal client.
+
+    One shape for every process that connects: the worker, combined mode and
+    the handler's ``/workflows`` routes all build this and pass it to
+    :func:`connect_temporal_with_auth`, so the three connect paths cannot drift.
+    """
+
+    host: str
+    namespace: str
+    data_converter: DataConverter | None = None
+    tls_enabled: bool = False
+    tls_server_root_ca_cert_path: str = ""
+    tls_client_cert_path: str = ""
+    tls_client_private_key_path: str = ""
+    tls_domain: str = ""
+    auth: TemporalAuthConfig | None = None
+    """OAuth settings; ``None`` connects without an API key."""
+    enable_prometheus: bool = True
+    prometheus_bind_address: str = ""
+
+
+@dataclass
+class TemporalConnection:
+    """A connected Temporal client and the auth lifecycle that keeps it valid.
+
+    Built by :func:`connect_temporal_with_auth`. ``client`` is rebound by
+    :meth:`reconnect`, so read it from here rather than keeping a copy.
+    """
+
+    settings: TemporalConnectionSettings
+    client: Client
+    api_key: str | None = None
+    auth_manager: TemporalAuthManager | None = None
+
+    async def reconnect(
+        self, health_server: WorkerHealthServer | None = None
+    ) -> Client:
+        """Replace ``client`` with a fresh one; see :func:`reconnect_temporal_client`."""
+        self.client, self.api_key = await reconnect_temporal_client(
+            connect=lambda key: _open_client(self.settings, key),
+            api_key=self.api_key,
+            auth_manager=self.auth_manager,
+            health_server=health_server,
+        )
+        return self.client
+
+    async def shutdown(self) -> None:
+        """Stop the token refresh loop, if there is one."""
+        if self.auth_manager is not None:
+            await self.auth_manager.shutdown()
+            logger.info("Auth manager stopped")
+
+
+async def _open_client(
+    settings: TemporalConnectionSettings, api_key: str | None
+) -> Client:
+    # Resolved through the module at call time so a patch on
+    # ``backend.create_temporal_client`` reaches every connect path.
+    from application_sdk.execution._temporal import (  # noqa: PLC0415 — cold path: backend loads temporalio.runtime, only needed when connecting
+        backend,
+    )
+
+    return await backend.create_temporal_client(
+        settings.host,
+        settings.namespace,
+        data_converter=settings.data_converter,
+        api_key=api_key,
+        tls_enabled=settings.tls_enabled,
+        tls_server_root_ca_cert_path=settings.tls_server_root_ca_cert_path,
+        tls_client_cert_path=settings.tls_client_cert_path,
+        tls_client_private_key_path=settings.tls_client_private_key_path,
+        tls_domain=settings.tls_domain,
+        enable_prometheus=settings.enable_prometheus,
+        prometheus_bind_address=settings.prometheus_bind_address,
+    )
+
+
+async def connect_temporal_with_auth(
+    settings: TemporalConnectionSettings,
+) -> TemporalConnection:
+    """Acquire a token when auth is on, connect, then start background refresh.
+
+    Raises:
+        TemporalAuthTokenAcquireError: The initial token could not be acquired.
+        Exception: Propagated from the connect; no refresh loop is left running.
+    """
+    auth_manager: TemporalAuthManager | None = None
+    api_key: str | None = None
+    if settings.auth is not None:
+        auth_manager = TemporalAuthManager(settings.auth)
+        api_key = await auth_manager.acquire_initial_token()
+        logger.info("Acquired initial auth token")
+
+    logger.info(
+        "Connecting to Temporal host=%s namespace=%s tls=%s auth=%s",
+        settings.host,
+        settings.namespace,
+        settings.tls_enabled,
+        auth_manager is not None,
+    )
+    client = await _open_client(settings, api_key)
+
+    if auth_manager is not None:
+        auth_manager.start_background_refresh(client)
+        logger.info("Background token refresh started")
+
+    return TemporalConnection(
+        settings=settings,
+        client=client,
+        api_key=api_key,
+        auth_manager=auth_manager,
+    )

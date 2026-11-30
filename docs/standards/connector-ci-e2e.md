@@ -12,10 +12,11 @@ This doc covers what the SDK ships — the composite action, the reusable workfl
 
 | Component | Location | Purpose |
 |---|---|---|
-| `sdr-e2e` composite action | `.github/actions/sdr-e2e/action.yaml` | Build PR image, configurator + Dapr + Temporal stack-up, pytest, PR sticky comment, teardown. Called from `tests-reusable.yaml`'s `e2e` job. |
+| `sdr-e2e` composite action | `.github/actions/sdr-e2e/action.yaml` | Build PR image, configurator + Dapr + Temporal stack-up, pytest, PR sticky comment, teardown. Called from the `e2e` job of `e2e-tests-reusable.yaml`, the e2e tier `tests-reusable.yaml` calls. |
 | `build-app-image` composite action | `.github/actions/build-app-image/action.yaml` | SDK-ref repin → manifest regeneration → buildx build/push → platform assert → interpreter assert. Extracted from `sdr-e2e` so the image can be built **once per run** ahead of the e2e matrix, and optionally multi-arch (see [Building the image once](#building-the-image-once)). |
 | `e2e-apps` cross-repo dispatcher | `.github/actions/e2e-apps/action.yaml` | Fires `workflow_dispatch` on the connector repo with the apps-sdk PR's head SHA. Polls for completion, surfaces a sticky status comment on the SDK PR. |
 | ~~`BaseSDRIntegrationTest`~~ | `application_sdk/testing/sdr/` | pytest base for the SDR pipeline. Connector test class declares `Scenario(...)` instances. **Deprecated since 3.23.0, removed in v4.0** — it emits a `DeprecationWarning` on subclass and conformance B001 flags consumers fleet-wide. There is no single replacement because SDR is a deployment mode, not a test tier: see [The SDR base class](#the-sdr-base-class). |
+| `RouteE2ETest` | `application_sdk/testing/e2e/route.py` | pytest base for an app whose work is an HTTP route on the tenant. Calls the routes through the tenant ingress with the e2e API key; see [Route suites](#route-suites). |
 | `BaseE2ETest` / `SQLAppE2ETest` | `application_sdk/testing/e2e/` | pytest base for the full-DAG pipeline. `BaseE2ETest` is connector-agnostic and is what the codegen'd `app/generated/_e2e_base.py` subclasses; SQL connectors use `SQLAppE2ETest` on top of it, subclassing with `include_filter`, `expected_min_asset_counts`, `database_spec()`, etc. |
 | ~~`SQLAppE2EFullTest` / `BaseFullDAGE2ETest`~~ | `application_sdk/testing/full_dag/` | **Deprecated, removed in v4.0.** The predecessor of the row above; it emits a `DeprecationWarning` on import and its client / error types are already re-exports of the `testing/e2e` ones. Do not start a new suite here — see [Which harness](#which-harness). |
 
@@ -28,6 +29,7 @@ New suites use `application_sdk.testing.e2e`. Nothing new should be written agai
 | SQL | `application_sdk.testing.e2e.SQLAppE2ETest` |
 | Anything else (BI, API, object-store, agent apps) | the generated `app/generated/_e2e_base.py`, which subclasses `application_sdk.testing.e2e.BaseE2ETest` |
 | A system app (connection-delete, popularity, publish, …) | `application_sdk.testing.e2e.SystemAppE2ETest` — see [System apps](#system-apps) |
+| An app whose work is an HTTP route on the tenant (a request goes in, the answer comes back, no run) | `application_sdk.testing.e2e.RouteE2ETest` — see [Route suites](#route-suites) |
 
 `BaseE2ETest` is connector-agnostic and is already the base for every scaffolded app. The SQL-shaped parameter rows (`include-filter` / `exclude-filter`) come from `SQLAppE2ETest`, not from the base — so "my connector is not SQL, so I need the old harness" does not follow. If a non-SQL connector genuinely cannot express its manifest tokens through `BaseE2ETest`, that is an SDK gap worth filing, not a reason to start a `full_dag` suite.
 
@@ -92,7 +94,7 @@ routing, polling, grading and teardown are unchanged.
 
 Which base an app's suites use follows from the top-level `type` it declares in
 `atlan.yaml` (generated from `contract/app.pkl`). Conformance rule
-[T026](../../packages/conformance/conformance/docs/rules/tests.md#t026) checks
+[T026](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/docs/rules/tests.md#t026) checks
 every e2e test class against it, case-insensitively:
 
 | Declared `type` | e2e test classes | Why |
@@ -114,6 +116,42 @@ To move a system app onto the system pool, do these in order:
 A `utility` app that ought to be on the system pool but has never adopted
 `SystemAppE2ETest` looks the same as every other utility, so T026 can't flag it.
 Onboarding one is a human decision.
+
+### Route suites
+
+Some apps do their work in an HTTP route on the tenant: the UI or an agent sends
+a request and the answer comes back, with no workflow run to start or wait for.
+`RouteE2ETest` is the base for those suites. It calls the app's routes through
+the tenant's ingress, the same way the UI does.
+
+- Declare `ingress_path`, the app's ingress prefix on the tenant (for example
+  `"/launchpad-app/api"`). `self.api` is an `httpx.Client` on
+  `<ATLAN_BASE_URL><ingress_path>` that sends the e2e API key as a bearer token.
+  The key is bound to the tenant's origin: a request on `self.api` to any other
+  scheme, host or port raises `OffTenantRequestError` before it is sent.
+  `self.anonymous` is a client on the tenant base URL with no credentials, for
+  pages and for checking that a route refuses anonymous calls.
+- Optionally declare `readiness_path`, a route below `ingress_path` that answers
+  2xx once the app serves. The first test of the class waits for it (up to
+  `readiness_timeout_seconds`, default 300), so a pod still reconciling or
+  waking from zero is not read as a failure. The wait ends at the deadline:
+  each probe's timeout is cut to the time left (never more than
+  `request_timeout_seconds`), and a 2xx that lands after the deadline does not
+  count. If it never answers 2xx in time, the test fails with
+  `RouteNotReadyError`, which carries the last answer seen.
+- Register undo steps with `self.add_cleanup(fn, *args)`. They run after each
+  test, last added first, even when the test failed.
+- `self.assert_status(response, status)` asserts the status with the method,
+  path and body in the failure message, and returns the response.
+- `RouteE2ETest` is not a `BaseE2ETest` subclass: it submits no DAG, creates no
+  Connection and declares no `mode`. Subclassing would break a route suite:
+  pytest would collect the inherited `test_full_dag_runs_end_to_end`,
+  `setup_method` would raise for the unset `argo_package_name` and
+  `argo_template_name`, and teardown would track connections and AE runs that
+  never exist. The shared tenant auth comes from `application_sdk.testing.harness`
+  instead. Put the suite in its own file under
+  `tests/e2e/`; CI runs each file as its own leg, after installing this PR's
+  build on the tenant and checking the running pod's build identity.
 
 ### The SDR base class
 
@@ -302,7 +340,7 @@ The second case is the connector-side recheck below.
 
 ### Standing down before the lease
 
-`sdk-head-recheck` runs in `tests-reusable.yaml` immediately before
+`sdk-head-recheck` runs in the e2e tier (`e2e-tests-reusable.yaml`) immediately before
 `lease-tenant` and asks the same question the dispatch guard asked, at the last
 moment the answer can still save a tenant. When it says the SHA has been
 superseded, `lease-tenant` skips — and `prepare-tenant`, the `e2e` legs and
@@ -432,7 +470,12 @@ The action runs `envsubst < app.yaml > app-resolved.yaml` and feeds it to `atlan
 
 ## E2E secrets
 
-Full-DAG e2e runs through `tests-reusable.yaml`'s `e2e` job. The standalone
+Full-DAG e2e runs through `tests-reusable.yaml`'s `e2e` job, which calls
+`e2e-tests-reusable.yaml` (FND-4676): the image build, tenant lease and
+install, the suite × cloud legs and the lease release live there, while
+discovery, the dataforge wake/pause and Tests Gate stay in
+`tests-reusable.yaml`. Connectors still call only `tests-reusable.yaml`; see
+[ci.md](ci.md#tests-reusableyaml-calls-its-tiers-fnd-4676). The standalone
 `e2e-full-reusable.yaml` wrapper had no callers left and was deleted (FND-4249).
 
 Threaded secrets `tests-reusable.yaml` expects on the caller side (`secrets: inherit`):
@@ -509,7 +552,12 @@ because the install writes it and nothing revisits it. The prior version is
 recorded by UUID even when its version string cannot be read. The step is skipped
 when the app was not installed before, because uninstall is not reliable
 (DISTR-921). It has its own 15-minute timeout on top of the install budget,
-which is why the job allows 65 minutes and the lease TTL is 16800s. The install
+which is why the job allows 65 minutes. A hosted api app's common-app-server
+install as the e2e host (below) adds a second install with its own 30-minute
+timeout, so for a hosted api app only, the job allows 105 minutes (room for the 8-minute Twingate connect too), `lease-tenant`
+allows 190 instead of 100 (the app's lease wait, then up to 40 minutes for the
+shared one, below the one-hour life of its app tokens), and the lease TTL is
+24000s instead of 16800s (`--hosted true`). The install
 step has its own 45-minute timeout so that a hung install fails the step rather
 than timing out the job: `failure()` is false on a timed-out (cancelled) job, so
 the restore would otherwise be skipped.
@@ -519,6 +567,47 @@ left installed on two pool tenants. Its own `ClusterIP` Service clashed with the
 host-side `ExternalName` left by the API server consolidation, and the vcluster
 syncer recreated the Service many times a second until it was rolled back by
 hand (CONAT-7994).
+
+A hosted api app (`deploy.routeToCommonAPIServer: true` in `atlan.yaml`) is
+refused before anything is published unless the install routes it to the
+e2e-only host (`--route-to-common-host`, below) (FND-5588). A tenant-scoped
+release would otherwise run it on its own pods, and the Service change from the
+host's `ExternalName` to `ClusterIP` starts the same loop. The restore cannot
+undo that, because Helm is stuck too.
+
+### Hosted api apps run on an e2e-only common-app-server (FND-5377)
+
+An app with `deploy.routeToCommonAPIServer: true` in `atlan.yaml` serves its
+routes from common-app-server, one shared host per tenant. Its e2e runs those
+routes on a host carrying the PR's code, without touching the shared host,
+which other apps' tests on the same tenant also call:
+
+1. `prepare-host-image` checks out common-app-server at `main` and runs its
+   `scripts/e2e_host_build.py` for this app at this commit. That writes
+   `hosted-api-apps.overrides.toml` for this app only and re-stages, re-locks
+   and re-syncs the host's `atlan.yaml`. `build-host-image` builds the host's
+   Dockerfile with `ATLAN_API_APPS_ALLOW_OVERRIDES=1` per arch, and
+   `merge-host-image` joins them, tagged `e2e-<pin>-<app sha7>-<host sha7>`.
+   For any other app the first job only reads `atlan.yaml`, and the rest are
+   skipped.
+2. `lease-tenant` takes the app's own lease, then a second lease that every
+   hosted app's runs share (`refs/e2e-tenant-lease/common-app-server/<cloud>/holder`
+   in common-app-server's repo): one e2e host per tenant, so one hosted app's
+   e2e per tenant at a time. The holder record names its run's repo, and a
+   waiter checks that run with a read-only token for the hosted apps' repos
+   (`GH_RUNS_TOKEN`).
+3. `prepare-tenant` installs the build as the e2e-only host
+   `common-api-server-e2e` (its own marketplace app, whose id is in common-app-server's
+   `e2e-host.toml`), then installs the app with `--route-to-common-host`.
+   That sets `routeToCommonAPIServerOnTargetedRelease: common-api-server-e2e`,
+   which local-marketplace reads on a tenant-targeted release, and only when
+   that host is installed, to alias the app to the e2e host.
+4. Every leg checks the e2e host's version as well as the app's, on LM's
+   records only (`--records-only`): the build-identity route answers for an
+   app pod, never for a host. Known gap: LM's record does not prove the host
+   pod serves this build, so a host still rolling out passes the check.
+   FND-5587 adds a build-identity route to common-app-server.
+5. `release-tenant` releases the shared lease, however the legs ended.
 
 ### What the e2e registration sends
 
@@ -806,7 +895,7 @@ A single always-on job (`connector-tests`) on apps-sdk PRs fans out to the conne
 > The two are deliberately split: the dispatch job can't stay pending for the whole (8+ min) connector run without polling, so a separate `run` check holds the "is it done?" state and is closed by a push callback. Both are owned by the fleet App so the cross-repo callback can complete them and they're attributed to the fleet App's check suite (not an arbitrary `github-actions` one). The `E2E Callback Watchdog` sweeps any `run` check left pending if a connector runner dies before its callback fires.
 
 **The `run` check reports the connector's Tests Gate verdict, and nothing else.**
-`report-to-sdk` runs the same [`verify-test-gate`](../../.github/actions/verify-test-gate/action.yaml)
+`report-to-sdk` runs the same [`verify-test-gate`](https://github.com/atlanhq/application-sdk/blob/main/.github/actions/verify-test-gate/action.yaml)
 action as the connector's own `Tests Gate` job, over the same job results, and
 completes the check run with its `conclusion` output. This is a contract, not an
 implementation detail: a red connector run must be red on the SDK PR that
@@ -831,7 +920,7 @@ Since v4 the action reads the dispatched run's id straight out of the `workflow_
 >
 > **This paragraph is the single source of truth for the receiver's grouping expression.** It is the one place the expression is written down: `e2e-apps/action.yaml` and the `pull_request.yaml` call site state the invariant and point here instead of restating it. The receiver lives in another repo and moves independently, so every in-repo copy of the expression goes stale silently — which is exactly what happened when the middle `inputs.application_sdk_ref` term landed there after #2939. When updating this, check the receiver rather than trusting a copy.
 >
-> The middle term is the receiver's own second line of defence, added after #2939: because both SDK call sites always pass `application_sdk_ref`, a dispatcher that drops `distinct_id` today degrades to per-SDK-SHA grouping rather than one global group. That narrows the blast radius; it does not remove the caller's obligation, and it only helps receivers that have adopted the fallback. On the SDK side the obligation is enforced, not just documented — `e2e-apps`'s `Require a distinct_id in workflow-inputs` step ([`validate_dispatch_inputs.py`](../../.github/scripts/validate_dispatch_inputs.py)) fails the job before dispatching if the key is missing or empty.
+> The middle term is the receiver's own second line of defence, added after #2939: because both SDK call sites always pass `application_sdk_ref`, a dispatcher that drops `distinct_id` today degrades to per-SDK-SHA grouping rather than one global group. That narrows the blast radius; it does not remove the caller's obligation, and it only helps receivers that have adopted the fallback. On the SDK side the obligation is enforced, not just documented — `e2e-apps`'s `Require a distinct_id in workflow-inputs` step ([`validate_dispatch_inputs.py`](https://github.com/atlanhq/application-sdk/blob/main/.github/scripts/validate_dispatch_inputs.py)) fails the job before dispatching if the key is missing or empty.
 
 ### The SDK-side pollers and their tokens
 
@@ -846,7 +935,7 @@ The SDR composite renders one PR-comment body, writes it to `results/pr-comment-
 The test image reference is deterministic — `ghcr.io/atlanhq/<app-image-name>:sdr-test-<short-sha>`
 — so every cloud leg of a run used to rebuild the identical tag. The build
 sequence (SDK-ref repin → manifest regeneration → buildx → push → interpreter
-assert) therefore lives in its own [`build-app-image`](../../.github/actions/build-app-image/action.yaml)
+assert) therefore lives in its own [`build-app-image`](https://github.com/atlanhq/application-sdk/blob/main/.github/actions/build-app-image/action.yaml)
 composite, and `sdr-e2e` takes a `prebuilt-image` input that skips its own build
 and uses the supplied reference everywhere the built one would have gone (the
 configurator's `app_image`, and the action's `image` output).
@@ -1135,7 +1224,7 @@ express a manifest list; such a caller falls back to pulling, which still works.
 The one read that can't be avoided is `merge-e2e-image`'s: `imagetools create` is
 purely registry-side, so the manifest list exists *only* there and inspecting it a
 step later is inherently a fresh read. That one is wrapped in
-[`with-retry.sh`](../../.github/scripts/with-retry.sh) — around the *inspect*, and
+[`with-retry.sh`](https://github.com/atlanhq/application-sdk/blob/main/.github/scripts/with-retry.sh) — around the *inspect*, and
 captured into a variable before parsing, because piping a retried command
 concatenates every attempt's output into the reader's stdin and would fail the
 parse on healthy data.
@@ -1201,7 +1290,7 @@ The reads are scoped to the distinct queues of the nodes AE still reports `Runni
 
 Because a reachable watchdog closes *before* the ceiling, it — not the ceiling — is now the exit a stall actually takes on any suite whose ceiling is 1800s or lower. It raises `DAGProgressStalledError` rather than returning, so the same per-node breakdown is rendered onto that exception: the error carries the last observation (`DAGRunResult.progress_stalled_after_seconds`, alongside the ceiling's `timed_out_after_seconds`) and `run_full_dag` re-raises it through the one renderer above. The only difference in the output is the clause naming which exit closed — `AE reports Pending when the 600s progress watchdog closed` instead of `at the 1800s poll ceiling`. A node wedged `Running` reads the same way rather than falling back to `status=Running error=None`.
 
-**Why the harness cannot shorten the timeouts that actually bind.** The node-level budget is generous by design: `publish` and `lineage-publish` default to a 3-day `startToCloseTimeoutSeconds` (right for a large tenant doing real work, see [contract-toolkit reference](../../contract-toolkit/docs/reference.md)). But the timeout that produced the stall above was one layer down — a `heartbeat_timeout_seconds` of 3600 on the `publish` activity, which turns each lost heartbeat into an hour of dead time before the retry, well past any e2e budget. Neither is reachable from the harness: at AE submit Heracles re-fetches the manifest from the **tenant-deployed pod** and that DAG is what executes (see [Building the image once](#building-the-image-once)); the seed DAG establishes the workflow record, not the graph. The only effective place is the app's own committed contract — which is the manifest that also ships to production, so shortening it for CI would mean e2e no longer exercises the contract we ship. Precise reporting plus a reachable watchdog is what the harness can do; a heartbeat watchdog in the owning system app ([ADR-0018](../adr/0018-progress-aware-heartbeat.md)) is where that class of stall actually gets fixed.
+**Why the harness cannot shorten the timeouts that actually bind.** The node-level budget is generous by design: `publish` and `lineage-publish` default to a 3-day `startToCloseTimeoutSeconds` (right for a large tenant doing real work, see [contract-toolkit reference](https://github.com/atlanhq/application-sdk/blob/main/contract-toolkit/docs/reference.md)). But the timeout that produced the stall above was one layer down — a `heartbeat_timeout_seconds` of 3600 on the `publish` activity, which turns each lost heartbeat into an hour of dead time before the retry, well past any e2e budget. Neither is reachable from the harness: at AE submit Heracles re-fetches the manifest from the **tenant-deployed pod** and that DAG is what executes (see [Building the image once](#building-the-image-once)); the seed DAG establishes the workflow record, not the graph. The only effective place is the app's own committed contract — which is the manifest that also ships to production, so shortening it for CI would mean e2e no longer exercises the contract we ship. Precise reporting plus a reachable watchdog is what the harness can do; a heartbeat watchdog in the owning system app ([ADR-0018](../adr/0018-progress-aware-heartbeat.md)) is where that class of stall actually gets fixed.
 
 ## What a red leg means when Atlas could not be read (FND-225)
 
@@ -1446,7 +1535,7 @@ Empty (the default) makes no extra Atlas call.
 
 The e2e/integration tests consume `app/generated/manifest.json` (the Automation Engine DAG): the host-side harness reads the committed file, and the connector Docker image `COPY`s `app/generated/` at build time and serves `manifest.json` at runtime. Nothing used to regenerate that file from `contract/app.pkl`, so a Contract Toolkit change — at the app level (`contract/app.pkl`) or the SDK level (`contract-toolkit/src`) — ran against a possibly-stale committed manifest and was never actually exercised (BLDX-1493).
 
-The shared [`regenerate-contract`](../../.github/actions/regenerate-contract/action.yaml) composite regenerates `app/generated/**` from `contract/app.pkl` **before** the manifest is consumed (driver: [`.github/scripts/regenerate_contract.py`](../../.github/scripts/regenerate_contract.py)). It self-skips when there is no `contract/app.pkl`.
+The shared [`regenerate-contract`](https://github.com/atlanhq/application-sdk/blob/main/.github/actions/regenerate-contract/action.yaml) composite regenerates `app/generated/**` from `contract/app.pkl` **before** the manifest is consumed (driver: [`.github/scripts/regenerate_contract.py`](https://github.com/atlanhq/application-sdk/blob/main/.github/scripts/regenerate_contract.py)). It self-skips when there is no `contract/app.pkl`.
 
 | Where it runs | Placement | Drift gate |
 |---|---|---|
@@ -1506,13 +1595,13 @@ The same race is waited for one step earlier, on the build-identity route — se
 
 ### Where the logic lives, and why
 
-The check is `application_sdk/testing/_setup_routes.py`; the CI shell around it is [`verify_setup_routes.py`](../../.github/actions/sdr-e2e/verify_setup_routes.py) in the composite. It is private because it is SDK CI tooling, not app API (FND-4660): the public `application_sdk.testing.setup_routes` is a deprecated alias of it until v4.0.0, when the implementation moves under `.github/` and leaves the wheel. The shell probes the private module first and falls back to the public one, so an app pinned to an SDK from before the move still runs the check. The split is not arbitrary:
+The check is `application_sdk/testing/_setup_routes.py`; the CI shell around it is [`verify_setup_routes.py`](https://github.com/atlanhq/application-sdk/blob/main/.github/actions/sdr-e2e/verify_setup_routes.py) in the composite. It is private because it is SDK CI tooling, not app API (FND-4660): the public `application_sdk.testing.setup_routes` is a deprecated alias of it until v4.0.0, when the implementation moves under `.github/` and leaves the wheel. The shell probes the private module first and falls back to the public one, so an app pinned to an SDK from before the move still runs the check. The split is not arbitrary:
 
 - The SDK is on **both** sides of the join being asserted. `/api/service/configmaps/<name>` is Heracles proxying to the app pod's own `GET /workflows/v1/configmap/{id}`, so the response envelope, the form-file selection rule and the generated-tree layout are read from `application_sdk/common/_generated_tree.py` — the same authority the server reads. A second copy would let the server serve one file while the check compared against another, and that mismatch would read as a contract regression.
 - It therefore needs the SDK importable, which rules out `prepare-tenant`: that job runs a bare `python3` with no `uv sync`. By this point in `sdr-e2e` the app's environment is synced.
 - The `e2e` job that invokes this composite has `prepare-tenant` in its `needs:`, so every step here is strictly after the install.
 
-One insertion covers the e2e caller (`tests-reusable`'s `e2e`), and no app repo carries any of it. `.github/scripts/tests/test_setup_routes_wiring.py` pins the placement, gate and injection discipline; `tests/unit/testing/test_setup_routes.py` proves the check bites, including a round-trip against the live configmap endpoint.
+One insertion covers the e2e caller (the `e2e` legs in `e2e-tests-reusable.yaml`), and no app repo carries any of it. `.github/scripts/tests/test_setup_routes_wiring.py` pins the placement, gate and injection discipline; `tests/unit/testing/test_setup_routes.py` proves the check bites, including a round-trip against the live configmap endpoint.
 
 ### Known limitation
 
@@ -2060,7 +2149,7 @@ beyond the check running something real. It is **not** gated on the four-tier
 test bar, the 85% coverage target, or every tier being wired up — pytest already
 exits non-zero when it collects nothing, so a vacuous pass is not possible, and
 the gate's verdict comes from a tested driver
-([`verify-test-gate`](../../.github/actions/verify-test-gate/action.yaml)) rather
+([`verify-test-gate`](https://github.com/atlanhq/application-sdk/blob/main/.github/actions/verify-test-gate/action.yaml)) rather
 than from a job's own exit status. Turn it on with a thin suite and grow the
 suite behind it; a suite nothing enforces has no authority and degrades under
 pressure.
@@ -2085,9 +2174,9 @@ pass/fail already blocks publish while the 85% threshold only annotates.
 ## Reference
 
 - [Reference adopter walkthrough (mysql-app)](https://github.com/atlanhq/atlan-mysql-app/blob/main/docs/CI-E2E.md)
-- SDR composite action: [`.github/actions/sdr-e2e/action.yaml`](../../.github/actions/sdr-e2e/action.yaml)
-- Cross-repo dispatcher action: [`.github/actions/e2e-apps/action.yaml`](../../.github/actions/e2e-apps/action.yaml)
-- Test harness: [`application_sdk/testing/e2e/`](../../application_sdk/testing/e2e/) (the deprecated predecessor, [`application_sdk/testing/full_dag/`](../../application_sdk/testing/full_dag/), is removed in v4.0)
+- SDR composite action: [`.github/actions/sdr-e2e/action.yaml`](https://github.com/atlanhq/application-sdk/blob/main/.github/actions/sdr-e2e/action.yaml)
+- Cross-repo dispatcher action: [`.github/actions/e2e-apps/action.yaml`](https://github.com/atlanhq/application-sdk/blob/main/.github/actions/e2e-apps/action.yaml)
+- Test harness: [`application_sdk/testing/e2e/`](https://github.com/atlanhq/application-sdk/tree/main/application_sdk/testing/e2e) (the deprecated predecessor, [`application_sdk/testing/full_dag/`](https://github.com/atlanhq/application-sdk/tree/main/application_sdk/testing/full_dag), is removed in v4.0)
 - Series of merged PRs that built this:
   - [#1669](https://github.com/atlanhq/application-sdk/pull/1669) — SDR composite + pytest base
   - [#1710](https://github.com/atlanhq/application-sdk/pull/1710) — Cross-repo dispatch + full-DAG harness + sticky comments

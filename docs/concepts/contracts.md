@@ -24,7 +24,10 @@ class ExtractOutput(Output):
 
 - Add new fields with defaults — backwards compatible across workflow versions.
 - Never remove fields or change their types — Temporal serialises task inputs/outputs; a type mismatch on replay crashes the worker.
+- `NaN`, `Infinity` and `-Infinity` in a `float` field travel as JSON `NaN` / `Infinity` tokens and come back as the same float. `Input`, `Output`, `HeartbeatDetails` and `Record` set `ser_json_inf_nan="constants"`. Do not override it, because pydantic's default writes `null`: a `float` field then fails to decode and a `float | None` field silently becomes `None`.
+- Build a task's `Output` with its final values. Pydantic does not validate assignment, so a value assigned after construction can be one the field's type rejects. Before returning a model result, the activity decodes it into its declared return type, the type the workflow decodes into. A result that would not decode in the workflow fails the activity with a non-retryable `InternalError` that names the activity and the field. A result of another class than the declared one is checked the same way. Either case would otherwise be a workflow-task failure that Temporal retries forever.
 - `Any`, `bytes`, and unbounded collections (`list`, `dict`, `set`, `tuple[T, ...]`, `Sequence`, ...) are rejected at class-definition time (see [Payload Safety](#payload-safety) below).
+- `Input.config_hash()` returns the same 16-character hash in every process for the same configuration, so it is safe as a checkpoint or cache key across workers and retries. It hashes only fields that differ from their defaults, minus `workflow_id`, `correlation_id`, `app_name`, `workflow_slug` and any names in `_config_hash_exclude`. Set and frozenset members are hashed in sorted order, so the per-process hash seed does not change the result. A field holding a value with no canonical form, such as an arbitrary class under `arbitrary_types_allowed`, makes `config_hash()` raise `TypeError`. Add that field to `_config_hash_exclude`, or declare it with a JSON-native type, an `Enum`, a model, a set, or a frozenset.
 
 ### Importing
 
@@ -71,17 +74,20 @@ The framework rejects unsafe field types at class-definition time:
 
 | Type | Status | Safe alternative |
 |------|--------|-----------------|
-| `Any` | Rejected | Use a concrete type |
+| `Any` | Rejected | Use a concrete type; for a field that holds one string, number, boolean or null, use `JsonScalar` |
 | `bytes` | Rejected | Use `FileReference` |
 | `bytearray` | Rejected | Use `FileReference` |
 | `list[T]` (unbounded) | Rejected | Use `Annotated[list[T], MaxItems(N)]` |
-| `dict[str, Any]` (unbounded) | Rejected | Use a typed Pydantic model |
+| `dict[str, Any]` (unbounded) | Rejected | Use a typed Pydantic model, or `Annotated[dict[str, JsonScalar], MaxItems(N)]` for a flat map of scalars |
 | `set[T]`, `frozenset[T]`, `tuple[T, ...]`, `Sequence[T]`, `Mapping[K, V]`, `deque[T]` (unbounded) | Rejected | Use `Annotated[set[T], MaxItems(N)]` and likewise; every variable-size collection needs a bound, so retyping a `list` as a `set` does not get past the check |
 | `tuple[A, B]` (fixed arity) | Allowed | Bounded by its shape; its members are still checked |
 | bare `set`, `tuple`, `deque`, `Sequence`, `typing.Set`, `typing.List`, ... | Rejected | A bare collection holds anything; parameterise and bound it. Bare builtin `dict` and `list` are still accepted, but bound nothing |
 | `Annotated[dict[str, Any], MaxItems(N)]` | Rejected | `Any` is refused even inside a bound; for a nested tree-widget selection use `TreeSelection` |
+| A `BaseModel` or dataclass field type with an unsafe field of its own | Rejected | The check walks a nested model's fields, at any depth and inside `Optional`, unions and bounded collections; bound the inner field the same way. A nested model that sets `_allow_unbounded_fields: ClassVar[bool] = True` opts its own fields out |
 
 This prevents Temporal's 2 MB payload limit from being hit silently in production.
+
+The check reads declared types, so it bounds the shape of a payload, not the size of a value. A 3 MB string, the extra keys of an `extra="allow"` model (such as `ConnectionRef`'s connector-specific attributes) and the contents of a model that opted out are not seen. Those are bounded at runtime: a task whose result encodes larger than Temporal's limit fails with `PayloadsTooLarge`, once, without retries.
 
 Type aliases are checked through, not around: a `TypeAliasType` (or a Python 3.12 `type X = ...` alias) is unwrapped and its value checked like any other annotation, so an alias over `Any` or an unbounded dict is rejected too.
 
@@ -95,7 +101,25 @@ class BatchInput(Input):
     ids: Annotated[list[str], MaxItems(500)]
 ```
 
-`MaxItems` is a design-time declaration: the payload-safety check reads it at class-definition time to confirm the collection is bounded, but a payload is not rejected at runtime for exceeding it. Choose the bound to fit Temporal's 2 MB limit.
+`MaxItems` is a design-time declaration: the payload-safety check reads it at class-definition time to confirm the collection is bounded, but a payload is not rejected at runtime for exceeding it. What is enforced at runtime is the encoded size: a task result over Temporal's limit fails the task with `PayloadsTooLarge`, without retries. Choose the bound to fit Temporal's 2 MB limit.
+
+`BoundedList[T]` and `BoundedDict[K, V]` are shorthand for the same declaration with a bound of 1000 (`Annotated[list[T], MaxItems(1000)]`); write `MaxItems(N)` yourself for any other bound.
+
+### JsonScalar
+
+`JsonScalar` (`str | int | float | bool | None`) types a field that holds a single JSON value, such as a sample cell or one piece of diagnostic context, where `Any` would be refused:
+
+```python
+from typing import Annotated
+from pydantic import Field
+from application_sdk.contracts import JsonScalar, MaxItems, Output
+
+class ScanOutput(Output):
+    sample_value: JsonScalar = None
+    evidence: Annotated[dict[str, JsonScalar], MaxItems(50)] = Field(default_factory=dict)
+```
+
+A nested list or dict is a validation error, so use a model when the value has structure.
 
 ### TreeSelection
 

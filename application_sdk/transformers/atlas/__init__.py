@@ -29,6 +29,11 @@ from application_sdk.transformers.common.utils import (
     _process_text as process_text,
 )
 
+__all__ = [
+    "AtlasTransformer",
+]
+
+
 warnings.warn(
     "application_sdk.transformers.atlas is deprecated; use the connector-side "
     "asset-mapper pattern (typed records → map_<entity>() → pyatlan_v9 Asset) instead "
@@ -88,7 +93,7 @@ class AtlasTransformer(TransformerInterface):
             DeprecationWarning,
             stacklevel=2,
         )
-        from application_sdk.transformers.atlas.sql import (  # noqa: PLC0415 — circular: transformers/atlas/__init__.py loads sibling sql submodule
+        from application_sdk.transformers.atlas.sql import (  # noqa: PLC0415 — import cost: sql pulls in pyyaml and nanoid, which importing this package should not load
             Column,
             Database,
             Function,

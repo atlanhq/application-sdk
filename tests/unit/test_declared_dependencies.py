@@ -44,6 +44,7 @@ IMPORT_DIST: dict[str, str] = {
     "opentelemetry.trace": "opentelemetry-api",
     "opentelemetry.metrics": "opentelemetry-api",
     "opentelemetry._logs": "opentelemetry-api",
+    "opentelemetry.context": "opentelemetry-api",
     "opentelemetry.exporter.otlp.proto.grpc": "opentelemetry-exporter-otlp-proto-grpc",
     "opentelemetry.exporter.prometheus": "opentelemetry-exporter-prometheus",
     "opentelemetry.instrumentation.fastapi": "opentelemetry-instrumentation-fastapi",
@@ -133,10 +134,19 @@ def _module_imports(tree: ast.AST) -> list[str]:
     return found
 
 
+#: Stdlib modules newer than the oldest supported Python, so absent from
+#: ``sys.stdlib_module_names`` on it; the SDK imports them behind a version check.
+_NEWER_STDLIB = frozenset({"annotationlib"})  # 3.14
+
+
 def _dist_for(module: str) -> str | None:
     """The distribution behind ``module``, or None for stdlib / the SDK itself."""
     top = module.split(".")[0]
-    if top in sys.stdlib_module_names or top in ("application_sdk", "__future__"):
+    if (
+        top in sys.stdlib_module_names
+        or top in _NEWER_STDLIB
+        or top in ("application_sdk", "__future__")
+    ):
         return None
     parts = module.split(".")
     # Under a namespace root, a submodule must match at least two segments; only

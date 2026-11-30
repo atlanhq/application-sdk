@@ -3,9 +3,9 @@ name: Fix up a Renovate branch
 # The one implementation of "rewrite files on a Renovate branch Mend pushed,
 # then push the result back onto that branch" (FND-4928). Two lanes call it:
 #
-#   - renovate-lock-cooldown.yaml        bound_lock_branch.py (FND-376)
-#   - renovate-conformance-lock-sync.yaml renovate_conformance_lock_sync.py
-#                                         (FND-4439, FND-5018)
+#   - renovate-lock-cooldown.yaml     bound_lock_branch.py (FND-376)
+#   - renovate-pyatlan-table-sync.yaml renovate_pyatlan_table_sync.py
+#                                      (FND-4439, FND-5018, FND-4671)
 #
 # Each caller owns its trigger (branches, paths) and its concurrency group. This
 # file owns everything the lanes share, so a fix lands once:
@@ -124,7 +124,7 @@ jobs:
       # Pinned to the same uv the fleet runner uses: a resolver version skew
       # here would show up as unexplained lock churn, and both lanes must write
       # the same lock format.
-      - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           version: "0.13.9"
 

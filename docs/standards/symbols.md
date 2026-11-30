@@ -116,6 +116,13 @@ Keep the body working by delegating to the replacement. An alias that raises is
 not an alias — it is the same break with a better error message, and it belongs
 in a `feat!:` commit (see [Deliberate breaks](#deliberate-breaks)).
 
+Use the decorator rather than a `warnings.warn` in the body: type checkers only
+see the decorator. The manifest still records a public def whose *first*
+statement (after the docstring and any local imports) is an unconditional
+`DeprecationWarning`, so a hand-written one is not lost to B001. A warn behind
+an `if`, or later in the body, deprecates a parameter or a mode and is not
+recorded as the def itself — see the parameter section below.
+
 ### An enum member → `__deprecated_members__`
 
 A decorator cannot reach a member: it is an assignment in a class body.
@@ -213,9 +220,71 @@ if raise_on_error is None:
 
 Its `stacklevel` means what it means to `warnings.warn` called from the same
 place. B002/B003 rebuild the notice from the literal arguments, so pass them as
-literals. A hand-written `warnings.warn(..., DeprecationWarning)` is still graded,
-including a message held in a local variable or built from a module-level string
-constant, but the helper cannot get the format wrong.
+literals; put the run-time detail (the class, the value, the app) in `note`.
+It returns the notice it emitted, so a site that pairs the warning with a
+logged WARNING logs that same text:
+
+```python
+message = _deprecation.warn_deprecated(
+    "DatabaseSpec.connector_config_name",
+    "the connector_config_name ClassVar of the test class",
+    "4.0.0",
+    note=f"{type(self).__name__}: drop it from database_spec()",
+    stacklevel=3,
+)
+logger.warning("%s", message)
+```
+
+Do not write a new `warnings.warn(..., DeprecationWarning)` in `application_sdk/`.
+`tests/unit/test_no_hand_rolled_deprecation_warnings.py` fails on one; its
+list of older hand-written sites only shrinks.
+
+#### Deleting a deprecated parameter at its horizon
+
+The Symbol Removal Check lets you delete a parameter that the base release
+deprecated this way. It reads the deprecation from the base release's source.
+A parameter counts as deprecated only when one notice
+(`warn_deprecated(...)` or `warnings.warn(..., DeprecationWarning)`) meets
+both conditions:
+
+1. **It runs only when the caller passed the parameter.** The notice sits under
+   an `if` whose whole test is false at the parameter's own default: either
+   `<param> is not <default>`, comparing against the same expression as the
+   default (`p=None` with `p is not None`, or `p=_UNSET` with `p is not
+   _UNSET`), or a bare `<param>` whose default is a falsy literal (`None`,
+   `False`, `0`, `""`). A notice inside a `lambda` or generator expression
+   doesn't count, because it runs only if something calls it later.
+2. **It names the parameter as a whole word.** For `warn_deprecated`, that is
+   the first argument (`name`). For `warnings.warn`, it is the message. The
+   replacement and the note do not count, because they name what to use
+   instead.
+
+```python
+if state_store is not None:
+    _deprecation.warn_deprecated(
+        "create_app_handler_service(state_store=...)",
+        "DaprCredentialVault",
+        "4.0.0",
+        note="the parameter is ignored",
+    )
+```
+
+Anything else gets no excuse:
+
+- A notice under `if <param> is None:` deprecates *leaving the parameter out*
+  (the `raise_on_error` example above). Callers were told to start passing the
+  parameter, so it stays.
+- A notice under `if <param> is not None and <more>:` deprecates one form of
+  the value. The parameter stays.
+
+Only deleting the parameter is excused. Making a deprecated parameter
+keyword-only or positional-only, or removing its default, still blocks: until
+the parameter is gone, existing calls must keep working. Each deleted
+parameter is excused only on the symbols that carried the notice in the base
+release, including the package re-exports of those symbols.
+
+A docstring `.. deprecated::` on the parameter adds nothing here. The gate and
+the manifest read the notice in the code, not the docstring.
 
 ---
 
@@ -286,6 +355,58 @@ suppression: `# conformance: ignore[B008] no public equivalent — tracked in
 
 ---
 
+## A module's surface is its `__all__`
+
+Every public module under `application_sdk/` (outside `testing/`) declares
+`__all__`, and `tests/unit/test_module_all_declared.py` fails one that does
+not. `__all__` lists what the module defines on purpose: its classes,
+functions and constants, plus any re-export it keeps deliberately.
+
+This matters to the gate. A module **without** `__all__` publishes every
+`application_sdk` import it binds, so moving code out of it, or tidying an
+import, reads as a removal. A module **with** `__all__` publishes only its
+definitions and the names `__all__` lists. Its other imports are
+implementation details, and you may drop them freely.
+
+FND-4259 added `__all__` to the 190 public modules that had none. About 1,000
+imported names dropped out of the surface:
+
+- **No importer anywhere.** A sweep of every non-archived atlanhq repo found
+  no importer for nearly all of them. They still import today. The gate reported
+  them as advisory (below), and from the next release on they are not surface.
+- **Imported by apps, kept declared.** Fifteen stay listed in `__all__`. Nine
+  are re-exports their module keeps on purpose: each is marked in the source,
+  served by its package, or pinned by a test (`contracts.types.MaxItems`,
+  `credentials.utils.parse_credentials_extra`). The other six share a name with
+  an export of a parent package (`errors.base.FailureCategory` and
+  `errors.FailureCategory`, `contracts.storage.FileReference` and
+  `contracts.FileReference`). B001 matches `from <package> import X` against
+  a deprecated `X` in any submodule of that package. A deprecated alias in the
+  submodule would therefore flag the canonical package import in every app.
+- **Imported by apps, deprecated.** Ten names became `_DEPRECATED_CONSTANTS`
+  aliases of their home, removed in v4.0.0. They are listed in
+  `docs/upgrade-guide-v3.md` under "Names a module only imported".
+
+Before you deprecate a name a module only imports, check that no parent
+package exports the same name, for the B001 reason above.
+
+The gate tells the two `__all__` cases apart:
+
+- A module that had **no** `__all__` at the base release, and now declares one
+  that leaves out an import it still binds, gets an **advisory** finding
+  (`undeclared`). The name still imports, so nothing breaks. This is how a
+  module states its surface for the first time.
+- A module that **already** declared `__all__` gets no such pass. Taking a name
+  out of an existing `__all__` is a blocking removal, even if the import stays.
+  Otherwise "unlist it now, delete it next release" would remove a declared
+  name with no deprecation cycle.
+
+When you add a module, give it an `__all__`. When a split leaves a module
+re-exporting what moved out, decide whether that re-export is surface. If it
+is, list it in `__all__`. If it is not, leave it out.
+
+---
+
 ## Deliberate breaks
 
 Sometimes an alias is genuinely impossible, or the symbol is so new that nobody
@@ -329,9 +450,13 @@ consumer's upgrade. Prefer the alias.
    python3 .github/scripts/check_symbol_removals.py check --repo .
    ```
 6. Update any docs that reference the old name, and mention the deprecation in
-   the PR description so it lands in the changelog.
+   the PR description so it lands in the changelog. Once the manifest lists the
+   name, the `check-docs-deprecated-imports` pre-commit hook fails every
+   Markdown code example that still uses it (`docs/standards/documentation.md`).
 7. When the removal version arrives, delete the alias and its manifest entry in
-   one PR.
+   one PR. For a parameter, delete the parameter and its notice together (see
+   [Deleting a deprecated parameter at its
+   horizon](#deleting-a-deprecated-parameter-at-its-horizon)).
 
 ## Checklist when the gate fails your PR
 
@@ -341,7 +466,10 @@ Read the job summary — it lists every name, with the tier.
   above). This is the normal outcome.
 - **Blocking, and the break is deliberate** → declare it in the commit subject.
 - **Advisory** → nothing is required. It is telling you an SDK private that some
-  app may be importing has gone; B008 is what moves those apps off it.
+  app may be importing has gone; B008 is what moves those apps off it. An
+  advisory `undeclared` finding means a module's first `__all__` left out an
+  import it still binds (see [A module's surface is its
+  `__all__`](#a-modules-surface-is-its-__all__)).
 - **You believe it is a false positive** → say so on the PR rather than working
   around it. The gate has no suppression mechanism on purpose; a surface gate
   you can silence per-line is a surface gate that gets silenced.
