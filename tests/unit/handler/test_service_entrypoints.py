@@ -625,7 +625,8 @@ class TestAgentJsonIngressOnTheHandlerPath:
         get_client.assert_not_awaited()
 
     @pytest.mark.parametrize(
-        "workflow_id", ["../../x/workflows/y", "..", "wf/../other", 0, False, 7]
+        "workflow_id",
+        ["../../x/workflows/y", "..", "wf/../other", 0, False, 7, None],
     )
     def test_start_refuses_a_dot_segment_or_non_string_workflow_id(
         self, workflow_id: object

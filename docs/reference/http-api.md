@@ -213,7 +213,7 @@ POST /workflows/v1/start?entrypoint=extract-metadata
 
 - `400 {"detail": "Invalid entrypoint."}` — `?entrypoint=<name>` does not match any registered entry point.
 - `400 {"detail": "entrypoint is required for this app."}` — multi-entry-point app called without `?entrypoint=`.
-- `400 {"detail": "Invalid workflow_id: it must be a string with no '.' or '..' path segments"}` — the optional body `workflow_id` is not a string, or has a `.` or `..` segment (split on `/` and `\`). The ID is a segment of the run's object-store prefix and scratch directory, so such a segment would move them out of the run's own tree. A `/` on its own is allowed.
+- `400 {"detail": "Invalid workflow_id: it must be a string with no '.' or '..' path segments"}` — the optional body `workflow_id` is present but not a string (`null` included), or has a `.` or `..` segment (split on `/` and `\`). The ID is a segment of the run's object-store prefix and scratch directory, so such a segment would move them out of the run's own tree. A `/` on its own is allowed.
 - `503 {"detail": "Workflow execution not configured. Set ATLAN_TEMPORAL_HOST."}` — Temporal is not configured (missing `ATLAN_TEMPORAL_HOST`).
 
 ---

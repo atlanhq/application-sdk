@@ -326,6 +326,10 @@ def _resolve_app_entrypoint(
 # ---------------------------------------------------------------------------
 
 
+_ABSENT_WORKFLOW_ID = object()
+"""Sentinel: the ``/start`` body has no ``workflow_id`` key (unlike ``null``)."""
+
+
 class _StartRequest(NamedTuple):
     """A ``/start`` body resolved to its entry point and validated input."""
 
@@ -357,7 +361,17 @@ async def _parse_start_request(
         raise HTTPException(status_code=503, detail="App class not provided.")
 
     body = await read_json_object(request)
-    explicit_workflow_id: str | None = body.pop("workflow_id", None)
+    # The workflow ID identifies the run, so a supplied value that is not a
+    # string (null, 0, false included) is a 400, never read as "mint one".
+    # Only a missing key is absent; the resolver checks the string's segments.
+    raw_workflow_id: object = body.pop("workflow_id", _ABSENT_WORKFLOW_ID)
+    explicit_workflow_id: str | None
+    if raw_workflow_id is _ABSENT_WORKFLOW_ID:
+        explicit_workflow_id = None
+    elif isinstance(raw_workflow_id, str):
+        explicit_workflow_id = raw_workflow_id
+    else:
+        raise InvalidWorkflowIdError()
     # ?entrypoint= query param is the canonical selector; fall back to the
     # legacy body field 'workflow_type' for backward compatibility.
     entrypoint_param: str | None = request.query_params.get("entrypoint")
@@ -496,8 +510,8 @@ async def _start_workflow(
         workflow_id = resolve_dispatch_workflow_id(
             parsed.input_data,
             app_name,
-            # Only an omitted or null ID maps to "": any other value, falsey
-            # or not, reaches the resolver's check.
+            # Only an omitted ID maps to "": any supplied value, falsey or
+            # not, reaches the resolver's check.
             explicit_workflow_id=(
                 ""
                 if parsed.explicit_workflow_id is None

@@ -232,7 +232,15 @@ class TestValidateWorkflowId:
         with pytest.raises(InvalidWorkflowIdError):
             resolve_dispatch_workflow_id(inp, "my-app")
 
-    def test_a_none_input_id_is_absent(self) -> None:
+    def test_a_none_id_is_refused_not_minted(self) -> None:
+        """The ID identifies the run: a null is refused, not read as absent."""
         inp = _WfInput()
         inp.workflow_id = None  # type: ignore[assignment]
-        assert resolve_dispatch_workflow_id(inp, "my-app").startswith("my-app-")
+        with pytest.raises(InvalidWorkflowIdError):
+            resolve_dispatch_workflow_id(inp, "my-app")
+        with pytest.raises(InvalidWorkflowIdError):
+            resolve_dispatch_workflow_id(
+                _WfInput(),
+                "my-app",
+                explicit_workflow_id=None,  # type: ignore[arg-type]
+            )
