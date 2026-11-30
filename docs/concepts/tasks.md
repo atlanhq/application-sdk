@@ -4,7 +4,7 @@ Tasks are the units of work in a v3 application. They replace v2's `ActivitiesIn
 
 ## Defining a Task
 
-Decorate any `async` method on your `App` subclass with `@task`. Each task method takes exactly one `Input` and returns exactly one `Output` -- both Pydantic models.
+Decorate any `async` method on your `App` subclass with `@task`. Each task method takes exactly one `Input` and returns exactly one `Output` -- both Pydantic models. A plain `def` task raises `TaskDeclarationError` when the class is defined, not on its first call.
 
 ```python
 from application_sdk.app import App, task

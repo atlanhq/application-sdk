@@ -1,4 +1,4 @@
-"""The single-dataclass contract check shared by ``@task`` and ``@entrypoint``.
+"""The single-model contract check shared by ``@task`` and ``@entrypoint``.
 
 Both decorators require the same shape — exactly one parameter (besides
 ``self``) extending :class:`~application_sdk.contracts.base.Input`, and a return
@@ -52,7 +52,7 @@ def validate_contract_signature(
         raise declaration_error(
             message=f"{label} must have exactly one parameter (extending Input), "
             f"got {len(params)} parameters. "
-            f"Wrap multiple values in a single Input dataclass."
+            f"Wrap multiple values in a single Input model."
         )
 
     # get_type_hints() resolves string annotations (from 'from __future__ import
@@ -89,7 +89,7 @@ def validate_contract_signature(
     if not (isinstance(input_type, type) and issubclass(input_type, Input)):
         raise declaration_error(
             message=f"{label} parameter '{param.name}' must extend Input base class, "
-            f"got {input_type}. Define a dataclass that extends Input."
+            f"got {input_type}. Define a pydantic model that extends Input."
         )
 
     output_type = hints.get("return")
@@ -100,7 +100,7 @@ def validate_contract_signature(
     if not (isinstance(output_type, type) and issubclass(output_type, Output)):
         raise declaration_error(
             message=f"{label} return type must extend Output base class, "
-            f"got {output_type}. Define a dataclass that extends Output."
+            f"got {output_type}. Define a pydantic model that extends Output."
         )
 
     return input_type, output_type

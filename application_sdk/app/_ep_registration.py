@@ -195,12 +195,12 @@ def _collect_implicit_ep(
     if input_type is Input:
         raise EntryPointDeclarationError(
             message=f"run() on {cls.__name__}: input type must be a concrete subclass "
-            f"of Input, not Input itself. Define a dedicated dataclass."
+            f"of Input, not Input itself. Define a dedicated pydantic model that extends it."
         )
     if output_type is Output:
         raise EntryPointDeclarationError(
             message=f"run() on {cls.__name__}: output type must be a concrete subclass "
-            f"of Output, not Output itself. Define a dedicated dataclass."
+            f"of Output, not Output itself. Define a dedicated pydantic model that extends it."
         )
 
     return EntryPointMetadata(
