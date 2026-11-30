@@ -19,6 +19,13 @@ from application_sdk.credentials.utils import (
 from application_sdk.handler.context import HandlerContext, bind_handler_context
 from tests.unit.private_stdlib import private_stdlib
 
+_UPLOAD_DOWNLOAD = "application_sdk.storage.ops.download_file_chunked"
+_UPLOAD_KEY = "workflow_file_upload/abc123.keytab"
+_UPLOAD_REF = (
+    '{"key": "workflow_file_upload/abc123.keytab", '
+    '"rawName": "hiveadmin.keytab", "extension": ".keytab"}'
+)
+
 
 @pytest.fixture(autouse=True)
 def _default_credential_base(tmp_path, monkeypatch):
@@ -180,38 +187,61 @@ class TestResolveCredentialFile:
     """Tests for resolve_credential_file() — handles both object-store refs and base64 content."""
 
     # ------------------------------------------------------------------
-    # Object-store reference path (delegates to download_file_from_upload_response)
+    # Atlan upload reference (UI file picker)
     # ------------------------------------------------------------------
 
-    @patch(
-        "application_sdk.credentials.utils.download_file_from_upload_response",
-        new_callable=AsyncMock,
-    )
-    async def test_object_store_reference_with_key(self, mock_download, tmp_path):
-        """JSON with 'key' field routes to download_file_from_upload_response."""
-        mock_download.return_value = str(tmp_path / "keytab.keytab")
-        value = '{"key": "artifacts/hiveadmin.keytab", "rawName": "hiveadmin.keytab", "extension": ".keytab"}'
-
+    @patch(_UPLOAD_DOWNLOAD, new_callable=AsyncMock)
+    async def test_upload_reference_lands_at_filename_in_a_private_dir(
+        self, mock_download, tmp_path
+    ):
+        """The file is named by ``filename``, not by the upload key."""
         result = await resolve_credential_file(
-            value, "keytab.keytab", raise_on_error=False
+            _UPLOAD_REF, "keytab.keytab", raise_on_error=False
         )
 
-        mock_download.assert_awaited_once_with(value)
-        assert result == str(tmp_path / "keytab.keytab")
+        mock_download.assert_awaited_once_with(key=_UPLOAD_KEY, local_path=result)
+        _assert_in_call_dir(result, tmp_path, "keytab.keytab")
 
-    @patch(
-        "application_sdk.credentials.utils.download_file_from_upload_response",
-        new_callable=AsyncMock,
-    )
-    async def test_object_store_reference_with_filekey(self, mock_download, tmp_path):
-        """JSON with 'fileKey' field routes to download_file_from_upload_response."""
-        mock_download.return_value = str(tmp_path / "krb5.conf")
+    @patch(_UPLOAD_DOWNLOAD, new_callable=AsyncMock)
+    async def test_upload_reference_gets_a_distinct_path_per_call(
+        self, mock_download, tmp_path
+    ):
+        """Two runs resolving one upload no longer share (and replace) one file."""
+        first = await resolve_credential_file(
+            _UPLOAD_REF, "keytab.keytab", raise_on_error=True
+        )
+        second = await resolve_credential_file(
+            _UPLOAD_REF, "keytab.keytab", raise_on_error=True
+        )
+        assert first != second
+        _assert_in_call_dir(first, tmp_path, "keytab.keytab")
+        _assert_in_call_dir(second, tmp_path, "keytab.keytab")
+
+    @pytest.mark.parametrize("raise_on_error", [True, False])
+    @patch(_UPLOAD_DOWNLOAD, new_callable=AsyncMock)
+    async def test_upload_reference_failed_download_propagates_and_removes_the_call_dir(
+        self, mock_download, raise_on_error, tmp_path
+    ):
+        mock_download.side_effect = RuntimeError("store unreachable")
+        with pytest.raises(RuntimeError, match="store unreachable"):
+            await resolve_credential_file(
+                _UPLOAD_REF, "keytab.keytab", raise_on_error=raise_on_error
+            )
+        assert os.listdir(tmp_path) == []
+
+    @patch(_UPLOAD_DOWNLOAD, new_callable=AsyncMock)
+    async def test_upload_reference_with_only_filekey_is_still_missing_its_key(
+        self, mock_download, tmp_path
+    ):
+        """Unchanged: ``fileKey`` is detected as an upload reference, but the
+        download needs ``key``, so it fails before any directory is made."""
+        from application_sdk.common.errors import ResponseKeyMissingError
+
         value = '{"fileKey": "artifacts/krb5.conf", "rawName": "krb5.conf"}'
-
-        result = await resolve_credential_file(value, "krb5.conf", raise_on_error=False)
-
-        mock_download.assert_awaited_once_with(value)
-        assert result == str(tmp_path / "krb5.conf")
+        with pytest.raises(ResponseKeyMissingError):
+            await resolve_credential_file(value, "krb5.conf", raise_on_error=False)
+        mock_download.assert_not_awaited()
+        assert os.listdir(tmp_path) == []
 
     # ------------------------------------------------------------------
     # Base64 content path (SDR / secret store)
@@ -579,8 +609,12 @@ class TestResolveCredentialFilePerCallPaths:
     )
     @pytest.mark.parametrize(
         "value",
-        [base64.b64encode(b"secret").decode(), "objectstore://kerberos/k.keytab"],
-        ids=["base64", "objectstore"],
+        [
+            base64.b64encode(b"secret").decode(),
+            "objectstore://kerberos/k.keytab",
+            _UPLOAD_REF,
+        ],
+        ids=["base64", "objectstore", "upload"],
     )
     async def test_a_filename_that_is_a_path_is_rejected(
         self, filename, value, tmp_path
@@ -792,6 +826,44 @@ class TestCredentialDir:
             base64.b64encode(b"y").decode(), "keytab", d, raise_on_error=True
         )
         assert open(os.path.join(d, "keytab"), "rb").read() == b"y"
+
+
+class TestUploadReferenceRunLifecycle:
+    """An upload reference gets the FND-4275 lifecycle, with a real download."""
+
+    async def test_lands_in_the_credential_dir_owner_only_and_is_removed_with_the_run(
+        self, tmp_path
+    ):
+        import obstore
+        from obstore.store import MemoryStore
+
+        from application_sdk.execution._temporal import run_scope
+        from application_sdk.infrastructure.context import (
+            InfrastructureContext,
+            set_infrastructure,
+        )
+
+        store = MemoryStore()
+        obstore.put(store, _UPLOAD_KEY, b"\x05\x02keytab-bytes")
+        set_infrastructure(InfrastructureContext(storage=store))  # type: ignore[arg-type]
+        run = ("example-workflow", "example-run")
+
+        with patch.object(run_scope, "_current_run_key", return_value=run):
+            d = credential_utils.credential_dir()
+            result = await resolve_credential_file(
+                _UPLOAD_REF, "hiveadmin.keytab", d, raise_on_error=True
+            )
+
+        assert result == os.path.join(d, "hiveadmin.keytab")
+        assert open(result, "rb").read() == b"\x05\x02keytab-bytes"
+        if os.name == "posix":
+            assert os.stat(result).st_mode & 0o777 == 0o600
+            assert os.stat(d).st_mode & 0o777 == 0o700
+
+        results = await run_scope._remove_run_credential_dirs(run)
+
+        assert results == {str(d): True}
+        assert not os.path.lexists(d)
 
 
 class TestHandlerScopedCleanup:

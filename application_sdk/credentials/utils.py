@@ -15,7 +15,7 @@ from application_sdk._context_errors import ObjectStoreNotConfiguredError
 from application_sdk._install import api_only_install, worker_only_missing
 from application_sdk._logging import get_logger
 from application_sdk._runtime.offload import run_in_thread
-from application_sdk.common.utils import download_file_from_upload_response
+from application_sdk.common.utils import _download_upload, _upload_response_key
 from application_sdk.constants import DEPLOYMENT_OBJECT_STORE_NAME, TEMPORARY_PATH
 from application_sdk.credentials.extra import (  # re-exported; ships in the api distribution
     parse_credentials_extra,
@@ -208,10 +208,8 @@ async def resolve_credential_file(
                   an ``objectstore://`` prefixed key, or a raw base64-encoded
                   string. Empty or whitespace-only means the field was
                   not supplied.
-        filename: Destination filename used for the base64 and ``objectstore://``
-                  branches (e.g. ``"keytab.keytab"``, ``"krb5.conf"``,
-                  ``"ca_cert.pem"``). Ignored for the Atlan upload branch —
-                  the filename there is derived from the upload key.
+        filename: Destination filename (e.g. ``"keytab.keytab"``,
+                  ``"krb5.conf"``, ``"ca_cert.pem"``), for every branch.
         dest_dir: Where the file goes. Every file lands in a private,
                   owner-only (0700) directory, so two connections resolving
                   the same ``filename`` never share a path:
@@ -237,7 +235,7 @@ async def resolve_credential_file(
 
     Returns:
         Path to the resolved file on disk, ``<private dir>/<filename>``, for
-        the ``objectstore://`` and base64 branches. Without a
+        every branch. Without a
         :class:`CredentialDir`, it is a different path on every call. The
         file is owner-only (0600) and appears at that path complete, never
         half-written. Inside a handler call the directory is removed when the
@@ -252,14 +250,17 @@ async def resolve_credential_file(
         CredentialParseError: ``raise_on_error`` and ``value`` is an invalid
             ``objectstore://`` key or not valid base64, or ``filename`` is not
             a bare file name (it has a path separator, or is ``.``/``..``).
+            For an Atlan upload reference, a bad ``filename`` raises in
+            either mode.
         FileExistsError: ``raise_on_error`` and ``dest_dir`` is a
             :class:`CredentialDir` that already holds ``filename``.
         PermissionError: ``raise_on_error`` and ``dest_dir`` is a
             :class:`CredentialDir` that :func:`credential_dir` did not make
             in this process, or whose directory has already been removed
             (for example one forged around a shared path).
-        Exception: Failures downloading an Atlan upload reference propagate
-            in either mode, as they always have; with ``raise_on_error``,
+        Exception: Failures resolving an Atlan upload reference (a missing
+            ``key``, the download, ``FileExistsError``, ``PermissionError``)
+            propagate in either mode, as download failures always have; with ``raise_on_error``,
             failures downloading from the customer object store or writing
             the file propagate too, with their own types.
     """
@@ -294,9 +295,9 @@ async def resolve_credential_file(
         return None
 
     # 1. Atlan upload object store — JSON reference from the UI file picker.
-    #    Download failures here have always propagated, in both modes.
+    #    Failures here have always propagated, in both modes.
     if _is_upload_reference(value):
-        return await download_file_from_upload_response(value)
+        return await _resolve_upload_reference(value, filename, dest_dir)
 
     try:
         return await _resolve_credential_file_content(value.strip(), filename, dest_dir)
@@ -320,6 +321,41 @@ def _is_upload_reference(value: str) -> bool:
     return isinstance(parsed, dict) and ("key" in parsed or "fileKey" in parsed)
 
 
+async def _resolve_upload_reference(
+    value: str, filename: str, dest_dir: CredentialDir | str | None
+) -> str:
+    """Download an Atlan upload reference into this call's private directory.
+
+    The same lifecycle as the other two branches: the file lands at
+    ``<private dir>/<filename>``, owner-only, and the directory is tracked for
+    removal. Downloading to the upload key's own path under
+    ``TEMPORARY_PATH`` instead left every run's keytab in one shared,
+    world-readable place that no cleanup reached.
+
+    Raises:
+        CredentialParseError: ``filename`` is not a bare file name.
+        JsonParseError, ResponseKeyMissingError: *value* has no usable ``key``.
+    """
+    key = _upload_response_key(value)
+    _require_bare_filename(filename)
+    call_dir, owned = _call_dir_for(dest_dir)
+    file_path = _reserve_file_path(call_dir, filename)
+    try:
+        # download_file_chunked stages into an owner-only (0600) part file and
+        # publishes it over the reservation with os.replace, so the file is
+        # owner-only and never partial.
+        await _download_upload(key, file_path)
+    except BaseException:
+        await run_in_thread(_discard, call_dir, file_path, owned)
+        raise
+    logger.info(
+        "Resolved credential file from upload store: key=%s path=%s",
+        key,
+        file_path,
+    )
+    return file_path
+
+
 async def _resolve_credential_file_content(
     stripped: str, filename: str, dest_dir: CredentialDir | str | None
 ) -> str:
@@ -334,14 +370,7 @@ async def _resolve_credential_file_content(
         CredentialParseError,
     )
 
-    # The file must land inside this call's own directory: a separator or a
-    # dot segment would write it beside, or above, where cleanup looks.
-    if not _is_bare_filename(filename):
-        raise CredentialParseError(
-            "Invalid credential file name (empty, '.', '..', or contains a "
-            "path separator)",
-            credential_name=filename,
-        )
+    _require_bare_filename(filename)
 
     # 2. Customer's DEPLOYMENT object store — explicit objectstore:// prefix.
     #    Intended for non-secret companion files (krb5.conf, public CA certs)
@@ -418,6 +447,28 @@ async def _resolve_credential_file_content(
         filename,
     )
     return file_path
+
+
+def _require_bare_filename(filename: str) -> None:
+    """Refuse a *filename* that is a path.
+
+    The file must land inside this call's own directory: a separator or a
+    dot segment would write it beside, or above, where cleanup looks.
+
+    Raises:
+        CredentialParseError: *filename* is empty, ``.``/``..``, or has a
+            path separator.
+    """
+    if not _is_bare_filename(filename):
+        from application_sdk.credentials.errors import (  # noqa: PLC0415 — circular: credentials/__init__.py loads sibling modules
+            CredentialParseError,
+        )
+
+        raise CredentialParseError(
+            "Invalid credential file name (empty, '.', '..', or contains a "
+            "path separator)",
+            credential_name=filename,
+        )
 
 
 def _is_bare_filename(filename: str) -> bool:
