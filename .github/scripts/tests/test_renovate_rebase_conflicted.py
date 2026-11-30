@@ -9,11 +9,19 @@ import pytest
 import renovate_rebase_conflicted as backstop
 
 
-def pr(repo: str, mergeable: str = "CONFLICTING", branch: str = "renovate/x") -> dict:
+def pr(
+    repo: str,
+    mergeable: str = "CONFLICTING",
+    branch: str = "renovate/x",
+    archived: bool | None = False,
+) -> dict:
+    repository: dict[str, object] = {"nameWithOwner": repo}
+    if archived is not None:
+        repository["isArchived"] = archived
     return {
         "mergeable": mergeable,
         "headRefName": branch,
-        "repository": {"nameWithOwner": repo},
+        "repository": repository,
     }
 
 
@@ -81,6 +89,23 @@ class TestConflictedRepos:
     def test_application_sdk_is_never_a_target(self):
         # Excluded from the runner's own discovery: Mend serves it.
         assert backstop.conflicted_repos([pr("atlanhq/application-sdk")]) == []
+
+    def test_archived_repos_are_never_targets(self):
+        # PR search still returns an archived repo's open PRs; discovery's
+        # `gh repo list --no-archived` never would. Allowlisted repos included.
+        assert backstop.conflicted_repos(
+            [
+                pr("atlanhq/atlan-app-template", archived=True),
+                pr("atlanhq/a-app", archived=True),
+                pr("atlanhq/b-app"),
+            ]
+        ) == ["atlanhq/b-app"]
+
+    def test_unknown_archive_state_is_not_a_target(self):
+        assert backstop.conflicted_repos([pr("atlanhq/a-app", archived=None)]) == []
+
+    def test_archived_field_is_requested(self):
+        assert "isArchived" in backstop._FIELDS
 
     def test_malformed_nodes_are_skipped(self):
         assert backstop.conflicted_repos([{}, None, {"mergeable": "CONFLICTING"}]) == []

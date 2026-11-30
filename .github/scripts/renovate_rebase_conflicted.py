@@ -55,8 +55,9 @@ import json
 import os
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
+from typing import cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -71,7 +72,7 @@ BUSY_STATUSES = ("queued", "in_progress")
 _FIELDS = """
 mergeable
 headRefName
-repository { nameWithOwner }
+repository { nameWithOwner isArchived }
 """
 
 Runner = Callable[..., subprocess.CompletedProcess]
@@ -130,15 +131,31 @@ def search_query(org: str) -> str:
     return f"org:{org} is:pr is:open author:{FLEET_AUTHOR}"
 
 
-def conflicted_repos(prs: list[dict]) -> list[str]:
-    """Sorted, de-duplicated repos with at least one conflicted Renovate PR."""
+def conflicted_repos(prs: Sequence[object]) -> list[str]:
+    """Sorted, de-duplicated repos with at least one conflicted Renovate PR.
+
+    Only repos the search reports as not archived count. Discovery lists fleet
+    repos with ``gh repo list --no-archived``; this path takes its repos from PR
+    search instead, where an archived repo's open PRs still appear, so it has to
+    apply the same condition itself. A node without ``isArchived: false`` is
+    dropped: an unanswered check must not admit a repo.
+    """
     repos: set[str] = set()
-    for pr in prs:
-        if not isinstance(pr, dict) or pr.get("mergeable") != "CONFLICTING":
+    for node in prs:
+        if not isinstance(node, dict):
+            continue
+        pr = cast("dict[str, object]", node)
+        if pr.get("mergeable") != "CONFLICTING":
             continue
         if not str(pr.get("headRefName") or "").startswith("renovate/"):
             continue
-        repo = (pr.get("repository") or {}).get("nameWithOwner")
+        repo_node = pr.get("repository")
+        if not isinstance(repo_node, dict):
+            continue
+        repository = cast("dict[str, object]", repo_node)
+        if repository.get("isArchived") is not False:
+            continue
+        repo = repository.get("nameWithOwner")
         if isinstance(repo, str) and repo and repo not in EXCLUDE_REPOS:
             repos.add(repo)
     return sorted(repos)
