@@ -39,6 +39,49 @@ from application_sdk._logging import get_logger
 
 _logger = get_logger(__name__)
 
+__all__ = [
+    "AssetNotFound",
+    "BiDefinitionUnavailable",
+    "BiReferenceAmbiguous",
+    "BiReferenceUnresolved",
+    "BiUpstreamExcludedByFilter",
+    "BiUpstreamNotExtracted",
+    "CacheMiss",
+    "ColumnProcessNullQualifiedName",
+    "ConnectorLimitation",
+    "CustomSqlEmptyQuery",
+    "CustomSqlNoTablesParsed",
+    "CustomSqlParserFailure",
+    "CustomSqlTableUnparsed",
+    "EdgeBuildFailed",
+    "GapCategory",
+    "GenericConnectionType",
+    "LineageDisabledBySetting",
+    "LineageReason",
+    "MissingMetadata",
+    "NoSearchableDialect",
+    "NoUpstreamData",
+    "NoUpstreamTables",
+    "NonSqlSource",
+    "ObservabilityDisabled",
+    "ParserFailure",
+    "ProcessMappingFailure",
+    "ReasonCategory",
+    "ReasonRegistry",
+    "RelationshipFallback",
+    "SDK_REASONS",
+    "TemplatedSqlUnresolved",
+    "UninstrumentedPath",
+    "UnsupportedSourceFeature",
+    "UpstreamAmbiguous",
+    "UpstreamIdentityTooSparse",
+    "UpstreamNotInAtlan",
+    "UpstreamTableNameMissing",
+    "UpstreamTypeNotRequested",
+    "Verdict",
+]
+
+
 _CODE_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 

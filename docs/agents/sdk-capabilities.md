@@ -31,7 +31,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 55 |
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
-| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 226 |
+| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 236 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
@@ -8016,6 +8016,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `Assessment`
 
 - **Import:** `from application_sdk.observability.lineage import Assessment`
+- **Also importable from:** `application_sdk.observability.lineage.assessment`
 - **Signature:** `class Assessment(verdict: Verdict, reason: type[LineageReason] | None = None, basis: str = 'default')`
 - **Summary:** One asset's verdict and, when lineage is missing or partial, why.
 - **Defined in:** `application_sdk/observability/lineage/assessment.py`
@@ -8023,6 +8024,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `AssetNotFound`
 
 - **Import:** `from application_sdk.observability.lineage import AssetNotFound`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class AssetNotFound`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8074,6 +8076,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `BiDefinitionUnavailable`
 
 - **Import:** `from application_sdk.observability.lineage import BiDefinitionUnavailable`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class BiDefinitionUnavailable`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8081,6 +8084,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `BiReferenceAmbiguous`
 
 - **Import:** `from application_sdk.observability.lineage import BiReferenceAmbiguous`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class BiReferenceAmbiguous`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8088,6 +8092,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `BiReferenceUnresolved`
 
 - **Import:** `from application_sdk.observability.lineage import BiReferenceUnresolved`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class BiReferenceUnresolved`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8095,6 +8100,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `BiUpstreamExcludedByFilter`
 
 - **Import:** `from application_sdk.observability.lineage import BiUpstreamExcludedByFilter`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class BiUpstreamExcludedByFilter`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8102,6 +8108,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `BiUpstreamNotExtracted`
 
 - **Import:** `from application_sdk.observability.lineage import BiUpstreamNotExtracted`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class BiUpstreamNotExtracted`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8109,6 +8116,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `CacheMiss`
 
 - **Import:** `from application_sdk.observability.lineage import CacheMiss`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class CacheMiss`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8116,6 +8124,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `ColumnProcessNullQualifiedName`
 
 - **Import:** `from application_sdk.observability.lineage import ColumnProcessNullQualifiedName`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class ColumnProcessNullQualifiedName`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8123,6 +8132,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `ConnectorLimitation`
 
 - **Import:** `from application_sdk.observability.lineage import ConnectorLimitation`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class ConnectorLimitation`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8166,6 +8176,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `CoverageCounts`
 
 - **Import:** `from application_sdk.observability.lineage import CoverageCounts`
+- **Also importable from:** `application_sdk.observability.lineage.assessment`
 - **Signature:** `class CoverageCounts(verdicts: Counter[Verdict] = Counter(), ...)`
 - **Summary:** Run totals. PENDING and VALID_NONE stay out of the coverage rate.
 - **Defined in:** `application_sdk/observability/lineage/assessment.py`
@@ -8204,6 +8215,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `CustomSqlEmptyQuery`
 
 - **Import:** `from application_sdk.observability.lineage import CustomSqlEmptyQuery`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class CustomSqlEmptyQuery`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8211,6 +8223,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `CustomSqlNoTablesParsed`
 
 - **Import:** `from application_sdk.observability.lineage import CustomSqlNoTablesParsed`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class CustomSqlNoTablesParsed`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8218,6 +8231,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `CustomSqlParserFailure`
 
 - **Import:** `from application_sdk.observability.lineage import CustomSqlParserFailure`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class CustomSqlParserFailure`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8225,6 +8239,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `CustomSqlTableUnparsed`
 
 - **Import:** `from application_sdk.observability.lineage import CustomSqlTableUnparsed`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class CustomSqlTableUnparsed`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8240,6 +8255,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `EdgeBuildFailed`
 
 - **Import:** `from application_sdk.observability.lineage import EdgeBuildFailed`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class EdgeBuildFailed`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8263,6 +8279,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `GapCategory`
 
 - **Import:** `from application_sdk.observability.lineage import GapCategory`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class GapCategory`
 - **Summary:** Which stage owns a gap.
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8270,6 +8287,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `GenericConnectionType`
 
 - **Import:** `from application_sdk.observability.lineage import GenericConnectionType`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class GenericConnectionType`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8298,6 +8316,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `LineageDisabledBySetting`
 
 - **Import:** `from application_sdk.observability.lineage import LineageDisabledBySetting`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class LineageDisabledBySetting`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8305,6 +8324,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `LineageReason`
 
 - **Import:** `from application_sdk.observability.lineage import LineageReason`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class LineageReason`
 - **Summary:** Base for every lineage reason. Record a leaf or a subclass, never this.
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8312,6 +8332,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `LineageStatus`
 
 - **Import:** `from application_sdk.observability.lineage import LineageStatus`
+- **Also importable from:** `application_sdk.observability.lineage.assessment`
 - **Signature:** `class LineageStatus`
 - **Summary:** What the app itself did for an asset. Same values as application-sdk#2204.
 - **Defined in:** `application_sdk/observability/lineage/assessment.py`
@@ -8333,6 +8354,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `MissingMetadata`
 
 - **Import:** `from application_sdk.observability.lineage import MissingMetadata`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class MissingMetadata`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8340,6 +8362,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `NonSqlSource`
 
 - **Import:** `from application_sdk.observability.lineage import NonSqlSource`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class NonSqlSource`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8355,6 +8378,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `NoSearchableDialect`
 
 - **Import:** `from application_sdk.observability.lineage import NoSearchableDialect`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class NoSearchableDialect`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8362,6 +8386,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `NoUpstreamData`
 
 - **Import:** `from application_sdk.observability.lineage import NoUpstreamData`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class NoUpstreamData`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8369,6 +8394,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `NoUpstreamTables`
 
 - **Import:** `from application_sdk.observability.lineage import NoUpstreamTables`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class NoUpstreamTables`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8376,6 +8402,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `ObservabilityDisabled`
 
 - **Import:** `from application_sdk.observability.lineage import ObservabilityDisabled`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class ObservabilityDisabled`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8390,6 +8417,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `ParserFailure`
 
 - **Import:** `from application_sdk.observability.lineage import ParserFailure`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class ParserFailure`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8397,6 +8425,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `ProcessMappingFailure`
 
 - **Import:** `from application_sdk.observability.lineage import ProcessMappingFailure`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class ProcessMappingFailure`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8432,6 +8461,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `ReasonCategory`
 
 - **Import:** `from application_sdk.observability.lineage import ReasonCategory`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class ReasonCategory`
 - **Summary:** Why lineage is missing. Frozen at twelve, as in application-sdk#2204.
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8439,6 +8469,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `ReasonRegistry`
 
 - **Import:** `from application_sdk.observability.lineage import ReasonRegistry`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class ReasonRegistry(reasons: Iterable[type[LineageReason]] = ())`
 - **Summary:** Code -> reason class for one app: the SDK's reasons plus the app's own.
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8453,6 +8484,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `RefOutcome`
 
 - **Import:** `from application_sdk.observability.lineage import RefOutcome`
+- **Also importable from:** `application_sdk.observability.lineage.assessment`
 - **Signature:** `class RefOutcome`
 - **Summary:** What the asset lookup did with one ref (stage 2).
 - **Defined in:** `application_sdk/observability/lineage/assessment.py`
@@ -8460,6 +8492,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `RelationshipFallback`
 
 - **Import:** `from application_sdk.observability.lineage import RelationshipFallback`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class RelationshipFallback`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8516,6 +8549,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `TemplatedSqlUnresolved`
 
 - **Import:** `from application_sdk.observability.lineage import TemplatedSqlUnresolved`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class TemplatedSqlUnresolved`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8538,6 +8572,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `UninstrumentedPath`
 
 - **Import:** `from application_sdk.observability.lineage import UninstrumentedPath`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class UninstrumentedPath`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8552,6 +8587,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `UnsupportedSourceFeature`
 
 - **Import:** `from application_sdk.observability.lineage import UnsupportedSourceFeature`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class UnsupportedSourceFeature`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8559,6 +8595,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `UpstreamAmbiguous`
 
 - **Import:** `from application_sdk.observability.lineage import UpstreamAmbiguous`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class UpstreamAmbiguous`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8566,6 +8603,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `UpstreamIdentityTooSparse`
 
 - **Import:** `from application_sdk.observability.lineage import UpstreamIdentityTooSparse`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class UpstreamIdentityTooSparse`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8573,6 +8611,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `UpstreamNotInAtlan`
 
 - **Import:** `from application_sdk.observability.lineage import UpstreamNotInAtlan`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class UpstreamNotInAtlan`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8580,6 +8619,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `UpstreamTableNameMissing`
 
 - **Import:** `from application_sdk.observability.lineage import UpstreamTableNameMissing`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class UpstreamTableNameMissing`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8587,6 +8627,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `UpstreamTypeNotRequested`
 
 - **Import:** `from application_sdk.observability.lineage import UpstreamTypeNotRequested`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class UpstreamTypeNotRequested`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8594,6 +8635,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `Verdict`
 
 - **Import:** `from application_sdk.observability.lineage import Verdict`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class Verdict`
 - **Summary:** The per-asset answer.
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -8611,6 +8653,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `assess`
 
 - **Import:** `from application_sdk.observability.lineage import assess`
+- **Also importable from:** `application_sdk.observability.lineage.assessment`
 - **Signature:** `assess(status: LineageStatus, reason: type[LineageReason] | None = None)`
 - **Summary:** Stage-1 verdict from what the app did.
 - **Defined in:** `application_sdk/observability/lineage/assessment.py`
@@ -8629,6 +8672,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** Build an OTel Resource with standard Atlan service attributes.
 - **Defined in:** `application_sdk/observability/utils.py`
 
+#### `canonical_identity_string`
+
+- **Import:** `from application_sdk.observability.lineage.identity import canonical_identity_string`
+- **Signature:** `canonical_identity_string(components: Mapping[str, Any]) -> str`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/lineage/identity.py`
+
 #### `classify`
 
 - **Import:** `from application_sdk.observability.lineage import classify`
@@ -8640,6 +8690,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `components_hash`
 
 - **Import:** `from application_sdk.observability.lineage import components_hash`
+- **Also importable from:** `application_sdk.observability.lineage.identity`
 - **Signature:** `components_hash(components: Mapping[str, Any] | None)`
 - **Summary:** SHA-256 hex of the canonical identity string.
 - **Defined in:** `application_sdk/observability/lineage/identity.py`
@@ -8774,6 +8825,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `funnel_bucket`
 
 - **Import:** `from application_sdk.observability.lineage import funnel_bucket`
+- **Also importable from:** `application_sdk.observability.lineage.funnel`
 - **Signature:** `funnel_bucket(assessment: Assessment)`
 - **Summary:** The lineage-funnel bucket for one asset's verdict, or ``None``.
 - **Defined in:** `application_sdk/observability/lineage/funnel.py`
@@ -9026,6 +9078,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `settle`
 
 - **Import:** `from application_sdk.observability.lineage import settle`
+- **Also importable from:** `application_sdk.observability.lineage.assessment`
 - **Signature:** `settle(assessment: Assessment, outcomes: Sequence[RefOutcome | None])`
 - **Summary:** Fold the lookup's per-ref outcomes into a PENDING asset.
 - **Defined in:** `application_sdk/observability/lineage/assessment.py`
@@ -9318,6 +9371,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/console_sink.py`
 
+#### `EXPECTATION_MISMATCH`
+
+- **Import:** `from application_sdk.observability.lineage.funnel import EXPECTATION_MISMATCH`
+- **Signature:** `EXPECTATION_MISMATCH`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/lineage/funnel.py`
+
 #### `FUNCTION_CALLS_METRIC`
 
 - **Import:** `from application_sdk.observability.decorators.observability_decorator import FUNCTION_CALLS_METRIC`
@@ -9367,9 +9427,17 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
 
+#### `IDENTITY_FIELDS`
+
+- **Import:** `from application_sdk.observability.lineage.identity import IDENTITY_FIELDS`
+- **Signature:** `IDENTITY_FIELDS`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/lineage/identity.py`
+
 #### `IDENTITY_SCHEMA_VERSION`
 
 - **Import:** `from application_sdk.observability.lineage import IDENTITY_SCHEMA_VERSION`
+- **Also importable from:** `application_sdk.observability.lineage.identity`
 - **Signature:** `IDENTITY_SCHEMA_VERSION`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/identity.py`
@@ -9396,12 +9464,33 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/observability.py`
 
+#### `LOOKUP_ALL_SOURCES`
+
+- **Import:** `from application_sdk.observability.lineage.funnel import LOOKUP_ALL_SOURCES`
+- **Signature:** `LOOKUP_ALL_SOURCES`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/lineage/funnel.py`
+
 #### `METRIC_ENRICHMENT_KEYS`
 
 - **Import:** `from application_sdk.observability.utils import METRIC_ENRICHMENT_KEYS`
 - **Signature:** `METRIC_ENRICHMENT_KEYS: tuple[str, ...]`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/utils.py`
+
+#### `NOT_EXTRACTED`
+
+- **Import:** `from application_sdk.observability.lineage.funnel import NOT_EXTRACTED`
+- **Signature:** `NOT_EXTRACTED`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/lineage/funnel.py`
+
+#### `NOT_PUBLISHED`
+
+- **Import:** `from application_sdk.observability.lineage.funnel import NOT_PUBLISHED`
+- **Signature:** `NOT_PUBLISHED`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/lineage/funnel.py`
 
 #### `observability_loop`
 
@@ -9431,6 +9520,20 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/temporal_core_metrics.py`
 
+#### `PARSE_ERROR`
+
+- **Import:** `from application_sdk.observability.lineage.funnel import PARSE_ERROR`
+- **Signature:** `PARSE_ERROR`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/lineage/funnel.py`
+
+#### `PARTIAL_PARSE`
+
+- **Import:** `from application_sdk.observability.lineage.funnel import PARTIAL_PARSE`
+- **Signature:** `PARTIAL_PARSE`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/lineage/funnel.py`
+
 #### `PREFLIGHT_CHECK_EVENT`
 
 - **Import:** `from application_sdk.observability.events import PREFLIGHT_CHECK_EVENT`
@@ -9459,6 +9562,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
 
+#### `PROCESS_NOT_CREATED`
+
+- **Import:** `from application_sdk.observability.lineage.funnel import PROCESS_NOT_CREATED`
+- **Signature:** `PROCESS_NOT_CREATED`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/lineage/funnel.py`
+
 #### `REFS_FILE`
 
 - **Import:** `from application_sdk.observability.lineage.run import REFS_FILE`
@@ -9477,6 +9587,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `SDK_REASONS`
 
 - **Import:** `from application_sdk.observability.lineage import SDK_REASONS`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `SDK_REASONS: tuple[type[LineageReason], ...]`
 - **Summary:** Every reason the SDK ships: the generic reasons first, then the sub-reasons.
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
@@ -9508,6 +9619,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `SIZING_SCHEMA_VERSION`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/sizing_sink.py`
+
+#### `SOURCE_SPECIFIC`
+
+- **Import:** `from application_sdk.observability.lineage.funnel import SOURCE_SPECIFIC`
+- **Signature:** `SOURCE_SPECIFIC`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/lineage/funnel.py`
 
 #### `SQL_SYSTEM_SCHEMAS`
 

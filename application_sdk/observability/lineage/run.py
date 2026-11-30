@@ -117,6 +117,30 @@ def classify(
     )
 
 
+def _recorded_columns(recorded: Recorded, assessment: Assessment) -> dict[str, Any]:
+    """What the recorder held for the asset, as row keys (absent when empty)."""
+    out: dict[str, Any] = {}
+    # The code string as recorded, so one the registry doesn't know stays visible.
+    codes = recorded.unusable or recorded.missing
+    if (
+        codes
+        and assessment.verdict is Verdict.MISSING
+        and assessment.reason is UninstrumentedPath
+    ):
+        out["recordedCode"] = codes[0]
+    for key, value in (
+        ("failedAttempts", list(recorded.missing)),
+        ("partialFailures", list(recorded.partial)),
+        ("unusable", list(recorded.unusable)),
+        ("reasonDetails", recorded.details),
+        ("attributes", recorded.attributes),
+        ("fieldReasons", dict(recorded.field_missing)),
+    ):
+        if value:
+            out[key] = value
+    return out
+
+
 def _row(
     asset: DerivedAsset,
     recorded: Recorded | None,
@@ -145,23 +169,7 @@ def _row(
     if asset.attributes:
         row["entityAttributes"] = asset.attributes
     if recorded is not None:
-        # The code string as recorded, so one the registry doesn't know stays visible.
-        if assessment.verdict is Verdict.MISSING:
-            codes = recorded.unusable or recorded.missing
-            if codes and assessment.reason is UninstrumentedPath:
-                row["recordedCode"] = codes[0]
-        if recorded.missing:
-            row["failedAttempts"] = list(recorded.missing)
-        if recorded.partial:
-            row["partialFailures"] = list(recorded.partial)
-        if recorded.unusable:
-            row["unusable"] = list(recorded.unusable)
-        if recorded.details:
-            row["reasonDetails"] = recorded.details
-        if recorded.attributes:
-            row["attributes"] = recorded.attributes
-        if recorded.field_missing:
-            row["fieldReasons"] = dict(recorded.field_missing)
+        row.update(_recorded_columns(recorded, assessment))
     return row
 
 
