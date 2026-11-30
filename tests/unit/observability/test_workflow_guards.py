@@ -300,7 +300,7 @@ class TestSyncFlushWorkflowGuard:
         """
         with (
             mock.patch(f"{_LOG_MODULE}.in_temporal_workflow", return_value=True),
-            mock.patch(f"{_LOG_MODULE}.asyncio.new_event_loop") as new_loop,
+            mock.patch(f"{_LOG_MODULE}._new_event_loop") as new_loop,
         ):
             logger_adapter._sync_flush()
 
