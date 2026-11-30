@@ -283,11 +283,14 @@ async def test_run_query_with_error(
         Exception("Simulated query failure"),  # Simulate error from `fetchmany`
     ]
 
-    # Run run_query and collect all results
+    # A driver failure is wrapped as the async client wraps it (FND-5236):
+    # retryable, with the driver error as its cause.
     results: list[dict[str, str]] = []
-    with pytest.raises(Exception, match="Simulated query failure"):
+    with pytest.raises(SqlPandasResultError) as exc_info:
         async for batch in sql_client.run_query(query):
             results.extend(batch)
+    assert str(exc_info.value.__cause__) == "Simulated query failure"
+    assert exc_info.value.effective_retryable is True
 
 
 @given(connection_string=sql_connection_string_strategy)
@@ -412,10 +415,12 @@ async def test_run_query_error_property_based(
             Exception(f"Simulated {error_type}"),
         ]
 
-        # Run run_query and expect it to raise an exception
-        with pytest.raises(Exception, match=f"Simulated {error_type}"):
+        # Every driver error is wrapped the same way, whatever its kind
+        with pytest.raises(SqlPandasResultError) as exc_info:
             async for _ in sql_client.run_query(query):
                 pass
+        assert str(exc_info.value.__cause__) == f"Simulated {error_type}"
+        assert exc_info.value.effective_retryable is True
 
 
 @pytest.fixture

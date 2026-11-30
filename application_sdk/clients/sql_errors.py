@@ -218,8 +218,8 @@ class SqlDuplicateColumnError(InternalError):
     Each row is a dict keyed by column name, so a repeated name would keep only
     the last value under that key and drop the others without a trace: a join
     that selects ``t.name`` and ``c.name`` without aliases would come back with
-    one ``name``. The sync client lower-cases names first, so ``Id`` and ``ID``
-    collide there too. Alias the columns so every name is distinct.
+    one ``name``. Both clients lower-case names first, so ``Id`` and ``ID``
+    collide too. Alias the columns so every name is distinct.
     """
 
     code: ClassVar[str] = "INTERNAL_SQL_DUPLICATE_COLUMN"
