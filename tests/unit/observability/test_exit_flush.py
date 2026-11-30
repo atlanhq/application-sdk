@@ -23,6 +23,7 @@ import pytest
 
 from application_sdk.observability import background_loop
 from application_sdk.observability import observability as observability_module
+from tests.unit.private_stdlib import private_stdlib
 
 _FAILURE_MARKERS = (
     "Traceback",
@@ -329,9 +330,12 @@ class TestThreadsafeCallsAtExit:
             pass
 
         policy_loop = PolicyLoop()
-        monkeypatch.setattr(asyncio, "new_event_loop", lambda: policy_loop)
         try:
-            assert background_loop._new_event_loop() is policy_loop
+            with private_stdlib(background_loop, "asyncio") as local_asyncio:
+                monkeypatch.setattr(
+                    local_asyncio, "new_event_loop", lambda: policy_loop
+                )
+                assert background_loop._new_event_loop() is policy_loop
             assert type(policy_loop) is PolicyLoop
         finally:
             policy_loop.close()
