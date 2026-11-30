@@ -16588,7 +16588,7 @@ Strongly-typed Pydantic models for SDK methods. Contracts in `application_sdk.co
   - `metrics: dict[str, Any] | None` — Metrics collected by the OutputInterceptor (e.g. assets-extracted).
   - `artifacts: dict[str, Any] | None` — Artifact references collected by the OutputInterceptor.
   - `workflow_id: str` `= ''`
-  - `success: bool` `= False`
+  - `success: bool` `= False` — Whether the run succeeded; derived from ``status`` and ``error`` when unset.
   - `databases_extracted: int` `= 0`
   - `schemas_extracted: int` `= 0`
   - `tables_extracted: int` `= 0`
@@ -16955,7 +16955,7 @@ Strongly-typed Pydantic models for SDK methods. Contracts in `application_sdk.co
   - `metrics: dict[str, Any] | None` — Metrics collected by the OutputInterceptor (e.g. assets-extracted).
   - `artifacts: dict[str, Any] | None` — Artifact references collected by the OutputInterceptor.
   - `workflow_id: str` `= ''`
-  - `success: bool` `= False`
+  - `success: bool` `= False` — Whether the run succeeded; derived from ``status`` and ``error`` when unset.
   - `databases_extracted: int` `= 0`
   - `schemas_extracted: int` `= 0`
   - `tables_extracted: int` `= 0`
