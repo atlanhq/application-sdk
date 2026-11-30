@@ -20,6 +20,7 @@ from application_sdk.constants import (
 )
 from application_sdk.observability.background_loop import (  # noqa: F401 — re-exported (named here before FND-4918)
     BackgroundTask,
+    _register_exit_flush,
 )
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.observability.models import MetricRecord
@@ -134,10 +135,15 @@ class AtlanMetricsAdapter(AtlanObservability[MetricRecord]):
                 self._objectstore_reader = create_objectstore_metric_reader()
                 readers.append(self._objectstore_reader)
 
+            # Shut down by the observability exit flush, not OTel's own atexit
+            # handler: the object-store reader's last export uploads, and at
+            # atexit the thread pools that upload needs are already closed.
             self.meter_provider = MeterProvider(
                 resource=resource,
                 metric_readers=readers,
+                shutdown_on_exit=False,
             )
+            _register_exit_flush(self.meter_provider.shutdown)
             metrics.set_meter_provider(self.meter_provider)
             self.meter = self.meter_provider.get_meter(SERVICE_NAME)
             self._otel_metrics_enabled = True
