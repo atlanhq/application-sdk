@@ -45,8 +45,10 @@ class DaprNotDetectedError(DependencyUnavailableError):
     code: ClassVar[str] = "DEPENDENCY_UNAVAILABLE_DAPR_SIDECAR"
     message: str = (
         "Dapr sidecar not detected (DAPR_HTTP_PORT not set). "
-        "Run 'poe start-deps' to start local Dapr + Temporal, "
-        "or set DAPR_HTTP_PORT if running daprd manually."
+        "For local development, run the app with run_dev_combined(), "
+        "which starts its own Dapr and Temporal. To run against a daprd "
+        "you started yourself, set DAPR_HTTP_PORT and DAPR_GRPC_PORT in "
+        "the environment of the app process."
     )
     service: str | None = "dapr"
 

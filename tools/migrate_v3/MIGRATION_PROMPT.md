@@ -738,9 +738,9 @@ python -m tools.migrate_v3.check_migration src/
 # 3. Run the connector's own test suite:
 uv run pytest tests/
 
-# 4. Smoke-test locally (requires Dapr + Temporal running):
-uv run poe start-deps
-python -m my_connector.main
+# 4. Smoke-test locally: run the connector's run_dev.py, whose
+#    run_dev_combined() starts its own embedded Dapr and Temporal:
+uv run python run_dev.py
 ```
 
 All `check_migration` FAIL items must be resolved before the migration is

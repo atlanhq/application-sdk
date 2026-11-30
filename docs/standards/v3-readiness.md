@@ -152,7 +152,7 @@ Mismatches mean the SDK serves something different from what the repo committed 
 uv run pytest tests/unit tests/integration
 ```
 
-Unit tests must pass without Dapr or Temporal running. Integration tests may spin up the dev Temporal + Dapr stack via `uv run poe start-deps`.
+Unit tests must pass without Dapr or Temporal running. Integration tests need no external Temporal server or Dapr sidecar: on SDK 3.13+ the app runs on the SDK's embedded dev runtime, as `run_dev_combined()` does.
 
 ---
 
