@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import fields
-from typing import cast
+from typing import Any, cast
 
 import e2e_tenant_app as app
 import pytest
@@ -1206,3 +1206,29 @@ def test_install_step_timeout_leaves_room_for_the_restore(jobs: _Jobs) -> None:
     restore_minutes = int(str(_restore_step(jobs)["timeout-minutes"]))
     job_minutes = int(str(jobs["prepare-tenant"]["timeout-minutes"]))
     assert _PRE_INSTALL_MINUTES + install_minutes + restore_minutes <= job_minutes
+
+
+def test_prepare_tenant_connects_twingate_before_touching_the_tenant(
+    jobs: dict,
+) -> None:
+    # FND-5584: the e2e tenants are behind the VPN; a runner IP gets Cloudflare's
+    # 403 on the install's first call. The tunnel is required (no fallback) and
+    # sits between the resolve (its probe target) and the install.
+    job = cast("dict[str, Any]", jobs["prepare-tenant"])
+    steps = cast("list[dict[str, Any]]", job["steps"])
+    names: list[str] = [str(s.get("name", "")) for s in steps]
+    tg = next(
+        i for i, s in enumerate(steps) if "twingate-connect" in str(s.get("uses", ""))
+    )
+    twingate = steps[tg]
+    assert "if" not in twingate
+    assert "continue-on-error" not in twingate
+    assert twingate["with"]["service-key"] == "${{ secrets.TWINGATE_SHARED_KEY }}"
+    assert twingate["with"]["mothership-url"] == "${{ env.ATLAN_BASE_URL }}"
+    assert twingate["timeout-minutes"] < job["timeout-minutes"]
+    assert names.index("Resolve e2e tenant for this cloud") < tg
+    assert tg < names.index("Install the app under test")
+    assert tg < names.index("Restore the previous version")
+
+    checkout = next(s for s in steps if s.get("name") == "Fetch SDK CI scripts")
+    assert ".github/actions/twingate-connect" in checkout["with"]["sparse-checkout"]

@@ -720,7 +720,9 @@ jobs:
         with:
           repository: atlanhq/application-sdk
           ref: ${{ job.workflow_sha }}
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            .github/actions/twingate-connect
           sparse-checkout-cone-mode: false
           path: application-sdk-scripts
           persist-credentials: false
@@ -772,6 +774,24 @@ jobs:
             --fallback-client-secret "$FALLBACK_SDR_CLIENT_SECRET" \
             --fallback-api-key "$FALLBACK_ATLAN_API_KEY" \
             >> "$GITHUB_ENV"
+
+      # The e2e tenants sit behind the VPN (FND-5584): Cloudflare answers 403
+      # to anything that is not a VPN egress IP, and a GitHub-hosted runner's
+      # IP is never one. The install's first call, the OAuth token mint, failed
+      # that way on every cloud. So the tunnel is up before any step below
+      # touches the tenant (install, restore).
+      #
+      # Required, not continue-on-error: unlike the dataforge path there is no
+      # hermetic fallback for the tenant itself. A failed connect fails here
+      # with the cause in the error, instead of as a 403 inside the install.
+      # It follows the resolve step because the probe target is the resolved
+      # tenant: a connected client alone does not prove the tenant is routed.
+      - name: Connect to Twingate (e2e tenant)
+        timeout-minutes: 8
+        uses: ./application-sdk-scripts/.github/actions/twingate-connect
+        with:
+          service-key: ${{ secrets.TWINGATE_SHARED_KEY }}
+          mothership-url: ${{ env.ATLAN_BASE_URL }}
 
       # Reject a tenant we cannot scope a release to, HERE — before atlan.yaml is
       # parsed and before anything is published. The resolver only exports
@@ -1084,7 +1104,6 @@ jobs:
       # See the integration job: needed as env for the step-level `if:` gates.
       E2E_SOURCE_ENV_JSON: ${{ secrets.E2E_SOURCE_ENV_JSON }}
       DATAFORGE_RESOURCE_ID: ${{ secrets.DATAFORGE_RESOURCE_ID }}
-      HAS_TWINGATE_KEY: ${{ secrets.TWINGATE_SHARED_KEY != '' }}
     steps:
       - name: distinct-id ${{ inputs.distinct-id }}
         if: inputs.distinct-id != ''
@@ -1196,40 +1215,40 @@ jobs:
           python3 application-sdk-scripts/.github/scripts/export_extra_env.py \
             --json "$E2E_SOURCE_ENV_JSON" >> "$GITHUB_ENV"
 
-      # ── source resolution (FND-205) ───────────────────────────────────────
-      # Precedence is REPO-CREDS-FIRST, to keep the VPN off the hot path: when
-      # the caller provides E2E_SOURCE_ENV_JSON (repo creds, exported above),
-      # the whole dataforge chain self-skips — every step gates on
-      # `E2E_SOURCE_ENV_JSON == ''` — so no VPN is dialled. Only with NO repo
-      # creds does an opted-in leg (dataforge-datasource set) fetch from
-      # dataforge over the VPN. Every dataforge step is continue-on-error — when
-      # the fetch cannot complete (VPN, binding, dataforge down), the connector's
-      # hermetic source carries the run instead of failing it.
+      # ── Twingate (FND-5584) ───────────────────────────────────────────────
+      # The e2e tenants sit behind the VPN: Cloudflare answers 403 to anything
+      # that is not a VPN egress IP, and a GitHub-hosted runner's IP is never
+      # one. Every leg talks to its tenant (the sdr-e2e worker connects to it,
+      # the harness triggers the run and reads results back through it), so
+      # every leg dials Twingate, not only the dataforge path it used to be
+      # gated on. Required, not continue-on-error: there is no hermetic
+      # fallback for the tenant itself, so a failed connect fails here with the
+      # cause named rather than as a 403 deep in sdr-e2e.
       #
-      # dataforge's api host and the provisioned sources admit only the VPN
-      # egress IPs, reached over Twingate from the job.workflow_sha sparse
-      # checkout — same provenance pinning as the scripts. The health probe
-      # targets the dataforge api host — the thing this tunnel actually has
-      # to reach.
-      - name: Connect to Twingate (dataforge path)
-        id: twingate
-        if: inputs.dataforge-datasource != '' && env.E2E_SOURCE_ENV_JSON == '' && env.HAS_TWINGATE_KEY == 'true'
-        continue-on-error: true
+      # It follows the tenant resolve because the probe target is this leg's
+      # resolved tenant: a connected client alone does not prove the tenant is
+      # routed. resubnet-docker because the worker runs under docker compose on
+      # the runner, and Atlan's internal ranges overlap Docker's default bridge
+      # once they route via tun0. The same tunnel then carries the dataforge
+      # fetch below (dataforge's api host and provisioned sources admit only
+      # the VPN egress IPs too), so that path no longer dials its own.
+      - name: Connect to Twingate (e2e tenant and dataforge)
         timeout-minutes: 8
         uses: ./application-sdk-scripts/.github/actions/twingate-connect
         with:
           service-key: ${{ secrets.TWINGATE_SHARED_KEY }}
-          mothership-url: https://api.dataforge.atlan.dev
+          mothership-url: ${{ env.ATLAN_BASE_URL }}
           resubnet-docker: "true"
-      - name: Clean up after a stopped Twingate step
-        if: inputs.dataforge-datasource != '' && env.E2E_SOURCE_ENV_JSON == '' && (steps.twingate.outcome == 'failure' || steps.twingate.outcome == 'cancelled')
-        continue-on-error: true
-        run: |
-          set -euo pipefail
-          sudo timeout -k 5 15 twingate stop || true
-          sudo cp /tmp/resolv.conf.pre-twingate /etc/resolv.conf || true
-          sudo rm -f /etc/apt/sources.list.d/twingate.list
-          sudo timeout -k 5 30 dpkg --configure -a || true
+
+      # ── source resolution (FND-205) ───────────────────────────────────────
+      # Precedence is REPO-CREDS-FIRST: when the caller provides
+      # E2E_SOURCE_ENV_JSON (repo creds, exported above), the whole dataforge
+      # chain self-skips — every step gates on `E2E_SOURCE_ENV_JSON == ''`.
+      # Only with NO repo creds does an opted-in leg (dataforge-datasource set)
+      # fetch from dataforge, over the tunnel opened above. Every dataforge step
+      # is continue-on-error — when the fetch cannot complete (binding,
+      # dataforge down), the connector's hermetic source carries the run
+      # instead of failing it.
 
       - name: Fetch connector source credentials from dataforge
         if: inputs.dataforge-datasource != '' && env.E2E_SOURCE_ENV_JSON == ''
