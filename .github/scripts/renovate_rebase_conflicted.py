@@ -24,8 +24,8 @@ What it does
    App authorship alone is NOT the allowlist: ``renovate.yaml``'s ``repos``
    input feeds its matrix directly, bypassing the discovery filter, and a repo
    that has left the fleet can still carry an old fleet-App PR. So each
-   candidate is then checked for fleet membership (``fleet_member``: the
-   ``atlan-*-app`` name, and the shared preset as an exact ``extends`` entry —
+   candidate is then checked for fleet membership (``fleet_member``: a fleet
+   name per ``discover.is_fleet_name``, and the shared preset as an exact ``extends`` entry —
    stricter than discovery's substring test, see ``FLEET_PRESET``) — one read
    per conflicted repo, paid only when something is conflicted.
 2. If any ``renovate.yaml`` run is queued or in progress, it does nothing — a
@@ -53,7 +53,6 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import subprocess
 import sys
 from collections.abc import Callable
@@ -79,8 +78,6 @@ Runner = Callable[..., subprocess.CompletedProcess]
 Fetch = Callable[[str, str, str], list[dict]]
 IsMember = Callable[[str], bool]
 
-_FLEET_NAME = re.compile(discover.DEFAULT_NAME_PATTERN)
-
 # The exact `extends` entry every fleet repo carries — all 83 on 2026-10-07, no
 # variants. Matched as a whole list element, not as a substring of the file:
 # `discover.extends_preset`'s substring test would also admit
@@ -90,7 +87,8 @@ FLEET_PRESET = f"github>atlanhq/{discover.PRESET_MARKER}"
 
 
 def fleet_member(repo: str, run_gh: discover.RunFn) -> bool:
-    """The fleet-membership rule, applied to one repo: an ``atlan-*-app`` name,
+    """The fleet-membership rule, applied to one repo: a fleet name (an
+    ``atlan-*-app`` name or an allowlisted repo, ``discover.is_fleet_name``),
     and a renovate.json whose top-level ``extends`` lists ``FLEET_PRESET``.
 
     Raises (via ``discover.DiscoveryError``) when the config cannot be read for
@@ -98,7 +96,7 @@ def fleet_member(repo: str, run_gh: discover.RunFn) -> bool:
     quietly admit or drop the repo. A config that is not a JSON object is not a
     member — Renovate itself would reject it, so there is nothing to rebase.
     """
-    if not _FLEET_NAME.match(repo.split("/", 1)[-1]):
+    if not discover.is_fleet_name(repo):
         return False
     text = discover.read_renovate_config(repo, run=run_gh)
     if text is None:

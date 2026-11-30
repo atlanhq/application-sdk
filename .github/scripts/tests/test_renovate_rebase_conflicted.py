@@ -157,6 +157,12 @@ class TestFleetMember:
         run_gh, _ = self.gh(0, self.PRESET)
         assert backstop.fleet_member("atlanhq/atlan-foo-app", run_gh)
 
+    def test_the_allowlisted_template_extending_the_preset_is_a_member(self):
+        # FND-5596: atlan-app-template is not named atlan-*-app, but discovery
+        # admits it, so the rebase backstop must reach it too.
+        run_gh, _ = self.gh(0, self.PRESET)
+        assert backstop.fleet_member("atlanhq/atlan-app-template", run_gh)
+
     def test_a_non_fleet_name_is_rejected_without_an_api_call(self):
         run_gh, calls = self.gh(0, self.PRESET)
         assert not backstop.fleet_member("atlanhq/some-service", run_gh)

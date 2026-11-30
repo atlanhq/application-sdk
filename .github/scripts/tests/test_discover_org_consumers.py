@@ -99,6 +99,72 @@ def test_list_candidate_repos_filters_to_app_pattern():
     assert got == ["atlanhq/atlan-mysql-app", "atlanhq/atlan-hello-world-app"]
 
 
+def test_list_candidate_repos_admits_the_allowlisted_template():
+    # FND-5596: the template extends the preset but fails the atlan-*-app
+    # pattern, so only the explicit allowlist brings it in. Its look-alikes and
+    # custom-agent-marketplace stay out.
+    run = _fake_gh(
+        [
+            "atlanhq/atlan-mysql-app",
+            "atlanhq/atlan-app-template",
+            "atlanhq/atlan-app-template-fork",
+            "atlanhq/custom-agent-marketplace",
+            "other-org/atlan-app-template",
+        ],
+        {},
+    )
+    got = doc.list_candidate_repos("atlanhq", doc.DEFAULT_NAME_PATTERN, run=run)
+    assert got == ["atlanhq/atlan-mysql-app", "atlanhq/atlan-app-template"]
+
+
+def test_allowlist_holds_only_the_template():
+    assert doc.FLEET_REPO_ALLOWLIST == frozenset({"atlanhq/atlan-app-template"})
+
+
+def test_allowlisted_template_is_not_injected_when_not_listed():
+    # Archived or renamed: absent from `gh repo list --no-archived`, so absent
+    # from the fleet. The allowlist widens the name test, it adds no repos.
+    run = _fake_gh(["atlanhq/atlan-mysql-app"], {})
+    got = doc.list_candidate_repos("atlanhq", doc.DEFAULT_NAME_PATTERN, run=run)
+    assert got == ["atlanhq/atlan-mysql-app"]
+
+
+def test_discover_fleet_includes_template_that_extends_the_preset():
+    preset = json.dumps({"extends": [f"github>atlanhq/{MARKER}"]})
+    run = _fake_gh(
+        ["atlanhq/atlan-mysql-app", "atlanhq/atlan-app-template"],
+        {"atlanhq/atlan-mysql-app": preset, "atlanhq/atlan-app-template": preset},
+    )
+    got = doc.discover_fleet(
+        "atlanhq", doc.DEFAULT_NAME_PATTERN, MARKER, set(), run=run
+    )
+    assert got == ["atlanhq/atlan-app-template", "atlanhq/atlan-mysql-app"]
+
+
+@pytest.mark.parametrize("config", [None, '{"extends": ["config:recommended"]}'])
+def test_discover_fleet_drops_template_that_does_not_extend_the_preset(config):
+    preset = json.dumps({"extends": [f"github>atlanhq/{MARKER}"]})
+    configs = {"atlanhq/atlan-mysql-app": preset}
+    if config is not None:
+        configs["atlanhq/atlan-app-template"] = config
+    run = _fake_gh(["atlanhq/atlan-mysql-app", "atlanhq/atlan-app-template"], configs)
+    got = doc.discover_fleet(
+        "atlanhq", doc.DEFAULT_NAME_PATTERN, MARKER, set(), run=run
+    )
+    assert got == ["atlanhq/atlan-mysql-app"]
+
+
+def test_is_fleet_name_reads_pattern_and_allowlist():
+    assert doc.is_fleet_name("atlanhq/atlan-mysql-app")
+    assert doc.is_fleet_name("atlanhq/atlan-app-template")
+    assert not doc.is_fleet_name("atlanhq/custom-agent-marketplace")
+    assert not doc.is_fleet_name("atlanhq/application-sdk")
+    # A caller's wider pattern still admits the allowlist.
+    assert doc.is_fleet_name(
+        "atlanhq/atlan-app-template", r"^(atlan-[a-z0-9-]+-app|application-sdk)$"
+    )
+
+
 def test_list_candidate_repos_warns_when_repo_list_hits_cap(monkeypatch, capsys):
     # If the org ever grows into the --limit cap, discovery may be truncated and
     # a consumer silently dropped. That must surface as a loud ::warning::, not a
