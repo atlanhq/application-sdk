@@ -34,6 +34,7 @@ from typing import Any, Generic, ParamSpec, TypeVar
 
 from application_sdk._env import env_float, env_int
 from application_sdk._logging import get_logger
+from application_sdk._runtime import run_holds
 from application_sdk._runtime.cgroup import available_cpus
 from application_sdk._runtime.progress import (
     DEFAULT_MAX_NO_PROGRESS_SECONDS,
@@ -631,13 +632,17 @@ def _report_bad_cap(message: str) -> None:
 class _OffloadSlot:
     """One ``run_in_thread`` call's claim on its app's share of the pool."""
 
-    __slots__ = ("owner", "label", "stranded_at", "finished")
+    __slots__ = ("owner", "label", "stranded_at", "finished", "run")
 
     def __init__(self, owner: str, label: str) -> None:
         self.owner = owner
         self.label = label
         self.stranded_at: float | None = None
         self.finished = False
+        #: The activity run this call holds until its thread is done
+        #: (``run_holds``), so that run's local files are not swept from under
+        #: a stranded thread. ``None`` outside an activity attempt.
+        self.run: run_holds.RunKey | None = None
 
 
 class _AppOffloadLedger:
@@ -769,8 +774,16 @@ def _ensure_stranded_gauge() -> None:
             )
 
 
+def _release_run_hold(slot: _OffloadSlot) -> None:
+    """Give back the run hold *slot* took, once."""
+    run, slot.run = slot.run, None
+    if run is not None:
+        run_holds.release(run)
+
+
 def _on_offload_done(slot: _OffloadSlot) -> None:
     """Executor done callback: release *slot*, reporting a stranded thread's end."""
+    _release_run_hold(slot)
     stranded_for = _LEDGER.release(slot)
     if stranded_for is not None:
         logger.info(
@@ -986,11 +999,14 @@ async def run_in_thread(
     # nothing to unwind (FND-2973).
     slot = _claim_slot(label)
     with _auto_hold(_THREAD_HOLD_PREFIX + label, None):
+        # Held until the thread is done, not until this caller stops waiting.
+        slot.run = run_holds.acquire_current()
         try:
             future = executor.submit(call)
         except BaseException:
             # Never submitted (pool shut down at interpreter exit): no thread
             # will ever release the slot, so release it here.
+            _release_run_hold(slot)
             _LEDGER.release(slot)
             raise
         # Released when the *thread* is done — see the containment notes above.
@@ -1422,22 +1438,52 @@ def _discard_process_pool(max_workers: int, pool: _IsolationPool) -> None:
         if _PROCESS_POOLS.get(max_workers) is pool:
             del _PROCESS_POOLS[max_workers]
         pool.stop_idle_timer()
-    executor = pool.executor
-    # Kill the children BEFORE shutdown(): a dead child is the pool's
-    # well-trodden unwind path — the manager thread sees it, marks the pool
-    # broken, resolves every still-queued work item with BrokenProcessPool,
-    # and every internal thread exits. The reverse order (shutdown, then kill)
-    # strands a manager/feeder thread on a lock and hangs interpreter exit.
-    # No cancel_futures=True: cancelling a *foreign* caller's queued future
-    # would surface as CancelledError (a BaseException) in that innocent
-    # caller; the broken-pool resolution reaches it as a catchable
-    # BrokenProcessPool instead. shutdown() never kills a *running* child
-    # (e.g. one hung past a timeout) and ProcessPoolExecutor exposes no
-    # supported kill, so reach for the internal process table (None once the
-    # pool is broken); on a future CPython that renames it, the child leaks
-    # until it finishes — degraded, not fatal.
-    for process in list((getattr(executor, "_processes", None) or {}).values()):
-        process.kill()
+    _kill_pool_children(pool.executor)
+
+
+# Set once _kill_pool_children has warned that it found no way to kill a hung
+# child, so a long-lived worker does not repeat the warning on every timeout.
+_KILL_UNSUPPORTED_WARNED = threading.Event()
+
+
+def _kill_pool_children(executor: concurrent.futures.ProcessPoolExecutor) -> None:
+    """Kill every child of ``executor`` (a hung one included), then shut it down.
+
+    ``shutdown()`` never kills a *running* child (e.g. one hung past a
+    timeout), so this reaches for a kill:
+
+    * ``kill_workers()`` (public since CPython 3.14). It cancels still-queued
+      futures, which a foreign caller sees as ``CancelledError``;
+      ``run_fault_isolated`` converts that back to ``BrokenProcessPool``, so
+      the caller still gets the catchable exception the contract promises.
+    * Otherwise the internal ``_processes`` table (``None`` once the pool is
+      broken). Kill the children BEFORE ``shutdown()``: a dead child is the
+      pool's well-trodden unwind path — the manager thread sees it, marks the
+      pool broken, resolves every still-queued work item with
+      ``BrokenProcessPool``, and every internal thread exits. The reverse
+      order (shutdown, then kill) strands a manager/feeder thread on a lock
+      and hangs interpreter exit. No ``cancel_futures=True``, for the same
+      reason as above.
+
+    If neither exists (a CPython that renamed the private table, before the
+    public API), the hung child keeps running until it finishes — warned once
+    rather than silent. ``test_isolation_pool_exposes_a_kill`` fails by name on
+    such a Python.
+    """
+    kill_workers = getattr(executor, "kill_workers", None)
+    if callable(kill_workers):
+        kill_workers()
+        return
+    if hasattr(executor, "_processes"):
+        for process in list((executor._processes or {}).values()):
+            process.kill()
+    elif not _KILL_UNSUPPORTED_WARNED.is_set():
+        _KILL_UNSUPPORTED_WARNED.set()
+        logger.warning(
+            "ProcessPoolExecutor has neither kill_workers() nor _processes on "
+            "this Python; a timed-out isolated child keeps running until it "
+            "finishes"
+        )
     executor.shutdown(wait=False)
 
 

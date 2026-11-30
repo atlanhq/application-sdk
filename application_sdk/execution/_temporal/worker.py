@@ -19,8 +19,11 @@ from temporalio.runtime import Runtime
 from temporalio.worker import Interceptor as TemporalInterceptor
 from temporalio.worker import Worker, WorkerDeploymentConfig, WorkerDeploymentVersion
 from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
+from temporalio.workflow import NondeterminismError
 from typing_extensions import deprecated
 
+from application_sdk import _deprecation
+from application_sdk._env import deployment_name as _deployment_name
 from application_sdk._runtime.cgroup import available_cpus
 from application_sdk.app.registry import (
     AppRegistry,
@@ -28,15 +31,43 @@ from application_sdk.app.registry import (
     get_activity_name,
     resolve_pool_queue,
 )
-from application_sdk.common._env import env_str
 from application_sdk.constants import (
     _LOCK_METADATA_KEY,
     APP_BUILD_ID,
     APP_DEPLOYMENT_NAME,
     PREFLIGHT_GATE_MODE_ENV,
+    PROMETHEUS_PUSHGATEWAY_DELETE_ON_SHUTDOWN,
+    PROMETHEUS_PUSHGATEWAY_HTTP_TIMEOUT_SECONDS,
+    PROMETHEUS_PUSHGATEWAY_INTERVAL_SECONDS,
+    PROMETHEUS_PUSHGATEWAY_SHUTDOWN_DELETE_DELAY_SECONDS,
+    PROMETHEUS_PUSHGATEWAY_SWEEP_STALE_ON_START,
+    PROMETHEUS_PUSHGATEWAY_SWEEP_STALENESS_SECONDS,
+    PROMETHEUS_PUSHGATEWAY_URL,
     SHUTDOWN_DRAIN_DELAY_SECONDS,
+    TEMPORAL_PROMETHEUS_BIND_ADDRESS,
+)
+from application_sdk.contracts.events import (
+    ApplicationEventNames,
+    Event,
+    EventTypes,
+    WorkerStartEventData,
+)
+from application_sdk.execution._temporal._activity_errors import (
+    WorkerActivityNameCollisionError,
+    WorkerInterceptorDuplicateError,
 )
 from application_sdk.execution._temporal.activities import get_all_task_activities
+from application_sdk.execution._temporal.interceptors import (
+    LogInterceptor,
+    MetricsInterceptor,
+    TraceInterceptor,
+)
+from application_sdk.execution._temporal.interceptors.events import EventInterceptor
+from application_sdk.execution._temporal.interceptors.outputs import OutputInterceptor
+from application_sdk.execution._temporal.interceptors.run_hold import (
+    _RunHoldInterceptor,
+)
+from application_sdk.execution._temporal.run_flags import RunFlagsInterceptor
 from application_sdk.execution._temporal.workflows import get_all_app_workflows
 from application_sdk.execution.sandbox import SandboxConfig, host_library_modules
 from application_sdk.execution.settings import (
@@ -46,8 +77,16 @@ from application_sdk.execution.settings import (
     load_execution_settings,
     load_interceptor_settings,
 )
+from application_sdk.infrastructure.bindings import BindingUnavailableError
 from application_sdk.observability.cgroup import memory_limit_bytes
 from application_sdk.observability.logger_adaptor import get_logger
+from application_sdk.storage._observability_sink import (
+    install_observability_store_sink,
+)
+from application_sdk.validation.interceptor import (
+    log_artifact_validation_posture,
+    resolve_artifact_enforcement,
+)
 
 if TYPE_CHECKING:
     # Imported lazily inside _start_metrics_push (cold path) — type-only here.
@@ -56,9 +95,32 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
+
+#: name -> (replacement, why). The shared sentence and the removal version live
+#: in __getattr__ below.
+_DEPRECATED_CONSTANTS: dict[str, tuple[str, str]] = {
+    "env_str": (
+        "application_sdk.common._env.env_str",
+        "it was only ever re-exported here as a side effect of an import",
+    ),
+}
+
+
+__getattr__ = _deprecation.deprecated_module_getattr(
+    __name__, _DEPRECATED_CONSTANTS, remove_in="4.0.0"
+)
+
 # Fails the workflow RUN rather than the retryable workflow TASK. Matched by
 # type, so only never-retryable types belong here.
 _WORKFLOW_FAILURE_EXCEPTION_TYPES: tuple[type[BaseException], ...] = (ValidationError,)
+
+# Added only when ``create_worker(fail_run_on_nondeterminism=True)``: a test
+# worker. ``RestrictedWorkflowAccessError`` (a sandbox refusal such as
+# ``date.today()`` in workflow code) subclasses ``NondeterminismError``, as does
+# a replay history mismatch. In production both fail the workflow TASK, which
+# Temporal retries until a fixed build is deployed; a test waiting on that run
+# would instead wait out its job timeout with no failure ever reported.
+_NONDETERMINISM_FAILURE_TYPES: tuple[type[BaseException], ...] = (NondeterminismError,)
 
 # Depth cap for rendering an exception's cause chain. temporalio's poll fatal is
 # two links deep; anything much longer is a runaway chain, not diagnostics.
@@ -323,7 +385,7 @@ class AppWorker:
             with contextlib.suppress(asyncio.CancelledError):
                 await sweeper
         try:
-            await release_all_runs()
+            await release_all_runs(self._worker.client)
         # conformance: ignore[E004] shutdown path; a failed removal is logged and must not block shutdown
         except Exception:
             logger.warning("Releasing run state at shutdown failed", exc_info=True)
@@ -331,16 +393,6 @@ class AppWorker:
     async def _start_metrics_push(self) -> None:
         if not self._enable_pushgateway:
             return
-        from application_sdk.constants import (  # noqa: PLC0415 — cold path: pushgateway env config only when worker mode enabled
-            PROMETHEUS_PUSHGATEWAY_DELETE_ON_SHUTDOWN,
-            PROMETHEUS_PUSHGATEWAY_HTTP_TIMEOUT_SECONDS,
-            PROMETHEUS_PUSHGATEWAY_INTERVAL_SECONDS,
-            PROMETHEUS_PUSHGATEWAY_SHUTDOWN_DELETE_DELAY_SECONDS,
-            PROMETHEUS_PUSHGATEWAY_SWEEP_STALE_ON_START,
-            PROMETHEUS_PUSHGATEWAY_SWEEP_STALENESS_SECONDS,
-            PROMETHEUS_PUSHGATEWAY_URL,
-            TEMPORAL_PROMETHEUS_BIND_ADDRESS,
-        )
 
         if not PROMETHEUS_PUSHGATEWAY_URL:
             logger.warning(
@@ -497,12 +549,6 @@ async def _emit_worker_start_event(
         SECRET_STORE_NAME,
         UPSTREAM_OBJECT_STORE_NAME,
     )
-    from application_sdk.contracts.events import (  # noqa: PLC0415 — circular: contracts.events imports execution.errors
-        ApplicationEventNames,
-        Event,
-        EventTypes,
-        WorkerStartEventData,
-    )
     from application_sdk.execution._temporal.interceptors.events import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
         WORKER_START_DIRECT_PUBLISH_TIMEOUT_SECONDS,
         _publish_event_via_binding,
@@ -510,11 +556,8 @@ async def _emit_worker_start_event(
     from application_sdk.infrastructure._dapr.http import (  # noqa: PLC0415 — circular: infrastructure imports execution transitively
         get_dapr_component_types,
     )
-    from application_sdk.infrastructure.bindings import (  # noqa: PLC0415 — circular: infrastructure imports execution transitively
-        BindingUnavailableError,
-    )
 
-    deployment_name = env_str("ATLAN_DEPLOYMENT_NAME", app_name)
+    deployment_name = _deployment_name()
     host_part, _, port_part = host.partition(":")
 
     # Discover which Dapr binding types back the object/secret stores. Best-effort
@@ -651,14 +694,6 @@ def build_interceptors(
     # The three observability interceptors are unconditional and run first so
     # ContextVars (ExecutionContext, CorrelationContext) and tracing spans are
     # set before product-feature interceptors or user code observe them.
-    from application_sdk.execution._temporal.interceptors import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
-        LogInterceptor,
-        MetricsInterceptor,
-        TraceInterceptor,
-    )
-    from application_sdk.execution._temporal.run_flags import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
-        RunFlagsInterceptor,
-    )
 
     # Guard against double-registration: callers migrating from v2 may pass
     # one of these explicitly via ``interceptors=...``. Running them twice
@@ -669,10 +704,6 @@ def build_interceptors(
         type(i).__name__ for i in (interceptors or []) if isinstance(i, _builtin_types)
     ]
     if _duplicates:
-        from application_sdk.execution._temporal._activity_errors import (  # noqa: PLC0415
-            WorkerInterceptorDuplicateError,
-        )
-
         raise WorkerInterceptorDuplicateError(
             message=f"Duplicate interceptor types: {_duplicates}. The SDK adds "
             "LogInterceptor / MetricsInterceptor / TraceInterceptor automatically. "
@@ -685,6 +716,10 @@ def build_interceptors(
             events=interceptor_settings.enable_event_interceptor,
             cleanup=interceptor_settings.enable_cleanup_interceptor,
         ),
+        # The outermost activity interceptor (RunFlagsInterceptor intercepts
+        # workflows only): holds the attempt's run until every inner one is
+        # done, so the run's scratch directory is not swept from under it.
+        _RunHoldInterceptor(),
         LogInterceptor(),
         MetricsInterceptor(),
         TraceInterceptor(),
@@ -734,15 +769,7 @@ def build_interceptors(
     all_interceptors.extend(interceptors or [])
 
     if interceptor_settings.enable_output_interceptor:
-        from application_sdk.execution._temporal.interceptors.outputs import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
-            OutputInterceptor,
-        )
-
         all_interceptors.append(OutputInterceptor())
-
-    from application_sdk.execution._temporal.interceptors.events import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
-        EventInterceptor,
-    )
 
     all_interceptors.append(
         EventInterceptor(activity_events=interceptor_settings.enable_event_interceptor)
@@ -767,6 +794,7 @@ def create_worker(
     on_fatal_error: Callable[[BaseException], None] | None = None,
     shutdown_drain_delay_seconds: float = SHUTDOWN_DRAIN_DELAY_SECONDS,
     on_drained: Callable[[], None] | None = None,
+    fail_run_on_nondeterminism: bool = False,
 ) -> AppWorker:
     """Create a Temporal worker for registered Apps.
 
@@ -833,6 +861,14 @@ def create_worker(
             including a restart after a fatal error; the callback decides
             whether that stop is a shutdown. The main entry point arms its
             post-drain exit deadline from it.
+        fail_run_on_nondeterminism: Fail the workflow run, not just its
+            workflow task, when workflow code is non-deterministic: a sandbox
+            refusal (``RestrictedWorkflowAccessError``, e.g. ``date.today()``
+            in ``run()``) or a replay mismatch. Leave ``False`` in production,
+            where a failed workflow task waits for a fixed build and the run
+            then continues. Test workers set it so the caller gets the error
+            instead of a run that never finishes; the integration fixture kit's
+            ``worker`` fixture does.
 
     Returns:
         AppWorker wrapping a configured Temporal Worker (not yet started).
@@ -846,6 +882,7 @@ def create_worker(
         worker = create_worker(client)
         await worker.run()
     """
+    install_observability_store_sink()
     app_workflows = get_all_app_workflows()
     task_activities = get_all_task_activities()
 
@@ -910,10 +947,6 @@ def create_worker(
     }
     gate_collisions = sorted(set(gate_activity_names) & task_activity_names)
     if gate_collisions:
-        from application_sdk.execution._temporal._activity_errors import (  # noqa: PLC0415
-            WorkerActivityNameCollisionError,
-        )
-
         raise WorkerActivityNameCollisionError(
             message=(
                 f"App task(s) register activity name(s) {gate_collisions}, which the SDK "
@@ -931,10 +964,6 @@ def create_worker(
     # pyatlan_v9 in via `assets`, and only a worker process ever needs it.
     from application_sdk.constants import (  # noqa: PLC0415 — read here, not at module scope, so a test can flip the kill switch and see the posture row follow it
         VALIDATE_ARTIFACTS,
-    )
-    from application_sdk.validation.interceptor import (  # noqa: PLC0415 — see above
-        log_artifact_validation_posture,
-        resolve_artifact_enforcement,
     )
 
     gate_activities = []
@@ -969,7 +998,7 @@ def create_worker(
 
         mode = resolve_gate_mode(app_cls)
         budget_seconds, budget_complaint = gate_budget_seconds(
-            getattr(app_cls, "preflight_gate_timeout_seconds", None)
+            None if app_cls is None else app_cls.preflight_gate_timeout_seconds
         )
         if budget_complaint:
             logger.warning(
@@ -978,7 +1007,7 @@ def create_worker(
                 budget_seconds,
             )
         attempts, attempts_complaint = gate_attempts(
-            getattr(app_cls, "preflight_gate_max_attempts", None)
+            None if app_cls is None else app_cls.preflight_gate_max_attempts
         )
         if attempts_complaint:
             logger.warning(
@@ -1006,7 +1035,7 @@ def create_worker(
                 budget_seconds,
             )
         ceiling, ceiling_complaint = warmup_ceiling_seconds(
-            getattr(app_cls, "preflight_warmup_ceiling_seconds", None)
+            None if app_cls is None else app_cls.preflight_warmup_ceiling_seconds
         )
         if ceiling_complaint:
             logger.warning(
@@ -1015,7 +1044,8 @@ def create_worker(
                 ceiling,
             )
         probe_timeout, probe_complaint = warmup_probe_timeout_seconds(
-            getattr(app_cls, "preflight_warmup_probe_timeout_seconds", None), ceiling
+            None if app_cls is None else app_cls.preflight_warmup_probe_timeout_seconds,
+            ceiling,
         )
         if probe_complaint:
             logger.warning(
@@ -1046,9 +1076,9 @@ def create_worker(
     task_activities = [*task_activities, *gate_activities]
 
     # SDR (the control-plane test_auth/preflight_check/fetch_metadata workflows)
-    # requires a REAL handler — never the bare DefaultHandler sentinel. Both the
-    # worker path (passes None) and the combined path (passes DefaultHandler() to
-    # also serve HTTP) fall back for handler-less apps; binding that to SDR would
+    # requires a REAL handler — never the bare DefaultHandler sentinel. main.py
+    # passes DefaultHandler() for handler-less apps in worker and combined mode,
+    # and a direct caller may pass None; binding either to SDR would
     # expose sdr:test_auth returning unconditional SUCCESS — a fake green on the
     # Sage "Check". Exact-type check, not isinstance: a DefaultHandler *subclass*
     # with real overrides is a real handler and does get SDR. The gate above uses
@@ -1082,10 +1112,6 @@ def create_worker(
     )
 
     if STORE_ASSERT_ACTIVITY_NAME in task_activity_names:
-        from application_sdk.execution._temporal._activity_errors import (  # noqa: PLC0415
-            WorkerActivityNameCollisionError,
-        )
-
         raise WorkerActivityNameCollisionError(
             message=(
                 f"An app task registers activity name '{STORE_ASSERT_ACTIVITY_NAME}', "
@@ -1276,7 +1302,11 @@ def create_worker(
         # at the configured interval (~10s) rather than at 80% of timeout.
         max_heartbeat_throttle_interval=timedelta(seconds=10),
         graceful_shutdown_timeout=timedelta(seconds=graceful_shutdown_timeout_seconds),
-        workflow_failure_exception_types=_WORKFLOW_FAILURE_EXCEPTION_TYPES,
+        workflow_failure_exception_types=(
+            _WORKFLOW_FAILURE_EXCEPTION_TYPES + _NONDETERMINISM_FAILURE_TYPES
+            if fail_run_on_nondeterminism
+            else _WORKFLOW_FAILURE_EXCEPTION_TYPES
+        ),
     )
     # Only forward max_concurrent_workflow_tasks when explicitly set; passing
     # None would override Temporal's default with None and crash the worker.
@@ -1356,7 +1386,10 @@ def _resolve_gate_enforcement(app_cls: type | None) -> bool:
         return declared_env.strip().lower() == "hard"
 
     from application_sdk.execution._temporal.preflight_gate import (  # noqa: PLC0415 — lazy: mirrors create_worker's gate import, avoids a module cycle
-        resolve_gate_mode,
+        coerce_gate_mode,
     )
 
-    return resolve_gate_mode(app_cls).enforces
+    # Not ``resolve_gate_mode(app_cls)``: that one takes ``type[App]`` and reads
+    # the attribute directly, while this shim keeps 3.35's tolerance of any
+    # class (consumer tests pass bare ``type(...)`` doubles).
+    return coerce_gate_mode(getattr(app_cls, "preflight_gate_mode", None)).enforces

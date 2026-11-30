@@ -451,6 +451,8 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
     # the SDK has neither.
     # K032/K033: @task(pool=) names vs the app's deploy.pools — the pools live in
     # an app's contract/ and atlan.yaml, which the SDK does not have.
+    # K034: main-worker keda/vpa overrides — they live in an app's contract/ and
+    # atlan.yaml, which the SDK does not have.
     # E020: HTTP-failure-to-empty-return — the harm (publishing a partial crawl as
     # complete) is a connector extract/publish concern; the SDK's matching sites are
     # legitimate best-effort infra (health/metric scrapes), not crawlers (BLDX-1503).
@@ -581,6 +583,7 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
         "K031",
         "K032",
         "K033",
+        "K034",
         "P004",
         "P005",
         "P008",
@@ -708,6 +711,7 @@ def test_catalog_e_series_present() -> None:
         "E020",
         "E021",
         "E022",
+        "E023",
     }
     missing = expected - e_ids
     assert not missing, f"Missing E-series rules: {missing}"
@@ -858,6 +862,8 @@ def test_catalog_p_series_present() -> None:
     mkstemp with no dir=) in app code instead of App.run_scratch_dir.
     P068 is SqlAppRunOverrideUnverified — a SqlApp subclass's run() that calls
     neither super().run() nor finalize_extraction (FND-4686).
+    P069 is ImportInWorkflow — an import inside a workflow-context method, run
+    under Temporal's deadlock timer, whose interrupt can freeze the worker.
     A stray or renumbered P-id would slip past a subset check while
     breaking fleet-wide ``# conformance: ignore[Pxxx]`` suppressions.
     """
@@ -923,6 +929,7 @@ def test_catalog_p_series_present() -> None:
         "P066",
         "P067",
         "P068",
+        "P069",
     }
     missing = expected - p_ids
     assert not missing, f"Missing P-series rules: {missing}"
@@ -1027,7 +1034,8 @@ def test_catalog_k_series_present() -> None:
     deployment object store disabled in deploy.dapr), and K030 (the secret store
     disabled on an app that resolves credentials), and K031 (a pinned
     ATLAN_TASK_QUEUE in the deploy env), and K032/K033 (a @task(pool=) naming a
-    pool the app does not deploy, and a deployed pool no task routes to)."""
+    pool the app does not deploy, and a deployed pool no task routes to), and
+    K034 (main-worker keda/vpa overrides of the platform defaults)."""
     rules = load_catalog()
     k_ids = {r.id for r in rules if r.id.startswith("K")}
     expected = {
@@ -1058,6 +1066,7 @@ def test_catalog_k_series_present() -> None:
         "K031",
         "K032",
         "K033",
+        "K034",
     }
     missing = expected - k_ids
     assert not missing, f"Missing K-series rules: {missing}"

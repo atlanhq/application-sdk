@@ -16,6 +16,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 from loguru import logger
+from opentelemetry import trace as otel_trace
 
 from application_sdk.constants import APPLICATION_NAME, DEPLOYMENT_NAME
 from application_sdk.observability.console_sink import flush_console_logs
@@ -28,6 +29,7 @@ from application_sdk.observability.logger_adaptor import (
     _PREFIXES_PASSTHROUGH,
     CHECK_MATRIX_KEY,
     GATE_MODE_KEY,
+    SEVERITY_MAPPING,
     AtlanLoggerAdapter,
     _build_extra_dict,
     _extract_exception_attributes,
@@ -35,6 +37,7 @@ from application_sdk.observability.logger_adaptor import (
     _format_printf_args,
     _has_remote_otlp_endpoint,
     _LazyLoggerProxy,
+    _level_registered,
     _make_log_record_dict,
     _normalize_log_extra_value,
     _redact_exception_records,
@@ -45,24 +48,6 @@ from application_sdk.testing.hypothesis.strategies.common.logger import (
     activity_info_strategy,
     workflow_info_strategy,
 )
-
-
-@pytest.fixture
-def mock_logger():
-    """Create a mock logger instance."""
-    # Create a copy of the real logger for testing
-    test_logger = logger.bind()
-    test_logger.remove()
-
-    # Add a mock handler for testing
-    mock_handler = mock.MagicMock()
-
-    def sink(message):
-        mock_handler(message)
-
-    test_logger.add(sink, format="{message}")
-
-    return test_logger
 
 
 @contextmanager
@@ -318,34 +303,33 @@ def test_get_logger_with_various_names(logger_name: str):
     assert logger1.logger_name == logger_name
 
 
-def test_process_with_complex_types(logger_adapter: AtlanLoggerAdapter, mock_logger):
-    """Test that the logger can handle dictionaries and lists without formatting errors."""
-    # Replace the internal logger with our mock for assertion
+def test_process_with_complex_types(logger_adapter: AtlanLoggerAdapter):
+    """A dict or list argument is rendered into the message, not a format error."""
+    rendered: list[str] = []
+    # logger.bind() shares Loguru's process-wide handler registry, so add one
+    # sink to it and remove only that sink; the marker keeps out records from
+    # anything else logging meanwhile.
+    marker = object()
+    handler_id = logger.add(
+        lambda message: rendered.append(str(message)),
+        format="{level}|{message}",
+        level="DEBUG",
+        filter=lambda record: record["extra"].get("_complex_types_test") is marker,
+    )
     original_logger = logger_adapter.logger
-    logger_adapter.logger = mock_logger
+    logger_adapter.logger = logger.bind(_complex_types_test=marker)
 
     try:
-        # Test with dictionary
-        test_dict = {"key1": "value1", "key2": 123}
-        logger_adapter.info("Message with dict: {}", test_dict)
-
-        # Test with list
-        test_list = ["item1", "item2", 123]
-        logger_adapter.debug("Message with list: {}", test_list)
-
-        # Verify the mock was called with the correct parameters
-        # The error was here - we need to access the handlers differently
-        # Loguru's handler structure might be different from what we expected
-        # Instead, let's just verify that we didn't get any exceptions
-
-        # If we're here, it means no exception was raised when logging complex types
-        # Which is what we're testing - the ability to log dictionaries and lists
-        # We can consider this test passed if no exception is raised
-        assert True
-
+        logger_adapter.info("Message with dict: {}", {"key1": "value1", "key2": 123})
+        logger_adapter.debug("Message with list: {}", ["item1", "item2", 123])
     finally:
-        # Restore the original logger
         logger_adapter.logger = original_logger
+        logger.remove(handler_id)
+
+    assert rendered == [
+        "INFO|Message with dict: {'key1': 'value1', 'key2': 123}\n",
+        "DEBUG|Message with list: ['item1', 'item2', 123]\n",
+    ]
 
 
 @pytest.fixture(autouse=True)
@@ -2222,6 +2206,37 @@ class TestLevelFiltering:
         logger_adapter.logger = mock.MagicMock()
         assert logger_adapter._is_enabled(10)
 
+    def test_logging_still_works_when_loguru_drops_core(
+        self, logger_adapter: AtlanLoggerAdapter
+    ):
+        """A loguru release that renames the private ``_core`` must not make
+        every log call raise: the level guard fails open and the record still
+        reaches the sinks."""
+
+        class _LoggerWithoutCore:
+            def __getattr__(self, name: str) -> Any:
+                if name == "_core":
+                    raise AttributeError(name)
+                return getattr(logger, name)
+
+        logger_adapter.logger = _LoggerWithoutCore()  # type: ignore[assignment]
+        assert logger_adapter._is_enabled(SEVERITY_MAPPING["INFO"])
+
+        lines: list[str] = []
+        sink_id = logger.add(lines.append, format="{message}", level="INFO")
+        try:
+            t = self._Tracker()
+            logger_adapter.info("survives: %s", t)
+        finally:
+            logger.remove(sink_id)
+        assert t.calls == 1
+        assert [line.strip() for line in lines] == ["survives: tracked"]
+
+
+def test_level_registered_uses_public_probe():
+    assert _level_registered("INFO")
+    assert not _level_registered("NO_SUCH_LEVEL")
+
 
 class TestProcessV3CorrelationBridge:
     """`process()` falls back to v3 CorrelationContext when legacy ctx empty.
@@ -2330,12 +2345,24 @@ class TestOtlpSinkErrorPath:
 
 class TestSendToOtelSwallowsErrors:
     def test_send_to_otel_swallows_exceptions(self, logger_adapter: AtlanLoggerAdapter):
-        # Force `_create_log_record` to raise; method must swallow.
-        with mock.patch.object(
-            logger_adapter, "_create_log_record", side_effect=RuntimeError("x")
+        # Force `_create_log_record` to raise; method must swallow. A provider
+        # is needed: without one `_send_to_otel` returns before the call.
+        with (
+            mock.patch.object(logger_adapter, "logger_provider", mock.MagicMock()),
+            mock.patch.object(
+                logger_adapter, "_create_log_record", side_effect=RuntimeError("x")
+            ) as create_log_record,
+            mock.patch(
+                "application_sdk.observability.logger_adaptor.self_failure_logger"
+            ) as self_failure_logger,
         ):
             # Must not raise.
             logger_adapter._send_to_otel({"any": "record"})
+
+        create_log_record.assert_called_once_with({"any": "record"})
+        self_failure_logger.warning.assert_called_once_with(
+            "Error sending log to OpenTelemetry", exc_info=True
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -3371,7 +3398,21 @@ class TestLogSourceProvenance:
 
 
 class TestOtelTraceContextOnLogRecord:
-    """CNCT-106: real trace_id/span_id from the active span (not hard-coded 0)."""
+    """CNCT-106: real trace context from the active span (not hard-coded 0).
+
+    The record is built with ``context=``, not the ``trace_id=``/``span_id=``/
+    ``trace_flags=`` overload deprecated since opentelemetry-api 1.35 (FND-5473).
+    Each test builds under ``warnings.simplefilter("error")`` and asserts
+    through ``record.context``, which the deprecated path never set to the
+    span the adapter read.
+    """
+
+    _SPAN_CONTEXT = otel_trace.SpanContext(
+        trace_id=0xABCDEF,
+        span_id=0x123456,
+        is_remote=False,
+        trace_flags=otel_trace.TraceFlags(otel_trace.TraceFlags.SAMPLED),
+    )
 
     def _record(self) -> dict:
         return {
@@ -3384,36 +3425,65 @@ class TestOtelTraceContextOnLogRecord:
             "extra": {},
         }
 
+    def _build(self, adapter: Any) -> Any:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            return adapter._create_log_record(self._record())
+
     def test_no_active_span_falls_back_to_zeros(self):
-        adapter = get_logger("app.trace_test")
-        log_record = adapter._create_log_record(self._record())
+        log_record = self._build(get_logger("app.trace_test"))
+        assert (
+            not otel_trace.get_current_span(log_record.context)
+            .get_span_context()
+            .is_valid
+        )
         assert log_record.trace_id == 0
         assert log_record.span_id == 0
+        assert log_record.trace_flags == otel_trace.TraceFlags(0)
 
     def test_active_span_context_is_propagated(self):
         adapter = get_logger("app.trace_test_2")
-        span_ctx = mock.MagicMock()
-        span_ctx.is_valid = True
-        span_ctx.trace_id = 0xABCDEF
-        span_ctx.span_id = 0x123456
-        span_ctx.trace_flags = 1
-        span = mock.MagicMock()
-        span.get_span_context.return_value = span_ctx
         with mock.patch(
             "application_sdk.observability.logger_adaptor.otel_trace.get_current_span",
-            return_value=span,
+            return_value=otel_trace.NonRecordingSpan(self._SPAN_CONTEXT),
         ):
-            log_record = adapter._create_log_record(self._record())
+            log_record = self._build(adapter)
+        assert (
+            otel_trace.get_current_span(log_record.context).get_span_context()
+            == self._SPAN_CONTEXT
+        )
         assert log_record.trace_id == 0xABCDEF
         assert log_record.span_id == 0x123456
+        assert log_record.trace_flags == otel_trace.TraceFlags.SAMPLED
+
+    def test_real_active_span_is_propagated(self):
+        """No patch: the span the emitting code is inside reaches the record."""
+        adapter = get_logger("app.trace_test_real")
+        with otel_trace.use_span(otel_trace.NonRecordingSpan(self._SPAN_CONTEXT)):
+            log_record = self._build(adapter)
+        assert (
+            otel_trace.get_current_span(log_record.context).get_span_context()
+            == self._SPAN_CONTEXT
+        )
+        assert log_record.trace_id == 0xABCDEF
 
     def test_broken_span_context_never_blocks_emission(self):
         adapter = get_logger("app.trace_test_3")
-        with mock.patch(
-            "application_sdk.observability.logger_adaptor.otel_trace.get_current_span",
-            side_effect=RuntimeError("boom"),
+        with (
+            mock.patch(
+                "application_sdk.observability.logger_adaptor.otel_trace.get_current_span",
+                side_effect=RuntimeError("boom"),
+            ),
+            # A live span in the ambient context must not leak in when the
+            # adapter's own read failed: the record carries INVALID_SPAN.
+            otel_trace.use_span(otel_trace.NonRecordingSpan(self._SPAN_CONTEXT)),
         ):
-            log_record = adapter._create_log_record(self._record())
+            log_record = self._build(adapter)
+        assert (
+            not otel_trace.get_current_span(log_record.context)
+            .get_span_context()
+            .is_valid
+        )
         assert log_record.trace_id == 0
         assert log_record.span_id == 0
 
@@ -3519,6 +3589,8 @@ class TestOtlpShutdownFlush:
             la.flush_otlp_logs()  # must not raise
         finally:
             adapter.logger_provider = None
+
+        provider.force_flush.assert_called_once_with(timeout_millis=5000)
 
     def test_shutdown_survives_provider_errors(self):
         from application_sdk.observability import logger_adaptor as la

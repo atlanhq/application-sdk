@@ -15,14 +15,16 @@ import pytest
 from hypothesis import settings
 from loguru import logger as _loguru_logger
 
+# Re-export shared fixtures so all unit tests can use them without explicit
+# per-file imports (pytest discovers fixtures via the conftest chain).
+from application_sdk._runtime import run_holds
 from application_sdk._runtime.progress import (
     ClosedHold,
     ProgressTracker,
     bind_progress_tracker,
 )
+from application_sdk.app import base as app_base
 
-# Re-export shared fixtures so all unit tests can use them without explicit
-# per-file imports (pytest discovers fixtures via the conftest chain).
 # ``restore_logger_init_flags`` is autouse: the import is what applies it.
 from application_sdk.testing.fixtures import (  # noqa: F401
     clean_app_registry,
@@ -143,6 +145,24 @@ def _no_post_drain_exit_deadline(monkeypatch):
     # A grace declared in the developer's shell would re-derive every shutdown
     # bound a test reads; tests that want one set it themselves.
     monkeypatch.delenv("ATLAN_SHUTDOWN_GRACE_SECONDS", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _reset_run_tracking() -> Iterator[None]:
+    """Forget, after every unit test, the runs this process tracks.
+
+    Every test that drives the real activity wrapper records its run in
+    ``app.base._runs_on_worker``, and ``run_holds`` keeps a per-run count. Both
+    are process globals, so a run left behind by one test would be released
+    by a later test's worker shutdown: an extra Temporal status call and event
+    loop turns that test never asked for.
+    """
+    yield
+    with app_base._app_state_lock:
+        app_base._runs_on_worker.clear()
+    with run_holds._lock:
+        run_holds._holds.clear()
+        run_holds._generations.clear()
 
 
 @pytest.fixture(autouse=True)
@@ -273,6 +293,26 @@ def _reset_dropped_log_keys() -> Iterator[None]:
     logger_adaptor._reset_dropped_keys_for_testing()
     yield
     logger_adaptor._reset_dropped_keys_for_testing()
+
+
+@pytest.fixture(autouse=True)
+def _observability_store_sink(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Install the object-store sink for observability exports in every unit test.
+
+    A real process gets it from its bootstrap (``application_sdk.main``,
+    ``create_worker``, ``create_app_handler_service``). A test that wants the
+    no-sink path sets ``observability._store_sink`` to ``None`` itself. The
+    monkeypatch restores whatever was there, so one test's sink never leaks
+    into the next.
+    """
+    from application_sdk.observability import observability
+    from application_sdk.storage._observability_sink import (
+        install_observability_store_sink,
+    )
+
+    monkeypatch.setattr(observability, "_store_sink", None)
+    monkeypatch.setattr(observability, "_missing_sink_warned", False)
+    install_observability_store_sink()
 
 
 @pytest.fixture(autouse=True)

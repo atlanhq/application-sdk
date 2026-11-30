@@ -4,9 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+from decimal import Decimal
 from typing import Any, ClassVar
 from unittest.mock import AsyncMock, MagicMock, patch
 
+import orjson
+import psycopg2.errors
 import pytest
 
 from application_sdk.common.entity_envelope import (
@@ -203,11 +206,11 @@ class TestInitSqlClientGuidRoute:
         infra = MagicMock()
         with (
             patch(
-                "application_sdk.templates.sql_app.get_infrastructure",
+                "application_sdk.templates._sql_app_entity.get_infrastructure",
                 return_value=infra,
             ),
             patch(
-                "application_sdk.templates.sql_app.CredentialResolver",
+                "application_sdk.templates._sql_app_entity.CredentialResolver",
                 return_value=resolver,
             ),
             warnings.catch_warnings(),
@@ -283,6 +286,70 @@ class TestExtractTasks:
         assert len(lines) == 2
         # Raw JSONL contains the verbatim SQL row dicts — no asset wrapping
         assert json.loads(lines[0]) == {"database_name": "db1"}
+
+    async def test_extract_keeps_decimal_digits_and_non_finite_values(
+        self, app, tmp_path
+    ):
+        # Raw JSONL is the verbatim stream change detection compares: a
+        # NUMERIC past 2**53 must keep its digits and NaN must not read as
+        # SQL NULL.
+        rows = [
+            {
+                "database_name": "db1",
+                "big": Decimal("9007199254740993"),
+                "nan": Decimal("NaN"),
+                "missing": None,
+            }
+        ]
+        input_ = _make_task_input(output_path=str(tmp_path))
+
+        with patch.object(app, "_init_sql_client", side_effect=_mock_init_client(rows)):
+            await app.extract_databases(input_)
+
+        raw_file = tmp_path / "raw" / "database" / "records.json"
+        record = orjson.loads(raw_file.read_bytes().splitlines()[0])
+        assert record == {
+            "database_name": "db1",
+            "big": 9007199254740993,
+            "nan": "NaN",
+            "missing": None,
+        }
+
+    async def test_mapper_gets_exact_big_integers_and_float_fractions(
+        self, app, tmp_path
+    ):
+        # Extract then transform, as the workflow runs them. A NUMERIC integer
+        # past 2**53 reaches map_database as the exact int. A fraction with
+        # more digits than a float holds reaches it as the nearest float —
+        # the type mappers have always received — while the raw file keeps
+        # the exact digits.
+        rows = [
+            {
+                "database_name": "db1",
+                "big": Decimal("9007199254740993"),
+                "fine": Decimal("0.12345678901234567890123"),
+            }
+        ]
+        input_ = _make_task_input(output_path=str(tmp_path))
+        seen: list[dict[str, Any]] = []
+        mapper = app.map_database
+
+        def _recording_mapper(record: dict[str, Any], connection_qn: str) -> dict:
+            seen.append(record)
+            return mapper(record, connection_qn)
+
+        with patch.object(app, "_init_sql_client", side_effect=_mock_init_client(rows)):
+            await app.extract_databases(input_)
+        with patch.object(app, "map_database", _recording_mapper):
+            await app.transform_databases(input_)
+
+        raw = (tmp_path / "raw" / "database" / "records.json").read_bytes()
+        assert b'"fine":0.12345678901234567890123' in raw
+        (record,) = seen
+        assert record["big"] == 9007199254740993
+        assert isinstance(record["big"], int)
+        assert record["fine"] == float(Decimal("0.12345678901234567890123"))
+        assert isinstance(record["fine"], float)
 
     async def test_extract_no_sql_returns_zero(self, app):
         app.fetch_database_sql = ""
@@ -1894,7 +1961,9 @@ class TestRunOutputPrefixes:
 
         input_ = ExtractionInput(output_path="")
 
-        mock_bop_patch = patch("application_sdk.templates.sql_app.build_output_path")
+        mock_bop_patch = patch(
+            "application_sdk.templates._sql_app_entity.build_output_path"
+        )
         wf_info_patch = patch(
             "application_sdk.templates.sql_app._temporal_workflow.info",
             return_value=mock_wf_info,
@@ -1915,6 +1984,34 @@ class TestRunOutputPrefixes:
 
         # build_output_path must NOT be called from run() — it would crash in workflow context
         mock_bop.assert_not_called()
+
+    async def test_successful_run_reports_success_true(self):
+        """A successful run used to serialize as
+        ``{"status": "success", "success": false}``: ``run()`` set neither
+        field, ``status`` defaults to ``SUCCESS`` and ``success`` to ``False``.
+        The check reads the serialized payload too, because that is what an
+        Automation Engine JSONPath on ``outputs.success`` sees."""
+        from application_sdk.contracts.base import OutputStatus
+
+        app = self._make_minimal_app()
+        input_ = ExtractionInput(
+            output_path="./local/tmp/artifacts/apps/test/workflows/wf-1/run-1"
+        )
+
+        patches = self._patch_extract_tasks()
+        for p in patches:
+            p.start()
+        try:
+            out = await app.run(input_)
+        finally:
+            for p in patches:
+                p.stop()
+
+        assert out.status == OutputStatus.SUCCESS
+        assert out.success is True
+        dumped = out.model_dump(mode="json")
+        assert dumped["status"] == "success"
+        assert dumped["success"] is True
 
 
 # ---------------------------------------------------------------------------
@@ -2074,7 +2171,7 @@ class TestPrimeSqlAuth:
         fake = _LeakyClient()
         with (
             patch.object(SqlApp, "_init_sql_client", new=AsyncMock(return_value=fake)),
-            patch("application_sdk.templates.sql_app.logger") as mock_logger,
+            patch("application_sdk.templates._sql_app_prime.logger") as mock_logger,
         ):
             result = await app.prime_sql_auth(self._build_input())
 
@@ -2708,6 +2805,29 @@ class TestPrimeFailureClassification:
             ),
             (TimeoutError("probe deadline exceeded"), "SqlProbeTimeoutError"),
             (Exception("something no driver has produced before"), "InternalError"),
+            # A per-SQLSTATE driver subclass is classified by its base too, the
+            # same verdict ``load()`` reaches: 57P01 is an OperationalError.
+            (
+                psycopg2.errors.AdminShutdown(
+                    "terminating connection due to administrator command"
+                ),
+                "SourceUnavailableError",
+            ),
+            # SQLSTATE 57014: a statement timeout on the probe's query is a
+            # probe timeout, not an unreachable source.
+            (
+                psycopg2.errors.QueryCanceled(
+                    "canceling statement due to statement timeout"
+                ),
+                "SqlProbeTimeoutError",
+            ),
+            # SQLSTATE 28000: the class name, not the message, marks it auth.
+            (
+                psycopg2.errors.InvalidAuthorizationSpecification(
+                    'FATAL:  role "example_user" does not exist'
+                ),
+                "AuthError",
+            ),
         ],
     )
     async def test_each_failure_shape_reaches_its_own_verdict(
@@ -3164,7 +3284,7 @@ class TestPrimeFailureClassification:
             return FailureDetails(**kwargs)
 
         with patch(
-            "application_sdk.templates.sql_app.FailureDetails",
+            "application_sdk.errors.wire.FailureDetails",
             side_effect=_rejects_any_evidence,
         ):
             result = await self._probe(
@@ -3508,7 +3628,7 @@ class TestTransformStampsLastSync:
         )
 
         with patch(
-            "application_sdk.templates.sql_app.resolve_last_sync_details",
+            "application_sdk.templates._sql_app_entity.resolve_last_sync_details",
             wraps=resolve_last_sync_details,
         ) as resolver:
             await app.transform_tables(_make_task_input(output_path=str(tmp_path)))
@@ -3745,3 +3865,105 @@ class TestPerEntityEngineRename:
         with pytest.warns(DeprecationWarning, match="SqlApp.resolve_output_path"):
             assert SqlApp._resolve_output_path(task_input) == "/tmp/explicit"
         assert SqlApp.resolve_output_path(task_input) == "/tmp/explicit"
+
+
+class TestResolveCredentialRefConnectionFallback:
+    """The task path falls back to the connection's GUID exactly as the gate does."""
+
+    @staticmethod
+    def _input(**fields: Any) -> Any:
+        from application_sdk.templates.contracts.sql_query import (  # noqa: PLC0415
+            QueryExtractionInput,
+        )
+
+        payload: dict[str, Any] = {
+            "connection": {
+                "typeName": "Connection",
+                "attributes": {
+                    "qualifiedName": "default/postgres/1",
+                    "name": "example",
+                    "defaultCredentialGuid": "conn-guid",
+                },
+            },
+        }
+        payload.update(fields)
+        return QueryExtractionInput.model_validate(payload)
+
+    def test_connection_guid_used_when_input_names_no_credential(self) -> None:
+        ref = SqlApp().resolve_credential_ref(self._input())
+        assert ref is not None
+        assert ref.credential_guid == "conn-guid"
+
+    def test_explicit_credential_guid_wins(self) -> None:
+        ref = SqlApp().resolve_credential_ref(self._input(credential_guid="explicit"))
+        assert ref is not None
+        assert ref.credential_guid == "explicit"
+
+    def test_agent_mode_is_not_sent_to_the_vault(self) -> None:
+        from types import SimpleNamespace  # noqa: PLC0415
+
+        agent_mode = SimpleNamespace(
+            extraction_method="agent",
+            credential_guid="",
+            agent_json=None,
+            credential_ref=None,
+            connection=self._input().connection,
+        )
+        assert SqlApp().resolve_credential_ref(agent_mode) is None  # type: ignore[arg-type]
+
+    def test_agent_spec_without_agent_method_is_not_sent_to_the_vault(self) -> None:
+        # A populated agent spec with no extraction_method: the gate skips the
+        # fallback, so the task path must too.
+        from types import SimpleNamespace  # noqa: PLC0415
+
+        from application_sdk.credentials.ingress import (  # noqa: PLC0415
+            normalize_agent_json,
+        )
+
+        inp = SimpleNamespace(
+            extraction_method="",
+            credential_guid="",
+            agent_json=normalize_agent_json(
+                {"agent-name": "acme", "secret-path": "arn:x"}
+            ),
+            credential_ref=None,
+            connection=self._input().connection,
+        )
+        assert SqlApp().resolve_credential_ref(inp) is None  # type: ignore[arg-type]
+
+    def test_declared_named_refs_skip_the_fallback(self) -> None:
+        from application_sdk.templates.contracts.sql_query import (  # noqa: PLC0415
+            QueryExtractionInput,
+        )
+
+        class _MultiInput(QueryExtractionInput):
+            preflight_credential_refs: ClassVar[dict[str, str]] = {
+                "api": "api_credential_guid"
+            }
+
+        inp = _MultiInput.model_validate(
+            {
+                "connection": {
+                    "typeName": "Connection",
+                    "attributes": {"defaultCredentialGuid": "conn-guid"},
+                }
+            }
+        )
+        assert SqlApp().resolve_credential_ref(inp) is None
+
+    def test_no_connection_guid_resolves_nothing(self) -> None:
+        inp = self._input(connection={"typeName": "Connection", "attributes": {}})
+        assert SqlApp().resolve_credential_ref(inp) is None
+
+    def test_gate_and_task_path_agree(self) -> None:
+        from application_sdk.execution._temporal.preflight_gate import (  # noqa: PLC0415
+            PreflightGateInput,
+        )
+
+        inp = self._input()
+        gate_ref = CredentialRef.resolve_or_none(
+            PreflightGateInput.from_extraction_input(inp, "mine")
+        )
+        task_ref = SqlApp().resolve_credential_ref(inp)
+        assert gate_ref is not None and task_ref is not None
+        assert gate_ref.credential_guid == task_ref.credential_guid == "conn-guid"

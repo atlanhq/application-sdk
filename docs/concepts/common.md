@@ -144,9 +144,10 @@ or container) still falls through. It is retryable, and its `suggested_action` s
 retry rather than to look for a missing key.
 
 Every store request retries this answer itself (5, 10 and 20s, each scaled by a jitter factor in
-0.5–1.5), at one seam in `storage/ops.py`. That covers the upload, its post-upload readback HEAD,
-the `{key}.sha256` sidecar PUT, `download_file` and the chunked range GETs, `exists`,
-`get_file_meta`, `_get_bytes`, `delete` and listings. The typed error is raised only once those
+0.5–1.5), at one seam (`storage/_ops_seam.py`) that every `storage/ops.py` request goes
+through. That covers the upload, its post-upload readback HEAD, the `{key}.sha256` sidecar PUT,
+`download_file` and the chunked range GETs, `exists`, `get_file_meta`, `_get_bytes`, `delete`
+and listings. The typed error is raised only once those
 retries are spent. No path treats this 404 as a missing key: it raises the typed error, which is
 retryable, instead of returning "absent" or raising the non-retryable `StorageNotFoundError`.
 
@@ -355,6 +356,8 @@ and `InternalError` files them against the app rather than the customer.
 from application_sdk.errors import NotFoundError, AppError
 from application_sdk.storage.errors import StorageError
 
+try:
+    ...
 # Catch any not-found regardless of domain:
 except NotFoundError as e:
     ...
@@ -485,6 +488,47 @@ redacted where they are built. `message` and `suggested_action` **are** — a `f
 idempotently, so a handler gains nothing by redacting them first. `cause_repr` is redacted where the
 cause is captured, by `sanitize_cause_repr`.
 
+#### Rebuilding a typed error from the envelope
+
+On the far side of an activity boundary only `FailureDetails` survives. `error_from_failure_details`
+turns it back into a typed error, picking the leaf by `code`:
+
+```python
+from dataclasses import dataclass
+from typing import ClassVar
+
+from application_sdk.errors import (
+    NotFoundError,
+    error_from_failure_details,
+    register_wire_leaf,
+)
+
+# Register the leaves your activities emit, once, next to their definition.
+@register_wire_leaf
+@dataclass(kw_only=True)
+class WidgetMissingError(NotFoundError):
+    code: ClassVar[str] = "NOT_FOUND_WIDGET"
+    widget: str | None = None
+
+err = error_from_failure_details(output.failure)
+```
+
+A registered code rebuilds as its leaf with the evidence fields that leaf declares; extra keys are
+dropped, so a newer producer cannot crash an older consumer. An unregistered code still rebuilds,
+keeping the envelope's own `category`, `audience`, `code`, `retryable` and evidence, so routing is
+never lost. The SDK registers `AuthError`, `AppTimeoutError`, `SourceUnavailableError` and
+`InternalError`. One code maps to one class: registering a code already bound to another class
+raises `TypeError`, as does registering a leaf whose constructor does not take the base fields
+(`message`, `retryable`, `suggested_action`, `app_name`, `run_id`). Evidence values are redacted on
+the way in, and a value under a nested secret-named key (`{"conn": {"api_key": …}}`) is replaced
+with `***`; `redact_evidence_value` in `application_sdk.errors.wire` does the same for your own
+evidence before you attach it.
+
+If `to_failure_details()` raises because a leaf carries a secret-named evidence field,
+`degraded_failure_details(err)` builds the envelope without those keys (or without evidence at all)
+and keeps the routing. Log its `ValidationError` with `redacted_validation_reason`, never `str()` or
+`exc_info`: both include the rejected input.
+
 ### Legacy error-code namespaces (backward-compat only)
 
 - **`application_sdk.common.error_codes`** — `ATLAN-{COMPONENT}-{HTTP_CODE}-{SEQ}` HTTP-style codes. Do not use in new code.
@@ -563,7 +607,7 @@ line = entity_bytes(
 | Shape | Protocol | Notes |
 |-------|----------|-------|
 | `to_nested_bytes()` | `NestedBytesAsset` | `pyatlan_v9` assets. Under the `PYATLAN` envelope, passed through byte-for-byte; under the default flattened envelope the asset goes through pyatlan's own `to_atlas_format` instead (see [Entity envelope](#entity-envelope)). |
-| `to_nested_dict()` | `NestedDictAsset` | Serialised with the shared `orjson_default` (`Decimal` → float, `bytes` → text). |
+| `to_nested_dict()` | `NestedDictAsset` | Serialised with the shared `orjson_default` (see [Decimal and bytes values](#decimal-and-bytes-values)). |
 | `model_dump()` | `ModelDumpAsset` | pyatlan v1 / pydantic assets. Last of the object shapes: `model_dump()` yields the model's own field names, which for a snake_case model is *not* the Atlas wire shape, so an asset exposing a nested encoder as well is serialised through that instead. |
 | `dict` | — | Already in the Atlas wire shape. |
 
@@ -578,6 +622,17 @@ Anything else raises `UnserializableMapperResultError`. There is deliberately no
 | `to_nested_bytes()` returned JSON spanning more than one line | The asset's type |
 
 The last one guards a public protocol rather than a live bug — `pyatlan_v9`'s encoder is compact — but `NestedBytesAsset` is exported, and the caller writes the returned bytes verbatim plus one newline. A pretty-printing implementer would therefore split one entity across several JSONL records: well-formed lines, wrong count, no error. That is the same silent, count-passing damage this seam exists to remove, so it is refused rather than trusted.
+
+### Decimal and bytes values
+
+`orjson_default` renders the two types orjson does not handle natively. The same function serialises every SQL row `SqlApp` streams to raw JSONL, so it never changes a value's digits and never writes a value as `null`, which is how SQL NULL reads:
+
+| Value | Written as |
+|-------|-----------|
+| `Decimal` whose shortest float text is the exact value (`1.5`, `0.1`, `42`) | That float, as before |
+| Other finite `Decimal` (an integer past 2^53, more than 17 significant digits) | A JSON number with the `Decimal`'s own digits. orjson reads such an integer back as the exact `int`, and a fraction as the nearest float, so `map_<entity>` still receives a float for a fraction |
+| `NaN`, `sNaN`, `Infinity`, `-Infinity`, or a `Decimal` beyond the float range | Its `str()` text as a JSON string (`"NaN"`, `"1E+400"`) |
+| `bytes` / `bytearray` | UTF-8 text. An invalid byte becomes `U+FFFD` and logs the rate-limited WARNING from `application_sdk.clients.sql_typecasters` |
 
 ### Framework-injected attributes
 
@@ -698,4 +753,5 @@ The two YAML-template helpers moved here from the deprecated `application_sdk.tr
 | `WORKER_LIVENESS_MAX_IDLE_SECONDS` | `ATLAN_WORKER_LIVENESS_MAX_IDLE_SECONDS` | `0` (disabled) | Idle window for the worker `/live` probe. When set to a positive number of seconds, `/live` fails once no worker activity has been recorded within that window, letting a Kubernetes `livenessProbe` recycle a worker whose Temporal poll loop has silently parked (BLDX-1552). Disabled by default because a positive window false-positives on legitimately idle queues — enable it only for continuously-busy queues, and set it larger than the longest activity that runs without heartbeating. Non-numeric, non-finite (`inf`/`nan`), or negative values fall back to `0`. See `docs/concepts/server.md` for the probe behavior. |
 | `WORKER_LIVENESS_MAX_ZERO_POLLER_READINGS` | `ATLAN_WORKER_LIVENESS_MAX_ZERO_POLLER_READINGS` | `5` | Consecutive definitive zero-poller readings (sdk-core's `temporal_num_pollers` gauge) before `/live` fails (FND-4641). `0` disables. Non-numeric or non-finite values fall back to the default. |
 | `WORKER_LIVENESS_FATAL_RECOVERY_SECONDS` | `ATLAN_WORKER_LIVENESS_FATAL_RECOVERY_SECONDS` | `600` | Seconds a fatal poll error may go without a later `polling` reading before `/live` fails (FND-4641). `0` disables. Non-numeric or non-finite values fall back to the default. |
+| `WORKER_LIVENESS_MAX_IMPORT_WAIT_SECONDS` | `ATLAN_WORKER_LIVENESS_MAX_IMPORT_WAIT_SECONDS` | `300` | Seconds one thread may wait on the same module import lock before the worker `/live` probe fails (FND-5531). A Temporal deadlock interrupt delivered inside Python's import system can strand such a wait forever, after which every import of that module hangs. `0` disables the check. Non-numeric, non-finite or negative values fall back to the default or clamp to `0`. See `docs/concepts/server.md`. |
 | `load_worker_loop_stall_timeout_override()` | `ATLAN_WORKER_LOOP_STALL_TIMEOUT_SECONDS` | derived | Replaces the event-loop stall bound of a shutting-down worker, which is otherwise 15 s past the longest registered `heartbeat_timeout_seconds` and capped by the shutdown budget (`ShutdownBudget.loop_stall_limit_seconds`). The watchdog is armed only by SIGTERM or SIGINT. `0` turns it off; malformed, negative or non-finite values are ignored with a warning. See `docs/configuration.md`. |

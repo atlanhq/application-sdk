@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence as _Seq
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any as _Any
 from unittest import mock
 from uuid import UUID
@@ -12,6 +12,7 @@ from uuid import UUID
 import pytest
 from temporalio import workflow as _wf  # _wf._Definition used for relay assertions
 from temporalio.common import RawValue as _RawValue
+from temporalio.exceptions import FailureError as _FailureError
 
 from application_sdk.app import query, signal, update
 from application_sdk.app.base import (
@@ -25,17 +26,12 @@ from application_sdk.app.base import (
     TaskStateAccessor,
     _app_state,
     _app_state_lock,
-    _create_task_activity_wrapper,
     _get_execution_id_from_task,
     _pascal_to_kebab,
     _safe_log,
     _safe_now,
     _safe_uuid,
     _scan_entrypoints,
-    _validate_workflow_input,
-    _workflow_class_cache,
-    _wrap_instance_tasks,
-    generate_workflow_class,
 )
 from application_sdk.app.entrypoint import (
     EntryPointDeclarationError,
@@ -47,6 +43,14 @@ from application_sdk.app.task import task
 from application_sdk.contracts.base import Input, Output
 from application_sdk.contracts.types import FileReference, StoreTarget
 from application_sdk.errors import APP_ERROR, APP_NON_RETRYABLE
+from application_sdk.execution._temporal._activity_errors import WorkflowIdError
+from application_sdk.execution._temporal.app_workflow import (
+    _create_task_activity_wrapper,
+    _validate_workflow_input,
+    _workflow_class_cache,
+    _wrap_instance_tasks,
+    generate_workflow_class,
+)
 from application_sdk.handler.contracts import PreflightGateMode
 
 # =============================================================================
@@ -231,7 +235,7 @@ class TestAppRegistration:
         ):
 
             class NoHintsApp(App):
-                async def run(self, input):  # type: ignore[override]
+                async def run(self, input):
                     return SimpleOutput()
 
     def test_app_with_run_using_base_input_raises_contract_error(self) -> None:
@@ -242,7 +246,7 @@ class TestAppRegistration:
         ):
 
             class BaseInputApp(App):
-                async def run(self, input: Input) -> SimpleOutput:  # type: ignore[override]
+                async def run(self, input: Input) -> SimpleOutput:
                     return SimpleOutput()
 
     def test_app_with_run_using_base_output_raises_contract_error(self) -> None:
@@ -253,7 +257,7 @@ class TestAppRegistration:
         ):
 
             class BaseOutputApp(App):
-                async def run(self, input: SimpleInput) -> Output:  # type: ignore[override]
+                async def run(self, input: SimpleInput) -> Output:
                     return Output()
 
     def test_registered_app_has_correct_input_type(self) -> None:
@@ -300,7 +304,7 @@ class TestAppRegistration:
         with pytest.raises(EntryPointDeclarationError, match="input type"):
 
             class BadInputApp(App):
-                async def run(self, input: str) -> SimpleOutput:  # type: ignore[override]
+                async def run(self, input: str) -> SimpleOutput:
                     return SimpleOutput()
 
     def test_app_with_wrong_output_type_raises_contract_error(self) -> None:
@@ -309,7 +313,7 @@ class TestAppRegistration:
         with pytest.raises(EntryPointDeclarationError, match="output type"):
 
             class BadOutputApp(App):
-                async def run(self, input: SimpleInput) -> str:  # type: ignore[override]
+                async def run(self, input: SimpleInput) -> str:
                     return "bad"
 
     def test_grandchild_inheriting_run_from_intermediate_parent_registers(self) -> None:
@@ -357,6 +361,11 @@ class _BLDXInput(Input, allow_unbounded_fields=True):
     """Pydantic-only (no @dataclass): keeps `_BLDXInput()` callable with defaults."""
 
     value: str = ""
+
+
+class _SummaryInput(_BLDXInput, allow_unbounded_fields=True):
+    def summary(self) -> str | None:
+        return f"summary:{self.value}"
 
 
 class _BLDXOutput(Output, allow_unbounded_fields=True):
@@ -667,7 +676,7 @@ class TestAppState:
 
     def test_get_app_state_returns_value_when_set(self) -> None:
         app = self._app()
-        with mock.patch("application_sdk.app.base.activity.info") as info:
+        with mock.patch("temporalio.activity.info") as info:
             info.return_value = mock.MagicMock(workflow_id="wf-1")
             app.set_app_state("foo", 42)
             assert app.get_app_state("foo") == 42
@@ -675,14 +684,14 @@ class TestAppState:
 
     def test_set_app_state_propagates_via_task_state_accessor(self) -> None:
         app = self._app()
-        with mock.patch("application_sdk.app.base.activity.info") as info:
+        with mock.patch("temporalio.activity.info") as info:
             info.return_value = mock.MagicMock(workflow_id="wf-2")
             app.set_app_state("k", "v")
             assert TaskStateAccessor().get("k") == "v"
 
     def test_app_state_accessor_property_round_trip(self) -> None:
         app = self._app()
-        with mock.patch("application_sdk.app.base.activity.info") as info:
+        with mock.patch("temporalio.activity.info") as info:
             info.return_value = mock.MagicMock(workflow_id="wf-3")
             accessor = app.app_state
             assert isinstance(accessor, AppStateAccessor)
@@ -696,6 +705,66 @@ class TestAppState:
             accessor.get("k")
         with pytest.raises(AppContextError, match="outside of task context"):
             accessor.set("k", 1)
+
+    def test_app_state_outside_activity_raises_app_context_error(self) -> None:
+        # Outside an activity temporalio raises a bare RuntimeError; the public
+        # API must surface AppContextError, never that RuntimeError.
+        app = self._app()
+        with mock.patch(
+            "temporalio.activity.info",
+            side_effect=RuntimeError("Not in activity context"),
+        ):
+            with pytest.raises(AppContextError, match="outside of task context") as exc:
+                app.get_app_state("k")
+            assert isinstance(exc.value.__cause__, RuntimeError)
+            with pytest.raises(AppContextError, match="outside of task context"):
+                app.set_app_state("k", "v")
+
+    def test_app_state_run_id_probe_failure_raises_app_context_error(self) -> None:
+        # The workflow id is readable but the run id probe fails: still the
+        # documented AppContextError, not temporalio's RuntimeError.
+        app = self._app()
+        info = mock.MagicMock(workflow_id="wf-4")
+        type(info).workflow_run_id = mock.PropertyMock(
+            side_effect=RuntimeError("Not in activity context")
+        )
+        with mock.patch("temporalio.activity.info", return_value=info):
+            with pytest.raises(AppContextError, match="outside of task context"):
+                app.get_app_state("k")
+            with pytest.raises(AppContextError, match="outside of task context"):
+                app.set_app_state("k", "v")
+
+    def test_app_state_with_execution_id_patched_raises_app_context_error(
+        self,
+    ) -> None:
+        # Patching _get_execution_id_from_task does not supply an activity
+        # context; app_state must still raise AppContextError, not RuntimeError.
+        app = self._app()
+        with (
+            mock.patch(
+                "application_sdk.app.base._get_execution_id_from_task",
+                return_value="wf-5",
+            ),
+            mock.patch(
+                "temporalio.activity.info",
+                side_effect=RuntimeError("Not in activity context"),
+            ),
+        ):
+            with pytest.raises(AppContextError):
+                app.get_app_state("k")
+            with pytest.raises(AppContextError):
+                app.set_app_state("k", "v")
+
+    def test_app_state_empty_run_id_raises_app_context_error(self) -> None:
+        app = self._app()
+        with mock.patch(
+            "temporalio.activity.info",
+            return_value=mock.MagicMock(workflow_id="wf-6", workflow_run_id=""),
+        ):
+            with pytest.raises(AppContextError, match="workflow_run_id is empty"):
+                app.get_app_state("k")
+            with pytest.raises(AppContextError, match="workflow_run_id is empty"):
+                app.set_app_state("k", "v")
 
     async def test_persistent_state_accessor_delegates_to_context(self) -> None:
         app = self._app()
@@ -714,12 +783,20 @@ class TestAppState:
 
 class TestGetExecutionIdFromTask:
     def test_wraps_activity_info_failure(self) -> None:
-        with mock.patch(
-            "application_sdk.app.base.activity.info", side_effect=RuntimeError("no act")
-        ):
+        with mock.patch("temporalio.activity.info", side_effect=RuntimeError("no act")):
             with pytest.raises(AppContextError) as exc:
                 _get_execution_id_from_task()
-            assert isinstance(exc.value.__cause__, RuntimeError)
+            # Read through get_workflow_id, the one workflow-ID reader.
+            assert isinstance(exc.value.__cause__, WorkflowIdError)
+            assert isinstance(exc.value.__cause__.__cause__, RuntimeError)
+
+    def test_empty_workflow_id_raises_app_context_error(self) -> None:
+        with mock.patch(
+            "temporalio.activity.info",
+            return_value=mock.MagicMock(workflow_id=""),
+        ):
+            with pytest.raises(AppContextError):
+                _get_execution_id_from_task()
 
 
 # =============================================================================
@@ -862,7 +939,7 @@ class TestScanAndWrap:
         # Stub out the wrapper factory so we don't pull in Temporal RetryPolicy.
         sentinel = object()
         with mock.patch(
-            "application_sdk.app.base._create_task_activity_wrapper",
+            "application_sdk.execution._temporal.app_workflow._create_task_activity_wrapper",
             return_value=sentinel,
         ) as factory:
             _wrap_instance_tasks(instance, {"run_id": "r", "correlation_id": "c"})
@@ -886,7 +963,7 @@ class TestScanAndWrap:
 
         instance = _UApp()
         with mock.patch(
-            "application_sdk.app.base._create_task_activity_wrapper"
+            "application_sdk.execution._temporal.app_workflow._create_task_activity_wrapper"
         ) as factory:
             _wrap_instance_tasks(instance, {"run_id": "", "correlation_id": ""})
         # We can't assert exact set, but it must not blow up on private attrs.
@@ -930,6 +1007,35 @@ class TestCreateTaskActivityWrapper:
         assert call_args.args[0] == "my-app:my-task"
         # Result type is forwarded for proper deserialization
         assert call_args.kwargs["result_type"] is _BLDXOutput
+
+    async def test_wrapper_dispatches_heartbeat_timeout_and_summary(self) -> None:
+        """A declared heartbeat timeout reaches the activity dispatch (FND-5480).
+
+        Without it Temporal only notices a dead or hung worker after the full
+        start-to-close timeout instead of within the heartbeat window.
+        """
+        wrapper = _create_task_activity_wrapper(
+            app_name="a",
+            task_name="t",
+            timeout_seconds=3600,
+            retry_max_attempts=1,
+            retry_max_interval_seconds=1,
+            output_type=_BLDXOutput,
+            context_data={},
+            heartbeat_timeout_seconds=60,
+            auto_heartbeat_seconds=None,
+        )
+        with mock.patch(
+            "application_sdk.app.base.workflow.execute_activity",
+            new_callable=mock.AsyncMock,
+            return_value=_BLDXOutput(),
+        ) as exec_act:
+            await wrapper(_SummaryInput(value="tbl"))
+        kwargs = exec_act.call_args.kwargs
+        assert kwargs["heartbeat_timeout"] == timedelta(seconds=60)
+        assert kwargs["start_to_close_timeout"] == timedelta(seconds=3600)
+        # The input's summary is what the Temporal UI shows beside the activity.
+        assert kwargs["summary"] == "summary:tbl"
 
     async def test_wrapper_disables_heartbeat_when_none(self) -> None:
         wrapper = _create_task_activity_wrapper(
@@ -1089,7 +1195,7 @@ class TestRunStoredRefs:
         instance = _SinkApp()
         instance._run_stored_refs = _RunStoredRefs()
         with mock.patch(
-            "application_sdk.app.base._create_task_activity_wrapper"
+            "application_sdk.execution._temporal.app_workflow._create_task_activity_wrapper"
         ) as factory:
             _wrap_instance_tasks(instance, {"run_id": "r", "correlation_id": "c"})
 
@@ -1153,7 +1259,9 @@ class TestGenerateWorkflowClass:
                 "application_sdk.app.base.workflow.defn",
                 side_effect=lambda **_: lambda c: c,
             ),
-            mock.patch("application_sdk.app.base._task_logger") as log,
+            mock.patch(
+                "application_sdk.execution._temporal.app_workflow._task_logger"
+            ) as log,
         ):
             generate_workflow_class(_NotResolvableApp, ep)
 
@@ -1174,7 +1282,9 @@ class TestGenerateWorkflowClass:
                 "application_sdk.app.base.workflow.defn",
                 side_effect=lambda **_: lambda c: c,
             ),
-            mock.patch("application_sdk.app.base._task_logger") as log,
+            mock.patch(
+                "application_sdk.execution._temporal.app_workflow._task_logger"
+            ) as log,
         ):
             generate_workflow_class(_ResolvableApp, ep)
 
@@ -1335,14 +1445,23 @@ class TestGenerateWorkflowClass:
         stack.enter_context(
             mock.patch("application_sdk.app.base.workflow.patched", return_value=False)
         )
+        # The generated _run and the gate glue it calls each log through
+        # their own module's binding of _safe_log.
+        stack.enter_context(
+            mock.patch("application_sdk.execution._temporal.app_workflow._safe_log")
+        )
         stack.enter_context(mock.patch("application_sdk.app.base._safe_log"))
         stack.enter_context(
             mock.patch(
-                "application_sdk.app.base._safe_now",
+                "application_sdk.execution._temporal.app_workflow._safe_now",
                 return_value=datetime(2025, 1, 1, tzinfo=UTC),
             )
         )
-        stack.enter_context(mock.patch("application_sdk.app.base._wrap_instance_tasks"))
+        stack.enter_context(
+            mock.patch(
+                "application_sdk.execution._temporal.app_workflow._wrap_instance_tasks"
+            )
+        )
         return stack
 
     async def test_run_wraps_raw_exceptions_in_application_error(self) -> None:
@@ -1415,11 +1534,10 @@ class TestGenerateWorkflowClass:
                 return_value=mock.MagicMock(correlation_id="corr"),
             ),
         ):
-            from application_sdk.app import base as _base
+            from application_sdk.execution._temporal import app_workflow
 
             await wf_cls.run(wf_self, _BLDXInput())
-            wrap_mock = _base._wrap_instance_tasks
-            assert isinstance(wrap_mock, mock.MagicMock)
+            wrap_mock = app_workflow._wrap_instance_tasks
             wrap_mock.assert_not_called()
 
         assert context_data["correlation_id"] == "corr"
@@ -1593,14 +1711,17 @@ class TestGenerateWorkflowClass:
         )
         with (
             self._patched_workflow_layer(info_mock),
-            mock.patch("application_sdk.app.base._safe_log", safe_log_mock),
+            mock.patch(
+                "application_sdk.execution._temporal.app_workflow._safe_log",
+                safe_log_mock,
+            ),
             mock.patch.object(BlockedApp, "on_complete", new_callable=mock.AsyncMock),
             mock.patch(
                 "application_sdk.observability.correlation.get_correlation_context",
                 return_value=None,
             ),
             mock.patch(
-                "application_sdk.app.base._run_preflight_gate",
+                "application_sdk.execution._temporal.app_workflow._run_preflight_gate",
                 side_effect=preflight_error,
             ),
             pytest.raises(ApplicationError),
@@ -1700,7 +1821,8 @@ class TestGenerateWorkflowClass:
                 return_value=None,
             ),
             mock.patch(
-                "application_sdk.app.base._run_preflight_gate", side_effect=block
+                "application_sdk.execution._temporal.app_workflow._run_preflight_gate",
+                side_effect=block,
             ),
             pytest.raises(ApplicationError) as excinfo,
         ):
@@ -1744,11 +1866,11 @@ class TestGenerateWorkflowClass:
                 return_value=None,
             ),
             mock.patch(
-                "application_sdk.app.base._run_preflight_gate",
+                "application_sdk.execution._temporal.app_workflow._run_preflight_gate",
                 mock.AsyncMock(return_value=None),
             ),
             mock.patch.object(GatedApp, "run", side_effect=failure),
-            pytest.raises(BaseException) as excinfo,
+            pytest.raises(_FailureError) as excinfo,
         ):
             await wf_cls.run(mock.MagicMock(), _BLDXInput())
         return excinfo.value
@@ -1817,7 +1939,10 @@ class TestGenerateWorkflowClass:
                 "application_sdk.observability.correlation.get_correlation_context",
                 return_value=None,
             ),
-            mock.patch("application_sdk.app.base._run_preflight_gate", gate),
+            mock.patch(
+                "application_sdk.execution._temporal.app_workflow._run_preflight_gate",
+                gate,
+            ),
         ):
             out = await wf_cls.run(mock.MagicMock(), _BLDXInput())
 
@@ -1979,7 +2104,9 @@ class TestWorkflowInteractionRelay:
             )
         )
 
-        with mock.patch("application_sdk.app.base._safe_log") as log:
+        with mock.patch(
+            "application_sdk.execution._temporal.app_workflow._safe_log"
+        ) as log:
             await wf_cls.take_ref(wf_inst, payload)
 
         assert seen[0].store is StoreTarget.DEPLOYMENT
@@ -2248,7 +2375,7 @@ class TestWorkflowInteractionRelay:
                 "application_sdk.app.base.workflow.patched", return_value=True
             ) as patched,
             mock.patch(
-                "application_sdk.app.base._safe_now",
+                "application_sdk.execution._temporal.app_workflow._safe_now",
                 return_value=datetime(2025, 1, 1, tzinfo=UTC),
             ),
         ):

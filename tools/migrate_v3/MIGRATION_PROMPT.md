@@ -154,6 +154,11 @@ class MyQueryActivities(SQLQueryExtractionActivities):
 
 ### After (v3)
 
+`SqlQueryExtractor` is deprecated (removal in v4.0.0) but stays the query-log
+target until `SqlApp` has a query-log capability (FND-4313). Expect a `B001`
+finding for it and accept it.
+
+<!-- legacy-example: SqlQueryExtractor stays the query-log target until SqlApp has a query-log capability (FND-4313) -->
 ```python
 from application_sdk.templates import SqlQueryExtractor
 from application_sdk.templates.contracts.sql_query import (
@@ -298,7 +303,7 @@ class ModeExtractor(App):
         # ... read parquet, transform to Atlan entity JSON
         return TransformOutput(record_count=count)
 
-    async def run(self, input: MyExtractionInput) -> MyExtractionOutput:  # type: ignore[override]
+    async def run(self, input: MyExtractionInput) -> MyExtractionOutput:
         # Preflight
         await self.preflight_check(preflight_input)
         # Extract all API data
@@ -357,7 +362,6 @@ class ModeExtractor(App):
 - [ ] Handle `credential_guid` (production) vs `credentials` dict (local dev) in client construction.
 - [ ] Compute `output_path` from `TEMPORARY_PATH + build_output_path()` when not provided.
 - [ ] Default `output_prefix` to `TEMPORARY_PATH` for prefix stripping.
-- [ ] Add `# type: ignore[override]` on `run()` if narrowing the Input type from the base class.
 
 ---
 
@@ -733,9 +737,9 @@ python -m tools.migrate_v3.check_migration src/
 # 3. Run the connector's own test suite:
 uv run pytest tests/
 
-# 4. Smoke-test locally (requires Dapr + Temporal running):
-uv run poe start-deps
-python -m my_connector.main
+# 4. Smoke-test locally: run the entry point rewritten above. Its
+#    run_dev_combined() starts its own embedded Dapr and Temporal:
+uv run python -m my_connector.main
 ```
 
 All `check_migration` FAIL items must be resolved before the migration is

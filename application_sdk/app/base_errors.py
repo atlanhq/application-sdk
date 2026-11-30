@@ -5,9 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import ClassVar
 
-from application_sdk._context_errors import (  # noqa: F401 — re-exported; defined in the api distribution
+from application_sdk._context_errors import (  # re-exported; defined in the api distribution
     ObjectStoreNotConfiguredError,
     SecretStoreNotConfiguredError,
+    UpstreamObjectStoreNotConfiguredError,
 )
 from application_sdk.errors.leaves import (
     InternalError,
@@ -15,20 +16,14 @@ from application_sdk.errors.leaves import (
     UnimplementedError,
 )
 
-
-@dataclass(kw_only=True)
-class UpstreamObjectStoreNotConfiguredError(PreconditionError):
-    """ENABLE_ATLAN_UPLOAD is on, but the upstream object store did not resolve."""
-
-    code: ClassVar[str] = "PRECONDITION_UPSTREAM_OBJECT_STORE_NOT_CONFIGURED"
-    message: str = (
-        "ENABLE_ATLAN_UPLOAD is true but no upstream object store resolved. "
-        "Falling back to the deployment store would report success while the "
-        "artifacts never reach Atlan's bucket. Check the Dapr component named "
-        "by UPSTREAM_OBJECT_STORE_NAME and the secrets it references."
-    )
-    resource: str | None = "upstream_object_store"
-    expected_state: str | None = "configured"
+__all__ = [
+    "AbstractRunNotImplementedError",
+    "ObjectStoreNotConfiguredError",
+    "SecretStoreNotConfiguredError",
+    "SingleStoreUnknownInWorkflowError",
+    "StateStoreNotConfiguredError",
+    "UpstreamObjectStoreNotConfiguredError",
+]
 
 
 @dataclass(kw_only=True)

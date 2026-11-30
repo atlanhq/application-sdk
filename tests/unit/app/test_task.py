@@ -1,6 +1,11 @@
 """Tests for the @task decorator and TaskMetadata."""
 
+import functools
+import inspect
+import re
+import sys
 from dataclasses import dataclass
+from pathlib import Path
 
 import pytest
 
@@ -242,6 +247,77 @@ class TestTaskContractValidation:
                 @task
                 async def my_task(self, input: SimpleInput):  # type: ignore[return]
                     return SimpleOutput()
+
+    def test_sync_task_rejected_at_class_definition(self) -> None:
+        """A plain ``def`` task fails at declaration, naming the task and async."""
+        with pytest.raises(
+            TaskDeclarationError, match="Task 'work' must be declared 'async def'"
+        ):
+
+            class MyApp:
+                @task(timeout_seconds=60)
+                def work(self, input: SimpleInput) -> SimpleOutput:
+                    return SimpleOutput()
+
+    def test_sync_wrapper_around_async_task_accepted(self) -> None:
+        """A ``functools.wraps`` sync wrapper of an ``async def`` still returns an awaitable."""
+
+        def passthrough(fn):  # type: ignore[no-untyped-def]
+            @functools.wraps(fn)
+            def wrapper(*args, **kwargs):  # type: ignore[no-untyped-def]
+                return fn(*args, **kwargs)
+
+            return wrapper
+
+        class MyApp:
+            @task
+            @passthrough
+            async def work(self, input: SimpleInput) -> SimpleOutput:
+                return SimpleOutput()
+
+        assert is_task(MyApp.work)
+
+    def test_sync_wrapper_without_wraps_rejected_with_the_escape_hatch(
+        self,
+    ) -> None:
+        """A wrapper that hides what it wraps is indistinguishable from a sync task.
+
+        The error names ``functools.wraps`` so the decorator's author can fix it.
+        """
+
+        def passthrough(fn):  # type: ignore[no-untyped-def]
+            def wrapper(self, input: SimpleInput) -> SimpleOutput:  # type: ignore[no-untyped-def]
+                return fn(self, input)
+
+            return wrapper
+
+        with pytest.raises(TaskDeclarationError, match=r"functools\.wraps\(fn\)"):
+
+            class MyApp:
+                @task
+                @passthrough
+                async def work(self, input: SimpleInput) -> SimpleOutput:
+                    return SimpleOutput()
+
+    @pytest.mark.skipif(
+        sys.version_info < (3, 12), reason="inspect.markcoroutinefunction is 3.12+"
+    )
+    def test_sync_wrapper_marked_as_coroutine_function_accepted(self) -> None:
+        """``inspect.markcoroutinefunction`` declares a sync wrapper awaitable."""
+
+        def passthrough(fn):  # type: ignore[no-untyped-def]
+            def wrapper(self, input: SimpleInput) -> SimpleOutput:  # type: ignore[no-untyped-def]
+                return fn(self, input)
+
+            return inspect.markcoroutinefunction(wrapper)  # type: ignore[attr-defined]
+
+        class MyApp:
+            @task
+            @passthrough
+            async def work(self, input: SimpleInput) -> SimpleOutput:
+                return SimpleOutput()
+
+        assert is_task(MyApp.work)
 
     def test_task_contract_error_wrong_return_type(self) -> None:
         """TaskDeclarationError raised when return type does not extend Output."""
@@ -731,13 +807,15 @@ class TestTaskPool:
         """
         from unittest.mock import AsyncMock, MagicMock, patch
 
-        from application_sdk.app.base import _create_task_activity_wrapper
+        from application_sdk.execution._temporal.app_workflow import (
+            _create_task_activity_wrapper,
+        )
 
         monkeypatch.delenv("ATLAN_POOL_HEAVY_QUEUE", raising=False)
         monkeypatch.setenv("ATLAN_TASK_QUEUE", "qi-app-queue")
 
         with patch(
-            "application_sdk.execution._temporal.eviction_retry.execute_activity_with_eviction_retry",
+            "application_sdk.execution._temporal.app_workflow.execute_activity_with_eviction_retry",
             new_callable=AsyncMock,
         ) as mock_exec:
             mock_exec.return_value = MagicMock()
@@ -757,19 +835,60 @@ class TestTaskPool:
 
         assert mock_exec.call_args.kwargs["task_queue"] == "qi-app-queue-heavy"
 
+    @pytest.mark.parametrize("typed", [False, True], ids=["dict", "input"])
+    def test_a_non_input_task_argument_still_dispatches(self, typed: bool) -> None:
+        """Only the task's declared type is checked, not what run() passes; a
+        dict decodes into the declared Input on the activity side. The wrapper
+        must dispatch it (no summary) rather than raise inside the workflow,
+        where an exception is a workflow-task failure retried forever."""
+        import asyncio
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        from application_sdk.execution._temporal.app_workflow import (
+            _create_task_activity_wrapper,
+        )
+
+        class _TaskInput(Input):
+            value: str = ""
+
+        task_input: object = _TaskInput(value="x") if typed else {"value": "x"}
+        expected_summary = (
+            task_input.summary() if isinstance(task_input, _TaskInput) else None
+        )
+        with patch(
+            "application_sdk.execution._temporal.app_workflow.execute_activity_with_eviction_retry",
+            new_callable=AsyncMock,
+        ) as mock_exec:
+            mock_exec.return_value = MagicMock()
+            wrapper = _create_task_activity_wrapper(
+                app_name="qi-app",
+                task_name="analyse",
+                timeout_seconds=600,
+                retry_max_attempts=3,
+                retry_max_interval_seconds=30,
+                output_type=SimpleOutput,
+                context_data={"run_id": "r1", "correlation_id": "c1"},
+            )
+            asyncio.run(wrapper(task_input))  # pyright: ignore[reportArgumentType]
+
+        assert mock_exec.await_count == 1
+        assert mock_exec.call_args.kwargs["summary"] == expected_summary
+
     def test_pool_explicit_env_var_overrides_derived_queue(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
         """Explicit ATLAN_POOL_<POOL>_QUEUE takes precedence over derived queue."""
         from unittest.mock import AsyncMock, MagicMock, patch
 
-        from application_sdk.app.base import _create_task_activity_wrapper
+        from application_sdk.execution._temporal.app_workflow import (
+            _create_task_activity_wrapper,
+        )
 
         monkeypatch.setenv("ATLAN_POOL_HEAVY_QUEUE", "custom-heavy-queue")
         monkeypatch.setenv("ATLAN_TASK_QUEUE", "qi-app-queue")
 
         with patch(
-            "application_sdk.execution._temporal.eviction_retry.execute_activity_with_eviction_retry",
+            "application_sdk.execution._temporal.app_workflow.execute_activity_with_eviction_retry",
             new_callable=AsyncMock,
         ) as mock_exec:
             mock_exec.return_value = MagicMock()
@@ -793,10 +912,12 @@ class TestTaskPool:
         """Wrapper without pool passes no task_queue kwarg (backward-compatible)."""
         from unittest.mock import AsyncMock, MagicMock, patch
 
-        from application_sdk.app.base import _create_task_activity_wrapper
+        from application_sdk.execution._temporal.app_workflow import (
+            _create_task_activity_wrapper,
+        )
 
         with patch(
-            "application_sdk.execution._temporal.eviction_retry.execute_activity_with_eviction_retry",
+            "application_sdk.execution._temporal.app_workflow.execute_activity_with_eviction_retry",
             new_callable=AsyncMock,
         ) as mock_exec:
             mock_exec.return_value = MagicMock()
@@ -878,13 +999,15 @@ class TestTaskPool:
         """pool='cold-tier' resolves ATLAN_POOL_COLD_TIER_QUEUE, not ATLAN_POOL_COLD-TIER_QUEUE."""
         from unittest.mock import AsyncMock, MagicMock, patch
 
-        from application_sdk.app.base import _create_task_activity_wrapper
+        from application_sdk.execution._temporal.app_workflow import (
+            _create_task_activity_wrapper,
+        )
 
         monkeypatch.setenv("ATLAN_POOL_COLD_TIER_QUEUE", "explicit-cold-queue")
         monkeypatch.setenv("ATLAN_TASK_QUEUE", "base-queue")
 
         with patch(
-            "application_sdk.execution._temporal.eviction_retry.execute_activity_with_eviction_retry",
+            "application_sdk.execution._temporal.app_workflow.execute_activity_with_eviction_retry",
             new_callable=AsyncMock,
         ) as mock_exec:
             mock_exec.return_value = MagicMock()
@@ -1017,12 +1140,14 @@ class TestTaskPoolChartEnv:
         """
         from unittest.mock import AsyncMock, MagicMock, patch
 
-        from application_sdk.app.base import _create_task_activity_wrapper
+        from application_sdk.execution._temporal.app_workflow import (
+            _create_task_activity_wrapper,
+        )
 
         self._chart_env(monkeypatch)
 
         with patch(
-            "application_sdk.execution._temporal.eviction_retry.execute_activity_with_eviction_retry",
+            "application_sdk.execution._temporal.app_workflow.execute_activity_with_eviction_retry",
             new_callable=AsyncMock,
         ) as mock_exec:
             mock_exec.return_value = MagicMock()
@@ -1044,3 +1169,26 @@ class TestTaskPoolChartEnv:
             mock_exec.call_args.kwargs["task_queue"]
             == "atlan-automation-engine-default-heavy"
         )
+
+
+def test_no_runtime_message_tells_authors_to_define_a_dataclass() -> None:
+    """Input and Output are pydantic models; no declaration error may say dataclass.
+
+    Scans ``application_sdk/app`` and the workflow decorator checks in
+    ``execution/_temporal/app_workflow.py``, the places that raise these errors.
+    """
+    import application_sdk
+
+    root = Path(application_sdk.__file__).parent
+    files = [
+        *sorted((root / "app").rglob("*.py")),
+        root / "execution" / "_temporal" / "app_workflow.py",
+    ]
+    pattern = re.compile(r"Define a (dedicated )?dataclass|Input dataclass\.")
+    offenders = [
+        f"{path.relative_to(root)}:{lineno}"
+        for path in files
+        for lineno, line in enumerate(path.read_text().splitlines(), 1)
+        if pattern.search(line)
+    ]
+    assert offenders == []

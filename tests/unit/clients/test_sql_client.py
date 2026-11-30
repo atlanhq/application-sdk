@@ -21,6 +21,7 @@ from application_sdk.clients.sql_errors import (
     SqlClientAuthFailedError,
     SqlClientConfigError,
     SqlCredentialsParseError,
+    SqlDuplicateColumnError,
     SqlPandasResultError,
     UnsupportedSqlCursorError,
 )
@@ -45,6 +46,12 @@ def _make_sql_client() -> BaseSQLClient:
     )
     client.get_sqlalchemy_connection_string = lambda: "test_connection_string"
     return client
+
+
+def _column(name: str) -> tuple[Any, ...]:
+    """A ``cursor.description`` entry as PEP 249 specifies it: a plain 7-tuple
+    whose first item is the column name, with no ``.name`` attribute."""
+    return (name, None, None, None, None, None, None)
 
 
 @pytest.fixture
@@ -206,13 +213,7 @@ async def test_run_query(
     # Mock the connection execute and cursor
     mock_cursor = MagicMock()
 
-    col1 = MagicMock()
-    col1.name = "COL1"
-
-    col2 = MagicMock()
-    col2.name = "COL2"
-
-    mock_cursor.cursor.description = [col1, col2]
+    mock_cursor.cursor.description = [_column("COL1"), _column("COL2")]
     mock_cursor.fetchmany = MagicMock(
         side_effect=[
             [row1, row2],  # First batch
@@ -269,13 +270,7 @@ async def test_run_query_with_error(
     # Mock the connection execute and cursor
     mock_cursor = MagicMock()
 
-    col1 = MagicMock()
-    col1.name = "COL1"
-
-    col2 = MagicMock()
-    col2.name = "COL2"
-
-    mock_cursor.cursor.description = [col1, col2]
+    mock_cursor.cursor.description = [_column("COL1"), _column("COL2")]
 
     # Mock engine.connect() to return the connection
     mock_engine.connect.return_value = mock_connection
@@ -288,11 +283,14 @@ async def test_run_query_with_error(
         Exception("Simulated query failure"),  # Simulate error from `fetchmany`
     ]
 
-    # Run run_query and collect all results
+    # A driver failure is wrapped as the async client wraps it (FND-5236):
+    # retryable, with the driver error as its cause.
     results: list[dict[str, str]] = []
-    with pytest.raises(Exception, match="Simulated query failure"):
+    with pytest.raises(SqlPandasResultError) as exc_info:
         async for batch in sql_client.run_query(query):
             results.extend(batch)
+    assert str(exc_info.value.__cause__) == "Simulated query failure"
+    assert exc_info.value.effective_retryable is True
 
 
 @given(connection_string=sql_connection_string_strategy)
@@ -363,12 +361,7 @@ async def test_run_query_property_based(batches: list[list[tuple[str, ...]]]):
     ):
         mock_connection = MagicMock()
         mock_cursor = MagicMock()
-        descriptions = []
-        for name in _COLUMN_NAMES:
-            description = MagicMock()
-            description.name = name
-            descriptions.append(description)
-        mock_cursor.cursor.description = descriptions
+        mock_cursor.cursor.description = [_column(name) for name in _COLUMN_NAMES]
 
         mock_run_in_thread.side_effect = [
             mock_connection,  # engine.connect
@@ -410,7 +403,7 @@ async def test_run_query_error_property_based(
 
         # Create mock cursor
         mock_cursor = MagicMock()
-        mock_cursor.cursor.description = [MagicMock(name="col1")]
+        mock_cursor.cursor.description = [_column("col1")]
 
         # Mock engine.connect() to return the connection
         mock_engine.connect.return_value = mock_connection
@@ -422,10 +415,12 @@ async def test_run_query_error_property_based(
             Exception(f"Simulated {error_type}"),
         ]
 
-        # Run run_query and expect it to raise an exception
-        with pytest.raises(Exception, match=f"Simulated {error_type}"):
+        # Every driver error is wrapped the same way, whatever its kind
+        with pytest.raises(SqlPandasResultError) as exc_info:
             async for _ in sql_client.run_query(query):
                 pass
+        assert str(exc_info.value.__cause__) == f"Simulated {error_type}"
+        assert exc_info.value.effective_retryable is True
 
 
 @pytest.fixture
@@ -732,15 +727,20 @@ async def test_close_is_idempotent_when_engine_none(sql_client: BaseSQLClient):
 # ---------- IAM token paths ----------
 
 
+# 6543 is not generate_aws_rds_token_with_iam_user's default, so a hardcoded
+# port in get_iam_user_token fails this test.
+@pytest.mark.parametrize("port", [5432, 6543])
 @patch("application_sdk.clients.sql.generate_aws_rds_token_with_iam_user")
-def test_get_iam_user_token_happy_path(mock_gen: MagicMock, sql_client: BaseSQLClient):
+def test_get_iam_user_token_happy_path(
+    mock_gen: MagicMock, sql_client: BaseSQLClient, port: int
+):
     """get_iam_user_token threads creds through to generate_aws_rds_token_with_iam_user."""
     mock_gen.return_value = "iam-user-token"
     sql_client.credentials = {
         "username": "AKIA",
         "password": "secret",
         "host": "rds.local",
-        "port": 5432,
+        "port": port,
         "region": "us-east-1",
         "extra": {"username": "db_user", "database": "db1"},
     }
@@ -751,7 +751,7 @@ def test_get_iam_user_token_happy_path(mock_gen: MagicMock, sql_client: BaseSQLC
         aws_secret_access_key="secret",
         host="rds.local",
         user="db_user",
-        port=5432,
+        port=port,
         region="us-east-1",
     )
 
@@ -834,6 +834,59 @@ async def test_run_query_raises_when_cursor_unsupported(
             pass
 
 
+# ---------- row keys on a real driver (FND-5456) ----------
+
+
+def _sqlite_client() -> BaseSQLClient:
+    """A client on the stock sqlite3 driver, whose ``cursor.description``
+    entries are plain PEP 249 tuples. run_query connects and executes on SDK
+    pool threads, so the one in-memory connection is shared across threads."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+
+    client = _make_sql_client()
+    client.engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    return client
+
+
+async def test_run_query_reads_tuple_descriptions_on_stock_sqlite3():
+    """sqlite3 describes columns as plain tuples with no ``.name``; run_query
+    reads the name positionally and keys rows by it, lower-cased."""
+    client = _sqlite_client()
+
+    rows = [
+        row
+        async for batch in client.run_query("SELECT 1 AS Id, 'x' AS Name")
+        for row in batch
+    ]
+
+    assert rows == [{"id": 1, "name": "x"}]
+
+
+async def test_run_query_raises_on_duplicate_column_names():
+    """Two columns named ``name`` (and ``Id``/``ID``, which lower-case to one
+    key) would collapse into one dict key and lose a value; run_query raises a
+    typed, non-retryable error naming them instead of yielding short rows."""
+    client = _sqlite_client()
+    query = "SELECT 't1' AS name, 'c1' AS name, 1 AS Id, 2 AS ID, 3 AS other"
+
+    with pytest.raises(SqlDuplicateColumnError) as exc_info:
+        async for _ in client.run_query(query):
+            pass
+
+    assert exc_info.value.duplicate_columns == ("id", "name")
+    assert "'id', 'name'" in exc_info.value.message
+    assert exc_info.value.effective_retryable is False
+    assert exc_info.value.to_failure_details().evidence["duplicate_columns"] == (
+        "id",
+        "name",
+    )
+
+
 # ---------- get_supported_sqlalchemy_url ----------
 
 
@@ -856,68 +909,6 @@ def test_execute_query_requires_engine(sql_client: BaseSQLClient):
     sql_client.engine = None
     with pytest.raises(EngineNotInitializedError):
         sql_client._execute_query("SELECT 1", chunksize=None)
-
-
-def test_execute_pandas_query_with_sqlalchemy_available(sql_client: BaseSQLClient):
-    """When sqlalchemy is import-resolvable, _execute_pandas_query must call
-    pd.read_sql_query with text(query) and the connection object directly."""
-    fake_pandas = MagicMock()
-    fake_pandas.read_sql_query.return_value = "df"
-    fake_compat = MagicMock()
-    fake_compat.import_optional_dependency.return_value = MagicMock()  # truthy
-    fake_pandas.compat = MagicMock()
-    fake_pandas.compat._optional = fake_compat
-
-    fake_text = MagicMock(side_effect=lambda q: f"text({q})")
-    fake_sqlalchemy = MagicMock()
-    fake_sqlalchemy.text = fake_text
-
-    conn = MagicMock()
-    with patch.dict(
-        "sys.modules",
-        {
-            "pandas": fake_pandas,
-            "pandas.compat": fake_pandas.compat,
-            "pandas.compat._optional": fake_compat,
-            "sqlalchemy": fake_sqlalchemy,
-        },
-    ):
-        out = sql_client._execute_pandas_query(conn, "SELECT 1", chunksize=10)
-    assert out == "df"
-    fake_pandas.read_sql_query.assert_called_once_with(
-        "text(SELECT 1)", conn, chunksize=10
-    )
-
-
-def test_execute_pandas_query_falls_back_to_dbapi(sql_client: BaseSQLClient):
-    """When sqlalchemy is NOT import-resolvable for pandas, fall back to the
-    underlying DBAPI connection (Redshift connector path)."""
-    fake_pandas = MagicMock()
-    fake_pandas.read_sql_query.return_value = "df-dbapi"
-    fake_compat = MagicMock()
-    fake_compat.import_optional_dependency.return_value = None  # falsy
-    fake_pandas.compat = MagicMock()
-    fake_pandas.compat._optional = fake_compat
-
-    fake_sqlalchemy = MagicMock()
-    fake_sqlalchemy.text = MagicMock(side_effect=lambda q: q)
-
-    conn = MagicMock()
-    conn.connection = "dbapi-conn"
-    with patch.dict(
-        "sys.modules",
-        {
-            "pandas": fake_pandas,
-            "pandas.compat": fake_pandas.compat,
-            "pandas.compat._optional": fake_compat,
-            "sqlalchemy": fake_sqlalchemy,
-        },
-    ):
-        out = sql_client._execute_pandas_query(conn, "SELECT 1", chunksize=None)
-    assert out == "df-dbapi"
-    fake_pandas.read_sql_query.assert_called_once_with(
-        "SELECT 1", "dbapi-conn", chunksize=None
-    )
 
 
 def test_read_sql_query_uses_session_connection(sql_client: BaseSQLClient):
@@ -1028,16 +1019,13 @@ def test_execute_pandas_query_no_colon_unchanged(sql_client: BaseSQLClient):
 def test_execute_pandas_query_escapes_colons_before_text(sql_client: BaseSQLClient):
     """The read path hands text() the colon-escaped string, never the raw one."""
     import pandas
-    from pandas.compat import _optional
 
     conn = MagicMock()
-    # Patch sqlalchemy.text and the two pandas call sites the method uses, rather
-    # than swapping whole modules in sys.modules (which is fragile across pandas
-    # versions). The method imports these locally, so the patched attributes are
-    # what it resolves at call time.
+    # Patch sqlalchemy.text and pandas.read_sql_query rather than swapping whole
+    # modules in sys.modules. The method imports these locally, so the patched
+    # attributes are what it resolves at call time.
     with (
         patch("sqlalchemy.text", side_effect=lambda q: f"text({q})") as mock_text,
-        patch.object(_optional, "import_optional_dependency", return_value=object()),
         patch.object(pandas, "read_sql_query", return_value="df"),
     ):
         sql_client._execute_pandas_query(conn, "RLIKE '^(?:cdl)'", chunksize=None)
@@ -1058,9 +1046,7 @@ async def test_run_query_escapes_colons(
     sql_client.engine.connect.return_value = connection
 
     cursor = MagicMock()
-    col = MagicMock()
-    col.name = "a"
-    cursor.cursor.description = [col]
+    cursor.cursor.description = [_column("a")]
 
     # run_in_thread is called once for connect, once for execute (returns the
     # cursor), once per fetchmany batch — an empty batch ends the loop — and

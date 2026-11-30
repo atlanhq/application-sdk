@@ -11,6 +11,7 @@ import httpx
 from pydantic import BaseModel, ConfigDict, Field
 
 from application_sdk.constants import (
+    _HTTP_POOL_TIMEOUT_SECONDS,
     SEGMENT_API_URL,
     SEGMENT_BATCH_SIZE,
     SEGMENT_BATCH_TIMEOUT_SECONDS,
@@ -25,6 +26,13 @@ from application_sdk.observability.background_loop import (
 from application_sdk.observability.models import MetricRecord
 from application_sdk.observability.utils import in_temporal_workflow
 from application_sdk.version import __version__
+
+__all__ = [
+    "SegmentBatchPayload",
+    "SegmentClient",
+    "SegmentTrackEvent",
+]
+
 
 # Default cap on queued events. Without one, a Segment outage grows the queue
 # for as long as metrics are emitted; at the cap new events are dropped and
@@ -236,9 +244,6 @@ class SegmentClient:
             if observability_loop.closed:
                 # The observability loop has shut down: nothing can send.
                 return
-            from application_sdk.constants import (  # noqa: PLC0415 — circular: observability is imported transitively by many modules; lifting risks circles
-                _HTTP_POOL_TIMEOUT_SECONDS,
-            )
 
             queue: asyncio.Queue[MetricRecord] = asyncio.Queue(
                 maxsize=self._max_queue_size

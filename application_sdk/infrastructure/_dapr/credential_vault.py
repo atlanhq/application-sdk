@@ -14,12 +14,13 @@ import orjson
 from typing_extensions import deprecated
 
 from application_sdk import _deprecation
-from application_sdk.common._env import env_str
+from application_sdk._env import dapr_components_path
 from application_sdk.errors.leaves import (  # noqa: F401 — DaprSidecarUnreachableError is a re-export kept for importers of this module (shipped surface)
     ColdStartRaceError,
     DaprSidecarUnreachableError,
 )
 from application_sdk.infrastructure._dapr.client import (
+    DaprBinding,
     classify_secret_fetch_error,
     dapr_error_detail,
     is_dapr_transport_unavailable,
@@ -33,7 +34,12 @@ from application_sdk.infrastructure._secret_utils import process_secret_data
 from application_sdk.infrastructure._single_key_probe import probe_single_keys
 from application_sdk.infrastructure.bindings import (
     BindingError,  # noqa: F401 — deprecated name kept importable from this module (shipped surface); removed with the class in v4.0
+    BindingResponse,
     BindingUnavailableError,
+)
+from application_sdk.infrastructure.credential_vault import (
+    CredentialConfigNotFoundError,
+    CredentialVaultUnavailableError,
 )
 from application_sdk.infrastructure.secrets import (  # noqa: F401 — the two outage types are re-exports kept for importers of this module (shipped surface)
     SecretNotFoundError,
@@ -129,9 +135,6 @@ class DaprCredentialVault:
             SECRET_STORE_NAME,
             UPSTREAM_OBJECT_STORE_NAME,
         )
-        from application_sdk.infrastructure._dapr.client import (  # noqa: PLC0415 — circular: infrastructure/__init__.py loads sibling modules
-            DaprBinding,
-        )
 
         self._client = client
         if upstream_binding_name is not None:
@@ -148,7 +151,7 @@ class DaprCredentialVault:
                 is_binding_configured,
             )
 
-            components_dir = Path(env_str("DAPR_COMPONENTS_PATH", "./components"))
+            components_dir = Path(dapr_components_path())
             upstream_configured = is_binding_configured(
                 UPSTREAM_OBJECT_STORE_NAME, components_dir=components_dir
             )
@@ -172,11 +175,6 @@ class DaprCredentialVault:
         Raises:
             CredentialVaultUnavailableError: If any step fails.
         """
-        # Deferred import: circular dependency
-        from application_sdk.infrastructure.credential_vault import (  # noqa: PLC0415 — circular: infrastructure/__init__.py loads sibling modules
-            CredentialVaultUnavailableError,
-        )
-
         try:
             credential_config = await self._fetch_credential_config(credential_guid)
 
@@ -269,13 +267,6 @@ class DaprCredentialVault:
             APPLICATION_NAME,
             STATE_STORE_PATH_TEMPLATE,
             TEMPORARY_PATH,
-        )
-        from application_sdk.infrastructure.bindings import (  # noqa: PLC0415 — circular: infrastructure/__init__.py loads sibling modules
-            BindingResponse,
-        )
-        from application_sdk.infrastructure.credential_vault import (  # noqa: PLC0415 — circular: infrastructure/__init__.py loads sibling modules
-            CredentialConfigNotFoundError,
-            CredentialVaultUnavailableError,
         )
         from application_sdk.storage.ops import (  # noqa: PLC0415 — circular: storage.ops imports execution-related modules
             normalize_key,
@@ -584,6 +575,10 @@ def create_dapr_credential_vault(
 _DEPRECATED_CONSTANTS: dict[str, tuple[str, str]] = {
     "DAPR_SECRET_STORE_COMPONENT": (
         "application_sdk.infrastructure.DAPR_SECRET_STORE_COMPONENT",
+        "it was only ever re-exported here as a side effect of an import",
+    ),
+    "env_str": (
+        "application_sdk.common._env.env_str",
         "it was only ever re-exported here as a side effect of an import",
     ),
 }

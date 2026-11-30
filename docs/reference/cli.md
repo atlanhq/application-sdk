@@ -130,8 +130,8 @@ from app.connector import PostgresApp
 asyncio.run(
     run_dev_combined(
         PostgresApp,
-        credentials={"host": "localhost", "port": "5432", ...},
-        example_input={"connection": {"connection_name": "test", ...}},
+        credentials={"host": "localhost", "port": "5432"},  # ...
+        example_input={"connection": {"connection_name": "test"}},  # ...
         temporal_ui=True,
         temporal_ui_port=8233,
     )
@@ -141,4 +141,4 @@ asyncio.run(
 `temporal_ui` is local-dev only. When enabled, the embedded Temporal Web UI
 binds to `http://127.0.0.1:8233` unless `temporal_ui_port` is set.
 
-See [Getting Started](../guides/getting-started.md#step-7-optional-use-run_dev_combined) for details.
+See [Getting Started](../guides/getting-started.md#step-3-run-your-app) for details.

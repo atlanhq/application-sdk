@@ -13,6 +13,7 @@ from loguru import logger as _loguru_logger
 from temporalio import workflow as _workflow
 from typing_extensions import deprecated
 
+from application_sdk import _deprecation
 from application_sdk._runtime.offload import is_cancelled as _is_cancelled
 from application_sdk._runtime.offload import run_in_thread
 from application_sdk._runtime.progress import holding_progress
@@ -23,9 +24,11 @@ from application_sdk.app.base_errors import (
 )
 from application_sdk.constants import LOCAL_WORKFLOW_ID
 from application_sdk.contracts.base import HeartbeatDetails
+from application_sdk.credentials.errors import CredentialRoutingError
 from application_sdk.credentials.resolver import CredentialResolver
-from application_sdk.observability.context import get_execution_context
-from application_sdk.observability.correlation import get_correlation_context
+from application_sdk.observability.correlation import (
+    get_correlation_context as _get_correlation_context,
+)
 from application_sdk.observability.utils import in_temporal_workflow
 
 if TYPE_CHECKING:
@@ -38,6 +41,15 @@ if TYPE_CHECKING:
     from application_sdk.infrastructure.secrets import SecretStore
     from application_sdk.infrastructure.state import StateStore
 
+__all__ = [
+    "AppContext",
+    "AppMetadata",
+    "ChildAppContext",
+    "TaskExecutionContext",
+    "get_correlation_context",
+]
+
+
 T = TypeVar("T")
 _P = ParamSpec("_P")
 HT = TypeVar("HT", bound=HeartbeatDetails)
@@ -46,15 +58,6 @@ HT = TypeVar("HT", bound=HeartbeatDetails)
 def _utc_now() -> datetime:
     """Return current UTC time (timezone-aware)."""
     return datetime.now(UTC)
-
-
-def _is_in_workflow() -> bool:
-    """Check if we're in a Temporal workflow context.
-
-    Returns True only inside workflow code, False in activities or elsewhere.
-    Reads from the ExecutionContext ContextVar — no Temporal import needed.
-    """
-    return get_execution_context().execution_type == "workflow"
 
 
 def _is_atlan_logger(obj: object) -> bool:
@@ -118,7 +121,10 @@ class _WorkflowSafeLogger:
             except (TypeError, ValueError):
                 pass
 
-        if _is_in_workflow():
+        # Temporal's own ContextVar, not the ExecutionContext one: the latter is
+        # set only once ExecutionContextInterceptor has run, so workflow code
+        # before it would read False and call loguru from the workflow loop.
+        if in_temporal_workflow():
             wf_logger = _workflow.logger
             log_method = getattr(wf_logger, level)
 
@@ -145,7 +151,7 @@ class _WorkflowSafeLogger:
             # CorrelationContextInterceptor ran) or empty.
             if "correlation_id" not in kwargs:
                 try:
-                    v3_ctx = get_correlation_context()
+                    v3_ctx = _get_correlation_context()
                     if v3_ctx and v3_ctx.correlation_id:
                         kwargs = {**kwargs, "correlation_id": v3_ctx.correlation_id}
                 except Exception:  # noqa: BLE001 — probe for optional correlation context; logged at debug with exc_info by structlog logger
@@ -316,10 +322,14 @@ class AppContext:
 
         Args:
             key: State key (will be namespaced to this app/run).
-            value: State data to save.
+            value: State data to save. Must be a JSON value: convert a
+                ``datetime``, ``Decimal`` or ``NaN`` before saving.
 
         Raises:
             StateStoreNotConfiguredError: If no state store is configured.
+            NonJsonValueError: If *value* holds a non-JSON value; not retried,
+                since the same value fails the same way every time.
+            StateStoreUnavailableError: If the state store itself failed.
         """
         if self._state_store is None:
             raise StateStoreNotConfiguredError()
@@ -425,10 +435,9 @@ class AppContext:
         Raises:
             SingleStoreUnknownInWorkflowError: Read from workflow code.
         """
-        # in_temporal_workflow() reads Temporal's own ContextVar. The module's
-        # _is_in_workflow() helper reads the ExecutionContext ContextVar, which
-        # is populated only after ExecutionContextInterceptor runs and so fails
-        # *open* — wrong for a guard whose whole job is to refuse a verdict.
+        # in_temporal_workflow() reads Temporal's own ContextVar, so it is
+        # right even before ExecutionContextInterceptor has run — a guard whose
+        # whole job is to refuse a verdict must not fail open.
         if in_temporal_workflow():
             raise SingleStoreUnknownInWorkflowError()
 
@@ -520,9 +529,6 @@ class AppContext:
             )
 
             return expand_dotted_keys(dict(inline))
-        from application_sdk.credentials.errors import (  # noqa: PLC0415 — only the error path needs it
-            CredentialRoutingError,
-        )
 
         raise CredentialRoutingError(
             message="Task input carries neither a credential ref nor inline credentials",
@@ -821,3 +827,26 @@ class TaskExecutionContext:
             *Choosing the allowance*.
         """
         return holding_progress(label, timeout=timeout)
+
+
+if TYPE_CHECKING:
+    # Served at runtime by the deprecation __getattr__ below; bound here so
+    # type checkers see the real type and __all__ names a defined symbol.
+    from application_sdk.observability.correlation import get_correlation_context
+
+#: name -> (replacement, why). Importable from here only as a side effect
+#: of an import; served once more, with a warning naming their home.
+_DEPRECATED_CONSTANTS: dict[str, tuple[str, str]] = {
+    "get_correlation_context": (
+        "application_sdk.observability.correlation.get_correlation_context",
+        "it was only ever re-exported here as a side effect of an import",
+    ),
+    "get_execution_context": (
+        "application_sdk.observability.context.get_execution_context",
+        "it was only ever re-exported here as a side effect of an import",
+    ),
+}
+
+__getattr__ = _deprecation.deprecated_module_getattr(
+    __name__, _DEPRECATED_CONSTANTS, remove_in="4.0.0"
+)

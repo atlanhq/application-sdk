@@ -32,6 +32,11 @@ from application_sdk.transformers.query.errors import (
     SqlTransformNotRegisteredError as SqlTransformNotRegisteredError,
 )
 
+__all__ = [
+    "QueryBasedTransformer",
+]
+
+
 warnings.warn(
     "application_sdk.transformers.query is deprecated; use the connector-side "
     "asset-mapper pattern (typed records → map_<entity>() → pyatlan_v9 Asset) instead "
@@ -757,7 +762,7 @@ class QueryBasedTransformer(TransformerInterface):
         )
 
         # run the SQL on the table via DuckDB
-        from application_sdk.common.incremental.storage.duckdb_utils import (  # noqa: PLC0415
+        from application_sdk.common.incremental.storage.duckdb_utils import (  # noqa: PLC0415 — optional dep: duckdb_utils imports duckdb (the sql extra) at module load
             DuckDBConnectionManager,
         )
 

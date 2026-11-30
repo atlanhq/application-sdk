@@ -47,22 +47,37 @@ Usage::
             ...
 """
 
-import inspect
 import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, ClassVar, TypeVar, get_type_hints
+from typing import Any, ClassVar, TypeVar, overload
 
 from application_sdk import _deprecation
 
 # Defined in common.dispatch since FND-3280 so the handler can derive a
 # workflow type without importing the ``app`` package; same function.
+from application_sdk.app._signature_validation import validate_contract_signature
 from application_sdk.common.dispatch import canonical_workflow_type
 from application_sdk.contracts.base import Input, Output
 from application_sdk.errors import _legacy_codes
 from application_sdk.errors._legacy_codes import ErrorCode
 from application_sdk.errors.base import _LegacyErrorCodeMixin
 from application_sdk.errors.leaves import InvalidInputError
+
+__all__ = [
+    "build_workflow_type_index",
+    "canonical_workflow_type",
+    "entrypoint",
+    "entrypoint_module_segment",
+    "EntryPointContractError",
+    "EntryPointDeclarationError",
+    "EntryPointMetadata",
+    "get_entrypoint_metadata",
+    "is_entrypoint",
+    "UnresolvableEntrypointAnnotationsError",
+    "workflow_type_class_segment",
+]
+
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -330,76 +345,18 @@ def _validate_entrypoint_signature(
 ) -> tuple[type[Input], type[Output]]:
     """Validate and extract Input/Output types from an entry point method.
 
-    Entry points must follow the single-dataclass contract pattern:
-    - Exactly one parameter (besides self) extending Input
-    - Return type extending Output
-
-    Args:
-        fn: The entry point function to validate.
-
-    Returns:
-        Tuple of (input_type, output_type).
+    Thin caller of :func:`~application_sdk.app._signature_validation.validate_contract_signature`,
+    the single-dataclass contract check shared with ``@task``.
 
     Raises:
         EntryPointDeclarationError: If the signature is invalid.
     """
-    fn_name = getattr(fn, "__name__", repr(fn))
-
-    sig = inspect.signature(fn)
-    params = list(sig.parameters.values())
-
-    if params and params[0].name == "self":
-        params = params[1:]
-
-    if len(params) != 1:
-        raise EntryPointDeclarationError(
-            message=f"Entry point '{fn_name}' must have exactly one parameter (extending Input), "
-            f"got {len(params)} parameters. "
-            f"Wrap multiple values in a single Input dataclass."
-        )
-
-    try:
-        hints = get_type_hints(fn)
-    except NameError:
-        raw: dict[str, Any] = getattr(fn, "__annotations__", {})
-        unresolvable = [k for k, v in raw.items() if isinstance(v, str)]
-        if unresolvable:
-            raise UnresolvableEntrypointAnnotationsError(
-                message=(
-                    f"Entry point '{fn_name}' has unresolvable annotations for {unresolvable}. "
-                    "This usually happens when 'from __future__ import annotations' is "
-                    "used alongside Input/Output types that are not defined at module level."
-                ),
-            ) from None
-        hints = raw
-
-    param = params[0]
-    input_type = hints.get(param.name)
-    if input_type is None:
-        raise EntryPointDeclarationError(
-            message=f"Entry point '{fn_name}' parameter '{param.name}' must have a type "
-            f"annotation extending Input."
-        )
-
-    if not (isinstance(input_type, type) and issubclass(input_type, Input)):
-        raise EntryPointDeclarationError(
-            message=f"Entry point '{fn_name}' parameter '{param.name}' must extend Input "
-            f"base class, got {input_type}."
-        )
-
-    output_type = hints.get("return")
-    if output_type is None:
-        raise EntryPointDeclarationError(
-            message=f"Entry point '{fn_name}' must have a return type annotation extending Output."
-        )
-
-    if not (isinstance(output_type, type) and issubclass(output_type, Output)):
-        raise EntryPointDeclarationError(
-            message=f"Entry point '{fn_name}' return type must extend Output base class, "
-            f"got {output_type}."
-        )
-
-    return input_type, output_type
+    return validate_contract_signature(
+        fn,
+        kind="Entry point",
+        declaration_error=EntryPointDeclarationError,
+        unresolvable_error=UnresolvableEntrypointAnnotationsError,
+    )
 
 
 def _validate_legacy_workflow_type(app_name: str, alias: str) -> None:
@@ -445,6 +402,19 @@ def _validate_legacy_workflow_type(app_name: str, alias: str) -> None:
             f"a usable Temporal workflow type — it carries no letters or "
             f"digits."
         )
+
+
+@overload
+def entrypoint(func: F) -> F: ...
+
+
+@overload
+def entrypoint(
+    func: None = None,
+    *,
+    name: str | None = None,
+    default: bool = False,
+) -> Callable[[F], F]: ...
 
 
 def entrypoint(

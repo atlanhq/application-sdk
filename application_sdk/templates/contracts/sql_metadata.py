@@ -18,7 +18,12 @@ from application_sdk.common.sql_filters import (
     validate_filter_no_sql_injection,
     validate_filter_regex_syntax,
 )
-from application_sdk.contracts.base import Input, Output, PublishInputMixin
+from application_sdk.contracts.base import (
+    Input,
+    Output,
+    OutputStatus,
+    PublishInputMixin,
+)
 from application_sdk.contracts.types import (
     AssetArtifact,
     ConnectionRef,
@@ -33,6 +38,31 @@ from application_sdk.credentials.ingress import (
 from application_sdk.credentials.ref import CredentialRef
 from application_sdk.credentials.spec import AgentCredentialSpec
 from application_sdk.errors.wire import FailureDetails
+
+__all__ = [
+    "ExtractionInput",
+    "ExtractionOutput",
+    "ExtractionTaskInput",
+    "ExtractionTaskOutput",
+    "FetchColumnsInput",
+    "FetchColumnsOutput",
+    "FetchDatabasesInput",
+    "FetchDatabasesOutput",
+    "FetchProceduresInput",
+    "FetchProceduresOutput",
+    "FetchSchemasInput",
+    "FetchSchemasOutput",
+    "FetchTablesInput",
+    "FetchTablesOutput",
+    "FetchViewsInput",
+    "FetchViewsOutput",
+    "FilterMap",
+    "PrimeAuthOutput",
+    "TransformInput",
+    "TransformOutput",
+    "TreeSelectionExtractionInput",
+]
+
 
 _logger = get_logger(__name__)
 
@@ -432,6 +462,12 @@ class ExtractionOutput(Output, PublishInputMixin):
 
     workflow_id: str = ""
     success: bool = False
+    """Whether the run succeeded; derived from ``status`` and ``error`` when unset.
+
+    Prefer :attr:`status`, which every
+    :class:`~application_sdk.contracts.base.Output` carries. Deriving it (see
+    ``_derive_success``) keeps the two outcome fields from disagreeing on a
+    default-built output. A caller that sets it explicitly keeps its value."""
     databases_extracted: int = 0
     schemas_extracted: int = 0
     tables_extracted: int = 0
@@ -486,6 +522,25 @@ class ExtractionOutput(Output, PublishInputMixin):
     off; see the marker's own docstring for why a field map is the wrong
     instrument here.
     """
+
+    @model_validator(mode="after")
+    def _derive_success(self) -> ExtractionOutput:
+        """Stamp an unset ``success`` from ``status`` and ``error``.
+
+        ``status`` is inherited from ``Output`` and defaults to ``SUCCESS``;
+        ``success`` used to default to ``False``. ``SqlApp.run()`` sets
+        neither, so every successful run serialized as
+        ``{"status": "success", "success": false}``, and a consumer branching
+        on ``success`` read a pass as a failure.
+
+        Unset, ``success`` is true unless the run reports ``FAILURE`` or
+        carries an ``error``. ``PARTIAL_SUCCESS`` counts as a success: the
+        run produced usable output. An explicitly set ``success`` is kept, so
+        a payload deserialized from Temporal history round-trips unchanged.
+        """
+        if "success" not in self.model_fields_set:
+            self.success = self.status is not OutputStatus.FAILURE and not self.error
+        return self
 
 
 class ExtractionTaskInput(Input):

@@ -146,13 +146,21 @@ than the `large_string` pandas 3 converts to by default. Two exceptions:
   its schema is yours. `DataFrame.to_parquet` under pandas 3 writes text as
   `large_string`.
 
+The `[sql]` extra (and the deprecated `[sqlalchemy]`) requires
+`sqlalchemy>=2.0.42`, the minimum pandas 3 needs for its SQLAlchemy path.
+`get_results` and `get_batched_results` always pass pandas the query as a
+SQLAlchemy `text()` clause on the SQLAlchemy connection. Before, with
+sqlalchemy 2.0.36 to 2.0.41 and pandas 3, they silently passed the raw query
+string to the raw DBAPI connection instead. An app locked to sqlalchemy below
+2.0.42 must raise it when it upgrades the SDK.
+
 ### Install by app type
 
 | App type | Install command |
 |----------|----------------|
 | Custom `App` / `BaseMetadataExtractor` (API-based) | `pip install atlan-application-sdk` |
-| `SqlMetadataExtractor` / `SqlQueryExtractor` | `pip install atlan-application-sdk[sql]` |
-| `IncrementalSqlMetadataExtractor` | `pip install atlan-application-sdk[incremental]` |
+| `SqlApp` / `SqlQueryExtractor` | `pip install atlan-application-sdk[sql]` |
+| `SqlApp` with an incremental `run()` | `pip install atlan-application-sdk[incremental]` |
 
 ### Dockerfile examples
 
@@ -187,6 +195,7 @@ ENV ATLAN_APP_MODULE=app.app:MyIncrementalConnector
 
 ### v2
 
+<!-- legacy-example: v2 "before" snippet; the v3 block below replaces it -->
 ```python
 from application_sdk.workflows.metadata_extraction.sql import BaseSQLMetadataExtractionWorkflow
 from application_sdk.activities.metadata_extraction.sql import BaseSQLMetadataExtractionActivities
@@ -231,12 +240,15 @@ Key changes:
 - `@task` decorator instead of `@activity.defn` + manual `execute_activity_method`
 - Override `run()` to customize orchestration (default: parallel extract of all metadata types, then transform through the `map_*` functions)
 
+Every column a `fetch_*_sql` query selects must have its own name. `run_query` keys each row by column name (lower-cased by `BaseSQLClient`), so a join that selects `t.name` and `c.name` without aliases used to come back with one `name` and the other value silently dropped. It now raises `SqlDuplicateColumnError` (from `application_sdk.clients.sql_errors`, not retryable) naming the repeated columns. Alias them: `SELECT t.name AS table_name, c.name AS column_name ...`.
+
 ---
 
 ## Step 2: Upgrade SQL Query Extraction
 
 ### v2
 
+<!-- legacy-example: v2 "before" snippet; the v3 block below replaces it -->
 ```python
 from application_sdk.workflows.query_extraction.sql import SQLQueryExtractionWorkflow
 from application_sdk.activities.query_extraction.sql import SQLQueryExtractionActivities
@@ -248,6 +260,12 @@ class MyQueryWorkflow(SQLQueryExtractionWorkflow):
 
 ### v3
 
+`SqlQueryExtractor` is deprecated (removal in v4.0.0), but it is still the
+target for query-log connectors: `SqlApp` has no query-log capability yet
+(FND-4313). Migrate onto it as below; when `SqlApp` gains that capability,
+this step and the import rewriter move to it.
+
+<!-- legacy-example: SqlQueryExtractor stays the query-log target until SqlApp has a query-log capability (FND-4313) -->
 ```python
 from application_sdk.templates import SqlQueryExtractor
 from application_sdk.templates.contracts import (
@@ -272,6 +290,7 @@ class MyQueryExtractor(SqlQueryExtractor):
 
 ### v2
 
+<!-- legacy-example: v2 "before" snippet; the v3 block below replaces it -->
 ```python
 from application_sdk.workflows.metadata_extraction.incremental_sql import (
     IncrementalSQLMetadataExtractionWorkflow,
@@ -338,6 +357,7 @@ SQL connectors use `SqlApp` (Step 1) and the templated-query pattern.
 
 ### v2
 
+<!-- legacy-example: v2 "before" snippet; the v3 blocks below replace it -->
 ```python
 # app/transformer.py
 from application_sdk.transformers.atlas import AtlasTransformer
@@ -435,8 +455,8 @@ class MyConnector(App):
 > customer-owned `objectstore`. `App.upload()` = **app-to-app** hand-off, Atlan-owned
 > `atlan-objectstore` in SDR. These are two distinct stores. Forgetting `App.upload()` is a
 > silent failure — all activities succeed but Atlan's publish app sees nothing. See
-> [ADR-0014](../adr/0014-two-store-storage-architecture.md) and
-> [file-reference.md](../concepts/file-reference.md).
+> [ADR-0014](adr/0014-two-store-storage-architecture.md) and
+> [file-reference.md](concepts/file-reference.md).
 
 ### Rules for mapper functions
 
@@ -460,6 +480,7 @@ The import rewriter (`tools/migrate_v3/rewrite_imports.py`) cannot auto-convert 
 
 ### v2
 
+<!-- legacy-example: v2 "before" snippet; the v3 block below replaces it -->
 ```python
 from application_sdk.handlers import HandlerInterface
 
@@ -508,6 +529,7 @@ When a v2 flat credential arrives (top-level `host`, `authType`, ...), the SDK l
 
 ### v2
 
+<!-- legacy-example: v2 "before" snippet; the v3 block below replaces it -->
 ```python
 from application_sdk.application.metadata_extraction.sql import (
     BaseSQLMetadataExtractionApplication,
@@ -689,6 +711,7 @@ don't register anything manually.
 
 ### v2
 
+<!-- legacy-example: v2 "before" snippet; the v3 block below replaces it -->
 ```python
 from application_sdk.worker import Worker
 from application_sdk.clients.temporal import TemporalWorkflowClient
@@ -768,6 +791,7 @@ class MyTaskOutput(Output):
 Forbidden field types (raise `PayloadSafetyError` at class definition):
 - `Any`, `bytes`, `bytearray`
 - Unbounded `list[T]` or `dict[K, V]`
+- Any of the above inside a nested `BaseModel` or dataclass field type
 
 Safe alternatives:
 - `Annotated[list[T], MaxItems(N)]` for bounded lists
@@ -858,7 +882,7 @@ You do not need to create `DaprClient` instances in your code.
 
 ```python
 # v2 — all calls went through the Dapr binding
-from application_sdk.services.objectstore import ObjectStore
+from application_sdk.services.objectstore import ObjectStore  # v2
 
 await ObjectStore.upload_file(source="/local/file.parquet", key="output/file.parquet")
 data = await ObjectStore.get_content("config/settings.json")
@@ -881,6 +905,7 @@ await delete("output/old.parquet")
 
 ### Migrating AtlanStorage
 
+<!-- legacy-example: v2 "before" snippet; the v3 block below replaces it -->
 ```python
 # v2
 from application_sdk.services.atlan_storage import AtlanStorage
@@ -893,7 +918,7 @@ await self.upload(UploadInput(local_path="output/"))
 
 ### Local development with credentials
 
-For production-equivalent local testing, run the Dapr sidecar (`uv run poe start-deps`) and let the app pick it up automatically via `DAPR_HTTP_PORT`. For quick local runs without a sidecar, pass credentials directly — `run_dev_combined` auto-provisions them via the local vault:
+For local runs, use `run_dev_combined`. It starts its own embedded `daprd` and in-process Temporal, and auto-provisions the credentials you pass into the local vault:
 
 ```python
 from application_sdk.main import run_dev_combined
@@ -904,6 +929,8 @@ asyncio.run(run_dev_combined(
                  "username": "dev", "password": "test-value"},
 ))
 ```
+
+To mirror production instead, run Temporal and the SDK-pinned `daprd` yourself and start the app with `DAPR_HTTP_PORT` and `DAPR_GRPC_PORT` set; see [Getting Started](guides/getting-started.md#optional-run-against-external-dapr-temporal).
 
 ---
 
@@ -921,7 +948,7 @@ class ExtractionInput(Input, allow_unbounded_fields=True):
     credential_guid: str = ""
 
 # In @task method:
-from application_sdk.services.secretstore import SecretStore  # deprecated v2
+from application_sdk.services.secretstore import SecretStore  # v2, deprecated
 
 credentials = await SecretStore.get_credentials({"credential_guid": input.credential_guid})
 await client.load(credentials)  # dict[str, Any]
@@ -1013,6 +1040,7 @@ register_credential_type("my_service", MyCredential, _parse_my)
 
 ### v2
 
+<!-- legacy-example: v2 "before" snippet; the v3 block below replaces it -->
 ```python
 from application_sdk.clients.atlan import get_client, get_async_client
 
@@ -1051,7 +1079,7 @@ class MyConnector(AtlanClientMixin, App):
 
 ```python
 # v2
-from application_sdk.clients.atlan_auth import AtlanAuthClient
+from application_sdk.clients.atlan_auth import AtlanAuthClient  # v2
 auth = AtlanAuthClient()
 headers = await auth.get_authenticated_headers()
 
@@ -1071,6 +1099,7 @@ timing them out. In v3, heartbeating is built into `@task` — no decorator need
 
 ### v2
 
+<!-- legacy-example: v2 "before" snippet; the v3 block below replaces it -->
 ```python
 from application_sdk.activities.common.utils import auto_heartbeater
 
@@ -1186,7 +1215,7 @@ The one consequence to be aware of is on the other side of the trade: a *wedged*
 is no longer killed by a small ceiling, so while your app is in `warn` its containment is
 the `AtlanAppTaskStalled` alert plus a human rather than an automatic kill. Detection
 improves — a wedge is now visible one budget in, where before it was only ever killed by
-luck. See [ADR-0018 → Migration](adr/0018-progress-aware-heartbeat.md#migration--backward-compatibility--what-if-i-do-nothing)
+luck. See [ADR-0018](adr/0018-progress-aware-heartbeat.md) ("Migration & backward compatibility")
 for why that trade is the one being made.
 
 **`SqlApp` apps get the backstop without editing anything.** `SqlApp`'s twelve
@@ -1264,9 +1293,9 @@ if you need to trigger cleanup mid-run (e.g., after a particularly large interme
 
 ```python
 # v2 — all of these are deprecated
-from application_sdk.test_utils import ...
-from application_sdk.test_utils.credentials import MockCredentialStore
-from application_sdk.test_utils.scale_data_generator import ...
+import application_sdk.test_utils  # v2
+from application_sdk.test_utils.credentials import MockCredentialStore  # v2
+import application_sdk.test_utils.scale_data_generator  # v2
 
 # v3
 from application_sdk.testing import (
@@ -1277,7 +1306,7 @@ from application_sdk.testing import (
     MockCredentialStore,
     MockHeartbeatController,
 )
-from application_sdk.testing.scale_data_generator import ...
+import application_sdk.testing.scale_data_generator
 ```
 
 ### Using mock infrastructure in tests
@@ -1401,7 +1430,7 @@ The SDK no longer reads these constants: the run mode comes from `ATLAN_APP_MODE
 | `server.fastapi.models.Subscription` | `handler.contracts.SubscriptionConfig` |
 | `server.fastapi.models.EventWorkflowRequest` | `handler.contracts.CloudEventEnvelope` |
 | `server.fastapi.models.WorkflowRequest`, `WorkflowConfigRequest`, `WorkflowResponse`, `WorkflowData`, `EventWorkflowResponse`, `WorkflowConfigResponse`, `ConfigMapResponse` | none; the handler's `/workflows/v1` and `/events/v1` routes own these shapes, and the App's typed `Input` contract replaces the request dicts |
-| `server.fastapi.utils.upload_file_to_object_store` | the handler's `POST /workflows/v1/file`, or `application_sdk.storage.batch.upload_file_from_bytes` |
+| `server.fastapi.utils.upload_file_to_object_store` | the handler's `POST /workflows/v1/file`, or `application_sdk.storage.upload_bytes` |
 | `server.fastapi.utils.internal_server_error_handler` | none; the handler service installs its own sanitised 500 handling |
 | `testing.hypothesis.strategies.server.fastapi.*` | none; build strategies from your app's own models in its tests |
 
@@ -1465,6 +1494,39 @@ An SDK error class names its failure with one vocabulary, its `code` ClassVar (`
 | `Cls.DEFAULT_ERROR_CODE`, `err.error_code` | `Cls.code`, `err.qualified_code` |
 | the `error_code=` keyword of an SDK error constructor | raise an `AppError` subclass whose `code` names the failure |
 | `DEFAULT_ERROR_CODE = …` on your own subclass of an SDK error | delete it, and give the class its own `code: ClassVar[str]` |
+
+---
+
+## Names a module only imported (deprecated, removed in v4.0.0)
+
+Every public SDK module now declares `__all__`, listing what it defines. A name a module only imported from elsewhere in the SDK is no longer part of that module's surface. Each name below was imported by connector apps from a module that only imported it. It still works and warns, and B001 flags each import. Import it from its home instead.
+
+| Deprecated | Import from |
+|---|---|
+| `application_sdk.app.context.get_correlation_context` | `application_sdk.observability.correlation` |
+| `application_sdk.clients.sql.EngineNotInitializedError`, `SqlBindParameterError`, `SqlPandasResultError`, `UnsupportedSqlCursorError` | `application_sdk.clients.sql_errors` |
+| `application_sdk.contracts.types.CredentialRef` | `application_sdk.credentials.ref` |
+| `application_sdk.handler.contracts.AgentCredentialSpec` | `application_sdk.credentials.spec` |
+| `application_sdk.observability.metrics_adaptor.MetricType` | `application_sdk.observability.models` |
+| `application_sdk.templates.sql_app.ExtractionOutput` | `application_sdk.templates.contracts.sql_metadata` |
+| `application_sdk.templates.sql_app.TEMPORARY_PATH` | `application_sdk.constants` |
+
+Every other name a module only imported still imports today, without a warning, but it is no longer surface and can go in any release. If you import one, import it from the module that defines it.
+
+---
+
+## Renamed to end a name collision (deprecated, removed in v4.0.0)
+
+Each old name shared a name with a different SDK symbol, so which one an import meant depended on the module it came from. The old names still work and warn, and B001 flags each import.
+
+| Deprecated | Use | It collided with |
+|---|---|---|
+| `application_sdk.testing.Handler`, `application_sdk.testing.fake_source.Handler` | `FakeSourceHandler`, same modules | `application_sdk.handler.Handler`. `from application_sdk.testing import *` rebound it over the app's own import, so the star-import no longer exports `Handler` at all. |
+| `UploadInput` / `UploadOutput` from `application_sdk.templates.contracts`, `templates.contracts.base_metadata_extraction` or `templates.base_metadata_extractor` | `UploadToAtlanInput` / `UploadToAtlanOutput` | `application_sdk.contracts.storage.UploadInput` / `UploadOutput`, which have different fields. These are the contracts of the deprecated `upload_to_atlan` task; new code calls `App.upload` with the storage `UploadInput`. |
+
+## `ExecutionSettings.host`, `namespace` and `task_queue` (deprecated, removed in v4.0.0)
+
+The SDK's worker and client never read these three fields, or the `TEMPORAL_HOST`, `TEMPORAL_NAMESPACE` and `TEMPORAL_TASK_QUEUE` variables that set them: they connect with `AppConfig`, which reads `ATLAN_TEMPORAL_HOST`, `ATLAN_TEMPORAL_NAMESPACE` and `ATLAN_TASK_QUEUE`. `load_execution_settings()` still fills the fields, so nothing changes until v4.0.0, and setting the variables does not warn: an app may set them for its own code. If you read the address from `load_execution_settings().host`, read `ATLAN_TEMPORAL_HOST` instead. If you set `TEMPORAL_*` only so the SDK would connect, set the `ATLAN_*` name: the SDK's worker and client never read `TEMPORAL_*`.
 
 ---
 

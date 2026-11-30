@@ -30,7 +30,27 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Mapping
 
-logger = logging.getLogger(__name__)
+from application_sdk import _deprecation
+from application_sdk.common.logger import lazy_logger
+from application_sdk.storage.errors import (
+    StorageBindingBrokenError,
+    StorageBindingNotFoundError,
+    StorageConfigError,
+)
+
+__all__ = [
+    "BINDING_TYPE_MAP",
+    "BindingSecretRefs",
+    "create_store_from_binding",
+    "create_store_from_binding_optional",
+    "create_store_from_binding_with_put_attrs",
+    "GCS_SERVICE_ACCOUNT_FIELDS",
+    "is_binding_configured",
+    "read_binding_secret_refs",
+    "SecretMap",
+    "set_fetched_binding_secrets",
+]
+
 
 if TYPE_CHECKING:
     from obstore.store import ObjectStore
@@ -132,18 +152,23 @@ _AZURE_AUTHORITY_HOSTS: dict[str, str] = {
 }
 
 # Lazy logger — deferred to break circular import (observability ↔ storage).
-_logger = None
+_get_logger = lazy_logger(__name__)
 
+#: name -> (replacement, why). ``logger`` was a stdlib logger this module
+#: logged one line through; it now logs through the SDK logger only.
+_DEPRECATED_CONSTANTS: dict[str, tuple[str, str]] = {
+    "logger": (
+        "application_sdk.common.logger.get_logger",
+        "this module no longer logs through a stdlib logger",
+    ),
+}
 
-def _get_logger():
-    global _logger
-    if _logger is None:
-        from application_sdk.observability.logger_adaptor import (  # noqa: PLC0415
-            get_logger,
-        )
-
-        _logger = get_logger(__name__)
-    return _logger
+__getattr__ = _deprecation.deprecated_module_getattr(
+    __name__,
+    _DEPRECATED_CONSTANTS,
+    remove_in="4.0.0",
+    resolve=lambda _name: logging.getLogger(__name__),
+)
 
 
 # ---------------------------------------------------------------------------
@@ -370,7 +395,6 @@ def _build_s3_config(
     as an obstore put attribute (requires obstore ≥ 0.10.0).
     """
     from application_sdk._obstore_config import S3StoreSettings  # noqa: PLC0415
-    from application_sdk.storage.errors import StorageConfigError  # noqa: PLC0415
 
     # Region: explicit metadata wins; otherwise fall back to the standard AWS
     # env vars. Dapr's Go binding leaves region resolution to the AWS SDK
@@ -418,8 +442,9 @@ def _build_s3_config(
         credential_provider = make_s3_assume_role_provider(
             role_arn=meta["assumeRoleArn"],
             session_name=_nonempty(meta, "sessionName") or "atlan-application-sdk",
-            # No region: see cloud.py's identical fix — resolved_region is for
-            # the data-plane config, not the STS session.
+            # resolved_region is a fallback STS endpoint, not the session
+            # region: see cloud.py and make_s3_assume_role_provider.
+            fallback_region=resolved_region or None,
             base_access_key=access_key or None,
             base_secret_key=secret_key or None,
             base_session_token=session_token or None,
@@ -493,7 +518,6 @@ def _build_azure_config(
     is set in the binding metadata, or ``None`` otherwise.
     """
     from application_sdk._obstore_config import AzureStoreSettings  # noqa: PLC0415
-    from application_sdk.storage.errors import StorageConfigError  # noqa: PLC0415
 
     authority_host = ""
     if _nonempty(meta, "azureEnvironment"):
@@ -751,12 +775,6 @@ def _create_store_core(
     startup resolver used, rather than re-deriving a different result
     env-only.  Mirrors :func:`is_binding_configured`.
     """
-    from application_sdk.storage.errors import (  # noqa: PLC0415 — circular: storage/__init__.py loads sibling modules
-        StorageBindingBrokenError,
-        StorageBindingNotFoundError,
-        StorageConfigError,
-    )
-
     components_path = Path(components_dir)
     component = _find_component(name, components_path)
 
@@ -797,7 +815,7 @@ def _create_store_core(
     # Never log the resolved endpoint/accountName: on the secure k8s path that
     # value comes from the secret store and would leak to INFO logs.
     endpoint = meta.get("endpoint", meta.get("accountName", ""))
-    logger.info(
+    _get_logger().info(
         "create_store_from_binding: name=%r type=%r store_kind=%r endpoint_configured=%s",
         name,
         binding_type,
@@ -920,11 +938,6 @@ def create_store_from_binding_optional(
             treated as absent and return ``None`` with a warning instead of
             raising.
     """
-    from application_sdk.storage.errors import (  # noqa: PLC0415 — circular: storage/__init__.py loads sibling modules
-        StorageBindingBrokenError,
-        StorageBindingNotFoundError,
-    )
-
     try:
         return create_store_from_binding(
             name, components_dir=components_dir, secrets=secrets
@@ -984,11 +997,6 @@ def _create_store_from_binding_optional_with_put_attrs(
             misconfigured (unsupported binding type, missing required options,
             etc.).
     """
-    from application_sdk.storage.errors import (  # noqa: PLC0415 — circular: storage/__init__.py loads sibling modules
-        StorageBindingBrokenError,
-        StorageBindingNotFoundError,
-    )
-
     try:
         return create_store_from_binding_with_put_attrs(
             name, components_dir=components_dir, secrets=secrets

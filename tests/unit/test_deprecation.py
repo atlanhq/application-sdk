@@ -60,6 +60,14 @@ class TestWarnDeprecated:
         )
         assert record[0].filename == __file__
 
+    def test_returns_the_notice_it_emitted(self) -> None:
+        # A caller pairs the warning with a log line of the same text.
+        with pytest.warns(DeprecationWarning) as record:
+            returned = warn_deprecated("x", "y", "4.0.0", note="why")
+
+        assert returned == str(record[0].message)
+        assert returned == deprecation_message("x", "y", "4.0.0", note="why")
+
     def test_stacklevel_counts_like_warnings_warn(self) -> None:
         def inner() -> None:
             warn_deprecated("x", "y", "4.0.0", stacklevel=1)

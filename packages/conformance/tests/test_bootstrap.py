@@ -2425,6 +2425,38 @@ def test_dep_cooldown_workflow_is_retired() -> None:
     assert "dep-cooldown.yml" in RETIRED_WORKFLOWS
 
 
+def test_other_pr_reviewer_workflows_are_retired() -> None:
+    """The connector reviewer is the one reviewer every app runs, so the
+    hand-added mothership, Claude and Codex reviewers are removed on resync."""
+    for name in (
+        "security-review.yml",
+        "security-review-agent.yml",
+        "code-review-agent.yml",
+        "claude-review.yml",
+        "claude-code-review.yml",
+        "codex-review.yml",
+    ):
+        assert name in RETIRED_WORKFLOWS
+    # The connector reviewer's own shim is managed, never retired, and the
+    # general @claude assistant is not a reviewer.
+    assert "connector-reviewer.yaml" in MANAGED_WORKFLOWS
+    assert "connector-reviewer.yaml" not in RETIRED_WORKFLOWS
+    assert "claude.yml" not in RETIRED_WORKFLOWS
+
+
+def test_marketplace_playwright_e2e_shims_are_retired() -> None:
+    """The dev-tenant Playwright callers post a permanently pending status and
+    no app repo triggers them; the managed tests.yaml e2e tier replaces them."""
+    assert "e2e-pr-init-check.yaml" in RETIRED_WORKFLOWS
+    assert "e2e-tests-feature.yaml" in RETIRED_WORKFLOWS
+
+
+def test_update_deps_workflow_is_retired() -> None:
+    """The weekly uv-upgrade job bypasses the dependency cooldown and
+    duplicates Renovate."""
+    assert "update-deps.yml" in RETIRED_WORKFLOWS
+
+
 # ---------------------------------------------------------------------------
 # Dependabot config: superseded by the Renovate preset, never managed
 # ---------------------------------------------------------------------------

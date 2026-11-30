@@ -173,6 +173,15 @@ path-filtered required checks need (see `sdk-gate.yaml` for that pattern).
 Renaming either job renames the required context: update the ruleset in the
 same change, or every PR waits on a check that never reports.
 
+One guard here reads SDK source rather than YAML: `test_mutation_smoke.py`
+checks that every entry in `.github/scripts/mutation_smoke_seams.json` still
+finds its exact `old` text in `application_sdk/`. A PR that rewrites a listed
+line fails `pytest .github/scripts/tests` with `the seam moved, update the
+entry`; update the entry in that PR. The nightly `mutation-smoke` job in
+`schedule.yaml` then applies each mutation and fails if a test does not notice
+it. What the seams are and how to add one: `docs/standards/testing.md`
+(Mutation smoke).
+
 ## pyright on `.github/scripts`: a baseline that only shrinks
 
 `[tool.pyright]` excludes `.github/**`, so the pre-commit pyright hook (the
@@ -320,6 +329,48 @@ that stopped reporting the rule fails instead of matching an emptied baseline.
 The `ann401-baseline` pre-commit hook runs the check on every change under
 `application_sdk/`.
 
+## SDK function size: a C901 / PLR0915 baseline that only shrinks
+
+ruff's C901 (McCabe complexity above 10) and PLR0915 (more than 50 statements)
+are not in the root ruff `select`: `application_sdk/` had 126 over-limit
+functions when they were enabled (FND-4266). Each is named, by file, rule and
+qualified name (`Class.method`), in `.github/scripts/complexity_baseline.json`,
+and `.github/scripts/check_complexity_baseline.py` holds the tree to it:
+
+- **A function not in the baseline fails.** It is new, or grew past a limit.
+  Split it. The failure prints the ruff finding for each one.
+- **A baseline function no longer over a limit also fails.** Lock the
+  improvement in with `--update`. `--update` refuses to add a function unless
+  given `--allow-increase`, and the base check below still catches that.
+- **A baseline entry the base revision lacks fails.** The `CI script tests` job
+  passes `--base-sha`. An entry matches the base's in the same file. A module
+  split that moves an over-limit function unchanged passes: a base entry
+  carries to another file only when its own file no longer defines a function
+  of that name and the function's AST (formatting and comments aside) is
+  identical at base and in the new file. A same-named replacement, a function
+  edited while it moves, or a renamed one counts as new: move it unchanged and
+  change it in a later PR.
+  A base with no baseline file is measured on its own tree.
+
+```bash
+uv run --frozen python .github/scripts/check_complexity_baseline.py           # check
+uv run --frozen python .github/scripts/check_complexity_baseline.py --update  # lock in a reduction
+```
+
+Naming functions rather than counting them per file means paying one function
+down cannot buy room for a new one in the same file.
+
+The baseline is the only suppression. As with ANN401, ruff runs with
+`--isolated` and `--ignore-noqa`, so no `select`, `ignore`, `per-file-ignores`,
+`exclude`, nested `ruff.toml`, raised `max-complexity` / `max-statements` or
+`# noqa: C901` can hide a function. The thresholds (ruff's defaults) and the
+target version are passed on the command line. A tree with nothing left passes
+when ruff still flags a canary over both limits.
+
+The `complexity-baseline` pre-commit hook runs the check on every change under
+`application_sdk/`. `packages/conformance` has its own count-based baseline for
+the same rules (above).
+
 ## Artifacts move through the retry composites
 
 `actions/upload-artifact` treats the artifact service's `FinalizeArtifact` 403
@@ -428,7 +479,7 @@ is a relationship, not a role — `MEMBER` is any org member, even one with only
 Read). In application-sdk, `/gate-check` needs the Admin role: it gates an SDK
 release (`--gate-check-requires-admin` in `test-commands.yml`); bots and fork PRs are
 refused. The decision is in
-[`pr_test_command.py`](../../.github/scripts/pr_test_command.py), wired by
+[`pr_test_command.py`](https://github.com/atlanhq/application-sdk/blob/main/.github/scripts/pr_test_command.py), wired by
 `test-commands.yml` here and by the scaffolded `test-commands.yaml` (calling
 `test-commands-reusable.yaml`) in connector repos (FND-3839).
 
@@ -509,7 +560,7 @@ contains(github.event.pull_request.labels.*.name, 'e2e') &&
 (github.event.action != 'labeled' || github.event.label.name == 'e2e')
 ```
 
-[`test_label_trigger_gates.py`](../../.github/scripts/tests/test_label_trigger_gates.py)
+[`test_label_trigger_gates.py`](https://github.com/atlanhq/application-sdk/blob/main/.github/scripts/tests/test_label_trigger_gates.py)
 enforces that term and fails any workflow or scaffold that subscribes to
 `labeled`. Both the gates and the input go once the fleet has resynced.
 
@@ -588,7 +639,7 @@ The same rule covers Renovate: the fleet preset applies no labels (FND-2201),
 and classifies its PRs by branch slug instead.
 
 Enforced by
-[`test_no_bot_pr_labels.py`](../../.github/scripts/tests/test_no_bot_pr_labels.py),
+[`test_no_bot_pr_labels.py`](https://github.com/atlanhq/application-sdk/blob/main/.github/scripts/tests/test_no_bot_pr_labels.py),
 which sweeps `.github/`, `renovate-config/` and the conformance bootstrap
 templates for every way code adds a PR label, and parses each Renovate config
 for `labels` / `addLabels` / `:label` presets. Sites that predate it are
@@ -856,8 +907,8 @@ surface.
 
 application-sdk follows the connector split. In `sdk-tests-reusable.yaml`,
 Integration Tests and Storage Emulator Tests run on `merge_group` and on `v*`
-tag pushes, and on a PR only when someone asks for the full suite. Unit legs,
-Unit Perf Tests and the script tests still run on every PR push.
+tag pushes, and on a PR only when someone asks for the full suite. Unit legs
+and Unit Perf Tests still run on every PR push.
 
 **On demand.** A `/e2e` or `/gate-check` comment runs the integration tier on
 that PR commit too. The reusable's `Decide integration request` job reads the
@@ -881,6 +932,65 @@ averaged 5.8 pushes, and integration ran 8.9 minutes p50 on each, about 50
 runner-minutes per PR. Over the same window, three PR-side integration failures
 came from one PR, and no queue failure was an integration break the PR run had
 missed. The cost of the move is about one extra queue ejection in that window.
+
+### The SDK's unit grid is reduced on PR pushes (FND-4673)
+
+The `unit` job in `sdk-tests-reusable.yaml` is an OS × Python grid: 3.11–3.14
+on `ubuntu-22.04`, `macOS-latest` and `windows-latest`, 12 legs. An ordinary PR
+push runs 6 of them: all four Pythons on Linux, and only the container's
+Python (the Dockerfile's golden tag) on macOS and Windows. The merge queue,
+`v*` tags, and `release/*` and `bump-version-main` PRs (`force_sdk`) run all
+12. `sdk-gate.yaml` decides this and passes it as the reusable's
+`full-unit-grid` input, which defaults to `true` so a caller that omits it keeps
+the full grid.
+
+The trade: a break that shows only on macOS or Windows *and* only on
+3.11/3.12/3.14 fails in the queue, not on the PR, and costs one ejection.
+Before the change every PR push ran 12 unit legs, with Windows the critical
+path at p50 447 s, and PRs averaged 5.8 pushes.
+
+`test_container_python_version.py` expands the `exclude:` expression the way
+GitHub does and fails if the PR grid stops being "all of Linux plus the
+container's Python elsewhere", or drops the coverage leg. Bumping the
+Dockerfile's Python therefore fails that test until the exclude list moves
+with it.
+
+`with-retry.sh`'s tests are pytest (`test_with_retry.py`) and run in
+`pytest .github/scripts/tests`; there is no bats job or bats-core checkout.
+
+### The supported Python window is capped (FND-5476)
+
+`requires-python` is `">=3.11,<3.15"` in the root, `packages/api` and
+`packages/conformance` pyprojects. Without the upper bound, Python 3.15 users
+saw an unsatisfiable-resolution error naming `rocksdict` (a core dependency
+with no cp315 wheel and no sdist) instead of a clear "this Python is not
+supported". With the cap, `uv sync` in this repo and `pip install` of this
+release or a later one (pinned, or as a wheel) on 3.15 say the SDK requires a
+different Python. An unpinned `pip install atlan-application-sdk` on 3.15
+does not: pip skips the capped releases, falls back to the newest release from
+before the cap, and fails on `rocksdict` there. `uv pip install` ignores
+requires-python upper bounds, so it also reports the `rocksdict` failure. An app whose own
+`requires-python` has no upper bound still locks: uv ignores a dependency's
+upper bound when resolving.
+
+The `Next Python install probe (report only)` job in `sdk-tests-reusable.yaml`
+runs `.github/scripts/python_support_window.py probe-next`. It resolves every
+declared dependency, core and extras, for the first Python above the cap on
+`x86_64-manylinux_2_28` and lists the ones that cannot install in the job
+summary. It looks through the packages this repo builds itself
+(`packages/api`, `packages/conformance`), which share the cap, to their
+third-party requirements. It exits 0 when a dependency blocks, and also when
+uv stalls: each uv call has a 60 s timeout and the probe a 180 s budget, inside
+the job's five minutes, and an unfinished probe reports "incomplete" rather
+than failing the PR.
+
+To support the next Python, change all of these together.
+`test_python_support_window.py` fails until they agree:
+
+1. The `requires-python` cap in the three pyprojects, then `uv lock`.
+2. The `Programming Language :: Python :: 3.X` classifiers in the three pyprojects.
+3. The `unit` matrix and the `python-version-guard` `--matrix` list in `sdk-tests-reusable.yaml`, and the `unit-venvs` matrix in `warm-caches.yaml`.
+4. The Python `allowedVersions` cap in `renovate.json`.
 
 ### The vulnerability scan gates the bump PR, not every PR (FND-3328)
 
@@ -1003,8 +1113,9 @@ tell you what it needs.
 Medians come from `actions_minutes_report.py`. Moved to `ubuntu-slim`:
 
 * `tests-reusable.yaml`: Detect merge queue, Detect integration suite, Discover
-  e2e suites, Recheck the dispatched SDK ref, Release tenant lease, Report to
-  application-sdk, Test-readiness scorecard, Renovate artifacts, Tests Gate.
+  e2e suites, Report to application-sdk, Test-readiness scorecard, Renovate
+  artifacts, Tests Gate. Its e2e tier, `e2e-tests-reusable.yaml`: Recheck the
+  dispatched SDK ref, Release tenant lease.
 * `build-and-publish-app.yaml`: Validate Channel + Branch, Dispatch App
   Deployment, Publish.
 * `build-and-scan.yaml`: Security Gate.
@@ -1021,9 +1132,9 @@ Short fleet jobs that stay on `ubuntu-latest`:
 | `renovate-auto-approve` | A conformance-resync PR is verified by rendering in a Docker container, and the job only finds out which kind of PR it has after it starts. Its 25-minute ceiling (fan-in wait) is also over the slim cap. Moving it needs the resync render split into its own job. |
 | build-and-publish-app `prepare` | Runs `parse_atlan_yaml.py` / `validate_atlan_yaml.py` on the system `python3`, which import PyYAML and `packaging` from the full image. |
 | build-and-publish-app `leak-scan`, `certify`; `generated-freshness` | `sudo` (gitleaks / `install-pkl`), not yet verified on slim. |
-| tests-reusable `lease-tenant` | Waits up to 90 minutes for a tenant. |
+| e2e-tests-reusable `lease-tenant` | Waits up to 90 minutes for a tenant. |
 | tests-reusable `wake-` / `pause-dataforge-source` | The Twingate client needs a tun device, which an unprivileged container cannot create. |
-| `checks-reusable` pre-commit, tests-reusable `unit`, conformance `suite` | `sudo apt-get` plus a full `uv sync` and CPU-bound work. On 1 vCPU these would be slower, closer to the 15-minute cap, and not clearly cheaper. |
+| `checks-reusable` pre-commit, unit-tests-reusable `unit`, conformance `suite` | `sudo apt-get` plus a full `uv sync` and CPU-bound work. On 1 vCPU these would be slower, closer to the 15-minute cap, and not clearly cheaper. |
 | Image build, merge, scan and e2e jobs | Docker. |
 
 Jobs that only run in application-sdk itself stay put because moving them saves
@@ -1032,7 +1143,7 @@ nothing.
 ### arm64 for Python jobs: not now
 
 `ubuntu-24.04-arm` is $0.005/min, about 17% under `ubuntu-latest`. The
-SDK, conformance, mysql and metabase locks all resolve to wheels with an
+SDK (which covers conformance), mysql and metabase locks all resolve to wheels with an
 aarch64 build. openapi's does not: `scalene` (a dev dependency) ships x86_64
 wheels only, so its `uv sync` would compile it from source, which costs more
 than the 17% saves. The other cost is a second architecture to debug in every
@@ -1244,7 +1355,7 @@ venv, later `uv sync`, `uv run`, `uv lock --check` and even a re-lock of a
 stale lock fetch nothing. `uv run --isolated` and a re-resolve on a cold cache
 do fetch, so give them the token too, through `git_auth.py`.
 
-Used by `tests-reusable.yaml` (unit, integration, e2e), `checks-reusable.yaml`,
+Used by `tests-reusable.yaml`'s tiers (unit, integration, e2e), `checks-reusable.yaml`,
 `conformance-reusable.yaml`, `release-version-bump.yaml` and the certify gate
 in `build-and-publish-app.yaml` (see `docs/standards/app-certification.md`).
 `test_private_git_deps_wiring.py` pins the shape (FND-4740).
@@ -1614,8 +1725,19 @@ lanes are a deliberate exception to the baseline, recorded here (FND-4651).
 | Third-party PyPI (major, minor, patch) | 3 days | `renovate-config/default.json`, PyPI release-age rule |
 | Lock refresh (`lockFileMaintenance`), fleet | 3 days | `renovate-config/self-hosted.js`, `--window P3D` |
 | Lock refresh, application-sdk itself | 3 days | `.github/workflows/renovate-lock-cooldown.yaml`, `--window P3D` |
+| Range-bump relock (a range Renovate rewrote in `pyproject.toml`), application-sdk itself | 3 days | `.github/workflows/renovate-lock-cooldown.yaml`, `--window P3D --no-upgrade` |
 | pkl toolchain | 3 days | `renovate.json`, pkl release-age rule |
 | pre-commit hooks | 3 days | `renovate.json`, pre-commit release-age rule |
+
+**Why the range-bump relock is bounded too (FND-5472).** Renovate age-checks the
+version it writes into a range, but its relock then takes the newest release
+that range admits. For a package that publishes faster than the window, that
+release is always too young, so `checks/dep-cooldown` fails on every relock and
+the PR never merges. The `bound-bump` job relocks the branch from `main`'s lock
+without `--upgrade`, so only the bumped package's closure moves, inside the
+window. It skips `renovate/pyatlan`, `renovate/major-pyatlan` (first-party,
+owned by the table-sync lane) and `renovate/**-vulnerability` (security updates
+bypass the cooldown).
 
 First-party packages (`atlan-application-sdk`, `-conformance`, `pyatlan`, the
 app-contract-toolkit, and `atlanhq/**` actions and reusable workflows) have no
@@ -1670,18 +1792,19 @@ and change nothing. Hence `--baseline-ref origin/<default-branch>`, which also
 makes "never roll back what main ships" structural: the driver's rollback gate
 then compares against main by construction.
 
-**Two uv projects, one exempt set.** `packages/conformance` is a separate uv
-project with its own lock. Like the root it never resolves `atlan-application-sdk`
-from PyPI: its `[tool.uv.sources]` path-sources this checkout (FND-4256), so its
-tests run against the tree they ship beside and there is no registry SDK for the
-bound to hold. Both projects exempt only pyatlan. That source is not published
-metadata: the released conformance wheel still declares a plain
-`atlan-application-sdk[sql]` test extra. A change to the SDK's own dependencies
-therefore also re-resolves `packages/conformance/uv.lock`.
+**One lock for the whole tree.** `packages/conformance` is a member of the root
+uv workspace (FND-4671), so the root `uv.lock` covers it and the bound runs once,
+exempting only pyatlan. The workspace never resolves `atlan-application-sdk`
+from PyPI: it is the workspace root, so conformance's tests run against the tree
+they ship beside (FND-4256) and there is no registry SDK for the bound to hold.
+The workspace source is not published metadata: the released conformance wheel
+still declares a plain `atlan-application-sdk[sql]` test extra. Until FND-4671
+the package carried a second lock that re-resolved the SDK through that extra,
+and every SDK dependency change had to relock it too.
 
-**One commit, not one per lock.** Every push to the branch re-fires the PR's
-entire required-check suite, so the bound rewrites both uv locks in a single
-commit.
+**One commit, not one per file.** Every push to the branch re-fires the PR's
+entire required-check suite, so the bounded lock and, when pyatlan moved, the
+regenerated relationship table land in a single commit.
 
 The workflow pushes with a minted App token, not `GITHUB_TOKEN`: a `GITHUB_TOKEN`
 push does not re-trigger the PR's required checks, which would leave the PR green
@@ -1715,9 +1838,42 @@ and "not yet" would otherwise read as "never".
 If you add another workflow that commits to a Renovate branch, it inherits this
 problem. Carry the status or accept that the PR needs a human.
 
+### Renovate must recognise the bot commit, committer included
+
+Renovate treats a branch as human-edited, and stops rebasing it for good, when
+any commit on it has an author **or committer** email that is neither Renovate's
+own nor listed in `gitIgnoredAuthors`. A branch Renovate will not rebase cannot
+refresh and cannot catch up with `main`, and nothing goes red: the PR waits with
+auto-merge armed.
+
+`sign-bot-commits` makes `atlan-ci <it@atlan.com>` the committer of every bot
+commit and leaves the author alone. The fix-up lanes' author
+(`github-actions[bot]`) was already ignored, but the new committer was not, so
+from the first signed fix-up commit application-sdk's lock refresh sat for 22
+days with Renovate reporting that it "does not recognize the last commit author"
+(FND-5471). Both identities are now in the fleet preset's `gitIgnoredAuthors`.
+`test_renovate_branch_fixup.py` makes a fix-up commit the way `publish` does and
+fails if either identity on it is missing from the list. If you change the
+committer `sign-bot-commits` sets, or add a lane with a different author, add
+the new email to `gitIgnoredAuthors` in the same change.
+
+A lane can stall in other ways too. `renovate_stale_lock_alarm.py` runs last in
+`renovate-dashboard.yaml` and fails the hourly run when a lock-maintenance PR in
+this repo is 7 or more days old, whatever the cause. Stale lock PRs in other
+repos are listed and warned on but never fail the run, because their repos own
+them and an hourly job that is always red stops being read. A run with no scan
+report for this repo also fails, so a scan that dropped it does not pass for a
+healthy lane.
+
+A lock-maintenance PR with no changed files is not a gate failure. When the
+release-age bound rolls back everything Renovate refreshed, the PR's diff against
+`main` is empty, and the approval gate correctly declines to approve it (`no
+changed files found`). Renovate's next refresh adds the newly aged releases, and
+the PR moves again, as long as Renovate still recognises the branch.
+
 ### One implementation for both fix-up lanes
 
-`renovate-lock-cooldown.yaml` and `renovate-conformance-lock-sync.yaml` both
+`renovate-lock-cooldown.yaml` and `renovate-pyatlan-table-sync.yaml` both
 call `renovate-branch-fixup.yaml` (FND-4928). The caller owns the trigger, the
 concurrency group and the driver's arguments. The reusable owns the actor
 allowlist, the re-entrancy guard, the read-only `generate` job, the App-token
@@ -1835,20 +1991,22 @@ a `python3` being on the runner before `setup-python`. There is still no
 conditional shell. `test_setup_deps_python_pin_wiring.py` runs both steps, and
 also fails if `tests-reusable.yaml` ever passes a `python-version` to a tier.
 
-### The lint toolchain: three ruff pins that move as one
+### The lint toolchain: two ruff pins that move as one
 
-ruff is the exception to "declared once": it has to be pinned in three files
-that three different readers own. The `ruff-pre-commit` rev in
+ruff is the exception to "declared once": it has to be pinned in two files
+that two different readers own. The `ruff-pre-commit` rev in
 `.pre-commit-config.yaml` is what CI's `Pre-commit Checks` runs. The `ruff==`
-dev pin in `pyproject.toml` is what `uv run ruff` runs locally. The one in
-`packages/conformance/pyproject.toml` is what that package's scaffold-lint test
-runs. pre-commit cannot read a version from the lock, so the three literals
-stay, and two things keep them equal:
+dev pin in `pyproject.toml` is what `uv run ruff` runs locally.
+`packages/conformance/pyproject.toml` names ruff unpinned: the package is a
+member of the root uv workspace (FND-4671), so the one lock gives its
+scaffold-lint test the root's ruff. pre-commit cannot read a version from the
+lock, so the two literals stay, and two things keep them equal:
 
 - Renovate's `pre-commit` manager is enabled in `renovate.json`, and a `ruff`
-  group puts the hook rev and both pypi pins in one PR. The group is never
+  group puts the hook rev and the pypi pin in one PR. The group is never
   auto-merged, because a ruff release can change what CI enforces.
-- `.github/scripts/tests/test_lint_guards.py` fails if the three disagree, if
+- `.github/scripts/tests/test_lint_guards.py` fails if they or the locked ruff
+  disagree, if
   isort comes back as a second import sorter, or if either ruff config stops
   selecting `I`.
 
@@ -1961,7 +2119,7 @@ The same list has three input names and a file, and all of them go through it:
 
 | Where it is declared | Installed by |
 | --- | --- |
-| `apt-packages` (`tests-reusable.yaml`, three jobs; `conformance-reusable.yaml`) | `--env APT_PACKAGES` |
+| `apt-packages` (`tests-reusable.yaml`, one job in each tier; `conformance-reusable.yaml`) | `--env APT_PACKAGES` |
 | `apt_packages` (`build-and-publish-app.yaml`, `certify` and `certify-unit`) | `--env APT_PACKAGES` |
 | `system_deps` (`checks-reusable.yaml`) | `--env SYSTEM_DEPS` |
 | `.github/ci-system-deps.txt` (bootstrap `--system-deps`) | `conformance-reusable.yaml`, `--file`, before the D series |
@@ -1976,8 +2134,8 @@ declare the same list three ways and get a different answer from each.
 
 **How the script reaches the step:** from this workflow's own commit, like any
 other driver (see [Reusing scripts from a reusable
-workflow](#reusing-scripts-from-a-reusable-workflow)). `tests-reusable.yaml`
-and `checks-reusable.yaml` sparse-check it out into `.sdk-apt` and remove it
+workflow](#reusing-scripts-from-a-reusable-workflow)). `tests-reusable.yaml`'s
+tiers and `checks-reusable.yaml` sparse-check it out into `.sdk-apt` and remove it
 after the install; `build-and-publish-app.yaml` reads it from its existing
 `sdk/` checkout; `conformance-reusable.yaml` fetches it with the lock-check
 scripts and copies it to `$RUNNER_TEMP`.
@@ -2095,6 +2253,56 @@ reaching 65+ repos in the same minute. We are not adopting one:
 Breaking edits to a reusable go through the same path as any other: keep old
 inputs working until callers move, and test on a consumer before merge.
 
+### `tests-reusable.yaml` calls its tiers (FND-4676)
+
+`tests-reusable.yaml` is the only connector test workflow a connector calls. It
+owns every input and secret declaration, routes the run, and aggregates the
+verdict. The tiers live in three workflows it calls, each at `@main`:
+
+| Workflow | Jobs |
+| --- | --- |
+| `tests-reusable.yaml` | `queue-proof`, `detect-merge-queue`, `detect-integration`, `discover-e2e`, `wake-` / `pause-dataforge-source`, `report-to-sdk`, `scorecard`, `renovate-artifacts`, `tests-passed` (Tests Gate), and one caller job per tier |
+| `unit-tests-reusable.yaml` | `unit`, `detect-api-member`, `api-member` |
+| `integration-tests-reusable.yaml` | `integration` |
+| `e2e-tests-reusable.yaml` | `build-e2e-image`, `merge-e2e-image`, `sdk-head-recheck`, `lease-tenant`, `prepare-tenant`, `e2e`, `release-tenant` |
+
+The rules at the seams, all pinned by
+`.github/scripts/tests/test_tests_reusable_split.py`:
+
+* **Inputs are declared once.** A tier input is `required: true` with no
+  default, and the caller job forwards it from the `tests-reusable.yaml` input
+  of the same name. A forgotten passthrough fails at parse time instead of
+  taking a second default. The one exception is the integration tier's
+  `timeout-minutes`, whose literal default `test_job_timeouts.py` reads.
+* **The caller job declares the tier's permissions,** exactly the strongest
+  level each scope is used at in that tier. A called job can only narrow its
+  caller's grant, so a scope missing there arrives as `none`.
+* **The gate reads each tier job's result as a tier output**
+  (`jobs.<id>.result`, which actionlint 1.7.12 does not model; see
+  `.github/actionlint.yaml`). Outputs are empty when the caller job was skipped,
+  cancelled or failed at startup, so every read falls back to the caller's own
+  result: `needs.e2e.outputs.lease-tenant-result || needs.e2e.result`. A
+  cancelled tier never reads as a pass.
+* **A tier job never names a `tests-reusable.yaml` job.** `needs.<job>` cannot
+  resolve across the call and renders empty. Discovery's outputs reach the e2e
+  tier as inputs (`e2e-matrix`, `e2e-cloud-*`), and the conditions every e2e job
+  used to repeat (discovery succeeded, at least one suite) are the `e2e` caller
+  job's `if:`.
+
+Two consequences to know:
+
+* **Check names gained a segment:** `tests / unit / Unit`,
+  `tests / integration / Integration`, `tests / e2e / End-to-end (<leg>)`.
+  Nothing in the fleet requires them; every ruleset requires
+  `tests / Tests Gate`, which did not move. `test_command_comment.py` matches
+  the leg suffix, so the `/e2e` table is unaffected.
+* **Piloting a tier change needs two edits.** A connector pointed at a
+  `tests-reusable.yaml` branch still runs `main`'s tiers, because `uses:` cannot
+  take an expression. To pilot a change to a tier, also point that tier's
+  `uses:` line in `tests-reusable.yaml` at the branch, on the pilot branch only.
+  `test_self_reference_pinning.py` fails that branch, which is what keeps it
+  from merging.
+
 ## `concurrency:` is not a lock, and not a queue
 
 **Rule:** never use a `concurrency:` group to protect a shared external resource
@@ -2135,7 +2343,7 @@ On a real PR ref the shared group is the point (supersede the previous commit);
 everywhere else the run must be independent.
 
 **For a shared resource, take a lease instead.** The `(app, cloud)` tenant lease
-in [`e2e_tenant_lease.py`](../../.github/scripts/e2e_tenant_lease.py) is the worked
+in [`e2e_tenant_lease.py`](https://github.com/atlanhq/application-sdk/blob/main/.github/scripts/e2e_tenant_lease.py) is the worked
 example (FND-250). It needs no lock server:
 
 * One ref per resource, with a **fixed** name:
@@ -2337,7 +2545,8 @@ make that edit easy to get wrong:
   strictly *worse* than declaring nothing, because it clamps a job whose
   repository default would have carried it.
 * **Derive the set from the reusable, in a test.** `test_tests_yaml_permissions`
-  reads every `permissions:` block in `tests-reusable.yaml`, takes the strongest
+  reads every `permissions:` block in `tests-reusable.yaml` and the three tiers
+  it calls, takes the strongest
   level each scope is used at, and asserts the scaffolded caller declares exactly
   that — so adding a scope to a job of the reusable fails there rather than
   silently arriving as `none` in every connector.

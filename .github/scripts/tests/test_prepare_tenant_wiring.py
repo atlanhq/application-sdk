@@ -13,18 +13,30 @@ from __future__ import annotations
 
 import re
 from dataclasses import fields
-from typing import cast
+from typing import Any, cast
 
 import e2e_tenant_app as app
 import pytest
 from _bump_skip import without_bump_skip
 from _gha_expr import evaluate, evaluate_operand
-from _workflows import ACTIONS, WORKFLOWS, job, load_workflow, triggers
+from _workflows import (
+    ACTIONS,
+    WORKFLOWS,
+    job,
+    load_workflow,
+    tier_job,
+    tier_jobs,
+    triggers,
+)
 
 # The lease knobs used to live on a composite action's `inputs:`; the driver's own
 # defaults are the single source now that the action is gone (FND-2674), so the
 # sizing assertions below read them from there.
-from e2e_tenant_lease import DEFAULT_TTL_SECONDS, DEFAULT_WAIT_SECONDS
+from e2e_tenant_lease import (
+    DEFAULT_TTL_SECONDS,
+    DEFAULT_WAIT_SECONDS,
+    HOSTED_TTL_SECONDS,
+)
 from marketplace_publish_body import PublishRequest
 
 _WORKFLOW = WORKFLOWS / "tests-reusable.yaml"
@@ -38,14 +50,32 @@ _SDR_ACTION = ACTIONS / "sdr-e2e" / "action.yaml"
 _MAX_WAIT_SHARE = 0.5
 
 
+_HOSTED_SPLIT = re.compile(
+    r"^\$\{\{\s*needs\.prepare-host-image\.outputs\.hosted == 'true' "
+    r"&& (\d+) \|\| (\d+)\s*\}\}$"
+)
+
+
+def _minutes(job: dict, *, hosted: bool) -> int:
+    """A job's timeout for a hosted api app's run, or for any other run."""
+    value = job["timeout-minutes"]
+    if isinstance(value, int):
+        return value
+    match = _HOSTED_SPLIT.match(str(value).strip())
+    assert match, f"unexpected timeout-minutes expression: {value!r}"
+    return int(match.group(1) if hosted else match.group(2))
+
+
 @pytest.fixture(scope="module")
 def workflow() -> dict:
     return load_workflow(_WORKFLOW)
 
 
 @pytest.fixture(scope="module")
-def jobs(workflow: dict) -> dict:
-    return workflow["jobs"]
+def jobs() -> dict:
+    # The install path lives in e2e-tests-reusable.yaml since FND-4676; the
+    # routing and gate jobs stay in tests-reusable.yaml.
+    return tier_jobs()
 
 
 # ── On by default, with a working opt-out ────────────────────────────────────
@@ -285,7 +315,7 @@ def test_the_acquire_is_one_job_over_an_ordered_cloud_set(jobs: dict) -> None:
     step = _lease_step(jobs, "lease-tenant")
     env = step["env"]
     assert env["APP"] == "${{ inputs.app-name }}"
-    assert env["CLOUDS"] == "${{ needs.discover-e2e.outputs.cloud-list }}"
+    assert env["CLOUDS"] == "${{ inputs.e2e-cloud-list }}"
     assert "--clouds" in step["run"]
     assert "--cloud " not in step["run"], (
         "passing both cloud and clouds fails the driver rather than silently "
@@ -406,11 +436,14 @@ def test_prepare_tenant_names_every_need_it_requires(jobs: dict) -> None:
     have succeeded has to be named — otherwise widening the lease gate silently
     also stopped requiring discovery and the image."""
     condition = " ".join(jobs["prepare-tenant"]["if"].split())
-    for needed in ("discover-e2e", "merge-e2e-image"):
-        assert f"needs.{needed}.result == 'success'" in condition, (
-            f"missing `needs.{needed}.result == 'success'`. With always() present, "
-            "this is the only thing still requiring it."
-        )
+    assert "needs.merge-e2e-image.result == 'success'" in condition, (
+        "missing `needs.merge-e2e-image.result == 'success'`. With always() "
+        "present, this is the only thing still requiring it."
+    )
+    # Discovery is outside the e2e tier since FND-4676: tests-reusable.yaml
+    # calls the tier only once it succeeded, so that is where it is required.
+    caller = " ".join(job(load_workflow(_WORKFLOW), "e2e")["if"].split())
+    assert "needs.discover-e2e.result == 'success'" in caller
 
 
 @pytest.mark.parametrize(
@@ -430,7 +463,7 @@ def test_install_runs_whenever_the_lease_job_ran(
     """Note the limit of this test, which is why the two above it exist: the
     evaluator models the `if:` expression only, not GitHub's needs-level skip. It
     passed on a gate that could never actually run."""
-    expression = job(load_workflow(_WORKFLOW), "prepare-tenant")["if"]
+    expression = tier_job("prepare-tenant")["if"]
     contexts = {
         "inputs": {"install-app-to-tenant": True},
         "needs": {
@@ -442,10 +475,10 @@ def test_install_runs_whenever_the_lease_job_ran(
     assert evaluate(expression, contexts) is should_install
 
 
-@pytest.mark.parametrize("blocker", ["discover-e2e", "merge-e2e-image"])
+@pytest.mark.parametrize("blocker", ["merge-e2e-image"])
 def test_install_does_not_run_without_its_upstreams(blocker: str) -> None:
     # always() would otherwise let the install proceed with no image to install.
-    expression = job(load_workflow(_WORKFLOW), "prepare-tenant")["if"]
+    expression = tier_job("prepare-tenant")["if"]
     contexts = {
         "inputs": {"install-app-to-tenant": True},
         "needs": {
@@ -501,12 +534,9 @@ def test_release_runs_whenever_any_lease_leg_may_hold_a_tenant(
     GitHub expressions, so a gate that merely *mentions* the right terms can
     still be wrong. Widening this is only safe because the release driver checks
     ownership before deleting, so a leg that never acquired no-ops."""
-    expression = job(load_workflow(_WORKFLOW), "release-tenant")["if"]
+    expression = tier_job("release-tenant")["if"]
     assert (
-        evaluate(
-            without_bump_skip(expression),
-            {"needs": {"lease-tenant": {"result": lease_result}}},
-        )
+        evaluate(expression, {"needs": {"lease-tenant": {"result": lease_result}}})
         is should_release
     )
 
@@ -516,8 +546,31 @@ def test_the_lease_wait_fits_inside_the_job_timeout(jobs: dict) -> None:
     replaces the script's error — which is the one place the holding run is
     named, and therefore the only actionable output this job produces."""
     wait_seconds = DEFAULT_WAIT_SECONDS
-    timeout_seconds = int(jobs["lease-tenant"]["timeout-minutes"]) * 60
-    assert timeout_seconds > wait_seconds
+    assert _minutes(jobs["lease-tenant"], hosted=False) * 60 > wait_seconds
+    assert _minutes(
+        jobs["lease-tenant"], hosted=True
+    ) * 60 > wait_seconds + _host_lease_wait_seconds(jobs)
+
+
+#: GitHub App installation tokens expire after one hour.
+_APP_TOKEN_SECONDS = 3600
+
+
+def _host_lease_wait_seconds(jobs: dict) -> int:
+    steps = cast("list[dict[str, Any]]", jobs["lease-tenant"]["steps"])
+    step = next(
+        s for s in steps if s.get("name") == "Acquire the common-app-server leases"
+    )
+    match = re.search(r"--wait-seconds (\d+)", str(step["run"]))
+    assert match, "the host lease acquire must pass its own --wait-seconds"
+    return int(match.group(1))
+
+
+def test_the_host_lease_wait_ends_before_its_app_tokens_expire(jobs: dict) -> None:
+    """The host lease is read and written with app installation tokens minted
+    just before the wait. One that outlived them would read every holder as
+    denied, then fail with a permissions error instead of naming the holder."""
+    assert _host_lease_wait_seconds(jobs) <= _APP_TOKEN_SECONDS - 20 * 60
 
 
 #: The jobs a lease is actually HELD across: acquired before the install, released
@@ -527,7 +580,13 @@ def test_the_lease_wait_fits_inside_the_job_timeout(jobs: dict) -> None:
 _LEASE_HELD_ACROSS = ("prepare-tenant", "e2e")
 
 
-def test_the_lease_ttl_cannot_fire_on_a_healthy_holder(jobs: dict) -> None:
+@pytest.mark.parametrize(
+    ("hosted", "ttl_seconds"),
+    [(False, DEFAULT_TTL_SECONDS), (True, HOSTED_TTL_SECONDS)],
+)
+def test_the_lease_ttl_cannot_fire_on_a_healthy_holder(
+    jobs: dict, hosted: bool, ttl_seconds: int
+) -> None:
     """The TTL breaking a LIVE holder's lease puts a second installer on the
     tenant — the exact race the lease exists to close — so it has to clear the
     longest legitimate hold with room to spare.
@@ -535,10 +594,11 @@ def test_the_lease_ttl_cannot_fire_on_a_healthy_holder(jobs: dict) -> None:
     Derived from the workflow's own timeouts rather than hard-coded, so raising
     either of them forces the TTL up instead of quietly eating the margin.
     """
-    ttl_seconds = DEFAULT_TTL_SECONDS
     hold_seconds = (
-        sum(int(jobs[job]["timeout-minutes"]) for job in _LEASE_HELD_ACROSS) * 60
+        sum(_minutes(jobs[job], hosted=hosted) for job in _LEASE_HELD_ACROSS) * 60
     )
+    if hosted:
+        hold_seconds += _host_lease_wait_seconds(jobs)
 
     assert ttl_seconds > hold_seconds, (
         f"ttl-seconds ({ttl_seconds}s) does not clear the longest legitimate hold "
@@ -558,8 +618,8 @@ def test_the_lease_wait_budget_is_the_operator_facing_signal(jobs: dict) -> None
     tenant is stuck — the wait budget has to fail long before it, or a blocked run
     sits silently for hours instead of reporting who holds the tenant."""
     wait_seconds = DEFAULT_WAIT_SECONDS
-    ttl_seconds = DEFAULT_TTL_SECONDS
-    assert wait_seconds < ttl_seconds
+    assert wait_seconds < DEFAULT_TTL_SECONDS
+    assert wait_seconds + _host_lease_wait_seconds(jobs) < HOSTED_TTL_SECONDS
 
 
 def test_the_lease_and_install_fan_out_over_the_same_clouds(jobs: dict) -> None:
@@ -579,15 +639,19 @@ def test_the_lease_set_and_the_install_matrix_come_from_one_discovery(
     discovery STEP instead — `discover-clouds`, the clouds-only call — because
     that removes the possibility of disagreement rather than testing for it.
     """
-    outputs = job(load_workflow(_WORKFLOW), "discover-e2e")["outputs"]
+    outputs = tier_job("discover-e2e")["outputs"]
     assert outputs["cloud-list"] == "${{ steps.discover-clouds.outputs.clouds }}"
     assert outputs["cloud-matrix"] == "${{ steps.discover-clouds.outputs.matrix }}"
 
+    # Both reach the e2e tier as inputs, from those two outputs (FND-4676).
+    forwarded = job(load_workflow(_WORKFLOW), "e2e")["with"]
+    assert forwarded["e2e-cloud-list"] == "${{ needs.discover-e2e.outputs.cloud-list }}"
     assert (
-        _lease_env(jobs, "lease-tenant")["CLOUDS"]
-        == "${{ needs.discover-e2e.outputs.cloud-list }}"
+        forwarded["e2e-cloud-matrix"]
+        == "${{ needs.discover-e2e.outputs.cloud-matrix }}"
     )
-    assert "cloud-matrix" in jobs["prepare-tenant"]["strategy"]["matrix"]
+    assert _lease_env(jobs, "lease-tenant")["CLOUDS"] == "${{ inputs.e2e-cloud-list }}"
+    assert "inputs.e2e-cloud-matrix" in jobs["prepare-tenant"]["strategy"]["matrix"]
 
 
 def test_a_failed_lease_fails_the_install_rather_than_skipping_it(jobs: dict) -> None:
@@ -601,7 +665,7 @@ def test_a_failed_lease_fails_the_install_rather_than_skipping_it(jobs: dict) ->
     """
     assert (
         evaluate(
-            job(load_workflow(_WORKFLOW), "prepare-tenant")["if"],
+            tier_job("prepare-tenant")["if"],
             {
                 "inputs": {"install-app-to-tenant": True},
                 "needs": {
@@ -929,14 +993,21 @@ def test_a_failed_discovery_skips_the_image_builds(
     `result != 'skipped'` — both of which read as harmless robustness — and the
     builds run anyway, at which point the early check saves nothing at all.
     """
+    # The builds are in the e2e tier, which tests-reusable.yaml calls only on a
+    # successful discovery (FND-4676): the gate is on the caller job now.
+    caller = job(load_workflow(_WORKFLOW), "e2e")
     ran = evaluate(
-        jobs["build-e2e-image"]["if"],
+        without_bump_skip(caller["if"]),
         {
             "inputs": {"install-app-to-tenant": True},
-            "needs": {"discover-e2e": {"result": discovery, "outputs": {"count": "2"}}},
+            "needs": {
+                "discover-e2e": {"result": discovery, "outputs": {"count": "2"}},
+                "wake-dataforge-source": {"result": "skipped"},
+            },
         },
     )
     assert ran is builds
+    assert jobs["build-e2e-image"]["if"] == "inputs.install-app-to-tenant"
 
 
 def test_job_timeout_stays_above_the_scripts_own_waits(jobs: dict) -> None:
@@ -960,7 +1031,7 @@ def test_job_timeout_stays_above_the_scripts_own_waits(jobs: dict) -> None:
         + app.DEFAULT_SETTLE_SECONDS
     ) // 60
     required = round(waits / _MAX_WAIT_SHARE)
-    actual = jobs["prepare-tenant"]["timeout-minutes"]
+    actual = _minutes(jobs["prepare-tenant"], hosted=False)
     assert actual >= required, (
         f"prepare-tenant allows {actual} min but the script can spend {waits} min "
         "of it waiting, so a slow runner makes the GHA timeout reachable before "
@@ -1150,7 +1221,7 @@ def test_job_timeout_also_covers_the_restore(jobs: _Jobs) -> None:
     required = round(install_waits / _MAX_WAIT_SHARE) + int(
         str(step["timeout-minutes"])
     )
-    assert int(str(jobs["prepare-tenant"]["timeout-minutes"])) >= required
+    assert _minutes(jobs["prepare-tenant"], hosted=False) >= required
 
 
 #: Minutes the steps before the install (script fetch, lease check, tenant
@@ -1183,5 +1254,54 @@ def test_install_step_timeout_leaves_room_for_the_restore(jobs: _Jobs) -> None:
         "sync reads as a step timeout instead of the script's error"
     )
     restore_minutes = int(str(_restore_step(jobs)["timeout-minutes"]))
-    job_minutes = int(str(jobs["prepare-tenant"]["timeout-minutes"]))
+    job_minutes = _minutes(jobs["prepare-tenant"], hosted=False)
     assert _PRE_INSTALL_MINUTES + install_minutes + restore_minutes <= job_minutes
+
+    host = next(s for s in _prepare_steps(jobs) if s.get("id") == "host-install")
+    host_minutes = int(str(host["timeout-minutes"]))
+    assert host_minutes > install_waits
+    # Every other step with its own timeout before the installs (the Twingate
+    # connect) can use all of it on the success path, so it is budgeted too.
+    steps = _prepare_steps(jobs)
+    pre_install_timeouts = sum(
+        int(str(s["timeout-minutes"]))
+        for s in steps[: steps.index(host)]
+        if "timeout-minutes" in s
+    )
+    assert pre_install_timeouts > 0, "the Twingate connect has its own timeout"
+    hosted_job_minutes = _minutes(jobs["prepare-tenant"], hosted=True)
+    assert (
+        _PRE_INSTALL_MINUTES
+        + pre_install_timeouts
+        + host_minutes
+        + install_minutes
+        + restore_minutes
+        <= hosted_job_minutes
+    )
+
+
+def test_prepare_tenant_connects_twingate_before_touching_the_tenant(
+    jobs: dict,
+) -> None:
+    # FND-5584: the e2e tenants are behind the VPN; a runner IP gets Cloudflare's
+    # 403 on the install's first call. The tunnel is required (no fallback) and
+    # sits between the resolve (its probe target) and the install.
+    job = cast("dict[str, Any]", jobs["prepare-tenant"])
+    steps = cast("list[dict[str, Any]]", job["steps"])
+    names: list[str] = [str(s.get("name", "")) for s in steps]
+    tg = next(
+        i for i, s in enumerate(steps) if "twingate-connect" in str(s.get("uses", ""))
+    )
+    twingate = steps[tg]
+    assert "if" not in twingate
+    assert "continue-on-error" not in twingate
+    assert twingate["with"]["service-key"] == "${{ secrets.TWINGATE_SHARED_KEY }}"
+    assert twingate["with"]["mothership-url"] == "${{ env.ATLAN_BASE_URL }}"
+    assert twingate["timeout-minutes"] < _minutes(job, hosted=False)
+    assert names.index("Resolve e2e tenant for this cloud") < tg
+    assert tg < names.index("Install the app under test")
+    assert tg < names.index("Install the common-app-server build as the e2e host")
+    assert tg < names.index("Restore the previous version")
+
+    checkout = next(s for s in steps if s.get("name") == "Fetch SDK CI scripts")
+    assert ".github/actions/twingate-connect" in checkout["with"]["sparse-checkout"]

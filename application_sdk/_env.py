@@ -36,13 +36,16 @@ from __future__ import annotations
 import math
 import os
 import re
+import sys
 import threading
 import warnings
 from collections.abc import Callable, Collection
-from typing import overload
+from typing import TypeVar, cast, overload
 
 #: Receives the message for a rejected value. ``None`` means ``warnings.warn``.
 Reporter = Callable[[str], None]
+
+_T = TypeVar("_T")
 
 #: Words that switch a boolean env var on.
 TRUE_VALUES: frozenset[str] = frozenset({"true", "1", "yes", "on"})
@@ -316,8 +319,11 @@ def env_duration(key: str, default: str, *, report: Reporter | None = None) -> s
 
 __all__ = [
     "FALSE_VALUES",
+    "LOCAL_DEPLOYMENT_NAME",
     "Reporter",
     "TRUE_VALUES",
+    "dapr_components_path",
+    "deployment_name",
     "env_bool",
     "env_choice",
     "env_duration",
@@ -325,4 +331,93 @@ __all__ = [
     "env_int",
     "env_str",
     "is_duration",
+    "pod_name",
 ]
+
+
+#: The module whose import-time settings :func:`sdk_constant` defers to.
+_CONSTANTS_MODULE = "application_sdk.constants"
+
+
+def sdk_constant(name: str, read: Callable[[], _T]) -> _T:
+    """``application_sdk.constants.<name>`` once that module is loaded, else ``read()``.
+
+    ``constants`` reads every setting once, at import, and imports
+    python-dotenv to load ``./.env`` first. The worker always has it loaded,
+    and tests and the SDK's testing fixtures patch its attributes
+    (``TEMPORARY_PATH`` above all), so on the worker its value is the one in
+    force. The API host ships the object store's read and write path
+    (``application_sdk.storage.ops`` and what it needs) without python-dotenv,
+    so those modules must not import ``constants``. They read a setting
+    through here instead: the worker's value whenever ``constants`` is
+    loaded, else *read*, which reads the same variable with the same default.
+    ``tests/unit/test_api_distribution.py`` pins that each reader agrees with
+    ``constants``.
+    """
+    module = sys.modules.get(_CONSTANTS_MODULE)
+    if module is not None:
+        return cast("_T", getattr(module, name))
+    return read()
+
+
+def temporary_path() -> str:
+    """The SDK's local staging root (``ATLAN_TEMPORARY_PATH``, default ``./local/tmp/``).
+
+    ``application_sdk.constants.TEMPORARY_PATH`` when that module is loaded
+    (see :func:`sdk_constant`).
+    """
+    return sdk_constant(
+        "TEMPORARY_PATH", lambda: env_str("ATLAN_TEMPORARY_PATH", "./local/tmp/")
+    )
+
+
+#: The identity a process carries when ``ATLAN_DEPLOYMENT_NAME`` is unset:
+#: local development. ``application_sdk.constants.LOCAL_ENVIRONMENT`` is this
+#: value.
+LOCAL_DEPLOYMENT_NAME = "local"
+
+
+def deployment_name() -> str:
+    """``ATLAN_DEPLOYMENT_NAME`` as an identity, ``"local"`` when unset or empty.
+
+    The one default for the variable wherever it names this process: object-store
+    prefixes, log tagging, the worker-start and token-refresh events. Temporal
+    queue derivation does not default it: it reads the raw value through
+    :func:`application_sdk.common.task_queue.deployment_name_from_env`, where
+    unset means "no deployment prefix", not ``"local"``.
+    """
+    return env_str("ATLAN_DEPLOYMENT_NAME", LOCAL_DEPLOYMENT_NAME)
+
+
+def dapr_components_path() -> str:
+    """The directory of Dapr component YAMLs (``DAPR_COMPONENTS_PATH``, default ``./components``).
+
+    The shipped image's ``entrypoint.sh`` always exports the variable
+    (``/app/components``, the image's working directory), and
+    ``application_sdk.dev.embedded_dapr`` sets it for local runs, so the default
+    applies only to a process started some other way from the app's root.
+    """
+    return env_str("DAPR_COMPONENTS_PATH", "./components")
+
+
+def pod_name() -> str:
+    """This process's pod name: ``K8S_POD_NAME``, else ``HOSTNAME``, else ``""``.
+
+    ``HOSTNAME`` is the kubelet's own pod-name variable, so a pod without the
+    downward-API ``K8S_POD_NAME`` still names itself the same way everywhere.
+    """
+    return env_str("K8S_POD_NAME", "") or env_str("HOSTNAME", "")
+
+
+def legacy_workflow_host() -> str:
+    """The v2 Temporal address, ``ATLAN_WORKFLOW_HOST:ATLAN_WORKFLOW_PORT``, or ``""``.
+
+    ``""`` when ``ATLAN_WORKFLOW_HOST`` is unset or empty; the port defaults to
+    ``7233``. Charts that predate the v3 names still set the pair, so both
+    ``AppConfig.temporal_host`` and the deprecated ``ExecutionSettings.host``
+    fall back to it. v2-compat: remove when no deployment sets the pair.
+    """
+    host = env_str("ATLAN_WORKFLOW_HOST", "")
+    if not host:
+        return ""
+    return f"{host}:{env_str('ATLAN_WORKFLOW_PORT', '7233')}"

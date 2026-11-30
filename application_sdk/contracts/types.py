@@ -7,7 +7,8 @@ Key types:
 - GitReference: Reference to a Git repository
 - ConnectionRef: Typed replacement for connection: dict[str, Any]
 - MaxItems: Constraint marker for bounded collections
-- BoundedList/BoundedDict: Type aliases with size bounds
+- BoundedList/BoundedDict: List and dict aliases bounded at 1000 items
+- JsonScalar: A single JSON scalar value, for fields that would otherwise be Any
 - TreeSelection: Bounded, arbitrary-depth tree-widget selection (nested dicts)
 - Lazy: Marker for a FileReference field the interceptor must not auto-download
 - AssetArtifact: Marker for a FileReference field whose declaration is a typed model
@@ -31,16 +32,39 @@ from pydantic import (
 from pydantic.alias_generators import to_camel
 from typing_extensions import TypeAliasType
 
+from application_sdk import _deprecation
 from application_sdk._install import worker_only_missing
 from application_sdk.common._listing import safe_list_directory
 from application_sdk.contracts.base import (  # re-exported; defined with the contract base
     MaxItems,
 )
 from application_sdk.contracts.types_errors import RunPrefixRequiredError
-from application_sdk.credentials.ref import CredentialRef
+from application_sdk.credentials.ref import CredentialRef as _CredentialRef
 
 if TYPE_CHECKING:
     from pyatlan_v9.model.assets import Connection
+
+__all__ = [
+    "CONNECTION_QN_MIN_SEGMENTS",
+    "AssetArtifact",
+    "BoundedDict",
+    "BoundedList",
+    "ConnectionAttributes",
+    "ConnectionRef",
+    "CredentialRef",
+    "FileReference",
+    "GitReference",
+    "JsonScalar",
+    "Lazy",
+    "MaxItems",
+    "StorageTier",
+    "StoreTarget",
+    "TreeSelection",
+    "asset_artifact_fields",
+    "asset_artifact_marker",
+    "connection_qualified_name_defect",
+]
+
 
 T = TypeVar("T")
 K = TypeVar("K")
@@ -281,7 +305,7 @@ class AssetArtifact:
         this module is on the import path of every contract in the SDK, and
         ``pyatlan_v9`` must stay off the import path of an app that never
         touches transformed assets (the same rule
-        :func:`application_sdk.app.base._warn_on_invalid_transformed_assets`
+        :func:`application_sdk.storage._app_tasks._warn_on_invalid_transformed_assets`
         follows at the upload boundary).
 
         Raises:
@@ -389,11 +413,27 @@ def asset_artifact_fields(contract: type) -> frozenset[str]:
     )
 
 
-BoundedList = Annotated[list[T], MaxItems]
-"""Bounded list type. Use: Annotated[list[T], MaxItems(N)]"""
+# 1000 matches the contract toolkit's ListField default and TreeSelection's
+# per-node limit.
+BoundedList = Annotated[list[T], MaxItems(1000)]
+"""A list bounded at 1000 items: ``BoundedList[str]``.
 
-BoundedDict = Annotated[dict[K, V], MaxItems]
-"""Bounded dict type. Use: Annotated[dict[K, V], MaxItems(N)]"""
+Passes the payload-safety check like any ``MaxItems``-bounded list. For another
+bound, write ``Annotated[list[T], MaxItems(N)]``."""
+
+BoundedDict = Annotated[dict[K, V], MaxItems(1000)]
+"""A dict bounded at 1000 entries: ``BoundedDict[str, int]``.
+
+For another bound, write ``Annotated[dict[K, V], MaxItems(N)]``. See
+``BoundedList``."""
+
+JsonScalar = str | int | float | bool | None
+"""One JSON scalar value: a string, number, boolean or null.
+
+Use it where a field would otherwise be ``Any`` but only ever holds a single
+value, such as a sample cell or a diagnostic detail. Payload safety refuses
+``Any``; it accepts ``JsonScalar``, and inside a bounded collection
+(``Annotated[dict[str, JsonScalar], MaxItems(N)]``) for a map of such values."""
 
 TreeSelection = TypeAliasType(
     "TreeSelection", Annotated[dict[str, "TreeSelection"], MaxItems(1000)]
@@ -561,11 +601,15 @@ class GitReference(BaseModel, frozen=True):
     path: str = ""
     tag: str = ""
     commit: str = ""
-    credential: CredentialRef | None = None
+    credential: _CredentialRef | None = None
 
 
 CONNECTION_QN_MIN_SEGMENTS = 3
 """Segments in the shortest addressable connection QN: ``default/<connector>/<id>``."""
+
+_CONNECTION_ADMINS_MAX = 10000
+"""Bound on each ``admin_*`` list of a Connection, generous enough for any real
+connection while keeping the list inside Temporal's payload limit."""
 
 
 def connection_qualified_name_defect(qualified_name: str) -> str | None:
@@ -661,9 +705,15 @@ class ConnectionAttributes(BaseModel, frozen=True):
     name: str = ""
     connector_name: str | None = None
     category: str | None = None
-    admin_users: list[str] | None = Field(default_factory=list)
-    admin_roles: list[str] | None = Field(default_factory=list)
-    admin_groups: list[str] | None = Field(default_factory=list)
+    admin_users: Annotated[list[str], MaxItems(_CONNECTION_ADMINS_MAX)] | None = Field(
+        default_factory=list
+    )
+    admin_roles: Annotated[list[str], MaxItems(_CONNECTION_ADMINS_MAX)] | None = Field(
+        default_factory=list
+    )
+    admin_groups: Annotated[list[str], MaxItems(_CONNECTION_ADMINS_MAX)] | None = Field(
+        default_factory=list
+    )
 
     model_config = ConfigDict(
         frozen=True,
@@ -805,3 +855,22 @@ class ConnectionRef(BaseModel, frozen=True):
         )
 
         return Connection.from_json(self.model_dump_json(by_alias=True))
+
+
+if TYPE_CHECKING:
+    # Served at runtime by the deprecation __getattr__ below; bound here so
+    # type checkers see the real type and __all__ names a defined symbol.
+    from application_sdk.credentials.ref import CredentialRef
+
+#: name -> (replacement, why). Importable from here only as a side effect
+#: of an import; served once more, with a warning naming their home.
+_DEPRECATED_CONSTANTS: dict[str, tuple[str, str]] = {
+    "CredentialRef": (
+        "application_sdk.credentials.ref.CredentialRef",
+        "it was only ever re-exported here as a side effect of an import",
+    ),
+}
+
+__getattr__ = _deprecation.deprecated_module_getattr(
+    __name__, _DEPRECATED_CONSTANTS, remove_in="4.0.0"
+)

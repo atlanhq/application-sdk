@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import enum
 import hashlib
 import itertools
+import math
 import os
+from datetime import datetime, timezone
+from decimal import Decimal
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -14,6 +18,8 @@ import orjson
 import pytest
 
 from application_sdk import constants
+from application_sdk.errors.leaves import NonJsonValueError
+from application_sdk.storage import _ops_seam
 from application_sdk.storage.batch import download_prefix, list_keys
 from application_sdk.storage.chunked import _part_path, _transfer_state_path
 from application_sdk.storage.errors import StorageError, StorageNotFoundError
@@ -31,6 +37,7 @@ from application_sdk.storage.ops import (
     get_file_size,
     normalize_key,
     put_json,
+    upload_bytes,
     upload_file,
 )
 from tests.unit.private_stdlib import private_stdlib
@@ -370,6 +377,123 @@ class TestDownloadFile:
         assert dest.stat().st_mode & 0o077 == 0
 
 
+class TestUploadBytes:
+    """The byte-put primitive: same write-side integrity as upload_file."""
+
+    async def test_writes_bytes_and_sidecar_returns_digest(self, store) -> None:
+        sha = await upload_bytes("out/blob.bin", b"payload", store)
+        assert sha == hashlib.sha256(b"payload").hexdigest()
+        assert await _get_bytes("out/blob.bin", store) == b"payload"
+        assert await _get_bytes("out/blob.bin.sha256", store) == sha.encode()
+
+    async def test_normalises_staging_path_by_default(self, store) -> None:
+        staging = os.path.join(constants.TEMPORARY_PATH, "out/staged.bin")
+        await upload_bytes(staging, b"x", store)
+        assert await _get_bytes("out/staged.bin", store, normalize=False) == b"x"
+
+    async def test_compute_hash_false_writes_no_sidecar(self, store) -> None:
+        assert await upload_bytes("ext/x.bin", b"x", store, compute_hash=False) is None
+        assert await _get_bytes("ext/x.bin", store) == b"x"
+        assert await _get_bytes("ext/x.bin.sha256", store) is None
+
+    async def test_empty_payload(self, store) -> None:
+        sha = await upload_bytes("out/zero.bin", b"", store)
+        assert sha == hashlib.sha256(b"").hexdigest()
+        assert await _get_bytes("out/zero.bin", store) == b""
+
+    async def test_object_absent_after_put_raises(self, store) -> None:
+        """A store that drops the object is caught by the readback HEAD."""
+        with patch.object(obstore, "open_writer_async", _DiscardingWriter):
+            with pytest.raises(StorageError, match="absent from the store"):
+                await upload_bytes("out/dropped.bin", b"data", store, verify=True)
+        assert await _get_bytes("out/dropped.bin.sha256", store) is None
+
+    async def test_bound_store_put_attributes_reach_the_writer(self, store) -> None:
+        from application_sdk.storage.ops import BoundStore
+
+        real_open = obstore.open_writer_async
+        seen: list[object] = []
+
+        def _open_spy(st, key, **kwargs):
+            seen.append(kwargs.get("attributes"))
+            kwargs.pop("attributes", None)  # MemoryStore keeps no attributes
+            return real_open(st, key, **kwargs)
+
+        attrs = {"Storage-Class": "STANDARD_IA"}
+        with patch.object(obstore, "open_writer_async", _open_spy):
+            await upload_bytes(
+                "k.bin", b"v", BoundStore(store, attrs), compute_hash=False
+            )
+        assert seen == [attrs]
+
+    async def test_large_payload_streams_like_a_file(self, store, monkeypatch) -> None:
+        """Same transport as upload_file: deployment part size, budget, marks.
+
+        The old temp-file path got these from upload_file; a bare put_async
+        would skip all three.
+        """
+        from application_sdk.storage import _ops_stream
+        from application_sdk.storage._budget import transfer_budget
+
+        part = 1024 * 1024
+        monkeypatch.setattr(constants, "STORAGE_UPLOAD_PART_SIZE_BYTES", part)
+        monkeypatch.setattr(constants, "STORAGE_UPLOAD_PART_SIZE_OVERRIDDEN", True)
+        marks: list[str] = []
+        tracker = MagicMock()
+        tracker.mark_progress.side_effect = marks.append
+        monkeypatch.setattr(_ops_stream, "current_progress_tracker", lambda: tracker)
+        real_open = obstore.open_writer_async
+        buffer_sizes: list[int] = []
+
+        def _open_spy(st, key, **kwargs):
+            buffer_sizes.append(kwargs["buffer_size"])
+            return real_open(st, key, **kwargs)
+
+        data = os.urandom(3 * part + 17)
+        with patch.object(obstore, "open_writer_async", _open_spy):
+            sha = await upload_bytes("big.bin", data, store)
+
+        assert sha == hashlib.sha256(data).hexdigest()
+        assert await _get_bytes("big.bin", store) == data
+        assert buffer_sizes == [part]
+        assert marks == ["storage.upload_part"] * 4
+        assert transfer_budget().peak > 0
+
+    async def test_upload_failure_emits_storage_telemetry(self, store) -> None:
+        from application_sdk.storage import _ops_stream
+
+        def _boom(*_a, **_k):
+            raise RuntimeError("store unavailable")
+
+        with (
+            patch.object(obstore, "open_writer_async", _boom),
+            patch.object(_ops_stream, "_log_storage_event") as event,
+            pytest.raises(StorageError),
+        ):
+            await upload_bytes("k.bin", b"v", store)
+        assert event.call_args.kwargs["outcome"] == "failure"
+
+
+class _DiscardingWriter:
+    """An ``open_writer_async`` stand-in that accepts every byte and stores none."""
+
+    def __init__(self, *_args: object, **_kwargs: object) -> None:
+        pass
+
+    async def __aenter__(self) -> _DiscardingWriter:
+        return self
+
+    async def __aexit__(self, *_exc: object) -> None:
+        return None
+
+    async def write(self, buffer: bytes | memoryview) -> int:
+        return len(buffer)
+
+
+class _PlainEnum(enum.Enum):
+    A = 1
+
+
 class TestPutJson:
     """Tests for the public put_json() helper."""
 
@@ -401,6 +525,90 @@ class TestPutJson:
             await put_json(key, value, store)
             raw = await _get_bytes(key, store)
             assert raw == orjson.dumps(value), f"serialisation mismatch for key={key!r}"
+
+    async def test_writes_tuples_as_arrays(self, store) -> None:
+        """A tuple keeps its items, so it is written, not refused: apps pass
+        pydantic ``Tuple`` fields through ``model_dump()`` (FND-5458 audit)."""
+        await put_json("tuples.json", {"cands": [("g", "q", "t")]}, store)
+        raw = await _get_bytes("tuples.json", store)
+        assert orjson.loads(raw) == {"cands": [["g", "q", "t"]]}
+
+    async def test_writes_str_and_int_enums_as_their_value(self, store) -> None:
+        """A StrEnum/IntEnum member is a str/int, written as its value."""
+
+        class Colour(str, enum.Enum):
+            RED = "red"
+
+        class Size(enum.IntEnum):
+            BIG = 3
+
+        await put_json("enums.json", {"c": Colour.RED, "s": Size.BIG}, store)
+        raw = await _get_bytes("enums.json", store)
+        assert orjson.loads(raw) == {"c": "red", "s": 3}
+
+    async def test_writes_a_value_shared_by_two_branches(self, store) -> None:
+        """Only a container inside itself is a cycle, not one seen twice."""
+        shared = {"x": [1, 2]}
+        await put_json("shared.json", {"a": shared, "b": [shared, shared]}, store)
+        raw = await _get_bytes("shared.json", store)
+        assert orjson.loads(raw)["b"] == [{"x": [1, 2]}, {"x": [1, 2]}]
+
+    async def test_depth_matches_the_encoder_limit(self, store) -> None:
+        def nested(levels: int) -> list:
+            value: list = []
+            for _ in range(levels - 1):
+                value = [value]
+            return value
+
+        await put_json("deep.json", nested(254), store)
+        with pytest.raises(NonJsonValueError) as exc:
+            await put_json("deeper.json", nested(255), store)
+        assert exc.value.value_summary == "list (nested deeper than 254 levels)"
+
+    @pytest.mark.parametrize("shape", ["dict", "list", "fan-out"])
+    async def test_refuses_a_container_that_contains_itself(self, store, shape) -> None:
+        """Refused at once, not walked forever (lens F-721481)."""
+        value: object
+        if shape == "dict":
+            value = {}
+            value["self"] = value
+            path = "$.self"
+        else:
+            value = []
+            value.append(value)
+            if shape == "fan-out":
+                # Two children per level: a depth cap alone would walk 2**254.
+                value.append(value)
+            path = "$[0]"
+        with pytest.raises(NonJsonValueError) as exc:
+            await asyncio.wait_for(put_json("cycle.json", value, store), timeout=5)
+        assert exc.value.field == path
+        assert exc.value.value_summary.endswith("(contains itself)")
+
+    @pytest.mark.parametrize(
+        ("value", "path"),
+        [
+            pytest.param(
+                {"t": datetime(2026, 1, 1, tzinfo=timezone.utc)}, "$.t", id="datetime"
+            ),
+            pytest.param({"d": Decimal("1.5")}, "$.d", id="decimal"),
+            pytest.param({"ratio": math.nan}, "$.ratio", id="nan"),
+            pytest.param({"pairs": [("a", math.inf)]}, "$.pairs[0][1]", id="in-tuple"),
+            pytest.param({"e": _PlainEnum.A}, "$.e", id="plain-enum"),
+            pytest.param({"s": "\ud800"}, "$.s", id="lone-surrogate"),
+            pytest.param({"k": {"\ud800": 1}}, "$.k", id="lone-surrogate-key"),
+        ],
+    )
+    async def test_refuses_non_json_value_before_writing(
+        self, store, value, path
+    ) -> None:
+        """Same rule as the state store and pub/sub: a value JSON would change
+        (datetime to string, NaN to null) is refused, not written (FND-5458)."""
+        with pytest.raises(NonJsonValueError) as exc:
+            await put_json("configs/bad.json", value, store)
+        assert exc.value.field == path
+        assert exc.value.operation == "put_json"
+        assert await _get_bytes("configs/bad.json", store) is None
 
 
 # ---------------------------------------------------------------------------
@@ -1624,10 +1832,14 @@ class TestTransferProgressHeartbeat:
         assert "in_progress" in args[1]
         assert "50%" in args[1]
         # Structured fields promote to OTLP attributes (all in _KNOWN_EXTRA_KEYS).
-        assert kwargs["storage_op"] == "download"
-        assert kwargs["outcome"] == "in_progress"
-        assert kwargs["size_bytes"] == 50 * 1024 * 1024
-        assert kwargs["throughput_mibps"] == pytest.approx(1.0, rel=0.05)
+        # Passed as stdlib ``extra``, which both loggers take: the SDK logger
+        # spreads it into the bound fields, a stdlib one (the API host) sets
+        # them on the record.
+        extra = kwargs["extra"]
+        assert extra["storage_op"] == "download"
+        assert extra["outcome"] == "in_progress"
+        assert extra["size_bytes"] == 50 * 1024 * 1024
+        assert extra["throughput_mibps"] == pytest.approx(1.0, rel=0.05)
 
     def test_no_total_omits_percentage(self) -> None:
         from application_sdk.storage._telemetry import _log_transfer_progress
@@ -2099,7 +2311,7 @@ class TestIsAzureContainerNotFound:
     """_is_azure_container_not_found must recognise container-absent errors."""
 
     def test_container_not_found_code(self) -> None:
-        from application_sdk.storage.ops import _is_azure_container_not_found
+        from application_sdk.storage._ops_errors import _is_azure_container_not_found
 
         assert (
             _is_azure_container_not_found(
@@ -2112,7 +2324,7 @@ class TestIsAzureContainerNotFound:
         )
 
     def test_prose_message(self) -> None:
-        from application_sdk.storage.ops import _is_azure_container_not_found
+        from application_sdk.storage._ops_errors import _is_azure_container_not_found
 
         assert (
             _is_azure_container_not_found(
@@ -2122,7 +2334,7 @@ class TestIsAzureContainerNotFound:
         )
 
     def test_unrelated_error_returns_false(self) -> None:
-        from application_sdk.storage.ops import _is_azure_container_not_found
+        from application_sdk.storage._ops_errors import _is_azure_container_not_found
 
         assert _is_azure_container_not_found(RuntimeError("BlobNotFound")) is False
         assert _is_azure_container_not_found(RuntimeError("permission denied")) is False
@@ -2632,7 +2844,6 @@ class TestConfirmedHeadMiss:
     async def test_failed_listing_raises_retryable_error_not_absent(
         self, store
     ) -> None:
-        from application_sdk.storage import ops
         from application_sdk.storage.errors import StorageGatewayNoRouteError
 
         async def listing(_store, *, prefix):
@@ -2642,7 +2853,7 @@ class TestConfirmedHeadMiss:
         with (
             _bodiless_head_404(),
             patch("application_sdk.storage.ops.obstore.list", side_effect=listing),
-            patch.object(ops, "_retry_sleep", AsyncMock()),
+            patch.object(_ops_seam, "_retry_sleep", AsyncMock()),
             pytest.raises(StorageGatewayNoRouteError) as exc,
         ):
             await _get_file_meta_confirmed("a/data.json", store, normalize=False)

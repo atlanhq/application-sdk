@@ -1,7 +1,7 @@
 ---
 name: adopt-lineage-coverage
 description: >
-  Add lineage coverage (ADR-0023) to a connector app: every asset the app emits
+  Add lineage coverage (ADR-0024) to a connector app: every asset the app emits
   gets a verdict (VALID, INVALID, MISSING, VALID_NONE, PENDING) and, when
   lineage is missing or partial, a reason from application_sdk.observability.lineage.
   Surveys the app's lineage stages first, maps every skip or failure branch to
@@ -15,7 +15,7 @@ mandatory_triggers:
 optional_triggers:
   - "why is lineage missing, per asset"
   - "lineage reasons for this connector"
-owner: "TBD - ADR-0023 reviewers"
+owner: "TBD - ADR-0024 reviewers"
 last_updated: "2026-11-18"
 staleness_days: 90
 inputs:

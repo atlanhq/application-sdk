@@ -70,10 +70,20 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import IO, TYPE_CHECKING, Any, NoReturn
 
-from application_sdk import constants
+from application_sdk import _env
+from application_sdk._install import worker_only_missing
 from application_sdk.common._listing import PARTIAL_DIRNAME
 from application_sdk.common.path import convert_to_extended_path
-from application_sdk.constants import TEMPORARY_PATH, WORKFLOW_OUTPUT_PATH_TEMPLATE
+
+# Read through ``_env``, not imported from ``application_sdk.constants``: this
+# module ships in the api distribution's ``obstore`` extra (the object store's
+# write path), which the API host installs without python-dotenv.
+TEMPORARY_PATH = _env.temporary_path()
+#: Same as ``application_sdk.constants.WORKFLOW_OUTPUT_PATH_TEMPLATE``.
+WORKFLOW_OUTPUT_PATH_TEMPLATE = _env.sdk_constant(
+    "WORKFLOW_OUTPUT_PATH_TEMPLATE",
+    lambda: "artifacts/apps/{application_name}/workflows/{workflow_id}/{run_id}",
+)
 
 if TYPE_CHECKING:
     from application_sdk.errors import DiskFullError, LocalVolumeUnwritableError
@@ -87,6 +97,7 @@ __all__ = [
     "atomic_copy",
     "atomic_path",
     "atomic_write",
+    "classify_disk_full_oserror",
     "classify_unwritable_oserror",
     "disk_full_guard",
     "ensure_free_space",
@@ -255,6 +266,14 @@ def _is_disk_full(exc: OSError) -> bool:
     return exc.errno in _DISK_FULL_ERRNOS
 
 
+def _enable_atlan_upload() -> bool:
+    """``ENABLE_ATLAN_UPLOAD`` (``constants``' value when loaded; see
+    :func:`application_sdk._env.sdk_constant`)."""
+    return _env.sdk_constant(
+        "ENABLE_ATLAN_UPLOAD", lambda: _env.env_bool("ENABLE_ATLAN_UPLOAD")
+    )
+
+
 def _disk_full_class() -> type[DiskFullError]:
     """The disk-full class for this worker: who owns its local volume.
 
@@ -271,16 +290,53 @@ def _disk_full_class() -> type[DiskFullError]:
     the flag decides.
     """
     from application_sdk.errors import DiskFullError, SdrDiskFullError  # noqa: PLC0415
-    from application_sdk.infrastructure.context import (  # noqa: PLC0415 — cold path: the infrastructure package loads the Dapr clients
-        get_infrastructure,
-    )
 
-    if not constants.ENABLE_ATLAN_UPLOAD:
+    if not _enable_atlan_upload():
+        return DiskFullError
+    try:
+        from application_sdk.infrastructure.context import (  # noqa: PLC0415 — cold path: the infrastructure package loads the Dapr clients
+            get_infrastructure,
+        )
+    except ModuleNotFoundError as exc:
+        # The API host ships this module without the worker's infrastructure;
+        # it never runs as an SDR agent, so its volume is the platform's.
+        if not worker_only_missing(exc):
+            raise
         return DiskFullError
     infra = get_infrastructure()
     if infra is not None and infra.single_store:
         return DiskFullError
     return SdrDiskFullError
+
+
+def _disk_full_error(
+    exc: OSError,
+    *,
+    path: Path,
+    operation: str,
+    required_bytes: int | None = None,
+    free: int | None,
+) -> DiskFullError:
+    """Build the typed error for a disk-full ``OSError`` on *path*.
+
+    *free* is passed in rather than probed here: only a caller at the failing
+    write can measure it meaningfully (see :func:`classify_disk_full_oserror`).
+    """
+    detail = f"{operation} of '{path}' failed: no space left on device"
+    if free is not None:
+        detail += f" ({_format_bytes(free)} free)"
+    if required_bytes is not None:
+        detail += f"; the write needs about {_format_bytes(required_bytes)}"
+    return _disk_full_class()(
+        message=detail,
+        path=str(path),
+        operation=operation,
+        required_bytes=required_bytes,
+        free_bytes=free,
+        limit=None if free is None else f"{free} bytes free",
+        observed=None if required_bytes is None else f"{required_bytes} bytes needed",
+        cause=exc,
+    )
 
 
 def _raise_disk_full(
@@ -291,22 +347,55 @@ def _raise_disk_full(
     required_bytes: int | None = None,
 ) -> NoReturn:
     """Re-raise a disk-full ``OSError`` as the typed error, chained to its cause."""
-    free = _free_bytes(path)
-    detail = f"{operation} of '{path}' failed: no space left on device"
-    if free is not None:
-        detail += f" ({_format_bytes(free)} free)"
-    if required_bytes is not None:
-        detail += f"; the write needs about {_format_bytes(required_bytes)}"
-    raise _disk_full_class()(
-        message=detail,
-        path=str(path),
+    raise _disk_full_error(
+        exc,
+        path=path,
         operation=operation,
         required_bytes=required_bytes,
-        free_bytes=free,
-        limit=None if free is None else f"{free} bytes free",
-        observed=None if required_bytes is None else f"{required_bytes} bytes needed",
-        cause=exc,
+        free=_free_bytes(path),
     ) from exc
+
+
+def classify_disk_full_oserror(exc: BaseException) -> DiskFullError | None:
+    """Return a typed error for a disk-full local-write ``OSError`` that escaped a task.
+
+    Maps ``OSError`` with ``ENOSPC``/``EDQUOT`` **on a path under the SDK's own local
+    write roots** to :class:`~application_sdk.errors.DiskFullError` (or
+    :class:`~application_sdk.errors.SdrDiskFullError` on a Self-Deployed Runtime
+    agent, chosen exactly as :func:`disk_full_guard` chooses it), and returns ``None``
+    for anything else so callers fall through to their existing handling.
+
+    The activity boundary calls this beside :func:`classify_unwritable_oserror`. It
+    covers the writes :func:`disk_full_guard` does not wrap — an app's or template's
+    own ``open(...).write``, a ``RollingFileWriter`` flush — which would otherwise
+    reach Temporal as a bare, unclassified ``OSError`` with no "resize the ephemeral
+    volume" remediation. A write already inside the guard arrives as a
+    ``DiskFullError`` and never reaches this function.
+
+    The path gate is the same one :func:`classify_unwritable_oserror` applies, for
+    the same reasons: the boundary sees every exception from an activity body, so an
+    ``ENOSPC`` from a filesystem the app does not own (or one with no filename) is not
+    a statement about the app's volume, and the ``path`` field travels on the
+    Temporal failure wire, so only a path under the write roots may be put there.
+
+    **No free-space probe.** Unlike :func:`disk_full_guard`, this leaves
+    ``free_bytes`` unset. By the time the exception reaches the boundary the task
+    has unwound, and its cleanup (an atomic write discarding its temp file, a
+    ``finally`` removing scratch) may already have freed the space the write ran
+    out of, so a number measured here can show room the write never had. The probe
+    is also a synchronous ``statvfs``, and the boundary runs on the worker's event
+    loop.
+    """
+    if not isinstance(exc, OSError) or not _is_disk_full(exc):
+        return None
+    filename = getattr(exc, "filename", None)
+    if not isinstance(filename, (str, bytes, os.PathLike)):
+        return None
+    if not _is_under_local_write_root(filename):
+        return None
+    return _disk_full_error(
+        exc, path=Path(os.fsdecode(filename)), operation="local write", free=None
+    )
 
 
 @contextmanager

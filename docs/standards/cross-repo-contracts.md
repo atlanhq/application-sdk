@@ -78,7 +78,7 @@ What this means in practice:
   Temporal reads `non_retryable` only on a workflow's *top-level* failure, and
   a task's error arrives wrapped in an `ActivityError`. So the generated
   workflow (`_lift_non_retryable_activity_failure()` in
-  `application_sdk/app/base.py`) re-raises a non-retryable cause as a
+  `application_sdk/execution/_temporal/app_workflow.py`) re-raises a non-retryable cause as a
   top-level `ApplicationError` with the same `type`, `message` and `details`,
   `non_retryable=True`, chained `from` the `ActivityError`. A workflow-level
   `RetryPolicy` then stops after one attempt instead of re-running a run that
@@ -192,7 +192,7 @@ it is read instead of listing the prefix.
 
 | | |
 |---|---|
-| **Produced by** | `App.download()` / `App.upload()` in `application_sdk/app/base.py` (`_tag_ref_store`), which set `StoreTarget.UPSTREAM` when they read from or wrote to a distinct upstream store |
+| **Produced by** | `App.download()` / `App.upload()` (`_tag_ref_store` in `application_sdk/storage/_app_tasks.py`), which set `StoreTarget.UPSTREAM` when they read from or wrote to a distinct upstream store |
 | **Served at** | `FileReference.store` in Temporal payloads, as `"deployment"` or `"upstream"` |
 | **Read by** | `materialize_file_refs()` / `fetch()` (via `_resolve_ref_store` in `application_sdk/storage/file_ref_sync.py`), which pick the store a ref is materialised from |
 | **Pinned by** | `tests/unit/app/test_transfer_ref_store.py` |
@@ -634,3 +634,19 @@ marker rather than dispatching it: an older file would publish an e2e-only run
 under the required `tests / …` checks and override the PR's real results
 (FND-3839). Renaming a context or the dispatch inputs needs the old name
 accepted until every repo has resynced.
+
+## The e2e routing key (`routeToCommonAPIServerOnTargetedRelease`)
+
+| | |
+|---|---|
+| **Produced by** | `with_common_host_route()` in `.github/scripts/e2e_tenant_app.py`, on the e2e install of a hosted api app (`--route-to-common-host`) |
+| **Sent as** | A top-level key of the deploy config the e2e registration publishes to GM, beside `routeToCommonAPIServer`, set to `common-api-server-e2e` |
+| **Read by** | local-marketplace's `route_target()` (`src/commons/common_api_server.py`): on a `specific`-channel release, with that exact value, and only when the e2e host is installed, the app is aliased to the e2e-only host; the shared host never claims it |
+| **Pinned by** | `test_the_route_key_and_host_match_what_local_marketplace_reads` in `.github/scripts/tests/test_e2e_tenant_app.py` |
+
+Only the e2e install sets it, and only for an app that already sets
+`routeToCommonAPIServer: true`. Renaming the host on one side fails the install:
+LM refuses any value but `common-api-server-e2e`. Renaming the key on one side
+is silent: LM sees no key, treats the release as an ordinary canary and serves
+the app from its own pods, which tests the PR code but not on a host. The
+contract test above is what guards the key.

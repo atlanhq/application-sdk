@@ -31,6 +31,12 @@ alias entry, both keep the name in the snapshot.  When the deprecation horizon
 finally arrives, the name is deleted from a base that already marked it
 deprecated, and the gate stays quiet.
 
+A **parameter** follows the same rule one level down (FND-5542). It cannot
+carry ``@deprecated``; ``docs/standards/symbols.md`` deprecates it with a
+``DeprecationWarning`` (``_deprecation.warn_deprecated``) raised when a caller
+passes it. A parameter the base release warned about that way may be deleted:
+see :func:`_deprecated_params` for exactly what counts.
+
 Two severities, and why the split is where it is
 ------------------------------------------------
 
@@ -47,6 +53,12 @@ deprecation cycle would be a tax on every internal change.  The fleet's use of
 these four names is a *consumer-side* defect, and conformance rule B008
 ``PrivateSdkModuleImport`` is the fix for it — not a permanent freeze on the
 SDK's internals.
+
+Also ``advisory`` — the name was an import of a module with no ``__all__``
+(so the gate counted it), and HEAD gives that module an ``__all__`` that
+leaves the name out while still importing it.  The name still imports; it
+just stops being surface from the next release on.  Narrowing an ``__all__``
+the base already declared gets no such pass (FND-4259).
 
 A blocking removal has exactly two ways through: deprecate it first (the
 supported path, see ``docs/standards/symbols.md``), or declare the break
@@ -94,6 +106,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import re
 import subprocess
 import sys
 import tarfile
@@ -187,6 +200,11 @@ class Symbol:
     """The subset of *params* with no default — narrowing these is a break."""
     param_kinds: tuple[str, ...] = ()
     """How each of *params* may be passed, positionally aligned with it."""
+    deprecated_params: tuple[str, ...] = ()
+    """The subset of *params* the body warns about when a caller passes them.
+
+    Deleting one of these is the removal the deprecation bought, so it is not
+    narrowing. See :func:`_deprecated_params`."""
 
     @property
     def key(self) -> str:
@@ -215,11 +233,24 @@ class Snapshot:
 
     package: str
     symbols: dict[str, Symbol] = field(default_factory=dict)
+    declared_modules: set[str] | None = field(default_factory=set)
+    """Modules that declare ``__all__``; their surface is what it lists.
+
+    ``None`` when unknown: a snapshot written before this field existed did not
+    record it, and an empty set there would read as "no module declared
+    ``__all__``", waiving the narrowing of one that did."""
+    undeclared: set[str] = field(default_factory=set)
+    """``module:name`` keys for intra-package imports a module still binds at
+    module scope but leaves out of its ``__all__``. Importable, but not surface."""
 
     def to_json(self) -> str:
         payload = {
             "package": self.package,
             "symbols": {k: asdict(v) for k, v in sorted(self.symbols.items())},
+            "declared_modules": (
+                None if self.declared_modules is None else sorted(self.declared_modules)
+            ),
+            "undeclared": sorted(self.undeclared),
         }
         return json.dumps(payload, indent=2, sort_keys=True)
 
@@ -235,10 +266,20 @@ class Snapshot:
                 params=tuple(rec.get("params", ())),
                 required_params=tuple(rec.get("required_params", ())),
                 param_kinds=tuple(rec.get("param_kinds", ())),
+                deprecated_params=tuple(rec.get("deprecated_params", ())),
             )
             for key, rec in raw["symbols"].items()
         }
-        return cls(package=raw["package"], symbols=symbols)
+        return cls(
+            package=raw["package"],
+            symbols=symbols,
+            declared_modules=(
+                None
+                if raw.get("declared_modules") is None
+                else set(raw["declared_modules"])
+            ),
+            undeclared=set(raw.get("undeclared", ())),
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -343,6 +384,194 @@ def _signature(
         names.append(f"**{args.kwarg.arg}")
         kinds.append(VAR_KEYWORD)
     return tuple(names), tuple(required), tuple(kinds)
+
+
+def _call_name(node: ast.Call) -> str | None:
+    """``f`` for ``f(...)`` and ``mod.f(...)``; ``None`` for anything else."""
+    func = node.func
+    if isinstance(func, ast.Name):
+        return func.id
+    if isinstance(func, ast.Attribute):
+        return func.attr
+    return None
+
+
+def _is_deprecation_category(node: ast.expr) -> bool:
+    """``DeprecationWarning`` or ``builtins.DeprecationWarning``."""
+    return (isinstance(node, ast.Name) and node.id == "DeprecationWarning") or (
+        isinstance(node, ast.Attribute) and node.attr == "DeprecationWarning"
+    )
+
+
+def _deprecation_notice(node: ast.Call) -> ast.expr | None:
+    """The argument of *node* that names what is deprecated, if *node* is a notice.
+
+    * ``warnings.warn(msg, DeprecationWarning)`` (category positional or as
+      ``category=``) → ``msg``.
+    * ``warn_deprecated(name, replacement, remove_in)`` → ``name``. Only
+      ``name``: the replacement and note routinely name *other* parameters
+      ("use raise_on_error=True"), which are not the deprecated ones.
+    """
+
+    def arg(position: int, keyword: str) -> ast.expr | None:
+        if len(node.args) > position:
+            return node.args[position]
+        return next((k.value for k in node.keywords if k.arg == keyword), None)
+
+    name = _call_name(node)
+    if name == "warn_deprecated":
+        return arg(0, "name")
+    if name == "warn":
+        category = arg(1, "category")
+        if category is not None and _is_deprecation_category(category):
+            return arg(0, "message")
+    return None
+
+
+def _param_defaults(
+    node: ast.FunctionDef | ast.AsyncFunctionDef,
+) -> dict[str, ast.expr]:
+    """``{name: default expression}`` for every parameter of *node* that has one."""
+    args = node.args
+    positional = [*args.posonlyargs, *args.args]
+    defaults: dict[str, ast.expr] = {
+        a.arg: d
+        for a, d in zip(
+            positional[len(positional) - len(args.defaults) :], args.defaults
+        )
+    }
+    defaults.update(
+        (a.arg, d) for a, d in zip(args.kwonlyargs, args.kw_defaults) if d is not None
+    )
+    return defaults
+
+
+def _is_falsy_literal(node: ast.expr) -> bool:
+    """``None``, ``False``, ``0``, ``""`` and the like: a literal that tests false."""
+    return isinstance(node, ast.Constant) and not node.value
+
+
+def _presence_checks(test: ast.expr, defaults: dict[str, ast.expr]) -> set[str]:
+    """The parameter *test* proves was passed, when that is all it checks.
+
+    Proof means the test is false at the parameter's own default, so omitting
+    the parameter can never reach the notice:
+
+    * ``p is not <default>`` — the right-hand side is the same expression as
+      ``p``'s default (``p=None`` / ``p is not None``, ``p=_UNSET`` /
+      ``p is not _UNSET``). ``p is not _UNSET`` with ``p=None`` proves
+      nothing: omitting ``p`` passes it.
+    * a bare ``p`` whose default is a falsy literal. A truthy or non-literal
+      default (``p=_UNSET``) makes the bare test true when ``p`` is omitted.
+
+    A parameter with no default is always passed, so no test proves anything
+    about it. The check must be the whole test: ``p is None`` deprecates
+    *omitting* ``p`` (a default), and ``p is not None and not isinstance(p,
+    X)`` deprecates one *form* of the value
+    (``resolve_credential_file(dest_dir=<str>)``); in both, ``p`` stays.
+    """
+    if isinstance(test, ast.Name):
+        default = defaults.get(test.id)
+        return (
+            {test.id} if default is not None and _is_falsy_literal(default) else set()
+        )
+    if (
+        isinstance(test, ast.Compare)
+        and isinstance(test.left, ast.Name)
+        and len(test.ops) == 1
+        and isinstance(test.ops[0], ast.IsNot)
+    ):
+        default = defaults.get(test.left.id)
+        if default is not None and ast.dump(default) == ast.dump(test.comparators[0]):
+            return {test.left.id}
+    return set()
+
+
+def _immediate_calls(node: ast.AST) -> Iterator[ast.Call]:
+    """Every call in *node* that runs when *node* does.
+
+    A ``lambda`` or generator expression body runs only if something later
+    calls or iterates it, so a notice inside one is not emitted on the
+    caller's path and does not count.
+    """
+    if isinstance(node, (ast.Lambda, ast.GeneratorExp)):
+        return
+    if isinstance(node, ast.Call):
+        yield node
+    for child in ast.iter_child_nodes(node):
+        yield from _immediate_calls(child)
+
+
+def _deprecated_params(node: ast.FunctionDef | ast.AsyncFunctionDef) -> tuple[str, ...]:
+    """The parameters *node*'s body deprecates, in declaration order.
+
+    A parameter counts only when **both** hold for one notice
+    (``warnings.warn(..., DeprecationWarning)`` or ``warn_deprecated(...)``):
+
+    1. the notice sits under an ``if`` that is true only when the caller
+       passed the parameter (:func:`_presence_checks`), and
+    2. the notice names the parameter as a whole word (the message, or
+       ``warn_deprecated``'s ``name``).
+
+    Both, because either alone over-matches. A notice under ``if p is None:``
+    names ``p`` but deprecates leaving it out; a notice under ``if p:`` that
+    names only ``q`` says nothing about ``p``. Nested defs and classes are not
+    entered: their notices belong to them. A notice inside a ``lambda`` or a
+    generator expression is not counted either (:func:`_immediate_calls`).
+    """
+    args = node.args
+    params = {a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)} - {
+        "self",
+        "cls",
+    }
+    defaults = _param_defaults(node)
+    found: set[str] = set()
+
+    def notices(stmt: ast.stmt) -> Iterator[ast.expr]:
+        for call in _immediate_calls(stmt):
+            notice = _deprecation_notice(call)
+            if notice is not None:
+                yield notice
+
+    def visit(body: Sequence[ast.stmt], guarded: frozenset[str]) -> None:
+        for stmt in body:
+            if isinstance(stmt, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                continue
+            if isinstance(stmt, ast.If):
+                visit(
+                    stmt.body,
+                    guarded | (_presence_checks(stmt.test, defaults) & params),
+                )
+                visit(stmt.orelse, guarded)
+                continue
+            children = [
+                getattr(stmt, attr)
+                for attr in ("body", "orelse", "finalbody")
+                if isinstance(getattr(stmt, attr, None), list)
+            ]
+            children += [h.body for h in getattr(stmt, "handlers", ())]
+            children += [c.body for c in getattr(stmt, "cases", ())]
+            if children:
+                for child in children:
+                    visit(child, guarded)
+                continue
+            if not guarded:
+                continue
+            for notice in notices(stmt):
+                text = " ".join(
+                    n.value
+                    for n in ast.walk(notice)
+                    if isinstance(n, ast.Constant) and isinstance(n.value, str)
+                )
+                found.update(
+                    p
+                    for p in guarded
+                    if re.search(rf"(?<![\w]){re.escape(p)}(?![\w])", text)
+                )
+
+    visit(node.body, frozenset())
+    ordered = [a.arg for a in (*args.posonlyargs, *args.args, *args.kwonlyargs)]
+    return tuple(p for p in ordered if p in found)
 
 
 def _module_getattr(tree: ast.Module) -> ast.AST | None:
@@ -461,6 +690,42 @@ def _lazy_names(tree: ast.Module) -> dict[str, tuple[str, str]]:
     return served
 
 
+def _alias_targets(tree: ast.Module, package: str) -> dict[str, tuple[str, str]]:
+    """``{alias: (module, name)}`` for shim entries whose replacement is in *package*.
+
+    Reads the dotted replacement path of each ``_DEPRECATED_CONSTANTS`` entry
+    (``"Name": ("application_sdk.home.Name", "why")``). Following it gives the
+    alias the members of the object it serves, so a deprecated alias of a
+    class keeps exactly the methods its target has, no more.
+    """
+    if _module_getattr(tree) is None:
+        return {}
+    targets: dict[str, tuple[str, str]] = {}
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            names = [t.id for t in node.targets if isinstance(t, ast.Name)]
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names = [node.target.id]
+        else:
+            continue
+        if ALIAS_MAPPING_NAME not in names or not isinstance(node.value, ast.Dict):
+            continue
+        for k, v in zip(node.value.keys, node.value.values):
+            if not (isinstance(k, ast.Constant) and isinstance(k.value, str)):
+                continue
+            if not (
+                isinstance(v, ast.Tuple)
+                and v.elts
+                and isinstance(v.elts[0], ast.Constant)
+                and isinstance(v.elts[0].value, str)
+            ):
+                continue
+            src_module, _, src_name = v.elts[0].value.rpartition(".")
+            if src_module == package or src_module.startswith(package + "."):
+                targets[k.value] = (src_module, src_name)
+    return targets
+
+
 def reexport_sources(
     tree: ast.Module, module: str, package: str = DEFAULT_PACKAGE
 ) -> dict[str, tuple[str, str]]:
@@ -488,6 +753,8 @@ def reexport_sources(
         for alias in node.names:
             if alias.name != "*":
                 sources.setdefault(alias.asname or alias.name, (src, alias.name))
+    for name, target in _alias_targets(tree, package).items():
+        sources.setdefault(name, target)
     return sources
 
 
@@ -671,6 +938,7 @@ def extract_module(
         *,
         deprecated: bool = False,
         sig=((), (), ()),
+        deprecated_params: tuple[str, ...] = (),
     ) -> None:
         if qualname in _PLUMBING:
             return
@@ -683,6 +951,7 @@ def extract_module(
                 params=sig[0],
                 required_params=sig[1],
                 param_kinds=sig[2],
+                deprecated_params=deprecated_params,
             )
         )
 
@@ -695,6 +964,7 @@ def extract_module(
                     _is_deprecated_decorator(d) for d in node.decorator_list
                 ),
                 sig=_signature(node),
+                deprecated_params=_deprecated_params(node),
             )
         elif isinstance(node, ast.ClassDef):
             cls_deprecated = any(
@@ -712,6 +982,7 @@ def extract_module(
                     deprecated=cls_deprecated
                     or any(_is_deprecated_decorator(d) for d in child.decorator_list),
                     sig=_signature(child),
+                    deprecated_params=_deprecated_params(child),
                 )
         elif isinstance(node, ast.Assign):
             for target in node.targets:
@@ -761,6 +1032,41 @@ def extract_module(
     return symbols
 
 
+def _undeclared_imports(
+    tree: ast.Module, declared_all: frozenset[str] | None, package: str
+) -> set[str]:
+    """Intra-package imports bound at module scope but left out of ``__all__``.
+
+    Empty for a module without ``__all__``: there every such import is
+    surface (see :func:`_reexported_names`), so none is undeclared.
+    """
+    if declared_all is None:
+        return set()
+    return {
+        name
+        for node in _module_scope(tree.body)
+        if isinstance(node, (ast.Import, ast.ImportFrom))
+        for name in _reexported_names(node, None, package)
+        if name not in declared_all
+    }
+
+
+def record_module(
+    snapshot: Snapshot, tree: ast.Module, module: str, package: str = DEFAULT_PACKAGE
+) -> None:
+    """Add *module*'s symbols and its ``__all__`` facts to *snapshot*."""
+    for symbol in extract_module(tree, module, package):
+        snapshot.symbols[symbol.key] = symbol
+    declared_all = _declared_all(tree)
+    if declared_all is not None:
+        if snapshot.declared_modules is None:
+            snapshot.declared_modules = set()
+        snapshot.declared_modules.add(module)
+    snapshot.undeclared.update(
+        f"{module}:{name}" for name in _undeclared_imports(tree, declared_all, package)
+    )
+
+
 def build_snapshot(root: Path, package: str = DEFAULT_PACKAGE) -> Snapshot:
     """Parse every module of *package* under *root* into a :class:`Snapshot`.
 
@@ -784,8 +1090,7 @@ def build_snapshot(root: Path, package: str = DEFAULT_PACKAGE) -> Snapshot:
         except SyntaxError as exc:
             raise ValueError(f"cannot parse {file}: {exc}") from exc
         module = module_path(file, package_root, package)
-        for symbol in extract_module(tree, module, package):
-            snapshot.symbols[symbol.key] = symbol
+        record_module(snapshot, tree, module, package)
         is_init = file.name == "__init__.py"
         module_sources = reexport_sources(
             tree, f"{module}.__init__" if is_init else module, package
@@ -937,10 +1242,12 @@ def _resolve_reexports(snapshot: Snapshot, sources: dict[str, tuple[str, str]]) 
     module's surface, and narrowing a re-exported function's signature would go
     unseen. Following each re-export (through chains) to its definition makes
     the old path carry exactly what the definition carries, in both snapshots.
+    A deprecated alias is followed the same way, to the replacement its
+    ``_DEPRECATED_CONSTANTS`` entry names, and stays deprecated.
     """
     for key, (src_module, src_name) in sorted(sources.items()):
         symbol = snapshot.symbols.get(key)
-        if symbol is None or symbol.kind != SymbolKind.REEXPORT:
+        if symbol is None or symbol.kind not in (SymbolKind.REEXPORT, SymbolKind.ALIAS):
             continue
         target_module, target_name, seen = src_module, src_name, set()
         target = snapshot.symbols.get(f"{target_module}:{target_name}")
@@ -989,7 +1296,7 @@ class Finding:
 
     key: str
     kind: str
-    """``removed`` | ``narrowed``."""
+    """``removed`` | ``narrowed`` | ``undeclared``."""
     blocking: bool
     detail: str
 
@@ -1021,7 +1328,9 @@ def _narrowing(base: Symbol, head: Symbol) -> str | None:
 
     Narrowing is any change an existing correct call site can trip over:
 
-    * a parameter disappears or is renamed;
+    * a parameter disappears or is renamed — unless *base* deprecated it
+      (:attr:`Symbol.deprecated_params`): that deletion is the one the
+      deprecation bought, exactly as for a ``@deprecated`` def;
     * one stops accepting a call style it used to accept — making it
       positional-only breaks ``f(x=1)``, keyword-only breaks ``f(1)``. Both
       are ordinary API-hardening refactors, and both break every caller using
@@ -1035,7 +1344,11 @@ def _narrowing(base: Symbol, head: Symbol) -> str | None:
         SymbolKind.METHOD,
     ):
         return None
-    dropped = [p for p in base.params if p not in head.params]
+    dropped = [
+        p
+        for p in base.params
+        if p not in head.params and p not in base.deprecated_params
+    ]
     if dropped:
         return f"parameter(s) {', '.join(dropped)} removed from {base.qualname}()"
 
@@ -1069,6 +1382,32 @@ def _narrowing(base: Symbol, head: Symbol) -> str | None:
     return None
 
 
+def _owner_key(symbol: Symbol) -> str:
+    """``module:Name`` for the top-level name *symbol* hangs off (itself if top-level)."""
+    return f"{symbol.module}:{symbol.qualname.split('.')[0]}"
+
+
+def _newly_undeclared(base_symbol: Symbol, base: Snapshot, head: Snapshot) -> bool:
+    """True when HEAD's new ``__all__`` leaves out a name the module still binds.
+
+    Only for a module that had **no** ``__all__`` at the base, where the name
+    was surface solely because the gate counts every intra-package import of
+    such a module. Declaring ``__all__`` there is how a module says what it
+    offers; the name still imports, so nothing breaks, and it stops being
+    surface from the next release on. A module that already declared
+    ``__all__`` gets no such pass: narrowing a declared ``__all__`` is a
+    removal like any other, or the two-step "unlist, then delete" would skip
+    the deprecation cycle.
+    """
+    if base.declared_modules is None or head.declared_modules is None:
+        return False  # no record of which base modules declared __all__: stay strict
+    return (
+        base_symbol.module not in base.declared_modules
+        and base_symbol.module in head.declared_modules
+        and _owner_key(base_symbol) in head.undeclared
+    )
+
+
 def compare(
     base: Snapshot, head: Snapshot, *, commit_subject: str | None = None
 ) -> list[Finding]:
@@ -1076,7 +1415,9 @@ def compare(
 
     A removal is excused when the base already marked the name deprecated —
     that is the whole policy: what you deprecated, you may later delete.
-    Everything else is a finding, blocking unless the leaf name is private.
+    Everything else is a finding, blocking unless the leaf name is private, or
+    unless a newly declared ``__all__`` left out a name the module still binds
+    (advisory: it still imports).
     """
     break_declared = declares_break(commit_subject)
     findings: list[Finding] = []
@@ -1085,6 +1426,20 @@ def compare(
         if head_symbol is None:
             if base_symbol.deprecated:
                 continue  # shipped deprecated in the base release — deletion is earned
+            if _newly_undeclared(base_symbol, base, head):
+                findings.append(
+                    Finding(
+                        key=key,
+                        kind="undeclared",
+                        blocking=False,
+                        detail=(
+                            "still importable at HEAD, but the module's new "
+                            "__all__ leaves it out; it is not surface from the "
+                            "next release on"
+                        ),
+                    )
+                )
+                continue
             blocking = not base_symbol.is_private_name and not break_declared
             findings.append(
                 Finding(
@@ -1124,7 +1479,8 @@ def render_report(
     """A human report for the job log and the step summary."""
     findings = list(findings)
     blocking = [f for f in findings if f.blocking]
-    advisory = [f for f in findings if not f.blocking]
+    undeclared = [f for f in findings if not f.blocking and f.kind == "undeclared"]
+    advisory = [f for f in findings if not f.blocking and f.kind != "undeclared"]
     lines = [f"## Importable-surface check: {base_label} → {head_label}", ""]
     if not findings:
         lines.append("No names were removed or narrowed. :white_check_mark:")
@@ -1157,6 +1513,19 @@ def render_report(
             "they do not fail the gate. They are listed because the fleet has",
             "imported SDK privates from its test suites before (FND-2388);",
             "conformance rule B008 is the consumer-side fix.",
+        ]
+    if undeclared:
+        lines += [
+            "",
+            f"### {len(undeclared)} advisory removal(s) — left out of a new `__all__`",
+        ]
+        lines.append("")
+        lines.extend(f.render() for f in undeclared)
+        lines += [
+            "",
+            "These modules declared `__all__` for the first time and left these",
+            "imports out. Each still imports, so nothing breaks; from the next",
+            "release on they are not surface (`docs/standards/symbols.md`).",
         ]
     return "\n".join(lines) + "\n"
 

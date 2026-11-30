@@ -61,6 +61,8 @@ from dotenv import load_dotenv
 
 from application_sdk import _deprecation
 from application_sdk._env import (
+    LOCAL_DEPLOYMENT_NAME,
+    deployment_name,
     env_bool,
     env_choice,
     env_float,
@@ -68,6 +70,156 @@ from application_sdk._env import (
     env_str,
     warn_rejected,
 )
+
+__all__ = [
+    "APP_BUILD_ID",
+    "APP_DEPLOYMENT_NAME",
+    "APP_ID",
+    "APP_SDK_VERSION",
+    "APP_TENANT_ID",
+    "APP_TYPE",
+    "APPLICATION_NAME",
+    "APPLICATION_VERSION",
+    "ARTIFACT_VALIDATION_MAX_ITEMS_PER_AXIS",
+    "ARTIFACT_VALIDATION_MODE_ENV",
+    "ASSET_VALIDATION_MAX_ITEMS_PER_AXIS",
+    "ATLAN_BASE_URL",
+    "AUTH_ENABLED",
+    "AUTH_URL",
+    "AWS_SESSION_NAME",
+    "CLEANUP_BASE_PATHS",
+    "COLUMN_BATCHES_SUBPATH",
+    "COMMIT_SHA",
+    "CONTRACT_GENERATED_DIR",
+    "CURRENT_STATE_SUBPATH",
+    "DAPR_MAX_GRPC_MESSAGE_LENGTH",
+    "DEPLOYMENT_ARTIFACT_DUAL_WRITE_ENABLED",
+    "DEPLOYMENT_ARTIFACT_DUAL_WRITE_REQUIRED",
+    "DEPLOYMENT_NAME",
+    "DEPLOYMENT_OBJECT_STORE_NAME",
+    "DEPLOYMENT_SECRET_PATH",
+    "DEPLOYMENT_SECRET_STORE_NAME",
+    "derive_shutdown_budget",
+    "DIRTY_RESTART_IDLE_MAX_SECONDS",
+    "DOMAIN_NAME",
+    "DUCKDB_COMMON_TEMP_FOLDER",
+    "DUCKDB_DEFAULT_MEMORY_LIMIT",
+    "DUCKDB_MAX_MEMORY_LIMIT_BYTES",
+    "DUCKDB_MEMORY_LIMIT_FRACTION",
+    "DUCKDB_MEMORY_LIMIT_OVERRIDE",
+    "DUCKDB_MIN_MEMORY_LIMIT_BYTES",
+    "ENABLE_ATLAN_UPLOAD",
+    "ENABLE_LOG_DIAGNOSE",
+    "ENABLE_MCP",
+    "ENABLE_OBSERVABILITY_STORE_SINK",
+    "ENABLE_OTLP_LOGS",
+    "ENABLE_OTLP_TRACES",
+    "ENABLE_OTLP_WORKFLOW_LOGS",
+    "ENABLE_TRACES_CONSOLE",
+    "ENABLE_WORKFLOW_REPLAY_LOGS",
+    "EVENT_INGRESS_DIRECT_FALLBACK",
+    "EVENT_STORE_NAME",
+    "FILE_REF_CHUNK_CONCURRENCY",
+    "FILE_REF_CHUNK_SIZE_BYTES",
+    "FILE_REF_CHUNKED_THRESHOLD_BYTES",
+    "INCREMENTAL_DEFAULT_STATE",
+    "INCREMENTAL_DIFF_SUBPATH_TEMPLATE",
+    "load_shutdown_budget",
+    "load_worker_loop_stall_timeout_override",
+    "LOCAL_ENVIRONMENT",
+    "LOCAL_WORKFLOW_ID",
+    "LOG_BATCH_SIZE",
+    "LOG_CLOUDFLARE_504_SUMMARY_INTERVAL_SECONDS",
+    "LOG_FILE_NAME",
+    "LOG_FLUSH_INTERVAL_SECONDS",
+    "LOG_LEVEL",
+    "LOG_SOURCE_APP_LABEL",
+    "MARKER_FILENAME",
+    "MARKER_TIMESTAMP_FORMAT",
+    "MAX_CONCURRENT_COLUMN_BATCHES",
+    "MAX_CONCURRENT_STORAGE_TRANSFERS",
+    "MCP_METADATA_KEY",
+    "METRICS_BATCH_SIZE",
+    "METRICS_FILE_NAME",
+    "METRICS_FLUSH_INTERVAL_SECONDS",
+    "OBSERVABILITY_DIR",
+    "OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS",
+    "OOM_RESTART_CHECK",
+    "OTEL_BATCH_DELAY_MS",
+    "OTEL_BATCH_SIZE",
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_TIMEOUT_SECONDS",
+    "OTEL_QUEUE_SIZE",
+    "OTEL_RESOURCE_ATTRIBUTES",
+    "OTEL_WF_NODE_NAME",
+    "OTEL_WORKFLOW_LOGS_ENDPOINT",
+    "PERSISTENT_ARTIFACTS_S3_PREFIX_TEMPLATE",
+    "PREFLIGHT_GATE_MODE_ENV",
+    "PREFLIGHT_RESULTS_ENDPOINT",
+    "PREFLIGHT_RESULTS_TIMEOUT_SECONDS",
+    "PROMETHEUS_PUSHGATEWAY_DELETE_ON_SHUTDOWN",
+    "PROMETHEUS_PUSHGATEWAY_HTTP_TIMEOUT_SECONDS",
+    "PROMETHEUS_PUSHGATEWAY_INTERVAL_SECONDS",
+    "PROMETHEUS_PUSHGATEWAY_SHUTDOWN_DELETE_DELAY_SECONDS",
+    "PROMETHEUS_PUSHGATEWAY_SWEEP_STALE_ON_START",
+    "PROMETHEUS_PUSHGATEWAY_SWEEP_STALENESS_SECONDS",
+    "PROMETHEUS_PUSHGATEWAY_URL",
+    "PROTECTED_STORAGE_PREFIXES",
+    "PUBLISHED_AT",
+    "RELEASE_CHANNEL",
+    "RELEASE_ID",
+    "SECRET_STORE_NAME",
+    "SEGMENT_API_URL",
+    "SEGMENT_BATCH_SIZE",
+    "SEGMENT_BATCH_TIMEOUT_SECONDS",
+    "SEGMENT_DEFAULT_USER_ID",
+    "SEGMENT_WRITE_KEY",
+    "SERVICE_NAME",
+    "SERVICE_VERSION",
+    "SHUTDOWN_DRAIN_DELAY_SECONDS",
+    "SHUTDOWN_GRACE_SECONDS_ENV",
+    "ShutdownBudget",
+    "SIZING_BATCH_SIZE",
+    "SIZING_FILE_NAME",
+    "SIZING_FLUSH_INTERVAL_SECONDS",
+    "SQL_CLIENT_CONNECT_TIMEOUT_SECONDS",
+    "SSL_CERT_DIR",
+    "STATE_STORE_NAME",
+    "STATE_STORE_PATH_TEMPLATE",
+    "STORAGE_LOCK_WAIT_PROGRESS_SECONDS",
+    "STORAGE_PROGRESS_LOG_INTERVAL_SECONDS",
+    "STORAGE_RESUME_DOWNLOADS",
+    "STORAGE_TRANSFER_MEMORY_BUDGET_BYTES",
+    "STORAGE_UPLOAD_MAX_CONCURRENCY",
+    "STORAGE_UPLOAD_PART_SIZE_BYTES",
+    "STORAGE_UPLOAD_PART_SIZE_OVERRIDDEN",
+    "STORAGE_VERIFY_TRANSFERS",
+    "STORAGE_WRITE_SIDECARS",
+    "STORE_ASSERT_ENABLED",
+    "TEMPORAL_CORE_METRICS_MAX_BYTES",
+    "TEMPORAL_CORE_METRICS_PROXY_TIMEOUT_SECONDS",
+    "TEMPORAL_PROMETHEUS_BIND_ADDRESS",
+    "TEMPORARY_PATH",
+    "TRACES_FILE_NAME",
+    "TRACKED_FILE_REFS_KEY",
+    "TRANSFORMED_SUBDIR",
+    "UPSTREAM_OBJECT_STORE_NAME",
+    "USE_SERVER_SIDE_CURSOR",
+    "VALIDATE_ARTIFACTS",
+    "VALIDATE_ASSETS_ON_UPLOAD",
+    "VALIDATE_ASSETS_TIMEOUT_SECONDS",
+    "WINDOWS_EXTENDED_PATH_PREFIX",
+    "WORKER_EVICTION_MAX_RETRIES",
+    "WORKER_LIVENESS_FATAL_RECOVERY_SECONDS",
+    "WORKER_LIVENESS_MAX_IDLE_SECONDS",
+    "WORKER_LIVENESS_MAX_IMPORT_WAIT_SECONDS",
+    "WORKER_LIVENESS_MAX_ZERO_POLLER_READINGS",
+    "WORKER_START_EVENT_VERSION",
+    "WORKFLOW_AUTH_CLIENT_ID_KEY",
+    "WORKFLOW_AUTH_CLIENT_SECRET_KEY",
+    "WORKFLOW_OUTPUT_PATH_TEMPLATE",
+]
+
 
 load_dotenv(dotenv_path=".env")
 
@@ -86,7 +238,7 @@ def _silently(message: str) -> None:
 
 
 # Static Constants
-LOCAL_ENVIRONMENT = "local"
+LOCAL_ENVIRONMENT = LOCAL_DEPLOYMENT_NAME
 LOCAL_WORKFLOW_ID = "local-no-temporal"
 
 # Application Constants
@@ -106,7 +258,7 @@ APPLICATION_NAME = env_str("ATLAN_APPLICATION_NAME", "default")
 #: ``LOCAL_ENVIRONMENT`` fallback is an identity default, and the worker treats an
 #: unset deployment name as "drop the ``atlan-`` prefix entirely", so queue
 #: derivation must read the raw env via :mod:`application_sdk.common.task_queue`.
-DEPLOYMENT_NAME = env_str("ATLAN_DEPLOYMENT_NAME", LOCAL_ENVIRONMENT)
+DEPLOYMENT_NAME = deployment_name()
 # REMOVED: APP_HOST, APP_PORT — use AppConfig.handler_host / handler_port
 #: Tenant ID for multi-tenant applications
 APP_TENANT_ID = env_str("ATLAN_TENANT_ID", "default")
@@ -677,6 +829,9 @@ STORAGE_VERIFY_TRANSFERS = env_bool("ATLAN_STORAGE_VERIFY_TRANSFERS", True)
 #: extra keys (e.g. a reader that globs a prefix without filtering sidecars).
 #: Sidecar *verification* is independent: a download still verifies whatever
 #: sidecars it finds.
+#: The API host's file upload route honours the same variable: it cannot import
+#: this module, so it reads it through ``_env`` by the name
+#: ``application_sdk._storage_classify.WRITE_SIDECARS_ENV`` holds.
 STORAGE_WRITE_SIDECARS = env_bool("ATLAN_STORAGE_WRITE_SIDECARS", True)
 
 
@@ -850,6 +1005,17 @@ WORKER_LIVENESS_MAX_ZERO_POLLER_READINGS = (
 #: this check.
 WORKER_LIVENESS_FATAL_RECOVERY_SECONDS = _load_non_negative_finite_float(
     "ATLAN_WORKER_LIVENESS_FATAL_RECOVERY_SECONDS", 600.0
+)
+
+#: Seconds one thread may wait on the same module import lock before the worker
+#: ``/live`` probe fails (FND-5531). Temporal's deadlock interrupt (TMPRL1101)
+#: can land inside ``importlib`` and leave a module's import lock unable to wake
+#: its next waiter, which then waits forever while holding the lock of the
+#: module it was importing. Every later import of that module hangs, while the
+#: poll loop keeps polling. A healthy import never waits this long. ``0``
+#: disables this check.
+WORKER_LIVENESS_MAX_IMPORT_WAIT_SECONDS = _load_non_negative_finite_float(
+    "ATLAN_WORKER_LIVENESS_MAX_IMPORT_WAIT_SECONDS", 300.0
 )
 
 

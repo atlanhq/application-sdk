@@ -17,14 +17,23 @@ from application_sdk.constants import DAPR_MAX_GRPC_MESSAGE_LENGTH
 from application_sdk.contracts.types import FileReference
 from application_sdk.errors import AppError
 from application_sdk.observability.logger_adaptor import get_logger
-from application_sdk.observability.metrics_adaptor import MetricType, get_metrics
+from application_sdk.observability.metrics_adaptor import get_metrics
+from application_sdk.observability.models import MetricType
 from application_sdk.storage.batch import delete_prefix as _delete_prefix
 from application_sdk.storage.errors import ObjectStoreNotProvidedError
 from application_sdk.storage.formats import (
     DataframeType,
-    Reader,
+    Reader,  # noqa: F401 — importable from here in past releases
     Writer,
     _close_batch_source,
+    _DataFrameFileReader,
+)
+from application_sdk.storage.formats.format_errors import (
+    FormatPathRequiredError,
+    FormatReadError,
+    ReplacePrefixEmptyError,
+    SingleFilePathWithFileNamesError,
+    TempFolderPathMissingError,
 )
 from application_sdk.storage.formats.utils import (
     PARQUET_FILE_EXTENSION,
@@ -34,6 +43,12 @@ from application_sdk.storage.formats.utils import (
 )
 from application_sdk.storage.ops import normalize_key
 from application_sdk.storage.ops import upload_file as _upload_file
+
+__all__ = [
+    "ParquetFileReader",
+    "ParquetFileWriter",
+]
+
 
 logger = get_logger(__name__)
 
@@ -156,7 +171,7 @@ def _normalize_all_null_string_columns(table: "pa.Table") -> "pa.Table":
     )
 
 
-class ParquetFileReader(Reader):
+class ParquetFileReader(_DataFrameFileReader):
     """Parquet File Reader class to read data from Parquet files using pyarrow and pandas.
 
     Supports reading both single files and directories containing multiple parquet files.
@@ -229,10 +244,6 @@ class ParquetFileReader(Reader):
 
         # Validate that single file path and file_names are not both specified
         if path.endswith(PARQUET_FILE_EXTENSION) and file_names:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                SingleFilePathWithFileNamesError,
-            )
-
             raise SingleFilePathWithFileNamesError(path=path)
 
         # Initialise the Reader base class so `_is_closed` and
@@ -256,65 +267,6 @@ class ParquetFileReader(Reader):
                 stacklevel=2,
             )
             self.dataframe_type = DataframeType.pandas
-
-    async def read(self) -> "pd.DataFrame":
-        """Read the data from the parquet files and return as a single DataFrame.
-
-        Returns:
-            pd.DataFrame: Combined dataframe from parquet files.
-
-        Raises:
-            ValueError: If the reader has been closed or dataframe_type is unsupported.
-        """
-        if self._is_closed:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                ReaderClosedError,
-            )
-
-            raise ReaderClosedError()
-
-        if self.dataframe_type == DataframeType.pandas:
-            return await self._get_dataframe()
-        else:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                UnsupportedDataframeTypeError,
-            )
-
-            raise UnsupportedDataframeTypeError(observed_type=str(self.dataframe_type))
-
-    def read_batches(
-        self,
-    ) -> AsyncIterator["pd.DataFrame"]:
-        """Read the data from the parquet files as batches of pandas DataFrames.
-
-        Each yielded batch is a ``pd.DataFrame`` of up to ``chunk_size`` rows,
-        streamed one pyarrow row-group at a time via
-        ``pyarrow.parquet.ParquetFile.iter_batches()``.
-
-        Note: ``JsonFileReader.read_batches()`` also yields ``pd.DataFrame``
-        objects, so polymorphic consumers can treat both readers uniformly.
-
-        Returns:
-            AsyncIterator[pd.DataFrame]: Async iterator of pandas DataFrames.
-
-        Raises:
-            ValueError: If the reader has been closed or dataframe_type is unsupported.
-        """
-        if self._is_closed:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                ReaderClosedError,
-            )
-
-            raise ReaderClosedError()
-
-        if self.dataframe_type == DataframeType.pandas:
-            return self._get_batched_dataframe()
-        else:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                UnsupportedDataframeTypeError,
-            )
-
-            raise UnsupportedDataframeTypeError(observed_type=str(self.dataframe_type))
 
     async def _get_dataframe(self) -> "pd.DataFrame":
         """Read data from parquet file(s) and return as pandas DataFrame.
@@ -388,10 +340,6 @@ class ParquetFileReader(Reader):
             raise
         # conformance: ignore[E004] exception is re-raised as FormatReadError; traceback preserved in cause chain
         except Exception as e:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                FormatReadError,
-            )
-
             raise FormatReadError(cause=e) from e
 
     async def _get_batched_dataframe(
@@ -476,10 +424,6 @@ class ParquetFileReader(Reader):
             raise
         # conformance: ignore[E004] exception is re-raised as FormatReadError; traceback preserved in cause chain
         except Exception as e:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                FormatReadError,
-            )
-
             raise FormatReadError(cause=e) from e
 
 
@@ -623,10 +567,6 @@ class ParquetFileWriter(Writer):
             self.chunk_count = self.chunk_start + self.chunk_count
 
         if not self.path:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                FormatPathRequiredError,
-            )
-
             raise FormatPathRequiredError()
         # Create output directory. When typename is set, behaviour matches
         # main exactly (`<path>/<typename>/`). When typename is absent AND
@@ -648,10 +588,6 @@ class ParquetFileWriter(Writer):
 
         normalized_prefix = normalize_key(self.path)
         if not normalized_prefix:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                ReplacePrefixEmptyError,
-            )
-
             raise ReplacePrefixEmptyError()
 
         try:
@@ -826,10 +762,6 @@ class ParquetFileWriter(Writer):
     async def _write_chunk_to_temp_folder(self, chunk: "pd.DataFrame"):
         """Write a chunk to the current temp folder."""
         if self.current_temp_folder_path is None:
-            from application_sdk.storage.formats.format_errors import (  # noqa: PLC0415
-                TempFolderPathMissingError,
-            )
-
             raise TempFolderPathMissingError()
 
         # Generate file name for this chunk within the temp folder

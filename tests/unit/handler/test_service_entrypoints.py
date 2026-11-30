@@ -624,6 +624,49 @@ class TestAgentJsonIngressOnTheHandlerPath:
         assert "123" not in response.text  # the rejected value is never echoed
         get_client.assert_not_awaited()
 
+    @pytest.mark.parametrize(
+        "workflow_id",
+        ["../../x/workflows/y", "..", "wf/../other", 0, False, 7, None],
+    )
+    def test_start_refuses_a_dot_segment_or_non_string_workflow_id(
+        self, workflow_id: object
+    ) -> None:
+        """FND-5449: an ID that would climb out of the run's tree, or is not a string, is a 400.
+
+        The ID is a segment of the run's object-store prefix and scratch
+        directory, so ``..`` would send the run's uploads into another app's
+        tree. Refused before Temporal is touched, and the value is not echoed.
+        """
+        from unittest.mock import AsyncMock, MagicMock
+
+        from application_sdk.app.base import App
+        from application_sdk.app.entrypoint import entrypoint
+
+        class _StartDotDotApp(App):
+            @entrypoint
+            async def run(self, input: _RoutingInput) -> _RoutingOutput:
+                return _RoutingOutput()
+
+        svc = create_app_handler_service(
+            _TestHandler(),
+            app_name="start-dotdot",
+            app_class=_StartDotDotApp,
+            temporal_host="temporal:7233",
+        )
+        get_client = AsyncMock(return_value=MagicMock())
+        with patch(
+            "application_sdk.handler.service._get_temporal_client", new=get_client
+        ):
+            response = TestClient(svc, raise_server_exceptions=False).post(
+                "/workflows/v1/start", json={"workflow_id": workflow_id}
+            )
+
+        assert response.status_code == 400
+        assert "workflow_id" in response.json()["detail"]
+        if isinstance(workflow_id, str) and len(workflow_id) > 2:
+            assert workflow_id not in response.text  # ".." is in the message
+        get_client.assert_not_awaited()
+
     def test_start_internal_validation_failure_stays_a_500(self) -> None:
         """A ValidationError raised past body validation is still a sanitized 500.
 
@@ -658,7 +701,7 @@ class TestAgentJsonIngressOnTheHandlerPath:
                 new=AsyncMock(return_value=MagicMock()),
             ),
             patch(
-                "application_sdk.handler.service.resolve_dispatch_workflow_id",
+                "application_sdk.handler.workflow_routes.resolve_dispatch_workflow_id",
                 new=_stamp_fails,
             ),
         ):
