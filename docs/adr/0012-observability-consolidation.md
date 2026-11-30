@@ -338,7 +338,11 @@ The hook's last step waits, for up to 1 second, until no thread is still inside
 the GIL while it wakes the loop. If the interpreter finalizes before that
 thread takes the GIL back, Python 3.13 and earlier end the thread with
 `pthread_exit`, which can't unwind through Rust, so the process aborts
-silently (FND-5618).
+silently (FND-5618). Each such loop also waits for its own calls when it
+closes, which covers a temporary loop that runs after the exit hook (an
+executor worker logging an error). The loops come from
+`asyncio.new_event_loop`, so a configured event-loop policy still applies;
+only the stdlib default loop is tracked.
 
 The metrics and sizing sinks each run one periodic flush per class, and so
 does the logs sink when the object-store sink is on

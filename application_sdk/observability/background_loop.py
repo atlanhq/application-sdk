@@ -96,10 +96,18 @@ class _ExitSafeEventLoop(_DefaultEventLoop):
     is ended with ``pthread_exit``, which cannot unwind through Rust frames:
     the process aborts (SIGABRT), printing nothing (FND-5618).
 
-    The count lets :func:`_run_exit_flushes` wait for those threads before
-    finalization. A completed call is counted before its awaiter can resume,
-    because the awaiter resumes only through the callback the call queues.
+    A completed call is counted before its awaiter can resume, because the
+    awaiter resumes only through the callback the call queues. Two waits use
+    the count. :meth:`close` waits for the calls on this loop, so a temporary
+    loop (the upload fallback after the observability loop has shut down, the
+    logger's synchronous flush) never hands its thread back while one is in
+    flight, however late at exit it ran. :func:`_run_exit_flushes` waits for
+    the calls on every such loop, as a backstop for a loop not yet closed.
     """
+
+    # Calls inside ``call_soon_threadsafe`` on this loop. A class default:
+    # ``_new_event_loop`` retypes a loop the policy built, which skips __init__.
+    _threadsafe_calls_here = 0
 
     def call_soon_threadsafe(
         self,
@@ -110,43 +118,69 @@ class _ExitSafeEventLoop(_DefaultEventLoop):
         global _threadsafe_calls
         with _threadsafe_calls_lock:
             _threadsafe_calls += 1
+            self._threadsafe_calls_here += 1
         try:
             return super().call_soon_threadsafe(callback, *args, context=context)
         finally:
             with _threadsafe_calls_lock:
                 _threadsafe_calls -= 1
+                self._threadsafe_calls_here -= 1
+
+    def close(self) -> None:
+        if not self.is_running():
+            # A running loop refuses to close below; nothing to wait for then.
+            _wait_for_threadsafe_calls(_THREADSAFE_CALLS_TIMEOUT_SECONDS, loop=self)
+        super().close()
 
 
 def _new_event_loop() -> asyncio.AbstractEventLoop:
-    """A new event loop whose cross-thread wake-ups the exit hook waits for.
+    """A new event loop whose cross-thread wake-ups are waited for before exit.
 
     For every loop the SDK creates that may await obstore: an upload finishing
     on it right before interpreter exit must not abort the process (see
-    :class:`_ExitSafeEventLoop`). SDK-internal.
+    :class:`_ExitSafeEventLoop`). Built by ``asyncio.new_event_loop``, so a
+    configured event-loop policy still decides the loop. Only the stdlib
+    default loop is tracked; a policy's own loop (uvloop, a custom subclass)
+    is returned as built, untracked. SDK-internal.
     """
-    return _ExitSafeEventLoop()
+    loop = asyncio.new_event_loop()
+    if type(loop) is _DefaultEventLoop:
+        # Same layout, only methods added: retyping keeps the loop the policy
+        # built rather than building a second one.
+        loop.__class__ = _ExitSafeEventLoop
+    return loop
 
 
-def _wait_for_threadsafe_calls(timeout: float) -> bool:
+def _wait_for_threadsafe_calls(
+    timeout: float, *, loop: _ExitSafeEventLoop | None = None
+) -> bool:
     """Wait up to *timeout* seconds until no thread is inside a tracked
-    ``call_soon_threadsafe``. Returns ``True`` if none is.
+    ``call_soon_threadsafe`` (on *loop* only, when given). Returns ``True``
+    if none is.
 
-    The switch interval is raised meanwhile. A thread that has just left the
-    call still holds the GIL and has a little C to run before it lets the GIL
-    go; with the default 5 ms interval this thread could take the GIL from it
-    first, and finalize while it still needs the GIL back.
+    While waiting, the switch interval is raised. A thread that has just left
+    the call still holds the GIL and has a little C to run before it lets the
+    GIL go; with the default 5 ms interval this thread could take the GIL from
+    it first, and finalize while it still needs the GIL back.
     """
+
+    def busy() -> bool:
+        with _threadsafe_calls_lock:
+            if loop is None:
+                return _threadsafe_calls > 0
+            return loop._threadsafe_calls_here > 0
+
+    if not busy():
+        return True
     deadline = time.monotonic() + max(0.0, timeout)
     previous_interval = sys.getswitchinterval()
     sys.setswitchinterval(max(previous_interval, timeout))
     try:
-        while True:
-            with _threadsafe_calls_lock:
-                if _threadsafe_calls == 0:
-                    return True
+        while busy():
             if time.monotonic() >= deadline:
                 return False
             time.sleep(0.001)
+        return True
     finally:
         sys.setswitchinterval(previous_interval)
 

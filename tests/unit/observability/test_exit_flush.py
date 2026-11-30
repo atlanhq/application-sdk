@@ -286,6 +286,63 @@ class TestThreadsafeCallsAtExit:
             release.set()
             loop.close()
 
+    def test_close_waits_for_a_thread_inside_the_call_on_that_loop(self) -> None:
+        # A temporary loop can run after the exit barrier (an executor worker
+        # logging an error makes the logger flush synchronously): its own
+        # close must wait for the obstore thread, or the worker's thread ends
+        # and the interpreter finalizes with that thread still mid-call.
+        loop = background_loop._new_event_loop()
+        release = threading.Event()
+        try:
+            thread, _ = self._thread_inside_call(loop, release)
+            threading.Timer(0.2, release.set).start()
+            loop.close()
+            assert release.is_set()
+            assert loop.is_closed()
+            thread.join(5)
+        finally:
+            release.set()
+            if not loop.is_closed():
+                loop.close()
+
+    def test_close_does_not_wait_for_another_loops_call(self) -> None:
+        busy = background_loop._new_event_loop()
+        idle = background_loop._new_event_loop()
+        release = threading.Event()
+        try:
+            thread, _ = self._thread_inside_call(busy, release)
+            idle.close()
+            assert not release.is_set()
+            release.set()
+            thread.join(5)
+        finally:
+            release.set()
+            busy.close()
+            idle.close()
+
+    def test_a_policy_loop_is_kept_and_left_untracked(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A host's event-loop policy (uvloop, a custom loop) still decides the
+        # loop; only the stdlib default loop gains the tracking.
+        class PolicyLoop(background_loop._DefaultEventLoop):
+            pass
+
+        policy_loop = PolicyLoop()
+        monkeypatch.setattr(asyncio, "new_event_loop", lambda: policy_loop)
+        try:
+            assert background_loop._new_event_loop() is policy_loop
+            assert type(policy_loop) is PolicyLoop
+        finally:
+            policy_loop.close()
+
+    def test_the_default_loop_is_tracked(self) -> None:
+        loop = background_loop._new_event_loop()
+        try:
+            assert type(loop) is background_loop._ExitSafeEventLoop
+        finally:
+            loop.close()
+
     def test_wait_restores_the_switch_interval(self) -> None:
         before = sys.getswitchinterval()
         assert background_loop._wait_for_threadsafe_calls(0.5)
