@@ -15,7 +15,11 @@ from application_sdk._context_errors import ObjectStoreNotConfiguredError
 from application_sdk._install import api_only_install, worker_only_missing
 from application_sdk._logging import get_logger
 from application_sdk._runtime.offload import run_in_thread
-from application_sdk.common.utils import _download_upload, _upload_response_key
+from application_sdk.common.utils import (
+    _download_upload,
+    _upload_response_key,
+    download_file_from_upload_response,  # noqa: F401 — importable from here before FND-5453; kept for the symbol check
+)
 from application_sdk.constants import DEPLOYMENT_OBJECT_STORE_NAME, TEMPORARY_PATH
 from application_sdk.credentials.extra import (  # re-exported; ships in the api distribution
     parse_credentials_extra,
