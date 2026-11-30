@@ -58,6 +58,7 @@ from application_sdk.common._generated_tree import (  # noqa: F401 — MANIFEST_
     MANIFEST_STEM,
     choose_form_configmap,
     eligible_form_configmaps,
+    form_entrypoints,
     names_entrypoint,
 )
 from application_sdk.common.build_identity import (  # noqa: F401 — re-exported (served here before metadata_routes)
@@ -121,6 +122,9 @@ from application_sdk.errors.base import (  # noqa: E402,F401
     sanitize_cause_repr,
 )
 from application_sdk.errors.leaves import InternalError  # noqa: E402,F401
+from application_sdk.handler._dispatch import (  # noqa: E402
+    audit_entrypoint_hooks,
+)
 from application_sdk.handler._preflight_outcome import (  # noqa: E402
     PreflightSurface,
     emit_preflight_check_outcome,
@@ -452,16 +456,7 @@ def generated_entrypoints() -> list[str]:
     the app's single entry point, reported as ``""`` (the app-level handler).
     Read from disk so the handler process never imports the app registry.
     """
-    if not CONTRACT_GENERATED_DIR.is_dir():
-        return []
-    nested = sorted(
-        d.name
-        for d in CONTRACT_GENERATED_DIR.iterdir()
-        if d.is_dir() and eligible_form_configmaps(d)
-    )
-    if nested:
-        return nested
-    return [""] if eligible_form_configmaps(CONTRACT_GENERATED_DIR) else []
+    return form_entrypoints(CONTRACT_GENERATED_DIR)
 
 
 SAGE_V2_WIDGET = "sageV2"
@@ -592,7 +587,8 @@ from application_sdk.handler.workflow_routes import (  # noqa: E402
 # ``fn_name`` at call time. ``_ComputeManifestFn`` is the dynamic-manifest hook
 # (``app.<segment>.core.compute_manifest``) — it must be ``async def`` (the hook
 # is prescriptively async-only; the call site simply ``await``s it). A sync
-# ``def`` is not discovered and silently falls through to the static manifest.
+# ``def`` is not discovered and falls through to the static manifest (named by
+# the startup audit, ``_dispatch.audit_entrypoint_hooks``).
 # TODO(BLDX-1354): the connector-author hook surface is typed only as
 # ``dict[str, Any]``; once the manifest / fe_inputs shapes stabilise, replace
 # these with Pydantic models (e.g. ``Manifest`` / ``FeInputs``) so hook authors
@@ -623,6 +619,11 @@ def _discover_compute_manifest(entrypoint: str) -> _ComputeManifestFn | None:
     Returns the callable or ``None`` if the module / attribute is absent or
     not a coroutine function. Best-effort discovery — never raises on import
     failure.
+
+    Deprecated, removed in v4.0.0: the hook runs only on the worker, never on
+    the consolidated API host, so use ``Handler.compute_manifest``. The notice
+    is given once, at service start, by
+    :func:`~application_sdk.handler._dispatch.audit_entrypoint_hooks`.
     """
     segment = entrypoint_module_segment(entrypoint)
     module = _import_optional_app_module(f"app.{segment}.core")
@@ -631,8 +632,8 @@ def _discover_compute_manifest(entrypoint: str) -> _ComputeManifestFn | None:
     fn = getattr(module, "compute_manifest", None)
     # The hook is prescriptively async-only: the call site ``await``s it
     # directly, so require a coroutine function. A sync ``def`` (or any
-    # non-callable) is not discovered and silently falls through to the
-    # static manifest — mirroring ``_discover_handler_fn``.
+    # non-callable) is not discovered and falls through to the static
+    # manifest — mirroring ``_discover_handler_fn``. The startup audit WARNs.
     if fn is not None and not inspect.iscoroutinefunction(fn):
         logger.debug(
             "app.%s.core.compute_manifest found but not async; falling through to static manifest",
@@ -1567,6 +1568,16 @@ def create_app_handler_service(
     except Exception:
         logger.warning(
             "Could not compare setup forms' warmup flags with the handler",
+            exc_info=True,
+        )
+
+    # FND-5235: name every per-entry-point hook that is shadowing a Handler
+    # method or being ignored, once, where an operator reads it.
+    try:
+        audit_entrypoint_hooks(handler, generated_entrypoints(), serves_core_hooks=True)
+    except Exception:
+        logger.warning(
+            "Could not check the per-entry-point hooks against the handler",
             exc_info=True,
         )
 
