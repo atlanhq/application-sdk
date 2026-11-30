@@ -1,6 +1,9 @@
 """Unit tests for built-in credential types."""
 
+from datetime import UTC, datetime, timedelta, timezone, tzinfo
+
 import pytest
+from pydantic import ValidationError
 
 from application_sdk.credentials.errors import CredentialValidationError
 from application_sdk.credentials.types import (
@@ -187,3 +190,81 @@ class TestRawCredential:
     async def test_validate_noop(self):
         cred = RawCredential(data={})
         await cred.validate()  # should not raise
+
+
+class TestExpiresAt:
+    """``expires_at`` is a timezone-aware datetime, parsed at construction."""
+
+    def test_iso_string_parsed(self):
+        cred = BearerTokenCredential(token="t", expires_at="2099-01-01T00:00:00+02:00")
+        assert cred.expires_at == datetime(
+            2099, 1, 1, tzinfo=timezone(timedelta(hours=2))
+        )
+
+    def test_naive_string_read_as_utc(self):
+        cred = BearerTokenCredential(token="t", expires_at="2099-01-01T00:00:00")
+        assert cred.expires_at == datetime(2099, 1, 1, tzinfo=UTC)
+
+    def test_tzinfo_without_offset_read_as_utc(self):
+        """A tzinfo whose utcoffset() is None is naive to Python; comparing it
+        with an aware now() would raise TypeError in is_expired()."""
+
+        class NoOffset(tzinfo):
+            def utcoffset(self, dt):
+                return None
+
+        when = datetime(2000, 1, 1, tzinfo=NoOffset())
+        cred = BearerTokenCredential(token="t", expires_at=when)
+        assert cred.expires_at == datetime(2000, 1, 1, tzinfo=UTC)
+        assert cred.is_expired() is True
+
+    def test_datetime_accepted(self):
+        when = datetime(2099, 1, 1, tzinfo=UTC)
+        assert BearerTokenCredential(token="t", expires_at=when).expires_at == when
+
+    @pytest.mark.parametrize("value", ["", None])
+    def test_empty_means_unknown(self, value):
+        assert BearerTokenCredential(token="t", expires_at=value).expires_at is None
+
+    @pytest.mark.parametrize("value", ["not-a-date", "tomorrow", 1234567890])
+    def test_garbage_raises(self, value):
+        """An unparsable expiry used to read as 'never expires'; now it fails."""
+        with pytest.raises(ValidationError, match="expires_at"):
+            BearerTokenCredential(token="t", expires_at=value)
+
+    def test_garbage_raises_on_oauth_client(self):
+        with pytest.raises(ValidationError, match="expires_at"):
+            OAuthClientCredential(
+                client_id="c", client_secret="s", token_url="u", expires_at="garbage"
+            )
+
+    def test_with_new_token_parses_and_rejects(self):
+        cred = OAuthClientCredential(client_id="c", client_secret="s", token_url="u")
+        when = datetime(2099, 1, 1, tzinfo=UTC)
+        assert cred.with_new_token("t", expires_at=when).expires_at == when
+        assert cred.with_new_token("t").expires_at is None
+        with pytest.raises(ValueError, match="expires_at"):
+            cred.with_new_token("t", expires_at="garbage")
+
+
+@pytest.mark.parametrize(
+    ("scopes", "expected"),
+    [
+        ("read write", ("read", "write")),
+        (["read", "write"], ("read", "write")),
+        (None, ()),
+        ("", ()),
+    ],
+)
+def test_oauth_scopes(scopes, expected):
+    """A space-delimited string is split (RFC 6749), not silently dropped."""
+    cred = OAuthClientCredential(
+        client_id="c", client_secret="s", token_url="u", scopes=scopes
+    )
+    assert cred.scopes == expected
+
+
+def test_validation_error_does_not_echo_the_input():
+    with pytest.raises(ValidationError) as exc:
+        BearerTokenCredential(token="hunter2", expires_at="garbage")
+    assert "hunter2" not in str(exc.value)
