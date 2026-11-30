@@ -13,6 +13,8 @@ import gzip
 import os
 import subprocess
 import sys
+import threading
+import warnings
 from pathlib import Path
 
 import orjson
@@ -119,6 +121,7 @@ class TestRunExitFlushes:
     @pytest.fixture(autouse=True)
     def _isolated(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setattr(background_loop, "_exit_flushes", [])
+        monkeypatch.setattr(background_loop, "_exit_flushes_lock", threading.Lock())
         monkeypatch.setattr(
             background_loop, "observability_loop", background_loop.ObservabilityLoop()
         )
@@ -161,3 +164,47 @@ class TestRunExitFlushes:
         background_loop._run_exit_flushes()
         assert calls == ["ran"]
         assert background_loop.observability_loop.closed
+
+    @pytest.mark.skipif(not hasattr(os, "fork"), reason="no fork() on this platform")
+    def test_child_forked_while_the_lock_is_held_still_exits(self) -> None:
+        """Another thread held the exit-flush lock at the fork. The child's
+        copy must not stay locked, or its exit hook would wait forever."""
+        held, release = threading.Event(), threading.Event()
+
+        def hold_lock() -> None:
+            with background_loop._exit_flushes_lock:
+                held.set()
+                release.wait(10)
+
+        holder = threading.Thread(target=hold_lock, daemon=True)
+        holder.start()
+        assert held.wait(5)
+        try:
+            with warnings.catch_warnings():
+                # 3.12+ warns that forking a multi-threaded process may
+                # deadlock; the fork hook exists for exactly that case.
+                warnings.simplefilter("ignore", DeprecationWarning)
+                pid = os.fork()
+            if pid == 0:  # pragma: no cover — runs in the child
+                code = 1
+                try:
+                    ran: list[bool] = []
+
+                    def register_and_run() -> None:
+                        background_loop._register_exit_flush(lambda: ran.append(True))
+                        background_loop._run_exit_flushes()
+
+                    # Off the main thread, so a lock left held fails the
+                    # test by timeout instead of hanging it.
+                    done = threading.Thread(target=register_and_run, daemon=True)
+                    done.start()
+                    done.join(5)
+                    if not done.is_alive() and ran == [True]:
+                        code = 0
+                finally:
+                    os._exit(code)
+            _, status = os.waitpid(pid, 0)
+            assert os.waitstatus_to_exitcode(status) == 0
+        finally:
+            release.set()
+            holder.join(5)

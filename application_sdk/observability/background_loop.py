@@ -373,7 +373,11 @@ def register_after_fork(
 
 
 def _after_fork_in_child() -> None:
+    global _exit_flushes_lock
     observability_loop._reset_after_fork()
+    # Another parent thread may have held it at the fork; the child's exit hook
+    # would then wait on it forever.
+    _exit_flushes_lock = threading.Lock()
     for callback in [*_after_fork_resets, *_after_fork_restarts]:
         try:
             callback()
