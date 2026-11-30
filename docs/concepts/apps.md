@@ -144,6 +144,11 @@ You never register tasks or apps manually. When Python imports your `App` subcla
 3. The `App` subclass itself is registered in `AppRegistry`.
 4. At startup, `create_worker()` reads both registries and configures the Temporal worker.
 
+Both registries key by name, so a name collision fails at class definition rather than letting one claimant silently replace the other:
+
+- Two distinct `@task` functions with the same task name raise `TaskDeclarationError` naming both methods. That includes a task of yours named like an inherited framework task (`upload`, `download`, `upload_refs`, `verify_refs`, `cleanup_files`, `cleanup_storage`, `merge_skipped_records`, `merge_fetch_failures`). Overriding an inherited task under its own method name is fine.
+- A second class that resolves to an already-registered app `name` and `version` raises `AppVersionAlreadyRegisteredError` naming both classes' module paths. Re-running the same class statement (a module reload, or one file imported as both `__main__` and its package name) re-registers it instead. A test subclass of your app inherits its `name`, so give it a `name` of its own.
+
 ## Templates
 
 The SDK provides pre-built `App` subclasses for common patterns. Override only the tasks you need to customize.

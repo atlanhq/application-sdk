@@ -6,6 +6,8 @@ thin dispatcher. Nothing in this module is part of the public SDK surface.
 
 from __future__ import annotations
 
+import inspect
+import os
 from collections.abc import Mapping
 from dataclasses import replace
 from typing import TYPE_CHECKING, Any, get_type_hints
@@ -20,8 +22,19 @@ from application_sdk.app.entrypoint import (
     get_entrypoint_metadata,
     is_entrypoint,
 )
-from application_sdk.app.registry import AppMetadata, AppRegistry, TaskRegistry
-from application_sdk.app.task import get_task_metadata, is_task
+from application_sdk.app.registry import (
+    AppMetadata,
+    AppNotRegisteredError,
+    AppRegistry,
+    AppVersionAlreadyRegisteredError,
+    TaskRegistry,
+)
+from application_sdk.app.task import (
+    TaskDeclarationError,
+    TaskMetadata,
+    get_task_metadata,
+    is_task,
+)
 from application_sdk.common.build_identity import build_identity
 from application_sdk.contracts.base import Input, Output
 from application_sdk.observability.logger_adaptor import get_logger
@@ -37,25 +50,83 @@ _logger = get_logger(__name__)
 # ---------------------------------------------------------------------------
 
 
+def _collect_tasks(cls: type) -> list[TaskMetadata]:
+    """Collect the @task methods of an App class, one per task name.
+
+    Tasks dispatch by name, so two distinct functions sharing one would leave
+    only one of them registered and route calls to the other one to it.
+
+    Args:
+        cls: The App class.
+
+    Returns:
+        The task metadata of every @task method, in ``dir(cls)`` order.
+
+    Raises:
+        TaskDeclarationError: If two distinct @task functions declare the same
+            task name, whether both are on ``cls`` or one is inherited (for
+            example ``@task(name="upload")`` on a method that is not
+            ``upload`` collides with the framework's own ``upload`` task).
+            Overriding an inherited @task under its own attribute name, and
+            binding one function to two attributes, stay legal.
+    """
+    by_name: dict[str, tuple[str, object, TaskMetadata]] = {}
+    for attr_name in dir(cls):
+        if attr_name.startswith("_"):
+            continue
+        attr = getattr(cls, attr_name, None)
+        if attr is None or not is_task(attr):
+            continue
+        task_meta = get_task_metadata(attr)
+        if task_meta is None:
+            continue
+        seen = by_name.get(task_meta.name)
+        if seen is None:
+            by_name[task_meta.name] = (attr_name, attr, task_meta)
+            continue
+        seen_attr_name, seen_attr, _ = seen
+        if seen_attr is attr:
+            continue
+        first, second = sorted(
+            (
+                (seen_attr_name, _defining_qualname(cls, seen_attr_name)),
+                (attr_name, _defining_qualname(cls, attr_name)),
+            )
+        )
+        raise TaskDeclarationError(
+            message=(
+                f"{cls.__qualname__}: two methods declare the task name "
+                f"'{task_meta.name}': {first[1]} and {second[1]}. Tasks dispatch "
+                f"by name, so only one would be registered and calls to the "
+                f"other would run it. Give one of them a different "
+                f"@task(name=...)."
+            )
+        )
+    return [meta for _, _, meta in by_name.values()]
+
+
+def _defining_qualname(cls: type, attr_name: str) -> str:
+    """Name ``attr_name`` by the class in ``cls``'s MRO that defines it."""
+    for klass in cls.__mro__:
+        if attr_name in vars(klass):
+            return f"{klass.__module__}.{klass.__qualname__}.{attr_name}"
+    return f"{cls.__module__}.{cls.__qualname__}.{attr_name}"
+
+
 def _register_tasks(cls: type, app_name: str) -> None:
     """Register all @task decorated methods for an App class.
 
     Args:
         cls: The App class.
         app_name: The app's registered name.
+
+    Raises:
+        TaskDeclarationError: If two distinct @task methods share a task name
+            (see :func:`_collect_tasks`). Nothing is registered then.
     """
     task_registry = TaskRegistry.get_instance()
-    for attr_name in dir(cls):
-        if attr_name.startswith("_"):
-            continue
-        attr = getattr(cls, attr_name, None)
-        if attr is None:
-            continue
-        if is_task(attr):
-            task_meta = get_task_metadata(attr)
-            if task_meta:
-                task_meta_copy = replace(task_meta, app_name=app_name)
-                task_registry.register(app_name, task_meta_copy)
+    for task_meta in _collect_tasks(cls):
+        task_registry.register(app_name, replace(task_meta, app_name=app_name))
 
 
 # ---------------------------------------------------------------------------
@@ -261,6 +332,60 @@ def _build_entry_points(
 # ---------------------------------------------------------------------------
 
 
+def _same_class_definition(a: type, b: type) -> bool:
+    """Whether ``a`` and ``b`` are two executions of one class statement.
+
+    A module re-import or reload, and a script run as ``__main__`` that is
+    also imported under its package name, define the class again; that is not
+    a second app claiming the name. Same qualified name from the same module,
+    or from the same source file, counts as the same definition.
+    """
+    if a.__qualname__ != b.__qualname__:
+        return False
+    if a.__module__ == b.__module__:
+        return True
+    try:
+        file_a = inspect.getsourcefile(a)
+        file_b = inspect.getsourcefile(b)
+    except TypeError:
+        return False
+    if file_a is None or file_b is None:
+        return False
+    return os.path.realpath(file_a) == os.path.realpath(file_b)
+
+
+def _refuse_name_claimed_by_another_class(
+    registry: AppRegistry, cls: type, name: str, version: str
+) -> None:
+    """Raise when a different class already holds ``name`` at ``version``.
+
+    Registration overrides an existing entry only for a re-definition of the
+    same class (see :func:`_same_class_definition`). Two distinct classes that
+    resolve to one app name would otherwise both import, and whichever was
+    imported last would silently replace the other's registry entry and tasks.
+
+    Raises:
+        AppVersionAlreadyRegisteredError: Naming both classes' module paths.
+    """
+    try:
+        existing = registry.get(name, version)
+    except AppNotRegisteredError:
+        return
+    if _same_class_definition(existing.app_cls, cls):
+        return
+    raise AppVersionAlreadyRegisteredError(
+        message=(
+            f"App '{name}' version '{version}' is already registered by "
+            f"{existing.module_path}.{existing.app_cls.__qualname__}; "
+            f"{cls.__module__}.{cls.__qualname__} resolves to the same name "
+            f"and version. Give one of them a different `name` class "
+            f"attribute so neither silently replaces the other."
+        ),
+        name=name,
+        version=version,
+    )
+
+
 def _apply_app_registration(
     cls: type[App],
     name: str,
@@ -327,7 +452,11 @@ def _apply_app_registration(
         )
         return
 
+    # Validate before touching either registry, so a rejected class leaves no
+    # half-registered app behind.
+    tasks = _collect_tasks(cls)
     registry = AppRegistry.get_instance()
+    _refuse_name_claimed_by_another_class(registry, cls, name, version)
     metadata = registry.register(
         name=name,
         version=version,
@@ -342,11 +471,16 @@ def _apply_app_registration(
         # validation site, and an `or {}` here would silently absorb a falsy
         # bad declaration such as [].
         legacy_workflow_types=legacy_workflow_types,
+        # Only a re-definition of the same class gets here with the name and
+        # version already taken; _refuse_name_claimed_by_another_class has
+        # refused every other claimant.
         allow_override=True,
     )
     cls._app_metadata = metadata
 
-    _register_tasks(cls, name)
+    task_registry = TaskRegistry.get_instance()
+    for task_meta in tasks:
+        task_registry.register(name, replace(task_meta, app_name=name))
 
     # Boundary artifact-schema guard. Runs last so a missing declaration never
     # blocks registration: it is advisory in 3.x and becomes an
