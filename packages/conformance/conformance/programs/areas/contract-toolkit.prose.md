@@ -68,6 +68,9 @@ description: >
   a queue nothing polls) and K033 (a dedicated pool no @task(pool=) routes to)
   are migration rules (autofixable = false): the right name, or whether the pool
   should exist, is the app owner's call, so the lane hands a brief to a human.
+  K034 (the main worker overrides the platform's keda or vpa defaults) is a
+  migration rule (autofixable = false): whether an override is deliberate is
+  the app owner's call, so the lane hands a brief to a human.
   K003, K009, K011, K012, K015 and K032 are
   BLOCK-tier (they fail the gate in default mode); the rest of the K-series is WARN.
 ---
@@ -89,10 +92,10 @@ K009 (unresolved scaffold placeholder), K011 (missing `app_id`), K012
 (`@task(pool=)` naming an undeployed pool) finding is present — those are FAILING results
 that fail the gate and must be remediated in default mode.  In **strict** mode
 the fingerprint-set also includes the unsuppressed WARNING results
-(K004/K005/K007/K008/K010/K014/K016/K017/K018/K019/K020/K021/K029/K030/K031/K033), which is where the rest
+(K004/K005/K007/K008/K010/K014/K016/K017/K018/K019/K020/K021/K029/K030/K031/K033/K034), which is where the rest
 of K-series remediation runs.
 
-The active scope decides which rules can appear: K001–K021, K027 and K029–K033 are all `scope=APP`,
+The active scope decides which rules can appear: K001–K021, K027 and K029–K034 are all `scope=APP`,
 so they surface only on consumer app repos.  The runner auto-detects scope, so
 the SDK repo sees 0 findings.
 
@@ -1210,15 +1213,47 @@ no pools.
    `// conformance: ignore[K033] <reason>` on the contract key line (or
    `# conformance: ignore[K033] <reason>` on the `atlan.yaml` key line).
 
+**K034 WorkerScalingOverride** — the rendered `atlan.yaml` overrides the
+platform's defaults for the main worker: `keda.enabled: false`, a
+`keda.minReplicaCount` that keeps workers running while the queue is empty, any
+`keda.cooldownPeriod`, or `vpa.enabled: false` / `vpa.updateMode: "Off"`. Each
+is not recommended. The rule states no default values; those live in the
+platform. `classification = "judgment"`.
+
+A **migration** rule (`autofixable = false`): apply nothing, and return the
+`migration_brief`. When the contract renders `atlan.yaml`, the finding anchors
+on the line that sets the value: the first pool's `keda` / `vpa` block, or a
+`["keda"]` / `["vpa"]` entry of `overrides` (`DeployConfig` itself has no
+`keda` or `vpa`). Otherwise it anchors on `atlan.yaml`.
+
+*Procedure (for the human who picks up the brief):*
+
+1. Find why the setting exists (a comment, the commit that added it).
+2. When there is no reason: set `enabled` to `true`, remove `minReplicaCount`
+   and `cooldownPeriod`, and do not set `updateMode` to `"Off"`. Removing only
+   an `enabled` key is not enough: while the `keda` or `vpa` block stays, the
+   chart's own default (off) applies. A pool `vpa = new VpaConfig { … }` needs
+   `enabled = true`, since `VpaConfig.enabled` defaults to `false`. Regenerate
+   with the repo's generate task (**requires `pkl`**), or edit `atlan.yaml`
+   when the app keeps it by hand. **Never hand-edit a generated `atlan.yaml`.**
+3. A running activity keeps its worker, so no `cooldownPeriod` is needed to
+   protect a long task.
+4. When the setting is deliberate (an always-on host, a first-run memory spike
+   VPA has no history for), keep it and move the reason into
+   `// conformance: ignore[K034] <reason>` on the contract line, or
+   `# conformance: ignore[K034:<setting>] <reason>` on the `atlan.yaml` line,
+   where `<setting>` is `keda-disabled`, `min-replicas`, `cooldown` or
+   `vpa-disabled`.
+
 ---
 
 **Suppress outcome (strict mode only, WARNING-tier findings)**: the model may
 propose an inline suppression comment — `// conformance: ignore[Kxxx]
 <8–40 word justification>` for the `.pkl`-source / `PklProject`-anchored rules
-(K001–K005, K007, K008, K010, K029, K030, K031 and K033 contract; `//` comments) or `# conformance: ignore[Kxxx]
+(K001–K005, K007, K008, K010, K029, K030, K031, K033 and K034 contract; `//` comments) or `# conformance: ignore[Kxxx]
 <8–40 word justification>` for the artifact/Python-anchored rules (K006, K016 and
 K017 Python, K018, K021, K027,
-K009 text artifact, K014, K029, K030, K031 and K033 `atlan.yaml`, K032 Python; `#` comments) — on the violating line or
+K009 text artifact, K014, K029, K030, K031, K033 and K034 `atlan.yaml`, K032 Python; `#` comments) — on the violating line or
 the comment-only
 line directly above it when a legitimate exception exists (e.g. a K001 finding on
 a contract intentionally kept at the legacy module during a phased migration with
