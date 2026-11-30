@@ -107,3 +107,23 @@ async def test_unknown_dialect_names_the_dialect(
     assert err.missing_module is None
     assert "postgresqll" in err.message
     assert "DB_CONFIG.template" in err.message
+
+
+@pytest.mark.parametrize("cls", _CLIENTS)
+async def test_import_error_without_a_module_name_is_still_a_packaging_error(
+    cls: type[BaseSQLClient] | type[AsyncBaseSQLClient],
+) -> None:
+    """An ``ImportError`` with no ``name`` keeps its text and names the extra."""
+    client = _client(cls, f"postgresql+psycopg://svc:{_PASSWORD}@db.invalid/x")
+
+    def _raise() -> str:
+        raise ImportError("cannot load the native driver library")
+
+    client.get_sqlalchemy_connection_string = _raise  # type: ignore[method-assign]
+
+    err = await _load_error(client)
+
+    _assert_packaging_error(err)
+    assert err.missing_module is None
+    assert "cannot load the native driver library" in err.message
+    assert "atlan-application-sdk[sql]" in err.message
