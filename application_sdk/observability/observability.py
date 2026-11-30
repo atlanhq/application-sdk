@@ -38,6 +38,7 @@ from application_sdk.constants import (
 )
 from application_sdk.observability.background_loop import (
     BackgroundTask,
+    _new_event_loop,
     observability_loop,
     register_after_fork,
 )
@@ -482,7 +483,10 @@ def _write_and_upload_batch(
                 "observability loop is shut down and the calling thread is "
                 "running an event loop; batch dropped"
             )
-        asyncio.run(_upload())
+        # An SDK loop, not ``asyncio.run``'s: this is typically the last upload
+        # before exit, and the exit hook must see its obstore wake-up.
+        with asyncio.Runner(loop_factory=_new_event_loop) as runner:
+            runner.run(_upload())
         return
     if observability_loop.in_loop_thread():
         # Waiting here would block the loop the upload needs; it deletes the
