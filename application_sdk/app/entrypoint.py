@@ -50,7 +50,7 @@ Usage::
 import warnings
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from typing import Any, ClassVar, TypeVar
+from typing import Any, ClassVar, TypeVar, overload
 
 from application_sdk import _deprecation
 
@@ -402,6 +402,19 @@ def _validate_legacy_workflow_type(app_name: str, alias: str) -> None:
             f"a usable Temporal workflow type — it carries no letters or "
             f"digits."
         )
+
+
+@overload
+def entrypoint(func: F) -> F: ...
+
+
+@overload
+def entrypoint(
+    func: None = None,
+    *,
+    name: str | None = None,
+    default: bool = False,
+) -> Callable[[F], F]: ...
 
 
 def entrypoint(
