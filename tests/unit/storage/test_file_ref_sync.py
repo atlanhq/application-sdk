@@ -972,6 +972,27 @@ class TestFailedPersistDiscardsFinishedSiblings:
 
         assert await _stored_keys(store) == []
 
+    async def test_empty_storage_path_counts_as_unpinned(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        """Persist reads ``storage_path=""`` as no pin and generates a key, so
+        that key is this attempt's alone and is deleted too."""
+        a = tmp_path / "a.json"
+        a.write_bytes(b"rows of a")
+        b = tmp_path / "b.json"
+        b.write_bytes(b"rows of b")
+        _fail_b_after_a(monkeypatch, str(b))
+        store = create_memory_store()
+        output = _TwoRefOutput(
+            a=FileReference(local_path=str(a), storage_path=""),
+            b=FileReference(local_path=str(b)),
+        )
+
+        with pytest.raises(StorageError, match="upload of b failed"):
+            await persist_file_refs(store, output)
+
+        assert await _stored_keys(store) == []
+
     async def test_directory_sibling_and_its_manifest_are_deleted(
         self, monkeypatch, tmp_path
     ) -> None:

@@ -364,7 +364,8 @@ async def _discard_persisted(
     targets = [
         (durable.storage_path, durable.manifest_path)
         for source, durable in persisted
-        if source.storage_path is None
+        # Falsy, not None: persist reads "" as no pin, as it does here.
+        if not source.storage_path
         and durable.is_durable
         and durable.storage_path is not None
     ]
