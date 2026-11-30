@@ -75,11 +75,11 @@ _DEPRECATED_CONSTANTS: dict[str, tuple[str, str]] = {
         _MOVED,
     ),
     "get_logger": (
-        "application_sdk.observability.logger_adaptor.get_logger",
+        "application_sdk.common.logger.get_logger",
         "this module only imported it",
     ),
     "logger": (
-        "a logger of your own from application_sdk.observability.logger_adaptor.get_logger",
+        "a logger of your own from application_sdk.common.logger.get_logger",
         "it is application_sdk._obstore_config's own logger",
     ),
 }

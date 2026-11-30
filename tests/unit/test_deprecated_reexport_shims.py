@@ -32,7 +32,7 @@ _DEPRECATED: list[tuple[str, str, str, str]] = (
         )
     ]
     + [
-        (_SSL_SHIM, "get_logger", "application_sdk._logging", "get_logger"),
+        (_SSL_SHIM, "get_logger", "application_sdk.common.logger", "get_logger"),
         (
             _OBSTORE_SHIM,
             "get_logger",
@@ -97,6 +97,19 @@ def test_ssl_names_the_clients_package_exports_do_not_warn(name: str) -> None:
 def test_ssl_shim_no_longer_binds_stdlib_or_private_names(name: str) -> None:
     with pytest.raises(AttributeError):
         getattr(importlib.import_module(_SSL_SHIM), name)
+
+
+@pytest.mark.parametrize("shim", [_SSL_SHIM, _OBSTORE_SHIM])
+@pytest.mark.parametrize("name", ["get_logger", "logger"])
+def test_logger_notices_point_at_the_api_safe_get_logger(shim: str, name: str) -> None:
+    """The notice must name a module the API-only wheel ships:
+    ``application_sdk.common.logger``, not ``observability.logger_adaptor``."""
+    module = importlib.import_module(shim)
+    with pytest.warns(DeprecationWarning) as record:
+        getattr(module, name)
+    message = str(record[0].message)
+    assert "application_sdk.common.logger.get_logger" in message
+    assert "observability.logger_adaptor" not in message
 
 
 @pytest.mark.parametrize("shim", [_SSL_SHIM, _OBSTORE_SHIM])

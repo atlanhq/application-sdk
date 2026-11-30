@@ -29,7 +29,7 @@ from application_sdk.common.ssl_utils import get_ssl_context as get_ssl_context
 if TYPE_CHECKING:
     # Type checkers only: binds nothing at runtime, so every access below still
     # goes through ``__getattr__`` and warns.
-    from application_sdk._logging import get_logger
+    from application_sdk.common.logger import get_logger
     from application_sdk.common.ssl_utils import (
         CERT_FILE_EXTENSIONS,
         SSL_CERT_DIR,
@@ -58,11 +58,11 @@ _DEPRECATED_CONSTANTS: dict[str, tuple[str, str]] = {
     ),
     "get_ssl_cert_dir": ("application_sdk.common.ssl_utils.get_ssl_cert_dir", _MOVED),
     "get_logger": (
-        "application_sdk.observability.logger_adaptor.get_logger",
+        "application_sdk.common.logger.get_logger",
         "this module only imported it",
     ),
     "logger": (
-        "a logger of your own from application_sdk.observability.logger_adaptor.get_logger",
+        "a logger of your own from application_sdk.common.logger.get_logger",
         "it is application_sdk.common.ssl_utils's own logger",
     ),
 }
@@ -85,7 +85,7 @@ _LAZY: dict[str, tuple[str, str]] = {
         "get_custom_ca_cert_bytes",
     ),
     "get_ssl_cert_dir": ("application_sdk.common.ssl_utils", "get_ssl_cert_dir"),
-    "get_logger": ("application_sdk._logging", "get_logger"),
+    "get_logger": ("application_sdk.common.logger", "get_logger"),
     "logger": ("application_sdk.common.ssl_utils", "logger"),
 }
 

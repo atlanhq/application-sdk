@@ -1014,7 +1014,7 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 
 #### `get_logger` (deprecated)
 
-- **Deprecated:** get_logger is deprecated; use application_sdk.observability.logger_adaptor.get_logger — this module only imported it. Will be removed in v4.0.0. Do not use in new code.
+- **Deprecated:** get_logger is deprecated; use application_sdk.common.logger.get_logger — this module only imported it. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.clients.ssl_utils import get_logger`
 - **Signature:** `get_logger(name: str | None = None)`
 - **Summary:** The SDK logger for ``name``, or a stdlib logger on an api-only install.
@@ -1054,7 +1054,7 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 
 #### `logger` (deprecated)
 
-- **Deprecated:** logger is deprecated; use a logger of your own from application_sdk.observability.logger_adaptor.get_logger — it is application_sdk.common.ssl_utils's own logger. Will be removed in v4.0.0. Do not use in new code.
+- **Deprecated:** logger is deprecated; use a logger of your own from application_sdk.common.logger.get_logger — it is application_sdk.common.ssl_utils's own logger. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.clients.ssl_utils import logger`
 - **Signature:** `logger`
 - **Summary:** Deprecated alias, served with a warning.

@@ -507,7 +507,7 @@
     {
       "kind": "constant",
       "marker_via": "module-getattr",
-      "message": "get_logger is deprecated; use application_sdk.observability.logger_adaptor.get_logger \u2014 this module only imported it. Will be removed in v4.0.0.",
+      "message": "get_logger is deprecated; use application_sdk.common.logger.get_logger \u2014 this module only imported it. Will be removed in v4.0.0.",
       "migration_target": true,
       "module": "application_sdk.clients.ssl_utils",
       "removal_version": "4.0.0",
@@ -525,7 +525,7 @@
     {
       "kind": "constant",
       "marker_via": "module-getattr",
-      "message": "logger is deprecated; use a logger of your own from application_sdk.observability.logger_adaptor.get_logger \u2014 it is application_sdk.common.ssl_utils's own logger. Will be removed in v4.0.0.",
+      "message": "logger is deprecated; use a logger of your own from application_sdk.common.logger.get_logger \u2014 it is application_sdk.common.ssl_utils's own logger. Will be removed in v4.0.0.",
       "migration_target": true,
       "module": "application_sdk.clients.ssl_utils",
       "removal_version": "4.0.0",
@@ -2568,7 +2568,7 @@
     {
       "kind": "constant",
       "marker_via": "module-getattr",
-      "message": "get_logger is deprecated; use application_sdk.observability.logger_adaptor.get_logger \u2014 this module only imported it. Will be removed in v4.0.0.",
+      "message": "get_logger is deprecated; use application_sdk.common.logger.get_logger \u2014 this module only imported it. Will be removed in v4.0.0.",
       "migration_target": true,
       "module": "application_sdk.storage._obstore_config",
       "removal_version": "4.0.0",
@@ -2586,7 +2586,7 @@
     {
       "kind": "constant",
       "marker_via": "module-getattr",
-      "message": "logger is deprecated; use a logger of your own from application_sdk.observability.logger_adaptor.get_logger \u2014 it is application_sdk._obstore_config's own logger. Will be removed in v4.0.0.",
+      "message": "logger is deprecated; use a logger of your own from application_sdk.common.logger.get_logger \u2014 it is application_sdk._obstore_config's own logger. Will be removed in v4.0.0.",
       "migration_target": true,
       "module": "application_sdk.storage._obstore_config",
       "removal_version": "4.0.0",
