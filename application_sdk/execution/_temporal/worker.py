@@ -64,6 +64,9 @@ from application_sdk.execution._temporal.interceptors import (
 )
 from application_sdk.execution._temporal.interceptors.events import EventInterceptor
 from application_sdk.execution._temporal.interceptors.outputs import OutputInterceptor
+from application_sdk.execution._temporal.interceptors.run_hold import (
+    _RunHoldInterceptor,
+)
 from application_sdk.execution._temporal.run_flags import RunFlagsInterceptor
 from application_sdk.execution._temporal.workflows import get_all_app_workflows
 from application_sdk.execution.sandbox import SandboxConfig, host_library_modules
@@ -382,7 +385,7 @@ class AppWorker:
             with contextlib.suppress(asyncio.CancelledError):
                 await sweeper
         try:
-            await release_all_runs()
+            await release_all_runs(self._worker.client)
         # conformance: ignore[E004] shutdown path; a failed removal is logged and must not block shutdown
         except Exception:
             logger.warning("Releasing run state at shutdown failed", exc_info=True)
@@ -713,6 +716,10 @@ def build_interceptors(
             events=interceptor_settings.enable_event_interceptor,
             cleanup=interceptor_settings.enable_cleanup_interceptor,
         ),
+        # The outermost activity interceptor (RunFlagsInterceptor intercepts
+        # workflows only): holds the attempt's run until every inner one is
+        # done, so the run's scratch directory is not swept from under it.
+        _RunHoldInterceptor(),
         LogInterceptor(),
         MetricsInterceptor(),
         TraceInterceptor(),

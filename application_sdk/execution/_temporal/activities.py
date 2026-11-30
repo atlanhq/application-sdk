@@ -21,10 +21,11 @@ from temporalio import activity
 from typing_extensions import deprecated
 
 from application_sdk._runtime.progress import ProgressTracker, bind_progress_tracker
-from application_sdk.app.base import _app_state, _app_state_lock
+from application_sdk.app.base import _app_state, _app_state_lock, _note_run_on_worker
 from application_sdk.app.context import AppContext, TaskExecutionContext
 from application_sdk.app.registry import AppRegistry, TaskRegistry, _running_app_name
 from application_sdk.app.task import TaskMetadata
+from application_sdk.common._env import env_bool
 from application_sdk.common.atomic import (
     classify_disk_full_oserror,
     classify_unwritable_oserror,
@@ -42,6 +43,7 @@ from application_sdk.execution._temporal._failure_wire import (
     _sever_cause_chain,
     _to_application_error,
 )
+from application_sdk.execution._temporal.run_flags import CLEANUP_ENV
 from application_sdk.execution.progress import (
     ProgressWatchdogMode,
     resolve_max_no_progress_seconds,
@@ -146,6 +148,16 @@ class TaskContext:
     ``get_heartbeat_details()`` keeps resuming from the last checkpoint across
     pod shutdowns. ``None`` (the default, and for runs dispatched by a workflow
     that predates this field) means nothing to carry."""
+
+    cleanup_enabled: bool | None = None
+    """The run's pinned end-of-run cleanup flag (``run_flags``), as the
+    dispatching workflow read it.
+
+    The worker that releases the run's state reads it to decide whether to
+    delete the run's scratch directory, so a run started with cleanup off keeps
+    its files on every pod, whatever that pod's own setting. ``None`` (a run
+    whose flags were not pinned, or a workflow that predates this field) means
+    the worker's own ``APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR`` decides."""
 
 
 def _evicted_heartbeat_details(
@@ -356,6 +368,21 @@ def create_activity_from_task(
         # interceptor persists skipped records after this wrapper returns, and
         # owns the activity-wide scope (it resets the name with its token).
         _running_app_name.set(context.app_name)
+
+        # Record the run on this worker before the body runs, so the run-state
+        # sweeper releases it, scratch directory and all, once the run closes —
+        # also when every attempt here fails or is cut off. The worker's
+        # run-hold interceptor keeps the sweeper off it while the attempt, or a
+        # thread it offloaded, still runs.
+        _note_run_on_worker(
+            _state_run_key(context),
+            context.app_name,
+            cleanup=(
+                context.cleanup_enabled
+                if context.cleanup_enabled is not None
+                else env_bool(CLEANUP_ENV, True)
+            ),
+        )
 
         # Create heartbeat controller based on configuration
         carried_details = tuple(context.evicted_heartbeat_details or ())

@@ -72,6 +72,7 @@ from application_sdk.execution._temporal.eviction_retry import (
 from application_sdk.execution._temporal.preflight_gate import (
     input_type_supports_gate,
 )
+from application_sdk.execution._temporal.run_flags import current_run_flags
 from application_sdk.execution.errors import ApplicationError
 from application_sdk.execution.retry import RetryPolicy as _RP
 from application_sdk.execution.retry import (
@@ -95,6 +96,19 @@ if TYPE_CHECKING:
 
 
 _task_logger = get_logger(__name__)
+
+
+def _pinned_cleanup() -> bool | None:
+    """The run's pinned end-of-run cleanup flag, for the tasks it dispatches.
+
+    ``None`` when the run's flags were not pinned (a worker without
+    ``RunFlagsInterceptor``, or a history written before pinning): the pod
+    that releases the run's state then decides, as it did before.
+    """
+    flags = current_run_flags()
+    if flags is None or not flags.pinned:
+        return None
+    return flags.cleanup
 
 
 def _run_started_at_epoch() -> float:
@@ -1284,6 +1298,7 @@ def _create_task_activity_wrapper(
             # be re-dispatched to take effect.
             progress_watchdog=progress_watchdog,
             max_no_progress_seconds=max_no_progress_seconds,
+            cleanup_enabled=_pinned_cleanup(),
         )
 
         # Build heartbeat timeout if enabled
