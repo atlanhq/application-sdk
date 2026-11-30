@@ -63,6 +63,9 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: ${{ github.event.repository.name }}
+          # the checkout's credential pushes the tag; gh release delete;
+          # softprops/action-gh-release creates the Release
+          permission-contents: write
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

@@ -181,6 +181,9 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: ${{ github.event.repository.name }}
+          # trivy-container action: PRIVATE_REPO_ACCESS_TOKEN build secret, for a
+          # Dockerfile that clones private atlanhq repos
+          permission-contents: read
       - uses: "./.github/actions/trivy-container"
         with:
           chainguard-username: ${{ secrets.CHAINGUARD_USERNAME }}
@@ -350,6 +353,9 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: ${{ github.event.repository.name }}
+          # docker/build-push-action's github-token: only a git build context would
+          # use it (the GHCR login has its own credential)
+          permission-contents: read
       - name: Build, scan, and push PR base image
         uses: ./.github/actions/secure-build-push-apps
         with:
@@ -554,6 +560,9 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: ${{ matrix.repo_name }}
+          # e2e-apps: return-dispatch's createWorkflowDispatch on the connector repo,
+          # then poll_dispatched_run.py and the results-artifact download (actions read)
+          permission-actions: write
       # Checks token: same fleet App, scoped to THIS repo (application-sdk), so
       # the check run it creates is owned by the fleet App and the connector's
       # callback (same App) can complete it. Kept separate from the dispatch
@@ -567,6 +576,9 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: application-sdk
+          # e2e-apps callback mode: create_check_run.py (POST check-runs) and
+          # update_check_run_details_url.py (PATCH check-runs/{id}) on this repo
+          permission-checks: write
       - uses: "./.github/actions/e2e-apps"
         with:
           github-token: ${{ steps.app-token.outputs.token }}
@@ -636,6 +648,9 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: atlan-local-marketplace-app
+          # e2e-apps: return-dispatch's createWorkflowDispatch on the target repo,
+          # then poll_dispatched_run.py and the results-artifact download (actions read)
+          permission-actions: write
       - uses: "./.github/actions/e2e-apps"
         with:
           github-token: ${{ steps.app-token.outputs.token }}

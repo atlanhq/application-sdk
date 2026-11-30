@@ -668,6 +668,8 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: application-sdk
+          # only the checkout of application-sdk@main below
+          permission-contents: read
 
       - name: Checkout base allowlist from SDK
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

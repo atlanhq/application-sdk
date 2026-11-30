@@ -79,6 +79,15 @@ jobs:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
+          # contents: discover_org_consumers.py reads each renovate.json; write is
+          # what enablePullRequestAutoMerge (renovate_rearm_automerge.py) requires
+          permission-contents: write
+          # pull-requests: renovate_fleet_scan.py's GraphQL PR search and the
+          # re-arm's timeline read and enablePullRequestAutoMerge
+          permission-pull-requests: write
+          # checks + statuses: the scan reads each PR head's statusCheckRollup
+          permission-checks: read
+          permission-statuses: read
 
       # Single-repo mode: skip fleet discovery entirely. Split from
       # the full-fleet step so the mode branch lives in `if:` rather than inside

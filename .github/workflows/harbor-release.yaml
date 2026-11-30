@@ -124,6 +124,9 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: ${{ github.event.repository.name }}
+          # docker/build-push-action's github-token: only a git build context would
+          # use it (the GHCR login has its own credential)
+          permission-contents: read
 
       # The Trivy report from this action is advisory, not a gate: fail-on-vulns
       # is left at its 'false' default. It used to describe amd64 only, because the action scans a

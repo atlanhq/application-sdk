@@ -1636,6 +1636,10 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: application-sdk
+          # contents: the two sparse checkouts of application-sdk; checks:
+          # complete_check_run.py's GET commits/{sha}/check-runs, PATCH and POST check-runs
+          permission-contents: read
+          permission-checks: write
 
       # Pinned to the exact SHA that dispatched this run (not `main`): that
       # SHA is what created the check run we're about to complete, so a PR

@@ -779,6 +779,8 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: application-sdk
+          # only the sparse checkout of application-sdk's .github/scripts below
+          permission-contents: read
 
       - name: Checkout SDK gate assets
         # Pull only the vendored scanner + ruleset from the SDK at main, so the
@@ -1452,6 +1454,8 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: atlan-apps-deployment
+          # peter-evans/repository-dispatch: POST repos/{r}/dispatches
+          permission-contents: write
 
       - name: Repository Dispatch
         uses: peter-evans/repository-dispatch@28959ce8df70de7be546dd1250a005dd32156697 # v4.0.1
