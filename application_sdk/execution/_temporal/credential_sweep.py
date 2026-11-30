@@ -7,13 +7,16 @@ the run's tasks:
   key), and
 * the run's ``_app_state`` slot: the ``FileReference`` objects its tasks
   tracked and whatever the app cached there (an ``AsyncAtlanClient``, a
-  source client).
+  source client). A slot is made when any of the run's tasks starts here, so
+  a run whose tasks here only failed has one too, and
+* the run's scratch directory on this worker, which releasing the slot
+  removes: raw records, skip files, downloaded inputs.
 
 A run's own ``cleanup_files`` reaches only the worker it runs on, and the
 workflow never touches a worker's slot. So each worker sweeps its own: it asks
 Temporal whether each run that left state behind has closed, and for every
 closed run removes the credential directories and releases the slot — its
-tracked local files deleted, each value closed. Whatever is left is released
+tracked local files and scratch directory deleted, each value closed. Whatever is left is released
 when the worker shuts down.
 
 The Temporal client calls live here, in the execution adapter; the registries

@@ -21,7 +21,7 @@ from temporalio import activity
 from typing_extensions import deprecated
 
 from application_sdk._runtime.progress import ProgressTracker, bind_progress_tracker
-from application_sdk.app.base import _app_state, _app_state_lock
+from application_sdk.app.base import _app_state, _app_state_lock, _note_run_on_worker
 from application_sdk.app.context import AppContext, TaskExecutionContext
 from application_sdk.app.registry import AppRegistry, TaskRegistry, _running_app_name
 from application_sdk.app.task import TaskMetadata
@@ -356,6 +356,11 @@ def create_activity_from_task(
         # interceptor persists skipped records after this wrapper returns, and
         # owns the activity-wide scope (it resets the name with its token).
         _running_app_name.set(context.app_name)
+
+        # Give the run a slot on this worker before the body runs, so the
+        # run-state sweeper releases it, scratch directory and all, once the
+        # run closes — also when every attempt here fails or is cut off.
+        _note_run_on_worker(_state_run_key(context), context.app_name)
 
         # Create heartbeat controller based on configuration
         carried_details = tuple(context.evicted_heartbeat_details or ())

@@ -88,8 +88,14 @@ from application_sdk.contracts.types import FileReference, StorageTier
 from application_sdk.errors._legacy_codes import ErrorCode
 from application_sdk.errors.base import AppError as _NewAppError
 from application_sdk.errors.base import _LegacyErrorCodeMixin
-from application_sdk.execution._temporal._activity_errors import WorkflowIdError
-from application_sdk.execution._temporal.activity_utils import get_workflow_id
+from application_sdk.execution._temporal._activity_errors import (
+    RunTempDirEscapeError,
+    WorkflowIdError,
+)
+from application_sdk.execution._temporal.activity_utils import (
+    _check_resolves_inside_temporary_path,
+    get_workflow_id,
+)
 from application_sdk.execution._temporal.run_scope import (
     _current_run_key,
 )
@@ -429,6 +435,12 @@ _app_state_lock = threading.Lock()
 #: client whose close hangs cannot stall the sweeper.
 _STATE_VALUE_CLOSE_TIMEOUT_SECONDS = 10.0
 
+#: Slot key holding the name of the App a run's tasks ran under on this
+#: worker. Written when each task starts, before its body runs, so a run whose
+#: tasks here only failed (or were cut off by a terminate or timeout) still has
+#: a slot, and releasing it can name the run's scratch directory.
+_RUN_APP_NAME_KEY = "_run_app_name"
+
 
 def _get_execution_id_from_task() -> str:
     """Get the execution ID from current task context.
@@ -448,6 +460,20 @@ def _get_execution_id_from_task() -> str:
         return get_workflow_id()
     except WorkflowIdError as e:
         raise AppContextError("Cannot access app state outside of task context") from e
+
+
+def _note_run_on_worker(run: tuple[str, str], app_name: str) -> None:
+    """Record that a task of *run* started on this worker, under *app_name*.
+
+    Called by the activity wrapper when a task starts, whatever the task then
+    does. It gives the run a slot here, so the run-state sweeper releases it
+    once the run has closed, and that release removes the run's scratch
+    directory on this worker (``_release_slot``). Tracking only on success
+    would leave a run that only failed here, with its raw outputs and
+    downloaded inputs, on this worker's disk for the life of the process.
+    """
+    with _app_state_lock:
+        _app_state.setdefault(run, {}).setdefault(_RUN_APP_NAME_KEY, app_name)
 
 
 def _runs_with_app_state() -> list[tuple[str, str]]:
@@ -530,9 +556,9 @@ async def _release_run_state(run: tuple[str, str]) -> None:
     """Release *run*'s app-state slot on this worker.
 
     Removes the slot, deletes the local files of the ``FileReference`` objects
-    it tracked (when cleanup is enabled, as for ``cleanup_files``), and closes
-    every value that has ``aclose()`` or ``close()`` — a cached client, a
-    connection pool. Called by the worker's run-state sweeper once Temporal
+    it tracked and the run's scratch directory on this worker (when cleanup is
+    enabled, as for ``cleanup_files``), and closes every value that has
+    ``aclose()`` or ``close()`` — a cached client, a connection pool. Called by the worker's run-state sweeper once Temporal
     reports the run closed, and for every remaining run at worker shutdown.
     Each failure is logged and skipped; the slot is gone either way.
 
@@ -544,7 +570,7 @@ async def _release_run_state(run: tuple[str, str]) -> None:
         slot = _app_state.pop(run, None)
     if not slot:
         return
-    release = asyncio.create_task(_release_slot(slot), name="app-state-release")
+    release = asyncio.create_task(_release_slot(run, slot), name="app-state-release")
     _releases_in_flight.add(release)
     release.add_done_callback(_releases_in_flight.discard)
     await asyncio.shield(release)
@@ -556,14 +582,60 @@ async def _drain_state_releases() -> None:
         await asyncio.gather(*list(_releases_in_flight), return_exceptions=True)
 
 
-async def _release_slot(slot: dict[str, Any]) -> None:
-    """Delete a removed slot's tracked local files and close its values."""
+def _remove_run_scratch_dir_sync(path: str) -> None:
+    """Delete one run scratch directory, refusing one that resolves outside.
+
+    The directory ``run_scratch_dir`` names is checked lexically there; this
+    also follows symlinks, as ``run_temp_dir()`` does before ``cleanup_files``
+    deletes the same directory. A missing directory is nothing to do.
+    """
+    if not os.path.lexists(path):
+        return
+    _check_resolves_inside_temporary_path(path)
+    shutil.rmtree(path)
+
+
+async def _remove_run_scratch_dir(run: tuple[str, str], app_name: object) -> None:
+    """Delete *run*'s scratch directory on this worker, if it has one.
+
+    The directory every SDK writer puts a run's local files in — raw records,
+    skip and fetch-failure files, path-less ``FileReference`` downloads — of
+    which ``cleanup_files`` removes only the copy on the worker it runs on, and
+    only when the run reaches it. Logged and skipped on failure.
+    """
+    workflow_id, run_id = run
+    # Without both IDs the composed path is not one run's directory (an empty
+    # run ID names the workflow's directory, which holds its other runs).
+    if not isinstance(app_name, str) or not (app_name and workflow_id and run_id):
+        return
+    try:
+        path = _run_scratch_dir(app_name, workflow_id, run_id)
+        await run_in_thread(_remove_run_scratch_dir_sync, path)
+    except RunTempDirEscapeError:
+        _task_logger.warning(
+            "Not deleting a closed run's scratch directory: it resolves outside "
+            "the temporary path"
+        )
+    except OSError:
+        _task_logger.warning(
+            "Failed to delete the scratch directory of a closed run",
+            exc_info=True,
+        )
+
+
+async def _release_slot(run: tuple[str, str], slot: dict[str, Any]) -> None:
+    """Delete a removed slot's local files and close its values.
+
+    The local files are the ``FileReference`` paths the slot tracked and the
+    run's scratch directory on this worker.
+    """
     from application_sdk.constants import (  # noqa: PLC0415 — patched at module path in tests; lifting would break mock.patch sites
         TRACKED_FILE_REFS_KEY,
     )
 
+    cleanup_enabled = env_bool("APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR", True)
     tracked_refs = slot.get(TRACKED_FILE_REFS_KEY) or ()
-    if tracked_refs and env_bool("APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR", True):
+    if tracked_refs and cleanup_enabled:
         for ref in tracked_refs:
             local_path: str | None = getattr(ref, "local_path", None)
             if not local_path:
@@ -580,9 +652,14 @@ async def _release_slot(slot: dict[str, Any]) -> None:
                         exc_info=True,
                     )
 
+    if cleanup_enabled:
+        await _remove_run_scratch_dir(run, slot.get(_RUN_APP_NAME_KEY))
+
     closed: set[int] = set()
     for key, value in slot.items():
-        if key == TRACKED_FILE_REFS_KEY or value is None or id(value) in closed:
+        if key in (TRACKED_FILE_REFS_KEY, _RUN_APP_NAME_KEY):
+            continue
+        if value is None or id(value) in closed:
             continue
         closed.add(id(value))
         try:

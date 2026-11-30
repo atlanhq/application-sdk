@@ -195,6 +195,24 @@ def run_temp_dir() -> str:
         get_workflow_id(),
         get_workflow_run_id(),
     )
+    _check_resolves_inside_temporary_path(path)
+    return path
+
+
+def _check_resolves_inside_temporary_path(path: str) -> None:
+    """SDK-internal: refuse *path* unless it resolves strictly inside ``TEMPORARY_PATH``.
+
+    Follows symlinks on both sides, so a run scratch directory that is (or
+    sits under) a symlink pointing out of ``TEMPORARY_PATH`` is refused, and
+    so is ``TEMPORARY_PATH`` itself, whose removal would take every other
+    run's scratch with it. Used before a run scratch directory is deleted:
+    by ``run_temp_dir()`` (which ``cleanup_files`` deletes) and by the
+    worker's run-state sweeper.
+
+    Raises:
+        RunTempDirEscapeError: If *path* does not resolve strictly inside
+            ``TEMPORARY_PATH``.
+    """
     root = os.path.realpath(constants.TEMPORARY_PATH)
     resolved = os.path.realpath(path)
     try:
@@ -203,7 +221,6 @@ def run_temp_dir() -> str:
         contained = False
     if not contained:
         raise RunTempDirEscapeError()
-    return path
 
 
 def get_object_store_prefix(path: str) -> str:
