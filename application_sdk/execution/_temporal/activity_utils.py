@@ -176,18 +176,19 @@ def run_temp_dir() -> str:
     string ``App.run_scratch_dir`` returns for the run, in workflow code or in
     a task: both are composed by ``application_sdk.app._run_scratch``.
 
-    The workflow ID is caller-chosen (``/workflows/v1/start`` accepts it
-    verbatim), so the result is checked to resolve strictly *inside*
-    ``TEMPORARY_PATH``: not outside it via ``..`` segments, and not the root
-    itself, whose removal would take every other run's scratch with it. On
-    top of the lexical check the shared helper makes, this one resolves
-    symlinks, because its result is what ``cleanup_files`` deletes.
+    The workflow ID is caller-chosen, so the shared helper checks lexically
+    that the result stays strictly inside the app's own workflows root under
+    ``TEMPORARY_PATH``. On top of that, this one checks that it resolves
+    strictly *inside* ``TEMPORARY_PATH`` after following symlinks, and is not
+    the root itself, whose removal would take every other run's scratch with
+    it, because its result is what ``cleanup_files`` deletes.
 
     Raises:
         WorkflowIdError: Outside an activity context.
         WorkflowRunIdError: Outside a workflow-backed activity.
         RunTempDirEscapeError: If the directory would not be strictly inside
-            ``TEMPORARY_PATH``.
+            the app's workflows root, or not strictly inside ``TEMPORARY_PATH``
+            once symlinks are resolved.
     """
     path = run_scratch_dir(
         AppRegistry.resolve_running_app_name(),

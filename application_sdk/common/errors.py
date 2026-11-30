@@ -16,6 +16,7 @@ from application_sdk.errors.leaves import (
 __all__ = [
     "AtomicWriteModeError",
     "FileConverterNotFoundError",
+    "InvalidWorkflowIdError",
     "JsonParseError",
     "PathEmptyError",
     "ResponseKeyMissingError",
@@ -58,6 +59,23 @@ class PathEmptyError(InvalidInputError):
     code: ClassVar[str] = "INVALID_INPUT_PATH_EMPTY"
     message: str = "Path cannot be empty"
     field: str | None = "path"
+
+
+@dataclass(kw_only=True)
+class InvalidWorkflowIdError(InvalidInputError):
+    """A caller-supplied workflow ID is not a string, or has a ``.``/``..`` segment.
+
+    The workflow ID is a segment of the run's object-store prefix
+    (``artifacts/apps/{app}/workflows/{workflow_id}/{run_id}``) and of its
+    local scratch directory, so a dot segment would move both out of the run's
+    own tree, up to another app's. The rejected value is never echoed.
+    """
+
+    code: ClassVar[str] = "INVALID_INPUT_WORKFLOW_ID"
+    message: str = (
+        "Invalid workflow_id: it must be a string with no '.' or '..' path segments"
+    )
+    field: str | None = "workflow_id"
 
 
 @dataclass(kw_only=True)

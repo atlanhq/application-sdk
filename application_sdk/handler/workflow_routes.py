@@ -41,6 +41,7 @@ from application_sdk.common.dispatch import (
     canonical_workflow_type,
     resolve_dispatch_workflow_id,
 )
+from application_sdk.common.errors import InvalidWorkflowIdError
 from application_sdk.handler.request_contract import (
     RequestContractError,
     read_json_object,
@@ -486,18 +487,24 @@ async def _start_workflow(
         parsed = await _parse_start_request(
             request, app_name, source.workflow_config, source.normalize
         )
-        workflow_id = parsed.explicit_workflow_id or workflow_id
-        client = await source.temporal_client()
         # workflow_id is resolved and stamped by the shared dispatch helper,
         # the same one the executor backend uses, so the two dispatch paths
         # cannot drift. The caller's value (popped from the body before
-        # validation) is used only when provided.
+        # validation) is used only when provided. Resolved before the
+        # Temporal client is touched, so a refused ID is a 400 whether or not
+        # Temporal is reachable.
         workflow_id = resolve_dispatch_workflow_id(
             parsed.input_data,
             app_name,
             explicit_workflow_id=parsed.explicit_workflow_id or "",
         )
+        client = await source.temporal_client()
         return await _dispatch_start(source, client, parsed, workflow_id)
+    except InvalidWorkflowIdError as e:
+        # The caller's ID would resolve the run's paths out of its own tree.
+        # The detail is the error's fixed message; the value is not echoed.
+        logger.warning("Refused /start for app %s: %s", app_name, e.message)
+        raise HTTPException(status_code=400, detail=e.message) from None
     except (HTTPException, RequestContractError):
         # A body that does not fit the entry point's input contract escapes
         # as RequestContractError, which the app-level handler answers as a

@@ -26,9 +26,12 @@ def run_scratch_dir(app_name: str, workflow_id: str, run_id: str) -> str:
 
     ``TEMPORARY_PATH`` is read at call time so a redirect of the constant is
     honoured. The workflow ID is caller-chosen (``/workflows/v1/start``
-    accepts it verbatim), so the run prefix is checked lexically to resolve
-    strictly inside ``TEMPORARY_PATH``: not outside it via ``..`` segments, not
-    absolute, and not the root itself.
+    accepts it after refusing dot segments; a backend caller may not go
+    through that check), so the run prefix is checked lexically to resolve
+    strictly inside the app's own workflows root
+    (``artifacts/apps/{app}/workflows``): not into another app's tree via
+    ``..`` segments, not outside ``TEMPORARY_PATH``, not absolute, and not the
+    workflows root itself, which holds every run of the app.
 
     Args:
         app_name: The registered name of the App that owns the run.
@@ -41,18 +44,17 @@ def run_scratch_dir(app_name: str, workflow_id: str, run_id: str) -> str:
 
     Raises:
         RunTempDirEscapeError: If the directory would not be strictly inside
-            ``TEMPORARY_PATH``.
+            the app's workflows root under ``TEMPORARY_PATH``.
     """
     from application_sdk.execution._temporal._activity_errors import (  # noqa: PLC0415 — circular: execution/__init__.py loads _temporal which imports app.base
         RunTempDirEscapeError,
     )
 
     prefix = _run_prefix(app_name, workflow_id, run_id)
+    # The template with empty IDs normalises to the app's workflows root, so
+    # the root follows the one place the layout is composed.
+    workflows_root = os.path.normpath(_run_prefix(app_name, "", ""))
     rel = os.path.normpath(prefix)
-    if (
-        os.path.isabs(rel)
-        or rel in (os.curdir, os.pardir)
-        or rel.startswith(os.pardir + os.sep)
-    ):
+    if os.path.isabs(rel) or not rel.startswith(workflows_root + os.sep):
         raise RunTempDirEscapeError()
     return os.path.join(constants.TEMPORARY_PATH, prefix)
