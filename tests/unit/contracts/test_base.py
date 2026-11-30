@@ -1,6 +1,13 @@
 """Unit tests for application_sdk.contracts.base."""
 
+import datetime
+import decimal
+import enum
+import os
+import subprocess
+import sys
 import typing
+import uuid
 from collections import deque
 from collections.abc import (
     Iterable,
@@ -12,6 +19,7 @@ from collections.abc import (
 )
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
+from pathlib import Path
 from typing import (
     Annotated,
     Any,
@@ -27,7 +35,7 @@ from typing import (
 from unittest.mock import patch
 
 import pytest
-from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AnyUrl, BaseModel, ConfigDict, Field, SecretStr, ValidationError
 from typing_extensions import TypeAliasType
 
 from application_sdk.contracts.base import (
@@ -959,6 +967,175 @@ class TestConfigHash:
         assert a.config_hash(extra_exclude={"run_id"}) == b.config_hash(
             extra_exclude={"run_id"}
         )
+
+    def test_set_fields_hash_equal_across_hash_seeds(self, tmp_path: Path) -> None:
+        """A set's iteration order follows PYTHONHASHSEED; the hash must not.
+
+        Seeds 1, 2 and 3 gave three different hashes for this input before
+        set members were canonicalised.
+        """
+        script = tmp_path / "hash_probe.py"
+        script.write_text(_SET_HASH_PROBE)
+        hashes = set()
+        for seed in ("1", "2", "3"):
+            result = subprocess.run(
+                [sys.executable, str(script)],
+                env={**os.environ, "PYTHONHASHSEED": seed},
+                capture_output=True,
+                text=True,
+                check=True,
+                timeout=120,
+            )
+            hashes.add(result.stdout.strip().splitlines()[-1])
+        assert len(hashes) == 1, hashes
+
+    def test_set_and_frozenset_hash_by_members(self) -> None:
+        class MyInput(Input):
+            tables: Annotated[set[str], MaxItems(10)] = set()
+            ids: Annotated[frozenset[int], MaxItems(10)] = frozenset()
+
+        a = MyInput(tables={"orders", "users", "items"}, ids=frozenset({3, 1, 2}))
+        b = MyInput(tables={"items", "users", "orders"}, ids=frozenset({2, 3, 1}))
+        c = MyInput(tables={"orders", "users"}, ids=frozenset({3, 1, 2}))
+        assert a.config_hash() == b.config_hash()
+        assert a.config_hash() != c.config_hash()
+
+    def test_set_of_incomparable_members_hashes(self) -> None:
+        """Enum members do not support ``<``; sorting by encoding still works."""
+
+        class Kind(enum.Enum):
+            TABLE = "table"
+            VIEW = "view"
+
+        class MyInput(Input):
+            kinds: Annotated[set[Kind], MaxItems(10)] = set()
+
+        assert (
+            MyInput(kinds={Kind.TABLE, Kind.VIEW}).config_hash()
+            == MyInput(kinds={Kind.VIEW, Kind.TABLE}).config_hash()
+        )
+
+    def test_set_inside_nested_model_is_canonicalised(self) -> None:
+        class Scope(BaseModel):
+            schemas: Annotated[set[str], MaxItems(10)] = set()
+
+        class MyInput(Input):
+            scope: Scope | None = None
+
+        a = MyInput(scope=Scope(schemas={"a", "b", "c"}))
+        b = MyInput(scope=Scope(schemas={"c", "b", "a"}))
+        assert a.config_hash() == b.config_hash()
+
+    def test_hash_unchanged_for_inputs_without_sets(self) -> None:
+        """Only set-bearing inputs change hash; this value predates the fix."""
+
+        class Color(enum.Enum):
+            RED = "red"
+
+        class Inner(BaseModel):
+            name: str = ""
+            tags: Annotated[list[str], MaxItems(10)] = []
+
+        class Compat(Input):
+            name: str = ""
+            count: int = 0
+            ratio: float = 0.0
+            flag: bool = False
+            color: Color | None = None
+            when: datetime.datetime | None = None
+            ident: uuid.UUID | None = None
+            inner: Inner | None = None
+            mapping: Annotated[dict[str, int], MaxItems(10)] = {}
+            pair: tuple[str, int] | None = None
+            path: Path | None = None
+            amount: decimal.Decimal | None = None
+            url: AnyUrl | None = None
+            secret: SecretStr | None = None
+            span: datetime.timedelta | None = None
+
+        obj = Compat(
+            name="orders",
+            count=3,
+            ratio=0.5,
+            flag=True,
+            color=Color.RED,
+            when=datetime.datetime(2026, 1, 2, 3, 4, 5, tzinfo=datetime.UTC),
+            ident=uuid.UUID("12345678-1234-5678-1234-567812345678"),
+            inner=Inner(name="n", tags=["a", "b"]),
+            mapping={"b": 2, "a": 1},
+            pair=("x", 1),
+            path=Path("/data/in"),
+            amount=decimal.Decimal("1.50"),
+            url=AnyUrl("https://example.com/a"),
+            secret=SecretStr("s3cret"),
+            span=datetime.timedelta(seconds=90),
+        )
+        assert obj.config_hash() == "64d3b8137504f59a"
+
+    def test_value_with_no_canonical_form_raises(self) -> None:
+        class Opaque:
+            def __str__(self) -> str:
+                return f"<Opaque at {id(self):#x}>"
+
+        class MyInput(Input):
+            model_config = ConfigDict(arbitrary_types_allowed=True)
+            thing: Opaque | None = None
+
+        obj = MyInput(thing=Opaque())
+        with pytest.raises(TypeError, match=r"MyInput\.config_hash\(\).*Opaque"):
+            obj.config_hash()
+
+    def test_field_with_no_canonical_form_can_be_excluded(self) -> None:
+        class Opaque:
+            pass
+
+        class MyInput(Input):
+            model_config = ConfigDict(arbitrary_types_allowed=True)
+            _config_hash_exclude: ClassVar[set[str]] = {"thing"}
+            name: str = ""
+            thing: Opaque | None = None
+
+        assert MyInput(name="x", thing=Opaque()).config_hash() == (
+            MyInput(name="x").config_hash()
+        )
+
+
+_SET_HASH_PROBE = """
+import enum
+from typing import Annotated
+
+from pydantic import BaseModel
+
+from application_sdk.contracts.base import Input
+from application_sdk.contracts.types import MaxItems
+
+
+class Kind(enum.Enum):
+    TABLE = "table"
+    VIEW = "view"
+
+
+class Scope(BaseModel):
+    schemas: Annotated[set[str], MaxItems(10)] = set()
+
+
+class Probe(Input):
+    tables: Annotated[set[str], MaxItems(10)] = set()
+    names: Annotated[frozenset[str], MaxItems(10)] = frozenset()
+    kinds: Annotated[set[Kind], MaxItems(10)] = set()
+    scope: Scope | None = None
+
+
+words = {"orders", "users", "items", "events", "accounts", "invoices", "payments"}
+print(
+    Probe(
+        tables=words,
+        names=frozenset(words),
+        kinds={Kind.TABLE, Kind.VIEW},
+        scope=Scope(schemas=words),
+    ).config_hash()
+)
+"""
 
 
 # =============================================================================

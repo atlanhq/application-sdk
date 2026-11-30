@@ -65,7 +65,18 @@ import typing
 import warnings
 from collections.abc import Iterable
 from dataclasses import dataclass, is_dataclass
+from datetime import timedelta
+from decimal import Decimal
 from enum import StrEnum
+from ipaddress import (
+    IPv4Address,
+    IPv4Interface,
+    IPv4Network,
+    IPv6Address,
+    IPv6Interface,
+    IPv6Network,
+)
+from pathlib import PurePath
 from typing import (
     Annotated,
     Any,
@@ -81,7 +92,17 @@ from typing import (
 
 import orjson
 import typing_extensions
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import (
+    AnyUrl,
+    BaseModel,
+    ConfigDict,
+    MongoDsn,
+    NatsDsn,
+    PostgresDsn,
+    SecretBytes,
+    SecretStr,
+    model_validator,
+)
 from pydantic_core import PydanticUndefined
 
 from application_sdk import _deprecation
@@ -219,6 +240,68 @@ class OutputStatus(SerializableEnum):
     SUCCESS = "success"
     PARTIAL_SUCCESS = "partial_success"
     FAILURE = "failure"
+
+
+# =============================================================================
+# Canonical encoding for Input.config_hash()
+# =============================================================================
+
+#: Types orjson cannot encode natively whose ``str()`` depends only on the
+#: value, never on the process (no hash seed, no ``id()``), so it is a
+#: canonical form. ``SecretStr`` / ``SecretBytes`` render masked: a changed
+#: secret leaves the hash alone, which keeps secrets out of the workflow IDs
+#: the hash prefixes.
+_STR_CANONICAL_TYPES: tuple[type, ...] = (
+    PurePath,
+    Decimal,
+    timedelta,
+    AnyUrl,
+    # Pydantic's multi-host URLs share only a private base; name them.
+    PostgresDsn,
+    MongoDsn,
+    NatsDsn,
+    SecretStr,
+    SecretBytes,
+    IPv4Address,
+    IPv6Address,
+    IPv4Network,
+    IPv6Network,
+    IPv4Interface,
+    IPv6Interface,
+    bytes,
+    bytearray,
+)
+
+
+class _NoCanonicalFormError(TypeError):
+    """A value reached ``config_hash()`` with no process-independent encoding."""
+
+
+def _canonical_default(obj: object) -> object:
+    """orjson ``default=`` hook giving every non-native value one canonical form.
+
+    orjson encodes str, int, float, bool, None, dict, list, tuple, datetime,
+    date, time, UUID, Enum and dataclasses itself; everything else lands here.
+    A set's iteration order follows the per-process string hash seed, so its
+    members are sorted by their own canonical encoding: a total order for any
+    member type, including members that do not compare (Enums, mixed types).
+    """
+    if isinstance(obj, BaseModel):
+        return obj.model_dump()
+    if isinstance(obj, set | frozenset):
+        return sorted(obj, key=_canonical_json)
+    if isinstance(obj, _STR_CANONICAL_TYPES):
+        return str(obj)
+    raise _NoCanonicalFormError(
+        f"a value of type {type(obj).__module__}.{type(obj).__qualname__} has no"
+        " canonical form; exclude the field via _config_hash_exclude or"
+        " declare it with a JSON-native, Enum, BaseModel, set or frozenset type"
+    )
+
+
+def _canonical_json(value: object) -> bytes:
+    """Encode ``value`` to bytes that are equal in every process for equal values."""
+    return orjson.dumps(value, option=orjson.OPT_SORT_KEYS, default=_canonical_default)
 
 
 # =============================================================================
@@ -435,8 +518,21 @@ class Input(BaseModel):
         - Fields in extra_exclude parameter
         - Fields at their default value (key for evolution stability)
 
+        The hash is equal in every process for equal inputs, whatever the
+        hash seed: set and frozenset members are sorted by their canonical
+        encoding, nested models are hashed through ``model_dump()``, and a few
+        non-JSON types with a value-only ``str()`` (paths, ``Decimal``,
+        ``timedelta``, URLs, IP addresses, ``bytes``, and ``SecretStr`` /
+        ``SecretBytes``, which hash masked) are hashed as that string.
+
         Returns:
             16-character hex string (64 bits of SHA-256).
+
+        Raises:
+            TypeError: A hashed field holds a value with no canonical form
+                (an arbitrary class whose ``str()`` may differ per process).
+                Exclude the field via ``_config_hash_exclude`` or give it a
+                hashable type.
         """
 
         exclude: set[str] = set()
@@ -463,14 +559,17 @@ class Input(BaseModel):
                 continue
             data[name] = value
 
-        def default_serializer(obj: object) -> object:
-            if isinstance(obj, BaseModel):
-                return obj.model_dump()
-            return str(obj)
-
-        content = orjson.dumps(
-            data, option=orjson.OPT_SORT_KEYS, default=default_serializer
-        )
+        try:
+            content = _canonical_json(data)
+        except orjson.JSONEncodeError as exc:
+            # orjson wraps whatever ``default=`` raised; surface our own
+            # message (it names the type, never the value) when it is ours.
+            cause = exc.__cause__
+            detail = str(cause) if isinstance(cause, _NoCanonicalFormError) else ""
+            raise TypeError(
+                f"{type(self).__name__}.config_hash() cannot hash this input"
+                + (f": {detail}" if detail else "")
+            ) from exc
         return hashlib.sha256(content).hexdigest()[:16]
 
     def __init_subclass__(
