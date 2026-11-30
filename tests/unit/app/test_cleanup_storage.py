@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
 from typing import Any
 from unittest import mock
 
@@ -18,12 +17,10 @@ from application_sdk.storage.factory import create_memory_store
 from application_sdk.storage.ops import _put
 
 
-@dataclass
 class _CSInput(Input, allow_unbounded_fields=True):
     value: str = ""
 
 
-@dataclass
 class _CSOutput(Output, allow_unbounded_fields=True):
     result: str = ""
 

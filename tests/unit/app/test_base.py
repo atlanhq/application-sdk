@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Sequence as _Seq
-from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any as _Any
 from unittest import mock
@@ -58,12 +57,10 @@ from application_sdk.handler.contracts import PreflightGateMode
 # =============================================================================
 
 
-@dataclass
 class SimpleInput(Input):
     value: str = ""
 
 
-@dataclass
 class SimpleOutput(Output):
     result: str = ""
 
@@ -560,7 +557,6 @@ class TestTaskOnlyMethods:
     def heartbeat_details_type(self):
         from application_sdk.contracts.base import HeartbeatDetails
 
-        @dataclass
         class _HD(HeartbeatDetails):
             pass
 

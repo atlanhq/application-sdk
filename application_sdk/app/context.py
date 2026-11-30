@@ -670,7 +670,7 @@ class TaskExecutionContext:
         return self.heartbeat_controller.get_last_heartbeat_details()
 
     def get_heartbeat_details(self, cls: type[HT]) -> HT | None:
-        """Get last heartbeat details deserialized as a typed dataclass.
+        """Get last heartbeat details deserialized as a typed pydantic model.
 
         Prefer this over get_last_heartbeat_details() when using
         HeartbeatDetails subclasses. It handles the dict->dataclass

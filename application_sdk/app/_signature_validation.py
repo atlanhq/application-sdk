@@ -9,6 +9,7 @@ each decorator passes its own label and errors.
 
 from __future__ import annotations
 
+import dataclasses
 import inspect
 from collections.abc import Callable
 from typing import Any, get_type_hints
@@ -91,6 +92,7 @@ def validate_contract_signature(
             message=f"{label} parameter '{param.name}' must extend Input base class, "
             f"got {input_type}. Define a pydantic model that extends Input."
         )
+    _refuse_dataclass(input_type, label=label, declaration_error=declaration_error)
 
     output_type = hints.get("return")
     if output_type is None:
@@ -102,5 +104,29 @@ def validate_contract_signature(
             message=f"{label} return type must extend Output base class, "
             f"got {output_type}. Define a pydantic model that extends Output."
         )
+    _refuse_dataclass(output_type, label=label, declaration_error=declaration_error)
 
     return input_type, output_type
+
+
+def _refuse_dataclass(
+    contract: type,
+    *,
+    label: str,
+    declaration_error: type[InvalidInputError],
+) -> None:
+    """Raise when ``@dataclass`` was applied to a pydantic contract.
+
+    ``Input`` and ``Output`` are pydantic models. ``@dataclass`` replaces the
+    model's ``__init__`` with one that never sets pydantic's internal state, so
+    constructing an instance with any field raises ``AttributeError`` far from
+    the declaration. ``is_dataclass`` also sees a decorated base class, which
+    hands the same broken ``__init__`` to every subclass.
+    """
+    if dataclasses.is_dataclass(contract):
+        raise declaration_error(
+            message=f"{label} uses {contract.__name__}, which is decorated with "
+            "@dataclass (directly or through a base class). Input and Output are "
+            "pydantic models: remove @dataclass and declare the fields as class "
+            "annotations."
+        )

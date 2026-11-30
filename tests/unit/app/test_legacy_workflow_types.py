@@ -10,8 +10,6 @@ convention-derived type. The alias is accepted, never produced.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import pytest
 
 from application_sdk.app.base import App
@@ -31,22 +29,18 @@ from application_sdk.contracts.base import Input, Output
 # ---------------------------------------------------------------------------
 
 
-@dataclass
 class _QiInput(Input):
     value: str = ""
 
 
-@dataclass
 class _QiOutput(Output):
     result: str = ""
 
 
-@dataclass
 class _KeifuInput(Input):
     partition: str = ""
 
 
-@dataclass
 class _KeifuOutput(Output):
     count: int = 0
 

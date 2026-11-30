@@ -18,22 +18,17 @@ Default entrypoint resolution (when ?entrypoint= is omitted):
 Usage::
 
     from application_sdk.app import App, entrypoint, task
-    from dataclasses import dataclass
     from application_sdk.contracts.base import Input, Output
 
-    @dataclass
     class ExtractionInput(Input):
         connection_qualified_name: str = ""
 
-    @dataclass
     class ExtractionOutput(Output):
         count: int = 0
 
-    @dataclass
     class MiningInput(Input):
         connection_qualified_name: str = ""
 
-    @dataclass
     class MiningOutput(Output):
         count: int = 0
 
@@ -135,10 +130,10 @@ class EntryPointMetadata:
     """Kebab-case name used in workflow_type dispatch (e.g. 'extract-metadata')."""
 
     input_type: type[Input]
-    """The Input dataclass type for this entry point."""
+    """The Input model type for this entry point."""
 
     output_type: type[Output]
-    """The Output dataclass type for this entry point."""
+    """The Output model type for this entry point."""
 
     method_name: str
     """The actual method name on the App class (e.g. 'extract_metadata')."""
@@ -346,7 +341,7 @@ def _validate_entrypoint_signature(
     """Validate and extract Input/Output types from an entry point method.
 
     Thin caller of :func:`~application_sdk.app._signature_validation.validate_contract_signature`,
-    the single-dataclass contract check shared with ``@task``.
+    the single-model contract check shared with ``@task``.
 
     Raises:
         EntryPointDeclarationError: If the signature is invalid.

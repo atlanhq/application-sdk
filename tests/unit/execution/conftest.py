@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Iterator
-from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -55,11 +54,9 @@ def gate_records(
     return _read
 
 
-@dataclass
 class SimpleExecInput(Input, allow_unbounded_fields=True):
     name: str = "World"
 
 
-@dataclass
 class SimpleExecOutput(Output, allow_unbounded_fields=True):
     greeting: str = ""

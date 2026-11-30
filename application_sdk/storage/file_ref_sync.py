@@ -412,7 +412,7 @@ async def _replace_refs(
       ``local_path`` and emit a ``file_ref.materialize.dedup_hit`` debug event.
 
     Args:
-        data: Input dataclass, list, tuple, dict, or scalar.
+        data: Input model, list, tuple, dict, or scalar.
         store: obstore store used for upload/download.
         mode: ``"persist"`` or ``"materialize"``.
         output_path: Run-scoped base prefix passed through to

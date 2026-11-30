@@ -3,9 +3,9 @@
 Tasks are operations with external side effects that need to be
 executed as Temporal activities for durability and retry support.
 
-Like Apps, Tasks follow the single-dataclass contract pattern:
-- One Input dataclass parameter (extending Input base class)
-- One Output dataclass return value (extending Output base class)
+Like Apps, Tasks follow the single-model contract pattern:
+- One Input parameter (a pydantic model extending the Input base class)
+- One Output return value (a pydantic model extending the Output base class)
 
 This ensures type safety, proper serialization, and backwards compatibility.
 
@@ -260,10 +260,10 @@ class TaskMetadata:
     """The original function/method."""
 
     input_type: type[Input]
-    """The Input dataclass type for this task."""
+    """The Input model type for this task."""
 
     output_type: type[Output]
-    """The Output dataclass type for this task."""
+    """The Output model type for this task."""
 
     app_name: str = ""
     """Parent app name (set by @app decorator)."""
@@ -376,7 +376,7 @@ def _validate_task_signature(
     """Validate and extract Input/Output types from a task method.
 
     Thin caller of :func:`~application_sdk.app._signature_validation.validate_contract_signature`,
-    the single-dataclass contract check shared with ``@entrypoint``.
+    the single-model contract check shared with ``@entrypoint``.
 
     Raises:
         TaskDeclarationError: If the signature is invalid.
@@ -480,9 +480,9 @@ def task(
 ) -> F | Callable[[F], F]:
     """Decorator to mark a method as a task (Temporal activity).
 
-    Tasks follow the single-dataclass contract pattern (like Apps):
-    - Exactly one Input parameter (dataclass extending Input)
-    - Exactly one Output return type (dataclass extending Output)
+    Tasks follow the single-model contract pattern (like Apps):
+    - Exactly one Input parameter (a pydantic model extending Input)
+    - Exactly one Output return type (a pydantic model extending Output)
 
     This ensures type safety, proper serialization, and backwards compatibility.
 
@@ -502,12 +502,10 @@ def task(
 
     Example::
 
-        @dataclass
         class FetchInput(Input):
             endpoint: str
             timeout: int = 30
 
-        @dataclass
         class FetchOutput(Output):
             data: dict[str, Any]
             status_code: int

@@ -356,7 +356,7 @@ This keeps a bare local `pytest tests/integration/` green without the service wh
 
 | Scenario | What to assert |
 |---|---|
-| Happy path | Output dataclass fields are populated; transformed JSONL files exist; records carry the typed attributes that downstream nodes (QI, publish) read. |
+| Happy path | Output model fields are populated; transformed JSONL files exist; records carry the typed attributes that downstream nodes (QI, publish) read. |
 | Filters (`include_*` / `exclude_*`) | Workflow accepts the typed filter shape and completes. Filter logic itself is unit-tested elsewhere; integration test just verifies the contract threads through. |
 | Inline credentials path | `credentials=[{"key":...}]` works as a fallback when `CredentialRef` is absent. Catches regressions in `build_credential_ref` and the per-task credential routing. |
 | Second `@entrypoint` (if your App has one) | Smoke-test that it accepts its typed input and returns a well-formed output even on empty intermediate state (e.g. empty QI prefix). |

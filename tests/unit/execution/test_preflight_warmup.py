@@ -16,7 +16,6 @@ import asyncio
 import json
 import time
 from collections.abc import Iterator, Sequence
-from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from typing import Any
@@ -1445,12 +1444,10 @@ class TestWarmupSettings:
 # ---------------------------------------------------------------------------
 
 
-@dataclass
 class _WarmupWorkerInput(Input, allow_unbounded_fields=True):
     x: str = ""
 
 
-@dataclass
 class _WarmupWorkerOutput(Output, allow_unbounded_fields=True):
     y: str = ""
 
