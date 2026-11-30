@@ -771,7 +771,7 @@ class TestDeprecatedFailOpenTrain:
         assert "myapp" in text
         assert "ResourceExhaustedError" in text
         assert DEPRECATED_FAIL_OPEN_REMOVED_IN in text
-        assert "raise a retryable SourceUnavailableError leaf" in text
+        assert "use a retryable SourceUnavailableError leaf instead" in text
         assert "a hard gate retries, blocking only if it persists" in text
         assert "never blocks on." not in text
         logged = [r["message"] for r in gate_records("WARNING")]

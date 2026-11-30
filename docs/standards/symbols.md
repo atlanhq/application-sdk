@@ -220,9 +220,24 @@ if raise_on_error is None:
 
 Its `stacklevel` means what it means to `warnings.warn` called from the same
 place. B002/B003 rebuild the notice from the literal arguments, so pass them as
-literals. A hand-written `warnings.warn(..., DeprecationWarning)` is still graded,
-including a message held in a local variable or built from a module-level string
-constant, but the helper cannot get the format wrong.
+literals; put the run-time detail (the class, the value, the app) in `note`.
+It returns the notice it emitted, so a site that pairs the warning with a
+logged WARNING logs that same text:
+
+```python
+message = _deprecation.warn_deprecated(
+    "DatabaseSpec.connector_config_name",
+    "the connector_config_name ClassVar of the test class",
+    "4.0.0",
+    note=f"{type(self).__name__}: drop it from database_spec()",
+    stacklevel=3,
+)
+logger.warning("%s", message)
+```
+
+Do not write a new `warnings.warn(..., DeprecationWarning)` in `application_sdk/`.
+`tests/unit/test_no_hand_rolled_deprecation_warnings.py` fails on one; its
+list of older hand-written sites only shrinks.
 
 #### Deleting a deprecated parameter at its horizon
 

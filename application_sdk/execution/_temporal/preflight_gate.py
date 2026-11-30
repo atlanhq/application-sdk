@@ -1646,17 +1646,20 @@ def _deprecated_fail_open_leaf(exc: BaseException) -> AppError | None:
 
 
 def _warn_deprecated_fail_open(app_name: str, leaf: str, code: str) -> None:
-    message = (
-        f"{app_name}: preflight_check raised {leaf} ({code}). Raising this category "
-        "is deprecated; raise a retryable SourceUnavailableError "
-        "leaf instead, which the gate reports as an unverifiable source and a "
-        "hard gate retries, blocking only if it persists to the final attempt. "
-        "Its fail-open treatment is removed in "
-        f"v{DEPRECATED_FAIL_OPEN_REMOVED_IN}: from then this raise "
-        "is reported as an unverifiable source; it never blocks a hard gate."
+    # The literal must match DEPRECATED_FAIL_OPEN_REMOVED_IN: conformance
+    # B002/B003 read a removal version only from a literal argument.
+    message = _deprecation.warn_deprecated(
+        "Raising a fail-open category from preflight_check",
+        "a retryable SourceUnavailableError leaf",
+        "3.40.0",
+        note=f"{app_name}: preflight_check raised {leaf} ({code}). The gate "
+        "reports that leaf as an unverifiable source, and a hard gate retries, "
+        "blocking only if it persists to the final attempt. "
+        "The fail-open treatment is removed in v3.40.0: from then this raise "
+        "is reported as an unverifiable source; it never blocks a hard gate",
+        stacklevel=2,
     )
-    warnings.warn(message, DeprecationWarning, stacklevel=2)
-    logger.warning(message)
+    logger.warning("%s", message)
 
 
 def _is_definitive_credential_absence(exc: BaseException) -> bool:
