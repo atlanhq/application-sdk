@@ -1296,8 +1296,11 @@ def _create_task_activity_wrapper(
         # still received them, and cleanup_storage must still see them.
         _record_stored_refs(input_data)
 
-        # Extract summary from input for Temporal UI display
-        summary = input_data.summary()
+        # Extract summary from input for Temporal UI display. ``input_data`` is
+        # whatever ``run()`` passed: only the task's *declared* type is checked,
+        # and a dict or another model decodes fine on the activity side, so a
+        # non-Input must still dispatch (it has no summary).
+        summary = input_data.summary() if isinstance(input_data, Input) else None
 
         # Execute as activity, routed through the SDK eviction-retry loop so
         # worker pod evictions (SIGTERM mid-activity) re-dispatch as fresh

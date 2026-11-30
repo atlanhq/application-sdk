@@ -835,6 +835,45 @@ class TestTaskPool:
 
         assert mock_exec.call_args.kwargs["task_queue"] == "qi-app-queue-heavy"
 
+    @pytest.mark.parametrize("typed", [False, True], ids=["dict", "input"])
+    def test_a_non_input_task_argument_still_dispatches(self, typed: bool) -> None:
+        """Only the task's declared type is checked, not what run() passes; a
+        dict decodes into the declared Input on the activity side. The wrapper
+        must dispatch it (no summary) rather than raise inside the workflow,
+        where an exception is a workflow-task failure retried forever."""
+        import asyncio
+        from unittest.mock import AsyncMock, MagicMock, patch
+
+        from application_sdk.execution._temporal.app_workflow import (
+            _create_task_activity_wrapper,
+        )
+
+        class _TaskInput(Input):
+            value: str = ""
+
+        task_input: object = _TaskInput(value="x") if typed else {"value": "x"}
+        expected_summary = (
+            task_input.summary() if isinstance(task_input, _TaskInput) else None
+        )
+        with patch(
+            "application_sdk.execution._temporal.app_workflow.execute_activity_with_eviction_retry",
+            new_callable=AsyncMock,
+        ) as mock_exec:
+            mock_exec.return_value = MagicMock()
+            wrapper = _create_task_activity_wrapper(
+                app_name="qi-app",
+                task_name="analyse",
+                timeout_seconds=600,
+                retry_max_attempts=3,
+                retry_max_interval_seconds=30,
+                output_type=SimpleOutput,
+                context_data={"run_id": "r1", "correlation_id": "c1"},
+            )
+            asyncio.run(wrapper(task_input))  # pyright: ignore[reportArgumentType]
+
+        assert mock_exec.await_count == 1
+        assert mock_exec.call_args.kwargs["summary"] == expected_summary
+
     def test_pool_explicit_env_var_overrides_derived_queue(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:
