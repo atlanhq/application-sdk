@@ -22,7 +22,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 242 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
-| `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
+| `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 91 |
 | `application_sdk.dev` | Local-iteration helpers — embedded Dapr and Temporal daemons managed by the SDK, no host install needed | 11 |
 | `application_sdk.discovery` | Dynamic App and Handler loading from "module.path:ClassName" strings at container startup | 5 |
 | `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 86 |
@@ -5266,6 +5266,28 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Deprecated:** CredentialRef.from_workflow_args is deprecated; use CredentialRef.resolve(input) instead, passing the typed Input itself (a dict-only caller validates it first: CredentialRef.resolve(ExtractionInput.model_validate(workflow_args))) — resolve routes on extraction_method, where this falls through to the GUID. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.credentials.ref import from_workflow_args`
 - **Signature:** `from_workflow_args`
+- **Summary:** Deprecated alias, served with a warning.
+
+#### `to_auth_header` (deprecated)
+
+- **Deprecated:** BearerTokenCredential.to_auth_header() is deprecated and will be removed in v4.0.0. Use auth_headers(), which every credential type implements: auth_headers()['Authorization']. Do not use in new code.
+- **Import:** `from application_sdk.credentials.types import to_auth_header`
+- **Signature:** `to_auth_header`
+- **Summary:** Deprecated alias, served with a warning.
+
+#### `to_headers` (deprecated)
+
+- **Deprecated:** OAuthClientCredential.to_headers() is deprecated and will be removed in v4.0.0. Use auth_headers(), which every credential type implements and which raises instead of sending 'Bearer ' when no access token has been obtained. Do not use in new code.
+- **Import:** `from application_sdk.credentials.types import to_headers`
+- **Signature:** `to_headers`
+- **Summary:** Deprecated alias, served with a warning.
+
+#### `validate` (deprecated)
+
+- **Deprecated:** AtlanOAuthClient.validate() is deprecated and will be removed in v4.0.0; use create_async_atlan_client() instead, whose token manager runs the exchange. client_id and client_secret are checked at construction. Do not use in new code.
+- **Import:** `from application_sdk.credentials.atlan import validate`
+- **Also importable from:** `application_sdk.credentials.types`
+- **Signature:** `validate`
 - **Summary:** Deprecated alias, served with a warning.
 
 ## `application_sdk.dev`
