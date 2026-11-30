@@ -91,6 +91,11 @@ def test_bare_off_and_quoted_false_are_not_flagged(tmp_path: Path) -> None:
     assert _active(_scan(tmp_path, atlan=atlan)) == []
 
 
+def test_bare_yaml_1_1_n_disables(tmp_path: Path) -> None:
+    atlan = _atlan(keda="  keda:\n    enabled: n\n", vpa="  vpa:\n    enabled: N\n")
+    assert _discs(_scan(tmp_path, atlan=atlan)) == ["keda-disabled", "vpa-disabled"]
+
+
 def test_flow_mapping_is_read(tmp_path: Path) -> None:
     atlan = _atlan(keda="  keda: {enabled: false, cooldownPeriod: 90}\n")
     findings = _active(_scan(tmp_path, atlan=atlan))
@@ -123,7 +128,14 @@ def test_messages_state_no_default_values(tmp_path: Path) -> None:
         keda="  keda:\n    enabled: false\n    minReplicaCount: 1\n    cooldownPeriod: 45\n",
         vpa="  vpa:\n    enabled: false\n",
     )
-    for f in _active(_scan(tmp_path, atlan=atlan)):
+    findings = _active(_scan(tmp_path, atlan=atlan))
+    assert {f.discriminator for f in findings} == {
+        "keda-disabled",
+        "min-replicas",
+        "cooldown",
+        "vpa-disabled",
+    }
+    for f in findings:
         rest = f.message.replace("45", "").replace("is 1", "")
         assert not any(ch.isdigit() for ch in rest), f.message
 
@@ -270,6 +282,29 @@ def test_typed_vpa_without_enabled_anchors_on_its_block(tmp_path: Path) -> None:
     assert [(f.file, f.line, f.discriminator) for f in findings] == [
         ("contract/app.pkl", 8, "vpa-disabled")
     ]
+
+
+def test_vpa_disabled_does_not_anchor_on_an_overridden_update_mode(
+    tmp_path: Path,
+) -> None:
+    contract = (
+        _HEAD + "deploy = new DeployConfig {\n"
+        "  pools {\n"
+        '    ["default"] = new Pool {\n'
+        "      vpa = new VpaConfig {\n"
+        '        updateMode = "Off"\n'
+        "      }\n"
+        "    }\n"
+        "  }\n"
+        '  overrides { ["vpa"] { updateMode = "Auto" } }\n'
+        "}\n"
+    )
+    atlan = _atlan(vpa="  vpa:\n    enabled: false\n    updateMode: Auto\n")
+    findings = _active(_scan(tmp_path, atlan=atlan, contract=contract))
+    assert [(f.file, f.line, f.discriminator) for f in findings] == [
+        ("contract/app.pkl", 8, "vpa-disabled")
+    ]
+    assert "enabled: false" in findings[0].message
 
 
 def test_a_later_pool_is_not_the_anchor(tmp_path: Path) -> None:

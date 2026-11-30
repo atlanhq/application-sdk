@@ -51,7 +51,7 @@ _RULE_ID = "K034"
 __all__ = ["SERIES", "discover", "main", "scan_all"]
 
 _BOOL_FALSE = frozenset(
-    {"false", "False", "FALSE", "no", "No", "NO", "off", "Off", "OFF"}
+    {"false", "False", "FALSE", "n", "N", "no", "No", "NO", "off", "Off", "OFF"}
 )
 _PKL_MEMBER_RE = re.compile(
     r'(?:\[\s*"(?P<entry>\w+)"\s*\]|\b(?P<prop>\w+))\s*=\s*'
@@ -285,10 +285,10 @@ def _contract_anchor(root: Path, hit: _Hit) -> tuple[Path, int] | None:
             continue
         hits, vpa_blocks = _contract_hits(text)
         for h in hits:
-            if h.discriminator == hit.discriminator and (
-                h.discriminator in ("keda-disabled", "vpa-disabled")
-                or h.value == hit.value
-            ):
+            # The value tells vpa.enabled: false from updateMode "Off": a
+            # contract line whose value the rendered atlan.yaml does not carry
+            # was overridden and is not the anchor.
+            if h.discriminator == hit.discriminator and h.value == hit.value:
                 return path, h.line
         if vpa_blocks and typed_vpa is None:
             typed_vpa = (path, vpa_blocks[0])
