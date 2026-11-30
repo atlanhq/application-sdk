@@ -503,7 +503,7 @@ async def _start_workflow(
     except InvalidWorkflowIdError as e:
         # The caller's ID would resolve the run's paths out of its own tree.
         # The detail is the error's fixed message; the value is not echoed.
-        logger.warning("Refused /start for app %s: %s", app_name, e.message)
+        # Not logged, like the other caller-error 400s on this route.
         raise HTTPException(status_code=400, detail=e.message) from None
     except (HTTPException, RequestContractError):
         # A body that does not fit the entry point's input contract escapes
