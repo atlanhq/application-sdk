@@ -30,6 +30,8 @@ from __future__ import annotations
 import asyncio
 import faulthandler
 import json
+import os
+import shutil
 import time
 import tracemalloc
 from pathlib import Path
@@ -44,7 +46,10 @@ from application_sdk.observability.logger_adaptor import (
     ASSET_VALIDATION_SUMMARY_KEY,
 )
 from application_sdk.storage import _app_tasks as base_module
-from application_sdk.storage._app_tasks import _warn_on_invalid_transformed_assets
+from application_sdk.storage._app_tasks import (
+    _remove_spill_dir,
+    _warn_on_invalid_transformed_assets,
+)
 from application_sdk.validation import AssetCreationRules
 
 APP = "test-app"
@@ -77,6 +82,36 @@ def _segfault(path, source, **kwargs):
 
 def _hang(path, source, **kwargs):
     time.sleep(3600)
+
+
+def _spill_then_hang(path, source, **kwargs):
+    # What a referential scan holds when it times out: two open spill stores.
+    # Record where they are next to the batch so the parent can check them after
+    # the kill, then hang past the timeout.
+    from application_sdk.common.spillable_dict import SpillableDict
+
+    stores = [SpillableDict(), SpillableDict()]
+    for store in stores:
+        store["k"] = "v"
+    ready = Path(path).parent / "spill_dirs.json"
+    ready.write_text(json.dumps([store._temp_dir for store in stores]))
+    time.sleep(3600)
+
+
+def _spill_then_finish(path, source, **kwargs):
+    # A scan whose caller is cancelled mid-run: it opens and closes its stores
+    # as a real referential pass does, a few seconds after the parent stopped
+    # waiting, and returns normally.
+    from application_sdk.common.spillable_dict import SpillableDict
+    from application_sdk.validation import ArtifactValidationReport
+
+    stores = [SpillableDict(), SpillableDict()]
+    ready = Path(path).parent / "spill_dirs.json"
+    ready.write_text(json.dumps([store._temp_dir for store in stores]))
+    time.sleep(3)
+    for store in stores:
+        store.close()
+    return ArtifactValidationReport.absent(reason="test")
 
 
 def _absent_report(path, source, **kwargs):
@@ -513,6 +548,79 @@ class TestWarnOnInvalidTransformedAssets:
             assert "timed out" in logger.warning.call_args.args[0]
             logger.info.assert_not_called()
 
+    async def test_killed_scan_leaves_no_spill_dirs(self, tmp_path: Path) -> None:
+        # FND-5452: a scan killed on timeout runs no close(), finally or
+        # finalizer, so its two RocksDB stores used to stay in the system temp
+        # dir for the pod's life. They now live in a per-call dir the parent
+        # removes after the kill.
+        data = tmp_path / "data"
+        _valid_hierarchy(data)
+        scratch = tmp_path / "sdk-tmp"
+        with patch.object(base_module, "logger") as logger:
+            with (
+                patch("application_sdk.validation.validate_artifact", _spill_then_hang),
+                patch("application_sdk.constants.TEMPORARY_PATH", str(scratch)),
+                # Long enough for a cold spawn to open both stores first.
+                patch(
+                    "application_sdk.constants.VALIDATE_ASSETS_TIMEOUT_SECONDS", 10.0
+                ),
+            ):
+                await _warn_on_invalid_transformed_assets(str(data), APP)
+            assert "timed out" in logger.warning.call_args.args[0]
+        spill_dirs = json.loads((data / "spill_dirs.json").read_text())
+        assert len(spill_dirs) == 2
+        # The child opened its stores under the per-call dir, not the system tmp.
+        for spill_dir in spill_dirs:
+            assert Path(spill_dir).resolve().is_relative_to(scratch.resolve())
+            assert not os.path.exists(spill_dir)
+        assert not list(scratch.glob("**/atlan_spillable_dict_*"))
+        assert not list(scratch.glob("atlan_validation_spill_*"))
+
+    async def test_cancelled_scan_leaves_no_spill_dir(self, tmp_path: Path) -> None:
+        # FND-5452 review: a cancelled caller skips the parent-side removal on
+        # purpose (the child is still running), so the child removes its
+        # per-call dir itself when the scan finishes.
+        data = tmp_path / "data"
+        _valid_hierarchy(data)
+        scratch = tmp_path / "sdk-tmp"
+        ready = data / "spill_dirs.json"
+        with (
+            patch("application_sdk.validation.validate_artifact", _spill_then_finish),
+            patch("application_sdk.constants.TEMPORARY_PATH", str(scratch)),
+            patch("application_sdk.constants.VALIDATE_ASSETS_TIMEOUT_SECONDS", 60.0),
+        ):
+            task = asyncio.create_task(
+                _warn_on_invalid_transformed_assets(str(data), APP)
+            )
+            deadline = time.monotonic() + 30
+            while not ready.exists():
+                assert time.monotonic() < deadline, "child never opened its stores"
+                await asyncio.sleep(0.05)
+            # The per-call dir exists while the child runs.
+            assert list(scratch.glob("atlan_validation_spill_*"))
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        deadline = time.monotonic() + 30
+        while list(scratch.glob("atlan_validation_spill_*")):
+            assert time.monotonic() < deadline, "cancelled scan left its spill dir"
+            await asyncio.sleep(0.1)
+
+    async def test_spill_dir_failure_skips_the_scan(self, tmp_path: Path) -> None:
+        # Creating the per-call dir is part of a warn-only hook: a failure
+        # (full or read-only scratch volume) skips validation, never the upload.
+        _valid_hierarchy(tmp_path)
+
+        def _fail(root: str) -> str:
+            raise OSError("read-only file system")
+
+        with patch.object(base_module, "logger") as logger:
+            with patch.object(base_module, "_make_validation_spill_dir", _fail):
+                await _warn_on_invalid_transformed_assets(str(tmp_path), APP)
+            logger.warning.assert_called_once()
+            assert "could not create its spill dir" in logger.warning.call_args.args[0]
+            logger.info.assert_not_called()
+
     async def test_concurrent_uploads_both_survive_timeouts(
         self, tmp_path: Path
     ) -> None:
@@ -626,3 +734,35 @@ class TestWarnOnInvalidTransformedAssets:
         assert event["assets_total"] == records
         assert event["assets_undeserializable"] == records
         assert peak < 50 * 1024 * 1024, f"worker peak {peak / 2**20:.1f} MiB"
+
+
+class TestRemoveSpillDir:
+    """FND-5452: a killed child's files can stay locked briefly (Windows)."""
+
+    def test_retries_until_the_locked_files_are_released(self, tmp_path: Path) -> None:
+        spill_dir = tmp_path / "spill"
+        spill_dir.mkdir()
+        attempts: list[str] = []
+
+        def _locked_twice(path: str, ignore_errors: bool = False) -> None:
+            # What Windows does while the killed child is still exiting: the
+            # delete fails (silently, under ignore_errors) and the dir remains.
+            attempts.append(path)
+            if len(attempts) > 2:
+                shutil.rmtree(path, ignore_errors=ignore_errors)
+
+        assert _remove_spill_dir(str(spill_dir), rmtree=_locked_twice)
+        assert len(attempts) == 3
+        assert not spill_dir.exists()
+
+    def test_gives_up_after_the_grace_period(self, tmp_path: Path) -> None:
+        spill_dir = tmp_path / "spill"
+        spill_dir.mkdir()
+
+        def _always_locked(path: str, ignore_errors: bool = False) -> None:
+            return None
+
+        assert not _remove_spill_dir(
+            str(spill_dir), grace_seconds=0.2, rmtree=_always_locked
+        )
+        assert spill_dir.exists()
