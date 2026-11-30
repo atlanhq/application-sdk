@@ -267,7 +267,7 @@ from application_sdk.clients import AzureClient, AzureAuthProvider
 
 ## SSL Utilities (`ssl_utils.py`)
 
-`application_sdk.clients.ssl_utils` provides helpers for constructing SSL contexts from PEM certificates stored in a directory:
+`application_sdk.common.ssl_utils` provides helpers for constructing SSL contexts from PEM certificates stored in a directory, and `application_sdk.clients` re-exports the two below. The old module path, `application_sdk.clients.ssl_utils`, still serves every name, but its names other than these two are deprecated and will be removed in v4.0.0:
 
 ```python
 from application_sdk.clients import create_ssl_context_with_custom_certs

@@ -1470,7 +1470,7 @@ class TestS3RegionLookup:
         also reads OS proxy settings) is off."""
         import httpx
 
-        from application_sdk.clients import ssl_utils
+        from application_sdk.common import ssl_utils
 
         # Unset every spelling first: Windows env names are case-insensitive,
         # so deleting NO_PROXY after setting no_proxy would delete both.
@@ -1505,7 +1505,7 @@ class TestS3RegionLookup:
         ``trust_env=True`` from the SDK's own verify setting."""
         import httpx
 
-        from application_sdk.clients import ssl_utils
+        from application_sdk.common import ssl_utils
 
         monkeypatch.setattr(ssl_utils, "get_ssl_context", lambda: True)
         built: list[dict] = []

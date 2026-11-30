@@ -3,7 +3,9 @@
 In ``common`` rather than ``clients``: the API host builds its object store with
 these, and importing anything under ``application_sdk.clients`` runs that
 package's ``__init__``, which loads the SQL client. ``application_sdk.clients.ssl_utils``
-re-exports every name here.
+is the deprecated old path: it re-exports ``get_ssl_context`` and
+``create_ssl_context_with_custom_certs``, and serves its other names with a
+deprecation warning until v4.0.0.
 """
 
 import functools

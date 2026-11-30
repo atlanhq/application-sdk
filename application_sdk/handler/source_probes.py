@@ -29,7 +29,7 @@ from typing import Final
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from application_sdk.clients.ssl_utils import get_ssl_context
+from application_sdk.common.ssl_utils import get_ssl_context
 from application_sdk.contracts.base import SerializableEnum
 from application_sdk.errors.base import AppError
 from application_sdk.handler.contracts import PreflightCheck
