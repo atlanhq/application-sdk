@@ -913,3 +913,127 @@ class TestFirstFailureStopsSiblings:
 
         assert len(rehash_tasks) == 1, "refs naming one path share one rehash"
         assert rehash_tasks[0].done(), "shared rehash still running after raise"
+
+
+# ---------------------------------------------------------------------------
+# A failed persist leaves nothing it uploaded behind (FND-5450)
+# ---------------------------------------------------------------------------
+
+
+class _TwoRefOutput(Output, allow_unbounded_fields=True):
+    a: FileReference = Field(default_factory=FileReference)
+    b: FileReference = Field(default_factory=FileReference)
+
+
+async def _stored_keys(store) -> list[str]:
+    import obstore
+
+    return sorted(str(item["path"]) for batch in obstore.list(store) for item in batch)
+
+
+def _fail_b_after_a(monkeypatch, failing_local_path: str) -> None:
+    """Make the persist of *failing_local_path* raise once every other ref's
+    real upload has finished, so the siblings are done, not cancelled."""
+    from application_sdk.storage import reference as _ref_mod
+
+    real_persist = _ref_mod.persist_file_reference
+    others_done = asyncio.Event()
+
+    async def _persist(store, ref, **kwargs):
+        if ref.local_path == failing_local_path:
+            await asyncio.wait_for(others_done.wait(), 5.0)
+            raise StorageError("upload of b failed")
+        result = await real_persist(store, ref, **kwargs)
+        others_done.set()
+        return result
+
+    monkeypatch.setattr(_ref_mod, "persist_file_reference", _persist)
+
+
+class TestFailedPersistDiscardsFinishedSiblings:
+    async def test_two_file_refs_second_fails_leaves_store_empty(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        a = tmp_path / "a.json"
+        a.write_bytes(b"rows of a")
+        b = tmp_path / "b.json"
+        b.write_bytes(b"rows of b")
+        _fail_b_after_a(monkeypatch, str(b))
+        store = create_memory_store()
+        output = _TwoRefOutput(
+            a=FileReference(local_path=str(a)), b=FileReference(local_path=str(b))
+        )
+
+        # Two attempts, as a Temporal retry would make: before the fix each
+        # left a's object and sidecar under a fresh UUID key.
+        for _ in range(2):
+            with pytest.raises(StorageError, match="upload of b failed"):
+                await persist_file_refs(store, output)
+
+        assert await _stored_keys(store) == []
+
+    async def test_directory_sibling_and_its_manifest_are_deleted(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        a = tmp_path / "a"
+        (a / "sub").mkdir(parents=True)
+        (a / "one.json").write_bytes(b"1")
+        (a / "sub" / "two.json").write_bytes(b"2")
+        b = tmp_path / "b.json"
+        b.write_bytes(b"rows of b")
+        _fail_b_after_a(monkeypatch, str(b))
+        store = create_memory_store()
+        output = _TwoRefOutput(
+            a=FileReference(local_path=str(a)), b=FileReference(local_path=str(b))
+        )
+
+        with pytest.raises(StorageError, match="upload of b failed"):
+            await persist_file_refs(store, output)
+
+        assert await _stored_keys(store) == []
+
+    async def test_pinned_sibling_is_kept(self, monkeypatch, tmp_path) -> None:
+        """A pinned key is rewritten in place by the retry, and a PERSISTENT
+        pin is shared across runs, so it is not this attempt's to delete."""
+        a = tmp_path / "a.json"
+        a.write_bytes(b"rows of a")
+        b = tmp_path / "b.json"
+        b.write_bytes(b"rows of b")
+        _fail_b_after_a(monkeypatch, str(b))
+        store = create_memory_store()
+        output = _TwoRefOutput(
+            a=FileReference(local_path=str(a), storage_path="pinned/a.json"),
+            b=FileReference(local_path=str(b)),
+        )
+
+        with pytest.raises(StorageError, match="upload of b failed"):
+            await persist_file_refs(store, output)
+
+        assert await _stored_keys(store) == ["pinned/a.json", "pinned/a.json.sha256"]
+
+    async def test_delete_failure_does_not_replace_the_persist_error(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        from application_sdk.storage import ops as _ops_mod
+
+        a = tmp_path / "a.json"
+        a.write_bytes(b"rows of a")
+        b = tmp_path / "b.json"
+        b.write_bytes(b"rows of b")
+        _fail_b_after_a(monkeypatch, str(b))
+
+        attempted: list[str] = []
+
+        async def _delete(key, *args, **kwargs):
+            attempted.append(key)
+            raise StorageError("delete denied")
+
+        monkeypatch.setattr(_ops_mod, "delete", _delete)
+        output = _TwoRefOutput(
+            a=FileReference(local_path=str(a)), b=FileReference(local_path=str(b))
+        )
+
+        with pytest.raises(StorageError, match="upload of b failed"):
+            await persist_file_refs(create_memory_store(), output)
+
+        assert len(attempted) == 1 and attempted[0].startswith("file_refs/")
