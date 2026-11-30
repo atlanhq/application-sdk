@@ -312,6 +312,7 @@ def infra():
                 "test-cred": json.dumps({
                     "type": "bearer_token",
                     "token": "fake-token",
+                    "expires_at": "",
                 })
             }),
             storage=create_memory_store(),

@@ -13,6 +13,7 @@ from application_sdk.credentials.errors import CredentialValidationError
 from application_sdk.credentials.types import (
     BearerTokenCredential,
     OAuthClientCredential,
+    _coerce_expires_at,
 )
 
 __all__ = [
@@ -36,18 +37,12 @@ class AtlanApiToken(BearerTokenCredential, frozen=True):
     def credential_type(self) -> str:
         return "atlan_api_token"
 
-    @deprecated(
-        "AtlanApiToken.validate() is deprecated and will be removed in v4.0.0; "
-        "use create_async_atlan_client() instead, whose first call fails on a "
-        "rejected token. The token itself is checked at construction."
-    )
     async def validate(self) -> None:
-        """Check ``base_url`` and probe the tenant with the token.
-
-        .. deprecated:: 3.61
-            Use :func:`~application_sdk.credentials.atlan_client.create_async_atlan_client`.
-            Will be removed in v4.0.0.
-        """
+        if not self.token:
+            raise CredentialValidationError(
+                "AtlanApiToken.token must not be empty",
+                credential_name="atlan_api_token",
+            )
         if not self.base_url:
             raise CredentialValidationError(
                 "AtlanApiToken.base_url must not be empty",
@@ -78,11 +73,6 @@ class AtlanOAuthClient(OAuthClientCredential, frozen=True):
     """
 
     model_config = ConfigDict(frozen=True)
-
-    # Redeclared without the parent's non-empty constraint: pyatlan's token
-    # manager resolves the endpoint when this is empty.
-    token_url: str = ""
-    """Token endpoint; optional, since pyatlan's token manager resolves it."""
 
     base_url: str = ""
     """URL of the Atlan instance (e.g. ``https://tenant.atlan.com``)."""
@@ -171,25 +161,25 @@ class AtlanOAuthClient(OAuthClientCredential, frozen=True):
         refresh_token: str = "",
     ) -> AtlanOAuthClient:
         """Return a new instance with updated token fields, preserving AtlanOAuthClient type."""
-        return super().with_new_token(
-            access_token=access_token,
-            expires_at=expires_at,
-            refresh_token=refresh_token,
+        return self.model_copy(
+            update={
+                "access_token": access_token,
+                "expires_at": _coerce_expires_at(expires_at),
+                "refresh_token": refresh_token or self.refresh_token,
+            }
         )
 
-    @deprecated(
-        "AtlanOAuthClient.validate() is deprecated and will be removed in "
-        "v4.0.0; use create_async_atlan_client() instead, whose token manager "
-        "runs the exchange. client_id and client_secret are checked at "
-        "construction."
-    )
     async def validate(self) -> None:
-        """Check ``base_url`` and ``access_token`` and probe the tenant.
-
-        .. deprecated:: 3.61
-            Use :func:`~application_sdk.credentials.atlan_client.create_async_atlan_client`.
-            Will be removed in v4.0.0.
-        """
+        if not self.client_id:
+            raise CredentialValidationError(
+                "AtlanOAuthClient.client_id must not be empty",
+                credential_name="atlan_oauth_client",
+            )
+        if not self.client_secret:
+            raise CredentialValidationError(
+                "AtlanOAuthClient.client_secret must not be empty",
+                credential_name="atlan_oauth_client",
+            )
         if not self.base_url:
             raise CredentialValidationError(
                 "AtlanOAuthClient.base_url must not be empty",
@@ -223,8 +213,21 @@ class AtlanOAuthClient(OAuthClientCredential, frozen=True):
 
 
 def _parse_atlan_api_token(data: dict[str, Any]) -> AtlanApiToken:
-    return AtlanApiToken.model_validate(data)
+    return AtlanApiToken(
+        token=data.get("token", ""),
+        expires_at=data.get("expires_at"),
+        base_url=data.get("base_url", ""),
+    )
 
 
 def _parse_atlan_oauth_client(data: dict[str, Any]) -> AtlanOAuthClient:
-    return AtlanOAuthClient.model_validate(data)
+    return AtlanOAuthClient(
+        client_id=data.get("client_id", ""),
+        client_secret=data.get("client_secret", ""),
+        token_url=data.get("token_url", ""),
+        scopes=data.get("scopes", ()),
+        access_token=data.get("access_token", ""),
+        refresh_token=data.get("refresh_token", ""),
+        expires_at=data.get("expires_at"),
+        base_url=data.get("base_url", ""),
+    )

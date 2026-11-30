@@ -966,7 +966,7 @@ class ExtractionInput(Input, allow_unbounded_fields=True):
 # In @task method:
 cred = await self.context.resolve_credential(input.credential_ref)
 assert isinstance(cred, ApiKeyCredential)
-headers = cred.auth_headers()  # {"X-API-Key": "secret"}
+headers = cred.to_headers()  # {"X-API-Key": "secret"}
 ```
 
 ### `credential_guid` and `credential_ref`
@@ -1002,15 +1002,15 @@ await client.load(raw)  # dict[str, Any] — same as before
 
 | Type | Factory | Utility |
 |------|---------|---------|
-| `BasicCredential` | `basic_ref(name)` | `auth_headers()` |
-| `ApiKeyCredential` | `api_key_ref(name)` | `auth_headers()` |
-| `BearerTokenCredential` | `bearer_token_ref(name)` | `auth_headers()`, `is_expired()` |
-| `OAuthClientCredential` | `oauth_client_ref(name)` | `auth_headers()`, `needs_refresh()` |
+| `BasicCredential` | `basic_ref(name)` | `to_auth_header()` |
+| `ApiKeyCredential` | `api_key_ref(name)` | `to_headers()` |
+| `BearerTokenCredential` | `bearer_token_ref(name)` | `to_auth_header()`, `is_expired()` |
+| `OAuthClientCredential` | `oauth_client_ref(name)` | `to_headers()`, `needs_refresh()` |
 | `CertificateCredential` | `certificate_ref(name)` | — |
 | `GitSshCredential` | `git_ssh_ref(name)` | — |
-| `GitTokenCredential` | `git_token_ref(name)` | `auth_headers()` |
-| `AtlanApiToken` | `atlan_api_token_ref(name)` | `auth_headers()` |
-| `AtlanOAuthClient` | `atlan_oauth_client_ref(name)` | `auth_headers()` |
+| `GitTokenCredential` | `git_token_ref(name)` | `to_auth_header()` |
+| `AtlanApiToken` | `atlan_api_token_ref(name)` | `to_auth_header()`, `validate()` |
+| `AtlanOAuthClient` | `atlan_oauth_client_ref(name)` | `to_headers()`, `validate()` |
 
 ### Custom credential types
 
@@ -1019,20 +1019,17 @@ from application_sdk.credentials import register_credential_type
 from pydantic import BaseModel
 
 class MyCredential(BaseModel, frozen=True):
-    api_token: str  # required: a missing key raises CredentialParseError
+    api_token: str
 
     @property
     def credential_type(self) -> str:
         return "my_service"
 
-    def auth_headers(self) -> dict[str, str]:
-        return {"Authorization": f"Token {self.api_token}"}
-
-    async def validate(self) -> None:  # still part of the Protocol until v4.0.0
+    async def validate(self) -> None:
         pass
 
 def _parse_my(data):
-    return MyCredential.model_validate(data)
+    return MyCredential(api_token=data.get("api_token", ""))
 
 register_credential_type("my_service", MyCredential, _parse_my)
 ```

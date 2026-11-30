@@ -132,10 +132,12 @@ class OAuthTokenService:
     async def get_headers(self) -> dict[str, str]:
         """Return HTTP Authorization headers with a valid Bearer token.
 
-        ``OAuthClientCredential`` rejects an empty ``client_id`` or
-        ``client_secret`` when it is built, so there is always a client to
-        exchange.
+        Returns an empty dict when ``client_id`` or ``client_secret`` are
+        not set (auth not configured), so callers can always
+        ``headers.update(await service.get_headers())`` unconditionally.
         """
+        if not self._base.client_id or not self._base.client_secret:
+            return {}
         token = await self.get_token()
         return {"Authorization": f"Bearer {token}"}
 

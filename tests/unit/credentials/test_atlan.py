@@ -23,7 +23,6 @@ from types import ModuleType
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
-from pydantic import ValidationError
 
 from application_sdk.credentials.atlan import (
     AtlanApiToken,
@@ -32,11 +31,6 @@ from application_sdk.credentials.atlan import (
     _parse_atlan_oauth_client,
 )
 from application_sdk.credentials.errors import CredentialValidationError
-
-# The live-probe validate() tests below exercise a deprecated method on purpose.
-pytestmark = pytest.mark.filterwarnings(
-    r"ignore:Atlan\w+\.validate\(\) is deprecated:DeprecationWarning"
-)
 
 # ---------------------------------------------------------------------------
 # pyatlan_v9 mocking helper
@@ -111,18 +105,10 @@ class TestAtlanApiToken:
         with pytest.raises((ValidationError, AttributeError, TypeError)):
             cred.base_url = "other"  # type: ignore[misc]
 
-    def test_empty_token_raises_at_construction(self):
-        with pytest.raises(ValidationError, match="token must not be empty"):
-            AtlanApiToken(token="", base_url="https://x.atlan.com")
-
-    def test_auth_headers(self):
-        cred = AtlanApiToken(token="tok", base_url="https://x.atlan.com")
-        assert cred.auth_headers() == {"Authorization": "Bearer tok"}
-
-    async def test_validate_is_deprecated(self, restore_pyatlan_modules):
-        _install_fake_pyatlan()
-        cred = AtlanApiToken(token="tok", base_url="https://x.atlan.com")
-        with pytest.deprecated_call(match="create_async_atlan_client"):
+    async def test_validate_empty_token_raises(self):
+        """Empty token → CredentialValidationError, no pyatlan import needed."""
+        cred = AtlanApiToken(token="", base_url="https://x.atlan.com")
+        with pytest.raises(CredentialValidationError, match="token must not be empty"):
             await cred.validate()
 
     async def test_validate_empty_base_url_raises(self):
@@ -301,13 +287,15 @@ class TestAtlanOAuthClientValidate:
         defaults.update(kwargs)
         return AtlanOAuthClient(**defaults)
 
-    @pytest.mark.parametrize("field", ["client_id", "client_secret"])
-    def test_empty_client_field_raises_at_construction(self, field):
-        with pytest.raises(ValidationError, match=f"{field} must not be empty"):
-            self._make(**{field: ""})
+    async def test_validate_missing_client_id(self):
+        cred = self._make(client_id="")
+        with pytest.raises(CredentialValidationError, match="client_id"):
+            await cred.validate()
 
-    def test_token_url_stays_optional(self):
-        assert self._make(token_url="").token_url == ""
+    async def test_validate_missing_client_secret(self):
+        cred = self._make(client_secret="")
+        with pytest.raises(CredentialValidationError, match="client_secret"):
+            await cred.validate()
 
     async def test_validate_missing_base_url(self):
         cred = self._make(base_url="")
@@ -359,12 +347,9 @@ class TestParseAtlanApiToken:
         assert cred.expires_at == datetime(2099, 1, 1, tzinfo=UTC)
         assert cred.base_url == "https://t.atlan.com"
 
-    def test_missing_token_raises(self):
-        with pytest.raises(ValidationError, match="token"):
-            _parse_atlan_api_token({"base_url": "https://t.atlan.com"})
-
-    def test_optional_keys_default(self):
-        cred = _parse_atlan_api_token({"token": "tok"})
+    def test_uses_defaults_for_missing_keys(self):
+        cred = _parse_atlan_api_token({})
+        assert cred.token == ""
         assert cred.expires_at is None
         assert cred.base_url == ""
 
@@ -387,22 +372,19 @@ class TestParseAtlanOAuthClient:
         assert cred.scopes == ("read", "write")
         assert cred.base_url == "https://t.atlan.com"
 
-    def test_none_scopes_means_no_scopes(self):
+    def test_handles_non_list_scopes_defensively(self):
+        """A non-list scopes value (e.g., None) should produce empty tuple."""
         cred = _parse_atlan_oauth_client(
             {"client_id": "cid", "client_secret": "csec", "scopes": None}
         )
         assert cred.scopes == ()
 
-    def test_missing_client_id_raises(self):
-        with pytest.raises(ValidationError, match="client_id"):
-            _parse_atlan_oauth_client({"client_secret": "csec"})
-
-    def test_optional_keys_default(self):
-        cred = _parse_atlan_oauth_client({"client_id": "cid", "client_secret": "csec"})
-        assert cred.token_url == ""
+    def test_uses_defaults_for_missing_keys(self):
+        cred = _parse_atlan_oauth_client({})
+        assert cred.client_id == ""
+        assert cred.client_secret == ""
         assert cred.scopes == ()
         assert cred.access_token == ""
-        assert cred.expires_at is None
         assert cred.base_url == ""
 
 

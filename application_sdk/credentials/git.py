@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from typing import Any
 
-from pydantic import ConfigDict, model_validator
-from typing_extensions import Self
+from pydantic import ConfigDict
 
+from application_sdk.credentials.errors import CredentialValidationError
 from application_sdk.credentials.types import (
     BearerTokenCredential,
     CertificateCredential,
@@ -28,19 +28,16 @@ class GitSshCredential(CertificateCredential, frozen=True):
 
     model_config = ConfigDict(frozen=True)
 
-    # Same name as CertificateCredential's validator, so it replaces it:
-    # an SSH credential needs the private key, a certificate alone is not one.
-    @model_validator(mode="after")
-    def _check_material(self) -> Self:
-        if not self.key_data:
-            raise ValueError(
-                "GitSshCredential.key_data (SSH private key) must not be empty"
-            )
-        return self
-
     @property
     def credential_type(self) -> str:
         return "git_ssh"
+
+    async def validate(self) -> None:
+        if not self.key_data:
+            raise CredentialValidationError(
+                "GitSshCredential.key_data (SSH private key) must not be empty",
+                credential_name="git_ssh",
+            )
 
 
 class GitTokenCredential(BearerTokenCredential, frozen=True):
@@ -55,6 +52,13 @@ class GitTokenCredential(BearerTokenCredential, frozen=True):
     def credential_type(self) -> str:
         return "git_token"
 
+    async def validate(self) -> None:
+        if not self.token:
+            raise CredentialValidationError(
+                "GitTokenCredential.token must not be empty",
+                credential_name="git_token",
+            )
+
 
 # ---------------------------------------------------------------------------
 # Parser functions
@@ -62,8 +66,16 @@ class GitTokenCredential(BearerTokenCredential, frozen=True):
 
 
 def _parse_git_ssh(data: dict[str, Any]) -> GitSshCredential:
-    return GitSshCredential.model_validate(data)
+    return GitSshCredential(
+        key_data=data.get("key_data", ""),
+        passphrase=data.get("passphrase", ""),
+        cert_data=data.get("cert_data", ""),
+        ca_data=data.get("ca_data", ""),
+    )
 
 
 def _parse_git_token(data: dict[str, Any]) -> GitTokenCredential:
-    return GitTokenCredential.model_validate(data)
+    return GitTokenCredential(
+        token=data.get("token", ""),
+        expires_at=data.get("expires_at"),
+    )

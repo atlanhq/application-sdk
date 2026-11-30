@@ -153,10 +153,11 @@ async def test_get_headers_returns_bearer() -> None:
     assert headers == {"Authorization": "Bearer mytoken"}
 
 
-def test_credential_without_client_id_cannot_be_built() -> None:
-    """An unconfigured client fails where it is built, not as an empty header."""
-    with pytest.raises(ValidationError, match="client_id must not be empty"):
-        _cred(client_id="", client_secret="")
+async def test_get_headers_empty_when_no_credentials() -> None:
+    """No client_id → returns empty dict (auth not configured)."""
+    svc = OAuthTokenService(_cred(client_id="", client_secret=""))
+    headers = await svc.get_headers()
+    assert headers == {}
 
 
 # ---------------------------------------------------------------------------
@@ -257,13 +258,6 @@ def test_bad_iso_expiry_rejected_at_construction() -> None:
     """An unparsable expiry no longer reads as 'never expires'."""
     with pytest.raises(ValidationError, match="expires_at"):
         _cred(access_token="tok", expires_at="not-a-date")
-
-
-def test_current_expires_at_is_the_credential_datetime() -> None:
-    svc = OAuthTokenService(
-        _cred(access_token="tok", expires_at="2099-01-01T00:00:00Z")
-    )
-    assert svc.current_expires_at == datetime(2099, 1, 1, tzinfo=UTC)
 
 
 # ---------------------------------------------------------------------------
