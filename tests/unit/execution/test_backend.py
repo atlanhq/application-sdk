@@ -570,11 +570,11 @@ class TestCreateTemporalClient:
         assert connect.await_args.kwargs["api_key"] == "secret-token"
 
     async def test_tls_with_no_paths_uses_custom_ca_when_available(self) -> None:
-        """Exercises inline imports of clients.ssl_utils and temporalio.service."""
+        """Exercises inline imports of common.ssl_utils and temporalio.service."""
         with (
             mock.patch.object(backend_module, "_get_or_create_runtime"),
             mock.patch(
-                "application_sdk.clients.ssl_utils.get_custom_ca_cert_bytes",
+                "application_sdk.common.ssl_utils.get_custom_ca_cert_bytes",
                 return_value=b"-----CA-BYTES-----",
             ),
             mock.patch.object(
@@ -599,7 +599,7 @@ class TestCreateTemporalClient:
         with (
             mock.patch.object(backend_module, "_get_or_create_runtime"),
             mock.patch(
-                "application_sdk.clients.ssl_utils.get_custom_ca_cert_bytes",
+                "application_sdk.common.ssl_utils.get_custom_ca_cert_bytes",
                 return_value=None,
             ),
             # Force the no-op resolver path so the assertion isn't sensitive
@@ -1051,7 +1051,7 @@ class TestCreateTemporalClientPrefersV4:
                 return_value=_fake_addrinfo(_socket.AF_INET6, _socket.AF_INET),
             ),
             mock.patch(
-                "application_sdk.clients.ssl_utils.get_custom_ca_cert_bytes",
+                "application_sdk.common.ssl_utils.get_custom_ca_cert_bytes",
                 return_value=None,
             ),
             mock.patch.object(
@@ -1180,7 +1180,7 @@ class TestCreateTemporalClientNonSdrMode:
                 return_value=_fake_addrinfo(_socket.AF_INET6, _socket.AF_INET),
             ),
             mock.patch(
-                "application_sdk.clients.ssl_utils.get_custom_ca_cert_bytes",
+                "application_sdk.common.ssl_utils.get_custom_ca_cert_bytes",
                 return_value=None,
             ),
             mock.patch.object(

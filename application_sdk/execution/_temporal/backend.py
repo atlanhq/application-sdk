@@ -648,7 +648,7 @@ async def create_temporal_client(
                 domain=tls_domain,
             )
         else:
-            from application_sdk.clients.ssl_utils import (  # deferred: only needed when no explicit TLS cert paths are provided  # noqa: PLC0415 — cold path: ssl_utils only when no explicit cert paths
+            from application_sdk.common.ssl_utils import (  # deferred: only needed when no explicit TLS cert paths are provided  # noqa: PLC0415 — cold path: ssl_utils only when no explicit cert paths
                 get_custom_ca_cert_bytes,
             )
 

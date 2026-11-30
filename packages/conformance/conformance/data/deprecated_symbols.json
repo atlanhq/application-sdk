@@ -469,6 +469,69 @@
       "symbol": "UnsupportedSqlCursorError"
     },
     {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "CERT_FILE_EXTENSIONS is deprecated; use application_sdk.common.ssl_utils.CERT_FILE_EXTENSIONS. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.clients.ssl_utils",
+      "removal_version": "4.0.0",
+      "symbol": "CERT_FILE_EXTENSIONS"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "SSL_CERT_DIR is deprecated; use application_sdk.common.ssl_utils.SSL_CERT_DIR. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.clients.ssl_utils",
+      "removal_version": "4.0.0",
+      "symbol": "SSL_CERT_DIR"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "get_certificate_files is deprecated; use application_sdk.common.ssl_utils.get_certificate_files. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.clients.ssl_utils",
+      "removal_version": "4.0.0",
+      "symbol": "get_certificate_files"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "get_custom_ca_cert_bytes is deprecated; use application_sdk.common.ssl_utils.get_custom_ca_cert_bytes. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.clients.ssl_utils",
+      "removal_version": "4.0.0",
+      "symbol": "get_custom_ca_cert_bytes"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "get_logger is deprecated; use application_sdk.observability.logger_adaptor.get_logger \u2014 this module only imported it. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.clients.ssl_utils",
+      "removal_version": "4.0.0",
+      "symbol": "get_logger"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "get_ssl_cert_dir is deprecated; use application_sdk.common.ssl_utils.get_ssl_cert_dir. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.clients.ssl_utils",
+      "removal_version": "4.0.0",
+      "symbol": "get_ssl_cert_dir"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "logger is deprecated; use a logger of your own from application_sdk.observability.logger_adaptor.get_logger \u2014 it is application_sdk.common.ssl_utils's own logger. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.clients.ssl_utils",
+      "removal_version": "4.0.0",
+      "symbol": "logger"
+    },
+    {
       "kind": "function",
       "marker_via": "decorator",
       "message": "create_aws_session is deprecated; use boto3.Session(aws_access_key_id=..., aws_secret_access_key=...) instead \u2014 will be removed in v4.0.",
@@ -2447,6 +2510,132 @@
       "module": "application_sdk.server.health",
       "removal_version": "4.0.0",
       "symbol": "run_health_server"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "AzureStoreSettings is deprecated; use application_sdk._obstore_config.AzureStoreSettings. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.storage._obstore_config",
+      "removal_version": "4.0.0",
+      "symbol": "AzureStoreSettings"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "GCSStoreSettings is deprecated; use application_sdk._obstore_config.GCSStoreSettings. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.storage._obstore_config",
+      "removal_version": "4.0.0",
+      "symbol": "GCSStoreSettings"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "S3StoreSettings is deprecated; use application_sdk._obstore_config.S3StoreSettings. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.storage._obstore_config",
+      "removal_version": "4.0.0",
+      "symbol": "S3StoreSettings"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "build_azure_store is deprecated; use application_sdk._obstore_config.build_azure_store. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.storage._obstore_config",
+      "removal_version": "4.0.0",
+      "symbol": "build_azure_store"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "build_gcs_store is deprecated; use application_sdk._obstore_config.build_gcs_store. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.storage._obstore_config",
+      "removal_version": "4.0.0",
+      "symbol": "build_gcs_store"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "build_s3_store is deprecated; use application_sdk._obstore_config.build_s3_store. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.storage._obstore_config",
+      "removal_version": "4.0.0",
+      "symbol": "build_s3_store"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "get_logger is deprecated; use application_sdk.observability.logger_adaptor.get_logger \u2014 this module only imported it. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.storage._obstore_config",
+      "removal_version": "4.0.0",
+      "symbol": "get_logger"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "log_obstore_config is deprecated; use application_sdk._obstore_config.log_obstore_config. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.storage._obstore_config",
+      "removal_version": "4.0.0",
+      "symbol": "log_obstore_config"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "logger is deprecated; use a logger of your own from application_sdk.observability.logger_adaptor.get_logger \u2014 it is application_sdk._obstore_config's own logger. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.storage._obstore_config",
+      "removal_version": "4.0.0",
+      "symbol": "logger"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "make_azure_store is deprecated; use application_sdk._obstore_config.build_azure_store \u2014 make_azure_store is itself deprecated where it now lives. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.storage._obstore_config",
+      "removal_version": "4.0.0",
+      "symbol": "make_azure_store"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "make_gcs_store is deprecated; use application_sdk._obstore_config.build_gcs_store \u2014 make_gcs_store is itself deprecated where it now lives. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.storage._obstore_config",
+      "removal_version": "4.0.0",
+      "symbol": "make_gcs_store"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "make_s3_store is deprecated; use application_sdk._obstore_config.build_s3_store \u2014 make_s3_store is itself deprecated where it now lives. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.storage._obstore_config",
+      "removal_version": "4.0.0",
+      "symbol": "make_s3_store"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "obstore_client_options is deprecated; use application_sdk._obstore_config.obstore_client_options. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.storage._obstore_config",
+      "removal_version": "4.0.0",
+      "symbol": "obstore_client_options"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "obstore_retry_config is deprecated; use application_sdk._obstore_config.obstore_retry_config. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.storage._obstore_config",
+      "removal_version": "4.0.0",
+      "symbol": "obstore_retry_config"
     },
     {
       "kind": "function",

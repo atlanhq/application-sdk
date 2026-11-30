@@ -974,34 +974,6 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 - **Summary:** Create an SSL context that includes both default system certificates and custom certificates.
 - **Defined in:** `application_sdk/common/ssl_utils.py`
 
-#### `get_certificate_files`
-
-- **Import:** `from application_sdk.clients.ssl_utils import get_certificate_files`
-- **Signature:** `get_certificate_files(cert_dir: str)`
-- **Summary:** Get all certificate files from a directory.
-- **Defined in:** `application_sdk/common/ssl_utils.py`
-
-#### `get_custom_ca_cert_bytes`
-
-- **Import:** `from application_sdk.clients.ssl_utils import get_custom_ca_cert_bytes`
-- **Signature:** `get_custom_ca_cert_bytes()`
-- **Summary:** Get CA certificate bytes combining default system certificates AND custom certificates.
-- **Defined in:** `application_sdk/common/ssl_utils.py`
-
-#### `get_logger`
-
-- **Import:** `from application_sdk.clients.ssl_utils import get_logger`
-- **Signature:** `get_logger(name: str | None = None)`
-- **Summary:** The SDK logger for ``name``, or a stdlib logger on an api-only install.
-- **Defined in:** `application_sdk/_logging.py`
-
-#### `get_ssl_cert_dir`
-
-- **Import:** `from application_sdk.clients.ssl_utils import get_ssl_cert_dir`
-- **Signature:** `get_ssl_cert_dir()`
-- **Summary:** Get the SSL certificate directory from configuration.
-- **Defined in:** `application_sdk/common/ssl_utils.py`
-
 #### `get_ssl_context`
 
 - **Import:** `from application_sdk.clients import get_ssl_context`
@@ -1024,6 +996,38 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 - **Summary:** Wire :func:`attach_tolerant_text_decoder` into a SQLAlchemy engine.
 - **Defined in:** `application_sdk/clients/sql_typecasters.py`
 
+#### `get_certificate_files` (deprecated)
+
+- **Deprecated:** get_certificate_files is deprecated; use application_sdk.common.ssl_utils.get_certificate_files. Will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.clients.ssl_utils import get_certificate_files`
+- **Signature:** `get_certificate_files(cert_dir: str)`
+- **Summary:** Get all certificate files from a directory.
+- **Defined in:** `application_sdk/common/ssl_utils.py`
+
+#### `get_custom_ca_cert_bytes` (deprecated)
+
+- **Deprecated:** get_custom_ca_cert_bytes is deprecated; use application_sdk.common.ssl_utils.get_custom_ca_cert_bytes. Will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.clients.ssl_utils import get_custom_ca_cert_bytes`
+- **Signature:** `get_custom_ca_cert_bytes()`
+- **Summary:** Get CA certificate bytes combining default system certificates AND custom certificates.
+- **Defined in:** `application_sdk/common/ssl_utils.py`
+
+#### `get_logger` (deprecated)
+
+- **Deprecated:** get_logger is deprecated; use application_sdk.observability.logger_adaptor.get_logger — this module only imported it. Will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.clients.ssl_utils import get_logger`
+- **Signature:** `get_logger(name: str | None = None)`
+- **Summary:** The SDK logger for ``name``, or a stdlib logger on an api-only install.
+- **Defined in:** `application_sdk/_logging.py`
+
+#### `get_ssl_cert_dir` (deprecated)
+
+- **Deprecated:** get_ssl_cert_dir is deprecated; use application_sdk.common.ssl_utils.get_ssl_cert_dir. Will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.clients.ssl_utils import get_ssl_cert_dir`
+- **Signature:** `get_ssl_cert_dir()`
+- **Summary:** Get the SSL certificate directory from configuration.
+- **Defined in:** `application_sdk/common/ssl_utils.py`
+
 ### Constants and Enums
 
 #### `AZURE_MANAGEMENT_API_ENDPOINT`
@@ -1033,20 +1037,6 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/clients/azure/__init__.py`
 
-#### `CERT_FILE_EXTENSIONS`
-
-- **Import:** `from application_sdk.clients.ssl_utils import CERT_FILE_EXTENSIONS`
-- **Signature:** `CERT_FILE_EXTENSIONS`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/common/ssl_utils.py`
-
-#### `logger`
-
-- **Import:** `from application_sdk.clients.ssl_utils import logger`
-- **Signature:** `logger`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/common/ssl_utils.py`
-
 #### `SqlBindValue`
 
 - **Import:** `from application_sdk.clients.sql import SqlBindValue`
@@ -1054,11 +1044,28 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 - **Summary:** A value ``run_query`` can bind to a ``:name`` placeholder: a scalar every DB-API driver accepts.
 - **Defined in:** `application_sdk/clients/sql.py`
 
-#### `SSL_CERT_DIR`
+#### `CERT_FILE_EXTENSIONS` (deprecated)
 
+- **Deprecated:** CERT_FILE_EXTENSIONS is deprecated; use application_sdk.common.ssl_utils.CERT_FILE_EXTENSIONS. Will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.clients.ssl_utils import CERT_FILE_EXTENSIONS`
+- **Signature:** `CERT_FILE_EXTENSIONS`
+- **Summary:** Deprecated alias, served with a warning.
+- **Defined in:** `application_sdk/common/ssl_utils.py`
+
+#### `logger` (deprecated)
+
+- **Deprecated:** logger is deprecated; use a logger of your own from application_sdk.observability.logger_adaptor.get_logger — it is application_sdk.common.ssl_utils's own logger. Will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.clients.ssl_utils import logger`
+- **Signature:** `logger`
+- **Summary:** Deprecated alias, served with a warning.
+- **Defined in:** `application_sdk/common/ssl_utils.py`
+
+#### `SSL_CERT_DIR` (deprecated)
+
+- **Deprecated:** SSL_CERT_DIR is deprecated; use application_sdk.common.ssl_utils.SSL_CERT_DIR. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.clients.ssl_utils import SSL_CERT_DIR`
 - **Signature:** `SSL_CERT_DIR`
-- **Summary:** _(no docstring)_
+- **Summary:** Deprecated alias, served with a warning.
 - **Defined in:** `application_sdk/common/ssl_utils.py`
 
 ## `application_sdk.common`
