@@ -62,11 +62,14 @@ _SAFE_GUID_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
 #: Azure Blob's binding answers a GET for a missing blob with HTTP 500 and
 #: "blob not found" (or the storage error code ``BlobNotFound``); the AWS S3
 #: binding maps ``NoSuchKey`` to "object not found", and other S3-backed
-#: bindings pass ``NoSuchKey`` through. A 5xx alone cannot tell these apart
-#: from a sidecar that is still starting, so the body decides.
+#: bindings pass ``NoSuchKey`` through. The GCP bucket binding passes the Go
+#: storage client's "storage: object doesn't exist" through. A 5xx alone
+#: cannot tell these apart from a sidecar that is still starting, so the body
+#: decides.
 _MISSING_OBJECT_RE = re.compile(
     r"blob not found|object not found|BlobNotFound|NoSuchKey"
-    r"|specified (?:blob|key) does not exist",
+    r"|specified (?:blob|key) does not exist"
+    r"|object doesn'?t exist",
     re.IGNORECASE,
 )
 
@@ -249,7 +252,8 @@ class DaprCredentialVault:
         collapsed into a non-retryable ``CredentialNotFoundError``.
 
         A binding 5xx whose Dapr error body says the key does not exist (Azure
-        Blob's "blob not found", S3's "object not found" or ``NoSuchKey``) is
+        Blob's "blob not found", S3's "object not found" or ``NoSuchKey``, the
+        GCP bucket binding's "storage: object doesn't exist") is
         the missing-config answer, not an outage. That answer, like an empty
         response, is re-read on the short
         :data:`_MISSING_CONFIG_RETRY_DELAYS_SECONDS` ladder and then fails

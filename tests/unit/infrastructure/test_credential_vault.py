@@ -1119,6 +1119,33 @@ class TestDaprCredentialVaultMissingConfigBlob:
         assert mock_client.invoke_binding.await_count == 4
         assert [c.args[0] for c in sleep.await_args_list] == [2.0, 5.0, 10.0]
 
+    async def test_gcs_missing_credential_config_is_not_retried_as_cold_start(
+        self, deterministic_dapr_cold_start_deadline
+    ) -> None:
+        """The GCP bucket binding words a missing object as the Go storage
+        client's ``storage: object doesn't exist``. That is a not-found too."""
+        mock_client = MagicMock()
+        mock_client.invoke_binding = AsyncMock(
+            side_effect=_binding_500(
+                "error invoking output binding upstream-objectstore: "
+                "gcp bucket binding error while downloading object: "
+                "storage: object doesn't exist"
+            )
+        )
+
+        with (
+            patch("application_sdk.constants.DEPLOYMENT_NAME", "production"),
+            _vault_sleep() as sleep,
+        ):
+            vault = self._make_vault(mock_client)
+            with pytest.raises(CredentialVaultError) as exc_info:
+                await vault.get_credentials("example-credential")
+
+        assert isinstance(exc_info.value, CredentialConfigNotFoundError)
+        assert "No credential config found" in str(exc_info.value)
+        assert mock_client.invoke_binding.await_count == 4
+        assert [c.args[0] for c in sleep.await_args_list] == [2.0, 5.0, 10.0]
+
     async def test_missing_config_that_appears_within_the_ladder_resolves(
         self, deterministic_dapr_cold_start_deadline
     ) -> None:
