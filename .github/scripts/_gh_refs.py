@@ -462,6 +462,26 @@ def _timestamp(value: object) -> float | None:
     return stamp.timestamp()
 
 
+def _unreadable_holder_is_live(
+    holder: Holder, *, ttl_seconds: int, now: float, why: str
+) -> bool:
+    if ttl_seconds > 0 and holder.acquired_at is not None:
+        held_for = now - holder.acquired_at
+        if held_for > ttl_seconds:
+            print(
+                f"::warning::run {holder.run_id} has held the lease for "
+                f"{int(held_for)}s, past the {ttl_seconds}s TTL, and its run "
+                f"cannot be read ({why}) — breaking it."
+            )
+            return False
+    print(
+        f"::warning::run {holder.run_id} holds this lease from {holder.repo}, "
+        f"and its run cannot be read ({why}); treating its lease as still held "
+        "until the TTL."
+    )
+    return True
+
+
 def holder_is_live(
     repo: str,
     holder: Holder,
@@ -476,24 +496,31 @@ def holder_is_live(
     cycle. A completed run, a deleted run, or a hold past the TTL backstop is dead.
 
     A holder from another repo (``holder.repo``) is read with
-    ``GH_RUNS_TOKEN``, which can read that repo's runs. Without it the run is
-    unreadable, and an unreadable run is treated as live: a 404 from a token
-    that cannot see the repo would otherwise read as a deleted run and break a
-    live holder's lease.
+    ``GH_RUNS_TOKEN``, which can read that repo's runs. Without that token, or
+    when that token gets a 404, the run is unreadable rather than deleted: the
+    token may simply not cover that repo. An unreadable run is live until its
+    own ``acquired_at`` passes the TTL backstop.
     """
     runs_repo, token = repo, None
     if holder.repo and holder.repo != repo:
         runs_repo, token = holder.repo, os.environ.get("GH_RUNS_TOKEN")
         if not token:
-            print(
-                f"::warning::run {holder.run_id} holds this lease from "
-                f"{holder.repo}, and GH_RUNS_TOKEN is not set to read it; "
-                "treating its lease as still held."
+            return _unreadable_holder_is_live(
+                holder,
+                ttl_seconds=ttl_seconds,
+                now=now,
+                why=f"GH_RUNS_TOKEN is not set to read {holder.repo}",
             )
-            return True
     response = gh_request(
         "GET", f"repos/{runs_repo}/actions/runs/{holder.run_id}", token=token
     )
+    if response.status == 404 and token is not None:
+        return _unreadable_holder_is_live(
+            holder,
+            ttl_seconds=ttl_seconds,
+            now=now,
+            why=f"GH_RUNS_TOKEN got a 404 for it in {runs_repo}",
+        )
     if response.status == 404:
         return False
     if response.status >= 400 or not isinstance(response.body, dict):

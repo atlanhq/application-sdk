@@ -26,6 +26,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
+import e2e_tenant_lease as lease_mod
 import pytest
 
 # The transport is shared with the DataForge refcount and lives in one module
@@ -1348,6 +1349,31 @@ def test_main_rejects_a_negative_ttl(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("GH_TOKEN", "x")
     with pytest.raises(SystemExit, match="ttl-seconds"):
         main(_argv("acquire", "--ttl-seconds", "-1"))
+
+
+@pytest.mark.parametrize(
+    ("extra", "ttl"),
+    [
+        ((), lease_mod.DEFAULT_TTL_SECONDS),
+        (("--hosted", "false"), lease_mod.DEFAULT_TTL_SECONDS),
+        (("--hosted", "true"), lease_mod.HOSTED_TTL_SECONDS),
+        (("--hosted", "true", "--ttl-seconds", "60"), 60),
+    ],
+)
+def test_main_picks_the_ttl_by_hosted(
+    monkeypatch: pytest.MonkeyPatch, extra: tuple[str, ...], ttl: int
+) -> None:
+    monkeypatch.setenv("GH_TOKEN", "x")
+    seen: dict[str, object] = {}
+
+    def fake_acquire(*args: object, **kwargs: object) -> tuple[str, None]:
+        seen.update(kwargs)
+        return "acquired", None
+
+    monkeypatch.setattr(lease_mod, "acquire", fake_acquire)
+    monkeypatch.setattr(lease_mod, "write_outputs", lambda *a, **k: None)
+    main(_argv("acquire", *extra))
+    assert seen["ttl_seconds"] == ttl
 
 
 def test_main_validates_before_touching_the_api(

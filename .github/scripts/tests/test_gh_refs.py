@@ -279,20 +279,51 @@ def test_a_holder_from_another_repo_is_read_there_with_the_runs_token(
     assert "lease-token" not in config
 
 
-def test_a_holder_from_another_repo_without_the_runs_token_is_held(
-    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+@pytest.mark.parametrize(("now", "live"), [(100.0, True), (1e9, False)])
+def test_a_holder_from_another_repo_without_the_runs_token_waits_for_the_ttl(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    now: float,
+    live: bool,
 ) -> None:
-    """A token that cannot see the repo would get a 404, which reads as a
-    deleted run, and would break a live holder's lease."""
+    """Unreadable is not deleted, but a crashed holder still expires."""
     monkeypatch.setenv("GH_TOKEN", "lease-token")
     monkeypatch.delenv("GH_RUNS_TOKEN", raising=False)
     fake = _RecordingHTTP({})
     monkeypatch.setattr("_gh_refs.run", fake)
     holder = Holder(run_id=7, attempt=1, acquired_at=0.0, repo="atlanhq/other-app")
 
-    assert holder_is_live(REPO, holder, ttl_seconds=1, now=1e9) is True
+    assert holder_is_live(REPO, holder, ttl_seconds=3600, now=now) is live
     assert fake.sent == []
     assert "GH_RUNS_TOKEN is not set" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(("now", "live"), [(100.0, True), (1e9, False)])
+def test_a_404_from_the_runs_token_waits_for_the_ttl(
+    monkeypatch: pytest.MonkeyPatch, now: float, live: bool
+) -> None:
+    """The runs token covers only common-app-server's hosted repos, so a 404
+    can mean the token cannot see the holder's repo, not that the run is gone."""
+    monkeypatch.setenv("GH_TOKEN", "lease-token")
+    monkeypatch.setenv("GH_RUNS_TOKEN", "runs-token")
+    fake = _RecordingHTTP({"/actions/runs/": (404, {"message": "Not Found"})})
+    monkeypatch.setattr("_gh_refs.run", fake)
+    holder = Holder(run_id=7, attempt=1, acquired_at=0.0, repo="atlanhq/other-app")
+
+    assert holder_is_live(REPO, holder, ttl_seconds=3600, now=now) is live
+
+
+def test_an_unreadable_holder_with_no_ttl_is_held(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("GH_TOKEN", "lease-token")
+    monkeypatch.delenv("GH_RUNS_TOKEN", raising=False)
+    monkeypatch.setattr("_gh_refs.run", _RecordingHTTP({}))
+    for holder, ttl in (
+        (Holder(7, 1, acquired_at=None, repo="atlanhq/other-app"), 3600),
+        (Holder(7, 1, acquired_at=0.0, repo="atlanhq/other-app"), 0),
+    ):
+        assert holder_is_live(REPO, holder, ttl_seconds=ttl, now=1e9) is True
 
 
 def test_a_holder_from_this_repo_keeps_the_jobs_token(

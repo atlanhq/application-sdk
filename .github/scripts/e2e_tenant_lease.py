@@ -232,9 +232,11 @@ DEFAULT_POLL_SECONDS = 30
 # being spent: the hold this must clear is 48+120 min, and a TTL that no longer
 # cleared it by 1.5x would start breaking live holders. Raised again to 16800
 # when prepare-tenant grew a 15-min restore-on-failure step (65+120 min hold).
-# Raised again to 21600 when prepare-tenant grew the common-app-server install
-# for a hosted api app (FND-5377): a 115+120 min hold.
-DEFAULT_TTL_SECONDS = 21600
+DEFAULT_TTL_SECONDS = 16800
+# A hosted api app's prepare-tenant also installs the common-app-server e2e host
+# (FND-5377): a 95+120 min hold. Every waiter on a hosted ref is hosted too, so
+# the TTL stays consistent per ref.
+HOSTED_TTL_SECONDS = 19500
 
 
 def lease_ref(app: str, cloud: str) -> str:
@@ -777,16 +779,23 @@ def main(argv: list[str] | None = None) -> int:
         "it, so raise this rather than lower it when many clouds contend.",
     )
     parser.add_argument(
+        "--hosted",
+        choices=("true", "false"),
+        default="false",
+        help="true for a hosted api app's run, whose hold includes the "
+        "common-app-server install; picks the longer default TTL.",
+    )
+    parser.add_argument(
         "--ttl-seconds",
         type=int,
-        default=DEFAULT_TTL_SECONDS,
+        default=None,
         help="How long a holder may HOLD the lease (measured from the acquisition "
         "time it recorded, not from run age) before a waiter treats it as wedged "
         "and breaks it. Must exceed the longest legitimate hold — the install plus "
         "the leg ceiling — because breaking a live holder's lease puts a second "
         "installer on the tenant, and because release safety depends on it too. "
         "Sized against the workflow's own job timeouts by a test. 0 disables the "
-        "backstop.",
+        "backstop. Defaults by --hosted.",
     )
     parser.add_argument(
         "--on-timeout",
@@ -809,6 +818,10 @@ def main(argv: list[str] | None = None) -> int:
     if args.wait_seconds < 0:
         raise SystemExit(
             f"::error::--wait-seconds cannot be negative, got {args.wait_seconds}"
+        )
+    if args.ttl_seconds is None:
+        args.ttl_seconds = (
+            HOSTED_TTL_SECONDS if args.hosted == "true" else DEFAULT_TTL_SECONDS
         )
     if args.ttl_seconds < 0:
         raise SystemExit(

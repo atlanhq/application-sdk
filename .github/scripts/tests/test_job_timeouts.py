@@ -35,6 +35,7 @@ DEFAULT_MINUTES = 360
 # The one expression form accepted: a reusable workflow's own input, e.g.
 # ``${{ inputs.timeout-minutes }}``. Its declared default is checked too.
 _INPUT_EXPRESSION = re.compile(r"^\$\{\{\s*inputs\.([A-Za-z0-9_-]+)\s*\}\}$")
+_CHOICE_EXPRESSION = re.compile(r"^\$\{\{[^{}]*&&\s*(\d+)\s*\|\|\s*(\d+)\s*\}\}$")
 # A ``steps:`` key at any indentation in an unrendered template. The templates
 # only call reusables, so any ``steps:`` there is one this test cannot check.
 _ANY_STEPS = re.compile(r"^\s+steps\s*:", re.M)
@@ -74,8 +75,9 @@ def _call_inputs(workflow: dict[Any, Any]) -> dict[str, Any]:
 def missing_timeouts(workflow: dict[Any, Any]) -> list[str]:
     """Ids of jobs in *workflow* that run steps without a usable timeout.
 
-    Usable: a literal below 360, or ``${{ inputs.<name> }}`` where *name* is a
-    ``workflow_call`` input whose default is a literal below 360.
+    Usable: a literal below 360, ``${{ inputs.<name> }}`` where *name* is a
+    ``workflow_call`` input whose default is a literal below 360, or
+    ``${{ <condition> && <a> || <b> }}`` where both are literals below 360.
     """
     bad: list[str] = []
     for job_id, job in _jobs(workflow).items():
@@ -83,6 +85,11 @@ def missing_timeouts(workflow: dict[Any, Any]) -> list[str]:
             continue
         timeout = cast("dict[str, object]", job).get("timeout-minutes")
         if isinstance(timeout, str):
+            choice = _CHOICE_EXPRESSION.match(timeout.strip())
+            if choice:
+                if not all(_is_cap(int(value)) for value in choice.groups()):
+                    bad.append(job_id)
+                continue
             match = _INPUT_EXPRESSION.match(timeout.strip())
             spec = _call_inputs(workflow).get(match.group(1)) if match else None
             timeout = _field(spec, "default")
@@ -183,6 +190,17 @@ _FROM_INPUT = "${{ inputs.t }}"
         ({"steps": [], "timeout-minutes": "${{ inputs.other }}"}, _CALL, True),
         ({"steps": [], "timeout-minutes": _FROM_INPUT}, _CALL_BIG, True),
         ({"steps": [], "timeout-minutes": _FROM_INPUT}, _CALL, False),
+        (
+            {"steps": [], "timeout-minutes": "${{ x == 'true' && 95 || 65 }}"},
+            None,
+            False,
+        ),
+        (
+            {"steps": [], "timeout-minutes": "${{ x == 'true' && 360 || 65 }}"},
+            None,
+            True,
+        ),
+        ({"steps": [], "timeout-minutes": "${{ x == 'true' && 95 || 0 }}"}, None, True),
         ({"uses": "./.github/workflows/x.yaml"}, None, False),
     ],
 )

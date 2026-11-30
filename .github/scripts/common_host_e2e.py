@@ -19,7 +19,8 @@ Subcommands, each printing ``key=value`` lines for ``$GITHUB_OUTPUT``:
 ``hosted-repos``
     ``repos=`` the repo names of the hosted apps in the host's pins file, for a
     token that reads their runs: a waiter checks whether the run holding the
-    shared lease is still alive.
+    shared lease is still alive. ``--require`` fails when the repo under test
+    is not among them.
 ``e2e-host``
     ``app_id=`` of the e2e host's marketplace app, from ``e2e-host.toml`` in
     the common-app-server checkout: the host keeps it in its own private repo,
@@ -45,7 +46,7 @@ ROUTE_FLAG = "routeToCommonAPIServer"
 
 _SHA = re.compile(r"^[0-9a-f]{40}$")
 _PIN_KEY = re.compile(r"^[a-z0-9]([a-z0-9-]*[a-z0-9])?$")
-_VERSION_ID = re.compile(
+_APP_ID = re.compile(
     r"^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$"
 )
 
@@ -83,8 +84,13 @@ def host_image(app_key: str, app_rev: str, host_rev: str) -> tuple[str, str]:
     return f"{HOST_IMAGE}:{version}", version
 
 
-def hosted_repos(pins: Path) -> list[str]:
-    """Repo names of the apps in common-app-server's ``hosted-api-apps.toml``."""
+def hosted_repos(pins: Path, require: str | None = None) -> list[str]:
+    """Repo names of the apps in common-app-server's ``hosted-api-apps.toml``.
+
+    *require* (``atlanhq/<repo>``) is the repo under test: atlan.yaml marks it
+    hosted, so the host must pin it too, or the host build and the lease's run
+    reads both fail later and less clearly.
+    """
     try:
         data = tomllib.loads(pins.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as exc:
@@ -104,6 +110,12 @@ def hosted_repos(pins: Path) -> list[str]:
         repos.add(repo.removeprefix("atlanhq/"))
     if not repos:
         raise CommonHostError(f"{pins} lists no app: refusing an unscoped token")
+    if require is not None and require.removeprefix("atlanhq/") not in repos:
+        raise CommonHostError(
+            f"{require} sets deploy.{ROUTE_FLAG}: true in atlan.yaml, but "
+            f"common-app-server's {pins.name} does not pin it. Add it there "
+            "before its e2e can run on the e2e host."
+        )
     return sorted(repos)
 
 
@@ -120,7 +132,7 @@ def e2e_host_app_id(path: Path, shared_atlan_yaml: Path | None = None) -> str:
             f"cannot read the e2e host's app id from {path}: {exc}"
         ) from exc
     value = data.get("app_id")
-    if not isinstance(value, str) or not _VERSION_ID.fullmatch(value):
+    if not isinstance(value, str) or not _APP_ID.fullmatch(value):
         raise CommonHostError(f"{path}: app_id is not a marketplace app UUID")
     if shared_atlan_yaml is not None and value == _atlan_yaml_app_id(shared_atlan_yaml):
         raise CommonHostError(
@@ -156,6 +168,7 @@ def main(argv: list[str] | None = None) -> int:
     p_image.add_argument("--host-rev", required=True)
     p_repos = sub.add_parser("hosted-repos")
     p_repos.add_argument("--pins", type=Path, required=True)
+    p_repos.add_argument("--require", default=None)
     p_host = sub.add_parser("e2e-host")
     p_host.add_argument("--file", type=Path, required=True)
     p_host.add_argument("--shared-atlan-yaml", type=Path, default=None)
@@ -167,7 +180,7 @@ def main(argv: list[str] | None = None) -> int:
             image, version = host_image(args.app_key, args.app_rev, args.host_rev)
             outputs = {"image": image, "version": version}
         elif args.command == "hosted-repos":
-            outputs = {"repos": ",".join(hosted_repos(args.pins))}
+            outputs = {"repos": ",".join(hosted_repos(args.pins, args.require))}
         else:
             outputs = {"app_id": e2e_host_app_id(args.file, args.shared_atlan_yaml)}
     except CommonHostError as exc:

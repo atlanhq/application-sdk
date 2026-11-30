@@ -450,7 +450,8 @@ jobs:
         run: |
           set -euo pipefail
           python3 application-sdk-scripts/.github/scripts/common_host_e2e.py hosted-repos \
-            --pins common-app-server/hosted-api-apps.toml >> "$GITHUB_OUTPUT"
+            --pins common-app-server/hosted-api-apps.toml \
+            --require "$GITHUB_REPOSITORY" >> "$GITHUB_OUTPUT"
 
       # The stage step clones every hosted app and application-sdk; uv clones the
       # lock's private git sources. Logic: common-app-server's token_repos.py.
@@ -844,8 +845,8 @@ jobs:
     # a run that queues for the full budget still reaches the script's own error
     # (which names the holding run) instead of a bare "job cancelled after Nm".
     # A hosted api app waits twice in a row, for its own lease and then the
-    # common-app-server one (FND-5377), so the ceiling clears two budgets.
-    timeout-minutes: 190
+    # common-app-server one (FND-5377), so its ceiling clears two budgets.
+    timeout-minutes: ${{ needs.prepare-host-image.outputs.hosted == 'true' && 190 || 100 }}
     permissions:
       # Ref writes create and delete the lease ticket. Scoped to THIS job on
       # purpose: the long-running e2e legs below keep read-only contents, so the
@@ -900,6 +901,7 @@ jobs:
           # the app repo. (The one exception, application-sdk's manual install
           # workflow, is outside the lease domain: see FND-254.)
           GH_TOKEN: ${{ github.token }}
+          HOSTED: ${{ needs.prepare-host-image.outputs.hosted == 'true' }}
         # wait/poll/ttl are deliberately not passed: their defaults live in the
         # driver, which is the single source the sizing tests read.
         run: |
@@ -909,6 +911,7 @@ jobs:
             --repo "$GITHUB_REPOSITORY" \
             --app "$APP" \
             --clouds "$CLOUDS" \
+            --hosted "$HOSTED" \
             --run-id "$GITHUB_RUN_ID" \
             --run-attempt "$GITHUB_RUN_ATTEMPT"
 
@@ -953,6 +956,7 @@ jobs:
             --holder-repo "$GITHUB_REPOSITORY" \
             --app common-app-server \
             --clouds "$CLOUDS" \
+            --hosted true \
             --run-id "$GITHUB_RUN_ID" \
             --run-attempt "$GITHUB_RUN_ATTEMPT"
 
@@ -1043,10 +1047,10 @@ jobs:
     # only after a failed install and so sits on top of the install budget, not
     # inside it. The lease TTL rose to 16800s with it (1.5 × (65 + 120) min).
     #
-    # 65 → 115 for a hosted api app's common-app-server install (FND-5377), a
-    # second install of the same shape before the app's own. The lease TTL rose
-    # to 21600s with it (1.5 × (115 + 120) min).
-    timeout-minutes: 115
+    # 95 for a hosted api app (FND-5377): 65 plus the 30-min common-app-server
+    # install before the app's own. Its lease TTL is HOSTED_TTL_SECONDS
+    # (1.5 × (95 + 120) min).
+    timeout-minutes: ${{ needs.prepare-host-image.outputs.hosted == 'true' && 95 || 65 }}
     concurrency:
       # Run-unique, i.e. deliberately NOT a serialising group. Tenant exclusion
       # is the lease's job now (lease-tenant above), and the lease is strictly
@@ -1200,10 +1204,6 @@ jobs:
           echo "::error::no tenant ID resolved for cloud '${CLOUD}', so a release cannot be scoped to this tenant. GM matches allowed_tenants EXACTLY against the tenant's vcluster instance name (e.g. 'markeznp37') — not its hostname — so there is nothing to fall back to. Add a 'tenant_id' field to this cloud's entry in E2E_TENANT_MATRIX_JSON, alongside 'tenant', 'client_id', 'client_secret' and 'api_key' (see docs/standards/connector-ci-e2e.md). On the legacy single-tenant fallback path there is no matrix entry to add it to: either share the tenant-matrix secret with this repo, or leave install-app-to-tenant off and use the E2E Tenant Install workflow, whose tenant_id input covers the one-off case."
           exit 1
 
-      # app_id / deploy_config / entrypoints / sdk_version all come from
-      # atlan.yaml, which parse_atlan_yaml.py already reads for the release path.
-      # Reused rather than re-parsed so the e2e registration and the release
-      # registration cannot disagree about what the app declares.
       # ── common-app-server, for a hosted api app (FND-5377) ─────────────────
       # The build prepare-host-image made for this commit is installed as the
       # e2e-only host, BEFORE the app and under the lease every hosted app
@@ -1246,10 +1246,12 @@ jobs:
 
       # --records-only: the build-identity route answers for an app pod, never
       # for the host, so any build it reports belongs to something else.
+      # 30 min: the script's own ~25 min of waits plus 5. No restore follows
+      # this step, so it needs no room for one.
       - name: Install the common-app-server build as the e2e host
         id: host-install
         if: needs.prepare-host-image.outputs.hosted == 'true'
-        timeout-minutes: 45
+        timeout-minutes: 30
         env:
           HOST_APP_ID: ${{ needs.prepare-host-image.outputs.host-app-id }}
           IMAGE: ${{ needs.prepare-host-image.outputs.image }}
@@ -1278,6 +1280,10 @@ jobs:
             --created-by "$CREATED_BY" \
             --records-only true
 
+      # app_id / deploy_config / entrypoints / sdk_version all come from
+      # atlan.yaml, which parse_atlan_yaml.py already reads for the release path.
+      # Reused rather than re-parsed so the e2e registration and the release
+      # registration cannot disagree about what the app declares.
       - name: Read atlan.yaml
         id: atlan_yaml
         run: python3 application-sdk-scripts/.github/scripts/parse_atlan_yaml.py
@@ -1660,25 +1666,6 @@ jobs:
             --fallback-api-key "$FALLBACK_ATLAN_API_KEY" \
             >> "$GITHUB_ENV"
 
-      # FND-5377: a hosted api app's routes are served by the common-app-server
-      # build this run installed, so that is checked too, before every leg, for
-      # the same reason as the app's own check: a tenant is shared. Records
-      # only: the build-identity route never answers for the host.
-      - name: Verify the tenant runs this run's common-app-server build
-        if: needs.prepare-host-image.outputs.hosted == 'true'
-        env:
-          HOST_APP_ID: ${{ needs.prepare-host-image.outputs.host-app-id }}
-          EXPECTED: ${{ needs.prepare-host-image.outputs.version }}
-        run: |
-          set -euo pipefail
-          python3 application-sdk-scripts/.github/scripts/e2e_tenant_app.py verify \
-            --base-url "$ATLAN_BASE_URL" \
-            --app-id "$HOST_APP_ID" \
-            --expected "$EXPECTED" \
-            --records-only true
-
-      # See the integration job above for why this is two invocations, why the
-      # `--mask-only` pass has to come first, and why `set -e` is explicit.
       - name: Export connector source credentials
         if: env.E2E_SOURCE_ENV_JSON != ''
         run: |
@@ -1713,6 +1700,26 @@ jobs:
           mothership-url: ${{ env.ATLAN_BASE_URL }}
           resubnet-docker: "true"
 
+      # FND-5377: a hosted api app's routes are served by the common-app-server
+      # build this run installed, so that is checked too, before every leg, for
+      # the same reason as the app's own check: a tenant is shared. Records
+      # only: the build-identity route never answers for the host, so a host
+      # still rolling out passes. Known gap, FND-5587.
+      - name: Verify the tenant runs this run's common-app-server build
+        if: needs.prepare-host-image.outputs.hosted == 'true'
+        env:
+          HOST_APP_ID: ${{ needs.prepare-host-image.outputs.host-app-id }}
+          EXPECTED: ${{ needs.prepare-host-image.outputs.version }}
+        run: |
+          set -euo pipefail
+          python3 application-sdk-scripts/.github/scripts/e2e_tenant_app.py verify \
+            --base-url "$ATLAN_BASE_URL" \
+            --app-id "$HOST_APP_ID" \
+            --expected "$EXPECTED" \
+            --records-only true
+
+      # See the integration job above for why this is two invocations, why the
+      # `--mask-only` pass has to come first, and why `set -e` is explicit.
       # ── source resolution (FND-205) ───────────────────────────────────────
       # Precedence is REPO-CREDS-FIRST: when the caller provides
       # E2E_SOURCE_ENV_JSON (repo creds, exported above), the whole dataforge

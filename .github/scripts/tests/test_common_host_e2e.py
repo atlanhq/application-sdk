@@ -2,17 +2,13 @@
 
 from __future__ import annotations
 
-import sys
 from pathlib import Path
 
+import common_host_e2e as host
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
-
-import common_host_e2e as host
-
 A, B = "a" * 40, "b" * 40
-VERSION_ID = "019feaef-02a2-76d3-9c87-78a5fb40515c"
+APP_ID = "019feaef-02a2-76d3-9c87-78a5fb40515c"
 
 
 @pytest.mark.parametrize(
@@ -82,6 +78,17 @@ def test_hosted_repos_lists_the_pinned_app_repos(tmp_path: Path) -> None:
         '[apps.playbook]\nrepo = "atlanhq/atlan-playbook-app"\n'
     )
     assert host.hosted_repos(pins) == ["atlan-memory-app", "atlan-playbook-app"]
+    assert host.hosted_repos(pins, require="atlanhq/atlan-memory-app") == [
+        "atlan-memory-app",
+        "atlan-playbook-app",
+    ]
+
+
+def test_hosted_repos_refuses_an_app_the_host_does_not_pin(tmp_path: Path) -> None:
+    pins = tmp_path / "pins.toml"
+    pins.write_text('[apps.ai-memory]\nrepo = "atlanhq/atlan-memory-app"\n')
+    with pytest.raises(host.CommonHostError, match="atlan-new-app"):
+        host.hosted_repos(pins, require="atlanhq/atlan-new-app")
 
 
 @pytest.mark.parametrize(
@@ -104,8 +111,8 @@ def test_hosted_repos_refuses_an_empty_or_foreign_list(
 
 def test_the_e2e_host_app_id_comes_from_the_host_repo(tmp_path: Path) -> None:
     path = tmp_path / "e2e-host.toml"
-    path.write_text(f'app_id = "{VERSION_ID}"\n')
-    assert host.e2e_host_app_id(path) == VERSION_ID
+    path.write_text(f'app_id = "{APP_ID}"\n')
+    assert host.e2e_host_app_id(path) == APP_ID
 
 
 @pytest.mark.parametrize(
@@ -127,28 +134,28 @@ def test_main_prints_the_e2e_host_app_id(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ) -> None:
     path = tmp_path / "e2e-host.toml"
-    path.write_text(f'app_id = "{VERSION_ID}"\n')
+    path.write_text(f'app_id = "{APP_ID}"\n')
     assert host.main(["e2e-host", "--file", str(path)]) == 0
-    assert capsys.readouterr().out.strip() == f"app_id={VERSION_ID}"
+    assert capsys.readouterr().out.strip() == f"app_id={APP_ID}"
     assert host.main(["e2e-host", "--file", str(tmp_path / "missing.toml")]) == 1
 
 
 def test_the_shared_hosts_own_app_id_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "e2e-host.toml"
-    path.write_text(f'app_id = "{VERSION_ID}"\n')
+    path.write_text(f'app_id = "{APP_ID}"\n')
     shared = tmp_path / "atlan.yaml"
-    shared.write_text(f'name: common-app-server\napp_id: "{VERSION_ID}"\n')
+    shared.write_text(f'name: common-app-server\napp_id: "{APP_ID}"\n')
     with pytest.raises(host.CommonHostError, match="shared common-app-server"):
         host.e2e_host_app_id(path, shared)
     shared.write_text(
         'name: common-app-server\napp_id: "01a2119d-0000-7000-8000-000000000001"\n'
     )
-    assert host.e2e_host_app_id(path, shared) == VERSION_ID
+    assert host.e2e_host_app_id(path, shared) == APP_ID
 
 
 def test_a_shared_atlan_yaml_without_an_app_id_is_refused(tmp_path: Path) -> None:
     path = tmp_path / "e2e-host.toml"
-    path.write_text(f'app_id = "{VERSION_ID}"\n')
+    path.write_text(f'app_id = "{APP_ID}"\n')
     shared = tmp_path / "atlan.yaml"
     shared.write_text("name: common-app-server\n")
     with pytest.raises(host.CommonHostError, match="has no app_id"):

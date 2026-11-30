@@ -97,6 +97,25 @@ def test_the_host_lease_is_confirmed_before_the_host_is_installed(
     assert confirm < guard < install < app
 
 
+@pytest.mark.parametrize(
+    ("job", "step"),
+    [
+        ("prepare-tenant", "Install the common-app-server build as the e2e host"),
+        ("e2e", "Verify the tenant runs this run's common-app-server build"),
+    ],
+)
+def test_host_steps_call_the_tenant_only_over_twingate(
+    jobs: dict[str, Any], job: str, step: str
+) -> None:
+    """The e2e tenants admit only the VPN egress IPs (FND-5584)."""
+    twingate = next(
+        i
+        for i, s in enumerate(_steps(jobs, job))
+        if "twingate-connect" in str(s.get("uses", ""))
+    )
+    assert twingate < _index(jobs, job, step)
+
+
 def test_the_host_is_installed_as_the_e2e_host_on_records_only(
     jobs: dict[str, Any],
 ) -> None:

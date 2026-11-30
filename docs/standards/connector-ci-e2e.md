@@ -552,9 +552,11 @@ because the install writes it and nothing revisits it. The prior version is
 recorded by UUID even when its version string cannot be read. The step is skipped
 when the app was not installed before, because uninstall is not reliable
 (DISTR-921). It has its own 15-minute timeout on top of the install budget,
-which is why the job allowed 65 minutes. A hosted api app's common-app-server
-install as the e2e host (below) adds a second install of the same shape, so the job now allows
-115 minutes and the lease TTL is 21600s. The install
+which is why the job allows 65 minutes. A hosted api app's common-app-server
+install as the e2e host (below) adds a second install with its own 30-minute
+timeout, so for a hosted api app only, the job allows 95 minutes, `lease-tenant`
+allows 190 instead of 100 (two lease waits), and the lease TTL is 19500s instead
+of 16800s (`--hosted true`). The install
 step has its own 45-minute timeout so that a hung install fails the step rather
 than timing out the job: `failure()` is false on a timed-out (cancelled) job, so
 the restore would otherwise be skipped.
@@ -601,7 +603,9 @@ which other apps' tests on the same tenant also call:
    that host is installed, to alias the app to the e2e host.
 4. Every leg checks the e2e host's version as well as the app's, on LM's
    records only (`--records-only`): the build-identity route answers for an
-   app pod, never for a host.
+   app pod, never for a host. Known gap: LM's record does not prove the host
+   pod serves this build, so a host still rolling out passes the check.
+   FND-5587 adds a build-identity route to common-app-server.
 5. `release-tenant` releases the shared lease, however the legs ended.
 
 ### What the e2e registration sends
