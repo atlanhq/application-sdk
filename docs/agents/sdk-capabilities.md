@@ -21,7 +21,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 59 |
 | `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 240 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
-| `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 72 |
+| `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
 | `application_sdk.dev` | Local-iteration helpers — embedded Dapr and Temporal daemons managed by the SDK, no host install needed | 11 |
 | `application_sdk.discovery` | Dynamic App and Handler loading from "module.path:ClassName" strings at container startup | 5 |
@@ -4515,7 +4515,7 @@ Typed Pydantic Input/Output base classes, payload safety, storage and type helpe
 - **Import:** `from application_sdk.contracts import BoundedDict`
 - **Also importable from:** `application_sdk.contracts.types`
 - **Signature:** `BoundedDict`
-- **Summary:** Bounded dict type. Use: Annotated[dict[K, V], MaxItems(N)]
+- **Summary:** A dict bounded at 1000 entries: ``BoundedDict[str, int]``.
 - **Defined in:** `application_sdk/contracts/types.py`
 
 #### `BoundedList`
@@ -4523,7 +4523,7 @@ Typed Pydantic Input/Output base classes, payload safety, storage and type helpe
 - **Import:** `from application_sdk.contracts import BoundedList`
 - **Also importable from:** `application_sdk.contracts.types`
 - **Signature:** `BoundedList`
-- **Summary:** Bounded list type. Use: Annotated[list[T], MaxItems(N)]
+- **Summary:** A list bounded at 1000 items: ``BoundedList[str]``.
 - **Defined in:** `application_sdk/contracts/types.py`
 
 #### `CONNECTION_QN_MIN_SEGMENTS`
@@ -4532,6 +4532,14 @@ Typed Pydantic Input/Output base classes, payload safety, storage and type helpe
 - **Also importable from:** `application_sdk.contracts.types`
 - **Signature:** `CONNECTION_QN_MIN_SEGMENTS`
 - **Summary:** Segments in the shortest addressable connection QN: ``default/<connector>/<id>``.
+- **Defined in:** `application_sdk/contracts/types.py`
+
+#### `JsonScalar`
+
+- **Import:** `from application_sdk.contracts import JsonScalar`
+- **Also importable from:** `application_sdk.contracts.types`
+- **Signature:** `JsonScalar`
+- **Summary:** One JSON scalar value: a string, number, boolean or null.
 - **Defined in:** `application_sdk/contracts/types.py`
 
 #### `STORAGE_CLEANUP_FILE_REFS_MAX`

@@ -73,11 +73,11 @@ The framework rejects unsafe field types at class-definition time:
 
 | Type | Status | Safe alternative |
 |------|--------|-----------------|
-| `Any` | Rejected | Use a concrete type |
+| `Any` | Rejected | Use a concrete type; for a field that holds one string, number, boolean or null, use `JsonScalar` |
 | `bytes` | Rejected | Use `FileReference` |
 | `bytearray` | Rejected | Use `FileReference` |
 | `list[T]` (unbounded) | Rejected | Use `Annotated[list[T], MaxItems(N)]` |
-| `dict[str, Any]` (unbounded) | Rejected | Use a typed Pydantic model |
+| `dict[str, Any]` (unbounded) | Rejected | Use a typed Pydantic model, or `Annotated[dict[str, JsonScalar], MaxItems(N)]` for a flat map of scalars |
 | `set[T]`, `frozenset[T]`, `tuple[T, ...]`, `Sequence[T]`, `Mapping[K, V]`, `deque[T]` (unbounded) | Rejected | Use `Annotated[set[T], MaxItems(N)]` and likewise; every variable-size collection needs a bound, so retyping a `list` as a `set` does not get past the check |
 | `tuple[A, B]` (fixed arity) | Allowed | Bounded by its shape; its members are still checked |
 | bare `set`, `tuple`, `deque`, `Sequence`, `typing.Set`, `typing.List`, ... | Rejected | A bare collection holds anything; parameterise and bound it. Bare builtin `dict` and `list` are still accepted, but bound nothing |
@@ -99,6 +99,23 @@ class BatchInput(Input):
 ```
 
 `MaxItems` is a design-time declaration: the payload-safety check reads it at class-definition time to confirm the collection is bounded, but a payload is not rejected at runtime for exceeding it. What is enforced at runtime is the encoded size: a task result over Temporal's limit fails the task with `PayloadsTooLarge`, without retries. Choose the bound to fit Temporal's 2 MB limit.
+
+`BoundedList[T]` and `BoundedDict[K, V]` are shorthand for the same declaration with a bound of 1000 (`Annotated[list[T], MaxItems(1000)]`); write `MaxItems(N)` yourself for any other bound.
+
+### JsonScalar
+
+`JsonScalar` (`str | int | float | bool | None`) types a field that holds a single JSON value, such as a sample cell or one piece of diagnostic context, where `Any` would be refused:
+
+```python
+from typing import Annotated
+from application_sdk.contracts import JsonScalar, MaxItems, Output
+
+class ScanOutput(Output):
+    sample_value: JsonScalar = None
+    evidence: Annotated[dict[str, JsonScalar], MaxItems(50)] = {}
+```
+
+A nested list or dict is a validation error, so use a model when the value has structure.
 
 ### TreeSelection
 

@@ -1,16 +1,18 @@
 """Unit tests for application_sdk.contracts.types."""
 
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Any, get_args
 
 import pytest
 from pydantic import BaseModel, Field, ValidationError
 
-from application_sdk.contracts.base import Input
+from application_sdk.contracts.base import Input, PayloadSafetyError
 from application_sdk.contracts.types import (
     AssetArtifact,
+    BoundedDict,
     BoundedList,
     FileReference,
+    JsonScalar,
     MaxItems,
     StorageTier,
     TreeSelection,
@@ -60,11 +62,49 @@ class TestMaxItemsIsDeclarationOnly:
     def test_more_items_than_declared_validate(self) -> None:
         assert len(_BoundedInput(ids=["a"] * 11).ids) == 11
 
-    def test_bare_class_marker_still_validates(self) -> None:
+    def test_bounded_list_validates_past_its_bound(self) -> None:
         class Holder(BaseModel):
             items: BoundedList[str]
 
-        assert len(Holder(items=["a"] * 50).items) == 50
+        assert len(Holder(items=["a"] * 1001).items) == 1001
+
+
+class _AliasInput(Input):
+    ids: BoundedList[str] = Field(default_factory=list)
+    counts: BoundedDict[str, int] = Field(default_factory=dict)
+    sample: JsonScalar = None
+    evidence: Annotated[dict[str, JsonScalar], MaxItems(50)] = Field(
+        default_factory=dict
+    )
+
+
+class TestPayloadSafeAliases:
+    """``BoundedList`` / ``BoundedDict`` once carried the ``MaxItems`` class, not
+    an instance, so payload safety refused every contract that used them."""
+
+    def test_aliases_carry_a_real_bound(self) -> None:
+        assert get_args(BoundedList[str])[1] == MaxItems(1000)
+        assert get_args(BoundedDict[str, int])[1] == MaxItems(1000)
+
+    def test_contract_using_the_aliases_declares(self) -> None:
+        value = _AliasInput(
+            ids=["a"], counts={"a": 1}, sample=1.5, evidence={"k": None}
+        )
+        assert value.sample == 1.5
+
+    def test_bound_does_not_excuse_an_unsafe_element(self) -> None:
+        with pytest.raises(PayloadSafetyError):
+
+            class _Bad(Input):
+                rows: BoundedList[Any]
+
+    @pytest.mark.parametrize("value", ["s", 1, 1.5, True, None])
+    def test_json_scalar_accepts_each_scalar(self, value: object) -> None:
+        assert _AliasInput(sample=value).sample == value
+
+    def test_json_scalar_refuses_a_container(self) -> None:
+        with pytest.raises(ValidationError):
+            _AliasInput(sample=["not", "a", "scalar"])
 
 
 # =============================================================================

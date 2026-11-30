@@ -7,7 +7,8 @@ Key types:
 - GitReference: Reference to a Git repository
 - ConnectionRef: Typed replacement for connection: dict[str, Any]
 - MaxItems: Constraint marker for bounded collections
-- BoundedList/BoundedDict: Type aliases with size bounds
+- BoundedList/BoundedDict: List and dict aliases bounded at 1000 items
+- JsonScalar: A single JSON scalar value, for fields that would otherwise be Any
 - TreeSelection: Bounded, arbitrary-depth tree-widget selection (nested dicts)
 - Lazy: Marker for a FileReference field the interceptor must not auto-download
 - AssetArtifact: Marker for a FileReference field whose declaration is a typed model
@@ -53,6 +54,7 @@ __all__ = [
     "CredentialRef",
     "FileReference",
     "GitReference",
+    "JsonScalar",
     "Lazy",
     "MaxItems",
     "StorageTier",
@@ -411,11 +413,27 @@ def asset_artifact_fields(contract: type) -> frozenset[str]:
     )
 
 
-BoundedList = Annotated[list[T], MaxItems]
-"""Bounded list type. Use: Annotated[list[T], MaxItems(N)]"""
+# 1000 matches the contract toolkit's ListField default and TreeSelection's
+# per-node limit.
+BoundedList = Annotated[list[T], MaxItems(1000)]
+"""A list bounded at 1000 items: ``BoundedList[str]``.
 
-BoundedDict = Annotated[dict[K, V], MaxItems]
-"""Bounded dict type. Use: Annotated[dict[K, V], MaxItems(N)]"""
+Passes the payload-safety check like any ``MaxItems``-bounded list. For another
+bound, write ``Annotated[list[T], MaxItems(N)]``."""
+
+BoundedDict = Annotated[dict[K, V], MaxItems(1000)]
+"""A dict bounded at 1000 entries: ``BoundedDict[str, int]``.
+
+For another bound, write ``Annotated[dict[K, V], MaxItems(N)]``. See
+``BoundedList``."""
+
+JsonScalar = str | int | float | bool | None
+"""One JSON scalar value: a string, number, boolean or null.
+
+Use it where a field would otherwise be ``Any`` but only ever holds a single
+value, such as a sample cell or a diagnostic detail. Payload safety refuses
+``Any``; it accepts ``JsonScalar``, and inside a bounded collection
+(``Annotated[dict[str, JsonScalar], MaxItems(N)]``) for a map of such values."""
 
 TreeSelection = TypeAliasType(
     "TreeSelection", Annotated[dict[str, "TreeSelection"], MaxItems(1000)]
