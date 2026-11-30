@@ -165,7 +165,7 @@ does not scale to the long tail. The SDK now owns all of it:
 | `CoverageRecorder` | The only coverage code that runs inside an app's lineage step. `missing(key, reason)`: this path built nothing, and why (ignored for the verdict if the output shows lineage after all). `partial(...)`: lineage was built but is incomplete or may be wrong. `unusable(...)`: a Process was written that the app knows can't resolve. `note(...)` and `field_missing(...)` for dimensions and per-parent field counts. `save` / `load` carry it to a later step. |
 | `guarded`, `CoverageGuard` | Every recorder method is guarded: the first error stops recording, warns once and is swallowed. Only `Exception` is caught. |
 | `read_run_output` | Reads the NDJSON the app already wrote for publish: entities (`typeName`, `attributes.qualifiedName`) and `Process` / `ColumnProcess` with `arsIdentity` inputs. Gives the asset list, which assets have lineage, the lookup refs with their hash, and field counts per parent. Two streaming passes. |
-| `run_coverage_step` | Output plus recorder in, asset rows, ref rows and a summary out. Never raises: the summary's `coverageStatus` is `OK`, `DEGRADED` (the recorder stopped early; rows still come from the output) or `FAILED`. |
+| `run_coverage_step` | Output plus recorder in, asset rows, ref rows and a summary out. Never raises: the summary's `coverageStatus` is `OK`, `DEGRADED` (rows written but known incomplete: the recorder stopped early, or the step read an incomplete copy of the app's output) or `FAILED`. |
 
 An app declares a `CoverageSpec` as data: which asset types should have lineage and how it shows
 (a Process output, a relationship attribute, or another entity naming the asset), which types are
