@@ -102,6 +102,9 @@ on:
       APP_PUBLISH_TOKEN:
         required: false
         description: "API token for marketplace publish — required when publish=true"
+      TWINGATE_SHARED_KEY:
+        required: false
+        description: "Twingate service-account key (org secret, via `secrets: inherit`). The publish job dials Twingate with it so the marketplace call leaves from the VPN egress Cloudflare admits (backport of cf52d0c6 / FND-5576)."
       SLACK_LEAK_SCAN_WEBHOOK:
         required: false
         description: "Slack incoming-webhook URL (hooks.slack.com) for credential-leak (creds-into-logs) WARNINGS. Org-level secret, passed via `secrets: inherit` — same convention as SLACK_DEP_COOLDOWN_WEBHOOK. Warnings are non-blocking; when unset the Slack ping is skipped. Never receives secret values — only file:line locations."
@@ -1302,6 +1305,28 @@ jobs:
     timeout-minutes: 15
 
     steps:
+      # Backport of cf52d0c6 (FND-5576): home.atlan.com now admits only VPN
+      # egress, so connect Twingate before the marketplace POST. The action is
+      # taken from SDK at cf52d0c6 because this branch predates it.
+      - name: Checkout Twingate action from SDK
+        # ORG_PAT_GITHUB: the caller's GITHUB_TOKEN cannot read other org repos.
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: atlanhq/application-sdk
+          # Pinned to the commit that shipped the publish fix.
+          ref: cf52d0c6df2d650958f2cf25b3e57f2dbea842d5
+          path: .sdk-entrypoint
+          token: ${{ secrets.ORG_PAT_GITHUB }}
+          sparse-checkout: .github/actions/twingate-connect
+          sparse-checkout-cone-mode: false
+
+      - name: Connect to Twingate (marketplace egress)
+        timeout-minutes: 8
+        uses: ./.sdk-entrypoint/.github/actions/twingate-connect
+        with:
+          service-key: ${{ secrets.TWINGATE_SHARED_KEY }}
+          mothership-url: ${{ inputs.base_url }}
+
       - name: Publish version
         env:
           BASE_URL: ${{ inputs.base_url }}
