@@ -157,6 +157,11 @@ class TestRunWithOnlyAFailedAttemptHere:
         The task writes raw rows into ``run_temp_dir()`` and fails, so nothing
         is tracked on success. The sweeper must still see the run and remove
         its scratch directory once Temporal reports it closed.
+
+        A sweep that lands mid-attempt, before the task has written anything,
+        drops the slot without asking Temporal; the wrapper notes the run
+        again when the attempt ends, so the directory written after that
+        sweep is still found.
         """
         import application_sdk.execution._temporal.activities as act_mod
         from application_sdk.app.base import App
@@ -165,10 +170,16 @@ class TestRunWithOnlyAFailedAttemptHere:
         from application_sdk.execution._temporal.activity_utils import run_temp_dir
 
         written: list[Path] = []
+        dropped_mid_attempt: list[bool] = []
 
         class _ScratchFailsHereApp(App):
             @task(timeout_seconds=60, retry_max_attempts=1)
             async def extract(self, input: _FailIn) -> _FailOut:
+                dropped_mid_attempt.append(
+                    await app_base._drop_slot_if_nothing_to_release(
+                        ("wf-failed", "run-failed")
+                    )
+                )
                 raw = Path(run_temp_dir()) / "raw" / "records.json"
                 raw.parent.mkdir(parents=True)
                 raw.write_text('{"row": 1}')
@@ -203,6 +214,7 @@ class TestRunWithOnlyAFailedAttemptHere:
             with pytest.raises(Exception, match="source dropped the connection"):
                 await activity_fn(ctx, _FailIn())
 
+        assert dropped_mid_attempt == [True]
         assert written and written[0].exists()
         scratch = Path(run_scratch_dir(app_name, "wf-failed", "run-failed"))
         assert written[0].is_relative_to(scratch)
@@ -213,4 +225,121 @@ class TestRunWithOnlyAFailedAttemptHere:
         )
 
         assert not scratch.exists()
+        assert app_base._runs_with_app_state() == []
+
+
+class TestSweeperSkipsRunsWithNothingToRelease:
+    async def test_a_slot_with_no_scratch_dir_is_dropped_without_asking_temporal(
+        self,
+    ) -> None:
+        app_base._note_run_on_worker(("wf-a", "run-live"), _APP)
+        temporal = _temporal({"run-live": WorkflowExecutionStatus.RUNNING})
+
+        await credential_sweep.sweep_closed_runs(temporal)
+
+        temporal.get_workflow_handle.assert_not_called()
+        assert app_base._runs_with_app_state() == []
+
+    async def test_a_slot_with_a_scratch_dir_is_asked_about_and_kept_while_open(
+        self,
+    ) -> None:
+        scratch = _scratch_with_untracked_file("wf-a", "run-live")
+        app_base._note_run_on_worker(("wf-a", "run-live"), _APP)
+        temporal = _temporal({"run-live": WorkflowExecutionStatus.RUNNING})
+
+        await credential_sweep.sweep_closed_runs(temporal)
+
+        temporal.get_workflow_handle.assert_called_once()
+        assert scratch.exists()
+        assert app_base._runs_with_app_state() == [("wf-a", "run-live")]
+
+    async def test_a_slot_holding_anything_else_is_asked_about(self) -> None:
+        app_base._note_run_on_worker(("wf-a", "run-live"), _APP)
+        app_base._app_state[("wf-a", "run-live")]["client"] = object()
+        temporal = _temporal({"run-live": WorkflowExecutionStatus.RUNNING})
+
+        await credential_sweep.sweep_closed_runs(temporal)
+
+        temporal.get_workflow_handle.assert_called_once()
+        assert app_base._runs_with_app_state() == [("wf-a", "run-live")]
+
+    async def test_with_cleanup_off_a_scratch_dir_does_not_keep_the_slot(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR", "false")
+        scratch = _scratch_with_untracked_file("wf-a", "run-live")
+        app_base._note_run_on_worker(("wf-a", "run-live"), _APP)
+        temporal = _temporal({"run-live": WorkflowExecutionStatus.RUNNING})
+
+        await credential_sweep.sweep_closed_runs(temporal)
+
+        temporal.get_workflow_handle.assert_not_called()
+        assert scratch.exists()
+        assert app_base._runs_with_app_state() == []
+
+
+class TestShutdownKeepsOpenRunsScratch:
+    async def test_only_closed_runs_lose_their_scratch_dir_at_shutdown(
+        self,
+    ) -> None:
+        done = _scratch_with_untracked_file("wf-a", "run-done")
+        live = _scratch_with_untracked_file("wf-b", "run-live")
+        app_base._note_run_on_worker(("wf-a", "run-done"), _APP)
+        app_base._note_run_on_worker(("wf-b", "run-live"), _APP)
+
+        await credential_sweep.release_all_runs(
+            _temporal(
+                {
+                    "run-done": WorkflowExecutionStatus.COMPLETED,
+                    "run-live": WorkflowExecutionStatus.RUNNING,
+                }
+            )
+        )
+
+        assert not done.exists()
+        assert live.exists()
+        assert app_base._runs_with_app_state() == []
+
+    async def test_without_a_client_every_scratch_dir_is_kept(self) -> None:
+        scratch = _scratch_with_untracked_file("wf-a", "run-done")
+        app_base._note_run_on_worker(("wf-a", "run-done"), _APP)
+
+        await credential_sweep.release_all_runs()
+
+        assert scratch.exists()
+        assert app_base._runs_with_app_state() == []
+
+    async def test_a_run_whose_status_cannot_be_read_keeps_its_scratch_dir(
+        self,
+    ) -> None:
+        scratch = _scratch_with_untracked_file("wf-a", "run-done")
+        app_base._note_run_on_worker(("wf-a", "run-done"), _APP)
+        temporal = mock.Mock()
+        temporal.get_workflow_handle = mock.Mock(side_effect=ConnectionError("down"))
+
+        await credential_sweep.release_all_runs(temporal)
+
+        assert scratch.exists()
+        assert app_base._runs_with_app_state() == []
+
+    async def test_a_status_call_that_hangs_counts_as_open(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import asyncio
+
+        monkeypatch.setattr(credential_sweep, "_SHUTDOWN_STATUS_TIMEOUT_SECONDS", 0.05)
+        scratch = _scratch_with_untracked_file("wf-a", "run-done")
+        app_base._note_run_on_worker(("wf-a", "run-done"), _APP)
+
+        async def _hang() -> None:
+            await asyncio.Event().wait()
+
+        handle = mock.Mock()
+        handle.describe = mock.AsyncMock(side_effect=_hang)
+        temporal = mock.Mock()
+        temporal.get_workflow_handle = mock.Mock(return_value=handle)
+
+        await credential_sweep.release_all_runs(temporal)
+
+        assert scratch.exists()
         assert app_base._runs_with_app_state() == []

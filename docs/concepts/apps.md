@@ -268,7 +268,8 @@ for files a run writes locally, instead of `tempfile.gettempdir()`:
   `cleanup_files` reaches only the worker it runs on, and does not run at all
   when the run is terminated or times out, so every worker that ran one of the
   run's tasks, even one whose attempts all failed, also removes its own copy
-  within about a minute of the run closing, and at shutdown.
+  within about a minute of the run closing. A worker that shuts down removes
+  the copies of runs that have closed and keeps those of runs still open.
 - It is **safe in workflow code**: it is computed from the run's identity with
   string-only `os.path` calls. `tempfile` is refused by the workflow sandbox.
 - It sits under `TEMPORARY_PATH`, so a file under it maps to an object-store key

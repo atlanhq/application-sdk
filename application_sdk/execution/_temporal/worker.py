@@ -382,7 +382,7 @@ class AppWorker:
             with contextlib.suppress(asyncio.CancelledError):
                 await sweeper
         try:
-            await release_all_runs()
+            await release_all_runs(self._worker.client)
         # conformance: ignore[E004] shutdown path; a failed removal is logged and must not block shutdown
         except Exception:
             logger.warning("Releasing run state at shutdown failed", exc_info=True)

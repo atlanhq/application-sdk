@@ -71,14 +71,26 @@ async def sweep_closed_runs(client: Client) -> None:
 
     For each run with credential directories or an app-state slot here that
     Temporal reports closed, removes the directories and releases the slot.
+    A slot with nothing to release (only the App's name, and no scratch
+    directory on this disk) is dropped first, without asking Temporal.
     """
     from application_sdk.app.base import (  # noqa: PLC0415 — circular: app.base imports the execution package
+        _drop_slot_if_nothing_to_release,
         _release_run_state,
         _runs_with_app_state,
     )
 
-    runs = dict.fromkeys([*_runs_with_credential_dirs(), *_runs_with_app_state()])
+    credential_runs = _runs_with_credential_dirs()
+    with_credential_dirs = set(credential_runs)
+    runs = dict.fromkeys([*credential_runs, *_runs_with_app_state()])
     for workflow_id, run_id in runs:
+        run = (workflow_id, run_id)
+        # A slot with nothing to release is dropped without a Temporal call:
+        # every run a worker took any task of holds one, open runs included.
+        if run not in with_credential_dirs and await _drop_slot_if_nothing_to_release(
+            run
+        ):
+            continue
         if await _run_is_closed(client, workflow_id, run_id):
             await _remove_run_credential_dirs((workflow_id, run_id))
             await _release_run_state((workflow_id, run_id))
@@ -90,12 +102,59 @@ async def remove_all_credential_dirs() -> None:
         await _remove_run_credential_dirs(run)
 
 
-async def release_all_runs() -> None:
+#: Bound on asking Temporal, at shutdown, which runs have closed. A run not
+#: answered in time counts as open, so its scratch directory is kept.
+_SHUTDOWN_STATUS_TIMEOUT_SECONDS = 10.0
+
+#: How many of those status calls run at once.
+_SHUTDOWN_STATUS_CONCURRENCY = 20
+
+
+async def _closed_runs(
+    client: Client, runs: list[tuple[str, str]]
+) -> set[tuple[str, str]]:
+    """The *runs* Temporal reports closed, asked concurrently and bounded.
+
+    Any failure to ask, a timeout included, counts as open.
+    """
+    gate = asyncio.Semaphore(_SHUTDOWN_STATUS_CONCURRENCY)
+
+    async def _ask(run: tuple[str, str]) -> bool:
+        async with gate:
+            try:
+                return await _run_is_closed(client, *run)
+            # conformance: ignore[E004] shutdown path; a run whose status cannot be read keeps its scratch directory
+            except Exception:
+                logger.warning(
+                    "Could not read run status at shutdown; keeping the run's "
+                    "scratch directory",
+                    exc_info=True,
+                )
+                return False
+
+    tasks = {run: asyncio.create_task(_ask(run)) for run in runs}
+    if tasks:
+        await asyncio.wait(tasks.values(), timeout=_SHUTDOWN_STATUS_TIMEOUT_SECONDS)
+    closed: set[tuple[str, str]] = set()
+    for run, task in tasks.items():
+        if task.done() and not task.cancelled() and task.result():
+            closed.add(run)
+        else:
+            task.cancel()
+    return closed
+
+
+async def release_all_runs(client: Client | None = None) -> None:
     """Release every run's state on this worker (shutdown).
 
     Removes every credential directory, then releases every app-state slot,
     closing what each holds. Runs after the Temporal worker has stopped, so
     no task on this worker can still be using either.
+
+    A run's scratch directory is removed only when *client* is given and
+    Temporal reports the run closed. An open run's directory is kept: another
+    process on the same disk may still be working in it, and the disk of a
+    restarted container outlives the process.
     """
     from application_sdk.app.base import (  # noqa: PLC0415 — circular: app.base imports the execution package
         _drain_state_releases,
@@ -107,8 +166,10 @@ async def release_all_runs() -> None:
     # A release the stopped sweeper had under way has already taken its slot
     # out of _app_state, so it is finished here, not enumerated below.
     await _drain_state_releases()
-    for run in _runs_with_app_state():
-        await _release_run_state(run)
+    runs = _runs_with_app_state()
+    closed = await _closed_runs(client, runs) if client is not None else set()
+    for run in runs:
+        await _release_run_state(run, keep_scratch_dir=run not in closed)
 
 
 async def run_sweeper(

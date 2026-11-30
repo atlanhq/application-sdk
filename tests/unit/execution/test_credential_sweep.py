@@ -271,6 +271,9 @@ class TestReleaseAppState:
         client = _AsyncClient()
         _seed_slot(("wf-a", "run-live"), atlan=client)
         inner = mock.AsyncMock()
+        # Shutdown asks Temporal which runs closed, to decide whose scratch
+        # directory to remove.
+        inner.client = _client({"run-live": WorkflowExecutionStatus.RUNNING})
         app_worker = AppWorker(
             inner, start_event_params={}, shutdown_drain_delay_seconds=0
         )

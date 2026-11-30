@@ -360,7 +360,11 @@ def create_activity_from_task(
         # Give the run a slot on this worker before the body runs, so the
         # run-state sweeper releases it, scratch directory and all, once the
         # run closes — also when every attempt here fails or is cut off.
-        _note_run_on_worker(_state_run_key(context), context.app_name)
+        # Noted again when the attempt ends: the sweeper drops, without asking
+        # Temporal, a slot that names a run with no scratch directory here, and
+        # one this attempt went on to create must be seen again.
+        state_run = _state_run_key(context)
+        _note_run_on_worker(state_run, context.app_name)
 
         # Create heartbeat controller based on configuration
         carried_details = tuple(context.evicted_heartbeat_details or ())
@@ -739,6 +743,7 @@ def create_activity_from_task(
                     # included.)
                     app_instance._task_context = None
                     app_instance._context = None
+                    _note_run_on_worker(state_run, context.app_name)
 
     # Set type annotations with the actual input/output types from task metadata.
     # This is critical for Temporal to properly deserialize the input dataclass.
