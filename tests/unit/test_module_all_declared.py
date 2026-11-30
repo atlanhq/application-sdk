@@ -99,7 +99,7 @@ def test_no_public_module_lists_a_private_name_in_all() -> None:
         f"{m}: {name}"
         for m in _public_modules()
         for name in _all_names((_PACKAGE_ROOT.parent / m).read_text(encoding="utf-8"))
-        if name.startswith("_") and not name.startswith("__")
+        if name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
     ]
     assert listed == [], f"drop these private names from __all__: {listed}"
 
