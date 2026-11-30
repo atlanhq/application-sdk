@@ -195,7 +195,7 @@ def _validate_interaction_signature(
                 message=(
                     f"@query '{fn_name}' return type must be a subclass of Output, "
                     f"got {return_type!r}. "
-                    f"Define a dataclass that extends Output and annotate the return type."
+                    f"Define a pydantic model that extends Output and annotate the return type."
                 )
             )
 
@@ -205,7 +205,7 @@ def _validate_interaction_signature(
                 message=(
                     f"@update '{fn_name}' must have exactly one parameter besides self "
                     f"(a subclass of Input), got {len(params)}. "
-                    f"Wrap multiple values in a single Input dataclass."
+                    f"Wrap multiple values in a single Input model."
                 )
             )
         param = params[0]
@@ -219,7 +219,7 @@ def _validate_interaction_signature(
                 message=(
                     f"@update '{fn_name}' parameter '{param.name}' must be a subclass "
                     f"of Input, got {input_type!r}. "
-                    f"Define a dataclass that extends Input and use it as the parameter type."
+                    f"Define a pydantic model that extends Input and use it as the parameter type."
                 )
             )
         return_type = hints.get("return")
@@ -232,7 +232,7 @@ def _validate_interaction_signature(
                 message=(
                     f"@update '{fn_name}' return type must be a subclass of Output, "
                     f"got {return_type!r}. "
-                    f"Define a dataclass that extends Output and annotate the return type."
+                    f"Define a pydantic model that extends Output and annotate the return type."
                 )
             )
 

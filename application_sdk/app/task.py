@@ -15,6 +15,7 @@ Tasks support heartbeating for long-running operations:
 - If heartbeats stop, Temporal restarts the activity (default: after 60s)
 """
 
+import inspect
 import math
 import re
 import warnings
@@ -380,6 +381,17 @@ def _validate_task_signature(
     Raises:
         TaskDeclarationError: If the signature is invalid.
     """
+    # Every caller awaits a task, so a plain ``def`` passes every other check
+    # and fails on its first call with a TypeError that names neither the task
+    # nor ``async``. Unwrap first: a sync ``functools.wraps`` wrapper around an
+    # ``async def`` still returns an awaitable.
+    if not inspect.iscoroutinefunction(inspect.unwrap(fn)):
+        fn_name = getattr(fn, "__name__", repr(fn))
+        raise TaskDeclarationError(
+            message=f"Task '{fn_name}' must be declared 'async def'; "
+            "the SDK awaits every task, so a plain 'def' would fail on its "
+            "first call."
+        )
     return validate_contract_signature(
         fn,
         kind="Task",
