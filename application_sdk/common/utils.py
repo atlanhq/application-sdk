@@ -49,6 +49,22 @@ async def download_file_from_upload_response(
         ValueError: If the input is a string that isn't valid JSON, or if
             the ``key`` field is missing from the response.
     """
+    key = _upload_response_key(response)
+    local_path = os.path.join(TEMPORARY_PATH, key)
+    await _download_upload(key, local_path)
+
+    return local_path
+
+
+def _upload_response_key(response: dict | str | BaseModel) -> str:
+    """The object-store key in an upload response, validated.
+
+    Raises:
+        JsonParseError: *response* is a string that isn't valid JSON.
+        ResponseKeyMissingError: The response has no (or an empty) ``key``.
+        ResponseTypeError: *response* is not a dict, JSON string, or a model
+            with a ``key`` field.
+    """
     if isinstance(response, str):
         try:
             response = orjson.loads(response)
@@ -92,8 +108,16 @@ async def download_file_from_upload_response(
             message=f"Unsupported response type: {type(response).__name__}"
         )
 
-    local_path = os.path.join(TEMPORARY_PATH, key)
+    return key
 
+
+async def _download_upload(key: str, local_path: str) -> None:
+    """Download the uploaded file at *key* to *local_path*.
+
+    Raises:
+        ObjectStoreNotConfiguredError: On an api-only install, which has no
+            object store to read from.
+    """
     try:
         from application_sdk.storage.ops import (  # noqa: PLC0415 — lazy: storage.ops imports obstore (heavy Rust ext) at module load, and this module sits on the workflow-sandbox import chain (credentials → here); pinned by the preflight gate's import-hygiene test
             download_file_chunked,
@@ -110,8 +134,6 @@ async def download_file_from_upload_response(
         key=key,
         local_path=local_path,
     )
-
-    return local_path
 
 
 #: name -> (replacement, why). Served by __getattr__ below (PEP 562).
