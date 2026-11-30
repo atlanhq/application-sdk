@@ -72,7 +72,9 @@ def _coerce_expires_at(value: object) -> datetime | None:
             f"expires_at must be an ISO 8601 string or a datetime, "
             f"not {type(value).__name__}"
         )
-    if expiry.tzinfo is None:
+    # A tzinfo whose utcoffset() is None is still naive to Python, and would
+    # make the comparison with datetime.now(UTC) raise TypeError.
+    if expiry.utcoffset() is None:
         expiry = expiry.replace(tzinfo=UTC)
     return expiry
 

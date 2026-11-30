@@ -144,3 +144,40 @@ class TestParseErrors:
         with pytest.raises(CredentialParseError, match="token") as exc:
             registry.parse("leaky", {"token": "hunter2"})
         assert "hunter2" not in str(exc.value)
+
+    def test_custom_validator_message_is_not_quoted(self, registry):
+        """A custom validator's own text can quote the value it rejected."""
+        from pydantic import BaseModel, field_validator
+
+        class Echoing(BaseModel):
+            token: str
+
+            @field_validator("token")
+            @classmethod
+            def _check(cls, value: str) -> str:
+                raise ValueError(f"bad token: {value}")
+
+        registry.register_credential_type(
+            "echoing", Echoing, lambda data: Echoing.model_validate(data)
+        )
+        with pytest.raises(CredentialParseError, match="token: value_error") as exc:
+            registry.parse("echoing", {"token": "hunter2"})
+        assert "hunter2" not in str(exc.value)
+
+    def test_builtin_validator_message_is_kept(self, registry):
+        """The SDK wrote the built-in types' messages, so they stay readable."""
+        with pytest.raises(CredentialParseError, match="must be an ISO 8601 datetime"):
+            registry.parse("bearer_token", {"token": "t", "expires_at": "soon"})
+
+    def test_non_validation_error_is_named_by_type_only(self, registry):
+        class Opaque:
+            pass
+
+        def _parse(data):
+            raise KeyError(f"no field in {data!r}")
+
+        registry.register_credential_type("opaque", Opaque, _parse)
+        with pytest.raises(CredentialParseError, match="parser raised KeyError") as exc:
+            registry.parse("opaque", {"token": "hunter2"})
+        assert "hunter2" not in str(exc.value)
+        assert exc.value.__cause__ is None

@@ -45,7 +45,9 @@ All factory functions accept an optional `store_name` keyword argument (default:
 
 All credential types are frozen Pydantic models.
 
-`expires_at` (bearer, OAuth and their subclasses) is a timezone-aware `datetime`, or `None` when no expiry is known. It accepts an ISO 8601 string or a `datetime` (a naive value is read as UTC); an unparsable value raises when the credential is built, rather than reading as "never expires". `scopes` accepts a list or one space-delimited string. A parse failure raises `CredentialParseError` naming the field and the reason, never the stored value.
+`expires_at` (bearer, OAuth and their subclasses) is a timezone-aware `datetime`, or `None` when no expiry is known. It accepts an ISO 8601 string or a `datetime` (a naive value is read as UTC); an unparsable value raises when the credential is built, rather than reading as "never expires". `scopes` accepts a list or one space-delimited string.
+
+The two entry points raise different exceptions. Resolving a credential (`resolve_credential()`, or the registry's `parse()`) raises `CredentialParseError`; its message names each failing field and the reason, never the stored value, and it chains no cause. Constructing a model directly, such as `BearerTokenCredential(token="t", expires_at="garbage")`, raises pydantic's `ValidationError`, which the built-in models keep free of input values (`hide_input_in_errors`).
 
 ```python
 from application_sdk.credentials import (
