@@ -5,7 +5,7 @@ in renovate-pkl-sync.yaml:
 
   * --regenerate false  -> lock-only, generated artifacts untouched
   * --regenerate true, eval OK   -> artifacts regenerated + committed
-  * --regenerate true, eval fails -> degrade to lock-only, artifacts untouched
+  * --regenerate true, eval fails -> lock-only, artifacts untouched, exit 1 (held)
   * no contract/app.pkl -> skip regeneration (re-resolve only)
   * no contract/PklProject -> whole run is a safe no-op (no pkl, no commit)
   * --no-commit         -> regenerate in-tree but leave staging/commit to caller
@@ -255,7 +255,9 @@ def test_regenerate_eval_failure_falls_back_to_lock_only(repo, monkeypatch):
     monkeypatch.setattr(mod, "run", _make_fake_run(repo, eval_rc=1))
     before = _commit_count(repo)
 
-    assert mod.main(["--regenerate", "true"]) == 0
+    assert (
+        mod.main(["--regenerate", "true"]) == 1
+    )  # held: regeneration did not complete
 
     # Eval failed: generated artifacts must be left untouched (no half state),
     # but the re-resolved lock still commits.
@@ -271,6 +273,27 @@ def test_regenerate_eval_failure_falls_back_to_lock_only(repo, monkeypatch):
             capture_output=True,
             text=True,
         ).stdout
+    )
+
+
+def test_no_commit_eval_failure_holds_the_renovate_bump(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Renovate's postUpgradeTask path (--no-commit). An exit of 0 here let
+    platform automerge land a toolkit pin the contract could not evaluate
+    against, past a red but non-required freshness check (FND-5661). Exit 1
+    fails the task, turns renovate/artifacts red and holds the PR on the
+    required Tests Gate."""
+    monkeypatch.setattr(mod, "run", _make_fake_run(repo, eval_rc=1))
+    before = _commit_count(repo)
+
+    assert mod.main(["--regenerate", "true", "--no-commit"]) == 1
+
+    assert (repo / "app" / "generated" / "manifest.json").read_text() == STALE_MANIFEST
+    assert "0.14.2" in (repo / "contract" / "PklProject.deps.json").read_text()
+    assert _commit_count(repo) == before
+    assert "::error::Contract regeneration did not complete (eval-failed)" in (
+        capsys.readouterr().out
     )
 
 
@@ -362,7 +385,9 @@ def test_regenerate_root_only_with_a_stale_generated_dir_is_lock_only(
     for the app to delete, and the bump degrades to lock-only."""
     monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout="root-only"))
 
-    assert mod.main(["--regenerate", "true"]) == 0
+    assert (
+        mod.main(["--regenerate", "true"]) == 1
+    )  # held: regeneration did not complete
 
     assert (repo / "app" / "generated" / "manifest.json").read_text() == STALE_MANIFEST
     assert not (repo / "atlan.yaml").exists()
@@ -428,7 +453,9 @@ def test_native_swap_refused_when_generated_dir_does_not_match(
     )
     monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout="native"))
 
-    assert mod.main(["--regenerate", "true"]) == 0
+    assert (
+        mod.main(["--regenerate", "true"]) == 1
+    )  # held: regeneration did not complete
 
     gen = repo / "app" / "generated"
     assert (gen / "apache" / "manifest.json").read_text() == STALE_MANIFEST
@@ -518,7 +545,7 @@ def test_post_generate_failure_rolls_back_to_a_lock_only_sync(
     output and commit it. Raw output drops what the step installs (e.g. keys a
     merge.py adds to a manifest), so the swap is rolled back, including
     anything the script wrote before failing, and the sync degrades to
-    lock-only. The sync itself still succeeds."""
+    lock-only. The sync then exits 1 so the bump is held (FND-5661)."""
     (repo / "contract" / "post-generate.sh").write_text(
         "echo half > app/generated/half.py\nexit 3\n"
     )
@@ -526,7 +553,9 @@ def test_post_generate_failure_rolls_back_to_a_lock_only_sync(
     _git(repo, "commit", "-qm", "post-generate")
     monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout=layout))
 
-    assert mod.main(["--regenerate", "true"]) == 0
+    assert (
+        mod.main(["--regenerate", "true"]) == 1
+    )  # held: regeneration did not complete
 
     gen = repo / "app" / "generated"
     assert (gen / "manifest.json").read_text() == STALE_MANIFEST
@@ -963,7 +992,9 @@ def test_multi_root_never_writes_repo_root_files(repo, monkeypatch):
 
 
 def test_multi_root_one_bad_root_does_not_sink_the_others(repo, monkeypatch):
-    """A partial regeneration beats none: the caller diffs the result."""
+    """A partial regeneration still places the good root's output, but it is
+    not a complete regeneration: regenerate() is False (FND-5661, reversed from
+    True) so the freshness gate cannot diff the stale root as clean."""
     _multi_root_contract(repo)
 
     def fake_run(cmd, *, check=False):
@@ -978,9 +1009,45 @@ def test_multi_root_one_bad_root_does_not_sink_the_others(repo, monkeypatch):
 
     monkeypatch.setattr(mod, "run", fake_run)
     monkeypatch.setattr(mod.time, "sleep", lambda _s: None)
-    assert mod.regenerate("contract") is True
+    assert mod.regenerate("contract") is False
     assert (repo / "app" / "generated" / "crawler" / "_input.py").exists()
     assert not (repo / "app" / "generated" / "miner").exists()
+
+
+def test_multi_root_partial_failure_holds_the_renovate_bump(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """One root regenerates and another fails: the good root's output is kept
+    for the PR, but the sync exits 1 and names the stale root, so the bump is
+    held (FND-5661 review). Exiting 0 here left renovate/artifacts green with
+    miner's artifacts stale."""
+    _multi_root_contract(repo)
+
+    def fake_run(
+        cmd: list[str], *, check: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        if cmd[0] == "pkl" and cmd[1] == "eval":
+            if Path(cmd[-1]).stem == "miner":
+                return subprocess.CompletedProcess(cmd, 1, "", "boom")
+            out = Path(cmd[cmd.index("-m") + 1])
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "_input.py").write_text("ok = 1\n")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if cmd[0] == "pkl":
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if cmd[0] == "uvx":
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.run(cmd, check=check, text=True, capture_output=True)
+
+    monkeypatch.setattr(mod, "run", fake_run)
+    monkeypatch.setattr(mod.time, "sleep", lambda _s: None)
+
+    assert mod.main(["--regenerate", "true", "--no-commit"]) == 1
+
+    assert (repo / "app" / "generated" / "crawler" / "_input.py").exists()
+    out = capsys.readouterr().out
+    assert "::error::Contract regeneration did not complete" in out
+    assert "not regenerated: miner.pkl" in out
 
 
 def test_no_roots_at_all_is_still_a_skip(repo):
