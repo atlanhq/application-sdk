@@ -1,4 +1,5 @@
-"""Every fleet App-token mint is scoped, or is a reviewed exemption (FND-4902).
+"""Every fleet App-token mint is scoped, or is a reviewed exemption (FND-4902,
+FND-5240).
 
 ``actions/create-github-app-token`` grants, by default, every permission the
 App holds; with ``owner`` set and no ``repositories``, it grants them on every
@@ -8,18 +9,18 @@ stopped the next copy.
 
 Two rules, each with its own exemption table:
 
-* **Permissions.** Every mint sets at least one ``permission-*`` input.
-  ``UNSCOPED_PERMISSIONS`` is the baseline that predates this guard. It may only
-  shrink: scoping a mint without removing its entry fails
-  :func:`test_exemptions_are_not_stale`, and a new unscoped mint fails
-  :func:`test_mint_requests_permissions`.
+* **Permissions.** Every mint sets at least one ``permission-*`` input, with
+  no exemptions: :func:`test_mint_requests_permissions` fails an unscoped one.
+  ``PERMISSIONS`` pins each mint's exact set, so widening or narrowing one
+  shows up here as well as in the workflow. The mints that predated the guard
+  were scoped in FND-5240.
 * **Repositories.** A mint that sets ``owner`` sets ``repositories``.
   (``owner`` and ``repositories`` both unset scopes the token to the current
   repository, which is already narrow.) ``OWNER_WIDE`` lists the mints that
   need fleet reach, each with the reason a reviewer accepted.
 
-``READ_ONLY_FLEET`` pins the permission sets of the owner-wide dashboards that
-only read the fleet. An under-scoped token fails at the first API call, so each
+``READ_ONLY_FLEET`` pins the permission sets of the owner-wide mints that only
+read the fleet. An under-scoped token fails at the first API call, so each
 set is exactly what the job's scripts call; the workflow comments name the
 endpoint behind every permission.
 
@@ -46,47 +47,6 @@ APP_TOKEN_ACTION = "actions/create-github-app-token@"
 
 Key = tuple[str, str, str]
 Step = dict[str, Any]
-
-#: Mints with no ``permission-*`` input when this guard landed. Shrink only:
-#: scope the mint (the narrowest permissions its consumers call), then delete
-#: its line here.
-UNSCOPED_PERMISSIONS: frozenset[Key] = frozenset(
-    {
-        ("build-and-publish-app.yaml", "leak-scan", "app-token"),
-        ("build-and-publish-app.yaml", "app-deployment-dispatcher", "app-token"),
-        ("build-and-scan.yaml", "security-gate", "app-token"),
-        ("capability-manifest-regen.yaml", "regen", "app-token"),
-        ("check-dapr-version.yaml", "sync", "fleet-token"),
-        ("conformance-publish.yml", "fan-out", "app-token"),
-        ("conformance-release.yml", "open-release-pr", "app-token"),
-        ("conformance-resync.yml", "resync", "app-token"),
-        ("contract-toolkit-publish.yml", "fan-out", "app-token"),
-        ("contract-toolkit-release.yml", "open-release-pr", "app-token"),
-        ("e2e-callback-watchdog.yml", "sweep", "checks-app-token"),
-        ("harbor-release.yaml", "build", "app-token"),
-        ("pull_request.yaml", "trivy-container", "app-token"),
-        ("pull_request.yaml", "build-sdk-base-image", "app-token"),
-        ("pull_request.yaml", "connector-tests", "app-token"),
-        ("pull_request.yaml", "connector-tests", "checks-app-token"),
-        ("pull_request.yaml", "sdr-k8s-e2e", "app-token"),
-        ("release-version-bump.yaml", "bump-version", "app-token"),
-        ("release-version-bump.yaml", "publish", "app-token"),
-        ("release.yaml", "bump-version", "app-token"),
-        ("renovate-dashboard.yaml", "renovate-dashboard", "app-token"),
-        ("renovate-rebase-conflicted.yaml", "rebase", "app-token"),
-        ("renovate.yaml", "discover", "app-token"),
-        ("renovate.yaml", "renovate", "app-token"),
-        ("review-approval-reconcile.yml", "reconcile", "app-token"),
-        ("sdk-tests-reusable.yaml", "unit", "app-token"),
-        ("stale.yml", "stale", "app-token"),
-        ("tag-and-publish.yaml", "release", "app-token"),
-        ("tag-and-publish.yaml", "fan-out", "app-token"),
-        ("tag-and-release.yaml", "create-release", "app-token"),
-        ("tests-reusable.yaml", "report-to-sdk", "app-token"),
-        ("trivy-container.yaml", "build", "app-token"),
-        ("vuln-reconcile-on-release.yml", "reconcile", "fleet-token"),
-    }
-)
 
 #: Mints with ``owner`` and no ``repositories``: the token reaches every repo
 #: in the installation. Each needs fleet reach it can only learn at run time.
@@ -130,7 +90,7 @@ OWNER_WIDE: dict[Key, str] = {
     ),
 }
 
-#: Owner-wide dashboards that only read the fleet: their exact permissions.
+#: Owner-wide mints that only read the fleet: their exact permissions.
 #: Each value is ``read``; metadata read is always granted and not listed.
 READ_ONLY_FLEET: dict[Key, frozenset[str]] = {
     ("actions-cost-report.yaml", "report", "app-token"): frozenset(
@@ -143,6 +103,192 @@ READ_ONLY_FLEET: dict[Key, frozenset[str]] = {
         {"actions", "contents"}
     ),
     ("prune-dashboard-repo.yaml", "prune", "app-token"): frozenset({"contents"}),
+    ("renovate.yaml", "discover", "app-token"): frozenset({"contents"}),
+    ("renovate-rebase-conflicted.yaml", "rebase", "app-token"): frozenset(
+        {"contents", "pull-requests"}
+    ),
+}
+
+
+#: Every mint's exact ``permission-*`` set, so a permission added to or dropped
+#: from a mint is a reviewed change here as well as in the workflow. Each set was
+#: traced to the calls its job makes; the mint's comment names them (FND-5240).
+#: Values are ``read`` or ``write``; metadata read is always granted.
+PERMISSIONS: dict[Key, dict[str, str]] = {
+    ("actions-cost-report.yaml", "report", "app-token"): {
+        "actions": "read",
+        "checks": "read",
+        "contents": "read",
+    },
+    ("actions/scoped-private-deps-token/action.yaml", "runs", "git-deps-token"): {
+        "contents": "read"
+    },
+    ("build-and-publish-app.yaml", "app-deployment-dispatcher", "app-token"): {
+        "contents": "write"
+    },
+    ("build-and-publish-app.yaml", "certify", "app-token"): {"contents": "read"},
+    ("build-and-publish-app.yaml", "leak-scan", "app-token"): {"contents": "read"},
+    ("build-and-scan.yaml", "security-gate", "app-token"): {"contents": "read"},
+    ("capability-manifest-regen.yaml", "commit", "app-token"): {"contents": "write"},
+    ("capability-manifest-regen.yaml", "regen", "app-token"): {"contents": "read"},
+    ("check-dapr-version.yaml", "sync", "fleet-token"): {
+        "contents": "write",
+        "issues": "write",
+        "pull-requests": "write",
+    },
+    ("conformance-publish.yml", "fan-out", "app-token"): {
+        "actions": "write",
+        "contents": "read",
+    },
+    ("conformance-release.yml", "open-release-pr", "app-token"): {
+        "contents": "write",
+        "issues": "write",
+        "pull-requests": "write",
+    },
+    ("conformance-resync.yml", "resync", "app-token"): {
+        "contents": "write",
+        "pull-requests": "write",
+        "workflows": "write",
+    },
+    ("conformance-reusable.yaml", "suite", "git-deps-token"): {"contents": "read"},
+    ("connector-reviewer-reusable.yaml", "review", "app"): {
+        "actions": "read",
+        "contents": "read",
+        "issues": "write",
+        "pull-requests": "write",
+        "statuses": "write",
+    },
+    ("contract-toolkit-publish.yml", "fan-out", "app-token"): {
+        "actions": "write",
+        "contents": "read",
+    },
+    ("contract-toolkit-release.yml", "open-release-pr", "app-token"): {
+        "contents": "write",
+        "issues": "write",
+        "pull-requests": "write",
+    },
+    ("e2e-callback-watchdog.yml", "sweep", "checks-app-token"): {
+        "checks": "write",
+        "pull-requests": "read",
+    },
+    ("e2e-tests-reusable.yaml", "build-host-image", "build-token"): {
+        "contents": "read"
+    },
+    ("e2e-tests-reusable.yaml", "build-host-image", "host-token"): {"contents": "read"},
+    ("e2e-tests-reusable.yaml", "lease-tenant", "host-lease-token"): {
+        "contents": "write"
+    },
+    ("e2e-tests-reusable.yaml", "lease-tenant", "host-runs-token"): {"actions": "read"},
+    ("e2e-tests-reusable.yaml", "prepare-host-image", "build-token"): {
+        "contents": "read"
+    },
+    ("e2e-tests-reusable.yaml", "prepare-host-image", "host-token"): {
+        "contents": "read"
+    },
+    ("e2e-tests-reusable.yaml", "prepare-tenant", "host-token"): {"contents": "read"},
+    ("e2e-tests-reusable.yaml", "release-tenant", "host-lease-token"): {
+        "contents": "write"
+    },
+    ("gate-enforcement-dashboard.yaml", "gate-enforcement", "app-token"): {
+        "actions": "read",
+        "checks": "read",
+        "contents": "read",
+        "pull-requests": "read",
+        "statuses": "read",
+    },
+    ("harbor-release.yaml", "build", "app-token"): {"contents": "read"},
+    ("lens.yml", "review", "app"): {
+        "actions": "read",
+        "contents": "read",
+        "issues": "write",
+        "pull-requests": "write",
+        "statuses": "write",
+    },
+    ("prune-dashboard-repo.yaml", "prune", "app-token"): {"contents": "read"},
+    ("pull_request.yaml", "build-sdk-base-image", "app-token"): {"contents": "read"},
+    ("pull_request.yaml", "connector-tests", "app-token"): {"actions": "write"},
+    ("pull_request.yaml", "connector-tests", "checks-app-token"): {"checks": "write"},
+    ("pull_request.yaml", "sdr-k8s-e2e", "app-token"): {"actions": "write"},
+    ("pull_request.yaml", "trivy-container", "app-token"): {"contents": "read"},
+    ("release-version-bump.yaml", "bump-version", "app-token"): {
+        "contents": "read",
+        "issues": "write",
+        "pull-requests": "write",
+    },
+    ("release-version-bump.yaml", "publish", "app-token"): {
+        "contents": "write",
+        "issues": "write",
+        "pull-requests": "write",
+    },
+    ("release.yaml", "bump-version", "app-token"): {
+        "contents": "read",
+        "issues": "write",
+        "pull-requests": "write",
+    },
+    ("renovate-branch-fixup.yaml", "publish", "app-token"): {"contents": "write"},
+    ("renovate-dashboard.yaml", "renovate-dashboard", "app-token"): {
+        "checks": "read",
+        "contents": "write",
+        "pull-requests": "write",
+        "statuses": "read",
+    },
+    ("renovate-rebase-conflicted.yaml", "rebase", "app-token"): {
+        "contents": "read",
+        "pull-requests": "read",
+    },
+    ("renovate.yaml", "discover", "app-token"): {"contents": "read"},
+    ("renovate.yaml", "renovate", "app-token"): {
+        "administration": "read",
+        "checks": "read",
+        "contents": "write",
+        "issues": "write",
+        "members": "read",
+        "pull-requests": "write",
+        "statuses": "write",
+        "vulnerability-alerts": "read",
+    },
+    ("review-approval-reconcile.yml", "reconcile", "app-token"): {
+        "checks": "read",
+        "contents": "read",
+        "issues": "read",
+        "pull-requests": "write",
+        "statuses": "read",
+    },
+    ("sdk-tests-reusable.yaml", "unit", "app-token"): {
+        "contents": "read",
+        "pull-requests": "write",
+    },
+    ("stale.yml", "stale", "app-token"): {
+        "actions": "write",
+        "issues": "write",
+        "pull-requests": "write",
+    },
+    ("tag-and-publish.yaml", "fan-out", "app-token"): {
+        "actions": "write",
+        "contents": "read",
+    },
+    ("tag-and-publish.yaml", "release", "app-token"): {"contents": "write"},
+    ("tag-and-release.yaml", "create-release", "app-token"): {"contents": "write"},
+    ("test-commands-reusable.yaml", "command", "app-token"): {"actions": "write"},
+    ("tests-reusable.yaml", "report-to-sdk", "app-token"): {
+        "checks": "write",
+        "contents": "read",
+    },
+    ("trivy-container.yaml", "build", "app-token"): {"contents": "read"},
+    ("update-fleet-dashboards.yaml", "fleet-dashboards", "app-token"): {
+        "actions": "read",
+        "contents": "read",
+    },
+    ("vuln-reconcile-on-release.yml", "reconcile", "fleet-token"): {
+        "contents": "write",
+        "issues": "write",
+        "pull-requests": "write",
+    },
+    ("vuln-triage.yml", "triage", "app"): {
+        "contents": "write",
+        "issues": "write",
+        "pull-requests": "write",
+    },
 }
 
 
@@ -216,13 +362,32 @@ def test_mints_found() -> None:
 
 @pytest.mark.parametrize("key", sorted(ALL), ids=lambda k: ":".join(k))
 def test_mint_requests_permissions(key: Key) -> None:
-    if key in UNSCOPED_PERMISSIONS:
-        pytest.skip("pre-FND-4902 baseline")
     assert permissions(ALL[key]), (
         f"{key}: the mint sets no permission-* input, so the token carries "
         "every permission the App holds. Request only what its consumers call "
-        "(FND-4902)."
+        "(FND-4902, FND-5240)."
     )
+
+
+@pytest.mark.parametrize("key", sorted(ALL), ids=lambda k: ":".join(k))
+def test_mint_permissions_are_pinned(key: Key) -> None:
+    assert key in PERMISSIONS, (
+        f"{key}: add the mint's exact permission set to PERMISSIONS, after "
+        "tracing it to the calls the job makes."
+    )
+    assert permissions(ALL[key]) == PERMISSIONS[key], (
+        f"{key}: the mint requests {permissions(ALL[key])}, PERMISSIONS pins "
+        f"{PERMISSIONS[key]}. Change both together, with the reason."
+    )
+
+
+def test_pinned_permissions_are_well_formed() -> None:
+    stale = sorted(k for k in PERMISSIONS if k not in ALL)
+    assert not stale, f"PERMISSIONS entries for mints that no longer exist: {stale}"
+    for key, granted in PERMISSIONS.items():
+        assert granted, f"{key}: an empty set grants every permission the App holds"
+        assert set(granted.values()) <= {"read", "write"}, f"{key}: {granted}"
+        assert "metadata" not in granted, f"{key}: metadata is always granted"
 
 
 @pytest.mark.parametrize("key", sorted(ALL), ids=lambda k: ":".join(k))
@@ -237,15 +402,9 @@ def test_owner_mint_names_repositories(key: Key) -> None:
 
 
 def test_exemptions_are_not_stale() -> None:
-    """Every exemption names a mint that still needs it; the tables only shrink."""
-    stale_permissions = sorted(
-        k for k in UNSCOPED_PERMISSIONS if k not in ALL or permissions(ALL[k])
-    )
+    """Every exemption names a mint that still needs it; the table only shrinks."""
     stale_owner_wide = sorted(
         k for k in OWNER_WIDE if k not in ALL or not is_owner_wide(ALL[k])
-    )
-    assert not stale_permissions, (
-        f"UNSCOPED_PERMISSIONS entries no longer needed: {stale_permissions}"
     )
     assert not stale_owner_wide, (
         f"OWNER_WIDE entries no longer needed: {stale_owner_wide}"

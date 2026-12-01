@@ -114,6 +114,11 @@ jobs:
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
+          # reconcile_allowlist.py: contents: pushes the allowlist branch through the
+          # checkout's credential; pull-requests + issues: gh pr create and its label
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
 
       # ref: main (not the release tag) so the fresh scan reflects main and the
       # allowlist-removal PR bases cleanly on main. Releases are cut from main,

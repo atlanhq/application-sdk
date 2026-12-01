@@ -83,6 +83,11 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: application-sdk
+          # contents: update_changelog.py's compare and commits reads. pull-requests +
+          # issues: upsert_release_pr.py's gh pr list/create/edit, gh label create.
+          permission-contents: read
+          permission-pull-requests: write
+          permission-issues: write
 
       - name: Generate changelog
         id: changelog
