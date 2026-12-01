@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import threading
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -496,7 +496,7 @@ class TestTelemetryNeverChangesTheOutcome:
         assert sizing_inputs_module._current_inputs.get() is None
 
 
-_NOW = datetime(2026, 1, 1, 12, 0, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 1, 1, 12, 0, 0, tzinfo=UTC)
 
 
 class TestWalkBudget:
@@ -552,7 +552,7 @@ class TestWalkIsolation:
 
     async def test_no_time_left_skips_the_walk(self, mock_next):
         info = MockActivityInfo(
-            started_time=datetime.now(timezone.utc) - timedelta(seconds=5),
+            started_time=datetime.now(UTC) - timedelta(seconds=5),
             start_to_close_timeout=timedelta(seconds=5),
         )
         trace = ContainerTrace(peak_memory_bytes=1024, peak_source="poll")

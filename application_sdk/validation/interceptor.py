@@ -74,9 +74,10 @@ contract-sourced.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, ClassVar, Final, Iterable, Iterator, Mapping
+from typing import TYPE_CHECKING, Any, ClassVar, Final
 
 from application_sdk.constants import ARTIFACT_VALIDATION_MODE_ENV
 from application_sdk.contracts.types import asset_artifact_marker
@@ -149,7 +150,7 @@ ARTIFACT_SIDES: Final[frozenset[str]] = frozenset(
 # ---------------------------------------------------------------------------
 
 
-def _app_metadata(app_name: str) -> "AppMetadata | None":
+def _app_metadata(app_name: str) -> AppMetadata | None:
     """The registered app's metadata, or ``None`` when it cannot be looked up.
 
     One guarded lookup for both build-time resolvers below, so they cannot come to
@@ -595,7 +596,7 @@ def _blocked_error(
 # ---------------------------------------------------------------------------
 
 
-def _walk(data: Any) -> Iterator["NamedFileRef"]:
+def _walk(data: Any) -> Iterator[NamedFileRef]:
     """The persist/materialise walk, re-used rather than re-implemented."""
     from application_sdk.storage.file_ref_sync import (  # noqa: PLC0415 — circular: storage/__init__.py loads sibling modules
         iter_named_file_refs,
@@ -604,7 +605,7 @@ def _walk(data: Any) -> Iterator["NamedFileRef"]:
     return iter_named_file_refs(data)
 
 
-def _unique(named: Iterable["NamedFileRef"]) -> Iterator["NamedFileRef"]:
+def _unique(named: Iterable[NamedFileRef]) -> Iterator[NamedFileRef]:
     """Drop references that would emit an identical row for an identical scan.
 
     Identity is ``(owner, field, artifact)``, where the artifact is the local path
@@ -631,7 +632,7 @@ def _unique(named: Iterable["NamedFileRef"]) -> Iterator["NamedFileRef"]:
         yield item
 
 
-def _source_for(item: "NamedFileRef", *, entrypoint: str) -> "SchemaSource":
+def _source_for(item: NamedFileRef, *, entrypoint: str) -> SchemaSource:
     """Which declaration this reference is checked against.
 
     Read off the contract field, never inferred from the storage path — path-shape
@@ -665,7 +666,7 @@ def _source_for(item: "NamedFileRef", *, entrypoint: str) -> "SchemaSource":
 
 
 async def _report_for(
-    item: "NamedFileRef", *, entrypoint: str, boundary: bool
+    item: NamedFileRef, *, entrypoint: str, boundary: bool
 ) -> ArtifactValidationReport:
     """Resolve one reference to exactly one report.
 
@@ -750,7 +751,7 @@ async def _model_report(
 
 
 def _no_local_artifact(
-    source: "SchemaSource", *, boundary: bool
+    source: SchemaSource, *, boundary: bool
 ) -> ArtifactValidationReport:
     """The outcome for a reference carrying no local artifact to scan.
 

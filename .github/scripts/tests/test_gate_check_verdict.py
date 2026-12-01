@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import json
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import gate_check_verdict as gcv
@@ -34,7 +34,7 @@ from pr_test_command import GitHub, GitHubError
 REPO = "atlanhq/atlan-example-app"
 SHA = "a96a27b0000000000000000000000000000000aa"
 EXPECTED = ["tests.yaml", "checks.yml"]
-REQUESTED = datetime(2026, 10, 13, 12, 30, tzinfo=timezone.utc)
+REQUESTED = datetime(2026, 10, 13, 12, 30, tzinfo=UTC)
 
 
 def _iso(minute: int) -> str:
@@ -282,7 +282,7 @@ def _gate(
     return run
 
 
-VERDICT_AT = datetime(2026, 10, 13, 12, 40, tzinfo=timezone.utc)
+VERDICT_AT = datetime(2026, 10, 13, 12, 40, tzinfo=UTC)
 
 
 class TestSettle:
@@ -386,7 +386,7 @@ class TestFindRequest:
         ]
         request, requested_at = gcv.find_request(rows)
         assert request == FORCE_AGAIN
-        assert requested_at == datetime(2026, 10, 13, 12, 47, tzinfo=timezone.utc)
+        assert requested_at == datetime(2026, 10, 13, 12, 47, tzinfo=UTC)
 
     def test_an_undated_request_settles_nothing(self) -> None:
         undated = dict(REQUEST, created_at=None)
@@ -515,7 +515,7 @@ class TestRerunAfterFailure:
         request, requested_at = gcv.find_request(rows)
         assert request is not None
         assert request["target_url"] == FORCE_AGAIN["target_url"]
-        assert requested_at == datetime(2026, 10, 13, 12, 47, tzinfo=timezone.utc)
+        assert requested_at == datetime(2026, 10, 13, 12, 47, tzinfo=UTC)
         # The next callback waits on the second force's own runs (checks.yml
         # has none since it was made), never on the first force's passing one.
         api.writes.clear()

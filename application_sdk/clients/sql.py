@@ -1413,7 +1413,7 @@ class BaseSQLClient(ClientInterface):
         in_use = threading.Lock()
         handle = CancelHandle()
         read = _CancellableRead(handle, self.cancel_cursor)
-        opened: list["Connection"] = []
+        opened: list[Connection] = []
 
         def _holding_connection(func: Callable[..., T]) -> Callable[..., T]:
             @functools.wraps(func)  # keeps the callee's name for run_in_thread's label

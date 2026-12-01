@@ -31,8 +31,9 @@ Output structure:
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Dict, List, Optional, Set
+from typing import Any
 
 import orjson
 
@@ -73,12 +74,11 @@ def create_incremental_diff(
     transformed_dir: Path,
     incremental_diff_dir: Path,
     table_scope: TableScope,
-    previous_state_dir: Optional[Path] = None,
+    previous_state_dir: Path | None = None,
     conn: DuckDBConnection = None,
     copy_workers: int = 3,
-    get_backfill_tables_fn: Optional[
-        Callable[[Path, Optional[Path]], Optional[Set[str]]]
-    ] = None,
+    get_backfill_tables_fn: Callable[[Path, Path | None], set[str] | None]
+    | None = None,
 ) -> IncrementalDiffResult:
     """Create incremental-diff folder with changed and deleted assets from this run.
 
@@ -109,14 +109,14 @@ def create_incremental_diff(
     # ------------------------------------------------------------------
     # Step 1: Identify changed tables (CREATED/UPDATED) and backfill tables
     # ------------------------------------------------------------------
-    backfill_tables: Set[str] = set()
+    backfill_tables: set[str] = set()
     if get_backfill_tables_fn is not None:
         backfill_tables = (
             get_backfill_tables_fn(transformed_dir, previous_state_dir) or set()
         )
 
-    changed_tables: Set[str] = set()
-    updated_tables: Set[str] = set()
+    changed_tables: set[str] = set()
+    updated_tables: set[str] = set()
     for qn in iter_scope_table_qns(table_scope):
         state = get_table_state(table_scope, qn)
         if state in (TableState.CREATED, TableState.UPDATED):
@@ -223,12 +223,12 @@ def create_incremental_diff(
 
 def _detect_deletions(
     previous_state_dir: Path,
-    current_table_qns: Set[str],
-    updated_table_qns: Set[str],
+    current_table_qns: set[str],
+    updated_table_qns: set[str],
     current_column_dir: Path,
     delete_dir: Path,
     conn: DuckDBConnection = None,
-) -> Dict[str, int]:
+) -> dict[str, int]:
     """Detect deleted tables and columns by comparing previous vs current state.
 
     Deletion detection covers two scenarios:
@@ -248,7 +248,7 @@ def _detect_deletions(
     Returns:
         Dictionary with tables_deleted and columns_deleted counts
     """
-    counts: Dict[str, int] = {"tables_deleted": 0, "columns_deleted": 0}
+    counts: dict[str, int] = {"tables_deleted": 0, "columns_deleted": 0}
 
     prev_table_dir = previous_state_dir.joinpath(EntityType.TABLE.value)
     if not prev_table_dir.exists():
@@ -343,7 +343,7 @@ def _detect_deletions(
 
 def _detect_deleted_columns_for_tables(
     previous_state_dir: Path,
-    table_qns: Set[str],
+    table_qns: set[str],
     delete_column_dir: Path,
     chunk_idx: int = 0,
     conn: DuckDBConnection = None,
@@ -430,7 +430,7 @@ def _detect_deleted_columns_for_tables(
 def _detect_deleted_columns_for_updated_tables(
     previous_state_dir: Path,
     current_column_dir: Path,
-    updated_table_qns: Set[str],
+    updated_table_qns: set[str],
     delete_column_dir: Path,
     chunk_idx: int = 1,
     conn: DuckDBConnection = None,
@@ -462,7 +462,7 @@ def _detect_deleted_columns_for_updated_tables(
     if not prev_col_files:
         return 0
 
-    current_col_files: List[Path] = []
+    current_col_files: list[Path] = []
     if current_column_dir.exists():
         current_col_files = list(current_column_dir.glob("*.json"))
 
@@ -562,7 +562,7 @@ def _write_metadata(
         incremental_diff_dir: Path to incremental-diff directory
         result: IncrementalDiffResult with entity counts
     """
-    metadata: Dict[str, Any] = {
+    metadata: dict[str, Any] = {
         "is_incremental": result.is_incremental,
         "tables_created": result.tables_created,
         "tables_updated": result.tables_updated,
@@ -593,10 +593,10 @@ def _write_metadata(
 def _filter_entities_by_qualified_names(
     source_dir: Path,
     dest_dir: Path,
-    valid_qualified_names: Set[str],
+    valid_qualified_names: set[str],
     start_chunk_idx: int = 0,
     conn: DuckDBConnection = None,
-) -> Optional[int]:
+) -> int | None:
     """Filter entities (tables, schemas, etc.) by qualified name using DuckDB COPY TO.
 
     Args:
@@ -674,9 +674,9 @@ def _filter_entities_by_qualified_names(
 def _filter_columns_by_tables(
     source_dir: Path,
     dest_dir: Path,
-    valid_table_qns: Set[str],
+    valid_table_qns: set[str],
     conn: DuckDBConnection = None,
-) -> Optional[int]:
+) -> int | None:
     """Filter columns by parent table using DuckDB COPY TO.
 
     Args:

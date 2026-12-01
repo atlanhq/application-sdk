@@ -13,8 +13,8 @@ import re
 import shutil
 import subprocess
 import tomllib
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence
 
 import check_pyright_baseline as cpb
 import pytest

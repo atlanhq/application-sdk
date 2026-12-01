@@ -23,7 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import connector_reviewer.github as reviewer_github
@@ -553,7 +553,7 @@ def test_rerun_uses_the_gate_check_rerun(monkeypatch: pytest.MonkeyPatch) -> Non
     argv = ["rerun", "--repo", "o/r", "--sha", HEAD, "--context", STATUS_CONTEXT]
     assert rg.main([*argv, "--creator", APP, "--at", "2026-11-25T10:00:00Z"]) == 0
     assert calls and calls[0][:2] == ("o/r", HEAD)
-    assert calls[0][2] == datetime(2026, 11, 25, 10, tzinfo=timezone.utc)
+    assert calls[0][2] == datetime(2026, 11, 25, 10, tzinfo=UTC)
     calls.clear()
     assert rg.main([*argv, "--creator", "someone"]) == 0
     assert calls == []

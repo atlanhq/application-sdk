@@ -29,8 +29,8 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 #: Files the test step writes on purpose, matched against the path git prints.
 ALLOWED_PATHS = frozenset({"coverage.xml", ".coverage"})

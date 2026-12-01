@@ -135,7 +135,7 @@ COMMIT_MESSAGE_LOCK_ONLY = (
 )
 
 
-def run(cmd: list[str], *, check: bool = False) -> "subprocess.CompletedProcess[str]":
+def run(cmd: list[str], *, check: bool = False) -> subprocess.CompletedProcess[str]:
     """Run a subprocess. Single seam so tests can stub pkl/ruff and let git run
     for real against a throwaway repo."""
     return subprocess.run(cmd, check=check, text=True)
@@ -143,7 +143,7 @@ def run(cmd: list[str], *, check: bool = False) -> "subprocess.CompletedProcess[
 
 def run_capture(
     cmd: list[str], *, check: bool = False
-) -> "subprocess.CompletedProcess[str]":
+) -> subprocess.CompletedProcess[str]:
     """Run a subprocess and capture its output: the seam for the git queries
     whose stdout or exit code the sync reads (snapshot, rollback, staging), so
     tests can stub or fault-inject them the same way they stub ``run``."""

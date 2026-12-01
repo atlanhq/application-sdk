@@ -18,7 +18,7 @@ __all__ = [
 ]
 
 
-def create_local_store(root_path: str | Path) -> "LocalStore":
+def create_local_store(root_path: str | Path) -> LocalStore:
     """Create a ``LocalStore`` rooted at *root_path*.
 
     Creates the directory (and any parents) if it does not already exist.
@@ -36,7 +36,7 @@ def create_local_store(root_path: str | Path) -> "LocalStore":
     return LocalStore(prefix=str(path.resolve()))
 
 
-def create_memory_store() -> "MemoryStore":
+def create_memory_store() -> MemoryStore:
     """Create an in-memory store suitable for unit tests.
 
     Returns:

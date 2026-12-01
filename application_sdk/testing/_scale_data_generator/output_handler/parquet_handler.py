@@ -1,5 +1,5 @@
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 import pyarrow.parquet as pq
 
@@ -19,7 +19,7 @@ class ParquetFormatHandler(OutputFormatHandler):
         self.file_handlers[table_name] = {"records": [], "path": file_path}
 
     def write_record(
-        self, table_name: str, record: Dict[str, Any], is_last: bool = False
+        self, table_name: str, record: dict[str, Any], is_last: bool = False
     ) -> None:
         if table_name not in self.file_handlers:
             self.initialize_file(table_name)

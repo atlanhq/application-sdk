@@ -67,10 +67,10 @@ import os
 import sys
 import urllib.request
 from collections import defaultdict
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Callable, Optional, Sequence
 from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -112,7 +112,7 @@ class Delta:
     current: int
 
     @property
-    def change(self) -> Optional[float]:
+    def change(self) -> float | None:
         """Fractional growth; None when last week had nothing to grow from."""
         if self.previous == 0:
             return None
@@ -230,7 +230,7 @@ def _delta_table(title: str, rows: list, top: int) -> list:
 class Comparison:
     weeks: Weeks
     repos: list
-    fleet_size: Optional[int]
+    fleet_size: int | None
     total: Delta
     workflows: list
     jobs: list
@@ -240,7 +240,7 @@ class Comparison:
     min_minutes: int
 
     @property
-    def fleet_factor(self) -> Optional[float]:
+    def fleet_factor(self) -> float | None:
         if not self.fleet_size or not self.repos:
             return None
         return self.fleet_size / len(self.repos)
@@ -250,7 +250,7 @@ def compare(
     runs: list,
     jobs: list,
     weeks: Weeks,
-    fleet_size: Optional[int],
+    fleet_size: int | None,
     threshold: float,
     min_minutes: int,
     selected: Sequence[str] = (),
@@ -424,7 +424,7 @@ def write_dashboard(c: Comparison, out_dir: Path, top: int, collected_at: str) -
 # ── Slack ───────────────────────────────────────────────────────────────────
 
 
-def slack_message(c: Comparison, run_url: Optional[str]) -> dict:
+def slack_message(c: Comparison, run_url: str | None) -> dict:
     w = c.weeks
     lines = [
         f":rotating_light: *Actions billed minutes grew more than "
@@ -460,7 +460,7 @@ def _post_json(url: str, body: dict) -> int:
 
 
 def notify(
-    c: Comparison, webhook: str, run_url: Optional[str], post: PostFn = _post_json
+    c: Comparison, webhook: str, run_url: str | None, post: PostFn = _post_json
 ) -> bool:
     """Post the regression alert. True when Slack accepted it.
 
@@ -522,7 +522,7 @@ def _finite_float(text: str) -> float:
 
 
 def main(
-    argv: Optional[list] = None,
+    argv: list | None = None,
     post: PostFn = _post_json,
     scan: Callable[[argparse.Namespace, Weeks, Path], int] = _scan,
 ) -> int:
@@ -560,7 +560,7 @@ def main(
 
     report_dir = args.report_dir
     if report_dir is None:
-        today = args.today or datetime.now(timezone.utc).date()
+        today = args.today or datetime.now(UTC).date()
         report_dir = args.out_dir / "report"
         code = scan(args, weeks_before(today), report_dir)
         if code != 0:
@@ -587,7 +587,7 @@ def main(
         comparison,
         args.out_dir,
         args.top,
-        datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
 
     if not comparison.regressions:

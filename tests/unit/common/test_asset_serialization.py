@@ -9,7 +9,7 @@ published unmapped source rows as entities and reported SUCCESS.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from unittest.mock import patch
@@ -665,7 +665,7 @@ class TestOrjsonDefault:
         assert out["attributes"] == {"rows": 42.0, "blob": "bin"}
 
     def test_datetime_needs_no_default(self):
-        stamp = datetime(2026, 9, 15, 12, 0, tzinfo=timezone.utc)
+        stamp = datetime(2026, 9, 15, 12, 0, tzinfo=UTC)
 
         out = orjson.loads(entity_bytes({"attributes": {"created": stamp}}))
 

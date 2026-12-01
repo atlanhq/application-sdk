@@ -37,7 +37,7 @@ import os
 import re
 import subprocess
 import sys
-from typing import Callable, Optional
+from collections.abc import Callable
 
 # (args) -> (returncode, stdout, stderr). Same seam shape as
 # sweep_dashboard_repos.py. The exit code is part of the contract: a discovery
@@ -185,7 +185,7 @@ def is_fleet_name(repo: str, name_pattern: str = DEFAULT_NAME_PATTERN) -> bool:
     return re.match(name_pattern, repo.split("/", 1)[-1]) is not None
 
 
-def read_renovate_config(repo: str, run: RunFn = _run_gh) -> Optional[str]:
+def read_renovate_config(repo: str, run: RunFn = _run_gh) -> str | None:
     """The repo's default-branch renovate.json as text, or None if it has none.
 
     A 404 is a real "no renovate.json" and returns None. Every other failure
@@ -313,7 +313,7 @@ def discover_fleet(
     return fleet
 
 
-def main(argv: Optional[list] = None, run: RunFn = _run_gh) -> int:
+def main(argv: list | None = None, run: RunFn = _run_gh) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

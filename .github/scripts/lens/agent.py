@@ -333,7 +333,7 @@ def place(ws: Workspace, bundle: Bundle, raw: dict[str, Any]) -> Finding | None:
 
 def calibrate(
     found: list[Finding],
-    limits: "AgentLimits",
+    limits: AgentLimits,
     ws: Workspace | None = None,
     added: PRAdditions | None = None,
 ) -> tuple[list[Finding], list[str]]:

@@ -131,7 +131,7 @@ class RedisCapacityPool:
         max_permits: Maximum total permits across all holders.
     """
 
-    def __init__(self, redis_client: "Redis", max_permits: int = 20) -> None:
+    def __init__(self, redis_client: Redis, max_permits: int = 20) -> None:
         self._redis = redis_client
         self._max_permits = max_permits
 

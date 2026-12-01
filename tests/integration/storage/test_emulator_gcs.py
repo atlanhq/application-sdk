@@ -35,6 +35,7 @@ Marked ``storage_emulator``. Local (storage-testbench + nginx ETag proxy):
 from __future__ import annotations
 
 import os
+from datetime import UTC
 
 import pytest
 
@@ -56,12 +57,12 @@ _BUCKET = os.environ.get("GCS_EMULATOR_BUCKET", "sdk-emulator-test")
 
 def _anonymous_credential():
     """A static no-op GCS credential — test-only, for the unauthenticated emulator."""
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     def _provider():
         return {
             "token": "emulator-anonymous",
-            "expires_at": datetime(2999, 1, 1, tzinfo=timezone.utc),
+            "expires_at": datetime(2999, 1, 1, tzinfo=UTC),
         }
 
     return _provider

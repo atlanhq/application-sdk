@@ -103,7 +103,7 @@ import sys
 import time
 from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
@@ -898,7 +898,7 @@ def sweep(
     earned an attempt), the one `atlan-ci` request, and the classification of
     anything that did not land.
     """
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     approver_token = os.environ.get("APPROVER_TOKEN", "")
     outcomes: list[Outcome] = []
     quota_checked = False

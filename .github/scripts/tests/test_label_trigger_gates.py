@@ -36,8 +36,9 @@ Two layers of guard here, because each catches what the other cannot:
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any
 from unittest import mock
 
 import pr_test_command

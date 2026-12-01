@@ -13,8 +13,8 @@ import json
 import re
 import subprocess
 import tomllib
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Callable, Sequence
 
 import check_ann401_baseline as cab
 import pytest

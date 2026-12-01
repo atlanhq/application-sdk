@@ -9,7 +9,7 @@ results-store failure ever failing the run.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from types import SimpleNamespace
 from unittest import mock
 
@@ -66,7 +66,7 @@ class TestOrphanedAttemptEmission:
         dead_attempt = SimpleNamespace(
             attempt=1,
             start_to_close_timeout=timedelta(seconds=60),
-            started_time=datetime.now(timezone.utc) - timedelta(seconds=300),
+            started_time=datetime.now(UTC) - timedelta(seconds=300),
         )
         with (
             mock.patch(f"{_GATE}.activity.info", return_value=dead_attempt),
@@ -143,7 +143,7 @@ class TestLiveAttemptStillEmits:
         live_attempt = SimpleNamespace(
             attempt=1,
             start_to_close_timeout=timedelta(seconds=60),
-            started_time=datetime.now(timezone.utc),
+            started_time=datetime.now(UTC),
         )
         with (
             mock.patch(f"{_GATE}.activity.info", return_value=live_attempt),
@@ -167,7 +167,7 @@ class TestLiveAttemptStillEmits:
         near_deadline = SimpleNamespace(
             attempt=1,
             start_to_close_timeout=timedelta(seconds=60),
-            started_time=datetime.now(timezone.utc) - timedelta(seconds=55),
+            started_time=datetime.now(UTC) - timedelta(seconds=55),
         )
         with (
             mock.patch(f"{_GATE}.activity.info", return_value=near_deadline),
@@ -239,7 +239,7 @@ class TestCancelledAttemptSuppression:
         inside_deadline = SimpleNamespace(
             attempt=1,
             start_to_close_timeout=timedelta(seconds=60),
-            started_time=datetime.now(timezone.utc),
+            started_time=datetime.now(UTC),
         )
         with (
             mock.patch(f"{_GATE}.activity.info", return_value=inside_deadline),
@@ -263,7 +263,7 @@ class TestCancelledAttemptSuppression:
             naive = SimpleNamespace(
                 attempt=1,
                 start_to_close_timeout=timedelta(seconds=60),
-                started_time=datetime.now(timezone.utc).replace(tzinfo=None)
+                started_time=datetime.now(UTC).replace(tzinfo=None)
                 - timedelta(seconds=age_seconds),
             )
             with mock.patch(f"{_GATE}.activity.info", return_value=naive):
@@ -285,7 +285,7 @@ class TestCancelledAttemptSuppression:
         incident = SimpleNamespace(
             attempt=1,
             start_to_close_timeout=timedelta(seconds=155),
-            started_time=datetime.now(timezone.utc) - timedelta(seconds=158.2),
+            started_time=datetime.now(UTC) - timedelta(seconds=158.2),
         )
         with (
             mock.patch(f"{_GATE}.activity.info", return_value=incident),
@@ -318,7 +318,7 @@ class TestAnAbandonedAttemptWritesNothingAnywhere:
         dead_attempt = SimpleNamespace(
             attempt=1,
             start_to_close_timeout=timedelta(seconds=60),
-            started_time=datetime.now(timezone.utc) - timedelta(seconds=300),
+            started_time=datetime.now(UTC) - timedelta(seconds=300),
         )
         with (
             mock.patch(f"{_GATE}.activity.info", return_value=dead_attempt),
@@ -335,7 +335,7 @@ class TestAnAbandonedAttemptWritesNothingAnywhere:
         inside_deadline = SimpleNamespace(
             attempt=1,
             start_to_close_timeout=timedelta(seconds=60),
-            started_time=datetime.now(timezone.utc),
+            started_time=datetime.now(UTC),
         )
         with (
             mock.patch(f"{_GATE}.activity.info", return_value=inside_deadline),
@@ -358,7 +358,7 @@ class TestAnAbandonedAttemptWritesNothingAnywhere:
         dead_attempt = SimpleNamespace(
             attempt=1,
             start_to_close_timeout=timedelta(seconds=60),
-            started_time=datetime.now(timezone.utc) - timedelta(seconds=300),
+            started_time=datetime.now(UTC) - timedelta(seconds=300),
         )
         with (
             mock.patch(f"{_GATE}.activity.info", return_value=dead_attempt),
@@ -385,7 +385,7 @@ class TestAnAbandonedAttemptWritesNothingAnywhere:
         dead_attempt = SimpleNamespace(
             attempt=1,
             start_to_close_timeout=timedelta(seconds=60),
-            started_time=datetime.now(timezone.utc) - timedelta(seconds=300),
+            started_time=datetime.now(UTC) - timedelta(seconds=300),
         )
         with (
             mock.patch(f"{_GATE}.activity.info", return_value=dead_attempt),

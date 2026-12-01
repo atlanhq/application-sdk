@@ -34,7 +34,7 @@ import argparse
 import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import libcst as cst
@@ -91,7 +91,7 @@ class RunResult:
         """Return a JSON-serialisable representation of the result."""
         d = asdict(self)
         d["todos_inserted"] = self.todos_inserted
-        d["generated_at"] = datetime.now(tz=timezone.utc).isoformat()
+        d["generated_at"] = datetime.now(tz=UTC).isoformat()
         return d
 
     def write_report(self, path: Path) -> None:

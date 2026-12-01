@@ -5,13 +5,13 @@ example integration tests. Copy and modify for your connector.
 """
 
 import os
-from typing import Any, Dict
+from typing import Any
 
 import pytest
 
 
 @pytest.fixture(scope="module")
-def example_credentials() -> Dict[str, Any]:
+def example_credentials() -> dict[str, Any]:
     """Provide example credentials for testing.
 
     Returns:
@@ -27,7 +27,7 @@ def example_credentials() -> Dict[str, Any]:
 
 
 @pytest.fixture(scope="module")
-def example_metadata() -> Dict[str, Any]:
+def example_metadata() -> dict[str, Any]:
     """Provide example metadata configuration.
 
     Returns:
@@ -40,7 +40,7 @@ def example_metadata() -> Dict[str, Any]:
 
 
 @pytest.fixture(scope="module")
-def example_connection() -> Dict[str, Any]:
+def example_connection() -> dict[str, Any]:
     """Provide example connection configuration.
 
     Returns:

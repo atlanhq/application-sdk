@@ -79,9 +79,11 @@ import sys
 import tempfile
 import tomllib
 from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from pathlib import Path
-from typing import AbstractSet, Callable, Mapping, Sequence, cast
+from typing import cast
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = ".github/scripts"

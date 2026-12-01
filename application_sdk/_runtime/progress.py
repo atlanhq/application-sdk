@@ -547,7 +547,7 @@ _progress_tracker: ContextVar[ProgressTracker | None] = ContextVar(
 #: after the block exits, would then suppress its own auto-hold with no declared
 #: hold left to cover it. Naming the hold makes the mark falsifiable: the token
 #: is either still open on that tracker or it is not.
-_declared_hold: ContextVar[tuple["ProgressTracker", int] | None] = ContextVar(
+_declared_hold: ContextVar[tuple[ProgressTracker, int] | None] = ContextVar(
     "declared_hold", default=None
 )
 

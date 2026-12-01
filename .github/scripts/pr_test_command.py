@@ -97,9 +97,9 @@ import re
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
-from typing import Callable
 from urllib.parse import quote
 
 #: A cheap first filter on the comment's ``author_association``. It is a

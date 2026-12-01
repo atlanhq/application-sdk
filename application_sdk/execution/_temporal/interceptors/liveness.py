@@ -21,7 +21,8 @@ opt-in idle-timestamp window; see ``ATLAN_WORKER_LIVENESS_MAX_IDLE_SECONDS``.
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from collections.abc import Callable
+from typing import Any
 
 from temporalio.worker import (
     ActivityInboundInterceptor,

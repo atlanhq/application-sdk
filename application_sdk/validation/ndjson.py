@@ -54,10 +54,11 @@ reached. :meth:`NdjsonValidator.validate` splits them.
 from __future__ import annotations
 
 import re
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time
 from pathlib import Path
-from typing import Callable, Final, Mapping
+from typing import Final
 
 import orjson
 

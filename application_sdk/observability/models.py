@@ -5,7 +5,7 @@ Separated from metrics_adaptor.py to avoid circular dependencies.
 """
 
 from dataclasses import dataclass
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from application_sdk.contracts.base import SerializableEnum
 
@@ -42,9 +42,9 @@ class MetricRecord:
     name: str
     value: float
     type: MetricType  # counter, gauge, histogram
-    labels: Dict[str, Any]
-    description: Optional[str] = None
-    unit: Optional[str] = None
+    labels: dict[str, Any]
+    description: str | None = None
+    unit: str | None = None
 
     @property
     def otel_description(self) -> str:
@@ -81,8 +81,8 @@ class TraceRecord:
     name: str
     kind: str  # SERVER, CLIENT, INTERNAL, etc.
     status_code: str  # OK, ERROR, etc.
-    attributes: Dict[str, Any]
+    attributes: dict[str, Any]
     duration_ms: float
-    parent_span_id: Optional[str] = None
-    status_message: Optional[str] = None
-    events: Optional[List[Dict[str, Any]]] = None
+    parent_span_id: str | None = None
+    status_message: str | None = None
+    events: list[dict[str, Any]] | None = None

@@ -16,8 +16,8 @@ pass every one through to real git.
 from __future__ import annotations
 
 import subprocess
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Callable, Sequence
 
 import check_pyright_baseline as cpb
 import check_uv_lock

@@ -19,8 +19,8 @@ reason, on the line directly above its opening fence:
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
-from typing import Iterator
 
 #: The marker, shown in failure messages.
 LEGACY_MARKER = "<!-- legacy-example: <reason> -->"

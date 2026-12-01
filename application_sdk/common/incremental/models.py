@@ -7,7 +7,7 @@ metadata extraction workflows.
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Any, Dict, List, Optional, Set, Union
+from typing import Any
 
 from pydantic import BaseModel, Field, SkipValidation
 
@@ -68,8 +68,8 @@ class TableState(StrEnum):
 class ConnectionInfo(BaseModel):
     """Connection information for the database."""
 
-    connection_name: Optional[str] = None
-    connection_qualified_name: Optional[str] = None
+    connection_name: str | None = None
+    connection_qualified_name: str | None = None
 
 
 class WorkflowMetadata(BaseModel):
@@ -118,29 +118,27 @@ class WorkflowMetadata(BaseModel):
     upload_concurrency: int = Field(default=4, alias="upload-concurrency", gt=0)
 
     # Filters (kept with hyphens as they come from Argo)
-    include_filter: Optional[Union[Dict[str, Any], str]] = Field(
+    include_filter: dict[str, Any] | str | None = Field(
         default=None, alias="include-filter"
     )
-    exclude_filter: Optional[Union[Dict[str, Any], str]] = Field(
+    exclude_filter: dict[str, Any] | str | None = Field(
         default=None, alias="exclude-filter"
     )
-    temp_table_regex: Optional[str] = Field(default="", alias="temp-table-regex")
-    extraction_method: Optional[str] = Field(
-        default="direct", alias="extraction-method"
-    )
+    temp_table_regex: str | None = Field(default="", alias="temp-table-regex")
+    extraction_method: str | None = Field(default="direct", alias="extraction-method")
 
     # Runtime state (set during workflow execution)
-    marker_timestamp: Optional[str] = None
-    next_marker_timestamp: Optional[str] = None
+    marker_timestamp: str | None = None
+    next_marker_timestamp: str | None = None
     current_state_available: bool = False
-    current_state_path: Optional[str] = None
-    current_state_s3_prefix: Optional[str] = None
+    current_state_path: str | None = None
+    current_state_s3_prefix: str | None = None
     current_state_json_count: int = 0
     current_state_files: int = 0
 
     # Incremental diff state (set during write_current_state)
-    incremental_diff_path: Optional[str] = None
-    incremental_diff_s3_prefix: Optional[str] = None
+    incremental_diff_path: str | None = None
+    incremental_diff_s3_prefix: str | None = None
     incremental_diff_files: int = 0
 
     model_config = {
@@ -176,15 +174,15 @@ class TableScope(BaseModel):
         state_counts: Internal cache of state counts (CREATED/UPDATED/NO CHANGE)
     """
 
-    table_qualified_names: Set[str] = Field(default_factory=set)
+    table_qualified_names: set[str] = Field(default_factory=set)
     # SkipValidation: a StatesStore is a structural type — an Rdict in
     # production, a dict in tests — so there is no class to isinstance-check.
     table_states: SkipValidation[StatesStore] = Field(
         default_factory=create_states_db,
         exclude=True,
     )
-    tables_with_extracted_columns: Set[str] = Field(default_factory=set)
-    state_counts: Dict[str, int] = Field(default_factory=dict, exclude=True)
+    tables_with_extracted_columns: set[str] = Field(default_factory=set)
+    state_counts: dict[str, int] = Field(default_factory=dict, exclude=True)
 
     model_config = {
         "arbitrary_types_allowed": True,  # Allow Rdict type
@@ -260,22 +258,22 @@ class IncrementalWorkflowArgs(BaseModel):
         chunk_size: Size of chunks for processing
     """
 
-    workflow_id: Optional[str] = None
-    workflow_run_id: Optional[str] = None
-    output_prefix: Optional[str] = None
-    output_path: Optional[str] = None
+    workflow_id: str | None = None
+    workflow_run_id: str | None = None
+    output_prefix: str | None = None
+    output_path: str | None = None
     connection: ConnectionInfo = Field(default_factory=ConnectionInfo)
     metadata: WorkflowMetadata = Field(default_factory=WorkflowMetadata)
 
     # Runtime fields
-    application_name: Optional[str] = None
-    typename: Optional[str] = None
-    file_names: Optional[List[str]] = None
-    chunk_start: Optional[int] = None
-    chunk_size: Optional[int] = None
+    application_name: str | None = None
+    typename: str | None = None
+    file_names: list[str] | None = None
+    chunk_start: int | None = None
+    chunk_size: int | None = None
 
     # Pass through credentials without modeling (security)
-    credentials: Optional[Dict[str, Any]] = None
+    credentials: dict[str, Any] | None = None
 
     model_config = {
         "extra": "allow",  # Allow extra fields for forward compatibility

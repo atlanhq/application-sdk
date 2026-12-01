@@ -452,7 +452,7 @@ Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPol
 
 - **Deprecated:** generate_workflow_class is deprecated; use create_worker (application_sdk.execution), which builds every App's workflow classes, instead of calling it from an app. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.app.base import generate_workflow_class`
-- **Signature:** `generate_workflow_class(app_cls: 'type[App]', ep: 'EntryPointMetadata', workflow_name: str | None = None)`
+- **Signature:** `generate_workflow_class(app_cls: type[App], ep: EntryPointMetadata, workflow_name: str | None = None)`
 - **Summary:** Generate a Temporal workflow class for one entry point.
 - **Defined in:** `application_sdk/execution/_temporal/app_workflow.py`
 
@@ -683,7 +683,7 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 
 - **Import:** `from application_sdk.clients import BaseClient`
 - **Also importable from:** `application_sdk.clients.base`
-- **Signature:** `class BaseClient(credentials: dict[str, Any] = {}, http_headers: HeaderTypes = {})`
+- **Signature:** `class BaseClient(credentials: dict[str, Any] | None = None, http_headers: HeaderTypes | None = None)`
 - **Summary:** Base client for non-SQL based applications.
 - **Defined in:** `application_sdk/clients/base.py`
 
@@ -2449,7 +2449,7 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 
 - **Deprecated:** download_current_state is deprecated; use CurrentStateStore.probe() to learn whether state exists, and CurrentStateStore.materialize() into a run-scoped directory only when its files are needed — will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.common.incremental.state.state_reader import download_current_state`
-- **Signature:** `download_current_state(connection_qualified_name: str, application_name: str = '') -> Tuple[Path, str, bool, int]`
+- **Signature:** `download_current_state(connection_qualified_name: str, application_name: str = '') -> tuple[Path, str, bool, int]`
 - **Summary:** Download the committed current-state snapshot to the connection's fixed directory.
 - **Defined in:** `application_sdk/common/incremental/state/state_reader.py`
 
@@ -6473,7 +6473,7 @@ Task/workflow execution — retry, heartbeat, sandbox, AppWorker, Temporal clien
 - **Deprecated:** needs_lock has no effect: create_worker registers neither the lock interceptor nor the lock activities, so a decorated task runs with no concurrency limit. Remove the decorator; it will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.execution import needs_lock`
 - **Also importable from:** `application_sdk.execution.decorators`
-- **Signature:** `needs_lock(max_locks: int = 5, lock_name: Optional[str] = None)`
+- **Signature:** `needs_lock(max_locks: int = 5, lock_name: str | None = None)`
 - **Summary:** Deprecated and has no effect: ``create_worker`` registers no lock interceptor — removed in v4.0.0.
 - **Defined in:** `application_sdk/execution/decorators.py`
 
@@ -7785,7 +7785,7 @@ Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, Capaci
 #### `is_single_store`
 
 - **Import:** `from application_sdk.infrastructure.context import is_single_store`
-- **Signature:** `is_single_store(storage: 'ObjectStore | None', upstream_storage: 'ObjectStore | None') -> bool`
+- **Signature:** `is_single_store(storage: ObjectStore | None, upstream_storage: ObjectStore | None) -> bool`
 - **Summary:** ``True`` when these two handles are one object store.
 - **Defined in:** `application_sdk/infrastructure/context.py`
 
@@ -8538,7 +8538,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `setup_tracer_provider`
 
 - **Import:** `from application_sdk.observability.traces_adaptor import setup_tracer_provider`
-- **Signature:** `setup_tracer_provider() -> Optional[trace.TracerProvider]`
+- **Signature:** `setup_tracer_provider() -> trace.TracerProvider | None`
 - **Summary:** Install the process-wide OpenTelemetry tracer provider, once.
 - **Defined in:** `application_sdk/observability/traces_adaptor.py`
 
@@ -9440,7 +9440,7 @@ FastAPI server, MCP integration, middleware, health endpoint
 
 - **Import:** `from application_sdk.server.mcp import MCPServer`
 - **Also importable from:** `application_sdk.server.mcp.server`
-- **Signature:** `class MCPServer(application_name: str, instructions: Optional[str] = None)`
+- **Signature:** `class MCPServer(application_name: str, instructions: str | None = None)`
 - **Summary:** MCP Server using FastMCP with FastAPI mounting capability.
 - **Defined in:** `application_sdk/server/mcp/server.py`
 
@@ -13837,7 +13837,7 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 
 - **Deprecated:** configuration_strategy is deprecated; use a strategy built from your app's own config model instead — no SDK code or test uses this module. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.testing.hypothesis.strategies.outputs.statestore import configuration_strategy`
-- **Signature:** `configuration_strategy(draw) -> Dict[str, Any]`
+- **Signature:** `configuration_strategy(draw) -> dict[str, Any]`
 - **Summary:** Deprecated: build a strategy from your app's own config model.
 - **Defined in:** `application_sdk/testing/hypothesis/strategies/outputs/statestore.py`
 
@@ -13853,7 +13853,7 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 
 - **Deprecated:** credentials_strategy is deprecated; use a strategy built from your app's own credential model instead — no SDK code or test uses this module. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.testing.hypothesis.strategies.outputs.statestore import credentials_strategy`
-- **Signature:** `credentials_strategy(draw) -> Dict[str, Any]`
+- **Signature:** `credentials_strategy(draw) -> dict[str, Any]`
 - **Summary:** Deprecated: build a strategy from your app's own credential model.
 - **Defined in:** `application_sdk/testing/hypothesis/strategies/outputs/statestore.py`
 
@@ -15100,7 +15100,7 @@ Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan reco
 
 - **Deprecated:** application_sdk.transformers.common.utils.get_yaml_query_template_path_mappings is deprecated; use application_sdk.common.yaml_templates.yaml_template_paths instead, which resolves only your app's template directory (copy any SDK default template you rely on into it) — will be removed in v4.0. Do not use in new code.
 - **Import:** `from application_sdk.transformers.common.utils import get_yaml_query_template_path_mappings`
-- **Signature:** `get_yaml_query_template_path_mappings(custom_templates_path: Optional[str] = None, ...)`
+- **Signature:** `get_yaml_query_template_path_mappings(custom_templates_path: str | None = None, ...)`
 - **Summary:** Map each data asset (TABLE, COLUMN, …) to its YAML query template path.
 - **Defined in:** `application_sdk/transformers/common/utils.py`
 
@@ -15314,7 +15314,7 @@ Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus 
 
 - **Import:** `from application_sdk.validation import artifact_enforcement`
 - **Also importable from:** `application_sdk.validation.artifacts`
-- **Signature:** `artifact_enforcement(report: 'ArtifactValidationReport', *, enforce: bool)`
+- **Signature:** `artifact_enforcement(report: ArtifactValidationReport, *, enforce: bool)`
 - **Summary:** What the app's posture does with one report — the single decision site.
 - **Defined in:** `application_sdk/validation/artifacts.py`
 
@@ -15627,7 +15627,7 @@ Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus 
 
 - **Import:** `from application_sdk.validation import ArtifactDeclaration`
 - **Also importable from:** `application_sdk.validation.artifacts`
-- **Signature:** `ArtifactDeclaration`
+- **Signature:** `ArtifactDeclaration: TypeAlias`
 - **Summary:** Tagged union of what a :class:`~application_sdk.validation.protocols.SchemaSource`
 - **Defined in:** `application_sdk/validation/artifacts.py`
 
@@ -15659,7 +15659,7 @@ Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus 
 
 - **Import:** `from application_sdk.validation import ArtifactFieldTypeExtended`
 - **Also importable from:** `application_sdk.validation.artifacts`
-- **Signature:** `ArtifactFieldTypeExtended`
+- **Signature:** `ArtifactFieldTypeExtended: TypeAlias`
 - **Summary:** Additive extension. Declarations use this, so a member can be declared before
 - **Defined in:** `application_sdk/validation/artifacts.py`
 
@@ -15766,7 +15766,7 @@ Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus 
 #### `FieldPathStep`
 
 - **Import:** `from application_sdk.validation.artifacts import FieldPathStep`
-- **Signature:** `FieldPathStep`
+- **Signature:** `FieldPathStep: TypeAlias`
 - **Summary:** One step of a parsed path: a member name, or :data:`ELEMENT_STEP`.
 - **Defined in:** `application_sdk/validation/artifacts.py`
 

@@ -606,7 +606,7 @@ def test_git_queries_go_through_the_run_capture_seam(
 
     def failing(
         cmd: list[str], *, check: bool = False
-    ) -> "subprocess.CompletedProcess[str]":
+    ) -> subprocess.CompletedProcess[str]:
         seen.append(cmd)
         raise subprocess.CalledProcessError(128, cmd)
 

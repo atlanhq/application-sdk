@@ -1,7 +1,7 @@
 import json
 import os
 import uuid
-from typing import Any, Dict, List
+from typing import Any
 
 import pytest
 
@@ -14,13 +14,13 @@ def resources_dir():
 
 
 @pytest.fixture
-def raw_data(resources_dir: str) -> Dict[str, Any]:
+def raw_data(resources_dir: str) -> dict[str, Any]:
     with open(os.path.join(resources_dir, "raw_databases.json")) as f:
         return json.load(f)
 
 
 @pytest.fixture
-def expected_data(resources_dir: str) -> Dict[str, Any]:
+def expected_data(resources_dir: str) -> dict[str, Any]:
     with open(os.path.join(resources_dir, "transformed_databases.json")) as f:
         return json.load(f)
 
@@ -31,9 +31,9 @@ def transformer():
 
 
 def assert_attributes(
-    transformed_data: Dict[str, Any],
-    expected_db: Dict[str, Any],
-    attributes: List[str],
+    transformed_data: dict[str, Any],
+    expected_db: dict[str, Any],
+    attributes: list[str],
     is_custom: bool = False,
 ):
     attr_type = "customAttributes" if is_custom else "attributes"
@@ -45,8 +45,8 @@ def assert_attributes(
 
 def test_database_transformation(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
+    raw_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ):
     """Test the transformation of raw database metadata"""
 

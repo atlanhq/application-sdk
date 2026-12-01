@@ -11,7 +11,7 @@ import json
 import re
 from datetime import date
 from pathlib import Path
-from typing import NoReturn, Optional
+from typing import NoReturn
 
 import pytest
 import sdk_consumer_staleness_audit as audit
@@ -196,7 +196,7 @@ def test_bucket_boundaries(days, bucket):
 
 def _commit(
     date_s: str,
-    login: Optional[str] = None,
+    login: str | None = None,
     kind: str = "User",
     name: str = "Dev",
     message: str = "feat: work\n\nbody",
@@ -392,7 +392,7 @@ def test_open_prs_pages_past_a_window_full_of_bot_prs():
             ],
         },
     }
-    seen: list[Optional[str]] = []
+    seen: list[str | None] = []
 
     def run(args: list[str]) -> tuple[int, str, str]:
         after = next((a.split("=", 1)[1] for a in args if a.startswith("after=")), None)
@@ -455,7 +455,7 @@ def test_mark_sweeps_discounts_org_wide_commits_and_prs():
     assert "org-wide sweep" in rows[1].action_reason
 
 
-def _fake_org(fail_tree_for: Optional[str] = None):
+def _fake_org(fail_tree_for: str | None = None):
     repo_list = [
         {
             "name": "atlan-live-app",

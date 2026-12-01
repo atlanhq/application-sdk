@@ -1,5 +1,5 @@
 import csv
-from typing import Any, Dict
+from typing import Any
 
 from .base import OutputFormatHandler
 
@@ -9,7 +9,7 @@ class CsvFormatHandler(OutputFormatHandler):
 
     def __init__(self, output_dir: str) -> None:
         super().__init__(output_dir)
-        self._writers: Dict[str, csv.DictWriter] = {}
+        self._writers: dict[str, csv.DictWriter] = {}
 
     def initialize_file(self, table_name: str) -> None:
         file_path = self.get_file_path(table_name)
@@ -18,7 +18,7 @@ class CsvFormatHandler(OutputFormatHandler):
         )
 
     def write_record(
-        self, table_name: str, record: Dict[str, Any], is_last: bool = False
+        self, table_name: str, record: dict[str, Any], is_last: bool = False
     ) -> None:
         if table_name not in self.file_handlers:
             self.initialize_file(table_name)

@@ -43,7 +43,7 @@ import argparse
 import json
 import os
 import sys
-from typing import Optional, TypedDict, cast
+from typing import TypedDict, cast
 
 #: Mirrors conformance.renovate.models.Category.LOCK_MAINTENANCE. A literal for
 #: the same reason as renovate_refusal_alarm.py: this runs as a bare `python3`,
@@ -64,7 +64,7 @@ class StalePR(TypedDict):
     blockingReason: str
 
 
-def _load(path: str) -> Optional[dict[str, object]]:
+def _load(path: str) -> dict[str, object] | None:
     """Parse one JSON object, or None if it is missing or malformed."""
     try:
         with open(path, encoding="utf-8") as handle:
@@ -136,7 +136,7 @@ def _describe(pr: StalePR) -> str:
     )
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--out-dir",
