@@ -274,39 +274,44 @@ def _enable_atlan_upload() -> bool:
     )
 
 
-def _disk_full_class() -> type[DiskFullError]:
-    """The disk-full class for this worker: who owns its local volume.
-
-    On a Self-Deployed Runtime agent the volume is the customer's host, so the
-    failure routes to them; on a hosted worker it is the platform's. Read at
-    raise time, so both raise sites in this module agree.
+def is_sdr_worker() -> bool:
+    """Whether this worker is a Self-Deployed Runtime agent: the secret store,
+    the local volume and their identities are the customer's.
 
     SDR is :data:`application_sdk.constants.ENABLE_ATLAN_UPLOAD` *and* a
     worker that hands off across the boundary. An in-cluster worker whose
     upstream store aliases its deployment store (``single_store``) is
     platform-owned even with the flag set: startup only warns about that
-    wiring and runs on, so the flag alone would hand a platform volume to the
+    wiring and runs on, so the flag alone would hand a platform resource to the
     customer. With no infrastructure context yet the topology is unknown and
     the flag decides.
     """
-    from application_sdk.errors import DiskFullError, SdrDiskFullError  # noqa: PLC0415
-
     if not _enable_atlan_upload():
-        return DiskFullError
+        return False
     try:
         from application_sdk.infrastructure.context import (  # noqa: PLC0415 — cold path: the infrastructure package loads the Dapr clients
             get_infrastructure,
         )
     except ModuleNotFoundError as exc:
         # The API host ships this module without the worker's infrastructure;
-        # it never runs as an SDR agent, so its volume is the platform's.
+        # it never runs as an SDR agent.
         if not worker_only_missing(exc):
             raise
-        return DiskFullError
+        return False
     infra = get_infrastructure()
-    if infra is not None and infra.single_store:
-        return DiskFullError
-    return SdrDiskFullError
+    return infra is None or not infra.single_store
+
+
+def _disk_full_class() -> type[DiskFullError]:
+    """The disk-full class for this worker: who owns its local volume.
+
+    On a Self-Deployed Runtime agent the volume is the customer's host, so the
+    failure routes to them; on a hosted worker it is the platform's. Read at
+    raise time, so both raise sites in this module agree.
+    """
+    from application_sdk.errors import DiskFullError, SdrDiskFullError  # noqa: PLC0415
+
+    return SdrDiskFullError if is_sdr_worker() else DiskFullError
 
 
 def _disk_full_error(
