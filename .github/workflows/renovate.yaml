@@ -170,8 +170,9 @@ jobs:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
-          # Renovate's documented GitHub App set, less workflows (the App does not
-          # hold it) and actions/packages (Renovate calls neither).
+          # Renovate's documented GitHub App set, with checks cut to read, less
+          # workflows (the App does not hold it) and actions/packages (Renovate
+          # calls neither).
           # contents: clone, push branches, read presets and tags from other atlanhq
           # repos, and the reaper's updateRefs branch delete
           permission-contents: write
@@ -182,8 +183,9 @@ jobs:
           permission-issues: write
           # statuses: the renovate/* commit statuses (stability-days, artifacts)
           permission-statuses: write
-          # checks: reads branch check runs before it automerges
-          permission-checks: write
+          # checks: reads branch check runs before it automerges (it reports through
+          # commit statuses, never check runs, so read is enough)
+          permission-checks: read
           # vulnerability-alerts: Renovate's vulnerabilityAlerts lookup
           permission-vulnerability-alerts: read
           # administration: classic branch-protection reads (GET branches/{b}/protection;

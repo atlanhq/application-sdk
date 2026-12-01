@@ -239,7 +239,7 @@ PERMISSIONS: dict[Key, dict[str, str]] = {
     ("renovate.yaml", "discover", "app-token"): {"contents": "read"},
     ("renovate.yaml", "renovate", "app-token"): {
         "administration": "read",
-        "checks": "write",
+        "checks": "read",
         "contents": "write",
         "issues": "write",
         "members": "read",
