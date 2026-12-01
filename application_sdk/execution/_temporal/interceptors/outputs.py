@@ -178,34 +178,50 @@ class OutputActivityInboundInterceptor(ActivityInboundInterceptor):
         # merge_skipped_records lists, and clears it after.
         app_name_token = _running_app_name.set("")
 
-        try:
-            result = await super().execute_activity(input)
-            sink = current_skipped_records.get()
-            if sink is not None:
-                # Fails open: a storage failure is logged and counted.
-                await persist_activity_skips(sink)
-            # Fails open too; also turns the sink's counts into metrics.
-            await persist_activity_fetch_failures(fetch_failures)
-        finally:
-            # Always reset so a failed/cancelled activity doesn't leak its
-            # collector into the next task that runs on this thread.
-            current_outputs.set(None)
-            current_skipped_records.set(None)
-            current_fetch_failures.set(None)
-            _running_app_name.reset(app_name_token)
+        from application_sdk.storage.file_ref_sync import (  # noqa: PLC0415 — circular: storage imports execution through app.base
+            track_attempt_uploads,
+        )
 
-        try:
-            result = _attach_outputs(result, collector)
-        except Exception:
-            # Output collection is non-critical — never let it fail the activity.
-            logger.warning(
-                "Failed to attach collected outputs to the activity result; "
-                "outputs for this activity will be lost.",
-                exc_info=True,
-            )
-        # Outside the non-critical block on purpose: an undecodable result
-        # must fail the activity, not reach the workflow.
-        _ensure_result_decodes(result, _declared_result_type(input.fn))
+        # Records what the task wrapper's persist uploads. Only the result
+        # names those objects, so a failure after persist leaves them named by
+        # nothing; the except below deletes them before the failure reaches
+        # Temporal (FND-5629).
+        with track_attempt_uploads() as uploads:
+            try:
+                try:
+                    result = await super().execute_activity(input)
+                    sink = current_skipped_records.get()
+                    if sink is not None:
+                        # Fails open: a storage failure is logged and counted.
+                        await persist_activity_skips(sink)
+                    # Fails open too; also turns the sink's counts into metrics.
+                    await persist_activity_fetch_failures(fetch_failures)
+                finally:
+                    # Always reset so a failed/cancelled activity doesn't leak its
+                    # collector into the next task that runs on this thread.
+                    current_outputs.set(None)
+                    current_skipped_records.set(None)
+                    current_fetch_failures.set(None)
+                    _running_app_name.reset(app_name_token)
+
+                try:
+                    result = _attach_outputs(result, collector)
+                except Exception:
+                    # Output collection is non-critical — never let it fail the activity.
+                    logger.warning(
+                        "Failed to attach collected outputs to the activity result; "
+                        "outputs for this activity will be lost.",
+                        exc_info=True,
+                    )
+                # Outside the non-critical block on purpose: an undecodable result
+                # must fail the activity, not reach the workflow.
+                _ensure_result_decodes(result, _declared_result_type(input.fn))
+                if uploads:
+                    await _ensure_result_fits(result)
+            except Exception:
+                if uploads:
+                    await uploads.discard("the activity attempt failed")
+                raise
         return result
 
 
@@ -292,6 +308,93 @@ def _ensure_result_decodes(result: object, declared: object = None) -> None:
             component=f"activity result ({activity_type})",
             invariant=f"the result decodes into {target_name} through the payload converter",
         ) from None  # the ValidationError text quotes the values
+
+
+#: Per-namespace ``blob_size_limit_error`` the server reported, or ``None``
+#: when it reported none. Fetched once per process: the limit is namespace
+#: configuration, and sdk-core reads it the same way, once, at worker start.
+_blob_limit_by_namespace: dict[str, int | None] = {}
+
+
+async def _namespace_blob_limit() -> int | None:
+    """The server's payload error limit for this activity's namespace.
+
+    sdk-core enforces the same number on the completion (``TMPRL1103``) and
+    learns it the same way, from ``DescribeNamespace``. ``None`` when the
+    server reports no limit or the lookup fails: the pre-check then stands
+    down and core's own check still applies.
+    """
+    from temporalio.api.workflowservice.v1 import (  # noqa: PLC0415 — cold path: only for an attempt that persisted refs
+        DescribeNamespaceRequest,
+    )
+
+    namespace = activity.info().namespace
+    if namespace in _blob_limit_by_namespace:
+        return _blob_limit_by_namespace[namespace]
+    try:
+        response = await activity.client().workflow_service.describe_namespace(
+            DescribeNamespaceRequest(namespace=namespace)
+        )
+    except Exception:
+        # Not cached: a transient failure should not disable the check for
+        # the life of the process.
+        logger.warning(
+            "Could not read the payload size limit of namespace '%s'; the "
+            "result is not size-checked before Temporal's own check, so "
+            "outputs this attempt uploaded stay in the store if it is too large",
+            namespace,
+            exc_info=True,
+        )
+        return None
+    info = response.namespace_info
+    limit = info.limits.blob_size_limit_error if info.HasField("limits") else 0
+    _blob_limit_by_namespace[namespace] = limit if limit > 0 else None
+    return _blob_limit_by_namespace[namespace]
+
+
+async def _ensure_result_fits(result: object) -> None:
+    """Fail the activity here when its result is over the payload limit.
+
+    Temporal's own check (``PayloadsTooLarge``) runs in sdk-core after the
+    activity has returned, past the last point the SDK can act. An attempt
+    that persisted FileReferences must fail before that, so their objects
+    can be deleted first: no result will name them.
+
+    Measured as sdk-core measures it: the serialised size of the ``Payloads``
+    the result encodes to, against the namespace's ``blob_size_limit_error``.
+    The SDK's converter has no codec and no external storage, so the encode
+    is the one the worker makes. Raises the same error type, which
+    ``execution.retry`` already makes non-retryable.
+
+    Raises:
+        ApplicationError: ``type="PayloadsTooLarge"``, non-retryable.
+    """
+    from temporalio.api.common.v1 import (  # noqa: PLC0415 — cold path: only for an attempt that persisted refs
+        Payloads,
+    )
+
+    from application_sdk.execution.errors import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules
+        ApplicationError,
+    )
+    from application_sdk.execution.retry import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules
+        _PAYLOADS_TOO_LARGE_TYPE,
+    )
+
+    limit = await _namespace_blob_limit()
+    if limit is None:
+        return
+    converter = create_data_converter().payload_converter
+    size = Payloads(payloads=converter.to_payloads([result])).ByteSize()
+    if size <= limit:
+        return
+    activity_type = activity.info().activity_type
+    raise ApplicationError(
+        f"Activity {activity_type} returned a result of {size} bytes, over the "
+        f"namespace's payload limit of {limit} bytes, so Temporal cannot record "
+        "it. Move the large values into a FileReference.",
+        type=_PAYLOADS_TOO_LARGE_TYPE,
+        non_retryable=True,
+    )
 
 
 class _OutputWorkflowOutboundInterceptor(WorkflowOutboundInterceptor):

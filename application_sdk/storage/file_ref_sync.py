@@ -48,7 +48,9 @@ from __future__ import annotations
 import asyncio
 import os
 from collections.abc import Callable, Coroutine, Iterator
-from dataclasses import dataclass
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from enum import Enum
 from typing import TYPE_CHECKING, Any, TypeVar, overload
 
@@ -324,8 +326,14 @@ async def _discard_persisted(
     store: ObjectStore,
     persisted: list[tuple[FileReference, FileReference]],
     max_concurrency: int,
+    *,
+    reason: str = "a sibling ref's persist failed",
 ) -> None:
-    """Best-effort delete what a failed persist pass's finished refs uploaded.
+    """Best-effort delete what a failed attempt's persisted refs uploaded.
+
+    Called when a sibling ref's persist fails, and when the attempt fails
+    after persist finished (see :func:`track_attempt_uploads`). *reason*
+    names which, for the logs.
 
     Each pair is ``(ephemeral ref, durable ref persist returned)``. Only refs
     whose key the SDK generated are deleted: that key is a fresh UUID, so the
@@ -334,7 +342,7 @@ async def _discard_persisted(
     again, and a ``PERSISTENT`` pin is shared across runs by design.
 
     Every failure is logged and swallowed, so the caller re-raises the
-    persist failure itself, not a cleanup error.
+    failure itself, not a cleanup error.
     """
     from application_sdk.storage.batch import (  # noqa: PLC0415 — circular: storage/__init__.py loads sibling modules
         delete_prefix,
@@ -354,10 +362,10 @@ async def _discard_persisted(
                 await delete(manifest_path, store, normalize=False)
         except Exception:
             logger.warning(
-                "Could not delete FileReference '%s', uploaded before a "
-                "sibling ref's persist failed; its objects stay in the store, "
-                "named by no task result",
+                "Could not delete FileReference '%s', uploaded before %s; its "
+                "objects stay in the store, named by no task result",
                 path,
+                reason,
                 exc_info=True,
             )
 
@@ -372,14 +380,80 @@ async def _discard_persisted(
     if not targets:
         return
     logger.info(
-        "Deleting %d FileReference(s) this attempt uploaded before a sibling "
-        "ref's persist failed",
+        "Deleting %d FileReference(s) this attempt uploaded before %s",
         len(targets),
+        reason,
     )
     await _run_bounded(
         (_discard(path, manifest) for path, manifest in targets),
         max_concurrency,
     )
+
+
+@dataclass
+class AttemptUploads:
+    """What this activity attempt's successful persist passes uploaded.
+
+    Persist returns durable refs, and only the task's result names them. When
+    the attempt fails after persist finished (the result does not decode, or
+    is over Temporal's payload limit), no result is recorded, so nothing will
+    ever name or clean up those objects, and a retry uploads them again under
+    new keys. This record is what the failure path discards.
+    """
+
+    _passes: list[tuple[ObjectStore, list[tuple[FileReference, FileReference]]]] = (
+        field(default_factory=list)
+    )
+
+    def __bool__(self) -> bool:
+        return any(pairs for _, pairs in self._passes)
+
+    def record(
+        self,
+        store: ObjectStore,
+        pairs: list[tuple[FileReference, FileReference]],
+    ) -> None:
+        """Add one finished persist pass's ``(ephemeral, durable)`` pairs."""
+        if pairs:
+            self._passes.append((store, list(pairs)))
+
+    async def discard(self, reason: str) -> None:
+        """Best-effort delete everything recorded, then forget it.
+
+        Only keys the SDK generated are deleted; a pinned ``storage_path`` is
+        left alone (see ``_discard_persisted``). Never raises: the caller
+        re-raises the attempt's own failure.
+        """
+        from application_sdk.constants import (  # noqa: PLC0415 — circular: constants imported transitively across the SDK
+            MAX_CONCURRENT_STORAGE_TRANSFERS,
+        )
+
+        passes, self._passes = self._passes, []
+        for store, pairs in passes:
+            await _discard_persisted(
+                store, pairs, MAX_CONCURRENT_STORAGE_TRANSFERS, reason=reason
+            )
+
+
+_attempt_uploads: ContextVar[AttemptUploads | None] = ContextVar(
+    "_attempt_uploads", default=None
+)
+
+
+@contextmanager
+def track_attempt_uploads() -> Iterator[AttemptUploads]:
+    """Record, for the scope, what every successful persist pass uploads.
+
+    The activity's output interceptor opens this around the whole attempt and
+    calls :meth:`AttemptUploads.discard` when the attempt fails after persist
+    finished. Outside the scope, persist records nothing.
+    """
+    uploads = AttemptUploads()
+    token = _attempt_uploads.set(uploads)
+    try:
+        yield uploads
+    finally:
+        _attempt_uploads.reset(token)
 
 
 async def _replace_refs(
@@ -563,6 +637,10 @@ async def _replace_refs(
             )
         raise
     _results: dict[str, FileReference] = dict(pairs)
+    if _persisted:
+        uploads = _attempt_uploads.get()
+        if uploads is not None:
+            uploads.record(store, _persisted)
 
     # ── Pass 3: scatter results back through the tree ─────────────────────────
     def _scatter(node: Any) -> Any:

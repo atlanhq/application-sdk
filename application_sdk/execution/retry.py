@@ -197,10 +197,12 @@ def resolve_activity_time_bounds(
 #: The ``ApplicationError`` type temporalio's worker gives a task that returned a
 #: result over the server's payload error limit (``TMPRL1103``, 2 MiB by
 #: default). The worker checks the encoded size before uploading, against the
-#: limit the server reports, so the SDK does not duplicate that threshold. It
+#: limit the server reports, so the SDK does not hard-code that threshold. It
 #: does make the failure final: the same task rerun on the same input returns
 #: the same oversized result, so every retry would recompute it only to fail
-#: again.
+#: again. An attempt that persisted FileReferences raises this type itself,
+#: from the output interceptor, against the same server-reported limit: by the
+#: time sdk-core checks, the SDK can no longer delete what persist uploaded.
 _PAYLOADS_TOO_LARGE_TYPE = "PayloadsTooLarge"
 
 

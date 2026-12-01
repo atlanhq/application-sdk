@@ -1058,3 +1058,93 @@ class TestFailedPersistDiscardsFinishedSiblings:
             await persist_file_refs(create_memory_store(), output)
 
         assert len(attempted) == 1 and attempted[0].startswith("file_refs/")
+
+
+# ---------------------------------------------------------------------------
+# What an attempt persisted is discarded when it fails afterwards (FND-5629)
+# ---------------------------------------------------------------------------
+
+
+class TestTrackAttemptUploads:
+    async def test_discard_deletes_what_a_successful_persist_uploaded(
+        self, tmp_path
+    ) -> None:
+        from application_sdk.storage.file_ref_sync import track_attempt_uploads
+
+        a = tmp_path / "a.json"
+        a.write_bytes(b"rows of a")
+        d = tmp_path / "d"
+        d.mkdir()
+        (d / "one.json").write_bytes(b"1")
+        store = create_memory_store()
+        output = _TwoRefOutput(
+            a=FileReference(local_path=str(a)), b=FileReference(local_path=str(d))
+        )
+
+        with track_attempt_uploads() as uploads:
+            await persist_file_refs(store, output)
+            assert uploads
+            assert await _stored_keys(store) != []
+            await uploads.discard("the activity attempt failed")
+
+        assert not uploads
+        assert await _stored_keys(store) == []
+
+    async def test_pinned_ref_is_kept(self, tmp_path) -> None:
+        from application_sdk.storage.file_ref_sync import track_attempt_uploads
+
+        a = tmp_path / "a.json"
+        a.write_bytes(b"rows of a")
+        b = tmp_path / "b.json"
+        b.write_bytes(b"rows of b")
+        store = create_memory_store()
+        output = _TwoRefOutput(
+            a=FileReference(local_path=str(a), storage_path="pinned/a.json"),
+            b=FileReference(local_path=str(b)),
+        )
+
+        with track_attempt_uploads() as uploads:
+            await persist_file_refs(store, output)
+            await uploads.discard("the activity attempt failed")
+
+        assert await _stored_keys(store) == ["pinned/a.json", "pinned/a.json.sha256"]
+
+    async def test_outside_the_scope_nothing_is_recorded(self, tmp_path) -> None:
+        from application_sdk.storage.file_ref_sync import (
+            _attempt_uploads,
+            track_attempt_uploads,
+        )
+
+        a = tmp_path / "a.json"
+        a.write_bytes(b"rows of a")
+        store = create_memory_store()
+
+        with track_attempt_uploads() as uploads:
+            pass
+        await persist_file_refs(
+            store, _TwoRefOutput(a=FileReference(local_path=str(a)))
+        )
+
+        assert not uploads
+        assert _attempt_uploads.get() is None
+        assert await _stored_keys(store) != []
+
+    async def test_failed_persist_records_nothing(self, monkeypatch, tmp_path) -> None:
+        """A failed pass already discarded its own uploads (FND-5450); the
+        attempt record must not hold refs whose objects are gone."""
+        from application_sdk.storage.file_ref_sync import track_attempt_uploads
+
+        a = tmp_path / "a.json"
+        a.write_bytes(b"rows of a")
+        b = tmp_path / "b.json"
+        b.write_bytes(b"rows of b")
+        _fail_b_after_a(monkeypatch, str(b))
+        output = _TwoRefOutput(
+            a=FileReference(local_path=str(a)), b=FileReference(local_path=str(b))
+        )
+
+        with track_attempt_uploads() as uploads:
+            with pytest.raises(StorageError):
+                await persist_file_refs(create_memory_store(), output)
+
+        assert not uploads
