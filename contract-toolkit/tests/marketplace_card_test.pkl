@@ -21,6 +21,14 @@ local renamedCard = (minimalApp) {
   packageId = "@atlan/legacy-minimal"
 }
 
+local cardNoPackage = (minimalApp) {
+  packageId = null
+}
+
+local bundleWithAppPackage = (cardSplitApp) {
+  packageId = "@atlan/card-split-app"
+}
+
 local hiddenBundle = (cardSplitApp) {
   entrypoints = new Listing {
     new App.Entrypoint { name = "extract"; displayName = "Extract"; packageId = "@atlan/card-split"; marketplaceCard = false }
@@ -78,6 +86,16 @@ facts {
 
   ["An explicit app-level packageId replaces the derived one"] {
     yaml(renamedCard).contains("  package_id: '@atlan/legacy-minimal'\n  marketplace_card: true\n")
+  }
+
+  ["Single-entrypoint card with no packageId still renders marketplace_card: true"] {
+    yaml(cardNoPackage).contains("  marketplace_card: true\n")
+    !yaml(cardNoPackage).contains("package_id:")
+  }
+
+  ["Refuses an app-level packageId on a multi-entrypoint app"] {
+    module.catch(() -> bundleWithAppPackage.output.files.toMap().mapValues((_, f) -> f.text))
+      .contains("packageId = \"@atlan/card-split-app\" is set on an app with entrypoints")
   }
 
   ["Entrypoint marketplaceCard = false keeps package_id"] {

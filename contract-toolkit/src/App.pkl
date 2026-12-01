@@ -183,7 +183,8 @@ creatorOrg: String?
 ///     `schedules` or `events`: the block is then emitted so Local Marketplace
 ///     can reconcile those triggers. It lists ONLY the trigger-bearing
 ///     entrypoints, each with `marketplace_card: false` and no `package_id`;
-///   - refuses `marketplaceCard = true` and any `Entrypoint.packageId`, both of
+///   - refuses `marketplaceCard = true`, an app-level `packageId`, and any
+///     `Entrypoint.packageId` or `Entrypoint.marketplaceCard = true`, all of
 ///     which would otherwise be dropped without a word;
 ///   - refuses `schedules` / `events` on the system app's own root or on an
 ///     entrypoint whose contract has no `uiConfig` (no manifest to carry them);
@@ -251,10 +252,12 @@ tags: Listing<String> = new Listing {}
 /// and emit `marketplace_card: true` in `atlan.yaml` from this default.
 /// Set to `false` for purely behind-the-scenes apps that should never surface
 /// in the marketplace UI — the entrypoints block is still emitted for routing,
-/// but no `package_id` or `marketplace_card` key appears.
+/// but no `package_id` or `marketplace_card` key appears. To hide the tile of
+/// an app already published as a card, also set `packageId`: `package_id` is
+/// then kept and `marketplace_card: false` rendered, so the card ID is unchanged.
 ///
 /// For multi-entrypoint apps this flag has no effect; control card presence
-/// per-entrypoint via `Entrypoint.packageId` instead.
+/// per-entrypoint via `Entrypoint.packageId` and `Entrypoint.marketplaceCard`.
 ///
 /// Defaults to `false` when `type = "system"`, and a system app may not set it
 /// to `true`: a system app never renders a card. Its `entrypoints` block, when a
@@ -273,9 +276,9 @@ marketplaceCard: Boolean = !isSystemApp
 /// the package ID, so the card ID and everything keyed on it stay unchanged:
 /// `atlan.yaml` then renders `package_id` with `marketplace_card: false`.
 ///
-/// Has no effect on multi-entrypoint apps; set `Entrypoint.packageId` instead.
-/// Refused on a system app, which never renders a card.
-packageId: String? = if (marketplaceCard) "@atlan/\(name)" else null
+/// Single-entrypoint apps only: refused when `entrypoints` is set (use
+/// `Entrypoint.packageId`) and on a system app, which never renders a card.
+packageId: String? = if (marketplaceCard && entrypoints.isEmpty) "@atlan/\(name)" else null
 
 /// Extra top-level metadata fields for atlan.yaml.
 metadata: Mapping<String, Any> = new Mapping {}
@@ -2584,14 +2587,15 @@ open class Entrypoint {
   metadata: Mapping<String, Any> = new Mapping {}
 
   /// Stable marketplace package ID for this entrypoint (e.g. `"@atlan/qlik-sense"`).
-  /// When set, emits `package_id:` and `marketplace_card: true` in `atlan.yaml`,
-  /// making this entrypoint a user-facing marketplace card.
+  /// When set, emits `package_id:` and, unless `marketplaceCard = false`,
+  /// `marketplace_card: true` in `atlan.yaml`, making this entrypoint a
+  /// user-facing marketplace card.
   /// Required for multi-entrypoint apps to preserve backward compat with legacy
   /// Argo workflows that reference the app by its stable card ID; without it the
   /// marketplace derives a card ID from the GMP name and entrypoint name, which
   /// will not match old `app_id` values and breaks existing connection references.
   /// Entrypoints without a `packageId` are always routable via `?entrypoint=` but
-  /// do not appear as marketplace cards.
+  /// do not appear as marketplace cards unless `marketplaceCard = true`.
   packageId: String?
 
   /// Whether this entrypoint renders as a marketplace card.
@@ -2600,7 +2604,9 @@ open class Entrypoint {
   /// when `packageId` is set, and no key otherwise. Set `false` with `packageId`
   /// to hide the tile but keep the stable package ID, so the card ID and anything
   /// keyed on it (frontend setup routes, legacy Argo `app_id` references) do not
-  /// change. Rendered as `marketplace_card` in `atlan.yaml`.
+  /// change. Rendered as `marketplace_card` in `atlan.yaml`. `true` without a
+  /// `packageId` renders a card whose ID Local Marketplace derives from the app
+  /// and entrypoint names; set `packageId` when the ID must stay stable.
   ///
   /// Do not also set `metadata["marketplace_card"]`; that is refused. A system
   /// app may set only `false` here, and renders `false` either way.
@@ -5216,9 +5222,9 @@ local effectiveEntrypoints: Listing<Entrypoint> =
         iconUrl = _iconUrl
         type = _type
         packageId = _pkgId
-        // Only alongside a package ID, so `marketplaceCard = false` alone still
-        // renders neither key.
-        marketplaceCard = if (_pkgId != null) _card else null
+        // `marketplaceCard = false` without a package ID renders neither key,
+        // as before; with one, or when `true`, the flag renders.
+        marketplaceCard = if (_pkgId != null || _card) _card else null
       }
     }
 
@@ -5257,11 +5263,25 @@ local systemTriggerEntrypoints: List<Entrypoint> =
 local emitsEntrypointsBlock: Boolean =
   emitEntrypoints && (!isSystemApp || !systemTriggerEntrypoints.isEmpty)
 
+/// Refuses an entrypoint that sets both `marketplaceCard` and
+/// `metadata["marketplace_card"]` (both render the same `atlan.yaml` key), and an
+/// app-level `packageId` on a multi-entrypoint app, where it would be ignored.
+local _entrypointCardCheck: Any =
+  if (!entrypoints.isEmpty && packageId != null)
+    throw("App.pkl: packageId = \"\(packageId)\" is set on an app with entrypoints, where it is ignored. Set packageId on the entrypoint that should keep it instead.")
+  else
+  let (_both = entrypoints.toList()
+    .filter((ep) -> ep.marketplaceCard != null && ep.metadata.containsKey("marketplace_card")))
+  if (!_both.isEmpty)
+    throw("App.pkl: entrypoint(s) \(_both.map((ep) -> ep.name)) set both marketplaceCard and metadata[\"marketplace_card\"]. Both render the same atlan.yaml key. Keep marketplaceCard and remove the metadata key.")
+  else null
+
 /// Refuses system-app settings that would be dropped without a word or rejected
 /// at publish:
 ///
-///   - `marketplaceCard = true` and any `Entrypoint.packageId`: a system app
-///     never renders a card, so the card and `package_id` would be dropped;
+///   - `marketplaceCard = true`, an app-level `packageId`, and any
+///     `Entrypoint.packageId` or `Entrypoint.marketplaceCard = true`: a system
+///     app never renders a card, so the card and `package_id` would be dropped;
 ///   - an entrypoint with triggers whose contract generates no `manifest.json`
 ///     (no `uiConfig`): the triggers live only in the manifest, so they would
 ///     be dropped;
@@ -5278,15 +5298,6 @@ local emitsEntrypointsBlock: Boolean =
 /// Triggers on the system app's own root are refused by
 /// `_systemRootTriggersCheck`, forced by `atlan.yaml` (or by `output` when
 /// `emitAtlanYaml = false`).
-/// Refuses an entrypoint that sets both `marketplaceCard` and
-/// `metadata["marketplace_card"]`: both render the same `atlan.yaml` key.
-local _entrypointCardCheck: Any =
-  let (_both = entrypoints.toList()
-    .filter((ep) -> ep.marketplaceCard != null && ep.metadata.containsKey("marketplace_card")))
-  if (!_both.isEmpty)
-    throw("App.pkl: entrypoint(s) \(_both.map((ep) -> ep.name)) set both marketplaceCard and metadata[\"marketplace_card\"]. Both render the same atlan.yaml key. Keep marketplaceCard and remove the metadata key.")
-  else null
-
 local _systemAppCheck: Any =
   if (!isSystemApp) null
   else if (marketplaceCard)
