@@ -601,6 +601,15 @@ def create_activity_from_task(
                     from application_sdk.execution._temporal.activity_utils import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
                         build_output_path,
                     )
+                    from application_sdk.execution._temporal.interceptors.outputs import (  # noqa: PLC0415 — circular: interceptors import app/storage modules that import execution
+                        _ensure_result_decodes,
+                    )
+
+                    # Before persist, not only in the output interceptor after
+                    # it: the check needs no persisted paths, and a result that
+                    # fails it is never recorded, so anything persist uploaded
+                    # first would be named by no result (FND-5629).
+                    _ensure_result_decodes(result, output_type)
 
                     try:
                         output_path: str | None = build_output_path()
