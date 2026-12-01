@@ -201,11 +201,13 @@ jobs:
   # PR, and it checks every entry, not only the new one. A hand-written entry
   # that breaks the policy (e.g. a HIGH expiring past the _expiry_policy window,
   # or no case/ticket) would otherwise land unchecked and stall the rover's next
-  # run for every new finding. Fork PRs run it too: it needs no secrets.
+  # run for every new finding. Fork PRs run it too: it needs no secrets. Not
+  # gated on the bump-PR opt-in (`opted_in`): it is a few seconds of python, and
+  # an allowlist change must be validated whichever branch carries it.
   validate-allowlist:
     name: Validate CVE Allowlist
     needs: changes
-    if: needs.changes.outputs.opted_in != 'false' && needs.changes.outputs.allowlist == 'true'
+    if: needs.changes.outputs.allowlist == 'true'
     runs-on: ubuntu-slim
     timeout-minutes: 5
     permissions:

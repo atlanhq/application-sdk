@@ -62,11 +62,13 @@ From `.github/scripts/vuln_triage/classify.py`:
 
 ## Rules
 
-- The expiry window is the remediation SLA, measured from first detection. `expires` must be no later than:
+- The expiry window is the remediation SLA. The validator rejects an `expires` later than this many days after **the day it runs**:
   - CRITICAL: 7 days
   - HIGH: 30 days
+- The SLA itself runs from **first detection**, the day the Linear `ticket` was created, and the rover sets `expires` to that date plus the window. The validator cannot see the ticket, so it does not check this. When you write an entry by hand, count from the ticket's creation date, not from today: a HIGH ticket opened 20 days ago gets an `expires` 10 days from now.
 - These numbers come from `_expiry_policy` in `base-allowlist.json`. Change them there, and update this list in the same PR (a test in `.github/scripts/tests/test_security_readme.py` fails if they differ).
 - `expires` must not be in the past. Remove or renew an expired entry.
+- The file must exist. The validator fails if `base-allowlist.json` is missing, because the fleet Trivy gate stops blocking when it cannot read the file from `main`.
 - Keys starting with `_` (such as `_comment`, `_expiry_policy`) are metadata. The gate and the validator skip them.
 - To renew an entry, update `expires` within the window above and confirm the CVE is still unresolvable.
 
