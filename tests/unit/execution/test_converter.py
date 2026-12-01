@@ -4,9 +4,16 @@ from __future__ import annotations
 
 import math
 import warnings
+from typing import Annotated
 
 import pytest
-from pydantic import BaseModel, create_model
+from pydantic import (
+    BaseModel,
+    PlainSerializer,
+    create_model,
+    field_serializer,
+    model_serializer,
+)
 from temporalio.client import Client as _TemporalClientImpl
 from temporalio.client import WorkflowFailureError as _TemporalWorkflowFailureErrorImpl
 from temporalio.contrib.pydantic import (
@@ -22,6 +29,7 @@ from temporalio.exceptions import TerminatedError as _TemporalTerminatedErrorImp
 from temporalio.exceptions import TimeoutError as _TemporalTimeoutErrorImpl
 
 from application_sdk.contracts.base import HeartbeatDetails, Input, Output, Record
+from application_sdk.contracts.types import MaxItems
 from application_sdk.execution import (
     ApplicationError,
     TemporalActivityError,
@@ -371,3 +379,72 @@ class TestNonFiniteFloatsInNestedModels:
 
         assert decoded.stats.required == math.inf
         assert decoded.stats.optional is None
+
+
+class _JsonNullsInfinity(BaseModel):
+    """A JSON-only serializer that writes +/-Infinity as ``null`` on purpose."""
+
+    limit: float | None = None
+
+    @field_serializer("limit", when_used="json")
+    def _limit(self, value: float | None) -> float | None:
+        return None if value is not None and math.isinf(value) else value
+
+
+class _AnnotatedNull(BaseModel):
+    limit: Annotated[
+        float | None, PlainSerializer(lambda v: None, when_used="json")
+    ] = None
+
+
+class _ModelSerializerNull(BaseModel):
+    limit: float | None = None
+
+    @model_serializer(mode="plain", when_used="json")
+    def _dump(self) -> dict[str, float | None]:
+        return {"limit": None}
+
+
+class _SerializerNullsOutput(Output):
+    by_field: _JsonNullsInfinity
+    by_annotation: _AnnotatedNull
+    by_model: _ModelSerializerNull
+
+
+class _NestedSet(BaseModel):
+    values: Annotated[set[float], MaxItems(4)]
+
+
+class _NestedSetInput(Input):
+    stats: _NestedSet
+
+
+class TestNonFiniteFloatsKeepCustomSerializers:
+    """Only floats that pydantic's own serializer nulled are restored."""
+
+    def test_an_intentional_null_from_a_custom_serializer_stays_null(self) -> None:
+        value = _SerializerNullsOutput(
+            by_field=_JsonNullsInfinity(limit=math.inf),
+            by_annotation=_AnnotatedNull(limit=math.inf),
+            by_model=_ModelSerializerNull(limit=math.inf),
+        )
+        ours = create_data_converter().payload_converter.to_payloads([value])
+        theirs = pydantic_data_converter.payload_converter.to_payloads([value])
+
+        assert ours[0].data == theirs[0].data
+
+    @pytest.mark.parametrize("value", [math.nan, math.inf, -math.inf])
+    def test_a_non_finite_member_of_a_nested_set_keeps_the_value(
+        self, value: float
+    ) -> None:
+        original = _NestedSetInput(stats=_NestedSet(values={1.0, value}))
+        converter = create_data_converter().payload_converter
+
+        (decoded,) = converter.from_payloads(
+            converter.to_payloads([original]), [_NestedSetInput]
+        )
+
+        assert 1.0 in decoded.stats.values
+        others = [v for v in decoded.stats.values if v != 1.0]
+        assert len(others) == 1
+        assert _same_float(others[0], value)
