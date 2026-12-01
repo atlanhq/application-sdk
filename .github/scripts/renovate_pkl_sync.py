@@ -36,13 +36,18 @@ nothing-changed short-circuit) and is therefore unit-tested in
 branching cannot be regression-tested.
 
 Safety contract — regeneration can never make a toolkit PR *worse* than a pure
-re-resolve:
+re-resolve, and a bump that cannot regenerate is held, never merged:
 
   * Opt-out: regeneration runs by default (``--regenerate true``); an app opts
     out with ``--regenerate false`` (e.g. hand-maintained generated config, or
     a layout this can't drive). Apps with no sync caller at all are unaffected.
-  * Non-fatal: a failed ``pkl eval`` logs a warning and degrades to a lock-only
-    sync rather than failing the job.
+  * Fatal when incomplete: a failed ``pkl eval``, a refused swap or a failed
+    ``contract/post-generate.sh`` still re-resolves (and, without
+    ``--no-commit``, commits) the lock, then exits 1. Under Renovate that fails
+    the postUpgradeTask, ``renovate/artifacts`` goes red, and the required Tests
+    Gate holds the PR (``require_renovate_artifacts.py``). It used to exit 0,
+    and platform automerge merged lock-only bumps whose contract no longer
+    evaluated.
   * Commit-gated: eval writes into a temp dir and is swapped into the working
     tree only after eval succeeds; the commit only happens after this
     function returns. So a failed/killed eval commits nothing and never
@@ -601,18 +606,46 @@ def main(argv: list[str] | None = None) -> int:
 
     before = dirty_tree()
     resolve(args.contract_dir)
-    regenerated = regenerate(args.contract_dir) if regenerate_enabled else False
+    regeneration = regenerate_tree(args.contract_dir) if regenerate_enabled else None
+    regenerated = regeneration is not None and regeneration.placed
     changed = changed_since(before)
     warn_uncommitted_changes(changed)
+    exit_code = _hold_if_not_regenerated(regeneration)
     if args.no_commit:
         # Renovate commits the fileFilters matches itself; the driver only
         # generates. Leaving git untouched here also keeps the git identity /
         # commit-message concern entirely on the caller side.
         print("--no-commit: staging and commit left to the caller.")
-        return 0
+        return exit_code
     message = COMMIT_MESSAGE_REGEN if regenerated else COMMIT_MESSAGE_LOCK_ONLY
     stage_and_commit(message, changed)
-    return 0
+    return exit_code
+
+
+def _hold_if_not_regenerated(regeneration: Regeneration | None) -> int:
+    """1 when regeneration was asked for and did not place fresh artifacts.
+
+    A bump that pins a toolkit the contract cannot regenerate against must not
+    merge. The non-zero exit fails Renovate's postUpgradeTask, which turns
+    ``renovate/artifacts`` red, and ``require_renovate_artifacts`` fails the
+    required Tests Gate on that, so the PR (and any group it is in) is held
+    until someone fixes the contract. Before this, the sync degraded to a
+    lock-only bump with a green ``renovate/artifacts``, and platform automerge
+    merged it past a red, non-required freshness check.
+
+    ``no-contract`` (nothing to regenerate) and ``--regenerate false`` (opted
+    out) are not failures."""
+    if regeneration is None or regeneration.status in ("ok", "no-contract"):
+        return 0
+    print(
+        f"::error::Contract regeneration did not complete ({regeneration.status}): "
+        "the contract does not regenerate against the bumped app-contract-toolkit, "
+        "so this bump is held. The reason is logged above. Fix the contract on "
+        "this branch (or in a PR that also bumps the pin), regenerate with "
+        "'pkl eval --project-dir contract -m . contract/app.pkl', and commit the "
+        "output."
+    )
+    return 1
 
 
 if __name__ == "__main__":
