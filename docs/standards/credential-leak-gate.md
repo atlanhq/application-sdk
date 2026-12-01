@@ -87,11 +87,12 @@ job, so its findings (and any scanner error) do not block the publish.
 ## Slack alerts
 
 If the optional `SLACK_LEAK_SCAN_WEBHOOK` secret is set, the job pings Slack in
-**two** cases (locations only — never secret values):
+**three** cases (locations only — never secret values):
 
 | Trigger | Message | Publish |
 |---------|---------|---------|
 | gitleaks finds a hardcoded secret | `:no_entry: Publish BLOCKED — hardcoded secret(s)` | **blocked** |
+| the app's `.gitleaks.toml` is rejected before the scan (see [Acting on a finding](#acting-on-a-finding)) | `:no_entry: Publish BLOCKED — app .gitleaks.toml rejected`, with the reason | **blocked** |
 | creds-into-logs finds CRITICAL/HIGH | `:warning: Credential-leak warnings (publish NOT blocked)` | proceeds |
 
 When the secret is unset, both Slack steps skip silently.
@@ -152,7 +153,17 @@ treat it as real before reaching for an allowlist.
 
 For a genuine false positive in shipped source, an app-level `.gitleaks.toml`
 is still honoured (the gate passes `--config .gitleaks.toml` when present).
-Write it as a **single singular `[allowlist]` table** with `regexTarget =
+
+It **must** start with `[extend] useDefault = true`. gitleaks treats a
+`--config` file as the *entire* config unless it extends the default ruleset,
+so a file holding only an `[allowlist]` defines zero rules: every scan comes
+back empty and the gate would pass whatever the source contains (confirmed
+against the pinned 8.21.2, FND-5650). The gate therefore parses the file first
+and **blocks the publish**, naming the reason in the run summary and the Slack
+alert, when it is not valid TOML or does not set `useDefault = true` (the
+boolean; `false`, `"true"` or a missing `[extend]` table all block).
+
+Write the allowlist as a **single singular `[allowlist]` table** with `regexTarget =
 "line"`: the pinned 8.21.2 silently ignores the plural `[[allowlists]]` array
 form, so a config written that way validates against a modern local binary and
 does nothing in CI (FND-679). Prefer scoping an entry by the *value shape* over
