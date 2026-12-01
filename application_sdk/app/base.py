@@ -2138,7 +2138,7 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
            way to remove ``RETAINED`` refs.
 
         Objects under ``PROTECTED_STORAGE_PREFIXES`` (``persistent-artifacts/``,
-        ``connection-cache/``) are never deleted. Pass 1 also skips every ref
+        ``connection-cache/``, ``argo-artifacts/``) are never deleted. Pass 1 also skips every ref
         tagged ``store=UPSTREAM``: those bytes are in the upstream store, not
         the deployment store this task deletes from. Pass 2 does not consult
         refs: every deployment key under this run's prefix belongs to this

@@ -146,8 +146,10 @@ def valid_upload_prefix(prefix: str) -> bool:
 #: ``argo-artifacts/<connection_qn>/current-state``
 #: (``PublishInputMixin.CURRENT_STATE_PREFIX_TEMPLATE``), each listed and read
 #: back by its owner. The root of every SDK ``*_PREFIX_TEMPLATE`` constant
-#: must be here; ``tests/unit/handler/test_object_routes_host.py`` fails
-#: when a new template's root is missing. The host needs no such list: it puts
+#: must be here, and so must every
+#: :data:`~application_sdk.constants.PROTECTED_STORAGE_PREFIXES` root;
+#: ``tests/unit/handler/test_object_routes_host.py`` fails when either is
+#: missing. The host needs no such list: it puts
 #: every upload under the app's own namespace.
 _RESERVED_UPLOAD_ROOTS = frozenset(
     {"persistent-artifacts", "artifacts", "connection-cache", "argo-artifacts"}

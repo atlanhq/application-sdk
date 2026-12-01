@@ -420,6 +420,36 @@ def test_the_worker_refuses_every_sdk_prefix_template_root(template: str) -> Non
     assert uploaded == []
 
 
+#: The run tree: ``cleanup_storage`` owns its sweep, so it is not protected.
+_RUN_TREE_ROOT = "artifacts"
+
+
+@pytest.mark.parametrize(
+    "template", list(_SDK_PREFIX_TEMPLATES.values()), ids=list(_SDK_PREFIX_TEMPLATES)
+)
+def test_cleanup_protects_every_sdk_prefix_template_root(template: str) -> None:
+    """A tree the SDK builds from a ``*_PREFIX_TEMPLATE`` outside the run tree
+    holds cross-run state (a connection's ``current-state``, which the next
+    incremental run diffs against). Its root must be in
+    ``PROTECTED_STORAGE_PREFIXES``, or ``cleanup_storage`` deletes a TRANSIENT
+    ref a task returned from it at run end."""
+    from application_sdk.constants import PROTECTED_STORAGE_PREFIXES
+
+    root = template.split("/", 1)[0]
+    if root == _RUN_TREE_ROOT:
+        pytest.skip("run tree: swept by cleanup_storage on purpose")
+    assert f"{root}/" in PROTECTED_STORAGE_PREFIXES, template
+
+
+def test_the_worker_refuses_every_cleanup_protected_root() -> None:
+    """A tree cleanup must never delete is SDK-owned: an upload must not plant
+    a file in it either."""
+    from application_sdk.constants import PROTECTED_STORAGE_PREFIXES
+
+    roots = {prefix.rstrip("/") for prefix in PROTECTED_STORAGE_PREFIXES}
+    assert roots <= object_routes._RESERVED_UPLOAD_ROOTS
+
+
 def test_an_upload_the_store_would_rewrite_is_refused() -> None:
     """The check runs on the key the store writes: a store that maps
     ``staging/...`` onto ``...`` (as the worker's ``normalize_key`` strips its
