@@ -124,14 +124,97 @@ def test_clean_scan_passes_on_a_pruned_copy(
     assert gh["summary"].read_text() == ""
 
 
-def test_app_gitleaks_config_is_used(
-    app: Path, tmp_path: Path, gh: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+#: The example in docs/standards/credential-leak-gate.md, verbatim.
+DOC_EXAMPLE_CONFIG = """\
+[extend]
+useDefault = true
+
+[allowlist]
+description = "Well-known local-emulator constant, grants access to nothing"
+regexTarget = "line"
+regexes = [
+  '''AccountName=devstoreaccount1''',
+]
+"""
+
+
+def test_doc_example_config_is_in_the_standard() -> None:
+    """The passing case below must stay the example the standard tells apps to copy."""
+    doc = Path(__file__).parents[3] / "docs" / "standards" / "credential-leak-gate.md"
+    assert f"```toml\n{DOC_EXAMPLE_CONFIG}```" in doc.read_text(encoding="utf-8")
+
+
+def test_app_gitleaks_config_extending_the_defaults_is_used(
+    app: Path,
+    tmp_path: Path,
+    gh: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    (app / ".gitleaks.toml").write_text("")
+    (app / ".gitleaks.toml").write_text(DOC_EXAMPLE_CONFIG)
     report = tmp_path / "r.json"
     rec = _install(monkeypatch, Recorder(_gitleaks_writing(report, [], 0)))
     assert leak_scan.gitleaks(str(tmp_path / "scan"), str(report)) == 0
     assert rec.calls[0][0][-3:] == ["--config", ".gitleaks.toml", "."]
+    assert "on top of the default gitleaks rules" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("content", "reason"),
+    [
+        pytest.param(
+            "[allowlist]\nregexTarget = \"line\"\nregexes = ['''x''']\n",
+            "does not set `[extend] useDefault = true`",
+            id="allowlist-only",
+        ),
+        pytest.param("", "does not set `[extend] useDefault = true`", id="empty"),
+        pytest.param(
+            "[extend]\nuseDefault = false\n",
+            "does not set `[extend] useDefault = true`",
+            id="use-default-false",
+        ),
+        pytest.param(
+            '[extend]\nuseDefault = "true"\n',
+            "does not set `[extend] useDefault = true`",
+            id="use-default-string",
+        ),
+        pytest.param(
+            'extend = "gitleaks.toml"\n',
+            "does not set `[extend] useDefault = true`",
+            id="extend-not-a-table",
+        ),
+        pytest.param("[extend\n", "is not valid TOML", id="invalid-toml"),
+    ],
+)
+def test_app_gitleaks_config_without_the_defaults_blocks(
+    app: Path,
+    tmp_path: Path,
+    gh: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    content: str,
+    reason: str,
+) -> None:
+    """A config that replaces the default ruleset scans for nothing: fail closed.
+
+    gitleaks 8.21.2 run with an ``[allowlist]``-only ``--config`` reports zero
+    findings on a tree holding real-shaped AWS and GitHub tokens (FND-5650).
+    """
+    (app / ".gitleaks.toml").write_text(content)
+    report = tmp_path / "r.json"
+    rec = _install(monkeypatch, Recorder(_gitleaks_writing(report, [], 0)))
+    assert leak_scan.gitleaks(str(tmp_path / "scan"), str(report)) == 1
+    assert rec.calls == []
+    summary = gh["summary"].read_text()
+    assert summary.startswith(
+        "### ❌ Publish blocked — app `.gitleaks.toml` rejected\n\n"
+    )
+    assert reason in summary
+    assert "useDefault = true" in summary
+    out = capsys.readouterr().out
+    assert "::error title=Publish blocked::app .gitleaks.toml rejected: " in out
+    assert reason in out
+    assert "Using app-level" not in out
 
 
 def test_findings_block_with_locations_only(
@@ -266,8 +349,28 @@ def test_notify_gitleaks_without_report_says_unknown(
 ) -> None:
     monkeypatch.setenv("WEBHOOK", WEBHOOK)
     rec = _install(monkeypatch, Recorder())
-    leak_scan.notify_gitleaks(str(tmp_path / "missing.json"))
+    leak_scan.notify_gitleaks(str(tmp_path / "missing.json"), str(tmp_path / "scan"))
     assert "gitleaks found ? secret(s)" in _posted(rec)[1]
+
+
+def test_notify_gitleaks_names_a_rejected_app_config(
+    tmp_path: Path, gh: dict[str, Path], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A config block posts why, not an unknown count of secrets never scanned for."""
+    scan = tmp_path / "scan"
+    scan.mkdir()
+    (scan / ".gitleaks.toml").write_text('[allowlist]\nregexes = ["x"]\n')
+    monkeypatch.setenv("WEBHOOK", WEBHOOK)
+    rec = _install(monkeypatch, Recorder())
+    assert leak_scan.notify_gitleaks(str(tmp_path / "missing.json"), str(scan)) == 0
+    text = _posted(rec)[1]
+    assert text.startswith(
+        ":no_entry: *Publish BLOCKED — app `.gitleaks.toml` rejected*\n"
+        "*App repo:* `atlanhq/demo-app`\n"
+        "The hardcoded-secret scan did not run because it does not set "
+        "`[extend] useDefault = true`"
+    )
+    assert "secret(s)" not in text
 
 
 def test_slack_failure_is_only_a_warning(

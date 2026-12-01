@@ -152,7 +152,17 @@ treat it as real before reaching for an allowlist.
 
 For a genuine false positive in shipped source, an app-level `.gitleaks.toml`
 is still honoured (the gate passes `--config .gitleaks.toml` when present).
-Write it as a **single singular `[allowlist]` table** with `regexTarget =
+
+It **must** start with `[extend] useDefault = true`. gitleaks treats a
+`--config` file as the *entire* config unless it extends the default ruleset,
+so a file holding only an `[allowlist]` defines zero rules: every scan comes
+back empty and the gate would pass whatever the source contains (confirmed
+against the pinned 8.21.2, FND-5650). The gate therefore parses the file first
+and **blocks the publish**, naming the reason in the run summary and the Slack
+alert, when it is not valid TOML or does not set `useDefault = true` (the
+boolean; `false`, `"true"` or a missing `[extend]` table all block).
+
+Write the allowlist as a **single singular `[allowlist]` table** with `regexTarget =
 "line"`: the pinned 8.21.2 silently ignores the plural `[[allowlists]]` array
 form, so a config written that way validates against a modern local binary and
 does nothing in CI (FND-679). Prefer scoping an entry by the *value shape* over
