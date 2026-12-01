@@ -167,6 +167,50 @@ class TestCleanupStorage:
         assert result.skipped_count == 1
         assert result.deleted_count == 0
 
+    async def test_skips_transient_ref_under_connection_current_state(
+        self,
+    ) -> None:
+        """``argo-artifacts/<qn>/current-state`` is the snapshot the next
+        incremental run diffs against: a default-tier (TRANSIENT) ref a task
+        returned from it must survive cleanup."""
+        from unittest.mock import MagicMock
+
+        from application_sdk.app.context import AppContext
+
+        store = MagicMock()
+        app = _make_app()
+        ctx = AppContext(app_name="test", app_version="0.1.0", run_id="r1")
+        ctx._storage = store
+        app._context = ctx
+
+        ref = FileReference(
+            storage_path="argo-artifacts/default/snowflake/123/current-state/table.json"
+        )
+        assert ref.tier == StorageTier.TRANSIENT
+        _seed_tracked_refs([ref])
+
+        deleted_keys: list[str] = []
+
+        async def _mock_delete(key: str, store: Any, normalize: bool = True) -> bool:
+            deleted_keys.append(key)
+            return True
+
+        with mock.patch(
+            "application_sdk.app.base._current_run_key",
+            return_value=_RUN,
+        ):
+            with mock.patch(
+                "application_sdk.storage.ops._resolve_store", return_value=store
+            ):
+                with mock.patch(
+                    "application_sdk.storage.ops.delete", side_effect=_mock_delete
+                ):
+                    result = await app.cleanup_storage(StorageCleanupInput())
+
+        assert deleted_keys == []
+        assert result.skipped_count == 1
+        assert result.deleted_count == 0
+
     # ------------------------------------------------------------------
     # RETAINED and PERSISTENT tier refs are skipped by cleanup_storage
     # ------------------------------------------------------------------
