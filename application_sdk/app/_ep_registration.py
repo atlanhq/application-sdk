@@ -219,24 +219,56 @@ def _scan_entrypoints(cls: type) -> dict[str, EntryPointMetadata]:
     Returns a dict keyed by entry-point name, sorted alphabetically by name
     so that auto-default selection is deterministic and matches documentation.
 
+    Entry points dispatch by name (``?entrypoint=<name>``), so two distinct
+    functions sharing one would leave only one of them registered and route
+    calls meant for the other to it.
+
     Args:
         cls: The App class to scan.
 
     Returns:
         Dict mapping entry point name to EntryPointMetadata, sorted by name.
+
+    Raises:
+        EntryPointDeclarationError: If two distinct @entrypoint functions
+            declare the same entry-point name, whether both are on ``cls`` or
+            one is inherited. Overriding an inherited @entrypoint under its own
+            attribute name, and binding one function to two attributes, stay
+            legal.
     """
-    entry_points: dict[str, EntryPointMetadata] = {}
+    by_name: dict[str, tuple[str, object, EntryPointMetadata]] = {}
     for attr_name in dir(cls):
         if attr_name.startswith("_"):
             continue
         attr = getattr(cls, attr_name, None)
-        if attr is None:
+        if attr is None or not is_entrypoint(attr):
             continue
-        if is_entrypoint(attr):
-            ep_meta = get_entrypoint_metadata(attr)
-            if ep_meta is not None:
-                entry_points[ep_meta.name] = ep_meta
-    return dict(sorted(entry_points.items()))
+        ep_meta = get_entrypoint_metadata(attr)
+        if ep_meta is None:
+            continue
+        seen = by_name.get(ep_meta.name)
+        if seen is None:
+            by_name[ep_meta.name] = (attr_name, attr, ep_meta)
+            continue
+        seen_attr_name, seen_attr, _ = seen
+        if seen_attr is attr:
+            continue
+        first, second = sorted(
+            (
+                (seen_attr_name, _defining_qualname(cls, seen_attr_name)),
+                (attr_name, _defining_qualname(cls, attr_name)),
+            )
+        )
+        raise EntryPointDeclarationError(
+            message=(
+                f"{cls.__qualname__}: two methods declare the entry point name "
+                f"'{ep_meta.name}': {first[1]} and {second[1]}. Entry points "
+                f"dispatch by name, so only one would be registered and "
+                f"?entrypoint={ep_meta.name} would always run it. Give one of "
+                f"them a different @entrypoint(name=...)."
+            )
+        )
+    return {name: meta for name, (_, _, meta) in sorted(by_name.items())}
 
 
 # ---------------------------------------------------------------------------
@@ -285,6 +317,19 @@ def _build_entry_points(
                     f"run() is also implemented — run() always has default-precedence "
                     f"in mixed apps. Remove default=True from "
                     f"{sorted(explicit_defaults)} or remove the run() override."
+                )
+            # run() registers under the name "run", so an explicit
+            # @entrypoint(name="run") on another method would replace it below
+            # and silently drop one of the two. @entrypoint on run() itself
+            # names the same method, so it is not a collision.
+            explicit_run = explicit_eps.get("run")
+            if explicit_run is not None and explicit_run.method_name != "run":
+                raise EntryPointDeclarationError(
+                    message=f"{cls.__name__}: @entrypoint method "
+                    f"'{explicit_run.method_name}' declares the entry point name "
+                    f"'run', which run() already holds. Entry points dispatch by "
+                    f"name, so only one would be registered. Give "
+                    f"'{explicit_run.method_name}' a different @entrypoint(name=...)."
                 )
         # run() is default=True in mixed mode; run()-only apps leave it False
         # and rely on _resolve_default_entrypoint's len==1 path.
