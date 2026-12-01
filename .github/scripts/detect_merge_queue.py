@@ -41,12 +41,10 @@ Extracted from inline shell per docs/standards/ci.md (no branching logic in
 workflow ``run:`` blocks); unit-tested in tests/test_detect_merge_queue.py.
 
 Environment:
-    GH_TOKEN   bearer token for the `gh` CLI. A PAT is preferred (the reusable
-               forwards ORG_PAT_GITHUB); the default GITHUB_TOKEN is fine when
-               its scope permits reading rulesets, and fails open when it does
-               not.
-    FALLBACK_GH_TOKEN  optional; retried once when a GH_TOKEN call fails (see
-               _run_gh).
+    GH_TOKEN   bearer token for the `gh` CLI. The reusable forwards the run's
+               own GITHUB_TOKEN (rulesets need only metadata access), never the
+               shared org PAT, whose fleet-wide rate limit made detection fail
+               open.
 """
 
 from __future__ import annotations
@@ -54,7 +52,6 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
-import os
 import subprocess
 import sys
 from typing import Callable
@@ -83,26 +80,8 @@ def _run_gh(args: list) -> str:
     tests stub, with `gh`'s stderr echoed as a ::warning:: so a real auth/scope
     error stays diagnosable in the workflow log instead of collapsing silently
     into the fail-open path.
-
-    On failure, retries once with FALLBACK_GH_TOKEN when it differs from
-    GH_TOKEN: the shared org PAT's hourly limit is exhausted fleet-wide, while
-    the run's own GITHUB_TOKEN has a separate budget and can read rulesets.
     """
     result = subprocess.run(["gh", *args], capture_output=True, text=True)
-    fallback = os.environ.get("FALLBACK_GH_TOKEN", "")
-    if result.returncode != 0 and fallback and fallback != os.environ.get("GH_TOKEN"):
-        if result.stderr:
-            print(
-                f"::warning::gh {' '.join(args[:2])} failed, retrying with "
-                f"FALLBACK_GH_TOKEN: {result.stderr.strip()}",
-                file=sys.stderr,
-            )
-        result = subprocess.run(
-            ["gh", *args],
-            capture_output=True,
-            text=True,
-            env={**os.environ, "GH_TOKEN": fallback},
-        )
     if result.returncode != 0:
         if result.stderr:
             print(

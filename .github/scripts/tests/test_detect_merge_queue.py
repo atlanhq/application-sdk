@@ -11,7 +11,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from detect_merge_queue import _run_gh, detect, governs_branch, main, ref_matches
+from detect_merge_queue import detect, governs_branch, main, ref_matches
 
 REPO = "atlanhq/atlan-example-app"
 
@@ -259,56 +259,3 @@ def test_main_never_exits_nonzero_on_api_failure(
     monkeypatch.setattr("detect_merge_queue._run_gh", lambda _args: "")
     assert main(["--repo", REPO, "--base-ref", "main"]) == 0
     assert "enabled=false" in capsys.readouterr().out
-
-
-# --- FALLBACK_GH_TOKEN retry ----------------------------------------------
-
-
-class _Proc:
-    def __init__(self, returncode: int, stdout: str = "", stderr: str = "") -> None:
-        self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
-
-
-def _fake_subprocess(monkeypatch: pytest.MonkeyPatch) -> list[str]:
-    """Fail every call made with the org PAT; succeed with any other token."""
-    calls: list[str] = []
-
-    def run(
-        cmd: list[str],
-        capture_output: bool,
-        text: bool,
-        env: dict[str, str] | None = None,
-    ) -> _Proc:
-        token = (env or {}).get("GH_TOKEN", "org-pat")
-        calls.append(token)
-        if token == "org-pat":
-            return _Proc(1, stderr="API rate limit exceeded (HTTP 403)")
-        return _Proc(0, stdout="[]")
-
-    monkeypatch.setattr("detect_merge_queue.subprocess.run", run)
-    monkeypatch.setenv("GH_TOKEN", "org-pat")
-    return calls
-
-
-def test_run_gh_retries_with_fallback_token_on_failure(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    # The shared org PAT 403s on its rate limit; without a retry, detection fails
-    # open and integration runs on PRs of repos that do have a merge queue.
-    calls = _fake_subprocess(monkeypatch)
-    monkeypatch.setenv("FALLBACK_GH_TOKEN", "repo-token")
-    assert _run_gh(["api", f"repos/{REPO}/rulesets"]) == "[]"
-    assert calls == ["org-pat", "repo-token"]
-
-
-@pytest.mark.parametrize("fallback", [None, "org-pat"])
-def test_run_gh_no_retry_without_distinct_fallback(
-    monkeypatch: pytest.MonkeyPatch, fallback
-) -> None:
-    calls = _fake_subprocess(monkeypatch)
-    if fallback is None:
-        monkeypatch.delenv("FALLBACK_GH_TOKEN", raising=False)
-    else:
-        monkeypatch.setenv("FALLBACK_GH_TOKEN", fallback)
-    assert _run_gh(["api", f"repos/{REPO}/rulesets"]) == ""
-    assert calls == ["org-pat"]
