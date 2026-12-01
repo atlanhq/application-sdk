@@ -331,8 +331,8 @@ async def download_file_from_upload_response(
     The file is named after the last segment of the upload key
     (``<id>.<ext>``) and lands in an owner-only (0700) directory. Inside a
     task, that directory is the run's own for this upload: every attempt of
-    the run gets the same path, so a retry resumes an interrupted download,
-    and ``cleanup_files`` removes it when the run completes. Inside a handler
+    the run gets the same path, so a retry on the same worker (or on a
+    filesystem the workers share) resumes an interrupted download, and ``cleanup_files`` removes it when the run completes. Inside a handler
     call, the directory is unique to the call and removed when the handler
     returns. Anywhere else (a script) it is unique to the call and the caller
     removes it. Use the file within that scope; do not hand the path to a
@@ -504,7 +504,9 @@ async def _download_upload_for_caller(key: str) -> str:
 
     Inside a task the file goes into one directory per (run, key), so a retry
     of the run lands on the same path and ``download_file_chunked`` resumes
-    the chunks an interrupted attempt already wrote. Anywhere else (a handler
+    the chunks an interrupted attempt already wrote, when the retry runs on
+    the same worker (or the path is on a filesystem the workers share); on
+    another worker it starts afresh. Anywhere else (a handler
     call, a script) there is no retry to resume, so the call gets its own
     directory, as :func:`resolve_credential_file` does.
     """
@@ -512,10 +514,13 @@ async def _download_upload_for_caller(key: str) -> str:
     run = _current_run()
     if run is None:
         return await _download_upload_into_private_dir(key, name)
-    upload_dir = await run_in_thread(_make_run_upload_dir, run, key)
-    # Idempotent: every attempt registers the same directory with the run,
-    # whose cleanup (or this worker's sweeper) removes it.
+    upload_dir = _run_upload_dir_path(run, key)
+    # Registered before it exists, so a cancellation while it is being made
+    # cannot strand it: cleanup skips a path that is not there. Idempotent:
+    # every attempt registers the same directory with the run, whose cleanup
+    # (or this worker's sweeper) removes it.
     _track_call_dir(upload_dir)
+    await run_in_thread(_make_run_upload_dir, upload_dir)
     file_path = os.path.join(upload_dir, name)
     # A failed download keeps the directory: its part file and checkpoint are
     # what the next attempt resumes from. Concurrent attempts on this worker
@@ -552,29 +557,52 @@ def _current_run() -> tuple[str, str] | None:
         return None
 
 
-def _make_run_upload_dir(run: tuple[str, str], key: str) -> str:
-    """The owner-only directory for *key* in *run*, created if absent.
+def _run_upload_dir_path(run: tuple[str, str], key: str) -> str:
+    """The directory for *key* in *run*: named by a digest of both, so every
+    attempt of the run finds the same directory and no other run or upload
+    shares it."""
+    digest = hashlib.sha256("\0".join((*run, key)).encode()).hexdigest()[:32]
+    return os.path.join(_DEFAULT_CREDENTIAL_FILE_DIR, f"upload-{digest}")
 
-    Named by a digest of the run and key, so every attempt of the run finds
-    the same directory and no other run or upload shares it.
+
+def _make_run_upload_dir(path: str) -> None:
+    """Create the owner-only directory *path* if absent, in a base no other
+    OS user can write to.
+
+    The name is predictable, so both levels are checked: another user who
+    could write to the base could swap the directory, or a path inside it,
+    for a symlink and redirect the download. The base is the SDK's own, so a
+    group- or world-writable one this user owns is tightened rather than
+    refused.
 
     Raises:
-        PermissionError: The path exists but is not a directory this OS user
-            owns (a symlink, a file, or another user's directory).
+        PermissionError: The base or *path* exists but is not a directory
+            this OS user owns (a symlink, a file, or another user's).
     """
-    digest = hashlib.sha256("\0".join((*run, key)).encode()).hexdigest()[:32]
-    os.makedirs(_DEFAULT_CREDENTIAL_FILE_DIR, exist_ok=True)
-    path = os.path.join(_DEFAULT_CREDENTIAL_FILE_DIR, f"upload-{digest}")
+    base = os.path.dirname(path)
+    os.makedirs(base, exist_ok=True)
+    base_mode = _require_own_dir(base)
+    if base_mode & 0o022:
+        os.chmod(base, stat.S_IMODE(base_mode) & ~0o022)
     try:
         os.mkdir(path, 0o700)
     except FileExistsError:
-        st = os.lstat(path)
-        foreign = hasattr(os, "getuid") and st.st_uid != os.getuid()
-        if not stat.S_ISDIR(st.st_mode) or foreign:
-            raise PermissionError(
-                "Upload directory exists but is not this user's own directory"
-            ) from None
-    return path
+        _require_own_dir(path)
+
+
+def _require_own_dir(path: str) -> int:
+    """*path*'s mode, if it is a directory (not a symlink) this OS user owns.
+
+    Raises:
+        PermissionError: It is anything else.
+    """
+    st = os.lstat(path)
+    foreign = hasattr(os, "getuid") and st.st_uid != os.getuid()
+    if not stat.S_ISDIR(st.st_mode) or foreign:
+        raise PermissionError(
+            "Upload directory or its base is not this user's own directory"
+        )
+    return st.st_mode
 
 
 def _upload_file_name(key: str) -> str:

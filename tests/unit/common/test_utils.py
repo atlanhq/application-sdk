@@ -824,6 +824,16 @@ class TestDownloadFileFromUploadResponse:
 class TestDownloadFileFromUploadResponseRunLifecycle:
     """FND-5624: the file is the run's, not a shared fixed path under TEMPORARY_PATH."""
 
+    @pytest.fixture(autouse=True)
+    def _forget_tracked_runs(self):
+        """No test's registered directories leak into the next one's run."""
+        from application_sdk.execution._temporal import run_scope
+
+        yield
+        with run_scope._credential_dirs_lock:
+            run_scope._credential_dirs_by_run.clear()
+            run_scope._on_removed.clear()
+
     @patch(_DOWNLOAD)
     async def test_a_failed_download_leaves_nothing_behind(
         self, mock_download, _private_base
@@ -952,3 +962,74 @@ class TestDownloadFileFromUploadResponseRunLifecycle:
                 with pytest.raises(PermissionError):
                     await download_file_from_upload_response({"key": _KEY})
         mock_download.assert_not_called()
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX ownership and modes")
+    async def test_a_base_others_can_write_to_is_tightened(
+        self, _private_base, monkeypatch
+    ) -> None:
+        """Another user who could write to the base could swap the
+        predictable directory for a symlink (lens F-0d008e)."""
+        from application_sdk.credentials import utils as credential_utils
+        from application_sdk.execution._temporal import run_scope
+
+        base = _private_base / "shared"
+        base.mkdir()
+        os.chmod(base, 0o777)
+        monkeypatch.setattr(credential_utils, "_DEFAULT_CREDENTIAL_FILE_DIR", str(base))
+
+        run = ("example-workflow", "run-a")
+        with patch.object(run_scope, "_current_run_key", return_value=run):
+            with patch(_DOWNLOAD):
+                await download_file_from_upload_response({"key": _KEY})
+        assert os.stat(base).st_mode & 0o777 == 0o755
+        await run_scope._remove_run_credential_dirs(run)
+
+    @pytest.mark.skipif(
+        os.name != "posix", reason="symlinks need privileges on Windows"
+    )
+    async def test_a_symlinked_base_is_refused(
+        self, _private_base, monkeypatch, tmp_path_factory
+    ) -> None:
+        from application_sdk.credentials import utils as credential_utils
+        from application_sdk.execution._temporal import run_scope
+
+        base = _private_base / "linked"
+        os.symlink(tmp_path_factory.mktemp("elsewhere"), base)
+        monkeypatch.setattr(credential_utils, "_DEFAULT_CREDENTIAL_FILE_DIR", str(base))
+
+        run = ("example-workflow", "run-a")
+        with patch.object(run_scope, "_current_run_key", return_value=run):
+            with patch(_DOWNLOAD) as mock_download:
+                with pytest.raises(PermissionError):
+                    await download_file_from_upload_response({"key": _KEY})
+        mock_download.assert_not_called()
+        await run_scope._remove_run_credential_dirs(run)
+
+    async def test_the_dir_is_tracked_before_it_is_made(self, _private_base) -> None:
+        """A cancellation while the directory is being made cannot strand it
+        outside the run's cleanup (lens F-12df3f)."""
+        import asyncio
+
+        from application_sdk.credentials import utils as credential_utils
+        from application_sdk.execution._temporal import run_scope
+
+        run = ("example-workflow", "run-a")
+
+        def made_then_cancelled(path: str) -> None:
+            os.mkdir(path, 0o700)
+            raise asyncio.CancelledError
+
+        with (
+            patch.object(run_scope, "_current_run_key", return_value=run),
+            patch.object(credential_utils, "_make_run_upload_dir", made_then_cancelled),
+            patch(_DOWNLOAD) as mock_download,
+        ):
+            with pytest.raises(asyncio.CancelledError):
+                await download_file_from_upload_response({"key": _KEY})
+        mock_download.assert_not_called()
+        [upload_dir] = os.listdir(_private_base)
+
+        assert await run_scope._remove_run_credential_dirs(run) == {
+            str(_private_base / upload_dir): True
+        }
+        assert os.listdir(_private_base) == []
