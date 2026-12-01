@@ -299,6 +299,23 @@ class TestDuplicateEntrypointName:
         assert "_DupBase.base_ep" in message
         assert "DupInheritedEpApp.child_ep" in message
 
+    def test_explicit_run_name_colliding_with_run_override_raises(self) -> None:
+        """``@entrypoint(name="run")`` on another method collides with run()."""
+        with pytest.raises(EntryPointDeclarationError) as exc_info:
+
+            class DupRunEpApp(App):
+                async def run(self, input: _EpInput) -> _EpOutput:
+                    return _EpOutput()
+
+                @entrypoint(name="run")
+                async def other(self, input: _EpInput2) -> _EpOutput2:
+                    return _EpOutput2()
+
+        message = str(exc_info.value)
+        assert "'other'" in message
+        assert "'run'" in message
+        assert not _registered("dup-run-ep-app")
+
     def test_override_under_the_same_attribute_stays_legal(self) -> None:
         class OverrideEpBase(App):
             @entrypoint

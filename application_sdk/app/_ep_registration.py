@@ -318,6 +318,19 @@ def _build_entry_points(
                     f"in mixed apps. Remove default=True from "
                     f"{sorted(explicit_defaults)} or remove the run() override."
                 )
+            # run() registers under the name "run", so an explicit
+            # @entrypoint(name="run") on another method would replace it below
+            # and silently drop one of the two. @entrypoint on run() itself
+            # names the same method, so it is not a collision.
+            explicit_run = explicit_eps.get("run")
+            if explicit_run is not None and explicit_run.method_name != "run":
+                raise EntryPointDeclarationError(
+                    message=f"{cls.__name__}: @entrypoint method "
+                    f"'{explicit_run.method_name}' declares the entry point name "
+                    f"'run', which run() already holds. Entry points dispatch by "
+                    f"name, so only one would be registered. Give "
+                    f"'{explicit_run.method_name}' a different @entrypoint(name=...)."
+                )
         # run() is default=True in mixed mode; run()-only apps leave it False
         # and rely on _resolve_default_entrypoint's len==1 path.
         implicit_ep = replace(implicit_ep, default=bool(explicit_eps))
