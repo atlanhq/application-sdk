@@ -11,7 +11,9 @@ Two rules, each with its own exemption table:
 
 * **Permissions.** Every mint sets at least one ``permission-*`` input, with
   no exemptions: :func:`test_mint_requests_permissions` fails an unscoped one.
-  The mints that predated the guard were scoped in FND-5240.
+  ``PERMISSIONS`` pins each mint's exact set, so widening or narrowing one
+  shows up here as well as in the workflow. The mints that predated the guard
+  were scoped in FND-5240.
 * **Repositories.** A mint that sets ``owner`` sets ``repositories``.
   (``owner`` and ``repositories`` both unset scopes the token to the current
   repository, which is already narrow.) ``OWNER_WIDE`` lists the mints that
@@ -108,6 +110,188 @@ READ_ONLY_FLEET: dict[Key, frozenset[str]] = {
 }
 
 
+#: Every mint's exact ``permission-*`` set, so a permission added to or dropped
+#: from a mint is a reviewed change here as well as in the workflow. Each set was
+#: traced to the calls its job makes; the mint's comment names them (FND-5240).
+#: Values are ``read`` or ``write``; metadata read is always granted.
+PERMISSIONS: dict[Key, dict[str, str]] = {
+    ("actions-cost-report.yaml", "report", "app-token"): {
+        "actions": "read",
+        "checks": "read",
+        "contents": "read",
+    },
+    ("actions/scoped-private-deps-token/action.yaml", "runs", "git-deps-token"): {
+        "contents": "read"
+    },
+    ("build-and-publish-app.yaml", "app-deployment-dispatcher", "app-token"): {
+        "contents": "write"
+    },
+    ("build-and-publish-app.yaml", "certify", "app-token"): {"contents": "read"},
+    ("build-and-publish-app.yaml", "leak-scan", "app-token"): {"contents": "read"},
+    ("build-and-scan.yaml", "security-gate", "app-token"): {"contents": "read"},
+    ("capability-manifest-regen.yaml", "commit", "app-token"): {"contents": "write"},
+    ("capability-manifest-regen.yaml", "regen", "app-token"): {"contents": "read"},
+    ("check-dapr-version.yaml", "sync", "fleet-token"): {
+        "contents": "write",
+        "issues": "write",
+        "pull-requests": "write",
+    },
+    ("conformance-publish.yml", "fan-out", "app-token"): {
+        "actions": "write",
+        "contents": "read",
+    },
+    ("conformance-release.yml", "open-release-pr", "app-token"): {
+        "contents": "write",
+        "issues": "write",
+        "pull-requests": "write",
+    },
+    ("conformance-resync.yml", "resync", "app-token"): {
+        "contents": "write",
+        "pull-requests": "write",
+        "workflows": "write",
+    },
+    ("conformance-reusable.yaml", "suite", "git-deps-token"): {"contents": "read"},
+    ("connector-reviewer-reusable.yaml", "review", "app"): {
+        "actions": "read",
+        "contents": "read",
+        "issues": "write",
+        "pull-requests": "write",
+        "statuses": "write",
+    },
+    ("contract-toolkit-publish.yml", "fan-out", "app-token"): {
+        "actions": "write",
+        "contents": "read",
+    },
+    ("contract-toolkit-release.yml", "open-release-pr", "app-token"): {
+        "contents": "write",
+        "issues": "write",
+        "pull-requests": "write",
+    },
+    ("e2e-callback-watchdog.yml", "sweep", "checks-app-token"): {
+        "checks": "write",
+        "pull-requests": "read",
+    },
+    ("e2e-tests-reusable.yaml", "build-host-image", "build-token"): {
+        "contents": "read"
+    },
+    ("e2e-tests-reusable.yaml", "build-host-image", "host-token"): {"contents": "read"},
+    ("e2e-tests-reusable.yaml", "lease-tenant", "host-lease-token"): {
+        "contents": "write"
+    },
+    ("e2e-tests-reusable.yaml", "lease-tenant", "host-runs-token"): {"actions": "read"},
+    ("e2e-tests-reusable.yaml", "prepare-host-image", "build-token"): {
+        "contents": "read"
+    },
+    ("e2e-tests-reusable.yaml", "prepare-host-image", "host-token"): {
+        "contents": "read"
+    },
+    ("e2e-tests-reusable.yaml", "prepare-tenant", "host-token"): {"contents": "read"},
+    ("e2e-tests-reusable.yaml", "release-tenant", "host-lease-token"): {
+        "contents": "write"
+    },
+    ("gate-enforcement-dashboard.yaml", "gate-enforcement", "app-token"): {
+        "actions": "read",
+        "checks": "read",
+        "contents": "read",
+        "pull-requests": "read",
+        "statuses": "read",
+    },
+    ("harbor-release.yaml", "build", "app-token"): {"contents": "read"},
+    ("lens.yml", "review", "app"): {
+        "actions": "read",
+        "contents": "read",
+        "issues": "write",
+        "pull-requests": "write",
+        "statuses": "write",
+    },
+    ("prune-dashboard-repo.yaml", "prune", "app-token"): {"contents": "read"},
+    ("pull_request.yaml", "build-sdk-base-image", "app-token"): {"contents": "read"},
+    ("pull_request.yaml", "connector-tests", "app-token"): {"actions": "write"},
+    ("pull_request.yaml", "connector-tests", "checks-app-token"): {"checks": "write"},
+    ("pull_request.yaml", "sdr-k8s-e2e", "app-token"): {"actions": "write"},
+    ("pull_request.yaml", "trivy-container", "app-token"): {"contents": "read"},
+    ("release-version-bump.yaml", "bump-version", "app-token"): {
+        "contents": "read",
+        "issues": "write",
+        "pull-requests": "write",
+    },
+    ("release-version-bump.yaml", "publish", "app-token"): {
+        "contents": "write",
+        "issues": "write",
+        "pull-requests": "write",
+    },
+    ("release.yaml", "bump-version", "app-token"): {
+        "contents": "read",
+        "issues": "write",
+        "pull-requests": "write",
+    },
+    ("renovate-branch-fixup.yaml", "publish", "app-token"): {"contents": "write"},
+    ("renovate-dashboard.yaml", "renovate-dashboard", "app-token"): {
+        "checks": "read",
+        "contents": "write",
+        "pull-requests": "write",
+        "statuses": "read",
+    },
+    ("renovate-rebase-conflicted.yaml", "rebase", "app-token"): {
+        "contents": "read",
+        "pull-requests": "read",
+    },
+    ("renovate.yaml", "discover", "app-token"): {"contents": "read"},
+    ("renovate.yaml", "renovate", "app-token"): {
+        "administration": "read",
+        "checks": "write",
+        "contents": "write",
+        "issues": "write",
+        "members": "read",
+        "pull-requests": "write",
+        "statuses": "write",
+        "vulnerability-alerts": "read",
+    },
+    ("review-approval-reconcile.yml", "reconcile", "app-token"): {
+        "checks": "read",
+        "contents": "read",
+        "issues": "read",
+        "pull-requests": "write",
+        "statuses": "read",
+    },
+    ("sdk-tests-reusable.yaml", "unit", "app-token"): {
+        "contents": "read",
+        "pull-requests": "write",
+    },
+    ("stale.yml", "stale", "app-token"): {
+        "actions": "write",
+        "issues": "write",
+        "pull-requests": "write",
+    },
+    ("tag-and-publish.yaml", "fan-out", "app-token"): {
+        "actions": "write",
+        "contents": "read",
+    },
+    ("tag-and-publish.yaml", "release", "app-token"): {"contents": "write"},
+    ("tag-and-release.yaml", "create-release", "app-token"): {"contents": "write"},
+    ("test-commands-reusable.yaml", "command", "app-token"): {"actions": "write"},
+    ("tests-reusable.yaml", "report-to-sdk", "app-token"): {
+        "checks": "write",
+        "contents": "read",
+    },
+    ("trivy-container.yaml", "build", "app-token"): {"contents": "read"},
+    ("update-fleet-dashboards.yaml", "fleet-dashboards", "app-token"): {
+        "actions": "read",
+        "contents": "read",
+    },
+    ("vuln-reconcile-on-release.yml", "reconcile", "fleet-token"): {
+        "contents": "write",
+        "issues": "write",
+        "pull-requests": "write",
+    },
+    ("vuln-triage.yml", "triage", "app"): {
+        "contents": "write",
+        "issues": "write",
+        "pull-requests": "write",
+    },
+}
+
+
 def _with(step: Step) -> dict[str, Any]:
     value = step.get("with")
     return value if isinstance(value, dict) else {}
@@ -183,6 +367,27 @@ def test_mint_requests_permissions(key: Key) -> None:
         "every permission the App holds. Request only what its consumers call "
         "(FND-4902, FND-5240)."
     )
+
+
+@pytest.mark.parametrize("key", sorted(ALL), ids=lambda k: ":".join(k))
+def test_mint_permissions_are_pinned(key: Key) -> None:
+    assert key in PERMISSIONS, (
+        f"{key}: add the mint's exact permission set to PERMISSIONS, after "
+        "tracing it to the calls the job makes."
+    )
+    assert permissions(ALL[key]) == PERMISSIONS[key], (
+        f"{key}: the mint requests {permissions(ALL[key])}, PERMISSIONS pins "
+        f"{PERMISSIONS[key]}. Change both together, with the reason."
+    )
+
+
+def test_pinned_permissions_are_well_formed() -> None:
+    stale = sorted(k for k in PERMISSIONS if k not in ALL)
+    assert not stale, f"PERMISSIONS entries for mints that no longer exist: {stale}"
+    for key, granted in PERMISSIONS.items():
+        assert granted, f"{key}: an empty set grants every permission the App holds"
+        assert set(granted.values()) <= {"read", "write"}, f"{key}: {granted}"
+        assert "metadata" not in granted, f"{key}: metadata is always granted"
 
 
 @pytest.mark.parametrize("key", sorted(ALL), ids=lambda k: ":".join(k))

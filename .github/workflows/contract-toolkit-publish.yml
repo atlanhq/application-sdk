@@ -174,6 +174,7 @@ jobs:
           # renovate_release_followup.py. actions: POST actions/workflows/renovate.yaml/
           # dispatches here, and the run polls (poll_dispatched_run.py). contents:
           # each fleet repo's renovate.json and uv.lock.
+          # The rules/branches/main read needs only metadata, which is always granted.
           permission-actions: write
           permission-contents: read
 

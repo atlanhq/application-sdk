@@ -186,7 +186,8 @@ jobs:
           permission-checks: write
           # vulnerability-alerts: Renovate's vulnerabilityAlerts lookup
           permission-vulnerability-alerts: read
-          # administration: branch protection and ruleset reads
+          # administration: classic branch-protection reads (GET branches/{b}/protection;
+          # rulesets and rules/branches/{b} need only metadata)
           permission-administration: read
           # members: resolving team reviewers
           permission-members: read

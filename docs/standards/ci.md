@@ -1461,7 +1461,8 @@ A job that only learns its repos at run time, such as a fleet dashboard, may
 omit `repositories`. It then needs an `OWNER_WIDE` entry that says why. A
 read-only one also gets an entry in `READ_ONLY_FLEET`, which pins its exact
 read-only permission set. There is no exemption from the `permission-*` rule:
-every mint, owner-wide or not, names its permissions.
+every mint, owner-wide or not, names its permissions. `PERMISSIONS` pins each
+mint's exact set, so add or change a mint's entry there in the same PR.
 `test_app_token_scoping.py` enforces all of this (FND-4902, FND-5240).
 
 A permission the App does not hold fails the mint itself. The fleet App
