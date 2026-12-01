@@ -2,7 +2,7 @@
 # Globs: `**` crosses directories, `*` does not, `**/` may match zero dirs. No {a,b} braces.
 # Keep specific entries above general ones and at most 4 cards per entry, most relevant first.
 # Every glob must match a tracked file and win for at least one of them
-# (.github/scripts/tests/test_lens.py checks both), so a moved directory cannot
+# (.github/scripts/tests/test_lens_diff_tools.py checks both), so a moved directory cannot
 # leave an entry that silently routes nothing, or routes a card to the wrong place.
 
 # --- application_sdk: specific areas first ---------------------------------

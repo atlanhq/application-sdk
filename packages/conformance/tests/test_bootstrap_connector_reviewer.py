@@ -181,7 +181,7 @@ def test_reviewer_run_name_carries_the_pull_request_number() -> None:
 
     Only a run whose job will review carries it: every comment starts a run, so
     the name repeats the job's ``if:``. Which events get which name is evaluated
-    in .github/scripts/tests/test_connector_reviewer.py. YAML must not cut the
+    in .github/scripts/tests/test_connector_reviewer_report.py. YAML must not cut the
     value at `` #``, which it reads as the start of a comment.
     """
     run_name = _workflow()["run-name"]
