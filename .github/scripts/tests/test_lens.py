@@ -10191,3 +10191,149 @@ def test_a_shallow_bundle_makes_the_review_incomplete_and_retries_its_files(repo
     assert "was reviewed shallowly: it reached the context ceiling at turn 1" in body
     assert gh.statuses[-1]["state"] == "error"
     assert res.state is not None and res.state.reviewed_head == ""
+
+
+# ---- source too large to read is never approved (FND-5647) ------------------------------------------------------------
+
+BIG_PATH = "application_sdk/storage/big.py"
+BIG_DIFF = (
+    f"diff --git a/{BIG_PATH} b/{BIG_PATH}\n"
+    f"new file mode 100644\n--- /dev/null\n+++ b/{BIG_PATH}\n"
+    "@@ -0,0 +1,1600 @@\n" + "".join(f"+    x{i} = {i}\n" for i in range(1600))
+)
+SMALL_BIG_DIFF = (
+    f"diff --git a/{BIG_PATH} b/{BIG_PATH}\n"
+    f"new file mode 100644\n--- /dev/null\n+++ b/{BIG_PATH}\n"
+    "@@ -0,0 +1,2 @@\n+def big():\n+    return 1\n"
+)
+
+
+def _clean_script() -> Script:
+    return Script(response([tool_call("task_done", {"state": "DONE"})]))
+
+
+def _big_pr() -> FakeGitHub:
+    gh = FakeGitHub(diffs={("b0", "h1"): DIFF + BIG_DIFF})
+    gh.files[(BIG_PATH, "h1")] = "".join(f"    x{i} = {i}\n" for i in range(1600))
+    return gh
+
+
+def test_a_file_too_large_to_read_withdraws_the_approval(repo: Path):
+    """The FND-5647 probe: a new 1,600-line source file is never sent to the model,
+    and the model finds nothing in the rest. Nobody read that file, so the
+    status is not green and the approval is withdrawn, saying a person must."""
+    gh = _big_pr()
+    res = run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=RuleSet([], {}),
+        client_factory=_factory(_clean_script()),
+    )
+    assert (BIG_PATH, "over 1500 changed lines") in res.skipped_files
+    st = PRState.decode(gh.comments[0]["body"])
+    assert st is not None and st.unread == {BIG_PATH: "over 1500 changed lines"}
+    assert st.open_findings() == [] and st.reviewed_head == "h1"
+    assert approve_mod.decision_for(res) == {"action": "withdraw", "head": "h1"}
+    status = gh.statuses[-1]
+    assert status["state"] == "error" and status["state"] != "success"
+    assert "too large to review, needs a human code owner" in status["description"]
+    body = gh.comments[0]["body"]
+    assert "Review incomplete" in body and review_mod.UNREAD_HINT in body
+    assert "Comment `/lens` to retry" not in body  # a retry reads the same file
+    assert st.pending_files == []  # nothing a retry could fix
+    assert st.history[-1]["incomplete"] is True
+
+
+def test_a_file_too_large_to_read_stays_unread_until_a_round_reads_it(repo: Path):
+    """Not after the last finding is dismissed, not on a later round that does
+    not touch the file: only a round that reads it clears it."""
+    gh = _big_pr()
+    rules = load_rules(repo / ".github" / "lens")
+    run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=rules,
+        client_factory=_factory(_review_script()),
+    )
+    st = PRState.decode(gh.comments[0]["body"])
+    assert st is not None and BIG_PATH in st.unread
+
+    # Dismissing the only finding does not make it ready.
+    res = review_mod.dismiss(
+        cast(GitHub, gh),
+        1,
+        [st.findings[0].id],
+        "accepted",
+        actor="reviewer",
+        pr_author="author",
+    )
+    assert res.action == "dismissed"
+    assert gh.statuses[-1]["state"] == "error"
+    assert approve_mod.decision_for(res)["action"] == "withdraw"
+
+    # A later round that does not touch the file still cannot read it.
+    gh.head = "h2"
+    gh.diffs[("h1", "h2")] = DIFF
+    gh.diffs[("b0", "h2")] = DIFF + BIG_DIFF
+    gh.files[("application_sdk/storage/fetch.py", "h2")] = SRC_V2_NEXT
+    gh.files[(BIG_PATH, "h2")] = gh.files[(BIG_PATH, "h1")]
+    res = run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=rules,
+        client_factory=_factory(_clean_script()),
+    )
+    assert res.mode == "incremental"
+    assert res.state is not None and BIG_PATH in res.state.unread
+    assert gh.statuses[-1]["state"] == "error"
+    assert approve_mod.decision_for(res)["action"] == "withdraw"
+
+    # Once the file can be read, it is: whole, not only the new commits' slice.
+    gh.head = "h3"
+    gh.diffs[("h2", "h3")] = SMALL_BIG_DIFF
+    gh.diffs[("b0", "h3")] = DIFF + SMALL_BIG_DIFF
+    gh.files[("application_sdk/storage/fetch.py", "h3")] = SRC_V2_NEXT
+    gh.files[(BIG_PATH, "h3")] = "def big():\n    return 1\n"
+    script = _clean_script()
+    res = run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=rules,
+        client_factory=_factory(script),
+    )
+    assert res.state is not None and res.state.unread == {}
+    assert any("def big():" in json.dumps(r["messages"]) for r in script.requests)
+    assert gh.statuses[-1]["state"] == "success"
+    assert approve_mod.decision_for(res)["action"] == "approve"
+
+
+def test_only_source_too_large_to_read_counts_as_unread():
+    assert review_mod.unread_skips(
+        [
+            ("uv.lock", "excluded by pattern"),
+            ("a.png", "binary"),
+            (".env", "may hold secrets: not sent to the model"),
+            ("old.py", "deleted, 2000 lines: too large to line-review"),
+            ("tests/test_x.py", "deletion only"),
+            ("b.py", "bundle cap (lowest-risk code, after re-packing)"),
+            ("big.py", "over 1500 changed lines"),
+        ]
+    ) == [("big.py", "over 1500 changed lines")]
+    st = PRState(
+        reviewed_head="h1", round=1, unread={"big.py": "over 1500 changed lines"}
+    )
+    res = review_mod.RunResult("dismissed", state=st)
+    assert approve_mod.decision_for(res)["action"] == "withdraw"
+    got, why = review_mod.verdict_status(res)
+    assert got == "error" and "`big.py`" in why
+    # The state round-trips through its hidden comment block.
+    back = PRState.decode(st.encode())
+    assert back is not None and back.unread == st.unread

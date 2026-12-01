@@ -96,6 +96,8 @@ def select_files(
         elif gone and context._is_test(fd.path):
             skipped.append((fd.path, "deletion only"))
         elif fd.additions + fd.deletions > max_changed_lines_per_file:
+            # Never "over …" for a file deleted whole: that reason marks unread
+            # source (`review.unread_skips`), and a deletion was never that.
             skipped.append(
                 (fd.path, f"deleted, {fd.deletions} lines: too large to line-review")
                 if gone

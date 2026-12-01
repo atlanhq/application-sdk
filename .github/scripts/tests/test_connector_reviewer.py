@@ -10308,6 +10308,32 @@ def test_source_too_large_to_read_is_incomplete_until_it_is_read(repo: Path):
     assert gh.statuses[-1]["state"] == "success"
 
 
+def test_a_clean_review_with_a_file_too_large_to_read_is_not_green(repo: Path):
+    """The FND-5647 probe: a new 1,600-line source file is never sent to the
+    model, and the model finds nothing in the rest. Nobody read that file, so
+    the verdict the app release gate reads is not green."""
+    gh = fake_github(diffs={("b0", "h1"): DIFF + BIG_DIFF})
+    gh.files[("app/storage/big.py", "h1")] = "".join(
+        f"    x{i} = {i}\n" for i in range(1600)
+    )
+    res = run(
+        gh=gh,
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        principles=principles_of(repo),
+        client_factory=_factory(
+            Script(response([tool_call("task_done", {"state": "DONE"})]))
+        ),
+    )
+    st = state_of(res)
+    assert st.open_findings() == []
+    assert st.unread == {"app/storage/big.py": "over 1500 changed lines"}
+    got, why = verdict_status(res)
+    assert got == "error" and got != "success" and "not read" in why
+    assert gh.statuses[-1]["state"] == "error"
+
+
 def test_files_past_the_bundle_cap_are_unread(monkeypatch: pytest.MonkeyPatch):
     def fd(path: str) -> str:
         # ~5,000 tokens each: two files are too many for one 9,000-token bundle.

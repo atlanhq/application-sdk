@@ -105,6 +105,11 @@ class PRState:
     pending_files: list[str] = field(
         default_factory=list
     )  # left unreviewed by a failure
+    # Changed source the review meant to read and could not, because it is too
+    # large (path -> why). Recomputed every round, since each such file rides
+    # along with the next review; while any is listed the review is incomplete:
+    # never green, never approved. A retry cannot help, so they are not pending.
+    unread: dict[str, str] = field(default_factory=dict)
     history: list[dict[str, Any]] = field(default_factory=list)
 
     def open_findings(self, severities: tuple[str, ...] = SEVERITIES) -> list[Finding]:
