@@ -58,7 +58,12 @@ If you are not a member of the Atlan organisation, every commit in your PR must 
 Signed-off-by: Jane Doe <jane@example.com>
 ```
 
-By adding it, you certify the [Developer Certificate of Origin](https://developercertificate.org/): that you wrote the change, or otherwise have the right to submit it under this project's licence. The `DCO sign-off` check fails a PR when one of its commits has no sign-off. Atlan organisation members and bots are not checked.
+By adding it, you certify the [Developer Certificate of Origin](https://developercertificate.org/): that you wrote the change, or otherwise have the right to submit it under this project's licence. The `DCO sign-off` check fails a PR when one of your commits in it has no sign-off whose email matches the commit's author email.
+
+What the check does not look at:
+
+- **PRs opened by an Atlan organisation member, a repository collaborator, or a bot.** These pass without their commits being read.
+- **Commits in your PR that someone else wrote**, when that person is a bot or has write access to this repository. A maintainer's fix pushed onto your branch is one example. Every other commit is checked, including one whose author email isn't linked to any GitHub account.
 
 A sign-off is plain text in the commit message. It is not a GPG or SSH commit signature. You don't need a signing key, and a signed commit without the `Signed-off-by:` line still fails the check.
 
@@ -101,19 +106,24 @@ Git has no setting that makes `git commit` sign off by default. (`format.signOff
 ### Check your commits before pushing
 
 ```bash
-git log --format='%h %ae%n  %(trailers:key=Signed-off-by,valueonly)' origin/main..HEAD
+git fetch https://github.com/atlanhq/application-sdk.git main
+git log --format='%h %ae%n  %(trailers:key=Signed-off-by,valueonly)' FETCH_HEAD..HEAD
 ```
 
 Each commit should show a sign-off with the same email as its author.
 
 ### Fix a PR that failed the check
 
-The check's job summary lists the commits that failed and the number of commits in your PR (`N` below).
+The check's job summary lists the commits that failed. Both fixes below rewrite every commit on your branch since it left `main`, so first fetch `main` from this repository. The `git merge-base` in each command finds that starting point, even when your branch contains merge commits:
+
+```bash
+git fetch https://github.com/atlanhq/application-sdk.git main
+```
 
 - **Sign-off missing:** add one to every commit on your branch, then force-push:
 
   ```bash
-  git rebase --signoff HEAD~N
+  git rebase --signoff "$(git merge-base HEAD FETCH_HEAD)"
   git push --force-with-lease
   ```
 
@@ -122,8 +132,8 @@ The check's job summary lists the commits that failed and the number of commits 
 - **Sign-off email doesn't match the author email:** set `user.email` to the address you want (step 1 above), then re-author and sign off every commit:
 
   ```bash
-  git rebase --exec "git commit --amend --no-edit --reset-author --signoff" HEAD~N
+  git rebase --exec "git commit --amend --no-edit --reset-author --signoff" "$(git merge-base HEAD FETCH_HEAD)"
   git push --force-with-lease
   ```
 
-The check runs again on the push.
+A rebase replays merge commits as ordinary commits, so your branch ends up with a straight history. The check runs again on the push.

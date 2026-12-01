@@ -24,9 +24,15 @@ Who is checked, decided from the ``pull_request`` event payload:
   the permission lookup fails, the commit is checked (fail closed): the worst
   case is a maintainer signing off their own commit.
 
-On ``merge_group`` the check passes without re-checking: the queue only admits
-a PR whose required checks passed on its head, and the commits it adds are the
-ones already checked there.
+An outside PR whose commit listing comes back empty fails: the check has
+seen no commit, so it has nothing to pass.
+
+``dco.yaml`` runs this script only for ``pull_request`` events, and checks it
+out from the PR's base commit, so a PR cannot change the copy that judges it.
+It also skips the script for the exempt authors above (``EXEMPT_ASSOCIATIONS``
+must match the workflow's list; a test holds them equal) and passes
+``merge_group`` without it: the queue only admits a PR whose required checks
+passed on its head.
 
 Usage:
     python3 dco_check.py --event-name "$GITHUB_EVENT_NAME" \
@@ -56,6 +62,7 @@ CONTRIBUTING_DCO_URL = (
     "https://github.com/atlanhq/application-sdk/blob/main/CONTRIBUTING.md"
     "#sign-off-your-commits-dco"
 )
+UPSTREAM_URL = "https://github.com/atlanhq/application-sdk.git"
 # The REST PR-commits listing returns at most this many commits.
 COMMIT_LISTING_CAP = 250
 
@@ -188,7 +195,7 @@ def _cell(text: str) -> str:
     return text.replace("|", "\\|")
 
 
-def failure_summary(violations: list[Violation], commit_count: int) -> str:
+def failure_summary(violations: list[Violation]) -> str:
     rows = "\n".join(
         f"| `{v.commit.sha[:7]}` | {_cell(v.commit.subject)} | {v.reason} |"
         for v in violations
@@ -203,10 +210,12 @@ signing off each commit. These commits are not signed off:
 |--------|---------|---------|
 {rows}
 
-To fix it, sign off every commit on the branch and force-push:
+To fix it, sign off every commit on your branch since it left `main`, and
+force-push:
 
 ```bash
-git rebase --signoff HEAD~{commit_count}
+git fetch {UPSTREAM_URL} main
+git rebase --signoff "$(git merge-base HEAD FETCH_HEAD)"
 git push --force-with-lease
 ```
 
@@ -215,7 +224,8 @@ The sign-off email must equal the commit's author email. If they differ, set
 instead:
 
 ```bash
-git rebase --exec "git commit --amend --no-edit --reset-author --signoff" HEAD~{commit_count}
+git fetch {UPSTREAM_URL} main
+git rebase --exec "git commit --amend --no-edit --reset-author --signoff" "$(git merge-base HEAD FETCH_HEAD)"
 git push --force-with-lease
 ```
 
@@ -247,6 +257,15 @@ def check_pull_request(repo: str, pull_request: PullRequest) -> int:
         append_summary(f"## DCO sign-off\n\n{message}\n")
         return 1
 
+    if not items:
+        message = (
+            f"GitHub listed no commits for PR #{number}, so the DCO check has "
+            "nothing to verify. Re-run the check; if it repeats, push a commit."
+        )
+        print(f"::error title=DCO sign-off::{message}")
+        append_summary(f"## DCO sign-off\n\n{message}\n")
+        return 1
+
     commits = [parse_commit(item) for item in items]
     checked = [c for c in commits if needs_signoff(c, pr_author, repo)]
     violations = [v for v in map(violation_for, checked) if v is not None]
@@ -261,11 +280,11 @@ def check_pull_request(repo: str, pull_request: PullRequest) -> int:
 
     for v in violations:
         print(f"{v.commit.sha[:7]} {v.commit.subject}: {v.reason}")
-    append_summary(failure_summary(violations, len(commits)))
+    append_summary(failure_summary(violations))
     print(
         f"::error title=DCO sign-off missing::{len(violations)} commit(s) lack a "
-        "matching Signed-off-by line. Fix: git rebase --signoff "
-        f"HEAD~{len(commits)} && git push --force-with-lease (details in the job summary)."
+        "matching Signed-off-by line. The job summary has the fix; see "
+        f"{CONTRIBUTING_DCO_URL}"
     )
     return 1
 
@@ -279,11 +298,6 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--repo", required=True)
     args = parser.parse_args(argv)
 
-    if args.event_name == "merge_group":
-        append_summary(
-            "DCO sign-off was checked on the PR before it entered the merge queue; passing.\n"
-        )
-        return 0
     if args.event_name != "pull_request":
         print(f"::error title=DCO sign-off::unsupported event {args.event_name!r}")
         return 1

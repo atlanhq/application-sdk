@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 from pathlib import Path
 
@@ -10,7 +11,7 @@ import _gh
 import dco_check as mod
 import pytest
 from _gh import JSON
-from _workflows import load_workflow, triggers
+from _workflows import Doc, job, load_workflow, step_named, triggers
 
 REPO = "atlanhq/application-sdk"
 CONTRIBUTOR = "outside-dev"
@@ -214,8 +215,12 @@ def test_motivating_pr_fails_contributor_and_skips_maintainer(
     text = summary.read_text()
     assert "`7463f71`" in text
     assert "a6e401d" not in text
-    assert "git rebase --signoff HEAD~2" in text
-    assert '--reset-author --signoff" HEAD~2' in text
+    # The repair range is the merge base with main, not HEAD~N: a PR with a
+    # merge commit has more listed commits than first-parent steps to its base.
+    assert "HEAD~" not in text
+    assert f"git fetch {mod.UPSTREAM_URL} main" in text
+    assert 'git rebase --signoff "$(git merge-base HEAD FETCH_HEAD)"' in text
+    assert '--reset-author --signoff" "$(git merge-base HEAD FETCH_HEAD)"' in text
     assert mod.CONTRIBUTING_DCO_URL in text
     assert "git push --force-with-lease" in text
     assert "::error title=DCO sign-off missing::" in capsys.readouterr().out
@@ -272,28 +277,28 @@ def test_pipe_in_subject_does_not_break_the_table(
     assert "fix: a \\| b" in summary.read_text()
 
 
-# --- merge_group --------------------------------------------------------------
-
-
-def test_merge_group_passes_without_reading_the_event_or_calling_gh(
+def test_empty_commit_listing_fails(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path, summary: Path
 ) -> None:
+    # No commit seen is not the same as every commit signed off.
     fake = FakeGh([])
-    monkeypatch.setattr(_gh, "run", fake)
-    missing = tmp_path / "absent.json"
-    code = mod.main(
-        ["--event-name", "merge_group", "--event-path", str(missing), "--repo", REPO]
-    )
-    assert code == 0
-    assert not fake.calls
-    assert "merge queue" in summary.read_text()
+    assert _run(monkeypatch, fake, _pr(), tmp_path) == 1
+    assert "no commits" in summary.read_text()
 
 
-def test_unexpected_event_fails(tmp_path: Path, summary: Path) -> None:
+# --- events -------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("event", ["merge_group", "push"])
+def test_non_pull_request_event_fails(
+    event: str, tmp_path: Path, summary: Path
+) -> None:
+    # The workflow passes merge_group without the script; the script itself
+    # only knows how to check a pull_request payload.
     code = mod.main(
         [
             "--event-name",
-            "push",
+            event,
             "--event-path",
             str(tmp_path / "e.json"),
             "--repo",
@@ -313,3 +318,33 @@ def test_workflow_uses_pull_request_not_target_and_read_only_token() -> None:
     assert "merge_group" in events
     assert "pull_request_target" not in events
     assert set(workflow["permissions"].values()) == {"read"}
+
+
+def _dco_job() -> Doc:
+    return job(load_workflow("dco.yaml"), "dco")
+
+
+def test_workflow_runs_the_script_from_the_pr_base_commit() -> None:
+    # The merge ref (checkout's default) would let a PR edit its own judge.
+    checkout = step_named(_dco_job(), "Checkout scripts from the PR base")
+    assert checkout["with"]["ref"] == "${{ github.event.pull_request.base.sha }}"
+    assert checkout["with"]["persist-credentials"] is False
+
+
+def test_workflow_exempt_associations_match_the_script() -> None:
+    condition = _dco_job()["env"]["CHECK_COMMITS"]
+    listed = re.search(r"fromJSON\('(\[[^']*\])'\)", condition)
+    assert listed is not None, condition
+    assert frozenset(json.loads(listed.group(1))) == mod.EXEMPT_ASSOCIATIONS
+    assert "github.event.pull_request.user.type != 'Bot'" in condition
+    assert "github.event_name == 'pull_request'" in condition
+
+
+def test_workflow_gates_checkout_and_script_on_the_same_condition() -> None:
+    dco = _dco_job()
+    gate = "env.CHECK_COMMITS == 'true'"
+    assert step_named(dco, "Checkout scripts from the PR base")["if"] == gate
+    assert step_named(dco, "Check commit sign-offs")["if"] == gate
+    passing = step_named(dco, "Pass exempt author or merge queue")
+    assert passing["if"] == "env.CHECK_COMMITS != 'true'"
+    assert "dco_check.py" not in passing["run"]

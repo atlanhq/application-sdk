@@ -2,8 +2,8 @@ name: DCO
 
 # Requires a Developer Certificate of Origin sign-off (`git commit -s`, which
 # adds `Signed-off-by: Name <email>`) on every commit an outside contributor
-# adds to a PR. Org members, repo collaborators and bots pass without a check;
-# a maintainer's follow-up commit on a fork branch is skipped.
+# adds to a PR. Org owners, members, repo collaborators and bots pass without a
+# check; a maintainer's follow-up commit on a fork branch is skipped.
 #
 # The decision logic lives in .github/scripts/dco_check.py (unit-tested in
 # .github/scripts/tests/test_dco_check.py), per docs/standards/ci.md.
@@ -13,9 +13,17 @@ name: DCO
 # reason it posts no PR comment (a fork's token cannot write one); the fix is
 # in the job summary and the error annotation.
 #
-# Runs on every PR (no path filter) so it can be a required check. On
-# `merge_group` it passes without re-checking: the queue only admits a PR whose
-# required checks passed on its head.
+# The script is checked out from the PR's BASE commit, not the PR's merge ref,
+# so a PR cannot edit the copy that judges it. This file itself still comes
+# from the PR, as every `pull_request` workflow does: a PR that edits it is a
+# visible `.github/workflows` change for the reviewer, and a fork's runs wait
+# for a maintainer to approve them first.
+#
+# Runs on every PR (no path filter) so it can be a required check. The exempt
+# authors and `merge_group` pass in a step that needs no checkout. The
+# association list must equal EXEMPT_ASSOCIATIONS in the script (a test holds
+# them equal). On `merge_group` it passes without re-checking: the queue only
+# admits a PR whose required checks passed on its head.
 
 on:
   pull_request:
@@ -36,14 +44,32 @@ jobs:
     name: DCO sign-off
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    env:
+      CHECK_COMMITS: >-
+        ${{ github.event_name == 'pull_request'
+        && !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
+        && github.event.pull_request.user.type != 'Bot' }}
     steps:
-      - name: Checkout scripts
+      - name: Pass exempt author or merge queue
+        if: env.CHECK_COMMITS != 'true'
+        env:
+          EVENT: ${{ github.event_name }}
+          ASSOCIATION: ${{ github.event.pull_request.author_association }}
+          USER_TYPE: ${{ github.event.pull_request.user.type }}
+        run: |
+          echo "DCO sign-off not required (event ${EVENT}, author ${ASSOCIATION} ${USER_TYPE}); passing." | tee -a "${GITHUB_STEP_SUMMARY}"
+
+      - name: Checkout scripts from the PR base
+        if: env.CHECK_COMMITS == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ github.event.pull_request.base.sha }}
+          persist-credentials: false
           sparse-checkout: .github/scripts
           sparse-checkout-cone-mode: false
 
       - name: Check commit sign-offs
+        if: env.CHECK_COMMITS == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
