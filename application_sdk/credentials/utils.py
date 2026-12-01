@@ -332,7 +332,10 @@ async def download_file_from_upload_response(
     (``<id>.<ext>``) and lands in an owner-only (0700) directory. Inside a
     task, that directory is the run's own for this upload: every attempt of
     the run gets the same path, so a retry on the same worker (or on a
-    filesystem the workers share) resumes an interrupted download, and ``cleanup_files`` removes it when the run completes. Inside a handler
+    filesystem the workers share) resumes an interrupted download, and ``cleanup_files`` removes it when the run completes. If another OS user
+    could rename the directory's base or one of its ancestors, a warning is
+    logged and the call gets its own directory instead, so a retry does not
+    resume. Inside a handler
     call, the directory is unique to the call and removed when the handler
     returns. Anywhere else (a script) it is unique to the call and the caller
     removes it. Use the file within that scope; do not hand the path to a
@@ -514,7 +517,14 @@ async def _download_upload_for_caller(key: str) -> str:
     run = _current_run()
     if run is None:
         return await _download_upload_into_private_dir(key, name)
-    upload_dir = _run_upload_dir_path(run, key)
+    base = await run_in_thread(_safe_run_upload_base)
+    if base is None:
+        # The base or an ancestor is one another OS user could rename, so a
+        # predictable directory in it could be swapped for a symlink. Fall
+        # back to a per-call directory under the system temp dir: the file
+        # is still private and cleaned up; only cross-attempt resume is lost.
+        return await _download_upload_into_private_dir(key, name, tempfile.gettempdir())
+    upload_dir = _run_upload_dir_path(base, run, key)
     # Registered before it exists, so a cancellation while it is being made
     # cannot strand it: cleanup skips a path that is not there. Idempotent:
     # every attempt registers the same directory with the run, whose cleanup
@@ -557,52 +567,92 @@ def _current_run() -> tuple[str, str] | None:
         return None
 
 
-def _run_upload_dir_path(run: tuple[str, str], key: str) -> str:
-    """The directory for *key* in *run*: named by a digest of both, so every
-    attempt of the run finds the same directory and no other run or upload
-    shares it."""
+def _run_upload_dir_path(base: str, run: tuple[str, str], key: str) -> str:
+    """The directory for *key* in *run* under *base*: named by a digest of
+    both, so every attempt of the run finds the same directory and no other
+    run or upload shares it."""
     digest = hashlib.sha256("\0".join((*run, key)).encode()).hexdigest()[:32]
-    return os.path.join(_DEFAULT_CREDENTIAL_FILE_DIR, f"upload-{digest}")
+    return os.path.join(base, f"upload-{digest}")
+
+
+#: Bases already reported unsafe in this process, so the warning is logged
+#: once per base rather than once per download.
+_warned_unsafe_bases: set[str] = set()
+
+
+def _safe_run_upload_base() -> str | None:
+    """The resolved credential base, if no other OS user can rename it or
+    any directory above it; else ``None`` (logged once per base).
+
+    The run directory's name is predictable, so the whole chain matters: a
+    user who could rename the base or an ancestor could swap in a symlink
+    after any check on the path below it. The base is resolved once and
+    every later operation uses that real path, so a symlink in the
+    configured path cannot be swapped either. The base is the SDK's own, so
+    group or world write on one this user owns is removed. Ancestors are
+    safe when owned by this user or root and not world-writable without the
+    sticky bit (``/tmp``). Group write is not counted, so a group-0 layout
+    still passes.
+    """
+    os.makedirs(_DEFAULT_CREDENTIAL_FILE_DIR, exist_ok=True)
+    base = os.path.realpath(_DEFAULT_CREDENTIAL_FILE_DIR)
+    unsafe = _unsafe_ancestor(base)
+    if unsafe is None:
+        base_mode = os.lstat(base).st_mode
+        if base_mode & 0o022:
+            os.chmod(base, stat.S_IMODE(base_mode) & ~0o022)
+        return base
+    if base not in _warned_unsafe_bases:
+        _warned_unsafe_bases.add(base)
+        logger.warning(
+            "Upload base is in a directory another OS user can rename; "
+            "downloads use a per-call directory and a retry will not resume: "
+            "base=%s directory=%s",
+            base,
+            unsafe,
+        )
+    return None
+
+
+def _unsafe_ancestor(base: str) -> str | None:
+    """The first directory from *base* up that another OS user could rename
+    entries in, or ``None`` if there is none. *base* itself must be this
+    user's own directory."""
+    if not hasattr(os, "getuid"):
+        return None  # Windows: no POSIX owners or modes to check
+    uid = os.getuid()
+    st = os.lstat(base)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
+        return base
+    path = os.path.dirname(base)
+    while True:
+        st = os.lstat(path)
+        world_writable = st.st_mode & 0o002 and not st.st_mode & stat.S_ISVTX
+        if st.st_uid not in (uid, 0) or world_writable:
+            return path
+        parent = os.path.dirname(path)
+        if parent == path:
+            return None
+        path = parent
 
 
 def _make_run_upload_dir(path: str) -> None:
-    """Create the owner-only directory *path* if absent, in a base no other
-    OS user can write to.
-
-    The name is predictable, so both levels are checked: another user who
-    could write to the base could swap the directory, or a path inside it,
-    for a symlink and redirect the download. The base is the SDK's own, so a
-    group- or world-writable one this user owns is tightened rather than
-    refused.
+    """Create the owner-only directory *path* if absent. Its base has been
+    checked by :func:`_safe_run_upload_base`.
 
     Raises:
-        PermissionError: The base or *path* exists but is not a directory
-            this OS user owns (a symlink, a file, or another user's).
+        PermissionError: *path* exists but is not a directory this OS user
+            owns (a symlink, a file, or another user's).
     """
-    base = os.path.dirname(path)
-    os.makedirs(base, exist_ok=True)
-    base_mode = _require_own_dir(base)
-    if base_mode & 0o022:
-        os.chmod(base, stat.S_IMODE(base_mode) & ~0o022)
     try:
         os.mkdir(path, 0o700)
     except FileExistsError:
-        _require_own_dir(path)
-
-
-def _require_own_dir(path: str) -> int:
-    """*path*'s mode, if it is a directory (not a symlink) this OS user owns.
-
-    Raises:
-        PermissionError: It is anything else.
-    """
-    st = os.lstat(path)
-    foreign = hasattr(os, "getuid") and st.st_uid != os.getuid()
-    if not stat.S_ISDIR(st.st_mode) or foreign:
-        raise PermissionError(
-            "Upload directory or its base is not this user's own directory"
-        )
-    return st.st_mode
+        st = os.lstat(path)
+        foreign = hasattr(os, "getuid") and st.st_uid != os.getuid()
+        if not stat.S_ISDIR(st.st_mode) or foreign:
+            raise PermissionError(
+                "Upload directory exists but is not this user's own directory"
+            ) from None
 
 
 def _upload_file_name(key: str) -> str:

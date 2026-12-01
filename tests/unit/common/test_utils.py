@@ -987,23 +987,62 @@ class TestDownloadFileFromUploadResponseRunLifecycle:
     @pytest.mark.skipif(
         os.name != "posix", reason="symlinks need privileges on Windows"
     )
-    async def test_a_symlinked_base_is_refused(
+    async def test_a_symlinked_base_is_used_by_its_real_path(
         self, _private_base, monkeypatch, tmp_path_factory
     ) -> None:
+        """Later operations use the resolved base, so swapping the symlink
+        after the check cannot redirect the download."""
         from application_sdk.credentials import utils as credential_utils
         from application_sdk.execution._temporal import run_scope
 
-        base = _private_base / "linked"
-        os.symlink(tmp_path_factory.mktemp("elsewhere"), base)
-        monkeypatch.setattr(credential_utils, "_DEFAULT_CREDENTIAL_FILE_DIR", str(base))
+        target = tmp_path_factory.mktemp("real-base")
+        link = _private_base / "linked"
+        os.symlink(target, link)
+        monkeypatch.setattr(credential_utils, "_DEFAULT_CREDENTIAL_FILE_DIR", str(link))
 
         run = ("example-workflow", "run-a")
         with patch.object(run_scope, "_current_run_key", return_value=run):
-            with patch(_DOWNLOAD) as mock_download:
-                with pytest.raises(PermissionError):
-                    await download_file_from_upload_response({"key": _KEY})
-        mock_download.assert_not_called()
-        await run_scope._remove_run_credential_dirs(run)
+            with patch(_DOWNLOAD):
+                path = await download_file_from_upload_response({"key": _KEY})
+        assert Path(path).parent.parent == Path(os.path.realpath(target))
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX ownership and modes")
+    async def test_an_ancestor_others_can_rename_in_falls_back_to_a_per_call_dir(
+        self, _private_base, monkeypatch
+    ) -> None:
+        """A world-writable, non-sticky ancestor lets another user swap the
+        base (lens F-d5db52): warn once, and download into a private per-call
+        directory under the system temp dir instead of refusing."""
+        import tempfile
+
+        from application_sdk.credentials import utils as credential_utils
+        from application_sdk.execution._temporal import run_scope
+
+        shared = _private_base / "shared"
+        shared.mkdir()
+        os.chmod(shared, 0o777)
+        monkeypatch.setattr(
+            credential_utils, "_DEFAULT_CREDENTIAL_FILE_DIR", str(shared / "base")
+        )
+        system_tmp = _private_base / "system-tmp"
+        system_tmp.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(system_tmp))
+
+        run = ("example-workflow", "run-a")
+        with (
+            patch.object(run_scope, "_current_run_key", return_value=run),
+            patch.object(credential_utils.logger, "warning") as warning,
+            patch(_DOWNLOAD),
+        ):
+            first = await download_file_from_upload_response({"key": _KEY})
+            second = await download_file_from_upload_response({"key": _KEY})
+
+        assert first != second
+        for path in (first, second):
+            _assert_private_upload_path(path, system_tmp)
+            assert os.stat(os.path.dirname(path)).st_mode & 0o777 == 0o700
+        assert warning.call_count == 1
+        assert os.listdir(shared / "base") == []
 
     async def test_the_dir_is_tracked_before_it_is_made(self, _private_base) -> None:
         """A cancellation while the directory is being made cannot strand it
