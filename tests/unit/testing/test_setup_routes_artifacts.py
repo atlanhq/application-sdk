@@ -11,6 +11,7 @@ envelope the SDK's own endpoint builds (``handler.service`` serves
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from typing import Any
 
@@ -30,6 +31,14 @@ from application_sdk.testing._setup_routes import (
 from tests.unit.testing._setup_routes_support import (
     _write_bundle,
     _write_flat,
+)
+
+# A real toolkit render, held to its contract by test_rendered_fixtures.py.
+_RENDERED_BUNDLE = (
+    Path(__file__).resolve().parents[1]
+    / "handler"
+    / "fixtures"
+    / "generated_bigquery_credentials"
 )
 
 
@@ -166,7 +175,9 @@ class TestServedFormRoundTrip:
     Every other test here feeds hand-written shapes. These drive the live
     ``GET /workflows/v1/configmap/{id}`` route — the endpoint a tenant's
     ``/api/service/configmaps/<name>`` proxies to — so the committed file and
-    the served response are compared through the real code on both sides.
+    the served response are compared through the real code on both sides. The
+    committed file is a real toolkit render (``_RENDERED_BUNDLE``), so a change
+    in the generated shape reaches these tests instead of a hand-written copy.
 
     Heracles returns the ConfigMap at the top level while the SDK wraps it in
     its standard ``{"data": ...}`` envelope, so these tests unwrap that one
@@ -190,6 +201,18 @@ class TestServedFormRoundTrip:
         # handing the bare ConfigMap to the frontend.
         return response.json()["data"]
 
+    @staticmethod
+    def _copy_rendered_bundle(tmp_path: Path) -> Path:
+        """Lay out a real toolkit render as the app's ``app/generated``.
+
+        The source is ``tests/unit/handler/fixtures/generated_bigquery_credentials``,
+        rendered from ``bigquery_contract/app.pkl`` by ``tests/regen_fixtures.py``
+        and re-rendered by ``test_rendered_fixtures.py``. Returns the crawler's
+        committed workflow config.
+        """
+        shutil.copytree(_RENDERED_BUNDLE, tmp_path / "app" / "generated")
+        return tmp_path / "app" / "generated" / "crawler" / "bigquery-crawler.json"
+
     def test_the_served_form_declares_everything_the_contract_does(
         self, tmp_path: Path
     ) -> None:
@@ -198,21 +221,16 @@ class TestServedFormRoundTrip:
         If ``served_form`` read one nesting level too deep or too shallow,
         this fails — which is exactly the mistake the differing depths invite.
         """
-        _write_bundle(tmp_path)
-        committed = json.loads(
-            (
-                tmp_path / "app" / "generated" / "crawler" / "clickhouse-crawler.json"
-            ).read_text()
-        )
+        committed = json.loads(self._copy_rendered_bundle(tmp_path).read_text())
 
-        body = self._serve(tmp_path, "clickhouse-crawler")
+        body = self._serve(tmp_path, "bigquery-crawler")
 
-        assert body["metadata"]["name"] == "clickhouse-crawler"
+        assert body["metadata"]["name"] == "bigquery-crawler"
         assert (
             form_shortfall(
                 Entrypoint(
                     name="crawler",
-                    config_id="clickhouse-crawler",
+                    config_id="bigquery-crawler",
                     declared=declared_inputs(committed),
                 ),
                 served_form(body),
@@ -228,27 +246,24 @@ class TestServedFormRoundTrip:
         configs, so it never demonstrated it could catch a real shortfall. This
         serves a form with an input deleted and proves it does.
         """
-        _write_bundle(tmp_path)
-        path = tmp_path / "app" / "generated" / "crawler" / "clickhouse-crawler.json"
+        path = self._copy_rendered_bundle(tmp_path)
         committed = json.loads(path.read_text())
         declared = declared_inputs(committed)
 
-        # The deployed image serves a form that predates `include-filter` being
-        # renamed in — i.e. one input short of the committed contract.
+        # The deployed image serves a form that predates `extraction-method`
+        # being added — i.e. one input short of the committed contract.
         stale = json.loads(path.read_text())
-        del stale["config"]["properties"]["connection"]
+        del stale["config"]["properties"]["extraction-method"]
         path.write_text(json.dumps(stale))
 
-        body = self._serve(tmp_path, "clickhouse-crawler")
+        body = self._serve(tmp_path, "bigquery-crawler")
         reason = form_shortfall(
-            Entrypoint(
-                name="crawler", config_id="clickhouse-crawler", declared=declared
-            ),
+            Entrypoint(name="crawler", config_id="bigquery-crawler", declared=declared),
             served_form(body),
         )
 
         assert reason is not None
-        assert "connection" in reason
+        assert "extraction-method" in reason
 
     def test_the_endpoint_rejects_a_name_it_does_not_know(self, tmp_path: Path) -> None:
         """The negative control's premise, pinned against the real endpoint.
@@ -260,12 +275,12 @@ class TestServedFormRoundTrip:
         from application_sdk.handler import service as svc_module
         from tests.unit.handler._service_support import _make_client
 
-        _write_bundle(tmp_path)
+        self._copy_rendered_bundle(tmp_path)
         original = svc_module.CONTRACT_GENERATED_DIR
         svc_module.CONTRACT_GENERATED_DIR = tmp_path / "app" / "generated"
         try:
             response = _make_client().get(
-                "/workflows/v1/configmap/clickhouse-nonexistent-setup-route-check"
+                "/workflows/v1/configmap/bigquery-nonexistent-setup-route-check"
             )
         finally:
             svc_module.CONTRACT_GENERATED_DIR = original

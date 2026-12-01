@@ -24,6 +24,7 @@ from tests.unit._main_support import (
     _fake_app_class,
     _make_async_cm,
     _non_default_temporal_config,
+    _shutdown_wait_returns_at_once,
 )
 
 # --------------------------------------------------------------------------- #
@@ -94,7 +95,7 @@ class TestRunCombinedMode:
             patch("application_sdk.main._install_graceful_signal_handlers"),
             patch("uvicorn.Server", return_value=uvicorn_server),
             patch("uvicorn.Config"),
-            patch.object(asyncio.Event, "wait", new=AsyncMock(return_value=None)),
+            _shutdown_wait_returns_at_once(),
         ):
             yield {
                 "infra": infra,
@@ -456,7 +457,7 @@ class TestRunCombinedAuth:
             patch("application_sdk.main._install_graceful_signal_handlers"),
             patch("uvicorn.Server", return_value=uvicorn_server),
             patch("uvicorn.Config"),
-            patch.object(asyncio.Event, "wait", new=AsyncMock(return_value=None)),
+            _shutdown_wait_returns_at_once(),
         ):
             await run_combined_mode(cfg)
 

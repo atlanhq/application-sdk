@@ -122,6 +122,7 @@ class TestResumableChunkedDownload:
                 chunk_size_bytes=8,
                 compute_hash=True,
                 normalize=False,
+                resume=True,
             )
 
         assert out.read_bytes() == self.CONTENT
@@ -156,6 +157,7 @@ class TestResumableChunkedDownload:
                 chunk_size_bytes=8,
                 max_concurrent_chunks=1,
                 normalize=False,
+                resume=True,
             )
 
         assert _part_path(out).exists()
@@ -181,6 +183,7 @@ class TestResumableChunkedDownload:
                 max_concurrent_chunks=1,
                 compute_hash=True,
                 normalize=False,
+                resume=True,
             )
 
         assert sorted(r[0] for r in fetched_ranges) == [16, 24, 32]
@@ -204,6 +207,7 @@ class TestResumableChunkedDownload:
             normalize=False,
             file_size=len(self.CONTENT),
             etag='"stale-etag"',
+            resume=True,
         )
         assert out.read_bytes() == self.CONTENT
         assert digest == hashlib.sha256(self.CONTENT).hexdigest()
@@ -225,7 +229,12 @@ class TestResumableChunkedDownload:
             pytest.raises(StorageError, match="kept changing"),
         ):
             await download_file_chunked(
-                "res/i.bin", out, store, chunk_size_bytes=8, normalize=False
+                "res/i.bin",
+                out,
+                store,
+                chunk_size_bytes=8,
+                normalize=False,
+                resume=True,
             )
         # Mixed-generation partials are never left behind.
         assert not out.exists()
@@ -293,7 +302,12 @@ class TestResumableChunkedDownload:
             ),
         ):
             await download_file_chunked(
-                "res/pin.bin", out, store, chunk_size_bytes=8, normalize=False
+                "res/pin.bin",
+                out,
+                store,
+                chunk_size_bytes=8,
+                normalize=False,
+                resume=True,
             )
 
         assert out.read_bytes() == self.CONTENT
@@ -335,6 +349,7 @@ class TestResumableChunkedDownload:
             chunk_size_bytes=8,
             compute_hash=True,
             normalize=False,
+            resume=True,
         )
         assert out.read_bytes() == self.CONTENT  # zeros were NOT trusted
         assert digest == hashlib.sha256(self.CONTENT).hexdigest()
@@ -352,6 +367,7 @@ class TestResumableChunkedDownload:
             chunk_size_bytes=8,
             compute_hash=True,
             normalize=False,
+            resume=True,
         )
         assert out.read_bytes() == self.CONTENT
         assert digest == hashlib.sha256(self.CONTENT).hexdigest()
@@ -391,7 +407,12 @@ class TestResumableChunkedDownload:
         await _put("res/small.bin", b"tiny", store, normalize=False)
         out = tmp_path / "small.bin"
         await download_file_chunked(
-            "res/small.bin", out, store, chunk_size_bytes=8, normalize=False
+            "res/small.bin",
+            out,
+            store,
+            chunk_size_bytes=8,
+            normalize=False,
+            resume=True,
         )
         assert out.read_bytes() == b"tiny"
         assert not self._state_path(out).exists()
@@ -464,7 +485,12 @@ class TestResumableChunkedDownload:
 
         with patch("application_sdk.storage.ops.obstore.get_async", new=counting_get):
             await download_file_chunked(
-                "res/n.bin", out, store, chunk_size_bytes=8, normalize=False
+                "res/n.bin",
+                out,
+                store,
+                chunk_size_bytes=8,
+                normalize=False,
+                resume=True,
             )
         assert len(fetched) == 5  # checkpoint not trusted → all chunks re-fetched
         assert out.read_bytes() == self.CONTENT
@@ -486,6 +512,7 @@ class TestResumableChunkedDownload:
             chunk_size_bytes=8,
             compute_hash=True,
             normalize=False,
+            resume=True,
         )
         assert out.read_bytes() == self.CONTENT
         assert digest == hashlib.sha256(self.CONTENT).hexdigest()
@@ -513,6 +540,7 @@ class TestResumableChunkedDownload:
                 compute_hash=True,
                 normalize=False,
                 file_size=len(self.CONTENT),
+                resume=True,
             )
         assert out.read_bytes() == self.CONTENT
         assert digest == hashlib.sha256(self.CONTENT).hexdigest()
@@ -552,6 +580,7 @@ class TestResumableChunkedDownload:
                 chunk_size_bytes=8,
                 compute_hash=True,
                 normalize=False,
+                resume=True,
             )
         assert out.read_bytes() == self.CONTENT
         assert digest == hashlib.sha256(self.CONTENT).hexdigest()
@@ -598,6 +627,7 @@ class TestResumableChunkedDownload:
                 chunk_size_bytes=8,
                 max_concurrent_chunks=2,
                 normalize=False,
+                resume=True,
             )
         # The hung sibling was cancelled (and drained) rather than orphaned.
         assert sibling_cancelled.is_set()
@@ -655,6 +685,7 @@ class TestResumableChunkedDownload:
                     chunk_size_bytes=8,
                     max_concurrent_chunks=2,
                     normalize=False,
+                    resume=True,
                 )
             )
             await hang_started.wait()
@@ -699,6 +730,7 @@ class TestResumableChunkedDownload:
                 chunk_size_bytes=chunk,
                 max_concurrent_chunks=16,
                 normalize=False,
+                resume=True,
             )
 
         state = orjson.loads(self._state_path(out).read_bytes())
@@ -722,6 +754,7 @@ class TestResumableChunkedDownload:
                 max_concurrent_chunks=16,
                 compute_hash=True,
                 normalize=False,
+                resume=True,
             )
 
         # The retry fetched ONLY the ranges the checkpoint didn't cover.

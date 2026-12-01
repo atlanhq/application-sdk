@@ -37,6 +37,13 @@ from tests.unit.templates._sql_app_support import (
     app_fixture,  # noqa: F401
 )
 
+# The concrete SqlApp subclasses below register into AppRegistry and
+# TaskRegistry when they are defined (``_app_registered`` is only read from a
+# class's own ``__dict__``), and RecordingSqlApp is defined inside a test.
+# Reset both registries around every test so none of them leaks into another
+# module's registry assertions.
+pytestmark = pytest.mark.usefixtures("clean_app_registry", "clean_task_registry")
+
 # ---------------------------------------------------------------------------
 # Mapper result serialisation (FND-2056)
 # ---------------------------------------------------------------------------

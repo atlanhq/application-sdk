@@ -4,7 +4,6 @@ construction, auth token acquisition, and worker startup and shutdown.
 
 from __future__ import annotations
 
-import asyncio
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -23,6 +22,7 @@ from tests.unit._main_support import (
     _fake_app_class,
     _make_async_cm,
     _non_default_temporal_config,
+    _shutdown_wait_returns_at_once,
 )
 
 # --------------------------------------------------------------------------- #
@@ -99,7 +99,7 @@ class TestRunWorkerMode:
 
     @pytest.fixture
     def wait_patch(self):
-        with patch.object(asyncio.Event, "wait", new=AsyncMock(return_value=None)):
+        with _shutdown_wait_returns_at_once():
             yield
 
     async def test_handler_less_app_gets_a_bare_default_handler(
@@ -121,7 +121,7 @@ class TestRunWorkerMode:
                 "application_sdk.execution._temporal.worker.create_worker",
                 return_value=_make_async_cm(),
             ) as create_worker,
-            patch.object(asyncio.Event, "wait", new=AsyncMock(return_value=None)),
+            _shutdown_wait_returns_at_once(),
         ):
             await run_worker_mode(AppConfig(mode="worker", app_module="pkg:FakeApp"))
 
@@ -145,7 +145,7 @@ class TestRunWorkerMode:
                 "application_sdk.execution._temporal.worker.create_worker",
                 return_value=_make_async_cm(),
             ) as create_worker,
-            patch.object(asyncio.Event, "wait", new=AsyncMock(return_value=None)),
+            _shutdown_wait_returns_at_once(),
         ):
             await run_worker_mode(AppConfig(mode="worker", app_module="pkg:FakeApp"))
 
@@ -155,13 +155,7 @@ class TestRunWorkerMode:
         """Worker mode wires infra, loads app, creates client, awaits shutdown."""
         cfg = AppConfig(mode="worker", app_module="pkg:FakeApp")
 
-        async def _run_and_signal() -> None:
-            # Schedule a shutdown so shutdown_event.wait() returns
-            await asyncio.sleep(0)  # let run_worker_mode reach shutdown_event.wait
-            # Find the event and set it via the captured signal handler isn't easy;
-            # instead, patch shutdown_event by short-circuiting asyncio.Event.wait.
-
-        with patch.object(asyncio.Event, "wait", new=AsyncMock(return_value=None)):
+        with _shutdown_wait_returns_at_once():
             await run_worker_mode(cfg)
 
         worker_patches["set_infra"].assert_called_once()
@@ -385,7 +379,7 @@ class TestRunWorkerMode:
                 "application_sdk.execution._temporal.worker.create_worker",
                 side_effect=_capture_create_worker,
             ),
-            patch.object(asyncio.Event, "wait", new=AsyncMock(return_value=None)),
+            _shutdown_wait_returns_at_once(),
         ):
             await run_worker_mode(cfg)
 

@@ -73,7 +73,7 @@ class TestDiagnoseGating:
             **os.environ,
             # Console sinks only: no exporter, no object store, no network.
             "ENABLE_OTLP_LOGS": "false",
-            "ENABLE_OBSERVABILITY_STORE_SINK": "false",
+            "ATLAN_ENABLE_OBSERVABILITY_STORE_SINK": "false",
         }
         env.pop("ATLAN_LOG_DIAGNOSE", None)
         # Pin the log level, or an ambient one decides whether the probe logs at all:
