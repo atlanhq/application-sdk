@@ -269,11 +269,16 @@ class _Proc:
         self.returncode, self.stdout, self.stderr = returncode, stdout, stderr
 
 
-def _fake_subprocess(monkeypatch: pytest.MonkeyPatch) -> list:
+def _fake_subprocess(monkeypatch: pytest.MonkeyPatch) -> list[str]:
     """Fail every call made with the org PAT; succeed with any other token."""
-    calls: list = []
+    calls: list[str] = []
 
-    def run(cmd, capture_output, text, env=None):
+    def run(
+        cmd: list[str],
+        capture_output: bool,
+        text: bool,
+        env: dict[str, str] | None = None,
+    ) -> _Proc:
         token = (env or {}).get("GH_TOKEN", "org-pat")
         calls.append(token)
         if token == "org-pat":
