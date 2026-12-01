@@ -161,6 +161,12 @@ def main(argv: list[str] | None = None) -> int:
         action="store_true",
         help="give the verify call its opt-in output budget (agent.verify_max_tokens_opt_in)",
     )
+    r.add_argument(
+        "--large-files",
+        action="store_true",
+        help="read files over the per-file line limit, in parts, up to "
+        "select.LARGE_FILES_MAX_CHANGED_LINES (opt-in, this run only)",
+    )
     r.add_argument("--dry-run", action="store_true")
     r.add_argument(
         "--sdk-source",
@@ -304,10 +310,12 @@ def main(argv: list[str] | None = None) -> int:
         waiving = d if d.waive else None
         args.pr, args.force, comment_id = d.pr, args.force or d.force, d.comment_id
         args.verify_budget = args.verify_budget or d.verify_budget
+        args.large_files = args.large_files or d.large_files
         trace.line(
             f"trigger: {args.event_name} on PR #{d.pr} by @{d.actor or '?'}"
             + (" (force)" if d.force else "")
             + (" (verify-budget)" if d.verify_budget else "")
+            + (" (large-files)" if d.large_files else "")
         )
     if not args.pr:
         ap.error("--pr or --event-name is required")
@@ -467,6 +475,7 @@ def main(argv: list[str] | None = None) -> int:
             client_factory=client_factory,
             force=args.force,
             verify_budget=args.verify_budget,
+            large_files=args.large_files,
             post=live,
             run_url=run_url,
             on_pending=record_head,

@@ -12,6 +12,10 @@ lens reviews only when asked — a push never spends money on its own:
   approach check (the $ cap still holds — force cannot buy more budget).
   `/lens verify-budget` (or `/lens force verify-budget`) gives the verify call
   its larger output budget for that run; the run itself says when it is worth it.
+  `/lens large-files` (with or without the others) reads, for that run only,
+  a file over the per-file line limit (1,500) in parts, up to 6,000 changed
+  lines. Never on by default: the run says when a file was left unread for size.
+  On a head already reviewed it reads only the files left unread.
 - `/lens dismiss F-1a2b3c [F-…] <reason>`: close findings the team decided not to
   fix, with the reason on record. No model call. A blocking (critical/high) finding
   cannot be dismissed by the PR's own author: someone else has to agree.
@@ -60,6 +64,8 @@ class Decision:
     actor: str = ""  # who asked
     pr_author: str = ""
     verify_budget: bool = False  # `/lens verify-budget`: the raised verify budget
+    # `/lens large-files`: read files over the per-file line limit, in parts, this run.
+    large_files: bool = False
     recheck: list[str] = field(
         default_factory=list
     )  # finding ids to re-judge, for `/lens recheck`
@@ -68,16 +74,17 @@ class Decision:
 
 _FINDING_ID = re.compile(r"^F-[0-9a-f]{6}$")
 VERIFY_BUDGET = "verify-budget"
+LARGE_FILES = "large-files"
 DISMISS_USAGE = "usage: `/lens dismiss F-1a2b3c [F-…] <reason>` — at least one finding id and a reason"
 RECHECK_USAGE = "usage: `/lens recheck [verify-budget] F-1a2b3c [F-…] [reason]` — at least one finding id"
 LENS_USAGE = (
-    "usage: `/lens [force] [verify-budget]` to review, or "
+    "usage: `/lens [force] [verify-budget] [large-files]` to review, or "
     "`/lens dismiss|recheck …` — that command is not one of these, "
     "so nothing was started"
 )
 USAGE_ERRORS = (DISMISS_USAGE, RECHECK_USAGE, LENS_USAGE)
 # What may follow `/lens` in a plain review request.
-LENS_OPTIONS = ("force", VERIFY_BUDGET)
+LENS_OPTIONS = ("force", VERIFY_BUDGET, LARGE_FILES)
 
 
 def decide(event_name: str, event: dict[str, Any], repo: str) -> Decision:
@@ -157,6 +164,7 @@ def decide(event_name: str, event: dict[str, Any], repo: str) -> Decision:
             force=force,
             comment_id=int(comment.get("id") or 0),
             verify_budget=VERIFY_BUDGET in options,
+            large_files=LARGE_FILES in options,
         )
 
     if event_name == "workflow_dispatch":

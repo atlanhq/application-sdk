@@ -76,7 +76,14 @@ from .github import GitHub, GitHubError, bot_login
 from .index import Index, Symbol, build_index, index_source
 from .llm import BudgetExhausted, Client, Ledger, LLMError
 from .principles import PrincipleSet
-from .select import DEFAULT_EXCLUDE, excluded, model_visible, select_files
+from .select import (
+    DEFAULT_EXCLUDE,
+    DEFAULT_MAX_CHANGED_LINES,
+    LARGE_FILES_MAX_CHANGED_LINES,
+    excluded,
+    model_visible,
+    select_files,
+)
 from .tools import SdkSource, Workspace, parse_args, secret_diff, secret_path
 from .triage import Triage, triage
 from .typed import EMPTY, objects
@@ -440,13 +447,14 @@ def secret_origin(files: list[FileDiff], pr: list[FileDiff]) -> list[FileDiff]:
 
 
 # The reasons `select.select_files` and `plan_bundles` give for a file the review
-# meant to read and did not. Anything else skipped (binary, a deleted test file,
-# a deleted file too large to read, excluded by pattern, may hold secrets) is
-# left out on purpose.
+# meant to read and did not: too large (changed, or deleted whole), or past the
+# bundle cap. Anything else skipped (binary, a deleted test file, excluded by
+# pattern, may hold secrets) is left out on purpose. A deletion counts
+# (FND-5647): the removed lines may be a guard or a check, and nobody read them.
 # A test file deleted outright that weakens an expectation, in a round with no
 # line review to hand the facts to: nothing in the change can be commented on.
 WEAKENED_UNREVIEWED = "deleted test: weakens expectations, no line to review"
-UNREAD_REASONS = ("over ", "bundle cap", WEAKENED_UNREVIEWED)
+UNREAD_REASONS = ("over ", "deleted, ", "bundle cap", WEAKENED_UNREVIEWED)
 
 
 def unread_skips(skipped: list[tuple[str, str]]) -> list[tuple[str, str]]:
@@ -621,6 +629,7 @@ def run(
     client_factory: Any,
     force: bool = False,
     verify_budget: bool = False,
+    large_files: bool = False,
     post: bool = True,
     run_url: str = "",
     on_pending: Callable[[str], None] | None = None,
@@ -693,11 +702,13 @@ def run(
     same_reviewer = state.model == cfg.model
     # A head already reviewed is skipped — unless part of it was left unreviewed by a
     # failure, in which case only those files are retried (never the whole PR again).
+    # `/review large-files` on such a head reads the files left unread for size the
+    # same way: only those, never the whole PR again.
     retry_only = (
         state.reviewed_head == head
         and same_reviewer
         and not force
-        and bool(state.pending_files)
+        and bool(state.pending_files or (large_files and state.unread))
     )
     if state.reviewed_head == head and same_reviewer and not force and not retry_only:
         trace.line(
@@ -765,7 +776,10 @@ def run(
     mode_label = describe_mode(
         mode=mode,
         reviewed_head=state.reviewed_head,
-        pending=len(state.pending_files),
+        # A `large-files` retry reads the files left unread for size too.
+        pending=len(
+            set(state.pending_files) | (set(state.unread) if large_files else set())
+        ),
         force=force,
         model_changed=bool(state.model) and state.model != cfg.model,
         ancestry=ancestry,
@@ -816,7 +830,15 @@ def run(
         # Files a previous run failed to review ride along with the new commits, and
         # so do files it could not read; an unread file comes whole, never as the
         # slice of it the new commits touched.
-        all_files = [fd for fd in all_files if fd.path not in state.unread]
+        # A carried file renamed since is carried under its new name: matched by
+        # path alone, a rename with no changed line would drop it unread.
+        renamed = {fd.old_path: fd.path for fd in all_files if fd.old_path}
+        carried |= {renamed[p] for p in carried if p in renamed}
+        all_files = [
+            fd
+            for fd in all_files
+            if fd.path not in state.unread and fd.old_path not in state.unread
+        ]
         have = {fd.path for fd in all_files}
         all_files += [
             fd for fd in full_files if fd.path in carried and fd.path not in have
@@ -952,9 +974,19 @@ def run(
         for fd in all_files
         if (fid := _gate_cover(fd, res.gate_covered))
     ]
+    # Opt-in only (`/review large-files`), for this run: a file over the default
+    # limit is read in parts, up to a bounded ceiling.
+    max_lines = (
+        LARGE_FILES_MAX_CHANGED_LINES if large_files else DEFAULT_MAX_CHANGED_LINES
+    )
+    if large_files:
+        trace.line(
+            f"large-files: files up to {max_lines:,} changed lines are read, in parts"
+        )
     sel = select_files(
         [fd for fd in all_files if not _gate_cover(fd, res.gate_covered)],
         exclude=tuple(DEFAULT_EXCLUDE) + tuple(cfg.exclude),
+        max_changed_lines_per_file=max_lines,
     )
     sel.skipped[:0] = covered_skips
     # The weakened-expectation facts are read from the round's test files before
@@ -1006,6 +1038,8 @@ def run(
             for p, why in res.skipped_files
         ]
     # Source that was meant to be read and was not can never give a green verdict.
+    # What was unread before this run: a file it fails to read stays unread.
+    prior_unread = dict(state.unread)
     state.unread = dict(unread_skips(res.skipped_files))
     if state.unread:
         trace.line(
@@ -1489,6 +1523,12 @@ def run(
             res.incomplete.append(note)
             failed_paths.extend(bundle_paths.get(b.label, []))
     res.retried = list(state.pending_files) if retry_only else []
+    # A file left unread that a failed bundle was to read is still unread: a
+    # failed `/review large-files` retry must not clear it. Its head may already
+    # count as reviewed, so the marker is also what lets the next request retry it.
+    for p in failed_paths:
+        if p in prior_unread:
+            state.unread.setdefault(p, prior_unread[p])
     # Spend is always booked. But a round in which part of the review did not
     # happen must never be recorded as a review of this head: that would make
     # the unchanged-head rule skip it and count it as a dry round — a broken
@@ -3406,9 +3446,34 @@ def _retry_hint(res: RunResult) -> str:
     large to read: a retry reads the same file."""
     st = res.state or PRState()
     if st.unread and not res.incomplete and not st.pending_files:
-        return UNREAD_HINT
+        return UNREAD_HINT + _large_files_hint(st)
     hint = _failure_hint(res)
-    return f"{hint} {UNREAD_HINT}" if st.unread else hint
+    return f"{hint} {UNREAD_HINT}{_large_files_hint(st)}" if st.unread else hint
+
+
+LARGE_FILES_REASON = f"over {DEFAULT_MAX_CHANGED_LINES} changed lines"
+_DELETED_TOO_LARGE = re.compile(r"deleted, (\d+) lines: too large")
+
+
+def _large_files_can_read(why: str) -> bool:
+    """Whether `/review large-files` would read a file skipped for this reason: one
+    over the default limit and within the opt-in ceiling (never one past the
+    bundle cap, nor one already past the ceiling)."""
+    if why == LARGE_FILES_REASON:
+        return True
+    m = _DELETED_TOO_LARGE.match(why)
+    return bool(m) and int(m.group(1)) <= LARGE_FILES_MAX_CHANGED_LINES
+
+
+def _large_files_hint(st: PRState) -> str:
+    """The opt-in, named only when it can help (`_large_files_can_read`)."""
+    if not any(_large_files_can_read(why) for why in st.unread.values()):
+        return ""
+    return (
+        f" To have connector-reviewer read a file of up to {LARGE_FILES_MAX_CHANGED_LINES:,} changed lines, "
+        f"whole and in a review of its own, comment `/review large-files` (opt-in, this run only; "
+        "the PR's budget cap still holds)."
+    )
 
 
 def _failure_hint(res: RunResult) -> str:
