@@ -27,7 +27,10 @@ def _ok(payload: object) -> subprocess.CompletedProcess[str]:
     return subprocess.CompletedProcess([], 0, json.dumps(payload), "")
 
 
-def _fail(status: int) -> subprocess.CompletedProcess[str]:
+def _fail(status: int | None) -> subprocess.CompletedProcess[str]:
+    """A gh failure; ``None`` is the status-less GraphQL error gh prints."""
+    if status is None:
+        return subprocess.CompletedProcess([], 1, "", "gh: Something went wrong")
     return subprocess.CompletedProcess([], 1, "", f"gh: Error (HTTP {status})")
 
 
@@ -42,6 +45,12 @@ class FakeGitHub:
     prs: list[dict[str, object]] = field(default_factory=list)
     default: str = "main"
     fail_paths: dict[str, int] = field(default_factory=dict)
+    #: Branch -> the head it has moved to since the listing (a later push).
+    moved: dict[str, str] = field(default_factory=dict)
+    #: Deletes that land on GitHub but whose reply is lost.
+    lost_replies: set[str] = field(default_factory=set)
+    #: Branches whose read-back after a failed delete also fails.
+    readback_fails: set[str] = field(default_factory=set)
     deleted: list[str] = field(default_factory=list)
     calls: list[list[str]] = field(default_factory=list)
 
@@ -50,6 +59,20 @@ class FakeGitHub:
             if s == sha:
                 return when
         raise KeyError(sha)
+
+    def _update_refs(self, cmd: list[str]) -> subprocess.CompletedProcess[str]:
+        fields = dict(a.split("=", 1) for a in cmd[3:] if a != "-f")
+        assert fields["repo"] == "R_node", fields
+        assert fields["after"] == "0" * 40, fields
+        name = fields["ref"].removeprefix("refs/heads/")
+        head = self.moved.get(name, self.branches[name][0])
+        if fields["before"] != head:
+            return _fail(None)  # GitHub refuses: the ref is not at beforeOid
+        del self.branches[name]
+        self.deleted.append(name)
+        if name in self.lost_replies:
+            return _fail(502)
+        return _ok({"data": {"updateRefs": {"clientMutationId": None}}})
 
     def __call__(
         self, cmd: list[str], *, input: str | None, timeout: float
@@ -61,12 +84,10 @@ class FakeGitHub:
             exact = fragment.startswith("=")
             if (path == fragment[1:]) if exact else (fragment in path):
                 return _fail(status)
-        if "-X" in cmd and cmd[cmd.index("-X") + 1] == "DELETE":
-            name = path.split("/git/refs/heads/", 1)[1]
-            self.deleted.append(name)
-            return subprocess.CompletedProcess([], 0, "", "")
+        if cmd[1:3] == ["api", "graphql"]:
+            return self._update_refs(cmd)
         if path == f"repos/{REPO}":
-            return _ok({"default_branch": self.default})
+            return _ok({"default_branch": self.default, "node_id": "R_node"})
         if path.startswith(f"repos/{REPO}/branches?"):
             page = [
                 {
@@ -79,6 +100,10 @@ class FakeGitHub:
             return _ok([page])
         if path.startswith(f"repos/{REPO}/branches/"):
             name = path.split("/branches/", 1)[1].replace("%23", "#")
+            if name in self.readback_fails:
+                return _fail(502)
+            if name not in self.branches:
+                return _fail(404)
             return _ok({"protection": {"enabled": self.branches[name][1]}})
         if path.startswith(f"repos/{REPO}/pulls?state=open"):
             return _ok([self.prs])
@@ -178,7 +203,7 @@ def test_dry_run_deletes_nothing(
     assert _run(fake, monkeypatch, dry_run=True) == 0
     assert fake.deleted == []
     assert "would delete stale @ s1" in capsys.readouterr().out
-    assert not any("DELETE" in c for c in fake.calls)
+    assert not any(c[1:3] == ["api", "graphql"] for c in fake.calls)
 
 
 def test_fork_head_with_same_name_does_not_protect_our_branch(
@@ -240,7 +265,7 @@ def test_branch_names_are_url_quoted(
 ) -> None:
     fake = FakeGitHub(branches={"feat/a#b": ("s1", False, OLD, False)})
     _run(fake, monkeypatch)
-    assert fake.deleted == ["feat/a%23b"]
+    assert fake.deleted == ["feat/a#b"]
 
 
 @pytest.mark.parametrize(
@@ -298,19 +323,57 @@ def test_missing_protection_enabled_counts_as_protected(
     assert fake.deleted == []
 
 
-def test_a_failed_delete_is_reported_and_fails_the_run(
+def test_a_branch_pushed_to_after_the_checks_is_not_deleted(
     monkeypatch: pytest.MonkeyPatch, summary: Path
 ) -> None:
+    """F-1ec40a: the delete is conditional on the SHA the checks saw, so a push
+    in between leaves the branch (and its new commit) in place."""
     fake = FakeGitHub(
         branches={
             "a": ("s1", False, OLD - timedelta(days=1), False),
             "b": ("s2", False, OLD, False),
         },
-        fail_paths={"git/refs/heads/a": 422},
+        moved={"a": "s1-new"},
     )
     assert _run(fake, monkeypatch) == 1
     assert fake.deleted == ["b"]
-    assert "Failed to delete: a" in summary.read_text()
+    assert "a" in fake.branches
+    text = summary.read_text()
+    assert "`a @ s1 (not deleted)`" in text
+    assert "`b` | `s2`" in text
+
+
+def test_a_lost_reply_for_a_landed_delete_is_logged_with_its_sha(
+    monkeypatch: pytest.MonkeyPatch, summary: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """F-49f467: the read-back finds the branch gone, so it counts as deleted
+    and gets its restore command."""
+    fake = FakeGitHub(branches={"a": ("s1", False, OLD, False)}, lost_replies={"a"})
+    assert _run(fake, monkeypatch) == 0
+    out = capsys.readouterr().out
+    assert "restore: git push origin s1:refs/heads/a" in out
+    assert "`a` | `s1`" in summary.read_text()
+
+
+def test_an_unknown_outcome_still_logs_the_restore_command(
+    monkeypatch: pytest.MonkeyPatch, summary: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeGitHub(
+        branches={"a": ("s1", False, OLD, False)},
+        lost_replies={"a"},
+        readback_fails={"a"},
+    )
+    assert _run(fake, monkeypatch) == 1
+    assert "restore: git push origin s1:refs/heads/a" in capsys.readouterr().out
+    assert "`a @ s1 (outcome unknown)`" in summary.read_text()
+
+
+def test_dry_run_reads_no_repository_id(
+    monkeypatch: pytest.MonkeyPatch, summary: Path
+) -> None:
+    fake = FakeGitHub(branches={"stale": ("s1", False, OLD, False)})
+    _run(fake, monkeypatch, dry_run=True)
+    assert not any(c[1:3] == ["api", "graphql"] for c in fake.calls)
 
 
 @pytest.mark.parametrize(

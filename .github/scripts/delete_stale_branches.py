@@ -26,8 +26,16 @@ branch fails the run instead: an open-PR list that failed to load must never
 read as "no open PRs".
 
 At most ``--max-deletions`` branches go per run, oldest first, so the first
-live run cannot remove hundreds at once. Every deletion is logged with the
-head SHA it pointed at, and the command that restores it.
+live run cannot remove hundreds at once.
+
+The delete is a compare-and-delete: GraphQL ``updateRefs`` with ``beforeOid``
+set to the head SHA the checks saw, applied atomically by GitHub. A branch
+pushed to after the checks is therefore never deleted, and the SHA logged with
+every deletion, with the command that restores it, is exactly the commit the
+branch pointed at when it went. A delete whose reply is lost is resolved by
+reading the branch back: gone counts as deleted (and is logged with its
+restore command), still there counts as not deleted, and a read-back that also
+fails is reported as unknown, still with the SHA and restore command.
 """
 
 from __future__ import annotations
@@ -92,6 +100,14 @@ def default_branch(repo: str) -> str:
     if not isinstance(info, dict):
         raise GhError(["api", f"repos/{repo}"], None, "repository is not an object")
     return _str(info.get("default_branch"))
+
+
+def repository_id(repo: str) -> str:
+    """The repository's GraphQL node ID, which ``updateRefs`` takes."""
+    info = gh_json(["api", f"repos/{repo}"])
+    if not isinstance(info, dict):
+        raise GhError(["api", f"repos/{repo}"], None, "repository is not an object")
+    return _str(info.get("node_id"))
 
 
 def open_pr_branches(repo: str) -> set[str]:
@@ -187,11 +203,53 @@ def find_candidates(
     return candidates, skipped
 
 
-def delete_branch(repo: str, branch: str) -> None:
+ZERO_OID = "0" * 40
+
+# One ref per mutation: updateRefs is atomic across its list, so batching would
+# let one moved branch block every other deletion in the batch.
+_DELETE_IF_UNMOVED = """
+mutation($repo: ID!, $ref: GitRefname!, $before: GitObjectID!, $after: GitObjectID!) {
+  updateRefs(input: {repositoryId: $repo, refUpdates: [
+    {name: $ref, beforeOid: $before, afterOid: $after}
+  ]}) { clientMutationId }
+}
+"""
+
+
+def delete_branch(repo_id: str, branch: str, sha: str) -> None:
+    """Delete ``branch`` only if it still points at ``sha`` (atomic on GitHub)."""
     gh(
-        ["api", "-X", "DELETE", f"repos/{repo}/git/refs/heads/{_ref(branch)}"],
+        [
+            "api",
+            "graphql",
+            "-f",
+            f"query={_DELETE_IF_UNMOVED}",
+            "-f",
+            f"repo={repo_id}",
+            "-f",
+            f"ref=refs/heads/{branch}",
+            "-f",
+            f"before={sha}",
+            "-f",
+            f"after={ZERO_OID}",
+        ],
         idempotent=False,
     )
+
+
+def branch_exists(repo: str, branch: str) -> bool:
+    """Read the branch back after a failed delete. A 404 means it is gone."""
+    try:
+        gh(["api", f"repos/{repo}/branches/{_ref(branch)}"])
+    except GhError as exc:
+        if exc.status == 404:
+            return False
+        raise
+    return True
+
+
+def _restore(c: Candidate) -> str:
+    return f"git push origin {c.sha}:refs/heads/{c.name}"
 
 
 def run(repo: str, days: int, max_deletions: int, dry_run: bool, now: datetime) -> int:
@@ -200,11 +258,13 @@ def run(repo: str, days: int, max_deletions: int, dry_run: bool, now: datetime) 
     verb = "Would delete" if dry_run else "Deleted"
     print(
         f"{len(candidates)} stale branch(es) older than {days} days; "
-        f"{verb.lower()} {len(batch)} (cap {max_deletions}). Skipped: {skipped}",
+        f"{'would delete' if dry_run else 'deleting'} {len(batch)} "
+        f"(cap {max_deletions}). Skipped: {skipped}",
         flush=True,
     )
     done: list[Candidate] = []
     failed: list[str] = []
+    repo_id = "" if dry_run or not batch else repository_id(repo)
     for c in batch:
         line = f"{c.name} @ {c.sha} (last commit {c.committed_at:%Y-%m-%d})"
         if dry_run:
@@ -212,16 +272,28 @@ def run(repo: str, days: int, max_deletions: int, dry_run: bool, now: datetime) 
             done.append(c)
             continue
         try:
-            delete_branch(repo, c.name)
+            delete_branch(repo_id, c.name, c.sha)
         except GhError as exc:
-            failed.append(c.name)
-            print(f"::warning::could not delete {c.name}: {exc}", flush=True)
-            continue
+            # The delete may have landed with its reply lost, or been refused
+            # (the branch moved since the checks, or a rule forbids it).
+            try:
+                gone = not branch_exists(repo, c.name)
+            except GhError as read_exc:
+                failed.append(f"{c.name} @ {c.sha} (outcome unknown)")
+                print(
+                    f"::warning::delete of {line} failed ({exc}) and the "
+                    f"read-back failed too ({read_exc}); if it is gone, "
+                    f"restore: {_restore(c)}",
+                    flush=True,
+                )
+                continue
+            if not gone:
+                failed.append(f"{c.name} @ {c.sha} (not deleted)")
+                print(f"::warning::did not delete {line}: {exc}", flush=True)
+                continue
+            print(f"delete of {c.name} reported {exc}, but it is gone", flush=True)
         done.append(c)
-        print(
-            f"deleted {line}; restore: git push origin {c.sha}:refs/heads/{c.name}",
-            flush=True,
-        )
+        print(f"deleted {line}; restore: {_restore(c)}", flush=True)
 
     rows = "\n".join(
         f"| `{c.name}` | `{c.sha}` | {c.committed_at:%Y-%m-%d} |" for c in done
@@ -241,7 +313,7 @@ def run(repo: str, days: int, max_deletions: int, dry_run: bool, now: datetime) 
         ]
         summary += ["", "Restore one with `git push origin <sha>:refs/heads/<branch>`."]
     if failed:
-        summary += ["", f"Failed to delete: {', '.join(failed)}"]
+        summary += ["", "Failed to delete:", *(f"- `{f}`" for f in failed)]
     append_summary("\n".join(summary) + "\n")
     return 1 if failed else 0
 

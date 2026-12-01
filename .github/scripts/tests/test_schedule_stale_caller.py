@@ -82,14 +82,18 @@ def test_branch_deletion_is_opt_in_and_on_only_for_the_sdk() -> None:
     assert caller["with"]["delete-stale-branches"] is True
 
 
-def test_branch_deletion_job_asks_the_caller_for_no_writes() -> None:
+def test_branch_deletion_job_asks_the_caller_for_nothing() -> None:
     """A reusable job that requests more than a caller grants fails that
-    caller at startup, even when skipped. Every fleet caller would break on a
-    `contents: write` here; deletion writes go through the App token."""
+    caller at startup, even when skipped. Any grant requested here would break
+    fleet callers that never opt in; everything goes through the App token."""
     deleter = job(load_workflow(WORKFLOWS / "stale.yml"), "delete-stale-branches")
-    assert deleter["permissions"] == {"contents": "read"}
-    caller = job(load_workflow(WORKFLOWS / "schedule.yaml"), "stale")
-    assert caller["permissions"].get("contents") in ("read", "write")
+    assert deleter["permissions"] == {}
+    checkout = next(
+        s
+        for s in deleter["steps"]
+        if str(s.get("uses", "")).startswith("actions/checkout@")
+    )
+    assert checkout["with"]["token"] == "${{ steps.app-token.outputs.token }}"
 
 
 def test_detects_a_reusable_default_that_closes() -> None:

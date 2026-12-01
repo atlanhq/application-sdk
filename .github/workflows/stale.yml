@@ -74,17 +74,18 @@ on:
       # Opt-in stale-branch deletion (FND-5676). Off by default, so fleet
       # callers see no change: only application-sdk's schedule.yaml turns it
       # on. A branch goes only when it is not the default branch, not
-      # protected, not renovate/** or release/**, used by no open PR (head or base), has no effective
-      # `deletion` ruleset rule, and its head commit is older than
-      # days-before-stale -- the same age as PR staleness. The checks live in
-      # .github/scripts/delete_stale_branches.py.
+      # protected, not renovate/** or release/**, used by no open PR (head or
+      # base), has no effective `deletion` ruleset rule, and its head commit is
+      # older than days-before-stale -- the same age as PR staleness. The
+      # checks live in .github/scripts/delete_stale_branches.py.
       #
-      # Deletion needs the fleet App token (contents: write). There is no
-      # GITHUB_TOKEN fallback, and the job below asks the caller for only
-      # `contents: read`: a reusable job that requested `contents: write`
-      # would fail at startup for every fleet caller that grants less, even
-      # with the job skipped. A caller opting in must pass the FLEET_APP_*
-      # secrets and grant `contents: read`.
+      # Every read and write, the script checkout included, uses the fleet App
+      # token, minted inside the job with its own permissions; there is no
+      # GITHUB_TOKEN fallback. The job therefore declares `permissions: {}` and
+      # asks no caller for any grant: GitHub checks a reusable job's
+      # permissions against the caller's even when the job is skipped, so
+      # requesting anything here would fail callers that grant less, though
+      # they never opt in. A caller opting in passes the FLEET_APP_* secrets.
       delete-stale-branches:
         description: >
           Also delete stale branches (see the comment above). Needs the
@@ -160,10 +161,8 @@ jobs:
     # One listing plus two reads per stale candidate; a few hundred branches
     # finish in minutes.
     timeout-minutes: 15
-    # Checkout of the script only. Writes go through the App token, which
-    # carries its own permissions; see the delete-stale-branches input.
-    permissions:
-      contents: read
+    # Nothing from the caller: see the delete-stale-branches input.
+    permissions: {}
     steps:
       - name: Mint fleet App token
         id: app-token
@@ -178,7 +177,9 @@ jobs:
           permission-pull-requests: read
 
       # The script lives in application-sdk, not in the caller's repo: check
-      # out this workflow's own commit, scripts only.
+      # out this workflow's own commit, scripts only. With the App token, as
+      # the job's GITHUB_TOKEN holds no permissions (application-sdk is public,
+      # so it reads from any caller's repository too).
       - name: Check out the branch-deletion script
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -190,6 +191,7 @@ jobs:
             .github/scripts/_gha.py
           sparse-checkout-cone-mode: false
           path: _sdk
+          token: ${{ steps.app-token.outputs.token }}
           persist-credentials: false
 
       - name: Delete stale branches
