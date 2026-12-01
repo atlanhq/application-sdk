@@ -378,15 +378,14 @@ invariant checks.
 - One `amends "@app-contract-toolkit/App.pkl"` line is all any contract needs.
 - **Single- vs multi-entrypoint is `entrypoints` empty vs populated** — not two
   different modules.
-- Marketplace-card presence: single-entrypoint uses `marketplaceCard: Boolean`;
-  multi-entrypoint controls each card via the entrypoint's `packageId` (set it
-  to make the entrypoint a card; omit to keep it routable-only).
-- Hiding the tile of an app that is already a card: keep its package ID so the
-  card ID does not change. Single-entrypoint: `marketplaceCard = false` plus
-  `packageId = "@atlan/<name>"`. Multi-entrypoint: `marketplaceCard = false` on
-  the entrypoint, keeping its `packageId`. See `examples/hidden-card`.
+- Marketplace tiles: `marketplaceCard` decides whether a tile is shown,
+  `packageId` its stable ID; neither affects the other, at app level or per
+  `Entrypoint`. Hide a tile with `marketplaceCard = false` only. Set `packageId`
+  only to keep a legacy package ID. Never use entrypoint `metadata` or
+  `atlanYamlOverrides["entrypoints"]` for either; both are refused. See
+  "Marketplace Tiles" in `contract-toolkit/docs/reference.md`.
 - `emitEntrypoints` is **deprecated** and slated for removal — do not adopt it in
-  new work; use per-entrypoint `packageId` instead. (An existing app that sets it
+  new work; use `marketplaceCard = false` instead. (An existing app that sets it
   is a pattern to migrate off, not to copy.)
 - Keep `flatManifestArgs = true` unless an existing app intentionally reads
   metadata-wrapped args; changing it changes the runtime payload shape — call it
@@ -438,7 +437,7 @@ git ls-files 'contract-toolkit/examples/*/app.pkl' | sed 's#.*/examples/##;s#/ap
 
 At the time of writing the tracked set is: `minimal` (smallest contract, start
 here), `full` (every overridable feature), `bundle` (multi-entrypoint), `card-split`
-(multi-entrypoint where only one entrypoint is a card), `connection-ref`
+(multi-entrypoint where one entrypoint sets `marketplaceCard = false`), `connection-ref`
 (ConnectionRefInput), `publish-controls` (publish toggles, zero-out spec), `fanin` (fan-in via
 `dependsOn`), `deploy` (single-pool KEDA/resources), `pools` (named worker
 pools), `scheduled` (cron background job), `behind-the-scenes`
