@@ -542,7 +542,9 @@ pythonpath = ["."]
 # `load`; each `xdist_group` runs on a single worker. "procpool" marks the tests
 # that spawn run_fault_isolated's process-pool children, so one worker owns them
 # instead of every worker spawning its own and starving timing-sensitive tests
-# of CPU (FND-4237). Inert without -n.
+# of CPU (FND-4237). Inert without -n. pytest 9.2 breaks the grouping with
+# pytest-xdist 3.8, hence the `pytest<9.2` constraint under [tool.uv]; the
+# guard is tests/unit/test_xdist_loadgroup.py (FND-5243).
 # --strict-markers: an unregistered mark is a collection error, so a typo such
 # as `@pytest.mark.integraton` cannot slip past the -m filter and run a
 # Temporal-bound test in the unit legs. Register new marks in `markers` below.
@@ -958,6 +960,14 @@ constraint-dependencies = [
     "certifi>=2026.10.19",  # GHSA-6q48-6c7w-9gw2
     "filelock>=4.2.1",           # ReadWriteLock SQLite symlink/journal overwrite (dev/test only)
     "dnspython>=2.9.2",          # CVE-2026-128089
+    # Not a CVE floor. pytest 9.2 ignores the `_nodeid` rewrite pytest-xdist
+    # 3.8 uses to tag `xdist_group` tests, so `--dist loadgroup` silently runs
+    # like `load` and the procpool group spreads over every worker (FND-5243).
+    # Lift once a pytest-xdist release after 3.8.0 ships the fix
+    # (pytest-dev/pytest-xdist#1388); tests/unit/test_xdist_loadgroup.py goes
+    # red if grouping breaks. A lock-only constraint: the published `tests`
+    # extra keeps `pytest<10` for consumer apps.
+    "pytest<9.2",
 ]
 
 # packages/conformance is a workspace member, so this uv.lock is the only lock

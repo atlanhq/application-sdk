@@ -31,6 +31,23 @@ def _no_leaked_app_state() -> Iterator[None]:
         _app_state.clear()
 
 
+@pytest.fixture(autouse=True)
+def _fresh_worker_poll_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Give each test its own token_refresh health-event gate.
+
+    ``worker_poll_state`` is process-wide, and its zero-reading count carries
+    across tests. Two observer tests' zero readings add up to the default
+    threshold and close it, so a ``_emit_token_refresh_event`` test that xdist
+    schedules next on the same worker sees no publish (FND-5243). A
+    ``configure()`` call would leak the same way, which ``reset()`` does not
+    undo, so swap in a fresh instance. The SDK imports it at call time, so the
+    swap reaches the observer and the auth manager.
+    """
+    from application_sdk.execution._temporal import poll_state
+
+    monkeypatch.setattr(poll_state, "worker_poll_state", poll_state.WorkerPollState())
+
+
 @pytest.fixture
 def gate_records(
     loguru_capture: list[dict[str, Any]],
