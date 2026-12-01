@@ -1,9 +1,9 @@
 /// Behind-the-scenes example — demonstrates an app with no marketplace presence.
 ///
-/// Setting `marketplaceCard = false` at the app level suppresses the
-/// auto-derived `package_id` and `marketplace_card` fields for single-entrypoint
-/// apps. The entrypoints block is still emitted for routing, but the app
-/// does not appear as a card in the marketplace UI.
+/// `marketplaceCard = false` renders `marketplace_card: false`, so the app shows
+/// no tile in the marketplace UI. It stays deployed and routable, and keeps its
+/// default `package_id: '@atlan/behind-the-scenes'`, so the tile's ID does not
+/// change if it is ever shown again.
 ///
 /// Use this pattern for purely operational apps (e.g. housekeeping jobs,
 /// internal orchestration) that should never be user-visible in the marketplace.
