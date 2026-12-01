@@ -832,8 +832,10 @@ jobs:
         # endpoint is readable by anyone who can read the repo (an
         # unauthenticated GET against a public repo returns the full ruleset
         # list, 200). So `contents: read` above is expected to be sufficient on a
-        # private consumer repo, and ORG_PAT_GITHUB is preferred only as the
-        # token least likely to be scope-limited.
+        # private consumer repo. Rulesets need only metadata access, which
+        # github.token always has. ORG_PAT_GITHUB is deliberately NOT used: its
+        # rate limit is shared across the fleet, and a 403 there made detection
+        # fail open, running integration on PRs of repos that have a queue.
         #
         # If that expectation is ever wrong, the failure is safe and loud rather
         # than silent: detection fails open (⇒ integration also runs on the PR,
@@ -849,7 +851,7 @@ jobs:
         # would execute as code, and wrapping it in double quotes does not stop
         # command substitution. A `"$BASE_REF"` expansion cannot.
         env:
-          GH_TOKEN: ${{ secrets.ORG_PAT_GITHUB || github.token }}
+          GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}

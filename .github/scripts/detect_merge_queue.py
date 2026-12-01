@@ -41,10 +41,10 @@ Extracted from inline shell per docs/standards/ci.md (no branching logic in
 workflow ``run:`` blocks); unit-tested in tests/test_detect_merge_queue.py.
 
 Environment:
-    GH_TOKEN   bearer token for the `gh` CLI. A PAT is preferred (the reusable
-               forwards ORG_PAT_GITHUB); the default GITHUB_TOKEN is fine when
-               its scope permits reading rulesets, and fails open when it does
-               not.
+    GH_TOKEN   bearer token for the `gh` CLI. The reusable forwards the run's
+               own GITHUB_TOKEN (rulesets need only metadata access), never the
+               shared org PAT, whose fleet-wide rate limit made detection fail
+               open.
 """
 
 from __future__ import annotations
