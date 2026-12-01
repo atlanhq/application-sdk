@@ -134,17 +134,26 @@ def _step_label(step: dict[str, object]) -> str:
 def pat_reads(path: Path) -> list[Key]:
     """Every ``(file, job, step)`` in ``path`` that reads ORG_PAT_GITHUB.
 
-    A job-level read (``env``, ``with``, a reusable call's ``secrets``) is keyed
-    with the step ``<job>``.
+    Every part of the file is scanned, so no read can hide outside a step. A
+    read in a job's own fields (``env``, ``with``, a reusable call's
+    ``secrets``, ``container``, ...) is keyed with the step ``<job>``; one
+    anywhere outside ``jobs`` (workflow-level ``env``, a composite action's
+    ``runs.env``, ...) with the job and step ``<workflow>``.
     """
     doc = _mapping(yaml.safe_load(path.read_text(encoding="utf-8")))
     if "jobs" in doc:
         jobs = {str(k): _mapping(v) for k, v in _mapping(doc["jobs"]).items()}
+        outside = {k: v for k, v in doc.items() if k != "jobs"}
     else:
-        jobs = {"(composite)": _mapping(doc.get("runs"))}
+        runs = _mapping(doc.get("runs"))
+        jobs = {"(composite)": {"steps": runs.get("steps")}}
+        outside = {k: v for k, v in doc.items() if k != "runs"}
+        outside["runs"] = {k: v for k, v in runs.items() if k != "steps"}
     found: list[Key] = []
+    if _reads_pat(outside):
+        found.append((path.name, "<workflow>", "<workflow>"))
     for job_id, job in jobs.items():
-        if any(_reads_pat(job.get(k)) for k in ("env", "with", "secrets", "if")):
+        if _reads_pat({k: v for k, v in job.items() if k != "steps"}):
             found.append((path.name, job_id, "<job>"))
         found.extend(
             (path.name, job_id, _step_label(_mapping(step)))
@@ -238,3 +247,46 @@ jobs:
         ("wf.yaml", "a", "indexed"),
         ("wf.yaml", "b", "<job>"),
     ]
+
+
+def test_detects_reads_outside_jobs_and_steps(tmp_path: Path) -> None:
+    """A workflow-level ``env``, a job's non-step field and a composite's
+    ``runs.env`` are reads too; none may slip past the allowlist."""
+    wf = tmp_path / "wf.yaml"
+    wf.write_text(
+        """
+on: push
+env:
+  ORG_PAT: ${{ secrets.ORG_PAT_GITHUB }}
+jobs:
+  a:
+    container:
+      image: ghcr.io/x/y
+      credentials:
+        password: ${{ secrets.ORG_PAT_GITHUB }}
+    steps:
+      - name: own token
+        env:
+          T: ${{ github.token }}
+""",
+        encoding="utf-8",
+    )
+    assert pat_reads(wf) == [
+        ("wf.yaml", "<workflow>", "<workflow>"),
+        ("wf.yaml", "a", "<job>"),
+    ]
+    action = tmp_path / "action.yaml"
+    action.write_text(
+        """
+runs:
+  using: composite
+  env:
+    T: ${{ secrets['ORG_PAT_GITHUB'] }}
+  steps:
+    - name: s
+      shell: bash
+      run: echo
+""",
+        encoding="utf-8",
+    )
+    assert pat_reads(action) == [("action.yaml", "<workflow>", "<workflow>")]
