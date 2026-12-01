@@ -250,6 +250,9 @@ jobs:
         env:
           # secrets.org_pat: old explicit-passthrough callers. secrets.ORG_PAT_GITHUB:
           # new callers using `secrets: inherit`. Same credential either way.
+          # atlan-ci PAT, not github.token or the fleet App (FND-5623): the
+          # approval must come from atlan-ci, the CODEOWNER, and GitHub Apps
+          # cannot be code owners.
           GH_TOKEN: ${{ secrets.org_pat || secrets.ORG_PAT_GITHUB }}
           REPO: ${{ github.repository }}
           EVENT_NAME: ${{ inputs.event_name }}

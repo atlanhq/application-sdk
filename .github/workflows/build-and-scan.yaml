@@ -304,6 +304,9 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): connector images are org-level
+          # GHCR packages, several PAT-published, that the run's github.token
+          # and the fleet App (repo-level Packages only) cannot write.
           password: ${{ secrets.ORG_PAT_GITHUB }}
 
       # The `git_token` build secret for both build attempts below (FND-4744):

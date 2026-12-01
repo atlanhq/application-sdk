@@ -224,6 +224,10 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): this image belongs to the app
+          # repo's org-level GHCR package; github.token reaches only packages
+          # linked to this repo, and the fleet App has only repo-level Packages
+          # permission. See the job's `packages: read` note.
           password: ${{ secrets.ORG_PAT_GITHUB || github.token }}
 
       - name: Verify the image exists

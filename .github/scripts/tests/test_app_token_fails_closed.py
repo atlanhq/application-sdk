@@ -47,8 +47,11 @@ INDEX = re.compile(r"""\s*\[\s*(['"])([^'"]+)\1\s*\]""")
 #:   _scoped_mint.py).
 #: * stale.yml app-token: falls back to the repo's own GITHUB_TOKEN, a narrower
 #:   credential, for a housekeeping job.
+#: * tests-reusable.yaml repair-token: the Tests Gate's fail-open sibling-run
+#:   repairs, which fall back to the read-only GITHUB_TOKEN; a re-run then
+#:   403s into a logged no-op and the gate's verdict is unchanged (FND-5623).
 SOFT_MINT_IDS = {"git-deps-token"}
-SOFT_MINT_SITES = {("stale.yml", "app-token")}
+SOFT_MINT_SITES = {("stale.yml", "app-token"), ("tests-reusable.yaml", "repair-token")}
 
 
 def _steps(doc: dict[str, Any]) -> list[dict[str, Any]]:

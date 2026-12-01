@@ -165,6 +165,9 @@ jobs:
       - name: Approve as atlan-ci and add to merge queue
         if: steps.open-pr.outputs.pr_number != ''
         env:
+          # atlan-ci PAT, not github.token or the fleet App (FND-5623): the
+          # approval must come from atlan-ci, the CODEOWNER, and GitHub Apps
+          # cannot be code owners.
           GH_TOKEN: ${{ secrets.ORG_PAT_GITHUB }}
           PR_NUMBER: ${{ steps.open-pr.outputs.pr_number }}
           REPO: ${{ github.repository }}
