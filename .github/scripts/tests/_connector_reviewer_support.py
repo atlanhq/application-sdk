@@ -354,8 +354,10 @@ class FakeGitHub:
         files: dict[tuple[str, str], str] | None = None,
     ):
         self.head, self.base = head, base
-        self.diffs = diffs or {("b0", "h1"): DIFF}
-        self.files = files or {("app/storage/fetch.py", "h1"): SRC_V2}
+        self.diffs = {("b0", "h1"): DIFF} if diffs is None else diffs
+        self.files = (
+            {("app/storage/fetch.py", "h1"): SRC_V2} if files is None else files
+        )
         self.comments: list[dict[str, Any]] = []
         self.reviews: list[dict[str, Any]] = []
         self.statuses: list[dict[str, Any]] = []

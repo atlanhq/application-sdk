@@ -211,7 +211,6 @@ def test_a_cut_off_recheck_says_so_and_names_the_opt_in(repo: Path):
     assert res.incomplete == ["re-check: ran out of output budget"]
     assert res.resolved_verified == []
     st = decode_state(gh.comments[0]["body"])
-    assert st is not None
     assert {x.id: x for x in st.findings}[f.id].status == "open"
     posted = gh.posted[-1]
     assert (
@@ -711,7 +710,7 @@ def test_a_new_blocking_finding_that_stands_is_published(repo: Path):
 
     assert [f.id for f in res.new_findings] == [fid] and res.new_dropped == []
     assert [f.id for f in state_of(res).open_findings(findings_mod.BLOCKING)] == [fid]
-    assert _new_check_request(script)
+    assert f'<finding id="{fid}"' in _new_check_request(script)
 
 
 def _check_new(repo: Path, transport, findings: list[Finding], cap: float = 1.0):

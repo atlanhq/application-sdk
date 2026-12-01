@@ -119,7 +119,7 @@ def test_a_file_too_large_to_read_withdraws_the_approval(repo: Path):
     )
     assert (BIG_PATH, "over 1500 changed lines") in res.skipped_files
     st = decode_state(gh.comments[0]["body"])
-    assert st is not None and st.unread == {BIG_PATH: "over 1500 changed lines"}
+    assert st.unread == {BIG_PATH: "over 1500 changed lines"}
     assert st.open_findings() == [] and st.reviewed_head == "h1"
     assert approve_mod.decision_for(res) == {"action": "withdraw", "head": "h1"}
     status = gh.statuses[-1]
@@ -146,7 +146,7 @@ def test_a_file_too_large_to_read_stays_unread_until_a_round_reads_it(repo: Path
         client_factory=_factory(_review_script()),
     )
     st = decode_state(gh.comments[0]["body"])
-    assert st is not None and BIG_PATH in st.unread
+    assert BIG_PATH in st.unread
 
     # Dismissing the only finding does not make it ready.
     res = review_mod.dismiss(
@@ -226,7 +226,7 @@ def test_only_source_too_large_to_read_counts_as_unread():
     assert got == "error" and "`big.py`" in why
     # The state round-trips through its hidden comment block.
     back = decode_state(st.encode())
-    assert back is not None and back.unread == st.unread
+    assert back.unread == st.unread
 
 
 # ---- `/lens large-files`: the strictly opt-in way to read a file over the limit ----
@@ -411,7 +411,7 @@ def test_a_failed_large_files_retry_leaves_the_file_unread(repo: Path):
     assert approve_mod.decision_for(res)["action"] == "withdraw"
     # Still unread on the stored state, so a dismissal cannot turn it green.
     st = decode_state(gh.comments[0]["body"])
-    assert st is not None and BIG_PATH in st.unread
+    assert BIG_PATH in st.unread
     again = run(
         gh=cast(GitHub, gh),
         number=1,
@@ -476,7 +476,7 @@ def test_a_state_stored_before_unread_existed_still_decodes():
     del data["unread"]
     raw = base64.b64encode(zlib.compress(json.dumps(data).encode(), 9)).decode()
     st = decode_state(f"<!-- {findings_mod.STATE_MARKER}:{raw} -->")
-    assert st is not None and st.unread == {}
+    assert st.unread == {}
     assert (st.reviewed_head, st.round, st.pending_files) == ("h1", 2, ["a.py"])
 
 

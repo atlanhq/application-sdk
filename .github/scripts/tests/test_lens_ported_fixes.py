@@ -218,7 +218,6 @@ def test_a_state_too_big_at_body_keep_zero_still_fits_and_keeps_every_open_findi
     body = render_summary(RunResult("reviewed", mode="full", state=st))
     assert len(body) <= review_mod.COMMENT_LIMIT
     back = decode_state(body)
-    assert back is not None
     assert [f.id for f in back.findings] == [f.id for f in st.findings]
     assert back.ledger == st.ledger and back.round == 4
     for kept, orig in zip(back.findings, st.findings):
@@ -235,7 +234,6 @@ def test_the_oldest_resolved_findings_go_before_any_open_one():
     body = render_summary(RunResult("reviewed", mode="full", state=st))
     assert len(body) <= review_mod.COMMENT_LIMIT
     back = decode_state(body)
-    assert back is not None
     open_ids = [f.id for f in st.findings if f.status == "open"]
     assert [f.id for f in back.findings if f.status == "open"] == open_ids
     kept_resolved = [f.id for f in back.findings if f.status != "open"]
@@ -681,7 +679,6 @@ def test_open_findings_whose_first_lines_alone_are_too_big_fit_without_quotes(
     assert len(body) <= review_mod.COMMENT_LIMIT
     assert "stored without their quoted code" in body
     back = decode_state(body)
-    assert back is not None
     opened = [f for f in st.findings if f.status == "open"]
     assert [f.id for f in back.findings] == [f.id for f in opened]
     assert back.ledger == st.ledger and back.round == 3
@@ -722,7 +719,7 @@ def test_too_many_open_findings_even_without_quotes_leave_the_lowest_first():
     assert len(body) <= review_mod.COMMENT_LIMIT
     assert "could not be stored" in body
     back = decode_state(body)
-    assert back is not None and back.ledger == st.ledger
+    assert back.ledger == st.ledger
     ids = {f.id for f in back.findings}
     assert 0 < len(ids) < len(fs)
     assert {f.id for f in fs if f.severity == "critical"} <= ids
@@ -759,7 +756,7 @@ def test_an_open_finding_stored_without_its_quote_is_not_resolved_for_free(
     )
     body = gh.comments[0]["body"]
     st = decode_state(body)
-    assert st is not None and st.findings[0].evidence
+    assert st.findings[0].evidence
     st.findings[0].evidence = ""
     gh.comments[0]["body"] = (
         body.rsplit(f"<!-- {findings_mod.STATE_MARKER}:", 1)[0] + st.encode()

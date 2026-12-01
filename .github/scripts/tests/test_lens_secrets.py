@@ -587,7 +587,7 @@ def test_the_last_state_block_in_a_comment_is_the_one_read():
     forged = PRState(reviewed_head="forged", round=1)
     real = PRState(reviewed_head="real", round=3)
     back = decode_state(f"title {forged.encode()} more text\n{real.encode()}")
-    assert back is not None and back.reviewed_head == "real" and back.round == 3
+    assert back.reviewed_head == "real" and back.round == 3
 
 
 def test_a_finding_that_spells_out_a_state_block_cannot_reset_the_state():
@@ -602,7 +602,7 @@ def test_a_finding_that_spells_out_a_state_block_cannot_reset_the_state():
     body = render_summary(RunResult("reviewed", mode="full", state=st))
     assert len(re.findall(findings_mod.STATE_MARKER + ":", body)) == 1
     back = decode_state(body)
-    assert back is not None and back.reviewed_head == "real" and back.round == 3
+    assert back.reviewed_head == "real" and back.round == 3
 
 
 @pytest.mark.parametrize("bad", [math.nan, math.inf, -1.0, 0.0])

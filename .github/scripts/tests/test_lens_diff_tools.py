@@ -763,7 +763,7 @@ def test_a_dependency_change_gets_a_scan_advisory_not_a_finding(repo: Path):
     )
     # A later round, dismiss or recheck re-renders from stored state: the note stays.
     back = decode_state(body)
-    assert back is not None and back.advisories == state_of(res).advisories
+    assert back.advisories == state_of(res).advisories
     again = render_summary(RunResult("reviewed", mode="full", state=back))
     assert "**Advisory** (does not block)" in again
 
@@ -803,7 +803,7 @@ def test_state_from_a_newer_lens_with_unknown_fields_still_decodes():
         findings_mod.zlib.compress(json.dumps(raw).encode())
     ).decode()
     back = decode_state(f"<!-- {findings_mod.STATE_MARKER}:{blob} -->")
-    assert back is not None and back.round == 2
+    assert back.round == 2
     assert [f.title for f in back.findings] == ["t"]
 
 
