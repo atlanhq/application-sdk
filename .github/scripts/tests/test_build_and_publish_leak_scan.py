@@ -217,6 +217,46 @@ def test_app_gitleaks_config_without_the_defaults_blocks(
     assert "Using app-level" not in out
 
 
+@pytest.mark.parametrize(
+    ("failure", "reason"),
+    [
+        ("non-utf8", "it cannot be read (UnicodeDecodeError)"),
+        ("io-error", "it cannot be read (PermissionError)"),
+    ],
+)
+def test_unreadable_app_gitleaks_config_blocks(
+    app: Path,
+    tmp_path: Path,
+    gh: dict[str, Path],
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: str,
+    reason: str,
+) -> None:
+    """A config the gate cannot read is not proof the defaults are kept: block."""
+    config = app / ".gitleaks.toml"
+    if failure == "non-utf8":
+        config.write_bytes(b"[extend]\nuseDefault = true\n# \xff\xfe\n")
+    else:
+        config.write_text(DOC_EXAMPLE_CONFIG)
+        real_read_text = Path.read_text
+
+        def read_text(
+            self: Path, encoding: str | None = None, errors: str | None = None
+        ) -> str:
+            if self.name == config.name:
+                raise PermissionError("denied")
+            return real_read_text(self, encoding=encoding, errors=errors)
+
+        monkeypatch.setattr(Path, "read_text", read_text)
+    report = tmp_path / "r.json"
+    rec = _install(monkeypatch, Recorder(_gitleaks_writing(report, [], 0)))
+    assert leak_scan.gitleaks(str(tmp_path / "scan"), str(report)) == 1
+    assert rec.calls == []
+    assert reason in gh["summary"].read_text()
+    assert reason in capsys.readouterr().out
+
+
 def test_findings_block_with_locations_only(
     app: Path,
     tmp_path: Path,

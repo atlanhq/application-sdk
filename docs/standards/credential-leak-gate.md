@@ -87,11 +87,12 @@ job, so its findings (and any scanner error) do not block the publish.
 ## Slack alerts
 
 If the optional `SLACK_LEAK_SCAN_WEBHOOK` secret is set, the job pings Slack in
-**two** cases (locations only — never secret values):
+**three** cases (locations only — never secret values):
 
 | Trigger | Message | Publish |
 |---------|---------|---------|
 | gitleaks finds a hardcoded secret | `:no_entry: Publish BLOCKED — hardcoded secret(s)` | **blocked** |
+| the app's `.gitleaks.toml` is rejected before the scan (see [Acting on a finding](#acting-on-a-finding)) | `:no_entry: Publish BLOCKED — app .gitleaks.toml rejected`, with the reason | **blocked** |
 | creds-into-logs finds CRITICAL/HIGH | `:warning: Credential-leak warnings (publish NOT blocked)` | proceeds |
 
 When the secret is unset, both Slack steps skip silently.
