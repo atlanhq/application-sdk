@@ -10,6 +10,7 @@ To ensure a smooth and efficient process for raising and merging pull requests (
 ## 2. Write Clear Commit Messages
 
 - **Follow Conventional Commits**: Format commit messages and PR titles as `type(scope): description`, for example `feat(auth): add OAuth2 authentication flow`. The allowed types, scopes and rules are in [`docs/standards/commits.md`](docs/standards/commits.md); this page does not repeat them. The format drives automated versioning and changelog generation.
+- **Sign Off Your Commits (outside contributors)**: If you are not a member of the Atlan organisation, sign off every commit with `git commit -s`. The `Signed-off-by:` line it adds certifies the [Developer Certificate of Origin](https://developercertificate.org/), and its email must match the commit's author email. The `DCO sign-off` check fails a PR with an unsigned commit; to fix one already pushed, run `git rebase --signoff HEAD~<number of commits>` and then `git push --force-with-lease`.
 
 ## 3. Review Your Own Code First
 

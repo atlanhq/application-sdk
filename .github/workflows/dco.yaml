@@ -1,0 +1,53 @@
+name: DCO
+
+# Requires a Developer Certificate of Origin sign-off (`git commit -s`, which
+# adds `Signed-off-by: Name <email>`) on every commit an outside contributor
+# adds to a PR. Org members, repo collaborators and bots pass without a check;
+# a maintainer's follow-up commit on a fork branch is skipped.
+#
+# The decision logic lives in .github/scripts/dco_check.py (unit-tested in
+# .github/scripts/tests/test_dco_check.py), per docs/standards/ci.md.
+#
+# `pull_request`, never `pull_request_target`: the check needs no secrets and
+# no write access, so a fork PR's read-only token is enough. For the same
+# reason it posts no PR comment (a fork's token cannot write one); the fix is
+# in the job summary and the error annotation.
+#
+# Runs on every PR (no path filter) so it can be a required check. On
+# `merge_group` it passes without re-checking: the queue only admits a PR whose
+# required checks passed on its head.
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+  merge_group:
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: dco-${{ github.event.pull_request.number || github.sha }}
+  cancel-in-progress: true
+
+jobs:
+  dco:
+    name: DCO sign-off
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout scripts
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: .github/scripts
+          sparse-checkout-cone-mode: false
+
+      - name: Check commit sign-offs
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python3 .github/scripts/dco_check.py \
+            --event-name "${GITHUB_EVENT_NAME}" \
+            --event-path "${GITHUB_EVENT_PATH}" \
+            --repo "${GITHUB_REPOSITORY}"
