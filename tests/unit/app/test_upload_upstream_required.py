@@ -180,7 +180,7 @@ class TestAliasedStoreMovesNoBytes:
 
     This exercises the real ``transfer.upload`` against a real in-memory store,
     so it proves the whole path rather than the App layer's call shape.
-    ``tests/unit/storage/test_transfer.py::…::test_same_store_identity_skips_reconcile``
+    ``tests/unit/storage/test_transfer_source_store.py::…::test_same_store_identity_skips_reconcile``
     pins the same gate from the transfer side.
     """
 
