@@ -337,7 +337,10 @@ class Input(BaseModel):
     # NaN and +/-Infinity travel as JSON ``NaN`` / ``Infinity`` tokens, which
     # pydantic decodes back to the same float. Pydantic's default writes them
     # as ``null``: a ``float`` field then fails to decode on the other side
-    # and a ``float | None`` field silently becomes ``None``.
+    # and a ``float | None`` field silently becomes ``None``. This config
+    # covers this model's own fields only: a plain ``BaseModel`` nested in it
+    # serializes with its own class's config, and the SDK's Temporal payload
+    # converter (``execution/_temporal/converter.py``) restores those floats.
     model_config = ConfigDict(ser_json_inf_nan="constants")
 
     workflow_id: str = ""

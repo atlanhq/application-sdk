@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from temporalio.client import Client
-from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.runtime import (
     LogForwardingConfig,
     LoggingConfig,
@@ -40,6 +39,7 @@ from application_sdk.execution._temporal._backend_errors import (
     TlsCertFileNotFoundError,
     UnknownEntryPointError,
 )
+from application_sdk.execution._temporal.converter import create_data_converter
 from application_sdk.execution.retry import RetryPolicy, _to_temporal_retry_policy
 from application_sdk.observability.correlation import CorrelationContext
 from application_sdk.observability.logger_adaptor import get_logger
@@ -717,7 +717,7 @@ async def create_temporal_client(
         "tls": tls_config,
         "data_converter": data_converter
         if data_converter is not None
-        else pydantic_data_converter,
+        else create_data_converter(),
     }
     if api_key:
         kwargs["api_key"] = api_key
