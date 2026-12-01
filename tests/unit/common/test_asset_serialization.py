@@ -606,6 +606,39 @@ class TestRawRecordBytes:
 
         assert out == {"arr": [1.0, "NaN"], "obj": {"x": ["-Infinity"]}}
 
+    def test_non_finite_float_inside_a_dataclass_is_not_null(self):
+        # orjson encodes a dataclass natively, so its float fields never reach
+        # default= either.
+        @dataclass
+        class Point:
+            x: float
+            y: float
+
+        record = {"p": Point(float("nan"), 1.5), "ps": [Point(2.0, float("inf"))]}
+
+        raw = raw_record_bytes(record)
+
+        assert orjson.loads(raw) == {
+            "p": {"x": "NaN", "y": 1.5},
+            "ps": [{"x": 2.0, "y": "Infinity"}],
+        }
+        assert raw == orjson.dumps(
+            {"p": {"x": "NaN", "y": 1.5}, "ps": [{"x": 2.0, "y": "Infinity"}]},
+            option=orjson.OPT_APPEND_NEWLINE,
+        )
+
+    def test_finite_dataclass_keeps_the_bytes_orjson_writes(self):
+        @dataclass
+        class Point:
+            x: float
+            y: float
+
+        record = {"p": Point(0.5, 1.5)}
+
+        assert raw_record_bytes(record) == orjson.dumps(
+            record, option=orjson.OPT_APPEND_NEWLINE
+        )
+
     def test_record_is_not_changed(self):
         nan = float("nan")
         record = {"n": nan, "arr": [nan]}

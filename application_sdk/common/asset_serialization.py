@@ -58,9 +58,10 @@ is simply its first caller.
 
 from __future__ import annotations
 
+import dataclasses
 import math
 import re
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, ClassVar, Protocol, runtime_checkable
@@ -206,7 +207,7 @@ def orjson_default(obj: Any) -> Any:
     raise UnserializableValue(type(obj).__name__)
 
 
-def raw_record_bytes(record: Mapping[str, Any]) -> bytes:
+def raw_record_bytes(record: dict[str, Any]) -> bytes:
     """Encode one source record as a raw-JSONL line, newline included.
 
     The shared encoder for every raw-JSONL writer (``SqlApp``'s extract is the
@@ -216,7 +217,12 @@ def raw_record_bytes(record: Mapping[str, Any]) -> bytes:
     the same bytes as SQL NULL. Drivers return them as ``float`` for DOUBLE,
     FLOAT and REAL columns, so they are written as the text a non-finite
     ``Decimal`` gets (``"NaN"``, ``"Infinity"``, ``"-Infinity"``), inside
-    nested lists and dicts too.
+    nested lists, tuples, dicts and dataclass instances too — every container
+    orjson encodes natively.
+
+    *record* is a ``dict`` rather than any ``Mapping`` because that is what
+    orjson encodes: a ``MappingProxyType`` or other non-``dict`` mapping is
+    not JSON to it and would raise.
 
     A record with no non-finite float is encoded as is, with no copy; one
     with any is copied first, so *record* itself is never changed.
@@ -253,12 +259,24 @@ def _has_non_finite_float(values: Iterable[object]) -> bool:
         if isinstance(value, float):
             if not math.isfinite(value):
                 return True
-        elif isinstance(value, Mapping):
+        elif isinstance(value, dict):
             if _has_non_finite_float(value.values()):
                 return True
-        elif isinstance(value, (list, tuple)) and _has_non_finite_float(value):
+        elif isinstance(value, (list, tuple)):
+            if _has_non_finite_float(value):
+                return True
+        elif _has_non_finite_float(
+            getattr(value, f.name) for f in _dataclass_fields(value)
+        ):
             return True
     return False
+
+
+def _dataclass_fields(value: object) -> tuple[dataclasses.Field[Any], ...]:
+    """The fields orjson writes for *value*: none unless it is a dataclass instance."""
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return dataclasses.fields(value)
+    return ()
 
 
 def _non_finite_floats_as_text(value: object) -> object:
@@ -274,10 +292,16 @@ def _non_finite_floats_as_text(value: object) -> object:
         if math.isnan(value):
             return "NaN"
         return "Infinity" if value > 0 else "-Infinity"
-    if isinstance(value, Mapping):
+    if isinstance(value, dict):
         return {k: _non_finite_floats_as_text(v) for k, v in value.items()}
     if isinstance(value, (list, tuple)):
         return [_non_finite_floats_as_text(v) for v in value]
+    if fields := _dataclass_fields(value):
+        # orjson writes a dataclass as an object of its fields in definition
+        # order, which dataclasses.fields() gives too, so the bytes match.
+        return {
+            f.name: _non_finite_floats_as_text(getattr(value, f.name)) for f in fields
+        }
     return value
 
 
