@@ -1,6 +1,7 @@
 """Credential parsing utilities."""
 
 import base64
+import ntpath
 import os
 import shutil
 import tempfile
@@ -15,6 +16,11 @@ from application_sdk._context_errors import ObjectStoreNotConfiguredError
 from application_sdk._install import api_only_install, worker_only_missing
 from application_sdk._logging import get_logger
 from application_sdk._runtime.offload import run_in_thread
+from application_sdk._storage_keys import (
+    UnsafeRelativeKeyError,
+    has_unsafe_segment,
+    require_safe_relative_key,
+)
 from application_sdk.common.utils import (
     _download_upload,
     _upload_response_key,
@@ -380,11 +386,22 @@ async def _resolve_credential_file_content(
     #    bundled with the credential. See resolve_credential_file's docstring.
     if stripped.startswith(OBJECT_STORE_PREFIX):
         key = stripped[len(OBJECT_STORE_PREFIX) :]
-        # Reject empty keys, absolute paths, and path-traversal segments
-        if not key or key.startswith("/") or ".." in key.split("/"):
+        # Reject absolute keys, rooted or drive-qualified (normalize_key would
+        # silently drop the root or the drive and read a different object),
+        # and, judged after normalising as every caller-supplied key is,
+        # empty keys, dot segments and NUL. ntpath, not os.path: a drive is
+        # refused on every platform, not only on Windows workers.
+        try:
+            require_safe_relative_key(key, field="objectstore_key")
+            valid_key = (
+                not key.startswith(("/", "\\")) and not ntpath.splitdrive(key)[0]
+            )
+        except UnsafeRelativeKeyError:
+            valid_key = False
+        if not valid_key:
             raise CredentialParseError(
                 "Invalid object store key for credential file (empty, "
-                "absolute, or contains '..')",
+                "absolute, or contains '.' or '..')",
                 credential_name=filename,
             )
         try:
@@ -475,7 +492,7 @@ def _require_bare_filename(filename: str) -> None:
 def _is_bare_filename(filename: str) -> bool:
     """Whether *filename* names a file, not a path: no separator, no dot
     segment, and no NUL (which no filesystem accepts in a name)."""
-    if filename in ("", ".", "..") or "\0" in filename:
+    if not filename or has_unsafe_segment(filename):
         return False
     separators = {"/", os.sep} | ({os.altsep} if os.altsep else set())
     return not any(sep in filename for sep in separators)

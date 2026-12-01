@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
-from pathlib import PurePosixPath
 from typing import Annotated
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
 
+from application_sdk._storage_keys import (
+    UnsafeRelativeKeyError,
+    has_unsafe_segment,
+    require_safe_relative_key,
+)
 from application_sdk.contracts.base import Input, Output
 from application_sdk.contracts.types import (
     FileReference,
@@ -97,11 +101,9 @@ class UploadInput(Input):
     @classmethod
     def _validate_storage_subdir(cls, v: str | None) -> str | None:
         if v is not None:
-            cleaned = v.strip("/")
-            if not cleaned or ".." in PurePosixPath(cleaned).parts or "\x00" in v:
-                raise ValueError(  # stdlib-interop: pydantic field_validator requires ValueError
-                    f"storage_subdir must not contain path traversal segments: {v!r}"
-                )
+            # Raises UnsafeRelativeKeyError, a ValueError, so pydantic reports
+            # it as a validation error on this field.
+            require_safe_relative_key(v, field="storage_subdir")
         return v
 
 
@@ -251,10 +253,11 @@ class DeclaredFile(BaseModel, frozen=True):
     @classmethod
     def _validate_label(cls, v: str) -> str:
         cleaned = v.strip("/")
-        if cleaned and (".." in PurePosixPath(cleaned).parts or "\x00" in v):
-            raise ValueError(  # stdlib-interop: pydantic field_validator requires ValueError
-                f"label must not contain path traversal segments: {v!r}"
-            )
+        # Empty is allowed: the leaf is then derived from the ref's key. The
+        # label is composed into the key as given, so its own segments are
+        # judged, not a normalised form of it.
+        if cleaned and has_unsafe_segment(cleaned):
+            raise UnsafeRelativeKeyError(field="label")
         return cleaned
 
 

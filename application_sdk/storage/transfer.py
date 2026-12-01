@@ -46,6 +46,11 @@ from typing_extensions import deprecated
 
 from application_sdk._runtime.offload import run_in_thread
 from application_sdk._runtime.progress import current_progress_tracker
+from application_sdk._storage_keys import (
+    UnsafeRelativeKeyError,
+    has_unsafe_segment,
+    require_safe_relative_key,
+)
 from application_sdk.constants import MAX_CONCURRENT_STORAGE_TRANSFERS
 from application_sdk.contracts.types import FileReference, StorageTier
 from application_sdk.contracts.types_errors import RunPrefixRequiredError
@@ -447,16 +452,33 @@ async def _list_source_objects(
     size, which the upload's manifest records for a copied object.
 
     Raises:
-        UnsafeUploadPathError: If the normalised source path contains ``..``.
+        UnsafeUploadPathError: If the normalised source path has a ``.`` or
+            ``..`` segment or a NUL.
     """
-    from pathlib import PurePosixPath  # noqa: PLC0415 — stdlib; lazy use only
-
     source_norm = normalize_key(source_storage_path)
-    if source_norm and ".." in PurePosixPath(source_norm).parts:
+    if has_unsafe_segment(source_norm) or "\x00" in source_storage_path:
         raise UnsafeUploadPathError(unsafe_path=source_storage_path)
     source_dir_prefix = source_norm.rstrip("/") + "/"
     objects = await list_data_objects(source_dir_prefix, source_store, normalize=False)
     return source_dir_prefix, objects
+
+
+def _validated_storage_subdir(storage_subdir: str) -> str:
+    """Return *storage_subdir* without its outer slashes, or refuse it.
+
+    Validates ``normalize_key`` of the result, which is the key
+    :func:`_derive_target_key` builds from it. Returns the un-normalised
+    value: normalising it here as well would strip a staging prefix twice.
+
+    Raises:
+        UnsafeUploadPathError: Empty once normalised, or a dot segment or NUL.
+    """
+    cleaned = storage_subdir.strip("/")
+    try:
+        require_safe_relative_key(cleaned, field="storage_subdir")
+    except UnsafeRelativeKeyError:
+        raise UnsafeUploadPathError(unsafe_path=storage_subdir) from None
+    return cleaned
 
 
 async def upload(
@@ -597,16 +619,7 @@ async def upload(
         _validate_upload_path(src)
 
     if storage_subdir:
-        from pathlib import PurePosixPath  # noqa: PLC0415 — stdlib; lazy use only
-
-        cleaned = storage_subdir.strip("/")
-        if (
-            not cleaned
-            or ".." in PurePosixPath(cleaned).parts
-            or "\x00" in storage_subdir
-        ):
-            raise UnsafeUploadPathError(unsafe_path=storage_subdir)
-        storage_subdir = cleaned
+        storage_subdir = _validated_storage_subdir(storage_subdir)
 
     if local_path and src.is_file():
         # ── Single file (local exists) ────────────────────────────────────

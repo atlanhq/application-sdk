@@ -345,7 +345,7 @@
     {
       "id": "storage-traversal-guard",
       "file": "application_sdk/storage/reference.py",
-      "old": "    if \"..\" in path.parts:\n        raise UnsafeUploadPathError",
+      "old": "    if has_unsafe_segment(\"/\".join(path.parts)):\n        raise UnsafeUploadPathError",
       "new": "    if False:\n        raise UnsafeUploadPathError",
       "tests": [
         "tests/unit/storage"
