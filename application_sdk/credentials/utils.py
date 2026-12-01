@@ -348,6 +348,26 @@ async def _resolve_upload_reference(
     """
     key = _upload_response_key(value)
     _require_bare_filename(filename)
+    file_path = await _download_upload_into_private_dir(key, filename, dest_dir)
+    logger.info(
+        "Resolved credential file from upload store: key=%s path=%s",
+        key,
+        file_path,
+    )
+    return file_path
+
+
+async def _download_upload_into_private_dir(
+    key: str, filename: str, dest_dir: CredentialDir | str | None = None
+) -> str:
+    """Download the upload at *key* to ``<private dir>/<filename>``.
+
+    The directory is this call's own (or the caller's :class:`CredentialDir`),
+    owner-only, and tracked for removal by the enclosing handler call or run,
+    so two runs never share the file and it does not outlive its run. If the
+    download fails, whatever this call made is removed before the error
+    propagates. *filename* must already be a bare file name.
+    """
     call_dir, file_path, owned = await _claim_file_path(dest_dir, filename)
     try:
         # download_file_chunked stages into an owner-only (0600) part file and
@@ -357,12 +377,19 @@ async def _resolve_upload_reference(
     except BaseException:
         await run_in_thread(_discard, call_dir, file_path, owned)
         raise
-    logger.info(
-        "Resolved credential file from upload store: key=%s path=%s",
-        key,
-        file_path,
-    )
     return file_path
+
+
+def _upload_file_name(key: str) -> str:
+    """The local file name for the upload at *key*: its last segment.
+
+    The upload route names the object ``<uuid>.<ext>``, so this keeps the
+    extension that readers such as CSV loaders key on. A key whose last
+    segment is not a bare name (empty, a dot segment) gets a fixed name
+    instead: the directory is private to this call, so any name is safe.
+    """
+    name = key.replace("\\", "/").rsplit("/", 1)[-1]
+    return name if _is_bare_filename(name) else "upload"
 
 
 async def _resolve_credential_file_content(

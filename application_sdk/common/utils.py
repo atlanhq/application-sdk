@@ -7,8 +7,6 @@ Most functions previously in this module have been moved to more logical homes:
 - CPU/threading → ``common.concurrency``
 """
 
-import os
-
 import orjson
 from pydantic import BaseModel
 
@@ -16,7 +14,6 @@ from application_sdk import _deprecation
 from application_sdk._context_errors import ObjectStoreNotConfiguredError
 from application_sdk._install import worker_only_missing
 from application_sdk._logging import get_logger
-from application_sdk.constants import TEMPORARY_PATH
 
 __all__ = [
     "download_file_from_upload_response",
@@ -32,8 +29,16 @@ async def download_file_from_upload_response(
     """Download a file that was uploaded via the /file endpoint.
 
     Takes the upload response returned by the file upload endpoint (or its
-    dict/JSON representation) and downloads the file to a local temporary path
-    for processing in workflows or activities.
+    dict/JSON representation) and downloads the file for processing in
+    workflows or activities.
+
+    The file lands in a new, owner-only (0700) directory unique to this call,
+    named after the last segment of the upload key (``<id>.<ext>``), so two
+    runs that fetch the same upload get distinct paths. The directory is
+    removed for you: inside a handler call, when the handler returns; inside
+    a task, by ``cleanup_files`` when the run completes. Anywhere else (a
+    script) the caller removes it. Use the file within that scope; do not
+    hand the path to a later run.
 
     Args:
         response: The upload response containing the object store key. Can be
@@ -43,17 +48,23 @@ async def download_file_from_upload_response(
             ``application_sdk.server.fastapi.models.FileUploadResponse``.
 
     Returns:
-        The local file path where the file was downloaded.
+        The local file path where the file was downloaded,
+        ``<private dir>/<last segment of key>``.
 
     Raises:
         ValueError: If the input is a string that isn't valid JSON, or if
             the ``key`` field is missing from the response.
     """
     key = _upload_response_key(response)
-    local_path = os.path.join(TEMPORARY_PATH, key)
-    await _download_upload(key, local_path)
+    from application_sdk.credentials.utils import (  # noqa: PLC0415 — circular: credentials.utils imports this module
+        _download_upload_into_private_dir,
+        _upload_file_name,
+    )
 
-    return local_path
+    # Not os.path.join(TEMPORARY_PATH, key): that one shared path was
+    # overwritten by any run fetching the same upload, and no run's cleanup
+    # reached it (FND-5624, the gap FND-5453 left).
+    return await _download_upload_into_private_dir(key, _upload_file_name(key))
 
 
 def _upload_response_key(response: dict | str | BaseModel) -> str:

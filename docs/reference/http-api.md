@@ -402,7 +402,7 @@ The stored object gets a `{key}.sha256` integrity sidecar beside it, on the work
 }
 ```
 
-In a workflow or activity, pass this response — as the dict, the JSON string, or an `application_sdk.handler.contracts.FileUploadResponse` — to `application_sdk.common.utils.download_file_from_upload_response` to fetch the file to a local path.
+In a workflow or activity, pass this response — as the dict, the JSON string, or an `application_sdk.handler.contracts.FileUploadResponse` — to `application_sdk.common.utils.download_file_from_upload_response` to fetch the file to a local path. The file lands in a new owner-only directory unique to that call, named after the last segment of `key`, and the directory is removed when the run completes (or, inside a handler call, when the handler returns), so use the file within that run.
 
 ---
 
