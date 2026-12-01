@@ -27,6 +27,7 @@ from application_sdk.infrastructure.pubsub import (
 )
 from application_sdk.infrastructure.secrets import (
     SecretNotFoundError,
+    SecretStoreAccessDeniedError,
     SecretStoreError,
     SecretStoreTransientError,
     SecretStoreUnavailableError,
@@ -305,6 +306,29 @@ _SECRET_TRANSIENT_MESSAGE_RE = re.compile(
     re.IGNORECASE | re.DOTALL,
 )
 
+#: Each secret-store backend's wording for a *permission denial* for the
+#: calling identity. Matched like :data:`_SECRET_TRANSIENT_MESSAGE_RE`, and only
+#: after the absent and transient checks, so a throttle never reads as a denial.
+#: Narrow on purpose: anything not listed stays a plain
+#: :class:`SecretStoreError`.
+#:
+#: * AWS Secrets Manager — ``AccessDeniedException``, ``is not authorized to
+#:   perform``
+#: * GCP (gRPC) — ``code = PermissionDenied``
+#: * Azure Key Vault (azure-sdk ``ResponseError``) — ``RESPONSE 403``,
+#:   ``Forbidden``
+#: * Vault / Kubernetes — ``permission denied``, ``forbidden``
+_SECRET_DENIED_MESSAGE_RE = re.compile(
+    r"\bAccessDeniedException\b"
+    r"|\bis not authorized to perform\b"
+    r"|\bcode\s*=\s*PermissionDenied\b"
+    r"|\bRESPONSE 403\b"
+    r"|\bForbidden\b"
+    r"|\bpermission denied\b"
+    r"|\bis forbidden\b",
+    re.IGNORECASE,
+)
+
 #: Dapr's own wrapper around the backend error (``pkg/messages`` in
 #: ``dapr/dapr``): ``failed getting secret with key <k> from secret store <s>:``.
 #: Stripped before matching so the wrapper's own words never count.
@@ -380,6 +404,11 @@ def _is_secret_transient_message(name: str, message: object) -> bool:
     )
 
 
+def _is_secret_denied_message(name: str, message: object) -> bool:
+    """Whether an ``ERR_SECRET_GET`` message is a permission denial."""
+    return _SECRET_DENIED_MESSAGE_RE.search(_backend_error(name, message)) is not None
+
+
 def classify_secret_fetch_error(name: str, exc: Exception) -> SecretStoreError:
     """Classify a raw Dapr secret-fetch exception as unreachable / not-found /
     store failure / rejected.
@@ -409,12 +438,14 @@ def classify_secret_fetch_error(name: str, exc: Exception) -> SecretStoreError:
 
     ``ERR_SECRET_GET`` is "not found" only when its message also has the
     not-found shape (:data:`_SECRET_ABSENT_MESSAGE_RE`). Any other
-    ``ERR_SECRET_GET`` — a throttled vault, an IAM or KMS denial — is the
-    store failing to answer, raised as a *retryable* :class:`SecretStoreError`
-    carrying the cause. When the wording is a known temporary failure
-    (:data:`_SECRET_TRANSIENT_MESSAGE_RE`), it is the
+    ``ERR_SECRET_GET`` is the store failing to answer, raised as a *retryable*
+    :class:`SecretStoreError` carrying the cause. A known temporary failure
+    (:data:`_SECRET_TRANSIENT_MESSAGE_RE`) is the
     :class:`SecretStoreTransientError` subtype, which callers retry rather
-    than keep a probed value or route to the user. Collapsing it to "not
+    than keep a probed value or route to the user. A permission denial for the
+    calling identity (:data:`_SECRET_DENIED_MESSAGE_RE`, an IAM or KMS denial)
+    is the :class:`SecretStoreAccessDeniedError` subtype: the store answered,
+    and retrying cannot change the answer. Collapsing any of these to "not
     found" let single-key resolution send the ref-key itself as the password:
     an auth failure blamed on the user, plus a burned lockout attempt at the
     source.
@@ -443,6 +474,13 @@ def classify_secret_fetch_error(name: str, exc: Exception) -> SecretStoreError:
                         secret_name=name,
                         cause=exc,
                         retryable=True,
+                    )
+                if _is_secret_denied_message(name, body.get("message")):
+                    return SecretStoreAccessDeniedError(
+                        f"Secret store denied access to the secret: {dapr_error_detail(exc)}",
+                        secret_name=name,
+                        cause=exc,
+                        retryable=False,
                     )
                 return SecretStoreError(
                     f"Secret store failed to return the secret: {dapr_error_detail(exc)}",

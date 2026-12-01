@@ -17,8 +17,10 @@ from typing import Any
 
 import pytest
 
+from application_sdk import constants
 from application_sdk.common.transforms import expand_dotted_keys
 from application_sdk.credentials.agent import (
+    _bundle_store_error,
     _substitute,
     resolve_agent_json,
 )
@@ -27,8 +29,12 @@ from application_sdk.credentials.errors import (
     CredentialParseError,
 )
 from application_sdk.credentials.spec import AgentCredentialSpec
+from application_sdk.errors.categories import Audience
+from application_sdk.infrastructure import context as infra_context
 from application_sdk.infrastructure.secrets import (
+    SdrSecretStoreAccessDeniedError,
     SecretNotFoundError,
+    SecretStoreAccessDeniedError,
     SecretStoreError,
     SecretStoreUnavailableError,
     SecretStoreUnreachableError,
@@ -787,3 +793,62 @@ class TestSubstituteCountAndLog:
         joined = " ".join(str(c) for c in lg.info.call_args_list)
         assert "not found in secret store" in joined
         assert "basic.username" in joined
+
+
+# ---------------------------------------------------------------------------
+# A permission denial on the bundle fetch is the store owner's to fix
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def _no_infrastructure(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(infra_context, "_infrastructure", None)
+
+
+@pytest.mark.usefixtures("_no_infrastructure")
+class TestBundleAccessDenied:
+    def test_an_iam_denial_on_an_sdr_agent_is_the_customers_to_fix(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(constants, "ENABLE_ATLAN_UPLOAD", True)
+        err = _bundle_store_error(
+            "example-secret",
+            SecretStoreAccessDeniedError("AccessDeniedException", retryable=False),
+        )
+        assert type(err) is SdrSecretStoreAccessDeniedError
+        assert type(err).audience is Audience.USER
+        assert err.effective_retryable is False
+        assert err.suggested_action
+        assert "AccessDeniedException" not in str(err)
+
+    def test_the_sdr_denial_carries_the_secret_path_in_its_failure_evidence(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(constants, "ENABLE_ATLAN_UPLOAD", True)
+        err = _bundle_store_error(
+            "example-secret",
+            SecretStoreAccessDeniedError("denied", retryable=False),
+        )
+        assert type(err) is SdrSecretStoreAccessDeniedError
+        assert err.to_failure_details().evidence["secret_name"] == "example-secret"
+
+    def test_an_iam_denial_on_a_hosted_worker_stays_the_platforms(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(constants, "ENABLE_ATLAN_UPLOAD", False)
+        err = _bundle_store_error(
+            "example-secret", SecretStoreAccessDeniedError("denied", retryable=False)
+        )
+        assert type(err) is SecretStoreAccessDeniedError
+        assert type(err).audience is Audience.PLATFORM
+        assert err.effective_retryable is False
+
+    def test_a_plain_store_failure_is_still_a_generic_store_error(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(constants, "ENABLE_ATLAN_UPLOAD", True)
+        err = _bundle_store_error(
+            "example-secret", SecretStoreError("boom", retryable=True)
+        )
+        assert type(err) is SecretStoreError
+        assert err.effective_retryable is True
