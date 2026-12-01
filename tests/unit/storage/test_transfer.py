@@ -405,6 +405,29 @@ class TestUploadStorageSubdir:
         # No _app_prefix → falls through to src.name, storage_subdir ignored
         assert out.ref.storage_path == "mydir/"
 
+    async def test_staging_shaped_storage_subdir_is_normalised_once(
+        self, store, tmp_path, monkeypatch
+    ) -> None:
+        """A subdir that sits in the staging area keeps one staging prefix.
+
+        Validating it must not hand ``_derive_target_key`` an already
+        normalised key: ``local/tmp/x`` normalised again from a cwd whose
+        ``./local/tmp`` is the staging root would lose its second prefix too.
+        """
+        from application_sdk import _env
+
+        monkeypatch.chdir(tmp_path)
+        monkeypatch.setattr(_env, "temporary_path", lambda: "./local/tmp/")
+        f = tmp_path / "data.txt"
+        f.write_bytes(b"x")
+        out = await upload(
+            str(f),
+            store=store,
+            _app_prefix="run/123",
+            storage_subdir="./local/tmp/local/tmp/x",
+        )
+        assert out.ref.storage_path == "run/123/local/tmp/x/data.txt"
+
     async def test_storage_subdir_path_traversal_rejected(
         self, store, tmp_path
     ) -> None:

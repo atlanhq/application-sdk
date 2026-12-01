@@ -463,6 +463,24 @@ async def _list_source_objects(
     return source_dir_prefix, objects
 
 
+def _validated_storage_subdir(storage_subdir: str) -> str:
+    """Return *storage_subdir* without its outer slashes, or refuse it.
+
+    Validates ``normalize_key`` of the result, which is the key
+    :func:`_derive_target_key` builds from it. Returns the un-normalised
+    value: normalising it here as well would strip a staging prefix twice.
+
+    Raises:
+        UnsafeUploadPathError: Empty once normalised, or a dot segment or NUL.
+    """
+    cleaned = storage_subdir.strip("/")
+    try:
+        require_safe_relative_key(cleaned, field="storage_subdir")
+    except UnsafeRelativeKeyError:
+        raise UnsafeUploadPathError(unsafe_path=storage_subdir) from None
+    return cleaned
+
+
 async def upload(
     local_path: str,
     storage_path: str | None = None,
@@ -601,12 +619,7 @@ async def upload(
         _validate_upload_path(src)
 
     if storage_subdir:
-        try:
-            storage_subdir = require_safe_relative_key(
-                storage_subdir, field="storage_subdir"
-            )
-        except UnsafeRelativeKeyError:
-            raise UnsafeUploadPathError(unsafe_path=storage_subdir) from None
+        storage_subdir = _validated_storage_subdir(storage_subdir)
 
     if local_path and src.is_file():
         # ── Single file (local exists) ────────────────────────────────────

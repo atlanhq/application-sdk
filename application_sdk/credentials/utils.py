@@ -1,6 +1,7 @@
 """Credential parsing utilities."""
 
 import base64
+import ntpath
 import os
 import shutil
 import tempfile
@@ -385,11 +386,16 @@ async def _resolve_credential_file_content(
     #    bundled with the credential. See resolve_credential_file's docstring.
     if stripped.startswith(OBJECT_STORE_PREFIX):
         key = stripped[len(OBJECT_STORE_PREFIX) :]
-        # Reject absolute keys, and (judged after normalising, as every
-        # caller-supplied key is) empty keys, dot segments and NUL.
+        # Reject absolute keys, rooted or drive-qualified (normalize_key would
+        # silently drop the root or the drive and read a different object),
+        # and, judged after normalising as every caller-supplied key is,
+        # empty keys, dot segments and NUL. ntpath, not os.path: a drive is
+        # refused on every platform, not only on Windows workers.
         try:
             require_safe_relative_key(key, field="objectstore_key")
-            valid_key = not key.startswith(("/", "\\"))
+            valid_key = (
+                not key.startswith(("/", "\\")) and not ntpath.splitdrive(key)[0]
+            )
         except UnsafeRelativeKeyError:
             valid_key = False
         if not valid_key:
