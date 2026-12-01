@@ -19,7 +19,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 75 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 60 |
-| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 242 |
+| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 243 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
@@ -2228,6 +2228,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `process_marker_timestamp(marker: str, prepone_enabled: bool = False, prepone_hours: float = 0)`
 - **Summary:** Process and optionally prepone a marker timestamp.
 - **Defined in:** `application_sdk/common/incremental/marker.py`
+
+#### `raw_record_bytes`
+
+- **Import:** `from application_sdk.common.asset_serialization import raw_record_bytes`
+- **Signature:** `raw_record_bytes(record: Mapping[str, Any]) -> bytes`
+- **Summary:** Encode one source record as a raw-JSONL line, newline included.
+- **Defined in:** `application_sdk/common/asset_serialization.py`
 
 #### `read_sql_files`
 

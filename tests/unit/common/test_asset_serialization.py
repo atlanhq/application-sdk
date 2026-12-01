@@ -28,6 +28,7 @@ from application_sdk.common.asset_serialization import (
     NestedDictAsset,
     entity_bytes,
     orjson_default,
+    raw_record_bytes,
 )
 from application_sdk.common.entity_envelope import EntityEnvelopePolicy, EnvelopeShape
 from application_sdk.common.errors import UnserializableMapperResultError
@@ -572,6 +573,69 @@ class TestNestedValueFailures:
             entity_bytes({"attributes": {"weird": Unrenderable()}})
 
         assert isinstance(exc.value.__cause__, TypeError)
+
+
+class TestRawRecordBytes:
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (float("nan"), "NaN"),
+            (float("inf"), "Infinity"),
+            (float("-inf"), "-Infinity"),
+        ],
+    )
+    def test_non_finite_float_is_not_null(self, value, expected):
+        # orjson writes a native non-finite float as null without calling
+        # default=, which is what SQL NULL looks like.
+        assert orjson.loads(raw_record_bytes({"n": value})) == {"n": expected}
+
+    def test_non_finite_float_text_matches_the_decimal_text(self):
+        floats = raw_record_bytes(
+            {"a": float("nan"), "b": float("inf"), "c": float("-inf")}
+        )
+        decimals = raw_record_bytes(
+            {"a": Decimal("NaN"), "b": Decimal("Infinity"), "c": Decimal("-Infinity")}
+        )
+
+        assert floats == decimals
+
+    def test_non_finite_float_inside_nested_values_is_not_null(self):
+        record = {"arr": [1.0, float("nan")], "obj": {"x": (float("-inf"),)}}
+
+        out = orjson.loads(raw_record_bytes(record))
+
+        assert out == {"arr": [1.0, "NaN"], "obj": {"x": ["-Infinity"]}}
+
+    def test_record_is_not_changed(self):
+        nan = float("nan")
+        record = {"n": nan, "arr": [nan]}
+
+        raw_record_bytes(record)
+
+        assert record["n"] is nan
+        assert record["arr"][0] is nan
+
+    def test_finite_record_keeps_the_bytes_orjson_writes(self):
+        record = {"s": "x", "f": 1.5, "i": 3, "b": True, "none": None, "l": [0.1]}
+
+        assert raw_record_bytes(record) == orjson.dumps(
+            record, option=orjson.OPT_APPEND_NEWLINE
+        )
+
+    def test_null_stays_null(self):
+        assert orjson.loads(raw_record_bytes({"n": None})) == {"n": None}
+
+    def test_decimal_and_bytes_go_through_orjson_default(self):
+        out = orjson.loads(
+            raw_record_bytes(
+                {"d": Decimal("NaN"), "b": b"hi", "big": Decimal("1E+400")}
+            )
+        )
+
+        assert out == {"d": "NaN", "b": "hi", "big": "1E+400"}
+
+    def test_one_line_per_record(self):
+        assert raw_record_bytes({"a": 1}).endswith(b"\n")
 
 
 class TestOrjsonDefault:

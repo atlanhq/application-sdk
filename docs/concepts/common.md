@@ -625,13 +625,14 @@ The last one guards a public protocol rather than a live bug — `pyatlan_v9`'s 
 
 ### Decimal and bytes values
 
-`orjson_default` renders the two types orjson does not handle natively. The same function serialises every SQL row `SqlApp` streams to raw JSONL, so it never changes a value's digits and never writes a value as `null`, which is how SQL NULL reads:
+`orjson_default` renders the two types orjson does not handle natively. `raw_record_bytes` encodes every SQL row `SqlApp` streams to raw JSONL through it, so a value's digits never change and no value is written as `null`, which is how SQL NULL reads:
 
 | Value | Written as |
 |-------|-----------|
 | `Decimal` whose shortest float text is the exact value (`1.5`, `0.1`, `42`) | That float, as before |
 | Other finite `Decimal` (an integer past 2^53, more than 17 significant digits) | A JSON number with the `Decimal`'s own digits. orjson reads such an integer back as the exact `int`, and a fraction as the nearest float, so `map_<entity>` still receives a float for a fraction |
 | `NaN`, `sNaN`, `Infinity`, `-Infinity`, or a `Decimal` beyond the float range | Its `str()` text as a JSON string (`"NaN"`, `"1E+400"`) |
+| `float` `NaN`, `inf`, `-inf` (DOUBLE, FLOAT and REAL columns), at any depth | The same text as the equal `Decimal`: `"NaN"`, `"Infinity"`, `"-Infinity"`. orjson writes a native float itself and would write these as `null` without calling `orjson_default`, so `raw_record_bytes` rewrites them first; a row with none is encoded as is |
 | `bytes` / `bytearray` | UTF-8 text. An invalid byte becomes `U+FFFD` and logs the rate-limited WARNING from `application_sdk.clients.sql_typecasters` |
 
 ### Framework-injected attributes
