@@ -992,7 +992,9 @@ def test_multi_root_never_writes_repo_root_files(repo, monkeypatch):
 
 
 def test_multi_root_one_bad_root_does_not_sink_the_others(repo, monkeypatch):
-    """A partial regeneration beats none: the caller diffs the result."""
+    """A partial regeneration still places the good root's output, but it is
+    not a complete regeneration: regenerate() is False (FND-5661, reversed from
+    True) so the freshness gate cannot diff the stale root as clean."""
     _multi_root_contract(repo)
 
     def fake_run(cmd, *, check=False):
@@ -1007,9 +1009,45 @@ def test_multi_root_one_bad_root_does_not_sink_the_others(repo, monkeypatch):
 
     monkeypatch.setattr(mod, "run", fake_run)
     monkeypatch.setattr(mod.time, "sleep", lambda _s: None)
-    assert mod.regenerate("contract") is True
+    assert mod.regenerate("contract") is False
     assert (repo / "app" / "generated" / "crawler" / "_input.py").exists()
     assert not (repo / "app" / "generated" / "miner").exists()
+
+
+def test_multi_root_partial_failure_holds_the_renovate_bump(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """One root regenerates and another fails: the good root's output is kept
+    for the PR, but the sync exits 1 and names the stale root, so the bump is
+    held (FND-5661 review). Exiting 0 here left renovate/artifacts green with
+    miner's artifacts stale."""
+    _multi_root_contract(repo)
+
+    def fake_run(
+        cmd: list[str], *, check: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        if cmd[0] == "pkl" and cmd[1] == "eval":
+            if Path(cmd[-1]).stem == "miner":
+                return subprocess.CompletedProcess(cmd, 1, "", "boom")
+            out = Path(cmd[cmd.index("-m") + 1])
+            out.mkdir(parents=True, exist_ok=True)
+            (out / "_input.py").write_text("ok = 1\n")
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if cmd[0] == "pkl":
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        if cmd[0] == "uvx":
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return subprocess.run(cmd, check=check, text=True, capture_output=True)
+
+    monkeypatch.setattr(mod, "run", fake_run)
+    monkeypatch.setattr(mod.time, "sleep", lambda _s: None)
+
+    assert mod.main(["--regenerate", "true", "--no-commit"]) == 1
+
+    assert (repo / "app" / "generated" / "crawler" / "_input.py").exists()
+    out = capsys.readouterr().out
+    assert "::error::Contract regeneration did not complete" in out
+    assert "not regenerated: miner.pkl" in out
 
 
 def test_no_roots_at_all_is_still_a_skip(repo):

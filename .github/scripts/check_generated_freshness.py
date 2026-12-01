@@ -150,8 +150,9 @@ def check_freshness(contract_dir: str = "contract") -> tuple[str, list[str]]:
 
     if not regenerated:
         # a root exists (checked above) and regenerate() did not raise OSError
-        # (pkl is runnable), so the only remaining reason it returned False is
-        # that `pkl eval` itself failed — the committed contract does not
+        # (pkl is runnable), so it returned False because `pkl eval` (or a
+        # swap) failed for the contract, or for at least one root of a
+        # multi-root contract — the committed contract does not fully
         # regenerate. That is the exact silent-degrade this gate must catch, not
         # an inconclusive skip: fail red. regenerate() already logged the eval
         # error and main() emits the actionable ::error::, so no annotation here
