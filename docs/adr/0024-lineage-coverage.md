@@ -16,8 +16,11 @@ end to end: one row per asset per run with a verdict, a gap and a reason, writte
 lakehouse. On a replayed 1.02M-asset run, lineage output was identical and the lineage step went
 from 140 s / 481 MiB to 164 s / 586 MiB.
 
-The next step is to make it reusable so every connector reports coverage the same way. This ADR
-takes the AppErrors model (ADR-0013): the SDK owns closed categories and generic reasons, and apps
+The next step is to make it reusable so connectors report coverage the same way. The scope today is
+apps whose Processes output their own assets (BI apps): the reader takes every Process output to be
+an entity in the same output files. An app whose Processes output assets it does not write (a table
+in another connection) sets `outputs_have_entities=False` on its spec; nothing else here has been
+tried on such an app. This ADR takes the AppErrors model (ADR-0013): the SDK owns closed categories and generic reasons, and apps
 subclass them.
 
 ## Decision
@@ -141,6 +144,10 @@ runs the app's ref order and the Process's input order differ for multi-input Pr
 positional join pairs the wrong refs. Keifu can compute the same function, but it resolves its own
 ETL refs, not the refs a BI app emits.
 
+`matchTypeNames` is not in the hash. Two refs to the same name that request different types share a
+hash, so the join can be many-to-many: a consumer that needs one outcome per ref also compares
+`matchTypeNames`, which every ref row carries.
+
 ### Where the output goes
 
 | What | Where | Why |
@@ -164,8 +171,8 @@ does not scale to the long tail. The SDK now owns all of it:
 | --- | --- |
 | `CoverageRecorder` | The only coverage code that runs inside an app's lineage step. `missing(key, reason)`: this path built nothing, and why (ignored for the verdict if the output shows lineage after all). `partial(...)`: lineage was built but is incomplete or may be wrong. `unusable(...)`: a Process was written that the app knows can't resolve. `note(...)` and `field_missing(...)` for dimensions and per-parent field counts. `save` / `load` carry it to a later step. |
 | `guarded`, `CoverageGuard` | Every recorder method is guarded: the first error stops recording, warns once and is swallowed. Only `Exception` is caught. |
-| `read_run_output` | Reads the NDJSON the app already wrote for publish: entities (`typeName`, `attributes.qualifiedName`) and `Process` / `ColumnProcess` with `arsIdentity` inputs. Gives the asset list, which assets have lineage, the lookup refs with their hash, and field counts per parent. Two streaming passes. |
-| `run_coverage_step` | Output plus recorder in, asset rows, ref rows and a summary out. Never raises: the summary's `coverageStatus` is `OK`, `DEGRADED` (rows written but known incomplete: the recorder stopped early, or the step read an incomplete copy of the app's output) or `FAILED`. |
+| `read_run_output` | Reads the NDJSON the app already wrote for publish: entities (`typeName`, `attributes.qualifiedName`) and `Process` / `BIProcess` / `ColumnProcess` (the spec can name others) with `arsIdentity` inputs. Gives the asset list, which assets have lineage, the lookup refs with their hash, and field counts per parent. Two streaming passes. |
+| `run_coverage_step` | Output plus recorder in, asset rows, ref rows and a summary out. Never raises: the summary's `coverageStatus` is `OK`, `DEGRADED` (rows written but known incomplete; `recorderError` and `warnings` say why: the recorder stopped early or skipped calls, a Process names an output no entity file contains, a line could not be parsed, or the app's `refine` hook raised) or `FAILED`. The step logs the run's count row itself, with that status, for every outcome. |
 
 An app declares a `CoverageSpec` as data: which asset types should have lineage and how it shows
 (a Process output, a relationship attribute, or another entity naming the asset), which types are
@@ -272,6 +279,16 @@ can restate an SDK reason under its code to keep its own wording (5 Tableau code
 
 * The SDK ships generic reasons and sub-reasons, and apps extend either (reverses #2204's rule).
 * A new PR replaces #2204 rather than folding into its branch.
+* An asset with an input that names an asset outright has lineage whatever its refs can do. Refs
+  decide the verdict only when every input is a ref: a resolvable ref keeps the asset `PENDING`,
+  and refs that can't resolve leave it as the output shows it.
+* A Process with no inputs is not lineage.
+* `PENDING` has no gap category. Nothing has failed until the lookup reports, so a query on a gap
+  never counts an asset that is only waiting.
+* `settle` keeps the app's own partial-failure reason (`appReasonCode` on the row) when the lookup's
+  outcome takes the reason slot.
+* A recorder call with an unusable reason is skipped and counted, and the run is `DEGRADED`. Any
+  other recorder error still stops recording for the rest of the run.
 
 ## Open questions
 

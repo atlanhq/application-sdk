@@ -8,13 +8,23 @@ step only reads the app's output and writes under its own directory.
 Statuses:
 
 - ``OK``: rows written from the output and the recorder.
-- ``DEGRADED``: rows were written but are known to be incomplete. Either the
-  recorder stopped after an error during the lineage step (``recorderError``;
-  reasons recorded after it are missing, so a miss may read as uninstrumented),
-  or some Processes name an output that no entity file contains
-  (``readWarning``; the step read an incomplete copy of the app's output, so
-  those assets have no row).
+- ``DEGRADED``: rows were written but are known to be incomplete or less exact.
+  ``recorderError`` names the error that stopped the recorder during the lineage
+  step (reasons recorded after it are missing, so a miss may read as
+  uninstrumented). ``warnings`` lists what else was wrong:
+
+  - ``PROCESS_OUTPUTS_WITHOUT_AN_ENTITY``: some Processes name an output that no
+    entity file contains, so the step read an incomplete copy of the output.
+  - ``UNREADABLE_LINES``: a line could not be parsed (a truncated file), so
+    whatever it held has no row.
+  - ``RECORDER_SKIPPED_CALLS``: the recorder dropped calls with an unusable
+    reason.
+  - ``REFINE_ERRORS``: the app's ``refine`` hook raised for some assets; those
+    rows keep the SDK's own verdict.
 - ``FAILED``: the step itself failed; ``coverageError`` names the exception type.
+
+The step logs the run's count row (:data:`LINEAGE_COVERAGE_EVENT`) itself, with
+the status, for every outcome including ``FAILED``. Apps don't log it.
 """
 
 from __future__ import annotations
@@ -33,7 +43,10 @@ from application_sdk.observability.lineage.assessment import (
     LineageStatus,
     assess,
 )
-from application_sdk.observability.lineage.outcome import coverage_outcome_fields
+from application_sdk.observability.lineage.outcome import (
+    LINEAGE_COVERAGE_EVENT,
+    coverage_outcome_fields,
+)
 from application_sdk.observability.lineage.reader import (
     CoverageSpec,
     DerivedAsset,
@@ -55,13 +68,15 @@ __all__ = [
     "LEDGER_VERSION",
     "REFS_FILE",
     "SUMMARY_FILE",
+    "RecorderLike",
+    "Refine",
     "classify",
     "run_coverage_step",
     "write_coverage",
 ]
 
 #: Bump when a row's keys or their meaning change.
-LEDGER_VERSION = 7
+LEDGER_VERSION = 8
 
 ASSETS_FILE = "lineage-coverage-assets.json"
 REFS_FILE = "lineage-coverage-refs.json"
@@ -86,6 +101,11 @@ def classify(
 
     Order: what the app said can't be trusted (``unusable``), then what the
     output shows, then why nothing was built (``missing``).
+
+    Refs decide the verdict only when the asset has no input that names an
+    asset outright. With such an input the asset has lineage whatever its refs
+    can do: a resolvable ref keeps it PENDING, and refs that can't resolve
+    (a file source, a generic connector) leave it as the output shows it.
     """
     if recorded is not None and recorded.unusable:
         return assess(
@@ -97,13 +117,15 @@ def classify(
         else None
     )
     if asset.processes and asset.refs:
-        if not asset.resolvable_refs:
+        if asset.resolvable_refs:
+            return assess(LineageStatus.PENDING, partial)
+        if not asset.concrete_inputs:
             if asset.ref_connectors & spec.generic_connectors:
                 return assess(LineageStatus.MISSING_LINEAGE, spec.generic_reason)
-            return Assessment(
-                Verdict.VALID_NONE, spec.non_sql_reason, basis="refs_not_sql"
-            )
-        return assess(LineageStatus.PENDING, partial)
+            verdict = assess(LineageStatus.MISSING_LINEAGE, spec.non_sql_reason)
+            if verdict.verdict is Verdict.VALID_NONE:
+                return Assessment(verdict.verdict, verdict.reason, "refs_not_sql")
+            return verdict
     if asset.has_lineage:
         if partial is not None:
             return assess(LineageStatus.PARTIAL_LINEAGE, partial)
@@ -124,11 +146,14 @@ def _recorded_columns(recorded: Recorded, assessment: Assessment) -> dict[str, A
     """What the recorder held for the asset, as row keys (absent when empty)."""
     out: dict[str, Any] = {}
     # The code string as recorded, so one the registry doesn't know stays visible.
-    codes = recorded.unusable or recorded.missing
+    if assessment.verdict is Verdict.INVALID:
+        codes = recorded.partial
+    else:
+        codes = recorded.unusable or recorded.missing or recorded.partial
     if (
         codes
-        and assessment.verdict is Verdict.MISSING
         and assessment.reason is UninstrumentedPath
+        and codes[0] != UninstrumentedPath.code
     ):
         out["recordedCode"] = codes[0]
     for key, value in (
@@ -191,7 +216,7 @@ def write_coverage(
     stats = ReadStats()
     counts = CoverageCounts()
     by_type: dict[str, Counter[str]] = {}
-    rows = with_lineage = resolvable_refs = 0
+    rows = with_lineage = resolvable_refs = refine_errors = 0
     assets_path = os.path.join(output_dir, ASSETS_FILE)
     refs_path = os.path.join(output_dir, REFS_FILE)
     with open(refs_path, "wb") as refs_out, open(assets_path, "wb") as assets_out:
@@ -200,7 +225,11 @@ def write_coverage(
             recorded = recorder.get(key)
             assessment = classify(asset, recorded, spec, registry)
             if refine is not None:
-                assessment = refine(asset, recorded, assessment) or assessment
+                # The app's hook must not cost the run its rows.
+                try:
+                    assessment = refine(asset, recorded, assessment) or assessment
+                except Exception:  # noqa: BLE001 - keep the SDK's verdict
+                    refine_errors += 1
             counts.add(assessment)
             with_lineage += asset.has_lineage
             resolvable_refs += asset.resolvable_refs
@@ -213,17 +242,29 @@ def write_coverage(
             assets_out.write(b"\n")
             rows += 1
     recorder_error = getattr(recorder, "error", None)
-    read_warning = (
-        "PROCESS_OUTPUTS_WITHOUT_AN_ENTITY"
-        if stats.process_outputs_without_an_entity
-        else None
-    )
+    skipped_calls = getattr(recorder, "skipped_calls", 0) or 0
+    warnings = [
+        name
+        for name, hit in (
+            (
+                "PROCESS_OUTPUTS_WITHOUT_AN_ENTITY",
+                stats.process_outputs_without_an_entity,
+            ),
+            ("UNREADABLE_LINES", stats.unreadable_lines),
+            ("RECORDER_SKIPPED_CALLS", skipped_calls),
+            ("REFINE_ERRORS", refine_errors),
+        )
+        if hit
+    ]
+    status = "DEGRADED" if recorder_error or warnings else "OK"
     summary: dict[str, Any] = {
         "appName": spec.app_name,
         "ledgerVersion": LEDGER_VERSION,
-        "coverageStatus": "DEGRADED" if recorder_error or read_warning else "OK",
+        "coverageStatus": status,
         "recorderError": recorder_error,
-        "readWarning": read_warning,
+        "recorderSkippedCalls": skipped_calls,
+        "refineErrors": refine_errors,
+        "warnings": warnings,
         "run": run or {},
         "totals": {
             "assets": rows,
@@ -245,7 +286,7 @@ def write_coverage(
             "processOutputsWithoutAnAsset": stats.process_outputs_without_an_asset,
             "processOutputsWithoutAnEntity": stats.process_outputs_without_an_entity,
         },
-        "outcome": coverage_outcome_fields(counts, spec.app_name),
+        "outcome": coverage_outcome_fields(counts, spec.app_name, status),
     }
     with open(os.path.join(output_dir, SUMMARY_FILE), "wb") as fh:
         fh.write(orjson.dumps(summary, option=orjson.OPT_INDENT_2, default=str))
@@ -264,29 +305,50 @@ def run_coverage_step(
     """Run coverage after the lineage step. Never raises.
 
     Returns the summary; on failure, a summary with ``coverageStatus: FAILED``
-    (also written to ``output_dir`` when that is still possible).
+    (also written to ``output_dir`` when that is still possible). Either way the
+    summary has an ``outcome`` and the step has logged it as the run's
+    :data:`LINEAGE_COVERAGE_EVENT`; the app logs nothing.
     """
     try:
-        return write_coverage(paths, output_dir, spec, recorder, registry, run, refine)
-    except Exception as exc:
-        failed = {
-            "appName": getattr(spec, "app_name", None),
-            "ledgerVersion": LEDGER_VERSION,
-            "coverageStatus": "FAILED",
-            "coverageError": type(exc).__name__,
-            "run": run or {},
-        }
-        with contextlib.suppress(Exception):
-            logger.warning(
-                "Lineage coverage step failed with %s; lineage is unaffected",
-                type(exc).__name__,
-                exc_info=True,
-            )
-            os.makedirs(output_dir, exist_ok=True)
-            for name in (ASSETS_FILE, REFS_FILE):
-                partial = os.path.join(output_dir, name)
-                if os.path.exists(partial):
-                    os.remove(partial)
-            with open(os.path.join(output_dir, SUMMARY_FILE), "wb") as fh:
-                fh.write(orjson.dumps(failed, option=orjson.OPT_INDENT_2))
-        return failed
+        summary = write_coverage(
+            paths, output_dir, spec, recorder, registry, run, refine
+        )
+    except Exception as exc:  # noqa: BLE001 - reported as FAILED, never raised
+        summary = _failed_summary(spec, output_dir, run, exc)
+    with contextlib.suppress(Exception):
+        logger.info(LINEAGE_COVERAGE_EVENT, **summary["outcome"])
+    return summary
+
+
+def _failed_summary(
+    spec: CoverageSpec, output_dir: str, run: dict[str, Any] | None, exc: Exception
+) -> dict[str, Any]:
+    """The FAILED summary, written to ``output_dir`` when possible. Never raises."""
+    failed: dict[str, Any] = {
+        "ledgerVersion": LEDGER_VERSION,
+        "coverageStatus": "FAILED",
+        "coverageError": type(exc).__name__,
+        "run": run or {},
+    }
+    with contextlib.suppress(Exception):
+        app_name = getattr(spec, "app_name", None)
+        failed["appName"] = app_name
+        # Zero counts: nothing was assessed. The status is what the fleet reads.
+        failed["outcome"] = coverage_outcome_fields(
+            CoverageCounts(), str(app_name or ""), "FAILED"
+        )
+    failed.setdefault("outcome", {"lineage_coverage_status": "FAILED"})
+    with contextlib.suppress(Exception):
+        logger.warning(
+            "Lineage coverage step failed with %s; lineage is unaffected",
+            type(exc).__name__,
+            exc_info=exc,
+        )
+        os.makedirs(output_dir, exist_ok=True)
+        for name in (ASSETS_FILE, REFS_FILE):
+            partial = os.path.join(output_dir, name)
+            if os.path.exists(partial):
+                os.remove(partial)
+        with open(os.path.join(output_dir, SUMMARY_FILE), "wb") as fh:
+            fh.write(orjson.dumps(failed, option=orjson.OPT_INDENT_2))
+    return failed

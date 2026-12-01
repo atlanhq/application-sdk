@@ -68,13 +68,15 @@ class Assessment:
     verdict: Verdict
     reason: type[LineageReason] | None = None
     basis: str = "default"
+    #: The app's own partial-failure reason, kept when the lookup's outcome
+    #: takes the ``reason`` slot (:func:`settle`).
+    app_reason: type[LineageReason] | None = None
 
     @property
     def gap(self) -> GapCategory | None:
-        if self.verdict in (Verdict.VALID, Verdict.VALID_NONE):
+        # PENDING is not a gap yet: nothing has failed until the lookup reports.
+        if self.verdict in (Verdict.VALID, Verdict.VALID_NONE, Verdict.PENDING):
             return None
-        if self.verdict is Verdict.PENDING:
-            return GapCategory.ASSET_RESOLUTION
         return self.reason.gap if self.reason else None
 
     def to_row(self) -> dict[str, Any]:
@@ -87,6 +89,7 @@ class Assessment:
             "expectedBasis": self.basis,
             "customerMessage": reason.customer_message if reason else None,
             "funnelBucket": funnel_bucket(self),
+            "appReasonCode": self.app_reason.code if self.app_reason else None,
         }
 
 
@@ -137,12 +140,15 @@ def settle(assessment: Assessment, outcomes: Sequence[RefOutcome | None]) -> Ass
     miss_reason = (
         UpstreamNotInAtlan if counts[RefOutcome.MISSED] else UpstreamTypeNotRequested
     )
+    # The lookup's reason takes the slot; the app's partial failure stays on
+    # the assessment so neither explanation is lost.
+    carried = assessment.reason
     if matched == 0:
-        return Assessment(Verdict.MISSING, miss_reason, basis="lookup")
+        return Assessment(Verdict.MISSING, miss_reason, "lookup", carried)
     if missed:
-        return Assessment(Verdict.INVALID, miss_reason, basis="lookup")
+        return Assessment(Verdict.INVALID, miss_reason, "lookup", carried)
     if counts[RefOutcome.AMBIGUOUS]:
-        return Assessment(Verdict.INVALID, UpstreamAmbiguous, basis="lookup")
+        return Assessment(Verdict.INVALID, UpstreamAmbiguous, "lookup", carried)
     if assessment.reason is not None:
         return Assessment(Verdict.INVALID, assessment.reason, basis="lookup")
     return Assessment(Verdict.VALID, basis="lookup")

@@ -62,10 +62,13 @@ def test_partial_is_invalid():
     assert result.gap is GapCategory.SOURCE
 
 
-def test_pending_is_owned_by_asset_resolution():
+def test_pending_is_not_a_gap_yet():
+    # Nothing has failed until the lookup reports, so a query on a gap must not
+    # count assets that are only waiting.
     result = assess(LineageStatus.PENDING)
     assert result.verdict is Verdict.PENDING
-    assert result.gap is GapCategory.ASSET_RESOLUTION
+    assert result.gap is None
+    assert result.to_row()["gapCategory"] is None
 
 
 @pytest.mark.parametrize(
@@ -125,3 +128,17 @@ def test_coverage_rate_is_none_with_nothing_settled():
     counts = CoverageCounts()
     counts.add(Assessment(Verdict.PENDING))
     assert counts.coverage_rate is None
+
+
+def test_settle_keeps_the_apps_reason_when_the_lookup_takes_the_slot():
+    pending = assess(LineageStatus.PENDING, UpstreamIdentityTooSparse)
+    result = settle(pending, [RefOutcome.MATCHED, RefOutcome.MISSED])
+    assert result.verdict is Verdict.INVALID
+    assert result.reason is UpstreamNotInAtlan
+    assert result.app_reason is UpstreamIdentityTooSparse
+    row = result.to_row()
+    assert (row["reasonCode"], row["appReasonCode"]) == (
+        "UPSTREAM_NOT_IN_ATLAN",
+        "UPSTREAM_IDENTITY_TOO_SPARSE",
+    )
+    assert assess(LineageStatus.HAS_LINEAGE).to_row()["appReasonCode"] is None

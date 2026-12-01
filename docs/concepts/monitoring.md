@@ -711,22 +711,20 @@ An app that tracks lineage coverage ([ADR-0024](../adr/0024-lineage-coverage.md)
 `application_sdk.observability.lineage`) gives every asset it emits a verdict (`VALID`, `INVALID`,
 `MISSING`, `VALID_NONE`, `PENDING`) and, when lineage is missing or partial, a reason class. The
 per-asset rows carry asset names, so they stay in the tenant's store (run artifacts, or the app's
-own lakehouse tables). Only counts leave the run, as one `"Lineage coverage outcome"` row per run:
+own lakehouse tables). Only counts leave the run, as one `"Lineage coverage outcome"` row per run.
+`run_coverage_step` logs it; the app logs nothing:
 
 ```python
-from application_sdk.observability.lineage import CoverageCounts
-from application_sdk.observability.lineage.outcome import (
-    LINEAGE_COVERAGE_EVENT,
-    coverage_outcome_fields,
-)
+from application_sdk.observability.lineage import run_coverage_step
 
-counts = CoverageCounts()
-counts.extend(assessments)
-logger.info(LINEAGE_COVERAGE_EVENT, **coverage_outcome_fields(counts, app_name))
+summary = run_coverage_step(paths, output_dir, spec, recorder, registry)
+# The row is already logged, including when the step failed. The same fields
+# are in summary["outcome"].
 ```
 
 | Attribute | Meaning |
 |-----------|---------|
+| `lineage_coverage_status` | the coverage step's own status: `OK`, `DEGRADED` (rows written but known incomplete) or `FAILED` (no rows; every count is 0) |
 | `lineage_assets_total` | assets assessed in the run |
 | `lineage_valid`, `lineage_invalid`, `lineage_missing`, `lineage_valid_none`, `lineage_pending` | assets per verdict |
 | `lineage_coverage_rate` | `VALID / (VALID + INVALID + MISSING)`, 4 decimals; empty when nothing settled. `PENDING` and `VALID_NONE` stay out |

@@ -31,7 +31,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 55 |
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
-| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 236 |
+| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 242 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
@@ -8017,7 +8017,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 
 - **Import:** `from application_sdk.observability.lineage import Assessment`
 - **Also importable from:** `application_sdk.observability.lineage.assessment`
-- **Signature:** `class Assessment(verdict: Verdict, reason: type[LineageReason] | None = None, basis: str = 'default')`
+- **Signature:** `class Assessment(verdict: Verdict, ...)`
 - **Summary:** One asset's verdict and, when lineage is missing or partial, why.
 - **Defined in:** `application_sdk/observability/lineage/assessment.py`
 
@@ -8481,6 +8481,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** Everything recorded for one key.
 - **Defined in:** `application_sdk/observability/lineage/recorder.py`
 
+#### `RecorderLike`
+
+- **Import:** `from application_sdk.observability.lineage.run import RecorderLike`
+- **Signature:** `class RecorderLike`
+- **Summary:** What the coverage step needs from a recorder: what was recorded per key.
+- **Defined in:** `application_sdk/observability/lineage/run.py`
+
 #### `RefOutcome`
 
 - **Import:** `from application_sdk.observability.lineage import RefOutcome`
@@ -8705,7 +8712,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `coverage_outcome_fields`
 
 - **Import:** `from application_sdk.observability.lineage.outcome import coverage_outcome_fields`
-- **Signature:** `coverage_outcome_fields(counts: CoverageCounts, app_name: str) -> dict[str, Any]`
+- **Signature:** `coverage_outcome_fields(counts: CoverageCounts, app_name: str, status: str = 'OK') -> dict[str, Any]`
 - **Summary:** Keyword arguments for the :data:`LINEAGE_COVERAGE_EVENT` log call.
 - **Defined in:** `application_sdk/observability/lineage/outcome.py`
 
@@ -9321,6 +9328,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
 
+#### `COLUMN_PROCESS_TYPES`
+
+- **Import:** `from application_sdk.observability.lineage.reader import COLUMN_PROCESS_TYPES`
+- **Signature:** `COLUMN_PROCESS_TYPES`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/lineage/reader.py`
+
 #### `CONSOLE_QUEUE_MAX_RECORDS`
 
 - **Import:** `from application_sdk.observability.console_sink import CONSOLE_QUEUE_MAX_RECORDS`
@@ -9384,6 +9398,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `FUNCTION_CALLS_METRIC`
 - **Summary:** Counter every ``@observability`` function records once per call.
 - **Defined in:** `application_sdk/observability/decorators/observability_decorator.py`
+
+#### `FUNNEL_BY_CATEGORY`
+
+- **Import:** `from application_sdk.observability.lineage.funnel import FUNNEL_BY_CATEGORY`
+- **Signature:** `FUNNEL_BY_CATEGORY: dict[ReasonCategory, str | None]`
+- **Summary:** Default bucket per category. Every category must appear (tested).
+- **Defined in:** `application_sdk/observability/lineage/funnel.py`
 
 #### `GATE_ATTEMPTS_KEY`
 
@@ -9568,6 +9589,27 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `PROCESS_NOT_CREATED`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/funnel.py`
+
+#### `PROCESS_TYPES`
+
+- **Import:** `from application_sdk.observability.lineage.reader import PROCESS_TYPES`
+- **Signature:** `PROCESS_TYPES`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/lineage/reader.py`
+
+#### `Reason`
+
+- **Import:** `from application_sdk.observability.lineage.recorder import Reason`
+- **Signature:** `Reason`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/lineage/recorder.py`
+
+#### `Refine`
+
+- **Import:** `from application_sdk.observability.lineage.run import Refine`
+- **Signature:** `Refine`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/lineage/run.py`
 
 #### `REFS_FILE`
 

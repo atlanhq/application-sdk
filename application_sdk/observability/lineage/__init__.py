@@ -1,6 +1,7 @@
 """Lineage coverage: a verdict and a reason for every asset an app emits.
 
-Spike. See ``docs/adr/0024-lineage-coverage.md``. The taxonomy follows the
+See ``docs/adr/0024-lineage-coverage.md`` (Proposed; names here may still
+change before the ADR is accepted). The taxonomy follows the
 AppErrors model (ADR-0013): the SDK owns the closed categories and the generic
 reasons, apps subclass them.
 """

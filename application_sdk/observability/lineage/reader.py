@@ -37,6 +37,8 @@ from application_sdk.observability.lineage.taxonomy import (
 )
 
 __all__ = [
+    "COLUMN_PROCESS_TYPES",
+    "PROCESS_TYPES",
     "SQL_SYSTEM_SCHEMAS",
     "AssetRule",
     "CoverageSpec",
@@ -49,8 +51,10 @@ __all__ = [
 #: Warehouse system schemas Atlan does not catalog; a ref into one never resolves.
 SQL_SYSTEM_SCHEMAS = frozenset({"INFORMATION_SCHEMA", "PG_CATALOG", "SYS"})
 
-_PROCESS = "Process"
-_COLUMN_PROCESS = "ColumnProcess"
+#: Entity types that are asset-level lineage, and field-level lineage. The same
+#: names the SDK's Atlas test harness counts as lineage processes.
+PROCESS_TYPES = frozenset({"Process", "BIProcess"})
+COLUMN_PROCESS_TYPES = frozenset({"ColumnProcess"})
 
 
 @dataclass(frozen=True)
@@ -102,11 +106,22 @@ class CoverageSpec:
     app_name: str
     assets: tuple[AssetRule, ...]
     fields: tuple[FieldRule, ...] = ()
-    #: Connector types whose refs the asset lookup can resolve. Empty: all can.
+    #: Connector types whose refs the asset lookup can resolve. Empty: all can,
+    #: except the generic ones. Compared case-insensitively.
     sql_connectors: frozenset[str] = frozenset()
     #: Connector types too generic to resolve (``odbc``, ``jdbc`` and the like).
+    #: A ref on one never counts as resolvable. Compared case-insensitively.
     generic_connectors: frozenset[str] = frozenset()
     system_schemas: frozenset[str] = SQL_SYSTEM_SCHEMAS
+    #: Entity types read as asset-level and as field-level lineage.
+    process_types: frozenset[str] = PROCESS_TYPES
+    column_process_types: frozenset[str] = COLUMN_PROCESS_TYPES
+    #: Whether every Process output is an entity in the same output files. True
+    #: for an app whose Processes output its own assets (BI apps): an output
+    #: with no entity then means the read was incomplete, and the run is
+    #: DEGRADED. Set False for an app whose Processes output assets it does not
+    #: write itself (a table in another connection).
+    outputs_have_entities: bool = True
     #: The reason for an asset whose refs are all on sources the lookup can't
     #: resolve, and for one on a generic connector. An app may restate either.
     non_sql_reason: type[LineageReason] = NonSqlSource
@@ -114,9 +129,26 @@ class CoverageSpec:
     #: Recorder key for an asset: ``(typeName, qualifiedName) -> key``.
     key_for: Callable[[str, str], str] = _qualified_name_key
 
+    def __post_init__(self) -> None:
+        # Refs are compared lower-cased (connector) and upper-cased (schema), so
+        # the declared sets are stored the same way, however the app spelled them.
+        object.__setattr__(
+            self, "sql_connectors", frozenset(c.lower() for c in self.sql_connectors)
+        )
+        object.__setattr__(
+            self,
+            "generic_connectors",
+            frozenset(c.lower() for c in self.generic_connectors),
+        )
+        object.__setattr__(
+            self, "system_schemas", frozenset(s.upper() for s in self.system_schemas)
+        )
+
     def ref_resolvable(self, components: Mapping[str, Any]) -> bool:
         connector = str(components.get("connectorType") or "").lower()
         schema = str(components.get("schemaName") or "").upper()
+        if connector in self.generic_connectors:
+            return False
         if self.sql_connectors and connector not in self.sql_connectors:
             return False
         return schema not in self.system_schemas
@@ -144,8 +176,14 @@ class DerivedAsset:
     attributes: dict[str, Any] = field(default_factory=dict)
 
     @property
+    def concrete_inputs(self) -> int:
+        """Process inputs that name an asset outright, not a ref to look up."""
+        return max(self.inputs - self.refs, 0)
+
+    @property
     def has_lineage(self) -> bool:
-        return self.processes > 0 or self.has_relationship
+        # A Process with no inputs links the asset to nothing.
+        return (self.processes > 0 and self.inputs > 0) or self.has_relationship
 
 
 @dataclass
@@ -159,7 +197,8 @@ class ReadStats:
     #: Process outputs that got no row: an undeclared type, or no entity at all.
     process_outputs_without_an_asset: int = 0
     #: Process outputs with no entity of any type in the files read. Above zero
-    #: means the entity files were incomplete, so some assets have no row.
+    #: means the entity files were incomplete, so some assets have no row. Not
+    #: counted when the spec says outputs need not be entities in these files.
     process_outputs_without_an_entity: int = 0
 
 
@@ -273,7 +312,7 @@ class _Scan:
             if identity
         ]
         targets = [t for t in map(_ref_qn, attributes.get("outputs") or []) if t]
-        if record.get("typeName") == _COLUMN_PROCESS:
+        if record.get("typeName") in self.spec.column_process_types:
             self.stats.column_processes += 1
             self._column_process(targets, identities)
             return
@@ -404,7 +443,8 @@ class _Scan:
                 ) = counts
             yield asset
         self.stats.process_outputs_without_an_asset = len(self.outputs)
-        self.stats.process_outputs_without_an_entity = len(self.unseen_outputs)
+        if self.spec.outputs_have_entities:
+            self.stats.process_outputs_without_an_entity = len(self.unseen_outputs)
 
 
 def read_run_output(
@@ -424,7 +464,7 @@ def read_run_output(
     paths = list(paths)
     stats = stats if stats is not None else ReadStats()
     scan = _Scan(spec, refs_out, stats)
-    lineage_types = (_PROCESS, _COLUMN_PROCESS)
+    lineage_types = spec.process_types | spec.column_process_types
     for path in paths:
         stats.files += 1
         for record in _lines(path, stats):
