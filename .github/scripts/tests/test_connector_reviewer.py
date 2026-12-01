@@ -3696,6 +3696,37 @@ def test_the_lock_lists_every_active_run_across_pages():
     assert [r["id"] for r in runs] == sorted((r["id"] for r in runs), reverse=True)
 
 
+def _monotone_timelines(n_queries: int, n_statuses: int) -> list[tuple[int, ...]]:
+    """Every way a run can move forward through the statuses across the queries."""
+    out: list[tuple[int, ...]] = [()]
+    for _ in range(n_queries):
+        out = [t + (s,) for t in out for s in range(t[-1] if t else 0, n_statuses)]
+    return out
+
+
+def test_a_run_changing_status_between_the_status_queries_is_never_missed():
+    """The status queries are not one snapshot: a run can move on between two of
+    them. It must still match one query, on every path it can take while active."""
+    from connector_reviewer.github import ACTIVE_RUN_STATUSES, GitHub  # noqa: PLC0415
+
+    # The order GitHub moves a run through them, stated here, not read from the code.
+    lifecycle = ["requested", "pending", "waiting", "queued", "in_progress"]
+    assert sorted(ACTIVE_RUN_STATUSES) == sorted(lifecycle)
+    for timeline in _monotone_timelines(len(lifecycle), len(lifecycle)):
+        calls = iter(timeline)
+
+        def transport(
+            method: str, path: str, body: object, accept: str
+        ) -> tuple[int, str]:
+            now = lifecycle[next(calls)]
+            asked = path.split("status=")[1].split("&")[0]
+            runs = [_run(100, status=now)] if asked == now else []
+            return 200, json.dumps({"workflow_runs": runs})
+
+        runs = GitHub("o/r", token="t", transport=transport).workflow_runs("wf.yml")
+        assert [r["id"] for r in runs] == [100], [lifecycle[i] for i in timeline]
+
+
 def test_cli_drops_a_request_while_another_review_runs(monkeypatch: pytest.MonkeyPatch):
     import connector_reviewer.__main__ as cli  # noqa: PLC0415 - module under test, patched below
 

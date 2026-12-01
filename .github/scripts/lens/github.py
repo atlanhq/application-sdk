@@ -17,9 +17,12 @@ from typing import Any, cast
 API = "https://api.github.com"
 DEFAULT_BOT_LOGIN = "atlan-app-fleet[bot]"
 
-# The statuses of a workflow run that has not finished. lock.py yields only to
-# an older run in one of these; the Actions API filters by one status a query.
-ACTIVE_RUN_STATUSES = ("queued", "in_progress", "waiting", "requested", "pending")
+# The statuses of a workflow run that has not finished, in the order a run
+# moves through them. lock.py yields only to an older run in one of these. The
+# Actions API filters by one status a query, so `workflow_runs` queries them in
+# THIS order: a run that moves on between two queries then still matches a
+# later one (see its docstring). Do not reorder.
+ACTIVE_RUN_STATUSES = ("requested", "pending", "waiting", "queued", "in_progress")
 RUNS_PER_PAGE = 100
 # The Actions API returns at most 1,000 results for a filtered listing.
 RUN_PAGES = 10
@@ -188,7 +191,18 @@ class GitHub:
         read to the last page. An unfiltered first page is not enough: comments
         that are not a request still start a (skipped) run, so a busy PR can push
         the review in progress past it, and a second review would start beside
-        it."""
+        it.
+
+        The queries are not one snapshot: a run can change status between
+        them. They go in lifecycle order and a run only moves forward, so a run
+        still active at the last query is in some response. At the first query
+        it is at or past `requested`; at the last it is at or before
+        `in_progress`. So at some query it is at or past that query's status,
+        and at the next query at or before the next status. Being past one
+        status means being at least at the next, and it cannot move back, so
+        at the next query it is exactly there. (A run moves back only when
+        waiting on an environment or a concurrency group, and neither workflow
+        uses either.)"""
         seen: dict[int, dict[str, Any]] = {}
         for status in ACTIVE_RUN_STATUSES:
             for page in range(1, RUN_PAGES + 1):
