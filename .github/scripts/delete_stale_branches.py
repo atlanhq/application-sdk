@@ -6,8 +6,9 @@ below passes; a check that errors skips that one branch, and nothing is
 deleted on a guess:
 
 1. It is not the default branch, and its name does not start with one of
-   ``KEEP_PREFIXES`` (``renovate/``: Renovate owns those branches and their
-   lifecycle; ``dependabot/`` branches are not kept by name).
+   ``KEEP_PREFIXES``: ``renovate/`` (Renovate owns those branches and their
+   lifecycle) and ``release/`` (maintenance lines a hotfix may need long
+   after their last commit). ``dependabot/`` branches are not kept by name.
 2. Classic branch protection is off. The listing's ``protected`` flag is not
    enough on its own: GitHub also sets it for any ruleset that targets the
    branch, even one that does not block deletion (``dependabot/**`` here). A
@@ -41,7 +42,7 @@ from _gh import JSON, GhError, gh, gh_json, gh_paginated
 from _gha import append_summary
 
 #: Branch-name prefixes never deleted, whatever their age.
-KEEP_PREFIXES = ("renovate/",)
+KEEP_PREFIXES = ("renovate/", "release/")
 
 
 @dataclass(frozen=True)

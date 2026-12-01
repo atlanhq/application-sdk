@@ -142,20 +142,22 @@ def test_deletes_only_branches_that_pass_every_check(
     assert "git push origin <sha>:refs/heads/<branch>" in text
 
 
-def test_renovate_branches_are_kept_and_dependabot_ones_are_not(
+def test_renovate_and_release_branches_are_kept_and_dependabot_ones_are_not(
     monkeypatch: pytest.MonkeyPatch, summary: Path
 ) -> None:
     """Both are ruleset-targeted (listed ``protected``) with no deletion rule;
-    only the ``renovate/`` prefix keeps a branch by name."""
+    only the ``renovate/`` and ``release/`` prefixes keep a branch by name."""
     fake = FakeGitHub(
         branches={
             "renovate/lock-file-maintenance": ("s1", False, OLD, False),
             "dependabot/pip/foo-1.2": ("s2", False, OLD, False),
+            "release/v3.27": ("s3", False, OLD, False),
+            "fix/release-notes": ("s4", False, OLD, False),
         },
         ruleset_only={"renovate/lock-file-maintenance", "dependabot/pip/foo-1.2"},
     )
     _run(fake, monkeypatch)
-    assert fake.deleted == ["dependabot/pip/foo-1.2"]
+    assert fake.deleted == ["dependabot/pip/foo-1.2", "fix/release-notes"]
 
 
 def test_ruleset_flag_without_classic_protection_is_not_protected(

@@ -74,7 +74,7 @@ on:
       # Opt-in stale-branch deletion (FND-5676). Off by default, so fleet
       # callers see no change: only application-sdk's schedule.yaml turns it
       # on. A branch goes only when it is not the default branch, not
-      # protected, not renovate/**, used by no open PR (head or base), has no effective
+      # protected, not renovate/** or release/**, used by no open PR (head or base), has no effective
       # `deletion` ruleset rule, and its head commit is older than
       # days-before-stale -- the same age as PR staleness. The checks live in
       # .github/scripts/delete_stale_branches.py.
