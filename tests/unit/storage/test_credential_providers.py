@@ -19,7 +19,7 @@ through their real SDK boundary objects and assert on documented surfaces:
 
 from __future__ import annotations
 
-from datetime import UTC, datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -254,7 +254,7 @@ class TestMakeS3AssumeRoleProvider:
         credential = provider()
 
         expires_at = credential["expires_at"]
-        assert expires_at.tzinfo is timezone.utc
+        assert expires_at.tzinfo is UTC
         # The instant must be preserved, not shifted.
         assert expires_at == datetime(2026, 1, 1, tzinfo=UTC)
 
@@ -265,7 +265,7 @@ class TestMakeS3AssumeRoleProvider:
 
         expires_at = provider()["expires_at"]
 
-        assert expires_at.tzinfo is timezone.utc
+        assert expires_at.tzinfo is UTC
         assert expires_at == datetime(2026, 1, 1, tzinfo=UTC)
 
     def test_provider_call_exchanges_sts_response_for_s3_credential(self) -> None:
@@ -478,7 +478,7 @@ class TestS3AssumeRoleStsEndpointOrder:
         provider = _RegionFallbackStsCredentialProvider(
             [regional], RoleArn=ROLE_ARN, RoleSessionName="s"
         )
-        assert provider()["expires_at"].tzinfo is timezone.utc
+        assert provider()["expires_at"].tzinfo is UTC
 
 
 class TestMakeAzureCertificateProvider:

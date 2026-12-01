@@ -13,8 +13,8 @@ import os
 import re
 import subprocess
 import tomllib
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence
 
 import check_complexity_baseline as ccb
 import pytest

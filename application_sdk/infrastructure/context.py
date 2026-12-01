@@ -35,7 +35,7 @@ __all__ = [
 
 
 def is_single_store(
-    storage: "ObjectStore | None", upstream_storage: "ObjectStore | None"
+    storage: ObjectStore | None, upstream_storage: ObjectStore | None
 ) -> bool:
     """``True`` when these two handles are one object store.
 

@@ -5,7 +5,8 @@ import sys
 import threading
 import time
 import traceback as tb_module
-from typing import Any, Callable, ClassVar
+from collections.abc import Callable
+from typing import Any, ClassVar
 
 from loguru import logger
 from opentelemetry import trace as otel_trace

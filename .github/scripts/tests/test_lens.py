@@ -12,7 +12,7 @@ import json
 import re
 import subprocess
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 
@@ -1705,7 +1705,7 @@ def test_round_cap_defaults_to_five():
 # ---- one review per PR at a time -------------------------------------------------------------------------------
 
 
-_NOW = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
 
 def _run(i, status="in_progress", pr=7):
@@ -1855,7 +1855,7 @@ def test_cli_drops_a_request_while_another_review_runs(monkeypatch):
             return [
                 {
                     "status": "in_progress",
-                    "started_at": datetime.now(timezone.utc).isoformat(),
+                    "started_at": datetime.now(UTC).isoformat(),
                 }
             ]
 

@@ -8,7 +8,6 @@ only write this script makes, so most tests assert on whether it was sent.
 from __future__ import annotations
 
 import json
-from typing import Optional
 
 import pytest
 import renovate_rearm_automerge as rearm
@@ -74,8 +73,8 @@ class FakeGitHub:
 
     def __init__(
         self,
-        state: Optional[dict] = None,
-        enable_response: Optional[dict] = None,
+        state: dict | None = None,
+        enable_response: dict | None = None,
         raise_on: str = "",
         raise_message: str = "GraphQL request failed: 502 Bad Gateway",
     ) -> None:

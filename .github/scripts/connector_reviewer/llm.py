@@ -113,7 +113,7 @@ def prompt_view(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
     return [{k: v for k, v in m.items() if k != "_items"} for m in messages]
 
 
-def assistant_turn(comp: "Completion") -> dict[str, Any]:
+def assistant_turn(comp: Completion) -> dict[str, Any]:
     """The assistant message to append after a completion — carrying the raw
     Responses items when there are any, so reasoning survives across turns."""
     msg: dict[str, Any] = {"role": "assistant", "content": comp.content or None}
@@ -230,7 +230,7 @@ class Ledger:
         }
 
     @classmethod
-    def from_dict(cls, d: dict[str, Any], cap_usd: float) -> "Ledger":
+    def from_dict(cls, d: dict[str, Any], cap_usd: float) -> Ledger:
         return cls(
             cap_usd=cap_usd,
             spent_usd=float(d.get("spent_usd", 0.0)),

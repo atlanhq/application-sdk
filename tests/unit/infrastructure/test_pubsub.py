@@ -1,6 +1,6 @@
 """Unit tests for MockPubSub."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -277,6 +277,4 @@ async def test_mock_publish_refuses_non_json_value_like_dapr() -> None:
     """The mock applies the Dapr implementation's rule, so an app's unit test
     catches a value production would refuse (FND-5458)."""
     with pytest.raises(NonJsonValueError):
-        await MockPubSub().publish(
-            "orders", {"t": datetime(2026, 1, 1, tzinfo=timezone.utc)}
-        )
+        await MockPubSub().publish("orders", {"t": datetime(2026, 1, 1, tzinfo=UTC)})

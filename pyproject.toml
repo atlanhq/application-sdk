@@ -686,7 +686,12 @@ extend-select = [
     "DTZ",     # naive datetime: now()/fromtimestamp()/strptime() without a tz read host-local time (FND-5226)
     "B017",    # `pytest.raises(Exception)`: passes whatever went wrong (FND-5483)
     "PT011",   # `pytest.raises(ValueError)` etc. with no `match=`: passes on the wrong ValueError (FND-5483)
+    "UP",      # pyupgrade: syntax older than requires-python (`Optional`, `typing.List`, `%`-format, ...) (FND-5249)
+    "B006",    # mutable argument default: one dict shared by every call that takes the default (FND-5249)
 ]
+# UP042 (`class X(str, Enum)` -> `StrEnum`) changes what str() and format()
+# return for a member, and those strings reach the wire. Not a syntax upgrade.
+ignore = ["UP042"]
 # ANN401 (`typing.Any` in a signature) is deliberately NOT selected here: ~490
 # existing sites would make every run red. .github/scripts/check_ann401_baseline.py
 # holds application_sdk/ to .github/scripts/ann401_baseline.json, per file, and
@@ -719,6 +724,9 @@ extend-select = [
 # for PLC0415) made F841 stricter on tuple unpacking and codemod tests
 # routinely capture-and-discard return values for assertion staging.
 "tests/**" = ["G004", "PLC0415", "F841"]
+# canonical_type_str is tested against every spelling an app can write, the
+# `typing` aliases included; rewriting them would test the PEP 604/585 forms twice.
+"tests/unit/contracts/test_compat.py" = ["UP006", "UP007", "UP035", "UP045"]
 "tools/**" = ["T201", "PLC0415"]
 "application_sdk/tools/**" = ["T201", "PLC0415"]
 "contract-toolkit/scripts/**" = ["T201", "PLC0415"]

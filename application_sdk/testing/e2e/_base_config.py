@@ -104,7 +104,7 @@ class _E2EConfig:
     # This run's `$admin` reading, taken at most once — see _admin_identity.
     # Plain instance field with a class-level default, same reason as
     # source_available above.
-    _admin_reading: "atlas.Reading[atlas.AdminIdentity] | None" = None
+    _admin_reading: atlas.Reading[atlas.AdminIdentity] | None = None
     # AE's version number for the seed version this harness published, or None
     # when the harness published none. _assert_deployed_manifest_matches waits
     # for the published version to differ from this before comparing: while AE

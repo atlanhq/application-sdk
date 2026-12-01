@@ -37,7 +37,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Final, Literal, Union, final, get_args
+from typing import Final, Literal, TypeAlias, final, get_args
 
 import orjson
 
@@ -146,7 +146,7 @@ _ArtifactFieldTypeExtension = Literal[
     "decimal", "binary", "time", "array", "struct", "map"
 ]
 
-ArtifactFieldTypeExtended = Union[ArtifactFieldType, _ArtifactFieldTypeExtension]
+ArtifactFieldTypeExtended: TypeAlias = ArtifactFieldType | _ArtifactFieldTypeExtension
 """Additive extension. Declarations use this, so a member can be declared before
 every validator supports it — resolving to ``unsupported`` for a format rather
 than widening the floor above."""
@@ -213,7 +213,7 @@ class _ElementStep:
 ELEMENT_STEP: Final = _ElementStep()
 """The one :class:`_ElementStep`. Compare with ``is``."""
 
-FieldPathStep = Union[str, _ElementStep]
+FieldPathStep: TypeAlias = str | _ElementStep
 """One step of a parsed path: a member name, or :data:`ELEMENT_STEP`."""
 
 
@@ -353,7 +353,7 @@ class ModelDeclaration:
         return 0
 
 
-ArtifactDeclaration = Union[FieldMapDeclaration, ModelDeclaration]
+ArtifactDeclaration: TypeAlias = FieldMapDeclaration | ModelDeclaration
 """Tagged union of what a :class:`~application_sdk.validation.protocols.SchemaSource`
 resolves to. A union rather than one struct with optional halves, so a validator
 cannot silently treat "declared no fields" and "delegate to a model" as the same
@@ -517,7 +517,7 @@ def artifact_validation_mode(*, enforce: bool, enabled: bool = True) -> str:
 
 
 def artifact_enforcement(
-    report: "ArtifactValidationReport", *, enforce: bool
+    report: ArtifactValidationReport, *, enforce: bool
 ) -> ArtifactEnforcement:
     """What the app's posture does with one report — the single decision site.
 
@@ -728,7 +728,7 @@ class ArtifactValidationReport:
     @classmethod
     def not_declared(
         cls, *, boundary: bool, reason: str = "no artifact schema declared"
-    ) -> "ArtifactValidationReport":
+    ) -> ArtifactValidationReport:
         """No declaration exists. A finding on the boundary, informational inside."""
         return cls(verdict=OUTCOME_NOT_DECLARED, boundary=boundary, reason=reason)
 
@@ -740,7 +740,7 @@ class ArtifactValidationReport:
         schema_source: str,
         reason: str,
         boundary: bool = False,
-    ) -> "ArtifactValidationReport":
+    ) -> ArtifactValidationReport:
         """This (format x source) cell cannot check the declaration it was given."""
         return cls(
             verdict=OUTCOME_UNSUPPORTED,
@@ -759,7 +759,7 @@ class ArtifactValidationReport:
         schema_source: str = "",
         boundary: bool = False,
         validator_broken: bool = False,
-    ) -> "ArtifactValidationReport":
+    ) -> ArtifactValidationReport:
         """The artifact or its declaration could not be read at all.
 
         ``validator_broken`` splits the one outcome across both classifications:

@@ -47,10 +47,10 @@ import json
 import subprocess
 import sys
 import tempfile
+from collections.abc import Sequence
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Sequence
 
 #: A module import that takes longer than this is a hang, not a slow import.
 TIMEOUT_S = 120

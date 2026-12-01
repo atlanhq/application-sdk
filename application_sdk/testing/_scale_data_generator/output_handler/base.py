@@ -1,6 +1,6 @@
 from abc import ABC, abstractmethod
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any
 
 
 class OutputFormatHandler(ABC):
@@ -15,7 +15,7 @@ class OutputFormatHandler(ABC):
 
     @abstractmethod
     def write_record(
-        self, table_name: str, record: Dict[str, Any], is_last: bool = False
+        self, table_name: str, record: dict[str, Any], is_last: bool = False
     ) -> None:
         """Write a single record to the output file."""
         pass

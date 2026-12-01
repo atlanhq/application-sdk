@@ -9,6 +9,7 @@ worker and workflow must agree on.
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC
 from unittest import mock
 
 import pydantic
@@ -491,7 +492,7 @@ class TestWorkerAndWorkflowResolveTheSameGatePolicy:
     async def _workflow_side(app_cls: type) -> tuple[dict, int]:
         """Drive the workflow frame to a fail-open row, which reports the mode
         and budget it resolved; return that row and the retry policy's cap."""
-        from datetime import datetime, timezone
+        from datetime import datetime
 
         from temporalio.exceptions import ApplicationError as TemporalApplicationError
 
@@ -503,7 +504,7 @@ class TestWorkerAndWorkflowResolveTheSameGatePolicy:
             mock.patch("application_sdk.app.base.workflow.execute_activity", exec_mock),
             mock.patch(
                 "application_sdk.app.base.workflow.now",
-                return_value=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                return_value=datetime(2026, 1, 1, tzinfo=UTC),
             ),
             mock.patch("application_sdk.app.base._safe_log") as safe_log,
         ):

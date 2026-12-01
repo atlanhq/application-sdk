@@ -33,7 +33,7 @@ class _Connection:
     def execute(self, *args: Any) -> Any:
         return self._connection.execute(*args)
 
-    def execution_options(self, **options: Any) -> "_Connection":
+    def execution_options(self, **options: Any) -> _Connection:
         self._connection = self._connection.execution_options(**options)
         return self
 

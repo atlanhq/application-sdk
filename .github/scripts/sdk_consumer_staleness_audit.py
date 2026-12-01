@@ -37,11 +37,12 @@ import subprocess
 import sys
 import time
 import tomllib
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, dataclass, field
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from pathlib import Path
-from typing import Callable, Optional, cast
+from typing import cast
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -200,7 +201,7 @@ class RepoInfo:
     name: str
     archived: bool
     fork: bool
-    default_branch: Optional[str]
+    default_branch: str | None
 
 
 @dataclass
@@ -216,13 +217,13 @@ class AuditRow:
     repo: str
     archived: bool
     fork: bool
-    default_branch: Optional[str]
+    default_branch: str | None
     consumption: str  # "direct" or "lock-only"
     manifests: list[str] = field(default_factory=list)
     sdk_spec: str = ""
     sdk_locked: str = ""
-    last_commit: Optional[str] = None
-    last_human_commit: Optional[str] = None
+    last_commit: str | None = None
+    last_human_commit: str | None = None
     # True when the non-bot scan hit its page cap: last_human_commit is then the
     # oldest commit scanned, an upper bound on the real date.
     human_commit_is_bound: bool = False
@@ -230,11 +231,11 @@ class AuditRow:
     # The last human commit's subject recurs across many consumer repos: an
     # org-wide maintenance sweep, not work on this repo.
     human_commit_is_sweep: bool = False
-    days_since_commit: Optional[int] = None
-    days_since_human_commit: Optional[int] = None
+    days_since_commit: int | None = None
+    days_since_human_commit: int | None = None
     bucket: str = ""
     human_bucket: str = ""
-    open_prs: Optional[int] = None
+    open_prs: int | None = None
     # Titles of open PRs by a human, updated within ACTIVE_PR_DAYS of as-of.
     active_human_prs: list[str] = field(default_factory=list)
     # The subset of those that are not org-wide sweeps.
@@ -313,7 +314,7 @@ def manifest_blobs(entries: list[JsonObj]) -> list[tuple[str, str]]:
 # ---------------------------------------------------------------- matching
 
 
-def parse_uv_lock(text: str) -> Optional[ManifestMatch]:
+def parse_uv_lock(text: str) -> ManifestMatch | None:
     """The resolved SDK entry in a uv.lock, or None.
 
     A block whose source is ``editable = "."`` / ``virtual = "."`` is the repo
@@ -344,7 +345,7 @@ def _canonical(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
-def sdk_requirement(req: str) -> Optional[str]:
+def sdk_requirement(req: str) -> str | None:
     """The spec after the name if ``req`` is a requirement on the SDK, else None.
 
     Matches on the requirement's own distribution name, so a sibling package
@@ -446,7 +447,7 @@ def declared_requirements(path: str, text: str) -> list[str]:
     return requirements_txt_requirements(text)
 
 
-def parse_declaration(path: str, text: str) -> Optional[ManifestMatch]:
+def parse_declaration(path: str, text: str) -> ManifestMatch | None:
     """A direct SDK requirement in pyproject / requirements / setup files."""
     for req in declared_requirements(path, text):
         spec = sdk_requirement(req)
@@ -455,7 +456,7 @@ def parse_declaration(path: str, text: str) -> Optional[ManifestMatch]:
     return None
 
 
-def match_manifest(path: str, text: str) -> Optional[ManifestMatch]:
+def match_manifest(path: str, text: str) -> ManifestMatch | None:
     if path.rsplit("/", 1)[-1] == "uv.lock":
         m = parse_uv_lock(text)
     else:
@@ -565,8 +566,8 @@ def _subject(commit: JsonObj) -> str:
 
 @dataclass
 class CommitHistory:
-    last_commit: Optional[str] = None
-    last_human_commit: Optional[str] = None
+    last_commit: str | None = None
+    last_human_commit: str | None = None
     last_human_subject: str = ""
     # The scan hit its page cap without finding a human commit;
     # last_human_commit is the oldest commit seen, an upper bound.
@@ -583,8 +584,8 @@ def last_commits(
     """Last commit and last non-bot commit on the default branch."""
     if not repo.default_branch:
         return CommitHistory()
-    last_any: Optional[str] = None
-    oldest_seen: Optional[str] = None
+    last_any: str | None = None
+    oldest_seen: str | None = None
     for page in range(1, max_pages + 1):
         rc, out, err = run(
             [
@@ -625,9 +626,9 @@ def open_prs(
         "{totalCount pageInfo{hasNextPage endCursor}"
         " nodes{title updatedAt author{__typename login}}}}}"
     )
-    total: Optional[int] = None
+    total: int | None = None
     active: list[str] = []
-    after: Optional[str] = None
+    after: str | None = None
     while True:
         args = [
             "api",
@@ -688,14 +689,14 @@ def extends_fleet_preset(owner: str, repo: str, paths: list[str], run: RunFn) ->
     return False
 
 
-def days_between(iso: Optional[str], as_of: date) -> Optional[int]:
+def days_between(iso: str | None, as_of: date) -> int | None:
     if not iso:
         return None
-    d = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(timezone.utc)
+    d = datetime.fromisoformat(iso.replace("Z", "+00:00")).astimezone(UTC)
     return (as_of - d.date()).days
 
 
-def bucket_for(days: Optional[int]) -> str:
+def bucket_for(days: int | None) -> str:
     """<30, 30-60, 60-90, 90+. A repo with no qualifying commit is 90+: nothing
     has happened in it that we can see."""
     if days is None or days >= 90:
@@ -788,7 +789,7 @@ def audit_repo(
     as_of: date,
     bot_re: re.Pattern[str],
     run: RunFn,
-) -> Optional[AuditRow]:
+) -> AuditRow | None:
     matches, truncated, paths = find_sdk_manifests(owner, repo, run)
     # No match here is a complete answer even when ``truncated`` is set:
     # find_sdk_manifests walks a truncated tree directory by directory and
@@ -978,7 +979,7 @@ def render_markdown(rows: list[AuditRow], owner: str, as_of: date, scanned: int)
 # ---------------------------------------------------------------------- cli
 
 
-def main(argv: Optional[list[str]] = None, run: RunFn = _run_gh) -> int:
+def main(argv: list[str] | None = None, run: RunFn = _run_gh) -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n\n")[0])
     parser.add_argument("--owner", default="atlanhq")
     parser.add_argument(
@@ -1004,7 +1005,7 @@ def main(argv: Optional[list[str]] = None, run: RunFn = _run_gh) -> int:
     )
     args = parser.parse_args(argv)
 
-    as_of = args.as_of or datetime.now(timezone.utc).date()
+    as_of = args.as_of or datetime.now(UTC).date()
     retrying = make_retrying_run(run)
     try:
         rows, scanned = run_audit(

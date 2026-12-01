@@ -26,9 +26,10 @@ import dataclasses
 import logging
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Mapping
+from typing import TYPE_CHECKING
 
 from application_sdk import _deprecation
 from application_sdk.common.logger import lazy_logger
@@ -802,10 +803,9 @@ def _create_store_core(
         broken_fields = _find_broken_metadata_fields(raw_metadata, effective_secrets)
         if broken_fields:
             raise StorageBindingBrokenError(
-                "Dapr component '%s' has unresolvable metadata "
+                f"Dapr component '{name}' has unresolvable metadata "
                 "(template placeholders, or secretKeyRef entries absent from "
-                "both the fetched secret store and the environment): %s"
-                % (name, ", ".join(broken_fields)),
+                f"both the fetched secret store and the environment): {', '.join(broken_fields)}",
                 binding_name=name,
                 broken_fields=broken_fields,
             )

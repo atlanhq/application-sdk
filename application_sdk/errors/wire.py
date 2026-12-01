@@ -162,7 +162,7 @@ class FailureDetails(BaseModel):
         bad = secret_named_evidence_keys(v)
         if bad:
             raise ValueError(  # stdlib-interop: pydantic field_validator requires ValueError
-                "evidence keys may not use secret-named fields: %s" % sorted(bad)
+                f"evidence keys may not use secret-named fields: {sorted(bad)}"
             )
         return v
 
@@ -245,8 +245,8 @@ def register_wire_leaf(leaf: _LeafT) -> _LeafT:
     missing = _missing_rebuild_keywords(leaf)
     if missing:
         raise TypeError(  # stdlib-interop: programming error at import, before any AppError context exists
-            "%s.%s cannot be a wire leaf: its constructor does not take %s"
-            % (leaf.__module__, leaf.__qualname__, sorted(missing))
+            f"{leaf.__module__}.{leaf.__qualname__} cannot be a wire leaf: "
+            f"its constructor does not take {sorted(missing)}"
         )
     with _WIRE_LEAVES_LOCK:
         existing = _WIRE_LEAVES.get(leaf.code)
@@ -257,8 +257,8 @@ def register_wire_leaf(leaf: _LeafT) -> _LeafT:
             leaf.__qualname__,
         ):
             raise TypeError(  # stdlib-interop: programming error at import, before any AppError context exists
-                "wire code %r is already registered to %s.%s"
-                % (leaf.code, existing.__module__, existing.__qualname__)
+                f"wire code {leaf.code!r} is already registered to "
+                f"{existing.__module__}.{existing.__qualname__}"
             )
         _WIRE_LEAVES[leaf.code] = leaf
     return leaf

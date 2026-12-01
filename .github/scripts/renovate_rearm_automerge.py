@@ -53,9 +53,9 @@ import json
 import os
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
 from enum import Enum
-from typing import Callable, Optional
 
 from renovate_fleet_scan import _post_graphql
 
@@ -140,7 +140,7 @@ class Result:
     detail: str = ""
 
 
-def _load(path: str) -> Optional[dict]:
+def _load(path: str) -> dict | None:
     """Parse one JSON file, or None if it is missing or malformed."""
     try:
         with open(path, encoding="utf-8") as handle:
@@ -180,7 +180,7 @@ def candidates(out_dir: str) -> list[Candidate]:
     return found
 
 
-def merge_method(repo: dict) -> Optional[str]:
+def merge_method(repo: dict) -> str | None:
     """The method Renovate itself arms with: squash, else merge, else rebase.
 
     Mirrors ``initRepo`` in Renovate's GitHub platform, which picks the first
@@ -203,7 +203,7 @@ def _graphql_errors(response: dict) -> str:
     return "; ".join(str(e.get("message", e)) for e in errors)
 
 
-def _is_rate_limited(response: Optional[dict], text: str) -> bool:
+def _is_rate_limited(response: dict | None, text: str) -> bool:
     """Is this failure the App's budget running out, not a real refusal?
 
     GitHub signals it two ways. The primary GraphQL limit comes back as an
@@ -219,7 +219,7 @@ def _is_rate_limited(response: Optional[dict], text: str) -> bool:
     return "rate limit" in text.lower()
 
 
-def _failure(candidate: Candidate, response: Optional[dict], detail: str) -> Result:
+def _failure(candidate: Candidate, response: dict | None, detail: str) -> Result:
     outcome = (
         Outcome.RATE_LIMITED if _is_rate_limited(response, detail) else Outcome.ERROR
     )
@@ -320,9 +320,9 @@ def rearm(
 
 
 def main(
-    argv: Optional[list[str]] = None,
+    argv: list[str] | None = None,
     post: PostFn = _post_graphql,
-    run_index: Optional[int] = None,
+    run_index: int | None = None,
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(

@@ -327,7 +327,7 @@ wheels = [
 """
         times = bounded.lock_upload_times(text)
         assert times["boto3"] == datetime.datetime(
-            2026, 8, 14, 19, 24, 53, 290000, tzinfo=datetime.timezone.utc
+            2026, 8, 14, 19, 24, 53, 290000, tzinfo=datetime.UTC
         )
 
     def test_package_without_timestamps_is_absent(self):
@@ -335,19 +335,17 @@ wheels = [
 
 
 class TestRetentionCeilings:
-    CUTOFF = datetime.datetime(2026, 8, 8, tzinfo=datetime.timezone.utc)
+    CUTOFF = datetime.datetime(2026, 8, 8, tzinfo=datetime.UTC)
 
     def test_package_older_than_the_cutoff_needs_no_ceiling(self):
-        times = {"boto3": datetime.datetime(2026, 8, 1, tzinfo=datetime.timezone.utc)}
+        times = {"boto3": datetime.datetime(2026, 8, 1, tzinfo=datetime.UTC)}
         assert bounded.retention_ceilings(times, self.CUTOFF) == {}
 
     def test_package_inside_the_window_is_pinned_one_second_past_its_upload(self):
         # One second past, so uv can keep exactly that version and take nothing
         # newer.
         times = {
-            "boto3": datetime.datetime(
-                2026, 8, 14, 19, 24, 53, tzinfo=datetime.timezone.utc
-            )
+            "boto3": datetime.datetime(2026, 8, 14, 19, 24, 53, tzinfo=datetime.UTC)
         }
         assert bounded.retention_ceilings(times, self.CUTOFF) == {
             "boto3": "2026-08-14T19:24:54Z"
@@ -420,7 +418,7 @@ class TestHoldCeilings:
     def test_holds_at_the_locked_upload_whatever_its_age(self):
         # Far older than any window: a retention ceiling would emit nothing for
         # this, which would let the package move. A hold must still pin it.
-        old = datetime.datetime(2020, 1, 1, tzinfo=datetime.timezone.utc)
+        old = datetime.datetime(2020, 1, 1, tzinfo=datetime.UTC)
         assert bounded.hold_ceilings(
             {"atlan-application-sdk": old}, ["Atlan_Application_SDK"]
         ) == {"atlan-application-sdk": "2020-01-01T00:00:01Z"}
@@ -599,7 +597,7 @@ class TestMain:
         project = self._project(tmp_path, committed)
 
         fresh_upload = (
-            datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(hours=1)
+            datetime.datetime.now(datetime.UTC) - datetime.timedelta(hours=1)
         ).strftime("%Y-%m-%dT%H:%M:%SZ")
         (project / "uv.lock").write_text(
             'version = 1\n\n[[package]]\nname = "boto3"\nversion = "9.9.9"\n'
@@ -631,7 +629,7 @@ class TestMain:
         self, monkeypatch, tmp_path
     ):
         recent = (
-            datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(days=2)
+            datetime.datetime.now(datetime.UTC) - datetime.timedelta(days=2)
         ).strftime("%Y-%m-%dT%H:%M:%SZ")
         committed = (
             'version = 1\n\n[[package]]\nname = "boto3"\nversion = "1.43.72"\n'
@@ -1043,9 +1041,7 @@ class TestBaselineRef:
         )
 
     def _stamp(self, **delta: int) -> str:
-        moment = datetime.datetime.now(datetime.timezone.utc) - datetime.timedelta(
-            **delta
-        )
+        moment = datetime.datetime.now(datetime.UTC) - datetime.timedelta(**delta)
         return moment.strftime("%Y-%m-%dT%H:%M:%SZ")
 
     def test_head_as_baseline_neutralises_the_window_and_the_base_ref_does_not(

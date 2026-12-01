@@ -20,7 +20,7 @@ from collections.abc import (
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import (
+from typing import (  # noqa: UP035 — the typing aliases are under test here
     Annotated,
     Any,
     ClassVar,
@@ -737,17 +737,17 @@ class TestIsBackwardsCompatible:
         # typing compares unions as sets, so raw equality got this right; the
         # canonical form it now delegates to must keep it (FND-4685).
         class V1(Input):
-            value: Union[int, str] = 0
+            value: Union[int, str] = 0  # noqa: UP007
 
         class V2(Input):
-            value: Union[str, int] = 0
+            value: Union[str, int] = 0  # noqa: UP007
 
         assert _is_backwards_compatible(V1, V2) == (True, [])
 
     def test_annotated_typing_alias_to_builtin_is_compatible(self) -> None:
         # FND-4685: raw equality reported this as a break.
         class V1(Input):
-            ids: Annotated[List[int], MaxItems(3)] = Field(default_factory=list)
+            ids: Annotated[List[int], MaxItems(3)] = Field(default_factory=list)  # noqa: UP006
 
         class V2(Input):
             ids: Annotated[list[int], MaxItems(5)] = Field(default_factory=list)

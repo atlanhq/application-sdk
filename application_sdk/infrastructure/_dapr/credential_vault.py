@@ -275,8 +275,7 @@ class DaprCredentialVault:
         # Validate before interpolation to prevent path traversal.
         if not _SAFE_GUID_RE.match(credential_guid):
             raise CredentialVaultUnavailableError(
-                message="Invalid credential GUID — must match [a-zA-Z0-9_-]+: %r"
-                % credential_guid,
+                message=f"Invalid credential GUID — must match [a-zA-Z0-9_-]+: {credential_guid!r}",
                 credential_guid=credential_guid,
             )
 
@@ -342,19 +341,15 @@ class DaprCredentialVault:
 
         if saw_empty_reply:
             raise CredentialVaultUnavailableError(
-                message="No credential config read for GUID %s from upstream store "
-                "(empty reply within %d attempts over %.0fs)"
-                % (
-                    credential_guid,
-                    attempts,
-                    sum(_MISSING_CONFIG_RETRY_DELAYS_SECONDS),
-                ),
+                message=f"No credential config read for GUID {credential_guid} from upstream store "
+                f"(empty reply within {attempts} attempts over "
+                f"{sum(_MISSING_CONFIG_RETRY_DELAYS_SECONDS):.0f}s)",
                 credential_guid=credential_guid,
             )
         raise CredentialConfigNotFoundError(
-            message="No credential config found for GUID %s in upstream store "
-            "(object store answered not-found on %d attempts over %.0fs)"
-            % (credential_guid, attempts, sum(_MISSING_CONFIG_RETRY_DELAYS_SECONDS)),
+            message=f"No credential config found for GUID {credential_guid} in upstream store "
+            f"(object store answered not-found on {attempts} attempts over "
+            f"{sum(_MISSING_CONFIG_RETRY_DELAYS_SECONDS):.0f}s)",
             credential_guid=credential_guid,
         )
 

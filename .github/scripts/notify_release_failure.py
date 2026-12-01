@@ -25,7 +25,7 @@ import argparse
 import os
 import subprocess
 import sys
-from typing import Callable, Sequence
+from collections.abc import Callable, Sequence
 
 Runner = Callable[[Sequence[str], str], int]
 

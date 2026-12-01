@@ -47,14 +47,14 @@ def parse_tags(tags: str) -> list:
     return [line.strip() for line in tags.splitlines() if line.strip()]
 
 
-def group_by_repo(tags: list) -> "OrderedDict[str, list]":
+def group_by_repo(tags: list) -> OrderedDict[str, list]:
     """Map ``repo -> [full tag, ...]``, preserving first-seen repo order.
 
     A reference is ``<repo>:<tag>`` where the repo may itself contain a colon
     (a registry port, e.g. ``localhost:5000/x:1``), so the split is on the LAST
     colon — and only when it appears after the final ``/``.
     """
-    grouped: "OrderedDict[str, list]" = OrderedDict()
+    grouped: OrderedDict[str, list] = OrderedDict()
     for ref in tags:
         repo, sep, tag = ref.rpartition(":")
         if not sep or "/" in tag:

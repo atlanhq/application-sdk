@@ -26,7 +26,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any, Dict
+from typing import Any, Dict  # noqa: UP035 — the rendered `Dict[...]` form is under test
 
 import pytest
 
@@ -79,7 +79,7 @@ class _SampleClassWithGenericFirstArg:
 
     def __init__(
         self,
-        config: Dict[str, Any],
+        config: Dict[str, Any],  # noqa: UP006
         timeout_seconds: float = 1.0,
         retries: int = 3,
         label: str = "default",
@@ -133,7 +133,7 @@ class _FakeGriffeAlias:
 class _FakeGriffeModule:
     """A node in griffe's member graph, for walking it without loading the SDK."""
 
-    def __init__(self, members: Dict[str, Any]) -> None:
+    def __init__(self, members: dict[str, Any]) -> None:
         self.members = members
 
 
@@ -247,7 +247,7 @@ def test_truncate_signature_preserves_comma_bearing_generic_first_arg() -> None:
     """Regression: a naive split(",")[0] on the rendered string would cut
     `Dict[str, Any]` in half, producing an unbalanced-bracket signature."""
 
-    def fn(config: Dict[str, Any], b: str, c: float, d: int) -> None: ...
+    def fn(config: Dict[str, Any], b: str, c: float, d: int) -> None: ...  # noqa: UP006
 
     sig = _sig_of(fn)
     full = "prefix" + str(sig) + " # " + "x" * 100  # force well over 120 chars
@@ -503,7 +503,7 @@ def test_discover_public_modules_ignores_modules_without_all(
 # _rendered_as_contract
 # ---------------------------------------------------------------------------
 
-_CONTRACTS: Dict[str, Any] = {
+_CONTRACTS: dict[str, Any] = {
     "application_sdk.templates.contracts": [{"name": "UploadInput"}],
 }
 

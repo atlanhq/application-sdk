@@ -22,7 +22,7 @@ import json
 import select
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -436,7 +436,7 @@ def _live(status: str = "in_progress", created_at: str | None = None):
 #: A run that started at POSIX 900, i.e. just before the holders below acquire at
 #: 1000. Spelled as the ISO string GitHub actually returns.
 _RUN_STARTED_900 = (
-    datetime.fromtimestamp(900, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+    datetime.fromtimestamp(900, tz=UTC).isoformat().replace("+00:00", "Z")
 )
 
 

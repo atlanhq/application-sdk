@@ -141,7 +141,7 @@ if TYPE_CHECKING:
     from application_sdk.app.context import AppContext
 
 
-def _stamp_start_correlation(input_data: Any, context: "AppContext") -> str:
+def _stamp_start_correlation(input_data: Any, context: AppContext) -> str:
     """Resolve and stamp the correlation ID for a workflow start (CNCT-104).
 
     A caller-supplied ``input_data.correlation_id`` wins; otherwise the

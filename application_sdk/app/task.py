@@ -694,7 +694,7 @@ def task(
     # Only touched when the author declared one of the two, which keeps the
     # `application_sdk.execution` import out of the SDK's own import-time
     # decorations in `app/base.py` — see _validate_watchdog_declaration.
-    resolved_watchdog: "ProgressWatchdogMode | None" = None
+    resolved_watchdog: ProgressWatchdogMode | None = None
     resolved_no_progress: float | None = None
     if progress_watchdog is not None or max_no_progress_seconds is not None:
         resolved_watchdog, resolved_no_progress = _validate_watchdog_declaration(

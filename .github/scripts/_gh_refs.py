@@ -42,7 +42,7 @@ import os
 import subprocess
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 # Transport retry budget (transient curl / 5xx). Kept identical to the lease.
 _TRANSPORT_ATTEMPTS = 3
@@ -462,7 +462,7 @@ def _timestamp(value: object) -> float | None:
     except ValueError:
         return None
     if stamp.tzinfo is None:
-        stamp = stamp.replace(tzinfo=timezone.utc)
+        stamp = stamp.replace(tzinfo=UTC)
     return stamp.timestamp()
 
 

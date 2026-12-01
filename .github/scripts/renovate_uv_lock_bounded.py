@@ -243,9 +243,7 @@ def lock_upload_times(lock_text: str) -> dict[str, dt.datetime]:
                 parsed = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
             except ValueError:
                 continue
-            stamps.append(
-                parsed if parsed.tzinfo else parsed.replace(tzinfo=dt.timezone.utc)
-            )
+            stamps.append(parsed if parsed.tzinfo else parsed.replace(tzinfo=dt.UTC))
         if stamps:
             times[normalise(name)] = max(stamps)
     return times
@@ -264,7 +262,7 @@ def retention_ceilings(
     ceilings: dict[str, str] = {}
     for name, uploaded in upload_times.items():
         if uploaded > cutoff:
-            admit = (uploaded + dt.timedelta(seconds=1)).astimezone(dt.timezone.utc)
+            admit = (uploaded + dt.timedelta(seconds=1)).astimezone(dt.UTC)
             ceilings[name] = admit.strftime("%Y-%m-%dT%H:%M:%SZ")
     return ceilings
 
@@ -500,7 +498,7 @@ def blocked_by_floor(uv_stderr: str, floors: set[str]) -> list[str]:
     return sorted(mentioned & floors)
 
 
-def _version_key(version: str) -> "Version | None":
+def _version_key(version: str) -> Version | None:
     """Parse a PEP 440 version, or None when it does not parse.
 
     Structural, not textual: a leading-digits prefix reads ``0.62b1`` as ``0.62``
@@ -539,7 +537,7 @@ def hold_ceilings(
     for name in holds:
         uploaded = upload_times.get(normalise(name))
         if uploaded is not None:
-            admit = (uploaded + dt.timedelta(seconds=1)).astimezone(dt.timezone.utc)
+            admit = (uploaded + dt.timedelta(seconds=1)).astimezone(dt.UTC)
             ceilings[normalise(name)] = admit.strftime("%Y-%m-%dT%H:%M:%SZ")
     return ceilings
 
@@ -911,7 +909,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     before = lock_versions(baseline)
-    cutoff = dt.datetime.now(dt.timezone.utc) - window
+    cutoff = dt.datetime.now(dt.UTC) - window
     upload_times = lock_upload_times(baseline)
     ceilings = retention_ceilings(upload_times, cutoff)
 

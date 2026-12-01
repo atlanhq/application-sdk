@@ -46,9 +46,10 @@ quiet, are both worse than saying so.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Final, Iterator, Mapping, Sequence
+from typing import Final
 
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.validation.artifacts import (

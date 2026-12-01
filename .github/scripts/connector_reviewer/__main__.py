@@ -75,7 +75,7 @@ import argparse
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -343,7 +343,7 @@ def main(argv: list[str] | None = None) -> int:
             args.pr,
             own_run,
             jobs_of=gh.run_jobs,
-            now=datetime.now(timezone.utc),
+            now=datetime.now(UTC),
         )
         if busy:
             print(

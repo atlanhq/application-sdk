@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import math
 import warnings
-from typing import Optional
 
 import pytest
 from pydantic import BaseModel, create_model
@@ -273,7 +272,7 @@ class TestNonFiniteFloatsRoundTrip:
             f"_NonFinite{base.__name__}",
             __base__=base,
             x=(float, ...),
-            y=(Optional[float], None),
+            y=(float | None, None),
         )
         extra = {"id": "r-1"} if base is Record else {}
         original = model_cls(x=value, y=value, **extra)

@@ -138,7 +138,7 @@ import os
 import sys
 import urllib.error
 import urllib.request
-from typing import Callable, Optional
+from collections.abc import Callable
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
@@ -187,7 +187,7 @@ FOREIGN_ENGINES = frozenset({"renovate[bot]"})
 #     exclude-newer-span = "P3D"  # refusal: window-empty
 STAMP = "# refusal:"
 
-Fetch = Callable[[str, str, Optional[str]], object]
+Fetch = Callable[[str, str, str | None], object]
 
 
 def _request(token: str, url: str, method: str = "GET") -> object:
@@ -291,7 +291,7 @@ def is_tripwire(lock_text: str) -> bool:
     return "exclude-newer-span" in keys
 
 
-def refusal_reason(lock_text: str) -> Optional[str]:
+def refusal_reason(lock_text: str) -> str | None:
     """The stamped refusal reason in a lock's tripwire, or None.
 
     None covers three genuinely different cases that all mean "do not reap":
@@ -310,7 +310,7 @@ def refusal_reason(lock_text: str) -> Optional[str]:
     return None
 
 
-def lone_lock(files: list[str]) -> Optional[str]:
+def lone_lock(files: list[str]) -> str | None:
     """The path if ``files`` is exactly one ``uv.lock``, else None.
 
     Requiring a lone lock is what separates a refusal from an ordinary lock
@@ -322,7 +322,7 @@ def lone_lock(files: list[str]) -> Optional[str]:
     return None
 
 
-def is_foreign_engine(login: Optional[str]) -> bool:
+def is_foreign_engine(login: str | None) -> bool:
     """Did a Renovate engine that is not ours write this?
 
     ``None`` — GitHub could not resolve the commit to an account — is False, so
@@ -450,7 +450,7 @@ def find_foreign(
 
 def find_refusal(
     token: str, repo: str, fetch: Fetch = _request
-) -> Optional[tuple[dict, str]]:
+) -> tuple[dict, str] | None:
     """The open lock-maintenance PR on ``repo`` if it is a self-healing refusal.
 
     Still scoped to ``BRANCH``: a refusal stamp is written by the bounded-lock
@@ -496,7 +496,7 @@ def find_refusal(
 
 def find_prless_refusal(
     token: str, repo: str, fetch: Fetch = _request
-) -> Optional[tuple[dict, str]]:
+) -> tuple[dict, str] | None:
     """The lock branch on ``repo`` if it is a self-healing refusal with NO PR.
 
     The lock lane sets ``prCreation: status-success`` and the driver fails only

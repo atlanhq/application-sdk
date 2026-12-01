@@ -65,8 +65,9 @@ import os
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Optional
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -148,7 +149,7 @@ def default_branch(repo: str, gh: GhFn) -> str:
 
 def latest_artifact(
     repo: str, names: tuple, branch: str, gh: GhFn
-) -> Optional[dict[str, Any]]:
+) -> dict[str, Any] | None:
     """Newest non-expired artifact named one of ``names`` from a ``branch`` run.
 
     Queried by name rather than by listing the run history: a busy repo's PR
@@ -291,7 +292,7 @@ def all_failed(results: dict[str, dict[str, str]]) -> bool:
     )
 
 
-def main(argv: Optional[list] = None, gh: GhFn = run_gh_bounded) -> int:
+def main(argv: list | None = None, gh: GhFn = run_gh_bounded) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

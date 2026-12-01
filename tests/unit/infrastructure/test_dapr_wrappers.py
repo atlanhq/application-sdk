@@ -2,7 +2,7 @@
 
 import json
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 
@@ -876,7 +876,7 @@ class TestIsDaprComponentRegistered:
 
 _NON_JSON_VALUES = [
     pytest.param(
-        {"t": datetime(2026, 1, 1, tzinfo=timezone.utc)},
+        {"t": datetime(2026, 1, 1, tzinfo=UTC)},
         "$.t",
         "datetime",
         id="datetime",

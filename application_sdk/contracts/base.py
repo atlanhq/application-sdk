@@ -890,7 +890,7 @@ def _collection_kind(field_type: object) -> str | None:
         return None
     # Bare ``tuple`` and ``typing.Tuple`` mean ``tuple[Any, ...]``; ``tuple[()]``
     # also has no args but is fixed at zero items.
-    variadic = field_type in (tuple, typing.Tuple) or Ellipsis in get_args(field_type)
+    variadic = field_type in (tuple, typing.Tuple) or Ellipsis in get_args(field_type)  # noqa: UP006 — the bare alias, compared by identity
     if origin is tuple and not variadic:
         return None
     return origin.__name__

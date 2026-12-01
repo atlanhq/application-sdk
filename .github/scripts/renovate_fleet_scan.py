@@ -36,9 +36,9 @@ import sys
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Callable, Optional
 
 GRAPHQL_URL = "https://api.github.com/graphql"
 
@@ -138,12 +138,12 @@ class RateLimitedError(RuntimeError):
     as before; only the retry loop looks closer.
     """
 
-    def __init__(self, message: str, retry_after: Optional[float]) -> None:
+    def __init__(self, message: str, retry_after: float | None) -> None:
         super().__init__(message)
         self.retry_after = retry_after
 
 
-def _rate_limit_hint(headers, now: float) -> Optional[float]:
+def _rate_limit_hint(headers, now: float) -> float | None:
     """Seconds GitHub asked us to wait, from the response headers, or None."""
     if headers is None:
         return None
@@ -226,7 +226,7 @@ reviews(first: 50) {
 PostFn = Callable[[str, dict], dict]
 
 
-def resolve_scope(org: str, repo: Optional[str]) -> str:
+def resolve_scope(org: str, repo: str | None) -> str:
     """Single-repo mode (repo set) scopes to that repo; otherwise scope to the whole org."""
     return f"repo:{repo}" if repo else f"org:{org}"
 
@@ -247,8 +247,8 @@ def build_search_query(scope: str, author: str, extra: str) -> str:
 def build_graphql_payload(
     search_query: str,
     fields: str,
-    after: Optional[str],
-    page_size: Optional[int] = None,
+    after: str | None,
+    page_size: int | None = None,
 ) -> dict:
     # Defaults to the module-level PAGE_SIZE so existing callers and tests keep
     # working; fetch_all_prs passes the size matched to its field set.
@@ -394,13 +394,13 @@ def fetch_all_prs(
     search_query: str,
     fields: str,
     post: PostFn = _post_graphql,
-    page_size: Optional[int] = None,
+    page_size: int | None = None,
 ) -> list[dict]:
     """Paginate a GraphQL PR search to completion. Raises on a GraphQL 'errors' response,
     or if the result was silently truncated by the search API's ~1000-item hard cap."""
     nodes: list[dict] = []
-    issue_count: Optional[int] = None
-    after: Optional[str] = None
+    issue_count: int | None = None
+    after: str | None = None
     for _ in range(MAX_PAGES):
         payload = build_graphql_payload(search_query, fields, after, page_size)
         data = post(token, payload)
@@ -462,7 +462,7 @@ def fetch_prs_by_author(
     extra: str,
     fields: str,
     post: PostFn = _post_graphql,
-    page_size: Optional[int] = None,
+    page_size: int | None = None,
 ) -> list[dict]:
     """Run the search once per Renovate author and concatenate the results.
 
@@ -506,7 +506,7 @@ def fetch_prs_by_author(
 
 
 def merged_date_windows(
-    since: str, until: Optional[str] = None, window_days: int = MERGED_WINDOW_DAYS
+    since: str, until: str | None = None, window_days: int = MERGED_WINDOW_DAYS
 ) -> list[str]:
     """Split [since, until] into non-overlapping `merged:A..B` search filters.
 
@@ -538,9 +538,9 @@ def fetch_merged_prs(
     since: str,
     fields: str,
     post: PostFn = _post_graphql,
-    page_size: Optional[int] = None,
+    page_size: int | None = None,
     window_days: int = MERGED_WINDOW_DAYS,
-    until: Optional[str] = None,
+    until: str | None = None,
 ) -> list[dict]:
     """Merged PRs over [since, today], queried one date window at a time.
 
@@ -632,7 +632,7 @@ def _has_failing_check(pr: dict) -> bool:
     )
 
 
-def lock_refusal_candidate(pr: dict) -> Optional[str]:
+def lock_refusal_candidate(pr: dict) -> str | None:
     """Path of the uv.lock worth fetching for this PR, or None.
 
     The bounded-lock refusal signal (FND-782) needs the branch's lock *contents*,
@@ -703,7 +703,7 @@ def fetch_lock_texts(token: str, prs: list[dict], post: PostFn = _post_graphql) 
     return fetched
 
 
-def normalize_open_pr(pr: dict, repo_modes: Optional[dict] = None) -> dict:
+def normalize_open_pr(pr: dict, repo_modes: dict | None = None) -> dict:
     """Map a GraphQL PullRequest node to the `gh pr list --json ...` shape renovate-scan expects.
 
     ``repo_modes`` is discovery's {repo: 'auto'|'soft'|'unknown'} map (see
@@ -782,7 +782,7 @@ def slug_for(repo: str) -> str:
 
 
 def write_repo_files(
-    grouped: dict[str, list[dict]], out_dir: Path, known_repos: Optional[list[str]]
+    grouped: dict[str, list[dict]], out_dir: Path, known_repos: list[str] | None
 ) -> None:
     """Write one <slug>.json per repo in `known_repos`.
 
@@ -822,10 +822,10 @@ def run(
     since: str,
     open_dir: Path,
     merged_dir: Path,
-    known_repos: Optional[list[str]],
+    known_repos: list[str] | None,
     token: str,
     post: PostFn = _post_graphql,
-    repo_modes: Optional[dict[str, str]] = None,
+    repo_modes: dict[str, str] | None = None,
     merged_window_days: int = MERGED_WINDOW_DAYS,
 ) -> tuple[dict[str, list[dict]], dict[str, list[dict]]]:
     # Sliced per author and paged at a size the API can actually serve — see
@@ -866,7 +866,7 @@ def run(
     return open_grouped, merged_grouped
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
@@ -935,7 +935,7 @@ def main(argv: Optional[list[str]] = None) -> int:
 
     # None means "no scope passed"; an empty list means "the scope is empty".
     # write_repo_files treats them differently and must not see them merged.
-    known_repos: Optional[list[str]] = None
+    known_repos: list[str] | None = None
     if args.known_repos_file and args.known_repos_file.exists():
         known_repos = json.loads(args.known_repos_file.read_text())
 

@@ -1,8 +1,8 @@
 """Mock wrappers with call-tracking for unit tests."""
 
 import uuid
-from collections.abc import Awaitable
-from typing import Any, Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 import orjson
 from typing_extensions import deprecated

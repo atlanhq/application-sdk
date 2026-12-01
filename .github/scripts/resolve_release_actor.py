@@ -65,7 +65,7 @@ import argparse
 import json
 import subprocess
 import sys
-from typing import Callable
+from collections.abc import Callable
 
 PUSH_EVENT = "push"
 RELEASE_EVENT = "release"

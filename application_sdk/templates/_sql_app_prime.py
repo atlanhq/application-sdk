@@ -228,8 +228,7 @@ class _SqlPrimeAuthMixin(_SqlEntityIOMixin):
                     failure = None
                     outcome = (
                         "falling back to error_type/error_message classification "
-                        "(degraded verdict also refused: %s)"
-                        % redacted_validation_reason(degrade_error)
+                        f"(degraded verdict also refused: {redacted_validation_reason(degrade_error)})"
                     )
                 logger.warning(
                     "Could not serialise the prime failure verdict (%s) as-is; %s. %s",

@@ -229,7 +229,7 @@ class TestTransientRetries:
             def read(self) -> bytes:
                 return payload
 
-            def __enter__(self) -> "_Response":
+            def __enter__(self) -> _Response:
                 return self
 
             def __exit__(self, *exc: object) -> bool:
@@ -386,7 +386,7 @@ class TestConfigmapAsksPastTheCache:
             def read(self) -> bytes:
                 return b'{"ok": true}'
 
-            def __enter__(self) -> "_Response":
+            def __enter__(self) -> _Response:
                 return self
 
             def __exit__(self, *exc: object) -> bool:

@@ -13,7 +13,7 @@ import importlib.util
 import json
 import subprocess
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -44,7 +44,7 @@ OTHER = "51c160b06a2a350289c7d779f4ab887503f98685"
 APP_TOKEN = "app-token"
 PAT = "pat-atlan-ci"
 
-NOW = datetime(2026, 8, 17, 12, 0, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 8, 17, 12, 0, 0, tzinfo=UTC)
 OLD = "2026-08-17T11:00:00Z"  # an hour before NOW
 RECENT = (
     "2026-08-17T11:59:00Z"  # a minute before NOW — its own run may still be in flight
@@ -830,9 +830,7 @@ def test_lens_prefilter_keeps_only_green_heads():
 
 def _a_minute_ago() -> str:
     """`main()` reads the real clock, so "recent" has to be relative to it."""
-    return (datetime.now(timezone.utc) - timedelta(minutes=1)).strftime(
-        "%Y-%m-%dT%H:%M:%SZ"
-    )
+    return (datetime.now(UTC) - timedelta(minutes=1)).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def _use_source(monkeypatch, source) -> None:

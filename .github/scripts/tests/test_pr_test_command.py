@@ -26,9 +26,10 @@ from __future__ import annotations
 
 import json
 import subprocess
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 from unittest import mock
 
 import bump_pr_opt_in
@@ -588,7 +589,7 @@ def _iso(minute: int) -> str:
 
 
 def _at(minute: int) -> datetime:
-    return datetime(2026, 10, 13, 12, minute, tzinfo=timezone.utc)
+    return datetime(2026, 10, 13, 12, minute, tzinfo=UTC)
 
 
 class FakeApi:

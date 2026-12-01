@@ -704,7 +704,7 @@ def bound_by_outcome(
 
 def calibrate(
     found: list[Finding],
-    limits: "AgentLimits",
+    limits: AgentLimits,
     ws: Workspace | None = None,
     added: PRAdditions | None = None,
 ) -> tuple[list[Finding], list[str]]:

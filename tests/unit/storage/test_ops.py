@@ -15,7 +15,7 @@ import enum
 import hashlib
 import math
 import os
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -587,9 +587,7 @@ class TestPutJson:
     @pytest.mark.parametrize(
         ("value", "path"),
         [
-            pytest.param(
-                {"t": datetime(2026, 1, 1, tzinfo=timezone.utc)}, "$.t", id="datetime"
-            ),
+            pytest.param({"t": datetime(2026, 1, 1, tzinfo=UTC)}, "$.t", id="datetime"),
             pytest.param({"d": Decimal("1.5")}, "$.d", id="decimal"),
             pytest.param({"ratio": math.nan}, "$.ratio", id="nan"),
             pytest.param({"pairs": [("a", math.inf)]}, "$.pairs[0][1]", id="in-tuple"),

@@ -17,7 +17,7 @@ import math
 import re
 import sys
 import time
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from urllib.error import URLError
@@ -3472,7 +3472,7 @@ def test_round_cap_defaults_to_five():
 # ---- one review per PR at a time -------------------------------------------------------------------------------
 
 
-_NOW = datetime(2026, 1, 1, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
 
 
 def _run(i, status="in_progress", pr=7):
@@ -3616,7 +3616,7 @@ def test_cli_drops_a_request_while_another_review_runs(monkeypatch: pytest.Monke
             return [
                 {
                     "status": "in_progress",
-                    "started_at": datetime.now(timezone.utc).isoformat(),
+                    "started_at": datetime.now(UTC).isoformat(),
                 }
             ]
 
@@ -11447,9 +11447,7 @@ def _history(
 
 @pytest.fixture
 def frozen_now(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(
-        facts_mod, "_now", lambda: datetime(2026, 11, 23, tzinfo=timezone.utc)
-    )
+    monkeypatch.setattr(facts_mod, "_now", lambda: datetime(2026, 11, 23, tzinfo=UTC))
 
 
 def test_lines_a_recent_commit_removed_and_the_pr_restores_are_a_fact(frozen_now: None):
@@ -15745,21 +15743,21 @@ def test_the_api_package_alone_resolves_to_the_same_release_tag():
 # A pyproject.toml shaped like a server package that pins an Atlan SDK which
 # does not ship from application-sdk, by a direct git reference (so it is in no
 # uv.lock): the shape a replayed pull request had.
-_SERVER_PYPROJECT = """\
+_SERVER_PYPROJECT = f"""\
 [project]
 name = "atlan-example-server"
 version = "0.1.0"
 dependencies = [
-    "atlan-server-sdk[sql,aws] @ git+https://github.com/atlanhq/server-sdk.git@{sha}",
+    "atlan-server-sdk[sql,aws] @ git+https://github.com/atlanhq/server-sdk.git@{_SHA_HEAD}",
     "pymysql>=1.1.1",
 ]
 
 [project.optional-dependencies]
 workflow = [
-    "atlan-server-sdk[workflow] @ git+https://github.com/atlanhq/server-sdk.git@{sha}",
+    "atlan-server-sdk[workflow] @ git+https://github.com/atlanhq/server-sdk.git@{_SHA_HEAD}",
 ]
 dev = ["atlan-application-sdk-conformance>=0.17.0"]
-""".format(sha=_SHA_HEAD)
+"""
 
 
 def test_an_atlan_sdk_that_does_not_ship_from_application_sdk_is_named():

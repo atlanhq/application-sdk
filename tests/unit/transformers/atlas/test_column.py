@@ -1,6 +1,6 @@
 import json
 import os
-from typing import Any, Dict, List
+from typing import Any
 
 import pytest
 
@@ -40,13 +40,13 @@ def resources_dir():
 
 
 @pytest.fixture
-def raw_data(resources_dir: str) -> Dict[str, Any]:
+def raw_data(resources_dir: str) -> dict[str, Any]:
     with open(os.path.join(resources_dir, "raw_columns.json")) as f:
         return json.load(f)
 
 
 @pytest.fixture
-def expected_data(resources_dir: str) -> Dict[str, Any]:
+def expected_data(resources_dir: str) -> dict[str, Any]:
     with open(os.path.join(resources_dir, "transformed_columns.json")) as f:
         return json.load(f)
 
@@ -57,9 +57,9 @@ def transformer():
 
 
 def assert_attributes(
-    transformed_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
-    attributes: List[str],
+    transformed_data: dict[str, Any],
+    expected_data: dict[str, Any],
+    attributes: list[str],
     is_custom: bool = False,
 ):
     attr_type = "customAttributes" if is_custom else "attributes"
@@ -76,8 +76,8 @@ def assert_attributes(
 
 def test_regular_column_transformation(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
+    raw_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ):
     """Test the transformation of regular table columns"""
 
@@ -115,8 +115,8 @@ def test_regular_column_transformation(
 
 def test_view_column_transformation(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
+    raw_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ):
     """Test the transformation of view columns"""
 
@@ -145,8 +145,8 @@ def test_view_column_transformation(
 
 def test_materialized_view_column_transformation(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
+    raw_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ):
     """Test the transformation of materialized view columns"""
 
@@ -179,8 +179,8 @@ def test_materialized_view_column_transformation(
 
 def test_column_with_view_parent(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
+    raw_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ):
     """Test column transformation with custom attributes"""
 
@@ -222,8 +222,8 @@ def test_column_with_view_parent(
 
 def test_column_with_materialized_view_parent(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
+    raw_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ):
     """Test column transformation with custom attributes"""
 
@@ -268,8 +268,8 @@ def test_column_with_materialized_view_parent(
 
 def test_column_with_foreign_table_parent(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
+    raw_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ):
     """Test column transformation with custom attributes"""
 
@@ -310,8 +310,8 @@ def test_column_with_foreign_table_parent(
 
 def test_column_with_partitioned_table_parent(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
+    raw_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ):
     """Test column transformation with custom attributes"""
 
@@ -356,8 +356,8 @@ def test_column_with_partitioned_table_parent(
 
 def test_column_variation_1(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
+    raw_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ):
     """Test column transformation with custom attributes"""
 
@@ -398,8 +398,8 @@ def test_column_variation_1(
 
 def test_column_variation_2(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
+    raw_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ):
     """Test column transformation with custom attributes"""
 
@@ -440,8 +440,8 @@ def test_column_variation_2(
 
 def test_column_with_custom_attributes(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
+    raw_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ):
     """Test column transformation with custom attributes"""
 

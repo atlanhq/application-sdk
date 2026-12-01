@@ -83,8 +83,8 @@ import json
 import subprocess
 import sys
 import time
+from collections.abc import Callable
 from datetime import datetime
-from typing import Callable
 
 RunFn = Callable[[list], str]
 

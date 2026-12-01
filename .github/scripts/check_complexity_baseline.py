@@ -57,8 +57,9 @@ import subprocess
 import sys
 import tempfile
 from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path, PurePosixPath
-from typing import Callable, Mapping, Sequence, cast
+from typing import cast
 
 # Run as a script, so its own directory is sys.path[0] and this resolves. The
 # base-revision git handling is shared with the other ratchets (FND-4987:

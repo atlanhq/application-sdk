@@ -66,7 +66,7 @@ class _FakeDaprSidecar:
         self.base_url = f"http://127.0.0.1:{self._server.server_port}"
         self._thread = threading.Thread(target=self._server.serve_forever, daemon=True)
 
-    def __enter__(self) -> "_FakeDaprSidecar":
+    def __enter__(self) -> _FakeDaprSidecar:
         self._thread.start()
         return self
 

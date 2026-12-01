@@ -14,13 +14,12 @@ import os
 import shutil
 import tempfile
 import time
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from typing import (
     TYPE_CHECKING,
     ParamSpec,
-    Sequence,
     TypeVar,
 )
 
@@ -98,7 +97,7 @@ _T = TypeVar("_T")
 _P = ParamSpec("_P")
 
 
-def _resolve_transformed_target(local_path: str) -> "Path | None":
+def _resolve_transformed_target(local_path: str) -> Path | None:
     """Locate the ``transformed/`` asset subtree under ``local_path``, if any.
 
     Returns the path to validate, or ``None`` when there is nothing to validate
@@ -234,7 +233,7 @@ async def _warn_on_invalid_transformed_assets(
     app_name: str,
     *,
     not_local: Sequence[str] = (),
-    creation_rules: "frozenset[AssetCreationRules]" = frozenset(),
+    creation_rules: frozenset[AssetCreationRules] = frozenset(),
 ) -> None:
     """Best-effort, warn-only validation of transformed asset NDJSON before upload.
 
@@ -444,8 +443,8 @@ _TransferOutput = TypeVar("_TransferOutput", UploadOutput, DownloadOutput)
 
 def _tag_ref_store(
     out: _TransferOutput,
-    store: "ObjectStore",
-    deployment: "ObjectStore | None",
+    store: ObjectStore,
+    deployment: ObjectStore | None,
 ) -> _TransferOutput:
     """Record on *out*'s ref which store its bytes are in.
 

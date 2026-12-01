@@ -91,6 +91,21 @@ This document outlines the development standards for the Application SDK, includ
     - Inside `run()`, use `application_sdk.app.now()` instead; both of the
       above are non-deterministic there and the workflow sandbox refuses them.
 
+- **Syntax and Defaults**
+    - Write for the oldest Python in `requires-python` (3.11): `X | None`, not
+      `Optional[X]`; `list[int]`, not `typing.List[int]`; `collections.abc`
+      for `Callable`, `Iterator` and the rest; f-strings, not `%`. Ruff `UP`
+      enforces this. `UP042` (`(str, Enum)` to `StrEnum`) is not selected: it
+      changes what `str()` and `format()` return for a member, and those
+      strings reach the wire.
+    - Where a test exercises the `typing` spelling itself (a canonical form, a
+      compatibility check), keep it and mark the line `# noqa: UP006` /
+      `UP007` / `UP045`.
+    - No mutable argument default (`def f(headers: dict = {})`): the one dict
+      is shared by every call that omits the argument, so a write through one
+      instance shows up in the next. Default to `None` and build the value
+      inside. Ruff `B006` enforces this.
+
 - **Testing Standards**
     - Testing standards are defined in [testing.md](testing.md)
 

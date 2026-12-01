@@ -57,7 +57,7 @@ import re
 import subprocess
 import sys
 import time
-from typing import Callable
+from collections.abc import Callable
 
 RunFn = Callable[[list], str]
 ClockFn = Callable[[], float]
