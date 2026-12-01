@@ -1059,7 +1059,15 @@ def run(
     # A file left unread that a failed bundle was to read is still unread: a
     # failed `/lens large-files` retry must not clear it. Its head may already
     # count as reviewed, so the marker is also what lets the next request retry it.
-    for p in failed_paths:
+    # So is one whose bundle never made a tool call (`empty_turns`): nothing shows
+    # it read the file, and its 0 findings must not approve it.
+    unanswered = [
+        p
+        for b in res.bundles
+        if b.stop == "empty_turns"
+        for p in bundle_paths.get(b.label, [])
+    ]
+    for p in [*failed_paths, *unanswered]:
         if p in prior_unread:
             state.unread.setdefault(p, prior_unread[p])
     # Spend is always booked. But a round in which part of the review did not

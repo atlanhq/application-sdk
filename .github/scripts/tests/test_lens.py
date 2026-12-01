@@ -10622,3 +10622,34 @@ def test_a_deleted_file_too_large_to_read_is_unread_and_offers_large_files():
     assert "comment `/lens large-files`" in review_mod.render_summary(res)
     st.unread = {"old.py": "deleted, 6001 lines: too large to line-review"}
     assert "large-files`" not in review_mod.render_summary(res)  # past the ceiling
+
+
+def test_an_unanswered_large_files_retry_leaves_the_file_unread(repo: Path):
+    """F-b0a19c: the opt-in selects the unread file; if the model then answers in
+    prose and never calls a tool (`empty_turns`), nothing shows it read the
+    file. It stays unread: never green, never approved."""
+    gh = _big_pr()
+    run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=RuleSet([], {}),
+        client_factory=_factory(_clean_script()),
+    )
+    prose = Script(*[response(content="looks fine to me")] * 10)
+    res = run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=RuleSet([], {}),
+        client_factory=_factory(prose),
+        large_files=True,
+    )
+    assert res.mode == "retry"
+    assert [b.stop for b in res.bundles] == ["empty_turns"]
+    assert res.state is not None
+    assert res.state.unread == {BIG_PATH: "over 1500 changed lines"}
+    assert gh.statuses[-1]["state"] == "error"
+    assert approve_mod.decision_for(res)["action"] == "withdraw"
