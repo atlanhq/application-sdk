@@ -41,6 +41,8 @@ fails is reported as unknown, still with the SHA and restore command.
 from __future__ import annotations
 
 import argparse
+import html
+import shlex
 import sys
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -249,7 +251,22 @@ def branch_exists(repo: str, branch: str) -> bool:
 
 
 def _restore(c: Candidate) -> str:
-    return f"git push origin {c.sha}:refs/heads/{c.name}"
+    """The command that recreates a deleted branch, safe to paste into a shell.
+
+    A branch name is chosen by anyone who can push, and ``x$(id)`` is a valid
+    one: the refspec is shell-quoted so a copied command runs ``git push`` and
+    nothing else.
+    """
+    return f"git push origin {shlex.quote(f'{c.sha}:refs/heads/{c.name}')}"
+
+
+def _code(text: str) -> str:
+    """``text`` as inline code in a Markdown table cell.
+
+    ``<code>`` with HTML escaping, not backticks: a branch name may itself hold
+    a backtick or a ``|``, which would end the code span or split the cell.
+    """
+    return f"<code>{html.escape(text).replace('|', '&#124;')}</code>"
 
 
 def run(repo: str, days: int, max_deletions: int, dry_run: bool, now: datetime) -> int:
@@ -296,7 +313,9 @@ def run(repo: str, days: int, max_deletions: int, dry_run: bool, now: datetime) 
         print(f"deleted {line}; restore: {_restore(c)}", flush=True)
 
     rows = "\n".join(
-        f"| `{c.name}` | `{c.sha}` | {c.committed_at:%Y-%m-%d} |" for c in done
+        f"| {_code(c.name)} | {_code(c.sha)} | {c.committed_at:%Y-%m-%d} "
+        f"| {_code(_restore(c))} |"
+        for c in done
     )
     summary = [
         f"## Stale branches ({'dry run' if dry_run else 'live'})",
@@ -307,13 +326,12 @@ def run(repo: str, days: int, max_deletions: int, dry_run: bool, now: datetime) 
     if done:
         summary += [
             "",
-            "| Branch | Head SHA | Last commit |",
-            "| --- | --- | --- |",
+            "| Branch | Head SHA | Last commit | Restore |",
+            "| --- | --- | --- | --- |",
             rows,
         ]
-        summary += ["", "Restore one with `git push origin <sha>:refs/heads/<branch>`."]
     if failed:
-        summary += ["", "Failed to delete:", *(f"- `{f}`" for f in failed)]
+        summary += ["", "Failed to delete:", *(f"- {_code(f)}" for f in failed)]
     append_summary("\n".join(summary) + "\n")
     return 1 if failed else 0
 

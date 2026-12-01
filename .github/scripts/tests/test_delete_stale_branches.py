@@ -8,10 +8,12 @@ case where it is the only thing standing between the branch and deletion.
 from __future__ import annotations
 
 import json
+import shlex
 import subprocess
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from urllib.parse import unquote
 
 import _gh
 import delete_stale_branches as mod
@@ -99,7 +101,7 @@ class FakeGitHub:
             ]
             return _ok([page])
         if path.startswith(f"repos/{REPO}/branches/"):
-            name = path.split("/branches/", 1)[1].replace("%23", "#")
+            name = unquote(path.split("/branches/", 1)[1])
             if name in self.readback_fails:
                 return _fail(502)
             if name not in self.branches:
@@ -113,7 +115,7 @@ class FakeGitHub:
             return _ok({"commit": {"committer": {"date": date}}})
         if path.startswith(f"repos/{REPO}/rules/branches/"):
             name = path.split("/rules/branches/", 1)[1].split("?", 1)[0]
-            name = name.replace("%23", "#")
+            name = unquote(name)
             blocked = self.branches[name][3]
             rules = [{"type": "deletion"}] if blocked else [{"type": "creation"}]
             return _ok([rules])
@@ -163,8 +165,8 @@ def test_deletes_only_branches_that_pass_every_check(
     assert _run(fake, monkeypatch) == 0
     assert fake.deleted == ["stale"]
     text = summary.read_text()
-    assert "`stale` | `s-stale`" in text
-    assert "git push origin <sha>:refs/heads/<branch>" in text
+    assert "<code>stale</code> | <code>s-stale</code>" in text
+    assert "git push origin s-stale:refs/heads/stale" in text
 
 
 def test_renovate_and_release_branches_are_kept_and_dependabot_ones_are_not(
@@ -339,8 +341,8 @@ def test_a_branch_pushed_to_after_the_checks_is_not_deleted(
     assert fake.deleted == ["b"]
     assert "a" in fake.branches
     text = summary.read_text()
-    assert "`a @ s1 (not deleted)`" in text
-    assert "`b` | `s2`" in text
+    assert "<code>a @ s1 (not deleted)</code>" in text
+    assert "<code>b</code> | <code>s2</code>" in text
 
 
 def test_a_lost_reply_for_a_landed_delete_is_logged_with_its_sha(
@@ -352,7 +354,7 @@ def test_a_lost_reply_for_a_landed_delete_is_logged_with_its_sha(
     assert _run(fake, monkeypatch) == 0
     out = capsys.readouterr().out
     assert "restore: git push origin s1:refs/heads/a" in out
-    assert "`a` | `s1`" in summary.read_text()
+    assert "<code>a</code> | <code>s1</code>" in summary.read_text()
 
 
 def test_an_unknown_outcome_still_logs_the_restore_command(
@@ -365,7 +367,7 @@ def test_an_unknown_outcome_still_logs_the_restore_command(
     )
     assert _run(fake, monkeypatch) == 1
     assert "restore: git push origin s1:refs/heads/a" in capsys.readouterr().out
-    assert "`a @ s1 (outcome unknown)`" in summary.read_text()
+    assert "<code>a @ s1 (outcome unknown)</code>" in summary.read_text()
 
 
 def test_dry_run_reads_no_repository_id(
@@ -374,6 +376,22 @@ def test_dry_run_reads_no_repository_id(
     fake = FakeGitHub(branches={"stale": ("s1", False, OLD, False)})
     _run(fake, monkeypatch, dry_run=True)
     assert not any(c[1:3] == ["api", "graphql"] for c in fake.calls)
+
+
+def test_restore_command_is_shell_quoted(
+    monkeypatch: pytest.MonkeyPatch, summary: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """F-021209: a branch named to run a command must not run it when its
+    logged restore command is pasted into a shell."""
+    name = "x$(id)`a|b`"
+    fake = FakeGitHub(branches={name: ("s1", False, OLD, False)})
+    _run(fake, monkeypatch)
+    out = capsys.readouterr().out
+    command = out.split("restore: ", 1)[1].splitlines()[0]
+    assert shlex.split(command) == ["git", "push", "origin", f"s1:refs/heads/{name}"]
+    assert "'s1:refs/heads/x$(id)`a|b`'" in command
+    text = summary.read_text()
+    assert "<code>x$(id)`a&#124;b`</code>" in text
 
 
 @pytest.mark.parametrize(
