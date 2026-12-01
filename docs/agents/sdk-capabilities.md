@@ -19,7 +19,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 75 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 60 |
-| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 242 |
+| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 243 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
@@ -2118,6 +2118,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `interrupt_on_cancel(conn: DuckDBPyConnection) -> AbstractContextManager[None]`
 - **Summary:** Within the block, interrupt *conn*'s query if this ``run_in_thread`` call is abandoned.
 - **Defined in:** `application_sdk/common/incremental/storage/duckdb_utils.py`
+
+#### `is_sdr_worker`
+
+- **Import:** `from application_sdk.common.atomic import is_sdr_worker`
+- **Signature:** `is_sdr_worker() -> bool`
+- **Summary:** Whether this worker is a Self-Deployed Runtime agent: the secret store,
+- **Defined in:** `application_sdk/common/atomic.py`
 
 #### `iter_scope_table_qns`
 
