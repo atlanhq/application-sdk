@@ -435,7 +435,7 @@ A client-side cancel is the second line of defence. The first is a server-side s
 
 ## FileReference: Passing Large Data Between Tasks
 
-Temporal has a ~2 MB payload limit. A task whose result encodes larger fails with `PayloadsTooLarge` before the result is uploaded; the worker checks it against the limit the server reports, and the SDK makes that failure final, since a retry would return the same oversized result. When the failing result holds `FileReference`s the SDK already uploaded, the SDK runs that size check itself, against the same limit, and deletes those uploads first; it does the same when the result fails to decode into the task's declared output type. Use `FileReference` for large data:
+Temporal has a ~2 MB payload limit. A task whose result encodes larger fails with `PayloadsTooLarge` before the result is uploaded; the worker checks it against the limit the server reports, and the SDK makes that failure final, since a retry would return the same oversized result. Use `FileReference` for large data:
 
 ```python
 from application_sdk.contracts import FileReference
