@@ -279,15 +279,6 @@ class TestDaprSecretStore:
                 "couldn't get secret: operation error Secrets Manager: "
                 "GetSecretValue, https response error StatusCode: 400, "
                 "RequestID: 00000000-0000-0000-0000-000000000000, api error "
-                "AccessDeniedException: User: arn:aws:sts::000000000000:"
-                "assumed-role/example-role/example is not authorized to "
-                "perform: secretsmanager:GetSecretValue on resource: db/creds",
-                id="access-denied",
-            ),
-            pytest.param(
-                "couldn't get secret: operation error Secrets Manager: "
-                "GetSecretValue, https response error StatusCode: 400, "
-                "RequestID: 00000000-0000-0000-0000-000000000000, api error "
                 "DecryptionFailure: Access to KMS is not allowed",
                 id="kms",
             ),
@@ -301,9 +292,10 @@ class TestDaprSecretStore:
     async def test_err_secret_get_store_failure_is_retryable_store_error(
         self, backend_error: str
     ):
-        """FND-4077: a throttled / denied / KMS ``ERR_SECRET_GET`` is the store
-        failing, not the key being absent — a retryable ``SecretStoreError``
-        carrying the cause, never ``SecretNotFoundError``."""
+        """A throttled or KMS ``ERR_SECRET_GET`` is the store failing, not the key
+        being absent — a retryable ``SecretStoreError`` carrying the cause, never
+        ``SecretNotFoundError``. A permission denial is not retryable; see
+        ``test_an_iam_denial_is_a_non_retryable_access_denied_error``."""
         self._dapr_error(
             500,
             "ERR_SECRET_GET",
