@@ -32,13 +32,15 @@ async def download_file_from_upload_response(
     dict/JSON representation) and downloads the file for processing in
     workflows or activities.
 
-    The file lands in a new, owner-only (0700) directory unique to this call,
-    named after the last segment of the upload key (``<id>.<ext>``), so two
-    runs that fetch the same upload get distinct paths. The directory is
-    removed for you: inside a handler call, when the handler returns; inside
-    a task, by ``cleanup_files`` when the run completes. Anywhere else (a
-    script) the caller removes it. Use the file within that scope; do not
-    hand the path to a later run.
+    The file is named after the last segment of the upload key
+    (``<id>.<ext>``) and lands in an owner-only (0700) directory. Inside a
+    task, that directory is the run's own for this upload: every attempt of
+    the run gets the same path, so a retry resumes an interrupted download,
+    and ``cleanup_files`` removes it when the run completes. Inside a handler
+    call, the directory is unique to the call and removed when the handler
+    returns. Anywhere else (a script) it is unique to the call and the caller
+    removes it. Use the file within that scope; do not hand the path to a
+    later run.
 
     Args:
         response: The upload response containing the object store key. Can be
@@ -57,14 +59,13 @@ async def download_file_from_upload_response(
     """
     key = _upload_response_key(response)
     from application_sdk.credentials.utils import (  # noqa: PLC0415 — circular: credentials.utils imports this module
-        _download_upload_into_private_dir,
-        _upload_file_name,
+        _download_upload_for_caller,
     )
 
-    # Not os.path.join(TEMPORARY_PATH, key): that one shared path was
-    # overwritten by any run fetching the same upload, and no run's cleanup
-    # reached it (FND-5624, the gap FND-5453 left).
-    return await _download_upload_into_private_dir(key, _upload_file_name(key))
+    # Not os.path.join(TEMPORARY_PATH, key): no run's cleanup reached that
+    # shared path, and a key with dot segments could leave TEMPORARY_PATH
+    # (FND-5624, the gap FND-5453 left).
+    return await _download_upload_for_caller(key)
 
 
 def _upload_response_key(response: dict | str | BaseModel) -> str:

@@ -891,3 +891,64 @@ class TestDownloadFileFromUploadResponseRunLifecycle:
             os.path.dirname(path_b): True
         }
         assert not os.path.lexists(path_b)
+
+    async def test_every_attempt_of_a_run_gets_the_same_path_and_resumes(
+        self, _private_base
+    ) -> None:
+        """A failed attempt leaves its part file for the retry to resume."""
+        from application_sdk.common._listing import PARTIAL_DIRNAME
+        from application_sdk.execution._temporal import run_scope
+
+        seen_parts: list[bool] = []
+
+        async def interrupted_then_complete(*, key: str, local_path: str) -> None:
+            part = Path(local_path).parent / PARTIAL_DIRNAME / "abc123.csv.part"
+            seen_parts.append(part.exists())
+            if not seen_parts[1:]:
+                part.parent.mkdir()
+                part.write_bytes(b"first chunk")
+                raise RuntimeError("connection reset")
+            Path(local_path).write_bytes(b"whole file")
+
+        run = ("example-workflow", "run-a")
+        with (
+            patch.object(run_scope, "_current_run_key", return_value=run),
+            patch(_DOWNLOAD, side_effect=interrupted_then_complete) as mock_download,
+        ):
+            with pytest.raises(RuntimeError, match="connection reset"):
+                await download_file_from_upload_response({"key": _KEY})
+            path = await download_file_from_upload_response({"key": _KEY})
+
+        assert seen_parts == [False, True]
+        first, second = (c.kwargs["local_path"] for c in mock_download.call_args_list)
+        assert first == second == path
+        _assert_private_upload_path(path, _private_base)
+        if os.name == "posix":
+            assert os.stat(os.path.dirname(path)).st_mode & 0o777 == 0o700
+
+        assert await run_scope._remove_run_credential_dirs(run) == {
+            os.path.dirname(path): True
+        }
+        assert not os.path.lexists(os.path.dirname(path))
+
+    @pytest.mark.skipif(
+        os.name != "posix", reason="symlinks need privileges on Windows"
+    )
+    async def test_a_planted_symlink_at_the_run_dir_is_refused(
+        self, _private_base, tmp_path_factory
+    ) -> None:
+        from application_sdk.execution._temporal import run_scope
+
+        run = ("example-workflow", "run-a")
+        with patch.object(run_scope, "_current_run_key", return_value=run):
+            with patch(_DOWNLOAD):
+                path = await download_file_from_upload_response({"key": _KEY})
+        upload_dir = os.path.dirname(path)
+        await run_scope._remove_run_credential_dirs(run)
+        os.symlink(tmp_path_factory.mktemp("elsewhere"), upload_dir)
+
+        with patch.object(run_scope, "_current_run_key", return_value=run):
+            with patch(_DOWNLOAD) as mock_download:
+                with pytest.raises(PermissionError):
+                    await download_file_from_upload_response({"key": _KEY})
+        mock_download.assert_not_called()

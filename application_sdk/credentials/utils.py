@@ -1,9 +1,11 @@
 """Credential parsing utilities."""
 
 import base64
+import hashlib
 import ntpath
 import os
 import shutil
+import stat
 import tempfile
 import threading
 import warnings
@@ -378,6 +380,84 @@ async def _download_upload_into_private_dir(
         await run_in_thread(_discard, call_dir, file_path, owned)
         raise
     return file_path
+
+
+async def _download_upload_for_caller(key: str) -> str:
+    """Download the upload at *key* for ``download_file_from_upload_response``.
+
+    Inside a task the file goes into one directory per (run, key), so a retry
+    of the run lands on the same path and ``download_file_chunked`` resumes
+    the chunks an interrupted attempt already wrote. Anywhere else (a handler
+    call, a script) there is no retry to resume, so the call gets its own
+    directory, as :func:`resolve_credential_file` does.
+    """
+    name = _upload_file_name(key)
+    run = _current_run()
+    if run is None:
+        return await _download_upload_into_private_dir(key, name)
+    upload_dir = await run_in_thread(_make_run_upload_dir, run, key)
+    # Idempotent: every attempt registers the same directory with the run,
+    # whose cleanup (or this worker's sweeper) removes it.
+    _track_call_dir(upload_dir)
+    file_path = os.path.join(upload_dir, name)
+    # A failed download keeps the directory: its part file and checkpoint are
+    # what the next attempt resumes from. Concurrent attempts on this worker
+    # are serialised by download_file_chunked's per-path lock.
+    await _download_upload(key, file_path)
+    return file_path
+
+
+def _current_run() -> tuple[str, str] | None:
+    """``(workflow_id, run_id)`` of the task this call runs in, or ``None``
+    in a handler call, a script, or on an api-only install."""
+    from application_sdk._context_errors import (  # noqa: PLC0415 — lazy: keeps the module-level import list unchanged for the api distribution
+        AppContextError,
+    )
+    from application_sdk.handler.context import (  # noqa: PLC0415 — lazy: the handler package is not needed to import this module
+        get_handler_context,
+    )
+
+    if get_handler_context() is not None:
+        return None
+    try:
+        from application_sdk.execution._temporal.run_scope import (  # noqa: PLC0415 — lazy: worker-only module, absent from the api distribution
+            _current_run_key,
+        )
+    # conformance: ignore[E008] api-only install (the API host): it has no tasks, so there is no run
+    except ModuleNotFoundError:
+        if not api_only_install():
+            raise
+        return None
+    try:
+        return _current_run_key()
+    # conformance: ignore[E002] not inside a task: the caller gets a per-call directory instead
+    except AppContextError:
+        return None
+
+
+def _make_run_upload_dir(run: tuple[str, str], key: str) -> str:
+    """The owner-only directory for *key* in *run*, created if absent.
+
+    Named by a digest of the run and key, so every attempt of the run finds
+    the same directory and no other run or upload shares it.
+
+    Raises:
+        PermissionError: The path exists but is not a directory this OS user
+            owns (a symlink, a file, or another user's directory).
+    """
+    digest = hashlib.sha256("\0".join((*run, key)).encode()).hexdigest()[:32]
+    os.makedirs(_DEFAULT_CREDENTIAL_FILE_DIR, exist_ok=True)
+    path = os.path.join(_DEFAULT_CREDENTIAL_FILE_DIR, f"upload-{digest}")
+    try:
+        os.mkdir(path, 0o700)
+    except FileExistsError:
+        st = os.lstat(path)
+        foreign = hasattr(os, "getuid") and st.st_uid != os.getuid()
+        if not stat.S_ISDIR(st.st_mode) or foreign:
+            raise PermissionError(
+                "Upload directory exists but is not this user's own directory"
+            ) from None
+    return path
 
 
 def _upload_file_name(key: str) -> str:
