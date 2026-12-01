@@ -52,6 +52,10 @@ EXEMPT_ASSOCIATIONS = frozenset({"OWNER", "MEMBER", "COLLABORATOR"})
 # `permission` in the collaborator-permission response folds maintain into
 # write and triage into read, so these two cover every role that can push.
 PUSH_PERMISSIONS = frozenset({"admin", "write"})
+CONTRIBUTING_DCO_URL = (
+    "https://github.com/atlanhq/application-sdk/blob/main/CONTRIBUTING.md"
+    "#sign-off-your-commits-dco"
+)
 # The REST PR-commits listing returns at most this many commits.
 COMMIT_LISTING_CAP = 250
 
@@ -207,8 +211,16 @@ git push --force-with-lease
 ```
 
 The sign-off email must equal the commit's author email. If they differ, set
-`git config user.email` to the address you author commits with before
-rebasing. Use `git commit -s` for future commits.
+`git config user.email` to the address you want, then re-author and sign off
+instead:
+
+```bash
+git rebase --exec "git commit --amend --no-edit --reset-author --signoff" HEAD~{commit_count}
+git push --force-with-lease
+```
+
+Use `git commit -s` for future commits. Setup, including signing off
+automatically: {CONTRIBUTING_DCO_URL}
 """
 
 

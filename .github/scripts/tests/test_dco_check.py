@@ -215,6 +215,8 @@ def test_motivating_pr_fails_contributor_and_skips_maintainer(
     assert "`7463f71`" in text
     assert "a6e401d" not in text
     assert "git rebase --signoff HEAD~2" in text
+    assert '--reset-author --signoff" HEAD~2' in text
+    assert mod.CONTRIBUTING_DCO_URL in text
     assert "git push --force-with-lease" in text
     assert "::error title=DCO sign-off missing::" in capsys.readouterr().out
 
