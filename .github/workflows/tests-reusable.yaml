@@ -850,6 +850,9 @@ jobs:
         # command substitution. A `"$BASE_REF"` expansion cannot.
         env:
           GH_TOKEN: ${{ secrets.ORG_PAT_GITHUB || github.token }}
+          # The org PAT's rate limit is shared fleet-wide; on a 403 the script
+          # retries with this run's own token instead of failing open.
+          FALLBACK_GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
