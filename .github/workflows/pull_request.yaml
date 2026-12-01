@@ -369,6 +369,10 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): app-runtime-base and the other
+          # base images are org-level GHCR packages published with the PAT;
+          # github.token reaches only packages that grant this repo access, and
+          # the fleet App has only repo-level Packages permission.
           password: ${{ secrets.ORG_PAT_GITHUB }}
       - name: Log in to Chainguard Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -443,6 +447,10 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): app-runtime-base and the other
+          # base images are org-level GHCR packages published with the PAT;
+          # github.token reaches only packages that grant this repo access, and
+          # the fleet App has only repo-level Packages permission.
           password: ${{ secrets.ORG_PAT_GITHUB }}
       # Buildx for `imagetools`, which is a buildx subcommand.
       - name: Set up Docker Buildx

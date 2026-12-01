@@ -65,12 +65,14 @@ re-proposed:
 
 ## Token
 
-`GH_TOKEN` must be able to WRITE `actions` to re-run (`ORG_PAT_GITHUB` in every
-consumer). The reusable's `GITHUB_TOKEN` cannot be raised to `actions: write`:
-a called workflow may only equal or narrow its caller's grant, and the callers
-grant `actions: read`. Requesting more is a hard workflow error, which would red
-every consumer at once — so the PAT is the only route, and its absence is a
-no-op rather than a failure.
+`GH_TOKEN` must be able to WRITE `actions` to re-run. The reusable's
+`GITHUB_TOKEN` cannot be raised to `actions: write`: a called workflow may only
+equal or narrow its caller's grant, and the callers grant `actions: read`.
+Requesting more is a hard workflow error, which would red every consumer at
+once. So the gate job mints a fleet App token for this one repository with
+`actions: write` only (FND-5623; it used to be the org PAT), and falls back to
+the read-only `GITHUB_TOKEN` when the mint fails, where the re-run is a no-op
+rather than a failure.
 
 Extracted from inline shell per docs/standards/ci.md; unit-tested in
 tests/test_rerun_evicted_tests_run.py.
@@ -339,9 +341,9 @@ def rerun(repo: str, run_id: int, run: RunFn, *, dry_run: bool = False) -> bool:
     if not run(["api", "-X", "POST", f"repos/{repo}/actions/runs/{run_id}/rerun"]):
         _warn(
             f"could not re-run {repo} run {run_id}. Re-running needs `actions: "
-            "write`, which only ORG_PAT_GITHUB carries here — the reusable's own "
-            "GITHUB_TOKEN cannot be raised to it without a hard workflow error in "
-            "every consumer. The pull request is unchanged: its required Tests "
+            "write`, which only the fleet App repair token carries here — the "
+            "reusable's own GITHUB_TOKEN cannot be raised to it without a hard "
+            "workflow error in every consumer. The pull request is unchanged: its required Tests "
             "Gate still shows the evicted run's verdict, and re-running that run "
             "by hand clears it."
         )

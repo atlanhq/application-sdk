@@ -47,8 +47,11 @@ INDEX = re.compile(r"""\s*\[\s*(['"])([^'"]+)\1\s*\]""")
 #:   _scoped_mint.py).
 #: * stale.yml app-token: falls back to the repo's own GITHUB_TOKEN, a narrower
 #:   credential, for a housekeeping job.
+#: * tests-reusable.yaml repair-token: the Tests Gate's fail-open sibling-run
+#:   repairs, which fall back to the read-only GITHUB_TOKEN; a re-run then
+#:   403s into a logged no-op and the gate's verdict is unchanged (FND-5623).
 SOFT_MINT_IDS = {"git-deps-token"}
-SOFT_MINT_SITES = {("stale.yml", "app-token")}
+SOFT_MINT_SITES = {("stale.yml", "app-token"), ("tests-reusable.yaml", "repair-token")}
 
 
 def _steps(doc: dict[str, Any]) -> list[dict[str, Any]]:
@@ -136,3 +139,38 @@ jobs:
 """
     assert len(org_pat_fallbacks(text)) == 4
     assert soft_mints("x.yaml", yaml.safe_load(text)) == ["app-token"]
+
+
+def test_repair_token_stays_soft_and_falls_back_to_github_token() -> None:
+    """The Tests Gate's sibling-run repair mint must stay soft (FND-5623).
+
+    The exemption above only permits ``continue-on-error``. A caller without
+    FLEET_APP_ID/FLEET_APP_PRIVATE_KEY makes the mint fail, so without the flag
+    the required Tests Gate would go red instead of reaching the read-only
+    github.token fallback, where a re-run is a logged no-op.
+    """
+    steps = _steps(
+        {
+            "jobs": {
+                "tests-passed": load_workflow("tests-reusable.yaml")["jobs"][
+                    "tests-passed"
+                ]
+            }
+        }
+    )
+    mints = [s for s in steps if s.get("id") == "repair-token"]
+    assert len(mints) == 1, "tests-passed must mint exactly one repair-token"
+    assert mints[0].get("continue-on-error") is True, (
+        "repair-token must be continue-on-error: a failed mint has to leave the "
+        "gate's verdict alone and fall back to github.token"
+    )
+    readers = [s for s in steps if "steps.repair-token.outputs.token" in str(s)]
+    assert len(readers) == 3, "the three sibling-run repairs read repair-token"
+    for step in readers:
+        env: dict[str, Any] = step.get("env") or {}
+        assert env.get("GH_TOKEN") == (
+            "${{ steps.repair-token.outputs.token || github.token }}"
+        ), f"{step.get('name')}: must fall back to github.token, never the PAT"
+        assert step.get("continue-on-error") is True, (
+            f"{step.get('name')}: a repair must never fail the gate"
+        )

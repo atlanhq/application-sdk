@@ -270,6 +270,7 @@ PERMISSIONS: dict[Key, dict[str, str]] = {
     ("tag-and-publish.yaml", "release", "app-token"): {"contents": "write"},
     ("tag-and-release.yaml", "create-release", "app-token"): {"contents": "write"},
     ("test-commands-reusable.yaml", "command", "app-token"): {"actions": "write"},
+    ("tests-reusable.yaml", "tests-passed", "repair-token"): {"actions": "write"},
     ("tests-reusable.yaml", "report-to-sdk", "app-token"): {
         "checks": "write",
         "contents": "read",
