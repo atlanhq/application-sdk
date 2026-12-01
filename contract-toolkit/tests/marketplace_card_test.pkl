@@ -1,0 +1,120 @@
+// DISTR-1021: hide a marketplace tile without losing the package ID.
+//
+// `packageId` used to force `marketplace_card: true`, and a single-entrypoint
+// app's `marketplaceCard = false` also dropped `package_id`. So an app already
+// published as a card could not hide its tile without changing its card ID.
+// App-level `packageId` and `Entrypoint.marketplaceCard` decouple the two.
+
+amends "pkl:test"
+
+import "../examples/behind-the-scenes/app.pkl" as behindTheScenesApp
+import "../examples/card-split/app.pkl" as cardSplitApp
+import "../examples/hidden-card/app.pkl" as hiddenCardApp
+import "../examples/minimal/app.pkl" as minimalApp
+import "../examples/system-app/app.pkl" as systemApp
+import "../examples/bundle/miner.pkl" as Miner
+import "../src/App.pkl" as App
+
+local function yaml(m): String = m.output.files["atlan.yaml"].text
+
+local renamedCard = (minimalApp) {
+  packageId = "@atlan/legacy-minimal"
+}
+
+local hiddenBundle = (cardSplitApp) {
+  entrypoints = new Listing {
+    new App.Entrypoint { name = "extract"; displayName = "Extract"; packageId = "@atlan/card-split"; marketplaceCard = false }
+    new App.Entrypoint { name = "extract-lineage"; displayName = "Extract Lineage" }
+  }
+}
+
+local cardWithoutPackage = (cardSplitApp) {
+  entrypoints = new Listing {
+    new App.Entrypoint { name = "extract"; displayName = "Extract"; marketplaceCard = true }
+  }
+}
+
+local metadataOnly = (cardSplitApp) {
+  entrypoints = new Listing {
+    new App.Entrypoint { name = "extract"; displayName = "Extract"; metadata { ["marketplace_card"] = false } }
+  }
+}
+
+local bothCardKeys = (cardSplitApp) {
+  entrypoints = new Listing {
+    new App.Entrypoint { name = "extract"; displayName = "Extract"; marketplaceCard = false; metadata { ["marketplace_card"] = false } }
+  }
+}
+
+local systemWithPackage = (systemApp) {
+  packageId = "@atlan/system-example"
+}
+
+local systemBundleCard = (systemApp) {
+  inputs = new Mapping {}
+  entrypoints = new Listing {
+    new App.Entrypoint { name = "miner"; contract = Miner; marketplaceCard = true }
+  }
+}
+
+local systemBundleNoCard = (systemApp) {
+  inputs = new Mapping {}
+  entrypoints = new Listing {
+    new App.Entrypoint { name = "miner"; contract = Miner; marketplaceCard = false }
+  }
+}
+
+facts {
+  ["Single-entrypoint app keeps package_id and hides the card"] {
+    yaml(hiddenCardApp).contains("  package_id: '@atlan/hidden-card'\n  marketplace_card: false\n")
+    !yaml(hiddenCardApp).contains("marketplace_card: true")
+  }
+
+  ["Default single-entrypoint output is unchanged"] {
+    yaml(minimalApp).contains("  package_id: '@atlan/minimal'\n  marketplace_card: true\n")
+    !yaml(behindTheScenesApp).contains("package_id:")
+    !yaml(behindTheScenesApp).contains("marketplace_card:")
+  }
+
+  ["An explicit app-level packageId replaces the derived one"] {
+    yaml(renamedCard).contains("  package_id: '@atlan/legacy-minimal'\n  marketplace_card: true\n")
+  }
+
+  ["Entrypoint marketplaceCard = false keeps package_id"] {
+    yaml(hiddenBundle).contains("  package_id: '@atlan/card-split'\n  marketplace_card: false\n")
+    !yaml(hiddenBundle).contains("marketplace_card: true")
+  }
+
+  ["Entrypoint marketplaceCard renders without a packageId"] {
+    yaml(cardWithoutPackage).contains("  marketplace_card: true\n")
+    !yaml(cardWithoutPackage).contains("package_id:")
+  }
+
+  ["Default multi-entrypoint output is unchanged"] {
+    yaml(cardSplitApp).contains("  package_id: '@atlan/card-split'\n  marketplace_card: true\n")
+    !yaml(cardSplitApp).contains("marketplace_card: false")
+  }
+
+  ["metadata marketplace_card alone still renders"] {
+    yaml(metadataOnly).contains("  marketplace_card: false\n")
+  }
+
+  ["Refuses marketplaceCard together with metadata marketplace_card"] {
+    module.catch(() -> bothCardKeys.output.files.toMap().mapValues((_, f) -> f.text))
+      .contains("set both marketplaceCard and metadata[\"marketplace_card\"]")
+  }
+
+  ["System app refuses an app-level packageId"] {
+    module.catch(() -> systemWithPackage.output.files.toMap().mapValues((_, f) -> f.text))
+      .contains("type = \"system\" with packageId = \"@atlan/system-example\"")
+  }
+
+  ["System app refuses entrypoint marketplaceCard = true"] {
+    module.catch(() -> systemBundleCard.output.files.toMap().mapValues((_, f) -> f.text))
+      .contains("entrypoint(s) List(\"miner\") set marketplaceCard = true")
+  }
+
+  ["System app accepts entrypoint marketplaceCard = false"] {
+    systemBundleNoCard.output.files.toMap().mapValues((_, f) -> f.text).containsKey("atlan.yaml")
+  }
+}

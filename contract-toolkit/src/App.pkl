@@ -262,6 +262,21 @@ tags: Listing<String> = new Listing {}
 /// with `marketplace_card: false`; otherwise it renders no block at all.
 marketplaceCard: Boolean = !isSystemApp
 
+/// Stable marketplace package ID of a single-entrypoint app's implicit entrypoint.
+///
+/// Default: `"@atlan/{name}"` while `marketplaceCard` is `true`, otherwise `null`,
+/// which is the output before this property existed. Rendered as the entrypoint's
+/// `package_id`. Local Marketplace derives the card ID from it, and the frontend
+/// and legacy Argo workflows find the app by that ID.
+///
+/// Set it together with `marketplaceCard = false` to hide the tile while keeping
+/// the package ID, so the card ID and everything keyed on it stay unchanged:
+/// `atlan.yaml` then renders `package_id` with `marketplace_card: false`.
+///
+/// Has no effect on multi-entrypoint apps; set `Entrypoint.packageId` instead.
+/// Refused on a system app, which never renders a card.
+packageId: String? = if (marketplaceCard) "@atlan/\(name)" else null
+
 /// Extra top-level metadata fields for atlan.yaml.
 metadata: Mapping<String, Any> = new Mapping {}
 
@@ -2578,6 +2593,18 @@ open class Entrypoint {
   /// Entrypoints without a `packageId` are always routable via `?entrypoint=` but
   /// do not appear as marketplace cards.
   packageId: String?
+
+  /// Whether this entrypoint renders as a marketplace card.
+  ///
+  /// Default: `null`, which keeps the existing output: `marketplace_card: true`
+  /// when `packageId` is set, and no key otherwise. Set `false` with `packageId`
+  /// to hide the tile but keep the stable package ID, so the card ID and anything
+  /// keyed on it (frontend setup routes, legacy Argo `app_id` references) do not
+  /// change. Rendered as `marketplace_card` in `atlan.yaml`.
+  ///
+  /// Do not also set `metadata["marketplace_card"]`; that is refused. A system
+  /// app may set only `false` here, and renders `false` either way.
+  marketplaceCard: Boolean?
 
   /// Optional e2e-harness-only overrides for this entrypoint. See [E2EOverrides].
   e2eOverrides: E2EOverrides = new E2EOverrides {}
@@ -5024,9 +5051,9 @@ local function renderEntrypoint(e: Entrypoint): Mapping<String, Any> = new Mappi
   when (e.sourceCategory != null) { ["source_category"] = e.sourceCategory }
   when (!e.categories.isEmpty) { ["categories"] = e.categories }
   when (e.docsUrl != null || docsUrl != "") { ["docs_url"] = e.docsUrl ?? docsUrl }
-  when (e.packageId != null) {
-    ["package_id"] = e.packageId
-    ["marketplace_card"] = true
+  when (e.packageId != null) { ["package_id"] = e.packageId }
+  when (!isSystemApp && (e.marketplaceCard != null || e.packageId != null)) {
+    ["marketplace_card"] = e.marketplaceCard ?? true
   }
   // A system app's block lists only its trigger-bearing entrypoints, for the
   // reconciler (see `emitsEntrypointsBlock`), so each one is an explicit non-card.
@@ -5180,7 +5207,8 @@ local effectiveEntrypoints: Listing<Entrypoint> =
     let (_displayName = displayName)
     let (_iconUrl = iconUrl)
     let (_type = type)
-    let (_pkgId = if (marketplaceCard) "@atlan/\(_name)" else null)
+    let (_pkgId = packageId)
+    let (_card = marketplaceCard)
     new Listing {
       new Entrypoint {
         name = _name
@@ -5188,6 +5216,9 @@ local effectiveEntrypoints: Listing<Entrypoint> =
         iconUrl = _iconUrl
         type = _type
         packageId = _pkgId
+        // Only alongside a package ID, so `marketplaceCard = false` alone still
+        // renders neither key.
+        marketplaceCard = if (_pkgId != null) _card else null
       }
     }
 
@@ -5247,18 +5278,32 @@ local emitsEntrypointsBlock: Boolean =
 /// Triggers on the system app's own root are refused by
 /// `_systemRootTriggersCheck`, forced by `atlan.yaml` (or by `output` when
 /// `emitAtlanYaml = false`).
+/// Refuses an entrypoint that sets both `marketplaceCard` and
+/// `metadata["marketplace_card"]`: both render the same `atlan.yaml` key.
+local _entrypointCardCheck: Any =
+  let (_both = entrypoints.toList()
+    .filter((ep) -> ep.marketplaceCard != null && ep.metadata.containsKey("marketplace_card")))
+  if (!_both.isEmpty)
+    throw("App.pkl: entrypoint(s) \(_both.map((ep) -> ep.name)) set both marketplaceCard and metadata[\"marketplace_card\"]. Both render the same atlan.yaml key. Keep marketplaceCard and remove the metadata key.")
+  else null
+
 local _systemAppCheck: Any =
   if (!isSystemApp) null
   else if (marketplaceCard)
     throw("App.pkl: type = \"system\" with marketplaceCard = true. A system app never renders a marketplace card, so the card would be dropped. Remove marketplaceCard, or use a non-system type if the app needs a marketplace card.")
   else
     let (_withPkg = entrypoints.toList().filter((ep) -> ep.packageId != null))
+    let (_epCard = entrypoints.toList().filter((ep) -> ep.marketplaceCard == true))
     let (_noManifest = systemTriggerEntrypoints
       .filter((ep) -> !ep.contract!!.output.files.containsKey("app/generated/manifest.json")))
     let (_cardMeta = entrypoints.toList()
       .filter((ep) -> ep.metadata.containsKey("marketplace_card") && ep.metadata["marketplace_card"] != false))
     let (_badType = systemTriggerEntrypoints.filter((ep) -> ep.type == "system" || ep.type == "connector"))
-    if (!_withPkg.isEmpty)
+    if (packageId != null)
+      throw("App.pkl: type = \"system\" with packageId = \"\(packageId)\". A system app never renders a marketplace card, so the package_id would be dropped. Remove packageId, or use a non-system type if the app needs a marketplace card.")
+    else if (!_epCard.isEmpty)
+      throw("App.pkl: type = \"system\" entrypoint(s) \(_epCard.map((ep) -> ep.name)) set marketplaceCard = true. A system app never renders a marketplace card. Remove marketplaceCard, or use a non-system type if the entrypoint needs a card.")
+    else if (!_withPkg.isEmpty)
       throw("App.pkl: type = \"system\" with packageId set on entrypoint(s) \(_withPkg.map((ep) -> ep.name)). A system app never renders a marketplace card, so the package_id and card would be dropped. Remove packageId, or use a non-system type if the entrypoint needs a marketplace card.")
     else if (!_cardMeta.isEmpty)
       throw("App.pkl: type = \"system\" entrypoint(s) \(_cardMeta.map((ep) -> ep.name)) set metadata marketplace_card to a value other than false. A system app never renders a marketplace card. Remove the key, or use a non-system type if the entrypoint needs a card.")
@@ -5887,6 +5932,7 @@ output =
   // Forced here because nothing that renders atlan.yaml reads it, so it would
   // otherwise never be evaluated.
   let (_sysAppCheck = _systemAppCheck)
+  let (_epCardCheck = _entrypointCardCheck)
   // atlan.yaml forces this when it renders; without atlan.yaml nothing else does.
   let (_sysRootTriggerCheck = if (emitAtlanYaml) null else _systemRootTriggersCheck)
   let (_inputsDeclCheck = _inputsCheck)

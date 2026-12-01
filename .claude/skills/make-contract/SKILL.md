@@ -381,6 +381,10 @@ invariant checks.
 - Marketplace-card presence: single-entrypoint uses `marketplaceCard: Boolean`;
   multi-entrypoint controls each card via the entrypoint's `packageId` (set it
   to make the entrypoint a card; omit to keep it routable-only).
+- Hiding the tile of an app that is already a card: keep its package ID so the
+  card ID does not change. Single-entrypoint: `marketplaceCard = false` plus
+  `packageId = "@atlan/<name>"`. Multi-entrypoint: `marketplaceCard = false` on
+  the entrypoint, keeping its `packageId`. See `examples/hidden-card`.
 - `emitEntrypoints` is **deprecated** and slated for removal — do not adopt it in
   new work; use per-entrypoint `packageId` instead. (An existing app that sets it
   is a pattern to migrate off, not to copy.)
