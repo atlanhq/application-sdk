@@ -10385,7 +10385,7 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Also importable from:** `application_sdk.storage.ops`
 - **Signature:** `normalize_key(key: str)`
 - **Summary:** Normalise a local or object-store path into a clean object-store key.
-- **Defined in:** `application_sdk/storage/ops.py`
+- **Defined in:** `application_sdk/_storage_keys.py`
 
 #### `path_gen`
 

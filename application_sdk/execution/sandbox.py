@@ -44,6 +44,7 @@ _SDK_PASSTHROUGH_PACKAGES: frozenset[str] = frozenset(
         "_runtime",
         "_shutdown_policy",
         "_storage_classify",
+        "_storage_keys",
         "app",
         "clients",
         "common",

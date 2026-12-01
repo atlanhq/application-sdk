@@ -41,7 +41,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import os
 import time
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, TypeVar
@@ -72,6 +71,9 @@ from application_sdk._logging import get_logger
 # but importable from this module in past releases (docs/standards/symbols.md).
 from application_sdk._runtime.offload import run_in_thread  # noqa: F401
 from application_sdk._runtime.progress import current_progress_tracker  # noqa: F401
+from application_sdk._storage_keys import (  # re-export: normalize_key's home is the obstore-free key module
+    normalize_key,
+)
 from application_sdk.common._listing import PARTIAL_DIRNAME  # noqa: F401
 from application_sdk.common.atomic import (  # noqa: F401
     disk_full_guard,
@@ -176,56 +178,6 @@ class BoundStore:
     def put_attributes(self) -> dict[str, str] | None:
         """Per-write put attributes (e.g. ``{"Storage-Class": "STANDARD_IA"}``)."""
         return self._put_attributes
-
-
-def normalize_key(key: str) -> str:
-    """Normalise a local or object-store path into a clean object-store key.
-
-    Mirrors the behaviour of the deprecated ``ObjectStore.as_store_key()``
-    to provide a smooth v2 → v3 migration path.  Accepts any of:
-
-    * Local SDK staging paths (``./local/tmp/artifacts/...``) — the
-      ``TEMPORARY_PATH`` prefix is stripped so callers get
-      ``artifacts/...`` regardless of where the temp root is mounted.
-    * Absolute paths (``/data/output.parquet`` → ``data/output.parquet``).
-    * Already-relative store keys (``artifacts/foo/bar.jsonl``) — returned
-      unchanged (normalisation is a no-op for clean keys).
-
-    Backslashes are converted to forward slashes and leading/trailing slashes
-    are stripped so the result is always a clean relative key.  A drive
-    letter on a path outside the staging area (``C:\\Users\\...`` on Windows)
-    is dropped too: object-store keys are never anchored to a drive, and the
-    LocalStore backend cannot append one to its root.  ``splitdrive`` is a
-    no-op on POSIX.
-
-    This is the SDK's only local-path → store-key normaliser;
-    ``application_sdk.execution.get_object_store_prefix`` delegates here.
-
-    Args:
-        key: Raw key, local path, or staging path to normalise.
-
-    Returns:
-        Normalised object-store key, or empty string for empty input.
-    """
-    if not key:
-        return ""
-
-    abs_path = os.path.abspath(key)
-    abs_temp_path = os.path.abspath(_env.temporary_path())
-    try:
-        common_path = os.path.commonpath([abs_path, abs_temp_path])
-        if common_path == abs_temp_path:
-            # Path is inside the staging area — strip the staging prefix.
-            normalized = os.path.relpath(abs_path, abs_temp_path).replace(os.sep, "/")
-        else:
-            normalized = os.path.splitdrive(key)[1]
-    except ValueError:  # conformance: ignore[E009] os.path.commonpath raises on mixed Windows drives; simple-strip fallback
-        # os.path.commonpath raises on mixed Windows drives; fall back to simple strip.
-        normalized = os.path.splitdrive(key)[1]
-
-    normalized = normalized.replace("\\", "/").replace(os.sep, "/").strip("/")
-    # os.path.relpath resolves the staging root itself to "."; treat as store root.
-    return "" if normalized == "." else normalized
 
 
 def _safe_join_under(root: Path | str, rel: str) -> Path:

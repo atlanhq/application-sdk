@@ -263,9 +263,6 @@
   "application_sdk/storage/transfer.py": {
     "C901": [
       "upload"
-    ],
-    "PLR0915": [
-      "upload"
     ]
   },
   "application_sdk/templates/contracts/sql_metadata.py": {

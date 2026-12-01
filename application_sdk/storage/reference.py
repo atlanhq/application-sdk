@@ -50,6 +50,7 @@ from typing import TYPE_CHECKING
 
 from application_sdk._runtime.offload import run_in_thread
 from application_sdk._runtime.progress import current_progress_tracker
+from application_sdk._storage_keys import has_unsafe_segment
 from application_sdk.common._listing import safe_list_directory
 from application_sdk.common.atomic import atomic_write
 from application_sdk.contracts.types import FileReference
@@ -236,7 +237,9 @@ def _validate_upload_path(path: Path) -> None:
     The files a directory upload walks are checked too, by
     :func:`_list_upload_files`.
     """
-    if ".." in path.parts:
+    # Judged on the parts, not str(path): Path(".") has none, and the local
+    # directory it names is a legitimate upload root.
+    if has_unsafe_segment("/".join(path.parts)):
         raise UnsafeUploadPathError(unsafe_path=str(path))
 
     resolved = path.resolve()
