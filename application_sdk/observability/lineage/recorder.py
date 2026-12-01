@@ -23,7 +23,9 @@ whose reason is not a reason class or a code string is skipped and counted
 
 from __future__ import annotations
 
+import contextlib
 import os
+import uuid
 from collections import Counter
 from collections.abc import Mapping
 from dataclasses import dataclass, field
@@ -97,7 +99,13 @@ class CoverageRecorder:
         if code not in codes:
             codes.append(code)
         if details and len(entry.details) < _MAX_DETAILS:
-            entry.details.setdefault(code, dict(details))
+            # Whatever the app passed is kept, as a mapping if it is one.
+            kept = (
+                dict(details)
+                if isinstance(details, Mapping)
+                else {"detail": str(details)}
+            )
+            entry.details.setdefault(code, kept)
 
     def _usable(self, reason: object) -> bool:
         if _code(reason) is None:
@@ -137,7 +145,7 @@ class CoverageRecorder:
     @guarded
     def field_missing(self, parent_key: str, reason: Reason, count: int = 1) -> None:
         code = _code(reason)
-        if code is None:
+        if code is None or not isinstance(count, int) or isinstance(count, bool):
             self.skipped_calls += 1
             return
         self._get(str(parent_key)).field_missing[code] += count
@@ -190,32 +198,55 @@ class CoverageRecorder:
                     }
                 )
             os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-            tmp = f"{path}.tmp"
-            with open(tmp, "wb") as fh:
-                fh.write(data)
-            os.replace(tmp, path)
+            # A name of its own, so two writers can't share a temp file, and
+            # removed if the write or the rename fails.
+            tmp = f"{path}.{uuid.uuid4().hex}.tmp"
+            try:
+                with open(tmp, "wb") as fh:
+                    fh.write(data)
+                os.replace(tmp, path)
+            finally:
+                with contextlib.suppress(OSError):
+                    if os.path.exists(tmp):
+                        os.remove(tmp)
         except Exception as exc:  # noqa: BLE001 - coverage must not fail the step
             stop_recording(self, exc)
 
     @classmethod
     def load(cls, path: str) -> CoverageRecorder:
-        """The recorder a lineage step saved. Raises if the file is unreadable;
-        call it inside the coverage step, which reports that as FAILED."""
-        with open(path, "rb") as fh:
-            payload = orjson.loads(fh.read())
+        """The recorder a lineage step saved. Never raises.
+
+        A file that is missing, empty or not what :meth:`save` writes gives an
+        empty recorder whose ``error`` names what went wrong, so the coverage
+        step still writes rows from the output and reports DEGRADED. An entry
+        that is malformed is dropped the same way; the rest are kept.
+        """
         recorder = cls()
-        for key, saved in (payload.get("keys") or {}).items():
-            recorder._by_key[key] = Recorded(
-                missing=list(saved.get("missing") or []),
-                partial=list(saved.get("partial") or []),
-                unusable=list(saved.get("unusable") or []),
-                details=dict(saved.get("details") or {}),
-                attributes=dict(saved.get("attributes") or {}),
-                field_missing=Counter(saved.get("fieldMissing") or {}),
-            )
-        recorder.error = payload.get("error")
-        recorder.skipped_calls = int(payload.get("skippedCalls") or 0)
         recorder.enabled = False  # a loaded recorder is read-only
+        try:
+            with open(path, "rb") as fh:
+                payload = orjson.loads(fh.read())
+            if not isinstance(payload, dict):
+                raise TypeError("recorder file is not an object")
+            error = payload.get("error")
+            recorder.error = str(error) if error else None
+            with contextlib.suppress(TypeError, ValueError):
+                recorder.skipped_calls = int(payload.get("skippedCalls") or 0)
+            keys = payload.get("keys")
+            for key, saved in (keys if isinstance(keys, dict) else {}).items():
+                try:
+                    recorder._by_key[str(key)] = Recorded(
+                        missing=list(saved.get("missing") or []),
+                        partial=list(saved.get("partial") or []),
+                        unusable=list(saved.get("unusable") or []),
+                        details=dict(saved.get("details") or {}),
+                        attributes=dict(saved.get("attributes") or {}),
+                        field_missing=Counter(saved.get("fieldMissing") or {}),
+                    )
+                except Exception:  # noqa: BLE001 - drop the entry, keep the rest
+                    recorder.error = recorder.error or "MalformedRecorderEntry"
+        except Exception as exc:  # noqa: BLE001 - coverage must not fail the step
+            recorder.error = recorder.error or type(exc).__name__
         return recorder
 
     @property

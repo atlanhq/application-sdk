@@ -14,7 +14,7 @@ from application_sdk.observability.lineage.assessment import (
     assess,
     settle,
 )
-from application_sdk.observability.lineage.funnel import funnel_bucket
+from application_sdk.observability.lineage.funnel import FunnelBucket, funnel_bucket
 from application_sdk.observability.lineage.guard import (
     CoverageGuard,
     guarded,
@@ -49,7 +49,6 @@ from application_sdk.observability.lineage.taxonomy import (
     BiReferenceUnresolved,
     BiUpstreamExcludedByFilter,
     BiUpstreamNotExtracted,
-    CacheMiss,
     ColumnProcessNullQualifiedName,
     ConnectorLimitation,
     CustomSqlEmptyQuery,
@@ -61,6 +60,7 @@ from application_sdk.observability.lineage.taxonomy import (
     GenericConnectionType,
     LineageDisabledBySetting,
     LineageReason,
+    LookupMiss,
     MissingMetadata,
     NonSqlSource,
     NoSearchableDialect,
@@ -75,7 +75,6 @@ from application_sdk.observability.lineage.taxonomy import (
     TemplatedSqlUnresolved,
     UninstrumentedPath,
     UnsupportedSourceFeature,
-    UpstreamAmbiguous,
     UpstreamIdentityTooSparse,
     UpstreamNotInAtlan,
     UpstreamTableNameMissing,
@@ -84,6 +83,7 @@ from application_sdk.observability.lineage.taxonomy import (
 )
 
 __all__ = [
+    "FunnelBucket",
     "IDENTITY_SCHEMA_VERSION",
     "SDK_REASONS",
     "Assessment",
@@ -94,7 +94,7 @@ __all__ = [
     "BiReferenceUnresolved",
     "BiUpstreamExcludedByFilter",
     "BiUpstreamNotExtracted",
-    "CacheMiss",
+    "LookupMiss",
     "ColumnProcessNullQualifiedName",
     "ConnectorLimitation",
     "CoverageCounts",
@@ -129,7 +129,6 @@ __all__ = [
     "TemplatedSqlUnresolved",
     "UninstrumentedPath",
     "UnsupportedSourceFeature",
-    "UpstreamAmbiguous",
     "UpstreamIdentityTooSparse",
     "UpstreamNotInAtlan",
     "UpstreamTableNameMissing",

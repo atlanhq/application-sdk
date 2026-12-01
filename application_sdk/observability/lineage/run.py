@@ -33,6 +33,7 @@ import contextlib
 import os
 from collections import Counter
 from collections.abc import Callable, Iterable
+from dataclasses import replace
 from typing import Any, Protocol
 
 import orjson
@@ -102,10 +103,12 @@ def classify(
     Order: what the app said can't be trusted (``unusable``), then what the
     output shows, then why nothing was built (``missing``).
 
-    Refs decide the verdict only when the asset has no input that names an
-    asset outright. With such an input the asset has lineage whatever its refs
-    can do: a resolvable ref keeps it PENDING, and refs that can't resolve
-    (a file source, a generic connector) leave it as the output shows it.
+    Refs decide the verdict only when nothing else links the asset: no input
+    that names an asset outright and no relationship. With either, the asset
+    has lineage whatever its refs can do: a resolvable ref keeps it PENDING
+    (and marks that it has lineage besides its refs, so a later lookup miss
+    makes it INVALID, not MISSING), and refs that can't resolve (a file source,
+    a generic connector) leave it as the output shows it.
     """
     if recorded is not None and recorded.unusable:
         return assess(
@@ -117,9 +120,11 @@ def classify(
         else None
     )
     if asset.processes and asset.refs:
+        linked_otherwise = asset.concrete_inputs > 0 or asset.has_relationship
         if asset.resolvable_refs:
-            return assess(LineageStatus.PENDING, partial)
-        if not asset.concrete_inputs:
+            pending = assess(LineageStatus.PENDING, partial)
+            return replace(pending, other_lineage=linked_otherwise)
+        if not linked_otherwise:
             if asset.ref_connectors & spec.generic_connectors:
                 return assess(LineageStatus.MISSING_LINEAGE, spec.generic_reason)
             verdict = assess(LineageStatus.MISSING_LINEAGE, spec.non_sql_reason)
@@ -146,7 +151,8 @@ def _recorded_columns(recorded: Recorded, assessment: Assessment) -> dict[str, A
     """What the recorder held for the asset, as row keys (absent when empty)."""
     out: dict[str, Any] = {}
     # The code string as recorded, so one the registry doesn't know stays visible.
-    if assessment.verdict is Verdict.INVALID:
+    if assessment.verdict in (Verdict.INVALID, Verdict.PENDING):
+        # The reason on these rows came from a partial failure.
         codes = recorded.partial
     else:
         codes = recorded.unusable or recorded.missing or recorded.partial
@@ -227,8 +233,14 @@ def write_coverage(
             if refine is not None:
                 # The app's hook must not cost the run its rows.
                 try:
-                    assessment = refine(asset, recorded, assessment) or assessment
+                    refined = refine(asset, recorded, assessment)
                 except Exception:  # noqa: BLE001 - keep the SDK's verdict
+                    refined = None
+                    refine_errors += 1
+                if isinstance(refined, Assessment):
+                    assessment = refined
+                elif refined is not None:
+                    # Not a verdict: as much the hook's error as raising.
                     refine_errors += 1
             counts.add(assessment)
             with_lineage += asset.has_lineage
@@ -344,6 +356,8 @@ def _failed_summary(
             type(exc).__name__,
             exc_info=exc,
         )
+    # Its own block: a logger that raises must not skip the cleanup.
+    with contextlib.suppress(Exception):
         os.makedirs(output_dir, exist_ok=True)
         for name in (ASSETS_FILE, REFS_FILE):
             partial = os.path.join(output_dir, name)

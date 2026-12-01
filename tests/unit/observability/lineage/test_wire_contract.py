@@ -33,6 +33,7 @@ from application_sdk.observability.lineage.run import (
 from application_sdk.observability.logger_adaptor import LINEAGE_COVERAGE_KEYS
 
 ALWAYS = {
+    "ambiguousRefCount",
     "appReasonCode",
     "assetKey",
     "assetType",
@@ -161,6 +162,36 @@ def test_outcome_event_keys(tmp_path):
     # Every key but app_name (already known to the log pipeline) is allowed
     # through to OTLP, or the event reaches ClickHouse without it.
     assert OUTCOME - {"app_name"} == set(LINEAGE_COVERAGE_KEYS)
+
+
+def test_summary_keys(tmp_path):
+    summary, _, _ = _run(tmp_path)
+    assert set(summary) == {
+        "appName",
+        "ledgerVersion",
+        "coverageStatus",
+        "recorderError",
+        "recorderSkippedCalls",
+        "refineErrors",
+        "warnings",
+        "run",
+        "totals",
+        "verdicts",
+        "byType",
+        "gaps",
+        "categories",
+        "read",
+        "outcome",
+    }
+    assert set(summary["read"]) == {
+        "files",
+        "entities",
+        "processes",
+        "columnProcesses",
+        "unreadableLines",
+        "processOutputsWithoutAnAsset",
+        "processOutputsWithoutAnEntity",
+    }
 
 
 def test_status_values(tmp_path):

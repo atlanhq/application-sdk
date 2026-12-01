@@ -1,9 +1,9 @@
 """Read what the app already wrote for publish and say, per asset, what is there.
 
 Every connector app hands publish the same thing: NDJSON entities with a
-``typeName`` and ``attributes.qualifiedName``, and ``Process`` / ``ColumnProcess``
-entities whose inputs carry ``arsIdentity`` when the asset lookup still has to
-resolve them. So the asset list, the Processes and the lookup refs need no code
+``typeName`` and ``attributes.qualifiedName``, and ``Process`` / ``BIProcess`` /
+``ColumnProcess`` entities (a spec can name others) whose inputs carry
+``arsIdentity`` when the asset lookup still has to resolve them. So the asset list, the Processes and the lookup refs need no code
 inside the app's lineage step: they are read from those files afterwards.
 
 The app declares, as data (:class:`CoverageSpec`):
@@ -37,8 +37,6 @@ from application_sdk.observability.lineage.taxonomy import (
 )
 
 __all__ = [
-    "COLUMN_PROCESS_TYPES",
-    "PROCESS_TYPES",
     "SQL_SYSTEM_SCHEMAS",
     "AssetRule",
     "CoverageSpec",
@@ -53,8 +51,8 @@ SQL_SYSTEM_SCHEMAS = frozenset({"INFORMATION_SCHEMA", "PG_CATALOG", "SYS"})
 
 #: Entity types that are asset-level lineage, and field-level lineage. The same
 #: names the SDK's Atlas test harness counts as lineage processes.
-PROCESS_TYPES = frozenset({"Process", "BIProcess"})
-COLUMN_PROCESS_TYPES = frozenset({"ColumnProcess"})
+_PROCESS_TYPES = frozenset({"Process", "BIProcess"})
+_COLUMN_PROCESS_TYPES = frozenset({"ColumnProcess"})
 
 
 @dataclass(frozen=True)
@@ -114,8 +112,8 @@ class CoverageSpec:
     generic_connectors: frozenset[str] = frozenset()
     system_schemas: frozenset[str] = SQL_SYSTEM_SCHEMAS
     #: Entity types read as asset-level and as field-level lineage.
-    process_types: frozenset[str] = PROCESS_TYPES
-    column_process_types: frozenset[str] = COLUMN_PROCESS_TYPES
+    process_types: frozenset[str] = _PROCESS_TYPES
+    column_process_types: frozenset[str] = _COLUMN_PROCESS_TYPES
     #: Whether every Process output is an entity in the same output files. True
     #: for an app whose Processes output its own assets (BI apps): an output
     #: with no entity then means the read was incomplete, and the run is
@@ -131,18 +129,17 @@ class CoverageSpec:
 
     def __post_init__(self) -> None:
         # Refs are compared lower-cased (connector) and upper-cased (schema), so
-        # the declared sets are stored the same way, however the app spelled them.
-        object.__setattr__(
-            self, "sql_connectors", frozenset(c.lower() for c in self.sql_connectors)
-        )
-        object.__setattr__(
-            self,
-            "generic_connectors",
-            frozenset(c.lower() for c in self.generic_connectors),
-        )
-        object.__setattr__(
-            self, "system_schemas", frozenset(s.upper() for s in self.system_schemas)
-        )
+        # the declared sets are stored the same way, however the app spelled
+        # them. A spec is built in app code, outside any guard: whatever the app
+        # passed (None, a list, one name as a string), this must not raise.
+        for name, fold in (
+            ("sql_connectors", str.lower),
+            ("generic_connectors", str.lower),
+            ("system_schemas", str.upper),
+            ("process_types", str),
+            ("column_process_types", str),
+        ):
+            object.__setattr__(self, name, _names(getattr(self, name, None), fold))
 
     def ref_resolvable(self, components: Mapping[str, Any]) -> bool:
         connector = str(components.get("connectorType") or "").lower()
@@ -175,15 +172,16 @@ class DerivedAsset:
     resolvable_column_refs: int = 0
     attributes: dict[str, Any] = field(default_factory=dict)
 
-    @property
-    def concrete_inputs(self) -> int:
-        """Process inputs that name an asset outright, not a ref to look up."""
-        return max(self.inputs - self.refs, 0)
+    #: Process inputs that name an asset outright (a qualifiedName), as opposed
+    #: to a ref the lookup still has to resolve. An input that names nothing
+    #: (no qualifiedName, no ref) is in ``inputs`` but in neither count.
+    concrete_inputs: int = 0
 
     @property
     def has_lineage(self) -> bool:
-        # A Process with no inputs links the asset to nothing.
-        return (self.processes > 0 and self.inputs > 0) or self.has_relationship
+        # A Process whose inputs name nothing links the asset to nothing.
+        linked = self.concrete_inputs + self.refs > 0
+        return (self.processes > 0 and linked) or self.has_relationship
 
 
 @dataclass
@@ -207,6 +205,7 @@ class _Out:
     processes: int = 0
     first: str | None = None
     inputs: int = 0
+    concrete: int = 0
     refs: int = 0
     resolvable: int = 0
     connectors: set[str] = field(default_factory=set)
@@ -229,6 +228,10 @@ def _lines(path: str, stats: ReadStats | None) -> Iterator[dict[str, Any]]:
                 continue
             if isinstance(record, dict):
                 yield record
+            elif stats is not None:
+                # Valid JSON that is not an entity record is as lost as a
+                # truncated line.
+                stats.unreadable_lines += 1
 
 
 def _ref_qn(ref: object) -> str | None:
@@ -250,10 +253,52 @@ def _non_empty(value: object) -> bool:
     return bool(value)
 
 
+def _names(values: object, fold: Callable[[str], str]) -> frozenset[str]:
+    """The declared names as a frozenset, folded for comparison. Never raises:
+    ``None`` is empty, one string is one name, a member that is ``None`` is
+    dropped and any other member is taken as its string."""
+    if values is None:
+        return frozenset()
+    if isinstance(values, str):
+        return frozenset({fold(values)})
+    try:
+        return frozenset(fold(str(v)) for v in values if v is not None)  # type: ignore[attr-defined]
+    except TypeError:
+        return frozenset()
+
+
+def _components(identity: Mapping[str, Any]) -> dict[str, Any]:
+    components = identity.get("components")
+    return components if isinstance(components, dict) else {}
+
+
+def _split_inputs(inputs: object) -> tuple[int, list[dict[str, Any]], int]:
+    """``(inputs, lookup refs, inputs that name an asset outright)``.
+
+    A ref is an input carrying ``arsIdentity``; a concrete input is any other
+    that has a qualifiedName. An input with neither names nothing.
+    """
+    if not isinstance(inputs, list):
+        return 0, [], 0
+    identities: list[dict[str, Any]] = []
+    concrete = 0
+    for item in inputs:
+        identity = None
+        if isinstance(item, dict):
+            attributes = item.get("attributes")
+            if isinstance(attributes, dict):
+                identity = attributes.get("arsIdentity")
+        if isinstance(identity, dict) and identity:
+            identities.append(identity)
+        elif _ref_qn(item):
+            concrete += 1
+    return len(inputs), identities, concrete
+
+
 def _ref_row(
     target: str, process_qn: str | None, identity: dict[str, Any], resolvable: bool
 ) -> bytes:
-    components = identity.get("components") or {}
+    components = _components(identity)
     return (
         orjson.dumps(
             {
@@ -300,33 +345,29 @@ class _Scan:
     # -- pass 1: Process and ColumnProcess ------------------------------------
 
     def process(self, record: dict[str, Any]) -> None:
-        attributes = record.get("attributes") or {}
-        inputs = attributes.get("inputs") or []
-        identities = [
-            identity
-            for identity in (
-                (item.get("attributes") or {}).get("arsIdentity")
-                for item in inputs
-                if isinstance(item, dict)
-            )
-            if identity
-        ]
-        targets = [t for t in map(_ref_qn, attributes.get("outputs") or []) if t]
+        attributes = record.get("attributes")
+        attributes = attributes if isinstance(attributes, dict) else {}
+        input_count, identities, concrete = _split_inputs(attributes.get("inputs"))
+        outputs = attributes.get("outputs")
+        outputs = outputs if isinstance(outputs, list) else []
+        targets = [t for t in map(_ref_qn, outputs) if t]
         if record.get("typeName") in self.spec.column_process_types:
             self.stats.column_processes += 1
-            self._column_process(targets, identities)
+            self._column_process(targets, identities, concrete)
             return
         self.stats.processes += 1
         process_qn = attributes.get("qualifiedName")
         for target in targets:
-            self._process_output(target, process_qn, len(inputs), identities)
+            self._process_output(target, process_qn, input_count, concrete, identities)
 
     def _column_process(
-        self, targets: list[str], identities: list[dict[str, Any]]
+        self, targets: list[str], identities: list[dict[str, Any]], concrete: int
     ) -> None:
+        if not identities and not concrete:
+            # No input names anything: the field is linked to nothing.
+            return
         resolvable = sum(
-            self.spec.ref_resolvable(identity.get("components") or {})
-            for identity in identities
+            self.spec.ref_resolvable(_components(identity)) for identity in identities
         )
         for target in targets:
             counts = self.field_lineage.setdefault(_digest(target), [0, 0])
@@ -338,6 +379,7 @@ class _Scan:
         target: str,
         process_qn: str | None,
         input_count: int,
+        concrete: int,
         identities: list[dict[str, Any]],
     ) -> None:
         out = self.outputs.get(target)
@@ -347,8 +389,9 @@ class _Scan:
         out.processes += 1
         out.first = out.first or process_qn
         out.inputs += input_count
+        out.concrete += concrete
         for identity in identities:
-            components = identity.get("components") or {}
+            components = _components(identity)
             resolvable = self.spec.ref_resolvable(components)
             out.refs += 1
             out.resolvable += resolvable
@@ -429,6 +472,7 @@ class _Scan:
                 asset.processes = out.processes
                 asset.process_qualified_name = out.first
                 asset.inputs = out.inputs
+                asset.concrete_inputs = out.concrete
                 asset.refs = out.refs
                 asset.resolvable_refs = out.resolvable
                 asset.ref_connectors = frozenset(out.connectors)

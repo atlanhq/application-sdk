@@ -31,7 +31,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 55 |
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
-| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 242 |
+| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 231 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
@@ -8113,14 +8113,6 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
 
-#### `CacheMiss`
-
-- **Import:** `from application_sdk.observability.lineage import CacheMiss`
-- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
-- **Signature:** `class CacheMiss`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
-
 #### `ColumnProcessNullQualifiedName`
 
 - **Import:** `from application_sdk.observability.lineage import ColumnProcessNullQualifiedName`
@@ -8276,6 +8268,14 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** A field type rolled up into its parent's row.
 - **Defined in:** `application_sdk/observability/lineage/reader.py`
 
+#### `FunnelBucket`
+
+- **Import:** `from application_sdk.observability.lineage import FunnelBucket`
+- **Also importable from:** `application_sdk.observability.lineage.funnel`
+- **Signature:** `class FunnelBucket`
+- **Summary:** Funnel stages. Values are written to rows: add members, never rename.
+- **Defined in:** `application_sdk/observability/lineage/funnel.py`
+
 #### `GapCategory`
 
 - **Import:** `from application_sdk.observability.lineage import GapCategory`
@@ -8336,6 +8336,14 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `class LineageStatus`
 - **Summary:** What the app itself did for an asset. Same values as application-sdk#2204.
 - **Defined in:** `application_sdk/observability/lineage/assessment.py`
+
+#### `LookupMiss`
+
+- **Import:** `from application_sdk.observability.lineage import LookupMiss`
+- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
+- **Signature:** `class LookupMiss`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
 
 #### `MetricRecord`
 
@@ -8463,7 +8471,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Import:** `from application_sdk.observability.lineage import ReasonCategory`
 - **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class ReasonCategory`
-- **Summary:** Why lineage is missing. Frozen at twelve, as in application-sdk#2204.
+- **Summary:** Why lineage is missing. Frozen at twelve.
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
 
 #### `ReasonRegistry`
@@ -8596,14 +8604,6 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Import:** `from application_sdk.observability.lineage import UnsupportedSourceFeature`
 - **Also importable from:** `application_sdk.observability.lineage.taxonomy`
 - **Signature:** `class UnsupportedSourceFeature`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
-
-#### `UpstreamAmbiguous`
-
-- **Import:** `from application_sdk.observability.lineage import UpstreamAmbiguous`
-- **Also importable from:** `application_sdk.observability.lineage.taxonomy`
-- **Signature:** `class UpstreamAmbiguous`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
 
@@ -8834,7 +8834,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Import:** `from application_sdk.observability.lineage import funnel_bucket`
 - **Also importable from:** `application_sdk.observability.lineage.funnel`
 - **Signature:** `funnel_bucket(assessment: Assessment)`
-- **Summary:** The lineage-funnel bucket for one asset's verdict, or ``None``.
+- **Summary:** The funnel stage (a :class:`FunnelBucket` value) for one asset's verdict,
 - **Defined in:** `application_sdk/observability/lineage/funnel.py`
 
 #### `get_correlation_context`
@@ -9328,13 +9328,6 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
 
-#### `COLUMN_PROCESS_TYPES`
-
-- **Import:** `from application_sdk.observability.lineage.reader import COLUMN_PROCESS_TYPES`
-- **Signature:** `COLUMN_PROCESS_TYPES`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/observability/lineage/reader.py`
-
 #### `CONSOLE_QUEUE_MAX_RECORDS`
 
 - **Import:** `from application_sdk.observability.console_sink import CONSOLE_QUEUE_MAX_RECORDS`
@@ -9385,26 +9378,12 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/console_sink.py`
 
-#### `EXPECTATION_MISMATCH`
-
-- **Import:** `from application_sdk.observability.lineage.funnel import EXPECTATION_MISMATCH`
-- **Signature:** `EXPECTATION_MISMATCH`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/observability/lineage/funnel.py`
-
 #### `FUNCTION_CALLS_METRIC`
 
 - **Import:** `from application_sdk.observability.decorators.observability_decorator import FUNCTION_CALLS_METRIC`
 - **Signature:** `FUNCTION_CALLS_METRIC`
 - **Summary:** Counter every ``@observability`` function records once per call.
 - **Defined in:** `application_sdk/observability/decorators/observability_decorator.py`
-
-#### `FUNNEL_BY_CATEGORY`
-
-- **Import:** `from application_sdk.observability.lineage.funnel import FUNNEL_BY_CATEGORY`
-- **Signature:** `FUNNEL_BY_CATEGORY: dict[ReasonCategory, str | None]`
-- **Summary:** Default bucket per category. Every category must appear (tested).
-- **Defined in:** `application_sdk/observability/lineage/funnel.py`
 
 #### `GATE_ATTEMPTS_KEY`
 
@@ -9485,33 +9464,12 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/observability.py`
 
-#### `LOOKUP_ALL_SOURCES`
-
-- **Import:** `from application_sdk.observability.lineage.funnel import LOOKUP_ALL_SOURCES`
-- **Signature:** `LOOKUP_ALL_SOURCES`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/observability/lineage/funnel.py`
-
 #### `METRIC_ENRICHMENT_KEYS`
 
 - **Import:** `from application_sdk.observability.utils import METRIC_ENRICHMENT_KEYS`
 - **Signature:** `METRIC_ENRICHMENT_KEYS: tuple[str, ...]`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/utils.py`
-
-#### `NOT_EXTRACTED`
-
-- **Import:** `from application_sdk.observability.lineage.funnel import NOT_EXTRACTED`
-- **Signature:** `NOT_EXTRACTED`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/observability/lineage/funnel.py`
-
-#### `NOT_PUBLISHED`
-
-- **Import:** `from application_sdk.observability.lineage.funnel import NOT_PUBLISHED`
-- **Signature:** `NOT_PUBLISHED`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/observability/lineage/funnel.py`
 
 #### `observability_loop`
 
@@ -9541,20 +9499,6 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/temporal_core_metrics.py`
 
-#### `PARSE_ERROR`
-
-- **Import:** `from application_sdk.observability.lineage.funnel import PARSE_ERROR`
-- **Signature:** `PARSE_ERROR`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/observability/lineage/funnel.py`
-
-#### `PARTIAL_PARSE`
-
-- **Import:** `from application_sdk.observability.lineage.funnel import PARTIAL_PARSE`
-- **Signature:** `PARTIAL_PARSE`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/observability/lineage/funnel.py`
-
 #### `PREFLIGHT_CHECK_EVENT`
 
 - **Import:** `from application_sdk.observability.events import PREFLIGHT_CHECK_EVENT`
@@ -9582,20 +9526,6 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `PREFLIGHT_SURFACE_KEY`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
-
-#### `PROCESS_NOT_CREATED`
-
-- **Import:** `from application_sdk.observability.lineage.funnel import PROCESS_NOT_CREATED`
-- **Signature:** `PROCESS_NOT_CREATED`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/observability/lineage/funnel.py`
-
-#### `PROCESS_TYPES`
-
-- **Import:** `from application_sdk.observability.lineage.reader import PROCESS_TYPES`
-- **Signature:** `PROCESS_TYPES`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/observability/lineage/reader.py`
 
 #### `Reason`
 
@@ -9661,13 +9591,6 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `SIZING_SCHEMA_VERSION`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/sizing_sink.py`
-
-#### `SOURCE_SPECIFIC`
-
-- **Import:** `from application_sdk.observability.lineage.funnel import SOURCE_SPECIFIC`
-- **Signature:** `SOURCE_SPECIFIC`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/observability/lineage/funnel.py`
 
 #### `SQL_SYSTEM_SCHEMAS`
 

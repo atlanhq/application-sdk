@@ -20,7 +20,6 @@ from application_sdk.observability.lineage.taxonomy import (
     LineageReason,
     NonSqlSource,
     UninstrumentedPath,
-    UpstreamAmbiguous,
     UpstreamNotInAtlan,
     UpstreamTypeNotRequested,
     Verdict,
@@ -71,6 +70,13 @@ class Assessment:
     #: The app's own partial-failure reason, kept when the lookup's outcome
     #: takes the ``reason`` slot (:func:`settle`).
     app_reason: type[LineageReason] | None = None
+    #: Refs the lookup matched to more than one asset and picked one for. The
+    #: pick is kept as lineage; this count is the flag that it was a pick.
+    ambiguous_refs: int = 0
+    #: A PENDING asset that has lineage besides its refs (an input naming an
+    #: asset outright, or a relationship). If every ref then misses, lineage is
+    #: partial, not missing.
+    other_lineage: bool = False
 
     @property
     def gap(self) -> GapCategory | None:
@@ -90,6 +96,7 @@ class Assessment:
             "customerMessage": reason.customer_message if reason else None,
             "funnelBucket": funnel_bucket(self),
             "appReasonCode": self.app_reason.code if self.app_reason else None,
+            "ambiguousRefCount": self.ambiguous_refs,
         }
 
 
@@ -124,6 +131,11 @@ def settle(assessment: Assessment, outcomes: Sequence[RefOutcome | None]) -> Ass
     ``NOT_EXPECTED`` expects no lineage. A miss whose asset exists under a type
     the ref didn't request (``TYPE_NOT_REQUESTED``) is reported as such only when
     every miss is one; any plain miss reports the upstream as not in Atlan.
+
+    A ref with several candidates (``AMBIGUOUS``) counts as matched: the lookup
+    picked one and the edge exists. The asset stays VALID and
+    ``ambiguous_refs`` says how many of its refs were a pick, so a reader can
+    count them without the coverage rate treating a duplicate crawl as a gap.
     """
     if assessment.verdict is not Verdict.PENDING or not outcomes:
         return assessment
@@ -143,15 +155,27 @@ def settle(assessment: Assessment, outcomes: Sequence[RefOutcome | None]) -> Ass
     # The lookup's reason takes the slot; the app's partial failure stays on
     # the assessment so neither explanation is lost.
     carried = assessment.reason
+    picks = counts[RefOutcome.AMBIGUOUS]
     if matched == 0:
-        return Assessment(Verdict.MISSING, miss_reason, "lookup", carried)
+        verdict = Verdict.INVALID if assessment.other_lineage else Verdict.MISSING
+        return Assessment(verdict, miss_reason, "lookup", app_reason=carried)
     if missed:
-        return Assessment(Verdict.INVALID, miss_reason, "lookup", carried)
-    if counts[RefOutcome.AMBIGUOUS]:
-        return Assessment(Verdict.INVALID, UpstreamAmbiguous, "lookup", carried)
-    if assessment.reason is not None:
-        return Assessment(Verdict.INVALID, assessment.reason, basis="lookup")
-    return Assessment(Verdict.VALID, basis="lookup")
+        return Assessment(
+            Verdict.INVALID,
+            miss_reason,
+            "lookup",
+            app_reason=carried,
+            ambiguous_refs=picks,
+        )
+    if carried is not None:
+        return Assessment(
+            Verdict.INVALID,
+            carried,
+            "lookup",
+            app_reason=carried,
+            ambiguous_refs=picks,
+        )
+    return Assessment(Verdict.VALID, basis="lookup", ambiguous_refs=picks)
 
 
 @dataclass

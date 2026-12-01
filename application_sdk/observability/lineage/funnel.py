@@ -1,14 +1,19 @@
-"""Map a coverage verdict onto the support lineage-funnel buckets.
+"""Which stage of the lineage funnel a verdict falls in.
 
-Lineage tickets are closed with exactly one ``lineage-funnel`` label. Mapping
-every verdict onto the same buckets lets run-time counts be compared with
-closed-ticket labels (calibration). The bucket comes from the reason's
-category; a few verdicts refine it, and some combinations have no bucket yet
-(``None``), which is reported as a gap rather than forced into a near fit.
+Support closes each lineage ticket with one ``lineage-funnel`` label. Giving
+every verdict the same stage lets run-time counts be compared with closed
+tickets (calibration). The SDK owns the stage as a closed set of stable codes
+(:class:`FunnelBucket`), written to the row as ``funnelBucket``. The label text
+a team shows for a code is theirs to own and rename; it is not in the SDK.
+
+The stage comes from the reason's category; a few verdicts refine it, and some
+combinations have no stage yet (``None``), which is reported as a gap rather
+than forced into a near fit.
 """
 
 from __future__ import annotations
 
+from enum import StrEnum
 from typing import TYPE_CHECKING
 
 from application_sdk.observability.lineage.taxonomy import ReasonCategory, Verdict
@@ -16,49 +21,49 @@ from application_sdk.observability.lineage.taxonomy import ReasonCategory, Verdi
 if TYPE_CHECKING:
     from application_sdk.observability.lineage.assessment import Assessment
 
-__all__ = [
-    "EXPECTATION_MISMATCH",
-    "FUNNEL_BY_CATEGORY",
-    "LOOKUP_ALL_SOURCES",
-    "NOT_EXTRACTED",
-    "NOT_PUBLISHED",
-    "PARSE_ERROR",
-    "PARTIAL_PARSE",
-    "PROCESS_NOT_CREATED",
-    "SOURCE_SPECIFIC",
-    "funnel_bucket",
-]
+__all__ = ["FunnelBucket", "funnel_bucket"]
 
 
-PARSE_ERROR = "Parse error"
-PARTIAL_PARSE = "Dataflow too complex for parser"
-NOT_EXTRACTED = "Assets and query history not extracted"
-LOOKUP_ALL_SOURCES = "Failure to lookup all source tables"
-SOURCE_SPECIFIC = "Source-specific lineage derivation"
-PROCESS_NOT_CREATED = "Lineage process not created"
-EXPECTATION_MISMATCH = "Product expectation mismatch"
-NOT_PUBLISHED = "Not processed by Publish App"
+class FunnelBucket(StrEnum):
+    """Funnel stages. Values are written to rows: add members, never rename."""
 
-FUNNEL_BY_CATEGORY: dict[ReasonCategory, str | None] = {
-    ReasonCategory.PARSER_FAILURE: PARSE_ERROR,
-    ReasonCategory.ASSET_NOT_FOUND: NOT_EXTRACTED,
-    ReasonCategory.CACHE_MISS: LOOKUP_ALL_SOURCES,
-    ReasonCategory.UNSUPPORTED_SOURCE_FEATURE: SOURCE_SPECIFIC,
-    ReasonCategory.MISSING_METADATA: SOURCE_SPECIFIC,
-    ReasonCategory.NO_UPSTREAM_DATA: SOURCE_SPECIFIC,
-    ReasonCategory.NO_SEARCHABLE_DIALECT: SOURCE_SPECIFIC,
-    ReasonCategory.PROCESS_MAPPING_FAILURE: PROCESS_NOT_CREATED,
-    ReasonCategory.CONNECTOR_LIMITATION: EXPECTATION_MISMATCH,
-    # No bucket: not a lineage failure, or nothing known about it.
+    PARSE_ERROR = "PARSE_ERROR"
+    PARTIAL_PARSE = "PARTIAL_PARSE"
+    """The dataflow was too complex for the parser: some of it parsed."""
+    NOT_EXTRACTED = "NOT_EXTRACTED"
+    """Assets or query history were not extracted."""
+    LOOKUP_ALL_SOURCES = "LOOKUP_ALL_SOURCES"
+    """No source table resolved in the asset lookup."""
+    SOURCE_SPECIFIC = "SOURCE_SPECIFIC"
+    """Lineage derivation that is particular to the source."""
+    PROCESS_NOT_CREATED = "PROCESS_NOT_CREATED"
+    EXPECTATION_MISMATCH = "EXPECTATION_MISMATCH"
+    """Lineage is not expected by design; the product's behaviour was the surprise."""
+    NOT_PUBLISHED = "NOT_PUBLISHED"
+    """Built by the app, not processed by publish."""
+
+
+_BY_CATEGORY: dict[ReasonCategory, FunnelBucket | None] = {
+    ReasonCategory.PARSER_FAILURE: FunnelBucket.PARSE_ERROR,
+    ReasonCategory.ASSET_NOT_FOUND: FunnelBucket.NOT_EXTRACTED,
+    ReasonCategory.LOOKUP_MISS: FunnelBucket.LOOKUP_ALL_SOURCES,
+    ReasonCategory.UNSUPPORTED_SOURCE_FEATURE: FunnelBucket.SOURCE_SPECIFIC,
+    ReasonCategory.MISSING_METADATA: FunnelBucket.SOURCE_SPECIFIC,
+    ReasonCategory.NO_UPSTREAM_DATA: FunnelBucket.SOURCE_SPECIFIC,
+    ReasonCategory.NO_SEARCHABLE_DIALECT: FunnelBucket.SOURCE_SPECIFIC,
+    ReasonCategory.PROCESS_MAPPING_FAILURE: FunnelBucket.PROCESS_NOT_CREATED,
+    ReasonCategory.CONNECTOR_LIMITATION: FunnelBucket.EXPECTATION_MISMATCH,
+    # No stage: not a lineage failure, or nothing known about it.
     ReasonCategory.RELATIONSHIP_FALLBACK: None,
     ReasonCategory.OBSERVABILITY_DISABLED: None,
     ReasonCategory.UNINSTRUMENTED_PATH: None,
 }
-"""Default bucket per category. Every category must appear (tested)."""
+"""Default stage per category. Every category must appear (tested)."""
 
 
 def funnel_bucket(assessment: Assessment) -> str | None:
-    """The lineage-funnel bucket for one asset's verdict, or ``None``.
+    """The funnel stage (a :class:`FunnelBucket` value) for one asset's verdict,
+    or ``None``.
 
     - VALID and PENDING have no bucket: nothing failed (yet).
     - VALID_NONE (lineage not expected by design) is a product expectation.
@@ -71,14 +76,14 @@ def funnel_bucket(assessment: Assessment) -> str | None:
     if verdict in (Verdict.VALID, Verdict.PENDING):
         return None
     if verdict is Verdict.VALID_NONE:
-        return EXPECTATION_MISMATCH
+        return FunnelBucket.EXPECTATION_MISMATCH.value
     reason = assessment.reason
     if reason is None:
         return None
     override = getattr(reason, "funnel", None)
     if override is not None:
-        return override or None
-    bucket = FUNNEL_BY_CATEGORY.get(reason.category)
-    if bucket == LOOKUP_ALL_SOURCES and verdict is Verdict.INVALID:
+        return str(override) or None
+    bucket = _BY_CATEGORY.get(reason.category)
+    if bucket is FunnelBucket.LOOKUP_ALL_SOURCES and verdict is Verdict.INVALID:
         return None
-    return bucket
+    return bucket.value if bucket else None

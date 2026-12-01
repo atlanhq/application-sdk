@@ -32,7 +32,7 @@ subclass them.
 | `ReasonCategory` | SDK, closed | The 12 from #2204. The only reason-derived value allowed as a metric label. |
 | `GapCategory` | SDK, closed | `SOURCE` (the source gave too little), `PROCESSING` (the app couldn't build it), `ASSET_RESOLUTION` (the lookup couldn't match a ref) |
 | `Verdict` | SDK, closed | `VALID`, `INVALID` (partial or possibly wrong), `MISSING`, `VALID_NONE` (none expected), `PENDING` (waiting on the lookup) |
-| Generic reasons | SDK | One `LineageReason` per `ReasonCategory` (`ParserFailure`, `CacheMiss`, and so on) |
+| Generic reasons | SDK | One `LineageReason` per `ReasonCategory` (`ParserFailure`, `LookupMiss`, and so on) |
 | Sub-reasons | SDK | 21 connector-agnostic refinements of a generic reason. 13 for source lineage: custom SQL parse failures, non-SQL source, generic connection type, upstream not in Atlan, upstream under a type the ref didn't request, and others. 8 for BI-internal lineage (see below) |
 | App reasons | App | Subclasses of a generic reason or a sub-reason, each with its own `code` |
 
@@ -79,7 +79,7 @@ stays `PENDING` until every ref has an outcome.
 | Some missed | `INVALID` / `UPSTREAM_NOT_IN_ATLAN` |
 | None matched | `MISSING` / `UPSTREAM_NOT_IN_ATLAN` |
 | Every miss is in Atlan under a type the ref didn't request (`matchTypeNames`) | `INVALID` or `MISSING` / `UPSTREAM_TYPE_NOT_REQUESTED`, gap `PROCESSING`: the fix is the app's type list, not a crawl |
-| Matched, but at least one was ambiguous | `INVALID` / `UPSTREAM_AMBIGUOUS` |
+| Matched, but at least one was ambiguous (several candidates, the lookup picked one) | `VALID`, with `ambiguousRefCount` on the row. A miss or an app-side partial failure on the same asset still decides the verdict |
 | A ref the app marked as not expected to resolve (`NOT_EXPECTED`, e.g. a file source) | Ignored; all of them: `VALID_NONE` |
 
 The coverage rate is `VALID / (VALID + INVALID + MISSING)`. `PENDING` and `VALID_NONE` stay out of
@@ -110,22 +110,26 @@ That export is the natural source for this table; the SDK only defines the shape
 
 ### Funnel buckets
 
-`funnel_bucket(assessment)` maps a verdict onto the support `lineage-funnel` labels (one per
-closed lineage ticket), so run-time counts can be compared with closed tickets. `Assessment.to_row()`
-writes it as `funnelBucket`, so a reader never re-derives it and a reason's override shows. The bucket comes
+`funnel_bucket(assessment)` gives a verdict its stage in the support `lineage-funnel` (one label per
+closed lineage ticket), so run-time counts can be compared with closed tickets. The SDK owns the
+stage as a closed set of stable codes (`FunnelBucket`); the label text a team shows for a code is
+the reader's, so a renamed label needs no SDK release and never rewrites stored rows.
+`Assessment.to_row()` writes the code as `funnelBucket`, so a reader never re-derives it and a
+reason's override shows. The bucket comes
 from the reason category; a reason can override it. `VALID` and `PENDING` have none; `VALID_NONE`
 is a product expectation; a lookup miss that left other upstreams in place has none, because the
 funnel's lookup bucket means no source table resolved.
 
-| Category | Bucket |
-| --- | --- |
-| `PARSER_FAILURE` | Parse error |
-| `ASSET_NOT_FOUND` | Assets and query history not extracted |
-| `CACHE_MISS` (nothing resolved) | Failure to lookup all source tables |
-| `MISSING_METADATA`, `NO_UPSTREAM_DATA`, `UNSUPPORTED_SOURCE_FEATURE`, `NO_SEARCHABLE_DIALECT` | Source-specific lineage derivation |
-| `PROCESS_MAPPING_FAILURE` | Lineage process not created |
-| `CONNECTOR_LIMITATION` | Product expectation mismatch |
-| `RELATIONSHIP_FALLBACK`, `OBSERVABILITY_DISABLED`, `UNINSTRUMENTED_PATH` | none |
+| Category | `funnelBucket` | Support's label today |
+| --- | --- | --- |
+| `PARSER_FAILURE` | `PARSE_ERROR` | Parse error |
+| `ASSET_NOT_FOUND` | `NOT_EXTRACTED` | Assets and query history not extracted |
+| `LOOKUP_MISS` (nothing resolved) | `LOOKUP_ALL_SOURCES` | Failure to lookup all source tables |
+| `MISSING_METADATA`, `NO_UPSTREAM_DATA`, `UNSUPPORTED_SOURCE_FEATURE`, `NO_SEARCHABLE_DIALECT` | `SOURCE_SPECIFIC` | Source-specific lineage derivation |
+| `PROCESS_MAPPING_FAILURE` | `PROCESS_NOT_CREATED` | Lineage process not created |
+| `CONNECTOR_LIMITATION`, and every `VALID_NONE` | `EXPECTATION_MISMATCH` | Product expectation mismatch |
+| a reason's own override | `PARTIAL_PARSE`, `NOT_PUBLISHED` | Dataflow too complex for parser; Not processed by Publish App |
+| `RELATIONSHIP_FALLBACK`, `OBSERVABILITY_DISABLED`, `UNINSTRUMENTED_PATH` | none | |
 
 The funnel has no bucket for a partial lookup miss or a wrong pick among several candidates. Its
 SQL-only buckets (temporary-table chain, outdated DDL, not delivered to QI, target-table lookup)
@@ -170,7 +174,7 @@ does not scale to the long tail. The SDK now owns all of it:
 | Piece | What it does |
 | --- | --- |
 | `CoverageRecorder` | The only coverage code that runs inside an app's lineage step. `missing(key, reason)`: this path built nothing, and why (ignored for the verdict if the output shows lineage after all). `partial(...)`: lineage was built but is incomplete or may be wrong. `unusable(...)`: a Process was written that the app knows can't resolve. `note(...)` and `field_missing(...)` for dimensions and per-parent field counts. `save` / `load` carry it to a later step. |
-| `guarded`, `CoverageGuard` | Every recorder method is guarded: the first error stops recording, warns once and is swallowed. Only `Exception` is caught. |
+| `guarded`, `CoverageGuard` | Every recorder method is guarded: the first error stops recording, warns once and is swallowed. A call with an unusable reason is the exception: it is skipped and counted, and recording carries on. Only `Exception` is caught. `save` and `load` never raise either; a recorder file that can't be read gives an empty recorder with its error set. |
 | `read_run_output` | Reads the NDJSON the app already wrote for publish: entities (`typeName`, `attributes.qualifiedName`) and `Process` / `BIProcess` / `ColumnProcess` (the spec can name others) with `arsIdentity` inputs. Gives the asset list, which assets have lineage, the lookup refs with their hash, and field counts per parent. Two streaming passes. |
 | `run_coverage_step` | Output plus recorder in, asset rows, ref rows and a summary out. Never raises: the summary's `coverageStatus` is `OK`, `DEGRADED` (rows written but known incomplete; `recorderError` and `warnings` say why: the recorder stopped early or skipped calls, a Process names an output no entity file contains, a line could not be parsed, or the app's `refine` hook raised) or `FAILED`. The step logs the run's count row itself, with that status, for every outcome. |
 
@@ -282,44 +286,50 @@ can restate an SDK reason under its code to keep its own wording (5 Tableau code
 * An asset with an input that names an asset outright has lineage whatever its refs can do. Refs
   decide the verdict only when every input is a ref: a resolvable ref keeps the asset `PENDING`,
   and refs that can't resolve leave it as the output shows it.
-* A Process with no inputs is not lineage.
+* A Process with no inputs is not lineage. Nor is one whose inputs name nothing: an input counts
+  only if it has a qualifiedName or carries a lookup ref. The same holds for a `ColumnProcess`.
+* A relationship counts the same as an input that names an asset: refs that can't resolve don't
+  make such an asset `VALID_NONE` or `MISSING`.
+* A `PENDING` asset that has lineage besides its refs settles to `INVALID`, not `MISSING`, when
+  every ref misses.
 * `PENDING` has no gap category. Nothing has failed until the lookup reports, so a query on a gap
   never counts an asset that is only waiting.
 * `settle` keeps the app's own partial-failure reason (`appReasonCode` on the row) when the lookup's
   outcome takes the reason slot.
 * A recorder call with an unusable reason is skipped and counted, and the run is `DEGRADED`. Any
   other recorder error still stops recording for the rest of the run.
+* A ref the lookup matched to several candidates is lineage, not a gap: the asset is `VALID` and the
+  row counts the picks (`ambiguousRefCount`). The evidence: on one tenant 775 refs had 2 candidates,
+  the same tables crawled through two connections, and neither the extract nor the catalog records
+  enough to call the pick wrong. Counting them `INVALID` would report a duplicate crawl as broken
+  lineage. What still holds from that data: a lookup that changes its tie rule moves those edges,
+  and the count is how a reader finds them. (An app-side ambiguous match, `BI_REFERENCE_AMBIGUOUS`,
+  stays `INVALID`: the app holds the whole extract and chose among its own names.)
+* `CACHE_MISS` is renamed `LOOKUP_MISS` (category, generic reason and code) before its first
+  release: under ARS there is no cache, and the name can't change after release without a
+  deprecation cycle.
+* The funnel stage stays in the SDK as stable codes (`FunnelBucket`), so every app's rows carry it
+  with no app code; the label text for each code is owned by whoever reads the rows. The eight
+  label constants and the category map are no longer public names.
 
 ## Open questions
 
-1. `UPSTREAM_AMBIGUOUS` is counted as `INVALID`, but the lookup's pick may be right. Should it be
-   `VALID` with a flag instead? Data point: on one tenant, 775 refs had 2 candidates (the same tables
-   crawled through two connections); publish broke every Redshift tie (749) towards the newer
-   connection. Neither the app's extract (no server host) nor the catalog (one connection has no
-   host) records enough to say whether that's right. The shared resolver, run locally on the same
-   refs and catalog, agrees with publish on 5,757 of 5,759 and 1,507 of 1,519 refs, but its
-   default tie rule (lexically first) picks a different candidate on all 775 ties. A lookup that
-   moves onto it without publish's newest-first rule would move those edges.
-2. `CACHE_MISS` means "lookup miss" under ARS. Rename it now, while the set is unreleased?
-3. Restating an SDK reason by subclassing it under the same code: the right shape, or should
+1. Restating an SDK reason by subclassing it under the same code: the right shape, or should
    customer wording live outside the reason class?
-4. A field that inherits its parent's verdict gets the parent's gap but keeps its own code. Decided
+2. A field that inherits its parent's verdict gets the parent's gap but keeps its own code. Decided
    for the Tableau port: its category also comes from the parent's reason, so category and gap
    name the same stage; the code stays its own and the row records `inheritedFrom`.
-5. Rolling fields up into their parent keeps field column refs only as counts, so stage 2 can't
+3. Rolling fields up into their parent keeps field column refs only as counts, so stage 2 can't
    settle them per field. For now fields settle from their parent's outcome: the parent is the
    unit people act on. Per-field settle (keeping the refs, at a memory cost) can come later.
-6. A whole phase failing (Power BI's report-definition step catches one exception for all of it)
+4. A whole phase failing (Power BI's report-definition step catches one exception for all of it)
    used to surface as `UNINSTRUMENTED_PATH`. Each asset in it can now carry `EDGE_BUILD_FAILED`.
    Is a run-level flag also needed?
-7. The funnel mapping names support's Linear labels. Keep it in the SDK, next to the categories it
-   must cover (a test enforces that), or move it to the consumer that reads the rows?
 
 ## Not in this spike
 
 The lookup-side outcome export (proven feasible by the local replay, not built), and an SDK
 lakehouse writer (Tableau's stays in the app). The Tableau port onto the shared machinery lives on
 an app branch; Looker and Power BI were run through it by script and are not ported yet. The rollout
-skill, `adopt-lineage-coverage` (modelled on `typed-failures`), ships here as a draft written for
-the first version: its rule that an app's lineage output stays byte-identical to its unmodified
-build stands, its steps predate the recorder and reader.
+skill (`adopt-lineage-coverage`, modelled on `typed-failures`) is not in this PR: its draft described
+the first version, so it comes back written from the second app's port.
