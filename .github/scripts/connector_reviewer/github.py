@@ -19,6 +19,14 @@ from .typed import EMPTY, objects
 API = "https://api.github.com"
 STATUS_CONTEXT = "connector-reviewer"
 DEFAULT_BOT_LOGIN = "atlan-app-fleet[bot]"
+
+# The statuses of a workflow run that has not finished. lock.py yields only to
+# an older run in one of these; the Actions API filters by one status a query.
+ACTIVE_RUN_STATUSES = ("queued", "in_progress", "waiting", "requested", "pending")
+RUNS_PER_PAGE = 100
+# The Actions API returns at most 1,000 results for a filtered listing.
+RUN_PAGES = 10
+
 # GitHub lists at most 250 commits of a pull request: three pages of 100.
 COMMIT_MESSAGE_PAGES = 3
 # Pages of a commit's combined status read before giving up on a context.
@@ -322,13 +330,27 @@ class GitHub:
             page += 1
 
     def workflow_runs(self, workflow_file: str) -> list[dict[str, Any]]:
-        """Recent runs of one workflow, newest first (one page is enough: a
-        run this call must see is at most minutes old)."""
-        data = self._call(
-            "GET",
-            f"/repos/{self.repo}/actions/workflows/{workflow_file}/runs?per_page=50",
-        )
-        return list((data or EMPTY).get("workflow_runs") or [])
+        """Every run of one workflow that is not yet finished, newest first.
+
+        Listed by status (one query per entry of `ACTIVE_RUN_STATUSES`) and
+        read to the last page. An unfiltered first page is not enough: comments
+        that are not a request still start a (skipped) run, so a busy PR can push
+        the review in progress past it, and a second review would start beside
+        it."""
+        seen: dict[int, dict[str, Any]] = {}
+        for status in ACTIVE_RUN_STATUSES:
+            for page in range(1, RUN_PAGES + 1):
+                data = self._call(
+                    "GET",
+                    f"/repos/{self.repo}/actions/workflows/{workflow_file}/runs"
+                    f"?status={status}&per_page={RUNS_PER_PAGE}&page={page}",
+                )
+                batch = list((data or EMPTY).get("workflow_runs") or [])
+                for run in batch:
+                    seen[int(run.get("id") or 0)] = run
+                if len(batch) < RUNS_PER_PAGE:
+                    break
+        return [seen[k] for k in sorted(seen, reverse=True)]
 
     def run_jobs(self, run_id: int) -> list[dict[str, Any]]:
         """Jobs of a run's latest attempt (connector-reviewer has one job, so one page)."""

@@ -1816,6 +1816,99 @@ def test_lock_timeout_matches_the_workflow_job_timeout():
     ]
 
 
+# Every comment on a PR starts a run; the `/lens` filter is the job's `if:`. A run whose
+# job is skipped can sit queued with no jobs while Actions is slow, and the lock reads
+# "no jobs" as "still being set up". So only a run that will review may carry the name.
+_EVENTS = {
+    "a /lens comment": (
+        "issue_comment",
+        {"number": 7, "pull_request": {"url": "u"}},
+        "/lens",
+        True,
+    ),
+    "a plain PR comment": (
+        "issue_comment",
+        {"number": 7, "pull_request": {"url": "u"}},
+        "looks good",
+        False,
+    ),
+    "lens's own busy note": (
+        "issue_comment",
+        {"number": 7, "pull_request": {"url": "u"}},
+        BUSY_NOTE.format(url="https://x/runs/1"),
+        False,
+    ),
+    "a /lens comment on an issue": ("issue_comment", {"number": 7}, "/lens", False),
+}
+
+
+def _contexts(event_name, issue, body):
+    return {
+        "github": {
+            "event_name": event_name,
+            "event": {"issue": issue, "comment": {"body": body}},
+        },
+        "inputs": {},
+    }
+
+
+@pytest.mark.parametrize("label", list(_EVENTS))
+def test_only_a_run_that_will_review_carries_the_lock_run_name(label):
+    from _gha_expr import evaluate, evaluate_operand  # noqa: PLC0415 - test helper
+    from _workflows import load_workflow  # noqa: PLC0415 - test helper
+
+    wf = load_workflow("lens.yml")
+    event_name, issue, body, requested = _EVENTS[label]
+    ctx = _contexts(event_name, issue, body)
+    name = evaluate_operand(wf["run-name"], ctx)
+    reviews = evaluate(wf["jobs"]["review"]["if"], ctx)
+    assert reviews is requested
+    assert (name == run_name(7)) is requested, name
+
+
+def test_a_dispatched_run_carries_the_lock_run_name():
+    from _gha_expr import evaluate_operand  # noqa: PLC0415 - test helper
+    from _workflows import load_workflow  # noqa: PLC0415 - test helper
+
+    wf = load_workflow("lens.yml")
+    ctx = {
+        "github": {"event_name": "workflow_dispatch", "event": {}},
+        "inputs": {"pr": "42"},
+    }
+    assert evaluate_operand(wf["run-name"], ctx) == run_name(42)
+
+
+def test_the_lock_lists_every_active_run_across_pages():
+    """A review still running on page 2 of the active runs still blocks a new one."""
+    from lens.github import ACTIVE_RUN_STATUSES, GitHub  # noqa: PLC0415
+
+    # Other PRs' runs fill page 1; the review in progress is on page 2.
+    pages: dict[str, list[dict[str, Any]]] = {
+        "1": [_run(300 + i, pr=8) for i in range(100)],
+        "2": [_run(100)],
+    }
+    asked: list[str] = []
+
+    def transport(method: str, path: str, body: object, accept: str) -> tuple[int, str]:
+        asked.append(path)
+        listing: list[dict[str, Any]] = []
+        if "status=in_progress" in path:
+            page = path.rsplit("&page=", 1)[1]
+            listing = pages.get(page, [])
+        return 200, json.dumps({"workflow_runs": listing, "total_count": 101})
+
+    runs = GitHub("o/r", token="t", transport=transport).workflow_runs("wf.yml")
+    older = _older(runs)
+    assert older is not None, "the review on page 2 does not block"
+    assert older["id"] == 100
+    # Filtered by status, never the unfiltered newest-first page that every comment's run shares.
+    assert all("status=" in p for p in asked)
+    assert {p.split("status=")[1].split("&")[0] for p in asked} == set(
+        ACTIVE_RUN_STATUSES
+    )
+    assert [r["id"] for r in runs] == sorted((r["id"] for r in runs), reverse=True)
+
+
 def test_two_simultaneous_requests_resolve_to_exactly_one_review():
     runs = [_run(200), _run(201)]
     for jobs_of in (_RUNNING, _jobs()):  # also before either run has a job
@@ -1829,8 +1922,7 @@ def test_two_simultaneous_requests_resolve_to_exactly_one_review():
 
 def test_workflow_names_runs_for_the_guard_and_has_no_queueing_concurrency():
     wf = (Path(__file__).resolve().parents[2] / "workflows" / "lens.yml").read_text()
-    # Quoted, or YAML truncates the name at " #" to plain "lens" (seen on the first live run).
-    assert 'run-name: "lens #${{ github.event.issue.number || inputs.pr }}"' in wf
+    # The name itself is pinned by evaluating `run-name:` below; this pins the format.
     assert run_name(42) == "lens #42"
     assert (
         "\nconcurrency:" not in wf
