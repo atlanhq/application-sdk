@@ -72,7 +72,9 @@ from application_sdk.infrastructure._single_key_probe import (
 )
 from application_sdk.infrastructure.secrets import (
     AgentSecretReadError,
+    SdrSecretStoreAccessDeniedError,
     SecretNotFoundError,
+    SecretStoreAccessDeniedError,
     SecretStoreError,
     SecretStoreTransientError,
     SecretStoreUnavailableError,
@@ -451,11 +453,16 @@ async def _fetch_bundle(secret_store: SecretStore, secret_path: str) -> dict[str
 def _bundle_store_error(secret_path: str, exc: Exception) -> SecretStoreError:
     """Clean, cause-free secret-store error for a failed bundle fetch.
 
-    A store failure is a dependency failure, not a credential one: raising
-    ``CredentialError`` (an ``AuthError``) here counted every throttled or
-    unreachable vault as an AUTH failure blamed on the user (FND-4077). Keeps
-    the outage subtype (terminal vs transient) and the ``retryable`` hint, so a
-    throttled vault is retried rather than failing the run.
+    A throttled or unreachable store is a dependency failure, not the user's:
+    raising ``CredentialError`` (an ``AuthError``) here counted every such
+    vault as an AUTH failure blamed on the user. The outage subtype (terminal
+    vs transient) and the ``retryable`` hint are kept, so a throttled vault is
+    retried rather than failing the run.
+
+    A permission denial naming the agent's identity is the store owner's to
+    fix: the customer's on a Self-Deployed Runtime, the platform's on a hosted
+    worker. It is never retried, and the raw store text (which names the
+    identity and the secret) stays out of the message.
     """
     if isinstance(exc, DaprSidecarUnreachableError):
         return SecretStoreUnreachableError(
@@ -466,6 +473,22 @@ def _bundle_store_error(secret_path: str, exc: Exception) -> SecretStoreError:
         )
     if isinstance(exc, ColdStartRaceError):
         return SecretStoreUnavailableError(secret_path)
+    if isinstance(exc, SecretStoreAccessDeniedError):
+        from application_sdk.common.atomic import is_sdr_worker  # noqa: PLC0415
+
+        denied = (
+            SdrSecretStoreAccessDeniedError
+            if is_sdr_worker()
+            else SecretStoreAccessDeniedError
+        )
+        return denied(
+            "The secret store denied this app access to the secret bundle at "
+            "the configured secret-path. Grant the agent's identity read "
+            "access to the secret-path (and decrypt on its encryption key), "
+            "then re-run.",
+            secret_name=secret_path,
+            retryable=False,
+        )
     return SecretStoreError(
         "Secret store failed to return the secret bundle at the configured "
         "secret-path. Check that your secret store is healthy and that this "
