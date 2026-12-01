@@ -552,7 +552,7 @@ class TestForwardedLevelsObserved:
     different variable, or if the re-exec silently stops happening.
 
     A subprocess because the level binds at import, before any test can patch it
-    — the same reason ``TestDiagnoseGating`` in ``test_logger_adaptor.py`` is
+    — the same reason ``TestDiagnoseGating`` in ``test_logger_adaptor_redaction.py`` is
     driven this way.
     """
 

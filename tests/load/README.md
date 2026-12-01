@@ -52,6 +52,6 @@ volume with ≥ 120 GB free.
   `tests/integration/storage/` already cover binding-level cloud access.
 - **Chunk-count mechanics at 50 GiB without the disk cost** — covered
   cheaply and always-on in
-  `tests/unit/storage/test_ops.py::TestResumableChunkedDownload::test_50gb_equivalent_chunk_count_mechanics`
+  `tests/unit/storage/test_ops_chunked.py::TestResumableChunkedDownload::test_50gb_equivalent_chunk_count_mechanics`
   (3200 chunks — 50 GiB at the production 16 MiB chunk size — with
   interrupt + resume).
