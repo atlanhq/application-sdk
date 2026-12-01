@@ -4201,7 +4201,7 @@ def test_a_file_cut_by_the_cap_is_named_with_the_lines_left_unread():
     """The summary names exactly what was not reviewed: a file cut whole, and
     for a file reviewed in parts, the lines of the parts past the cap."""
     path = "tests/unit/test_huge.py"
-    files = parse_unified_diff(_hunks_diff(path, [60] * 150))
+    files = parse_unified_diff(_wide_hunks_diff(path, 120, width=600))
     cfg = Config(price=PRICE)
     cfg.max_bundles = 2
     res = RunResult("reviewed")
@@ -4209,10 +4209,10 @@ def test_a_file_cut_by_the_cap_is_named_with_the_lines_left_unread():
     assert {p for b in bundles for p in b.paths} == {path}
     [(skipped, why)] = res.skipped_files
     assert skipped == path
-    # `_hunks_diff` puts hunk k at head lines 1 + 70k to 60 + 70k (a 10-line
+    # `_wide_hunks_diff` puts hunk k at head lines 1 + 14k to 4 + 14k (a 10-line
     # gap, so no two merge). The unread ranges are exactly the hunks that are
     # in no kept bundle, in order: the first six named, the rest counted.
-    every = [(1 + 70 * k, 60 + 70 * k) for k in range(150)]
+    every = [(1 + 14 * k, 4 + 14 * k) for k in range(120)]
     read = {h.new_start for b in bundles for f in b.files for h in f.hunks}
     unread = [f"{a}-{b}" for a, b in every if a not in read]
     assert read and unread  # the cap cut part of the file, not all of it
@@ -10334,6 +10334,61 @@ def test_a_clean_review_with_a_file_too_large_to_read_is_not_green(repo: Path):
     assert gh.statuses[-1]["state"] == "error"
 
 
+@pytest.mark.parametrize(
+    ("body", "force", "large_files"),
+    [
+        ("/review", False, False),
+        ("/review large-files", False, True),
+        ("/review large-files force", True, True),
+        ("/review force verify-budget large-files", True, True),
+        ("/review\nlarge-files", False, False),  # a note below is not an option
+    ],
+)
+def test_large_files_is_only_ever_opted_into(body, force, large_files):
+    d = decide("issue_comment", _comment(body), REPO)
+    assert d.run and (d.force, d.large_files) == (force, large_files)
+    assert "[large-files]" in event_mod.REVIEW_USAGE
+
+
+def test_large_files_reads_the_file_left_unread_and_only_that(repo: Path):
+    """The default run leaves a 1,600-line file unread and names the opt-in. The
+    opt-in on the same head reads that file alone, in parts, and nothing else."""
+    gh = fake_github(diffs={("b0", "h1"): DIFF + BIG_DIFF})
+    gh.files[("app/storage/big.py", "h1")] = "".join(
+        f"    x{i} = {i}\n" for i in range(1600)
+    )
+    principles = principles_of(repo)
+    run(
+        gh=gh,
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        principles=principles,
+        client_factory=_factory(
+            Script(response([tool_call("task_done", {"state": "DONE"})]))
+        ),
+    )
+    assert "comment `/review large-files`" in gh.comments[0]["body"]
+    assert gh.statuses[-1]["state"] == "error"
+
+    script = Script(*[response([tool_call("task_done", {"state": "DONE"})])] * 4)
+    res = run(
+        gh=gh,
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        principles=principles,
+        client_factory=_factory(script),
+        large_files=True,
+    )
+    assert res.mode == "retry"
+    sent = json.dumps(script.requests)
+    assert "x1599 = 1599" in sent  # the large file was read, to its last line
+    assert "data.decode()" not in sent  # the already-reviewed file was not redone
+    assert state_of(res).unread == {}
+    assert gh.statuses[-1]["state"] == "success"
+
+
 def test_files_past_the_bundle_cap_are_unread(monkeypatch: pytest.MonkeyPatch):
     def fd(path: str) -> str:
         # ~5,000 tokens each: two files are too many for one 9,000-token bundle.
@@ -10879,7 +10934,7 @@ def test_app_code_bundles_finish_before_any_test_bundle_starts(repo: Path):
             return response(content="still reasoning")
 
     gh = fake_github()
-    # Over one bundle's token limit, so it is a bundle of its own.
+    # Too long to share a bundle, so it is a bundle of its own, shown whole.
     gh.diffs[("b0", "h1")] = DIFF + _sized_file(_TEST_FILE, 1000)
     script = ByBundle()
     res = run(
@@ -10890,7 +10945,7 @@ def test_app_code_bundles_finish_before_any_test_bundle_starts(repo: Path):
         principles=principles_of(repo),
         client_factory=_factory(script),
     )
-    assert [b.label for b in res.bundles][0] != "change"
+    assert [b.label for b in res.bundles] == ["change", f"whole/{_TEST_FILE}"]
     assert "code" in order and "test" in order
     assert max(i for i, k in enumerate(order) if k == "code") < order.index("test")
     code = res.bundles[0]
@@ -13290,6 +13345,18 @@ def _hunks_diff(path: str, sizes: list[int]) -> str:
     return "".join(out)
 
 
+def _wide_hunks_diff(path: str, hunks: int, size: int = 4, width: int = 400) -> str:
+    """One file of `hunks` added hunks, `size` lines each, every line `width`
+    characters: few enough lines to share a bundle, too many tokens for one."""
+    out = [f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n"]
+    start = 1
+    for _ in range(hunks):
+        out.append(f"@@ -{start},0 +{start},{size} @@\n")
+        out.extend(f"+    v_{start + i} = {'x' * width!r}\n" for i in range(size))
+        start += size + 10
+    return "".join(out)
+
+
 def test_a_file_over_the_bundle_token_cap_is_split_at_hunk_boundaries():
     """F-71bfe6: one file's diff alone over `max_diff_tokens` used to become a
     bundle over the cap. It is split into parts of whole hunks that fit."""
@@ -13771,7 +13838,7 @@ def test_a_split_file_past_the_bundle_cap_is_named_once_and_stays_unread():
     is named once, and since part of it was not read it is unread source, so
     the verdict cannot go green."""
     path = "app/storage/huge.py"
-    files = parse_unified_diff(_hunks_diff(path, [60] * 150))
+    files = parse_unified_diff(_wide_hunks_diff(path, 100))
     cfg = Config(price=PRICE)
     cfg.max_bundles = 1
     res = RunResult("reviewed")
@@ -17853,3 +17920,49 @@ def test_the_gate_fact_cli_writes_the_fact_and_exits_zero(
     said = capsys.readouterr().out
     assert f"against conformance 0.60.0: {len(GATE_FILES)} checked" in said
     assert f"1 differ from the render ({CONFORMANCE_WF})" in said
+
+
+# ---- a file too long for a shared bundle is shown whole, never cut at 600 lines ----
+
+
+def _long_new_file(path: str, n: int) -> str:
+    body = "".join(f"+    x{i} = {i}\n" for i in range(n))
+    return (
+        f"diff --git a/{path} b/{path}\n"
+        f"new file mode 100644\n--- /dev/null\n+++ b/{path}\n"
+        f"@@ -0,0 +1,{n} @@\n{body}"
+    )
+
+
+def test_a_long_file_gets_a_bundle_of_its_own_and_is_shown_whole():
+    """A file over the 600 lines a shared bundle shows was cut there, the rest
+    "omitted" while the file counted as read. Now it is a bundle of its own,
+    rendered whole; files that fit still share one bundle, capped as before."""
+    path = "app/storage/big.py"
+    files = parse_unified_diff(DIFF + _long_new_file(path, 1000))
+    bundles = group(files)
+    assert [(b.label, b.paths, b.whole) for b in bundles] == [
+        ("change", ["app/storage/fetch.py"], False),
+        (f"whole/{path}", [path], True),
+    ]
+    shown = bundles[1].render(bundles[1].files[0])
+    assert "x999 = 999" in shown and "omitted" not in shown
+    assert "omitted" in bundle_mod.Bundle("x", list(files)).render(bundles[1].files[0])
+
+
+def test_a_default_run_sends_a_long_file_whole(repo: Path):
+    gh = fake_github(
+        diffs={("b0", "h1"): DIFF + _long_new_file("app/storage/big.py", 1000)}
+    )
+    script = Script(*[response([tool_call("task_done", {"state": "DONE"})])] * 6)
+    res = run(
+        gh=gh,
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        principles=principles_of(repo),
+        client_factory=_factory(script),
+    )
+    sent = json.dumps(script.requests)
+    assert "x999 = 999" in sent and "diff lines omitted" not in sent
+    assert state_of(res).unread == {}

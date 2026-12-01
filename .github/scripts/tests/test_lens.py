@@ -9206,6 +9206,18 @@ def _hunks_diff(path: str, sizes: list[int]) -> str:
     return "".join(out)
 
 
+def _wide_hunks_diff(path: str, hunks: int, size: int = 4, width: int = 400) -> str:
+    """One file of `hunks` added hunks, `size` lines each, every line `width`
+    characters: few enough lines to share a bundle, too many tokens for one."""
+    out = [f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n"]
+    start = 1
+    for _ in range(hunks):
+        out.append(f"@@ -{start},0 +{start},{size} @@\n")
+        out.extend(f"+    v_{start + i} = {'x' * width!r}\n" for i in range(size))
+        start += size + 10
+    return "".join(out)
+
+
 def test_a_file_over_the_bundle_token_cap_is_split_at_hunk_boundaries():
     """F-71bfe6: one file's diff alone over `max_diff_tokens` used to become a
     bundle over the cap. It is split into parts of whole hunks that fit."""
@@ -9683,9 +9695,10 @@ def test_the_same_edit_under_different_context_is_reviewed_in_every_file():
 
 def test_a_split_file_past_the_bundle_cap_is_named_once():
     """A file reviewed in parts can have several parts past `max_bundles`: it
-    is named once among the files not reviewed, not once per part."""
+    is named once among the files not reviewed, not once per part. (Parts are
+    for a file of few, very long lines; a file of many lines is shown whole.)"""
     path = "application_sdk/storage/huge.py"
-    files = parse_unified_diff(_hunks_diff(path, [60] * 150))
+    files = parse_unified_diff(_wide_hunks_diff(path, 100))
     cfg = Config(price=PRICE)
     cfg.max_bundles = 1
     res = RunResult("reviewed")
@@ -10238,7 +10251,7 @@ def test_a_file_too_large_to_read_withdraws_the_approval(repo: Path):
     assert approve_mod.decision_for(res) == {"action": "withdraw", "head": "h1"}
     status = gh.statuses[-1]
     assert status["state"] == "error" and status["state"] != "success"
-    assert "too large to review, needs a human code owner" in status["description"]
+    assert "not read, needs a human code owner" in status["description"]
     body = gh.comments[0]["body"]
     assert "Review incomplete" in body and review_mod.UNREAD_HINT in body
     assert "Comment `/lens` to retry" not in body  # a retry reads the same file
@@ -10326,7 +10339,10 @@ def test_only_source_too_large_to_read_counts_as_unread():
             ("b.py", "bundle cap (lowest-risk code, after re-packing)"),
             ("big.py", "over 1500 changed lines"),
         ]
-    ) == [("big.py", "over 1500 changed lines")]
+    ) == [
+        ("b.py", "bundle cap (lowest-risk code, after re-packing)"),
+        ("big.py", "over 1500 changed lines"),
+    ]
     st = PRState(
         reviewed_head="h1", round=1, unread={"big.py": "over 1500 changed lines"}
     )
@@ -10337,3 +10353,149 @@ def test_only_source_too_large_to_read_counts_as_unread():
     # The state round-trips through its hidden comment block.
     back = PRState.decode(st.encode())
     assert back is not None and back.unread == st.unread
+
+
+# ---- `/lens large-files`: the strictly opt-in way to read a file over the limit ----
+
+
+@pytest.mark.parametrize(
+    ("body", "force", "verify_budget", "large_files"),
+    [
+        ("/lens", False, False, False),
+        ("/lens force", True, False, False),
+        ("/lens large-files", False, False, True),
+        ("/lens force large-files", True, False, True),
+        ("/lens force verify-budget large-files", True, True, True),
+        ("/lens\nlarge-files", False, False, False),  # a note below is not an option
+    ],
+)
+def test_large_files_is_only_ever_opted_into(body, force, verify_budget, large_files):
+    d = decide("issue_comment", _numbered_comment(body), REPO)
+    assert d.run
+    assert (d.force, d.verify_budget, d.large_files) == (
+        force,
+        verify_budget,
+        large_files,
+    )
+    assert "[large-files]" in LENS_USAGE
+
+
+def test_large_files_reads_the_file_left_unread_and_only_that(repo: Path):
+    """The default run leaves a 1,600-line file unread and names the opt-in. The
+    opt-in on the same head reads that file alone, in parts, and nothing else."""
+    gh = _big_pr()
+    run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=RuleSet([], {}),
+        client_factory=_factory(_clean_script()),
+    )
+    assert "comment `/lens large-files`" in gh.comments[0]["body"]
+    assert gh.statuses[-1]["state"] == "error"
+
+    script = Script(*[response([tool_call("task_done", {"state": "DONE"})])] * 4)
+    res = run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=RuleSet([], {}),
+        client_factory=_factory(script),
+        large_files=True,
+    )
+    assert res.mode == "retry"
+    sent = json.dumps(script.requests)
+    assert "x1599 = 1599" in sent  # the large file was read, to its last line
+    assert "data.decode()" not in sent  # the already-reviewed file was not redone
+    assert res.state is not None and res.state.unread == {}
+    assert gh.statuses[-1]["state"] == "success"
+    assert approve_mod.decision_for(res)["action"] == "approve"
+
+
+def test_large_files_is_bounded_and_not_offered_past_its_ceiling(repo: Path):
+    lines = select_mod.LARGE_FILES_MAX_CHANGED_LINES + 100
+    huge = (
+        f"diff --git a/{BIG_PATH} b/{BIG_PATH}\n"
+        f"new file mode 100644\n--- /dev/null\n+++ b/{BIG_PATH}\n"
+        f"@@ -0,0 +1,{lines} @@\n" + "".join(f"+    x{i} = {i}\n" for i in range(lines))
+    )
+    gh = FakeGitHub(diffs={("b0", "h1"): DIFF + huge})
+    res = run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=RuleSet([], {}),
+        client_factory=_factory(_clean_script()),
+        large_files=True,
+    )
+    assert res.state is not None
+    assert res.state.unread == {BIG_PATH: "over 6000 changed lines"}
+    assert gh.statuses[-1]["state"] == "error"
+    assert approve_mod.decision_for(res)["action"] == "withdraw"
+    assert "large-files`" not in gh.comments[0]["body"]  # it could not help
+
+
+def test_a_file_past_the_bundle_cap_is_unread_and_withdraws_the_approval():
+    st = PRState(
+        reviewed_head="h1",
+        round=1,
+        unread=dict(
+            review_mod.unread_skips(
+                [("b.py", "bundle cap (lowest-risk code, after re-packing)")]
+            )
+        ),
+    )
+    res = review_mod.RunResult("reviewed", state=st)
+    assert approve_mod.decision_for(res)["action"] == "withdraw"
+    assert review_mod.verdict_status(res)[0] == "error"
+
+
+# ---- a file too long for a shared bundle is shown whole, never cut at 600 lines ----
+
+
+def test_a_long_file_gets_a_bundle_of_its_own_and_is_shown_whole():
+    """A file over the 600 lines a shared bundle shows was cut there, the rest
+    "omitted" while the file counted as read. Now it is a bundle of its own,
+    rendered whole; files that fit still share one bundle, capped as before."""
+    long = "".join(f"+    x{i} = {i}\n" for i in range(1000))
+    diff = (
+        f"diff --git a/{BIG_PATH} b/{BIG_PATH}\n"
+        f"new file mode 100644\n--- /dev/null\n+++ b/{BIG_PATH}\n"
+        f"@@ -0,0 +1,1000 @@\n{long}"
+    )
+    files = parse_unified_diff(DIFF + diff)
+    bundles = group(files)
+    assert [(b.label, b.paths, b.whole) for b in bundles] == [
+        ("change", ["application_sdk/storage/fetch.py"], False),
+        (f"whole/{BIG_PATH}", [BIG_PATH], True),
+    ]
+    shown = bundles[1].render(bundles[1].files[0])
+    assert "x999 = 999" in shown and "omitted" not in shown
+    # The same file in a shared bundle would have been cut.
+    assert "omitted" in review_mod.Bundle("x", list(files)).render(bundles[1].files[0])
+
+
+def test_a_default_run_sends_a_long_file_whole(repo: Path):
+    long = "".join(f"+    x{i} = {i}\n" for i in range(1000))
+    gh = FakeGitHub(
+        diffs={
+            ("b0", "h1"): DIFF + f"diff --git a/{BIG_PATH} b/{BIG_PATH}\n"
+            f"new file mode 100644\n--- /dev/null\n+++ b/{BIG_PATH}\n"
+            f"@@ -0,0 +1,1000 @@\n{long}"
+        }
+    )
+    script = Script(*[response([tool_call("task_done", {"state": "DONE"})])] * 6)
+    res = run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=RuleSet([], {}),
+        client_factory=_factory(script),
+    )
+    sent = json.dumps(script.requests)
+    assert "x999 = 999" in sent and "diff lines omitted" not in sent
+    assert res.state is not None and res.state.unread == {}

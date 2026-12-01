@@ -62,7 +62,14 @@ from .github import GitHub, bot_login
 from .index import Index, Symbol, build_index, index_source
 from .llm import BudgetExhausted, Client, Ledger, LLMError
 from .rules import RuleSet
-from .select import DEFAULT_EXCLUDE, excluded, model_visible, select_files
+from .select import (
+    DEFAULT_EXCLUDE,
+    DEFAULT_MAX_CHANGED_LINES,
+    LARGE_FILES_MAX_CHANGED_LINES,
+    excluded,
+    model_visible,
+    select_files,
+)
 from .tools import Workspace, parse_args, secret_diff, secret_path
 from .triage import Triage, triage
 
@@ -459,6 +466,7 @@ def run(
     client_factory: Any,
     force: bool = False,
     verify_budget: bool = False,
+    large_files: bool = False,
     post: bool = True,
     run_url: str = "",
 ) -> RunResult:
@@ -495,11 +503,13 @@ def run(
     same_reviewer = state.model == cfg.model
     # A head already reviewed is skipped — unless part of it was left unreviewed by a
     # failure, in which case only those files are retried (never the whole PR again).
+    # `/lens large-files` on such a head reads the files left unread for size the
+    # same way: only those, never the whole PR again.
     retry_only = (
         state.reviewed_head == head
         and same_reviewer
         and not force
-        and bool(state.pending_files)
+        and bool(state.pending_files or (large_files and state.unread))
     )
     head_unchanged = (
         state.reviewed_head == head and same_reviewer and not force and not retry_only
@@ -560,7 +570,10 @@ def run(
     mode_label = describe_mode(
         mode=mode,
         reviewed_head=state.reviewed_head,
-        pending=len(state.pending_files),
+        # A `large-files` retry reads the files left unread for size too.
+        pending=len(
+            set(state.pending_files) | (set(state.unread) if large_files else set())
+        ),
         force=force,
         model_changed=bool(state.model) and state.model != cfg.model,
         ancestry=ancestry,
@@ -672,7 +685,20 @@ def run(
     _close_findings_in_excluded_files(state, exclude_patterns(cfg), round_no, res)
 
     # ---- scope -----------------------------------------------------------
-    sel = select_files(all_files, exclude=tuple(DEFAULT_EXCLUDE) + tuple(cfg.exclude))
+    # Opt-in only (`/lens large-files`), for this run: a file over the default
+    # limit is read in parts, up to a bounded ceiling.
+    max_lines = (
+        LARGE_FILES_MAX_CHANGED_LINES if large_files else DEFAULT_MAX_CHANGED_LINES
+    )
+    if large_files:
+        trace.line(
+            f"large-files: files up to {max_lines:,} changed lines are read, in parts"
+        )
+    sel = select_files(
+        all_files,
+        exclude=tuple(DEFAULT_EXCLUDE) + tuple(cfg.exclude),
+        max_changed_lines_per_file=max_lines,
+    )
     res.skipped_files = sel.skipped
 
     # Mechanical change is proven and set aside before any model call (triage.py):
@@ -690,7 +716,7 @@ def run(
     state.unread = dict(unread_skips(res.skipped_files))
     if state.unread:
         trace.line(
-            f"unread: {len(state.unread)} file(s) too large to review — the verdict "
+            f"unread: {len(state.unread)} file(s) the review could not read — the verdict "
             "is incomplete until they are read or a person reviews them"
         )
     with trace.group("2 · scope: files, triage, bundles"):
@@ -1996,14 +2022,16 @@ def plan_bundles(files: list, cfg: Config, res: RunResult) -> list[Bundle]:  # n
     return bundles[: cfg.max_bundles]
 
 
-# The reason `select.select_files` gives for source the review meant to read and
-# did not. Anything else skipped (binary, a deleted file too large to read,
-# excluded by pattern, may hold secrets, past the bundle cap) is not counted here.
-UNREAD_REASONS = ("over ",)
+# The reasons `select.select_files` and `plan_bundles` give for a file the review
+# meant to read and did not. Anything else skipped (binary, a deleted file too
+# large to read, excluded by pattern, may hold secrets) is left out on purpose.
+# The bundle cap counts too: a file read in parts under `/lens large-files` can
+# land past it, and must not then pass as read.
+UNREAD_REASONS = ("over ", "bundle cap")
 
 
 def unread_skips(skipped: list[tuple[str, str]]) -> list[tuple[str, str]]:
-    """The skipped files that are unread source: too large to review."""
+    """The skipped files that are unread source: too large, or past the bundle cap."""
     return [(p, why) for p, why in skipped if why.startswith(UNREAD_REASONS)]
 
 
@@ -2694,8 +2722,9 @@ def _details(f: Finding, blob_base: str, chars: int | None = None) -> str:
 
 
 UNREAD_HINT = (
-    "Part of the change is too large to review (listed below), so a retry would not read it "
-    "either: split it into smaller pull requests, or have a human code owner review those files."
+    "Part of the change could not be read (listed below: too large, or past the bundle cap), "
+    "so a plain retry would not read it either: split it into smaller pull requests, or have "
+    "a human code owner review those files."
 )
 MAX_UNREAD_LISTED = 20  # unread files named in the incomplete reason
 
@@ -2717,8 +2746,7 @@ def incomplete_reasons(res: RunResult) -> list[str]:
             else ""
         )
         out.append(
-            f"{len(items)} file(s) too large to review, needs a human code owner: "
-            f"{listed}{more}"
+            f"{len(items)} file(s) not read, needs a human code owner: {listed}{more}"
         )
     return out
 
@@ -2730,9 +2758,23 @@ def _retry_hint(res: RunResult) -> str:
     large to read: a retry reads the same file."""
     st = res.state or PRState()
     if st.unread and not res.incomplete:
-        return UNREAD_HINT
+        return UNREAD_HINT + _large_files_hint(st)
     hint = _failure_hint(res)
-    return f"{hint} {UNREAD_HINT}" if st.unread else hint
+    return f"{hint} {UNREAD_HINT}{_large_files_hint(st)}" if st.unread else hint
+
+
+LARGE_FILES_REASON = f"over {DEFAULT_MAX_CHANGED_LINES} changed lines"
+
+
+def _large_files_hint(st: PRState) -> str:
+    """The opt-in, named only when it can help: a file was left unread at the
+    default per-file limit (not past the bundle cap, not past the opt-in ceiling)."""
+    if LARGE_FILES_REASON not in st.unread.values():
+        return ""
+    return (
+        f" To have lens read a file of up to {LARGE_FILES_MAX_CHANGED_LINES:,} changed lines, "
+        f"in parts, comment `/lens large-files` (opt-in, this run only; the PR's budget cap still holds)."
+    )
 
 
 def _failure_hint(res: RunResult) -> str:

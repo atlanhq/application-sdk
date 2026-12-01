@@ -39,6 +39,14 @@ DEFAULT_EXCLUDE = (
 )
 
 
+# Past this many changed lines (added + deleted) a file is not line-reviewed.
+DEFAULT_MAX_CHANGED_LINES = 1500
+# The ceiling `/lens large-files` raises it to, for one run only: such a file is
+# reviewed in parts (`bundle._parts`) under the PR's $ cap. Bounded on purpose;
+# a file past it stays unread and needs a person.
+LARGE_FILES_MAX_CHANGED_LINES = 6000
+
+
 @dataclass
 class Selection:
     reviewed: list[FileDiff]
@@ -75,7 +83,7 @@ def select_files(
     files: list[FileDiff],
     *,
     exclude: tuple[str, ...] | list[str] = DEFAULT_EXCLUDE,
-    max_changed_lines_per_file: int = 1500,
+    max_changed_lines_per_file: int = DEFAULT_MAX_CHANGED_LINES,
 ) -> Selection:
     reviewed: list[FileDiff] = []
     skipped: list[tuple[str, str]] = []
