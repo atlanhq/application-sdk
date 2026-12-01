@@ -21,8 +21,7 @@ import orjson
 from application_sdk._runtime.offload import raise_if_offload_abandoned, run_in_thread
 from application_sdk._runtime.progress import current_progress_tracker
 from application_sdk.app.base import App
-from application_sdk.common.asset_serialization import entity_bytes
-from application_sdk.common.asset_serialization import orjson_default as _orjson_default
+from application_sdk.common.asset_serialization import entity_bytes, raw_record_bytes
 from application_sdk.common.entity_envelope import (
     EntityDecorations,
     EntityEnvelopePolicy,
@@ -262,14 +261,7 @@ class _SqlEntityIOMixin(_AppBase):
             sql = self._prepare_sql(sql_template.strip(), input)
 
             def _serialize_batch(batch: list[dict[str, Any]]) -> bytes:
-                return b"".join(
-                    orjson.dumps(
-                        record,
-                        default=_orjson_default,
-                        option=orjson.OPT_APPEND_NEWLINE,
-                    )
-                    for record in batch
-                )
+                return b"".join(raw_record_bytes(record) for record in batch)
 
             with open(output_file, "wb") as f:
 

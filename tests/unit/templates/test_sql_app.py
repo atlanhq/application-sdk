@@ -197,6 +197,37 @@ class TestExtractTasks:
             "missing": None,
         }
 
+    async def test_extract_writes_non_finite_floats_as_text_not_null(
+        self, app, tmp_path
+    ):
+        # DOUBLE, FLOAT and REAL columns arrive as native floats, which orjson
+        # writes as null without calling default= — the same bytes as SQL
+        # NULL. They must get the text a non-finite Decimal gets.
+        rows = [
+            {
+                "database_name": "db1",
+                "nan": float("nan"),
+                "neg_inf": float("-inf"),
+                "pos_inf": float("inf"),
+                "missing": None,
+            }
+        ]
+        input_ = _make_task_input(output_path=str(tmp_path))
+
+        with patch.object(app, "_init_sql_client", side_effect=_mock_init_client(rows)):
+            await app.extract_databases(input_)
+
+        raw = (tmp_path / "raw" / "database" / "records.json").read_bytes()
+        assert b'"nan":"NaN"' in raw
+        assert b'"neg_inf":"-Infinity"' in raw
+        assert orjson.loads(raw.splitlines()[0]) == {
+            "database_name": "db1",
+            "nan": "NaN",
+            "neg_inf": "-Infinity",
+            "pos_inf": "Infinity",
+            "missing": None,
+        }
+
     async def test_mapper_gets_exact_big_integers_and_float_fractions(
         self, app, tmp_path
     ):
