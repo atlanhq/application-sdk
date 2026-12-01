@@ -23,12 +23,14 @@ affected generated surface against the relevant consumer class.
 
 1. Read the PR, diff, changed files, and `contract-toolkit/AGENTS.md`.
 2. Classify the changed surface:
-   - workflow/setup UI: `Config.pkl`, `Widgets.pkl`, setup widgets/properties.
+   - workflow/setup UI: `Widgets.pkl`, `App.pkl` setup widgets/properties.
    - credentials: `FieldSpec`, `AuthOption`, `ConditionalFieldSpec`, credential config output.
    - manifest: node args, `{{params}}`, static values, output references.
    - DAG/default nodes: typed nodes, node ids, dependencies, task queues, workflow/activity labels.
    - generated SDK input: `_input.py` names, defaults, types, `ExtractionInput` collisions.
-   - bundle/root metadata: `NativeAppBundle.pkl`, generated `atlan.yaml`, shared credentials.
+   - bundle/root metadata: the `App.pkl` `entrypoints` listing, generated `atlan.yaml`, shared credentials.
+   - legacy modules (`NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl`, `Credential.pkl`,
+     `Renderers.pkl`): frozen and removed in toolkit 1.0.0. New behavior goes in `App.pkl` only.
    - examples/docs/release metadata: generated output, docs, changelog, PR title.
 3. Run only relevant validations, but treat them as mandatory once the surface is
    affected. Do not approve over an unrun mandatory check.
