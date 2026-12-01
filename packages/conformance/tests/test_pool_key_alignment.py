@@ -11,6 +11,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from conformance.suite.checks._ast_common._pkl import pkl_mapping_keys
 from conformance.suite.checks.pool_key_alignment import discover, scan_all
 from conformance.suite.rules import get_rule
@@ -398,3 +400,66 @@ def test_pkl_entries_name_blocks_an_entry_opens() -> None:
         (("deploy", "pools"), "side"),
         (("deploy", "pools", "[side]", "env"), "B"),
     ]
+
+
+# -- Pkl block forms ------------------------------------------------------------
+
+# Every way Pkl lets a contract open a block: an amend, and an object with an
+# inferred, a plain or a generic type.
+_OPENERS = {
+    "amend": "{",
+    "new-inferred": "= new {",
+    "new-typed": "= new T {",
+    "new-generic": "= new Mapping<String, Pool> {",
+}
+
+
+def _contract_with(opener: str, entry_opener: str) -> str:
+    return (
+        'amends "@app-contract-toolkit/App.pkl"\n'
+        "\n"
+        f"deploy {opener}\n"
+        f"  pools {opener}\n"
+        f'    ["main"] {entry_opener} keda {{ enabled = true }} }}\n'
+        f'    ["heavy"] {entry_opener} keda {{ enabled = true }} }}\n'
+        "  }\n"
+        "}\n"
+    )
+
+
+@pytest.mark.parametrize("opener", list(_OPENERS.values()), ids=list(_OPENERS))
+@pytest.mark.parametrize("entry_opener", ["{", "= new {", "= new Pool {"])
+def test_block_forms_give_the_same_findings(
+    tmp_path: Path, opener: str, entry_opener: str
+) -> None:
+    """``pools = new { … }`` is read like ``pools { … }``: no BLOCK on a valid contract."""
+    contract = _contract_with(opener, entry_opener)
+    assert pkl_mapping_keys(contract, "pools", within="deploy") == [
+        ("main", 5),
+        ("heavy", 6),
+    ]
+    routed = _scan(tmp_path, contract=contract, code=_app('@task(pool="heavy")'))
+    assert _active(routed, "K032") == []
+    assert _active(routed, "K033") == []
+
+
+@pytest.mark.parametrize("opener", list(_OPENERS.values()), ids=list(_OPENERS))
+def test_block_forms_report_the_unused_pool_in_the_contract(
+    tmp_path: Path, opener: str
+) -> None:
+    findings = _scan(
+        tmp_path,
+        contract=_contract_with(opener, "{"),
+        atlan="pools:\n  main: {}\n  heavy: {}\n",
+        code=_app('@task(pool="haevy")'),
+    )
+    assert [f.file for f in _active(findings, "K032")] == ["app/app.py"]
+    assert [(f.file, f.line) for f in _active(findings, "K033")] == [
+        ("contract/app.pkl", 6)
+    ]
+
+
+def test_bare_new_is_not_a_block_name() -> None:
+    contract = 'deploy {\n  pools =\n    new {\n      ["main"] {}\n    }\n}\n'
+    # The block's name is on the line before: it is anonymous, never "new".
+    assert pkl_mapping_keys(contract, "new", within="deploy") == []
