@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import functools
 from dataclasses import dataclass
 
 import pytest
@@ -15,7 +16,7 @@ from application_sdk.app.entrypoint import (
     get_entrypoint_metadata,
     is_entrypoint,
 )
-from application_sdk.app.registry import AppRegistry
+from application_sdk.app.registry import AppNotRegisteredError, AppRegistry
 from application_sdk.contracts.base import Input, Output
 
 # ---------------------------------------------------------------------------
@@ -189,6 +190,139 @@ class TestEntrypointContractErrors:
             @entrypoint
             async def bad4(self: object, input: _EpInput) -> str:  # type: ignore[misc]
                 return "bad"
+
+    def test_sync_entrypoint_rejected_at_class_definition(self) -> None:
+        """A plain ``def`` entry point fails at declaration, naming it and async."""
+        with pytest.raises(
+            EntryPointDeclarationError,
+            match="Entry point 'extract' must be declared 'async def'",
+        ):
+
+            class SyncEpApp(App):
+                @entrypoint
+                def extract(self, input: _EpInput) -> _EpOutput:
+                    return _EpOutput()
+
+        assert not _registered("sync-ep-app")
+
+    def test_sync_wrapper_around_async_entrypoint_accepted(self) -> None:
+        """A ``functools.wraps`` sync wrapper of an ``async def`` still returns an awaitable."""
+
+        def passthrough(fn):  # type: ignore[no-untyped-def]
+            @functools.wraps(fn)
+            def wrapper(*args, **kwargs):  # type: ignore[no-untyped-def]
+                return fn(*args, **kwargs)
+
+            return wrapper
+
+        class WrappedEpApp(App):
+            @entrypoint
+            @passthrough
+            async def extract(self, input: _EpInput) -> _EpOutput:
+                return _EpOutput()
+
+        assert is_entrypoint(WrappedEpApp.extract)
+
+    def test_sync_wrapper_without_wraps_rejected(self) -> None:
+        """A bare sync wrapper hides the coroutine, so it is refused with the escape hatch."""
+
+        def passthrough(fn):  # type: ignore[no-untyped-def]
+            def extract(self, input: _EpInput) -> _EpOutput:  # type: ignore[no-untyped-def]
+                return fn(self, input)
+
+            return extract
+
+        with pytest.raises(EntryPointDeclarationError, match=r"functools\.wraps"):
+
+            @entrypoint
+            @passthrough
+            async def extract(self: object, input: _EpInput) -> _EpOutput:
+                return _EpOutput()
+
+
+def _registered(name: str) -> bool:
+    try:
+        AppRegistry.get_instance().get(name)
+    except AppNotRegisteredError:
+        return False
+    return True
+
+
+class TestDuplicateEntrypointName:
+    """Two methods claiming one entry-point name fail at class definition."""
+
+    def test_two_methods_sharing_a_name_raise_naming_both(self) -> None:
+        with pytest.raises(EntryPointDeclarationError) as exc_info:
+
+            class DupEpApp(App):
+                @entrypoint(name="x")
+                async def first(self, input: _EpInput) -> _EpOutput:
+                    return _EpOutput()
+
+                @entrypoint(name="x")
+                async def second(self, input: _EpInput) -> _EpOutput:
+                    return _EpOutput()
+
+        message = str(exc_info.value)
+        assert "'x'" in message
+        assert "DupEpApp.first" in message
+        assert "DupEpApp.second" in message
+        assert not _registered("dup-ep-app")
+
+    def test_default_name_colliding_with_explicit_name_raises(self) -> None:
+        """``@entrypoint(name="extract")`` collides with a method named ``extract``."""
+        with pytest.raises(EntryPointDeclarationError, match="'extract'"):
+
+            class DupDefaultNameApp(App):
+                @entrypoint
+                async def extract(self, input: _EpInput) -> _EpOutput:
+                    return _EpOutput()
+
+                @entrypoint(name="extract")
+                async def other(self, input: _EpInput) -> _EpOutput:
+                    return _EpOutput()
+
+    def test_inherited_collision_names_the_defining_class(self) -> None:
+        class _DupBase:
+            @entrypoint(name="x")
+            async def base_ep(self, input: _EpInput) -> _EpOutput:
+                return _EpOutput()
+
+        with pytest.raises(EntryPointDeclarationError) as exc_info:
+
+            class DupInheritedEpApp(_DupBase, App):
+                @entrypoint(name="x")
+                async def child_ep(self, input: _EpInput) -> _EpOutput:
+                    return _EpOutput()
+
+        message = str(exc_info.value)
+        assert "_DupBase.base_ep" in message
+        assert "DupInheritedEpApp.child_ep" in message
+
+    def test_override_under_the_same_attribute_stays_legal(self) -> None:
+        class OverrideEpBase(App):
+            @entrypoint
+            async def extract(self, input: _EpInput) -> _EpOutput:
+                return _EpOutput()
+
+        class OverrideEpChild(OverrideEpBase):
+            @entrypoint
+            async def extract(self, input: _EpInput) -> _EpOutput:
+                return _EpOutput()
+
+        meta = AppRegistry.get_instance().get("override-ep-child")
+        assert list(meta.entry_points) == ["extract"]
+
+    def test_one_function_bound_to_two_attributes_stays_legal(self) -> None:
+        class AliasedEpApp(App):
+            @entrypoint
+            async def extract(self, input: _EpInput) -> _EpOutput:
+                return _EpOutput()
+
+            extract_alias = extract
+
+        meta = AppRegistry.get_instance().get("aliased-ep-app")
+        assert list(meta.entry_points) == ["extract"]
 
 
 # ---------------------------------------------------------------------------

@@ -1,8 +1,9 @@
 """The single-model contract check shared by ``@task`` and ``@entrypoint``.
 
-Both decorators require the same shape — exactly one parameter (besides
-``self``) extending :class:`~application_sdk.contracts.base.Input`, and a return
-type extending :class:`~application_sdk.contracts.base.Output` — and differ only
+Both decorators require the same shape — an ``async def`` with exactly one
+parameter (besides ``self``) extending
+:class:`~application_sdk.contracts.base.Input`, and a return type extending
+:class:`~application_sdk.contracts.base.Output` — and differ only
 in the noun in their messages and the error classes they raise. One body here;
 each decorator passes its own label and errors.
 """
@@ -44,6 +45,10 @@ def validate_contract_signature(
     # Callable doesn't guarantee __name__.
     fn_name = getattr(fn, "__name__", repr(fn))
     label = f"{kind} '{fn_name}'"
+
+    _require_coroutine_function(
+        fn, label=label, kind=kind, declaration_error=declaration_error
+    )
 
     params = list(inspect.signature(fn).parameters.values())
     if params and params[0].name == "self":
@@ -107,6 +112,37 @@ def validate_contract_signature(
     _refuse_dataclass(output_type, label=label, declaration_error=declaration_error)
 
     return input_type, output_type
+
+
+def _require_coroutine_function(
+    fn: Callable[..., Any],
+    *,
+    label: str,
+    kind: str,
+    declaration_error: type[InvalidInputError],
+) -> None:
+    """Raise when ``fn`` is not an ``async def``.
+
+    The SDK awaits every task and entry point, so a plain ``def`` passes every
+    other check and fails on its first call with a TypeError that names neither
+    the method nor ``async`` — for an entry point, only after the preflight gate
+    has run. A decorator's sync wrapper that returns the coroutine looks
+    identical to a sync method here, so it must say what it wraps:
+    ``functools.wraps`` (followed by ``inspect.unwrap``) or, on 3.12+,
+    ``inspect.markcoroutinefunction`` (honoured by ``iscoroutinefunction``).
+    """
+    if inspect.iscoroutinefunction(fn) or inspect.iscoroutinefunction(
+        inspect.unwrap(fn)
+    ):
+        return
+    noun = kind.lower()
+    raise declaration_error(
+        message=f"{label} must be declared 'async def'; the SDK awaits every "
+        f"{noun}, so a plain 'def' would fail on its first call. If a "
+        f"decorator's sync wrapper returns the {noun}'s coroutine, apply "
+        "functools.wraps(fn) to the wrapper (or inspect.markcoroutinefunction "
+        "on Python 3.12+)."
+    )
 
 
 def _refuse_dataclass(

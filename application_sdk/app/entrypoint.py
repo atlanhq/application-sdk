@@ -344,7 +344,8 @@ def _validate_entrypoint_signature(
     the single-model contract check shared with ``@task``.
 
     Raises:
-        EntryPointDeclarationError: If the signature is invalid.
+        EntryPointDeclarationError: If the method is not ``async def`` or the
+            signature is invalid.
     """
     return validate_contract_signature(
         fn,
@@ -463,7 +464,8 @@ def entrypoint(
             need it; its only entry point is the default implicitly.
 
     Raises:
-        EntryPointDeclarationError: If the method doesn't follow the contract pattern.
+        EntryPointDeclarationError: If the method is not ``async def`` or
+            doesn't follow the contract pattern.
     """
 
     def decorator(fn: F) -> F:
