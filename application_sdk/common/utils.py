@@ -8,6 +8,7 @@ Most functions previously in this module have been moved to more logical homes:
 """
 
 from application_sdk import _deprecation
+from application_sdk._logging import get_logger
 from application_sdk.credentials.utils import (  # defined there, beside the private-directory lifecycle it downloads into
     download_file_from_upload_response,
 )
@@ -15,6 +16,9 @@ from application_sdk.credentials.utils import (  # defined there, beside the pri
 __all__ = [
     "download_file_from_upload_response",
 ]
+
+
+logger = get_logger(__name__)
 
 
 #: name -> (replacement, why). Served by __getattr__ below (PEP 562).
