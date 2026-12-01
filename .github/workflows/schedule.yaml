@@ -19,12 +19,19 @@ jobs:
     # The reusable's writes are capped by the caller's grant; the App token
     # (minted inside it, scoped to this repo) carries its own permissions,
     # and the GITHUB_TOKEN fallback uses these.
+    #
+    # It also deletes stale branches (FND-5676): 60 days since the head
+    # commit, unprotected, no deletion rule, no open PR as head or base, not
+    # renovate/** (dependabot/** is not exempt); at most 50 per run. Deletion uses the App token only; `contents: read`
+    # here is for the reusable job's checkout of the script.
     permissions:
+      contents: read
       issues: write
       pull-requests: write
     uses: ./.github/workflows/stale.yml
     with:
       debug-only: false
+      delete-stale-branches: true
     secrets:
       FLEET_APP_ID: ${{ secrets.FLEET_APP_ID }}
       FLEET_APP_PRIVATE_KEY: ${{ secrets.FLEET_APP_PRIVATE_KEY }}

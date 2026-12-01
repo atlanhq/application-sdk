@@ -1,0 +1,324 @@
+"""Tests for .github/scripts/delete_stale_branches.py (FND-5676).
+
+A fake GitHub answers every ``gh`` call through ``_gh.run``, so the real
+pagination, retry and error handling run. Each check that keeps a branch has a
+case where it is the only thing standing between the branch and deletion.
+"""
+
+from __future__ import annotations
+
+import json
+import subprocess
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
+
+import _gh
+import delete_stale_branches as mod
+import pytest
+
+REPO = "atlanhq/application-sdk"
+NOW = datetime(2026, 12, 1, 12, 0, 0, tzinfo=UTC)
+OLD = NOW - timedelta(days=90)
+NEW = NOW - timedelta(days=5)
+
+
+def _ok(payload: object) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess([], 0, json.dumps(payload), "")
+
+
+def _fail(status: int) -> subprocess.CompletedProcess[str]:
+    return subprocess.CompletedProcess([], 1, "", f"gh: Error (HTTP {status})")
+
+
+@dataclass
+class FakeGitHub:
+    """Branches keyed by name: (sha, classic protection, commit date, deletion
+    rule). ``ruleset_only`` names branches a ruleset targets without classic
+    protection: the listing flags them ``protected`` all the same."""
+
+    branches: dict[str, tuple[str, bool, datetime, bool]]
+    ruleset_only: set[str] = field(default_factory=set)
+    prs: list[dict[str, object]] = field(default_factory=list)
+    default: str = "main"
+    fail_paths: dict[str, int] = field(default_factory=dict)
+    deleted: list[str] = field(default_factory=list)
+    calls: list[list[str]] = field(default_factory=list)
+
+    def _sha_date(self, sha: str) -> datetime:
+        for s, _, when, _ in self.branches.values():
+            if s == sha:
+                return when
+        raise KeyError(sha)
+
+    def __call__(
+        self, cmd: list[str], *, input: str | None, timeout: float
+    ) -> subprocess.CompletedProcess[str]:
+        self.calls.append(cmd)
+        path = cmd[-1]
+        for fragment, status in self.fail_paths.items():
+            # A leading "=" matches the whole path, not a fragment of it.
+            exact = fragment.startswith("=")
+            if (path == fragment[1:]) if exact else (fragment in path):
+                return _fail(status)
+        if "-X" in cmd and cmd[cmd.index("-X") + 1] == "DELETE":
+            name = path.split("/git/refs/heads/", 1)[1]
+            self.deleted.append(name)
+            return subprocess.CompletedProcess([], 0, "", "")
+        if path == f"repos/{REPO}":
+            return _ok({"default_branch": self.default})
+        if path.startswith(f"repos/{REPO}/branches?"):
+            page = [
+                {
+                    "name": n,
+                    "commit": {"sha": s},
+                    "protected": p or n in self.ruleset_only,
+                }
+                for n, (s, p, _, _) in self.branches.items()
+            ]
+            return _ok([page])
+        if path.startswith(f"repos/{REPO}/branches/"):
+            name = path.split("/branches/", 1)[1].replace("%23", "#")
+            return _ok({"protection": {"enabled": self.branches[name][1]}})
+        if path.startswith(f"repos/{REPO}/pulls?state=open"):
+            return _ok([self.prs])
+        if path.startswith(f"repos/{REPO}/commits/"):
+            sha = path.rsplit("/", 1)[1]
+            date = self._sha_date(sha).isoformat().replace("+00:00", "Z")
+            return _ok({"commit": {"committer": {"date": date}}})
+        if path.startswith(f"repos/{REPO}/rules/branches/"):
+            name = path.split("/rules/branches/", 1)[1].split("?", 1)[0]
+            name = name.replace("%23", "#")
+            blocked = self.branches[name][3]
+            rules = [{"type": "deletion"}] if blocked else [{"type": "creation"}]
+            return _ok([rules])
+        raise AssertionError(f"unexpected gh call: {cmd}")
+
+
+def _pr(
+    head: str, base: str = "main", head_repo: str | None = REPO
+) -> dict[str, object]:
+    repo = {"full_name": head_repo} if head_repo else None
+    return {"head": {"ref": head, "repo": repo}, "base": {"ref": base}}
+
+
+@pytest.fixture
+def summary(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    path = tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(path))
+    return path
+
+
+def _run(
+    fake: FakeGitHub,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    dry_run: bool = False,
+    cap: int = 50,
+) -> int:
+    monkeypatch.setattr(_gh, "run", fake)
+    return mod.run(REPO, 60, cap, dry_run, NOW)
+
+
+def test_deletes_only_branches_that_pass_every_check(
+    monkeypatch: pytest.MonkeyPatch, summary: Path
+) -> None:
+    fake = FakeGitHub(
+        branches={
+            "main": ("s-main", False, OLD, False),
+            "classic": ("s-classic", True, OLD, False),
+            "pr-head": ("s-head", False, OLD, False),
+            "pr-base": ("s-base", False, OLD, False),
+            "recent": ("s-recent", False, NEW, False),
+            "ruled": ("s-ruled", False, OLD, True),
+            "stale": ("s-stale", False, OLD, False),
+        },
+        prs=[_pr("pr-head"), _pr("feature", base="pr-base")],
+    )
+    assert _run(fake, monkeypatch) == 0
+    assert fake.deleted == ["stale"]
+    text = summary.read_text()
+    assert "`stale` | `s-stale`" in text
+    assert "git push origin <sha>:refs/heads/<branch>" in text
+
+
+def test_renovate_branches_are_kept_and_dependabot_ones_are_not(
+    monkeypatch: pytest.MonkeyPatch, summary: Path
+) -> None:
+    """Both are ruleset-targeted (listed ``protected``) with no deletion rule;
+    only the ``renovate/`` prefix keeps a branch by name."""
+    fake = FakeGitHub(
+        branches={
+            "renovate/lock-file-maintenance": ("s1", False, OLD, False),
+            "dependabot/pip/foo-1.2": ("s2", False, OLD, False),
+        },
+        ruleset_only={"renovate/lock-file-maintenance", "dependabot/pip/foo-1.2"},
+    )
+    _run(fake, monkeypatch)
+    assert fake.deleted == ["dependabot/pip/foo-1.2"]
+
+
+def test_ruleset_flag_without_classic_protection_is_not_protected(
+    monkeypatch: pytest.MonkeyPatch, summary: Path
+) -> None:
+    fake = FakeGitHub(
+        branches={"feature/x": ("s1", False, OLD, False)},
+        ruleset_only={"feature/x"},
+    )
+    _run(fake, monkeypatch)
+    assert fake.deleted == ["feature/x"]
+
+
+def test_dry_run_deletes_nothing(
+    monkeypatch: pytest.MonkeyPatch, summary: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    fake = FakeGitHub(branches={"stale": ("s1", False, OLD, False)})
+    assert _run(fake, monkeypatch, dry_run=True) == 0
+    assert fake.deleted == []
+    assert "would delete stale @ s1" in capsys.readouterr().out
+    assert not any("DELETE" in c for c in fake.calls)
+
+
+def test_fork_head_with_same_name_does_not_protect_our_branch(
+    monkeypatch: pytest.MonkeyPatch, summary: Path
+) -> None:
+    fake = FakeGitHub(
+        branches={"fix": ("s1", False, OLD, False)},
+        prs=[_pr("fix", head_repo="someone/fork")],
+    )
+    _run(fake, monkeypatch)
+    assert fake.deleted == ["fix"]
+
+
+def test_head_from_deleted_fork_is_kept_to_be_safe(
+    monkeypatch: pytest.MonkeyPatch, summary: Path
+) -> None:
+    fake = FakeGitHub(
+        branches={"fix": ("s1", False, OLD, False)},
+        prs=[_pr("fix", head_repo=None)],
+    )
+    _run(fake, monkeypatch)
+    assert fake.deleted == []
+
+
+def test_cap_deletes_oldest_first(
+    monkeypatch: pytest.MonkeyPatch, summary: Path
+) -> None:
+    fake = FakeGitHub(
+        branches={
+            "younger": ("s1", False, OLD, False),
+            "oldest": ("s2", False, OLD - timedelta(days=100), False),
+            "older": ("s3", False, OLD - timedelta(days=10), False),
+        }
+    )
+    _run(fake, monkeypatch, cap=2)
+    assert fake.deleted == ["oldest", "older"]
+
+
+def test_cutoff_is_inclusive_of_exactly_n_days(
+    monkeypatch: pytest.MonkeyPatch, summary: Path
+) -> None:
+    fake = FakeGitHub(
+        branches={
+            "edge": ("s1", False, NOW - timedelta(days=60), False),
+            "inside": (
+                "s2",
+                False,
+                NOW - timedelta(days=60) + timedelta(seconds=1),
+                False,
+            ),
+        }
+    )
+    _run(fake, monkeypatch)
+    assert fake.deleted == ["edge"]
+
+
+def test_branch_names_are_url_quoted(
+    monkeypatch: pytest.MonkeyPatch, summary: Path
+) -> None:
+    fake = FakeGitHub(branches={"feat/a#b": ("s1", False, OLD, False)})
+    _run(fake, monkeypatch)
+    assert fake.deleted == ["feat/a%23b"]
+
+
+@pytest.mark.parametrize(
+    "fragment",
+    ["/commits/s1", "/rules/branches/bad", "=repos/" + REPO + "/branches/bad"],
+)
+def test_a_per_branch_check_error_skips_only_that_branch(
+    fragment: str, monkeypatch: pytest.MonkeyPatch, summary: Path
+) -> None:
+    fake = FakeGitHub(
+        branches={
+            "bad": ("s1", False, OLD, False),
+            "good": ("s2", False, OLD, False),
+        },
+        ruleset_only={"bad", "good"},
+        fail_paths={fragment: 404},
+    )
+    assert _run(fake, monkeypatch) == 0
+    assert fake.deleted == ["good"]
+
+
+@pytest.mark.parametrize(
+    "fragment", ["pulls?state=open", "branches?per_page", f"=repos/{REPO}"]
+)
+def test_a_listing_error_fails_the_run_and_deletes_nothing(
+    fragment: str, monkeypatch: pytest.MonkeyPatch, summary: Path
+) -> None:
+    """Above all: a failed open-PR read must never read as 'no open PRs'."""
+    fake = FakeGitHub(
+        branches={"stale": ("s1", False, OLD, False)},
+        fail_paths={fragment: 403},
+    )
+    monkeypatch.setattr(_gh, "run", fake)
+    with pytest.raises(_gh.GhError):
+        mod.run(REPO, 60, 50, False, NOW)
+    assert fake.deleted == []
+
+
+def test_missing_protection_enabled_counts_as_protected(
+    monkeypatch: pytest.MonkeyPatch, summary: Path
+) -> None:
+    fake = FakeGitHub(branches={"stale": ("s1", False, OLD, False)})
+
+    def no_enabled(
+        cmd: list[str], *, input: str | None, timeout: float
+    ) -> subprocess.CompletedProcess[str]:
+        if cmd[-1].startswith(f"repos/{REPO}/branches?"):
+            return _ok([[{"name": "stale", "commit": {"sha": "s1"}}]])
+        if cmd[-1] == f"repos/{REPO}/branches/stale":
+            return _ok({"protection": {}})
+        return fake(cmd, input=input, timeout=timeout)
+
+    monkeypatch.setattr(_gh, "run", no_enabled)
+    mod.run(REPO, 60, 50, False, NOW)
+    assert fake.deleted == []
+
+
+def test_a_failed_delete_is_reported_and_fails_the_run(
+    monkeypatch: pytest.MonkeyPatch, summary: Path
+) -> None:
+    fake = FakeGitHub(
+        branches={
+            "a": ("s1", False, OLD - timedelta(days=1), False),
+            "b": ("s2", False, OLD, False),
+        },
+        fail_paths={"git/refs/heads/a": 422},
+    )
+    assert _run(fake, monkeypatch) == 1
+    assert fake.deleted == ["b"]
+    assert "Failed to delete: a" in summary.read_text()
+
+
+@pytest.mark.parametrize(
+    "argv",
+    [
+        ["--days", "0", "--max-deletions", "5", "--dry-run", "true"],
+        ["--days", "60", "--max-deletions", "-1", "--dry-run", "true"],
+        ["--days", "60", "--max-deletions", "5", "--dry-run", "yes"],
+    ],
+)
+def test_main_rejects_bad_arguments(argv: list[str]) -> None:
+    with pytest.raises(SystemExit):
+        mod.main(["--repo", REPO, *argv])

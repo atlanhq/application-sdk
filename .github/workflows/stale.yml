@@ -66,10 +66,37 @@ on:
         description: >
           Dry run: log what would be labelled or closed and write nothing.
           Defaults true, so a caller that passes no inputs behaves exactly as
-          it did before these inputs existed.
+          it did before these inputs existed. Also makes the opt-in branch
+          deletion below log what it would delete and delete nothing.
         required: false
         default: true
         type: boolean
+      # Opt-in stale-branch deletion (FND-5676). Off by default, so fleet
+      # callers see no change: only application-sdk's schedule.yaml turns it
+      # on. A branch goes only when it is not the default branch, not
+      # protected, not renovate/**, used by no open PR (head or base), has no effective
+      # `deletion` ruleset rule, and its head commit is older than
+      # days-before-stale -- the same age as PR staleness. The checks live in
+      # .github/scripts/delete_stale_branches.py.
+      #
+      # Deletion needs the fleet App token (contents: write). There is no
+      # GITHUB_TOKEN fallback, and the job below asks the caller for only
+      # `contents: read`: a reusable job that requested `contents: write`
+      # would fail at startup for every fleet caller that grants less, even
+      # with the job skipped. A caller opting in must pass the FLEET_APP_*
+      # secrets and grant `contents: read`.
+      delete-stale-branches:
+        description: >
+          Also delete stale branches (see the comment above). Needs the
+          FLEET_APP_* secrets; honours debug-only.
+        required: false
+        default: false
+        type: boolean
+      max-branch-deletions:
+        description: "Most branches deleted per run, oldest first."
+        required: false
+        default: 50
+        type: number
     secrets:
       FLEET_APP_ID:
         required: false
@@ -126,3 +153,53 @@ jobs:
             is lost, and a stale pull request is excluded from the fleet
             gate-arrival probe either way.
           debug-only: ${{ inputs.debug-only }}
+
+  delete-stale-branches:
+    if: ${{ inputs.delete-stale-branches }}
+    runs-on: ubuntu-slim
+    # One listing plus two reads per stale candidate; a few hundred branches
+    # finish in minutes.
+    timeout-minutes: 15
+    # Checkout of the script only. Writes go through the App token, which
+    # carries its own permissions; see the delete-stale-branches input.
+    permissions:
+      contents: read
+    steps:
+      - name: Mint fleet App token
+        id: app-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          app-id: ${{ secrets.FLEET_APP_ID }}
+          private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
+          # Current repository only (no owner/repositories; see the stale job).
+          # contents: list branches, read commits and rules, delete refs;
+          # pull-requests: list open PRs, whose branches are kept.
+          permission-contents: write
+          permission-pull-requests: read
+
+      # The script lives in application-sdk, not in the caller's repo: check
+      # out this workflow's own commit, scripts only.
+      - name: Check out the branch-deletion script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: atlanhq/application-sdk
+          ref: ${{ job.workflow_sha }}
+          sparse-checkout: |
+            .github/scripts/delete_stale_branches.py
+            .github/scripts/_gh.py
+            .github/scripts/_gha.py
+          sparse-checkout-cone-mode: false
+          path: _sdk
+          persist-credentials: false
+
+      - name: Delete stale branches
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          REPO: ${{ github.repository }}
+          DAYS: ${{ inputs.days-before-stale }}
+          MAX: ${{ inputs.max-branch-deletions }}
+          DRY_RUN: ${{ inputs.debug-only }}
+        run: >
+          python3 _sdk/.github/scripts/delete_stale_branches.py
+          --repo "$REPO" --days "$DAYS" --max-deletions "$MAX"
+          --dry-run "$DRY_RUN"
