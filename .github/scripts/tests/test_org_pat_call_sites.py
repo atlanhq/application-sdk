@@ -1,8 +1,8 @@
 """Every read of ORG_PAT_GITHUB under ``.github/`` is a reviewed call site
 (FND-5623).
 
-``ORG_PAT_GITHUB`` is the ``atlan-ci`` account's token, which is effectively an
-org admin. The reusable workflows forward it into every consumer app's runs,
+``ORG_PAT_GITHUB`` is the ``atlan-ci`` account's token, scoped far wider than
+any one run needs. The reusable workflows forward it into every consumer app's runs,
 and its hourly rate limit is shared by the whole fleet, so each read costs both
 privilege and fleet-wide API budget. FND-5623 moved every read that the run's
 own ``github.token`` or a scoped fleet App token can serve off the PAT; what is
@@ -165,7 +165,7 @@ def test_reads_found() -> None:
 @pytest.mark.parametrize("key", _all_reads(), ids=lambda k: "/".join(k))
 def test_every_pat_read_is_allowlisted(key: Key) -> None:
     assert key in ALLOWED, (
-        f"{key} reads ORG_PAT_GITHUB, the org-admin atlan-ci token. Use the run's "
+        f"{key} reads ORG_PAT_GITHUB, the broadly scoped atlan-ci token. Use the run's "
         "github.token with an explicit `permissions:` block, or a fleet App token "
         "scoped with `repositories` and `permission-*` (see "
         "test_app_token_scoping.py). If neither can do it, add the step to ALLOWED "
