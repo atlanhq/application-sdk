@@ -258,6 +258,10 @@ PERMISSIONS: dict[Key, dict[str, str]] = {
         "contents": "read",
         "pull-requests": "write",
     },
+    ("stale.yml", "delete-stale-branches", "app-token"): {
+        "contents": "write",
+        "pull-requests": "read",
+    },
     ("stale.yml", "stale", "app-token"): {
         "actions": "write",
         "issues": "write",
