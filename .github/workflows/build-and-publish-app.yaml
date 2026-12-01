@@ -1001,6 +1001,10 @@ jobs:
         id: base_redirect
         if: ${{ inputs.use_ghcr_base }}
         env:
+          # PAT, not github.token (FND-5623): resolves the SDK base image's
+          # digest from its org-level GHCR package (app-runtime-base), which
+          # github.token and the fleet App (repo-level Packages only) cannot
+          # reach.
           GHCR_TOKEN: ${{ secrets.ORG_PAT_GITHUB }}
           GHCR_USER: ${{ github.actor }}
         run: |
@@ -1062,6 +1066,10 @@ jobs:
           REPO: ${{ github.event.repository.name }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           GHCR_USER: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): reads the release-candidate tags
+          # of this app's org-level GHCR package, which is PAT-published and not
+          # readable by github.token or the fleet App (repo-level Packages
+          # only).
           GHCR_TOKEN: ${{ secrets.ORG_PAT_GITHUB }}
         run: python3 .sdk-entrypoint/.github/scripts/release_candidate.py lookup
 
@@ -1104,6 +1112,9 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): connector images are org-level
+          # GHCR packages, several PAT-published, that the run's github.token
+          # and the fleet App (repo-level Packages only) cannot write.
           password: ${{ secrets.ORG_PAT_GITHUB }}
 
       - name: Bake build identity into the image
@@ -1260,6 +1271,9 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): connector images are org-level
+          # GHCR packages, several PAT-published, that the run's github.token
+          # and the fleet App (repo-level Packages only) cannot write.
           password: ${{ secrets.ORG_PAT_GITHUB }}
 
       - name: Log in to Docker Hub
@@ -1311,6 +1325,9 @@ jobs:
             ${{ needs.prepare.outputs.ghcr_branch_tag }}
             ${{ needs.prepare.outputs.release_tags }}
           GHCR_USER: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): connector images are org-level
+          # GHCR packages, several PAT-published, that the run's github.token
+          # and the fleet App (repo-level Packages only) cannot write.
           GHCR_TOKEN: ${{ secrets.ORG_PAT_GITHUB }}
         run: python3 .sdk-entrypoint/.github/scripts/release_candidate.py promote
 
@@ -1323,6 +1340,9 @@ jobs:
         env:
           IMAGE: ${{ needs.prepare.outputs.ghcr_image }}
           GHCR_USER: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): connector images are org-level
+          # GHCR packages, several PAT-published, that the run's github.token
+          # and the fleet App (repo-level Packages only) cannot write.
           GHCR_TOKEN: ${{ secrets.ORG_PAT_GITHUB }}
         run: python3 .sdk-entrypoint/.github/scripts/release_candidate.py pin
 

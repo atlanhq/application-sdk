@@ -129,6 +129,9 @@ jobs:
         working-directory: .github/scripts
         env:
           GITHUB_TOKEN: ${{ steps.app.outputs.token }}
+          # atlan-ci PAT, not github.token or the fleet App (FND-5623): the
+          # approval must come from atlan-ci, the CODEOWNER, and GitHub Apps
+          # cannot be code owners.
           APPROVER_TOKEN: ${{ secrets.ORG_PAT_GITHUB }}
           REPO: ${{ github.repository }}
           LENS_APPROVAL_PATH: ${{ runner.temp }}/lens-approval.json

@@ -40,6 +40,7 @@ on:
     secrets:
       ORG_PAT_GITHUB:
         required: false
+        description: "Unused since FND-5623: the only reader was the public SDK-scripts checkout, which now uses github.token. Still declared so a caller that passes it explicitly keeps working (a reusable rejects an undeclared secret)."
       FLEET_APP_ID:
         required: false
         description: "atlan-app-fleet App ID (org secret). Not passed explicitly by any current caller — auto-available via 'secrets: inherit'. Declared here so the contract is self-documenting."
@@ -71,7 +72,8 @@ jobs:
           ref: main
           path: _sdk
           sparse-checkout: .github/scripts
-          token: ${{ secrets.ORG_PAT_GITHUB || secrets.GITHUB_TOKEN }}
+          # application-sdk is public: the run's own token reads it (FND-5623).
+          token: ${{ github.token }}
 
       - name: Discover latest Tests run
         id: discover
