@@ -19,7 +19,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 75 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 60 |
-| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 242 |
+| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 243 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
@@ -28,7 +28,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 86 |
 | `application_sdk.execution` | Task/workflow execution — retry, heartbeat, sandbox, AppWorker, Temporal client | 69 |
 | `application_sdk.handler` | HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service factory | 127 |
-| `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 55 |
+| `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 57 |
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
 | `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 155 |
@@ -2118,6 +2118,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `interrupt_on_cancel(conn: DuckDBPyConnection) -> AbstractContextManager[None]`
 - **Summary:** Within the block, interrupt *conn*'s query if this ``run_in_thread`` call is abandoned.
 - **Defined in:** `application_sdk/common/incremental/storage/duckdb_utils.py`
+
+#### `is_sdr_worker`
+
+- **Import:** `from application_sdk.common.atomic import is_sdr_worker`
+- **Signature:** `is_sdr_worker() -> bool`
+- **Summary:** Whether this worker is a Self-Deployed Runtime agent: the secret store,
+- **Defined in:** `application_sdk/common/atomic.py`
 
 #### `iter_scope_table_qns`
 
@@ -7588,6 +7595,14 @@ Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, Capaci
 - **Summary:** Publishing to a pub/sub topic failed.
 - **Defined in:** `application_sdk/infrastructure/pubsub.py`
 
+#### `SdrSecretStoreAccessDeniedError`
+
+- **Import:** `from application_sdk.infrastructure import SdrSecretStoreAccessDeniedError`
+- **Also importable from:** `application_sdk.infrastructure.secrets`
+- **Signature:** `class SdrSecretStoreAccessDeniedError(message: str, *, secret_name: str | None = None, retryable: bool = False)`
+- **Summary:** A :class:`SecretStoreAccessDeniedError` raised on a Self-Deployed
+- **Defined in:** `application_sdk/infrastructure/secrets.py`
+
 #### `SecretNotFoundError`
 
 - **Import:** `from application_sdk.infrastructure import SecretNotFoundError`
@@ -7602,6 +7617,14 @@ Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, Capaci
 - **Also importable from:** `application_sdk.infrastructure.secrets`
 - **Signature:** `class SecretStore`
 - **Summary:** Protocol for secrets management.
+- **Defined in:** `application_sdk/infrastructure/secrets.py`
+
+#### `SecretStoreAccessDeniedError`
+
+- **Import:** `from application_sdk.infrastructure import SecretStoreAccessDeniedError`
+- **Also importable from:** `application_sdk.infrastructure.secrets`
+- **Signature:** `class SecretStoreAccessDeniedError`
+- **Summary:** The secret store answered with a permission denial for this identity
 - **Defined in:** `application_sdk/infrastructure/secrets.py`
 
 #### `SecretStoreError`

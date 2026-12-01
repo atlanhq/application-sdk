@@ -13,14 +13,18 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-# Text before a ``{`` that names the block: ``env`` or ``name = new X<..>``.
-# A block an entry opens is named by _ENTRY_BLOCK_RE; any other is anonymous.
-_BLOCK_NAME_RE = re.compile(r"^\s*(\w+)\s*$|(\w+)\s*=\s*new\s+[\w.]+(?:<[^{}]*>)?\s*$")
+# ``new``, optionally followed by the type: Pkl infers the type in ``x = new { … }``.
+_NEW = r"new\b\s*(?:[\w.]+(?:<[^{}]*>)?\s*)?"
+# Text before a ``{`` that names the block: ``env``, ``name = new { … }`` or
+# ``name = new X<..> { … }``. A bare ``new`` is not a name. A block an entry
+# opens is named by _ENTRY_BLOCK_RE; any other is anonymous.
+_BLOCK_NAME_RE = re.compile(rf"^\s*(?!new\b)(\w+)\s*$|(\w+)\s*=\s*{_NEW}$")
 # A mapping entry in masked code: the string key is blanked, the brackets stay.
 _MASKED_ENTRY_RE = re.compile(r"\[\s*\]\s*(?:=|\{)")
 _RAW_KEY_RE = re.compile(r'\[\s*"([^"\\]*)"\s*\]')
-# Masked text before a ``{`` that an entry opens: ``["k"]`` or ``["k"] = new X``.
-_ENTRY_BLOCK_RE = re.compile(r"\[\s*\]\s*(?:=\s*new\s+[\w.]+(?:<[^{}]*>)?)?\s*$")
+# Masked text before a ``{`` that an entry opens: ``["k"]``, ``["k"] = new`` or
+# ``["k"] = new X``.
+_ENTRY_BLOCK_RE = re.compile(rf"\[\s*\]\s*(?:=\s*{_NEW})?\s*$")
 
 
 def _string_end(text: str, i: int) -> int | None:
@@ -152,7 +156,8 @@ def pkl_entries(text: str) -> list[PklEntry]:
 def pkl_mapping_keys(text: str, block: str, *, within: str) -> list[tuple[str, int]]:
     """``(key, line)`` of each entry directly inside a block named *block*.
 
-    The block (``pools { … }`` or ``pools = new Mapping<…> { … }``) must itself
+    The block (``pools { … }``, ``pools = new { … }`` or
+    ``pools = new Mapping<…> { … }``) must itself
     be nested somewhere inside a block named *within*. Source order.
     """
     return [

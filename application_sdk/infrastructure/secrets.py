@@ -31,6 +31,8 @@ __all__ = [
     "SecretStore",
     "SecretStoreError",
     "SecretStoreNotConfiguredError",
+    "SdrSecretStoreAccessDeniedError",
+    "SecretStoreAccessDeniedError",
     "SecretStoreTransientError",
     "SecretStoreUnavailableError",
     "SecretStoreUnreachableError",
@@ -255,6 +257,54 @@ class SecretStoreTransientError(SecretStoreError):
     """
 
     code: ClassVar[str] = "DEPENDENCY_UNAVAILABLE_SECRET_STORE_TRANSIENT"
+
+
+class SecretStoreAccessDeniedError(SecretStoreError):
+    """The secret store answered with a permission denial for this identity
+    (an IAM or KMS denial, a 403), so the same request fails the same way on
+    every attempt.
+
+    Distinct from :class:`SecretNotFoundError` (the key is absent) and from
+    :class:`SecretStoreTransientError` (a later attempt may succeed). Not
+    retryable: only a change to the store's policy fixes it.
+    """
+
+    code: ClassVar[str] = "DEPENDENCY_UNAVAILABLE_SECRET_STORE_ACCESS_DENIED"
+    default_retryable: ClassVar[bool] = False
+
+
+SDR_SECRET_ACCESS_DENIED_ACTION = (
+    "Grant the agent's identity read access to the secret-path (and decrypt "
+    "on its encryption key) in your secret store, then re-run."
+)
+
+
+@dataclass(kw_only=True)
+class SdrSecretStoreAccessDeniedError(PreconditionError, SecretStoreAccessDeniedError):
+    """A :class:`SecretStoreAccessDeniedError` raised on a Self-Deployed
+    Runtime (SDR) agent.
+
+    The secret store and the agent's identity in it are the customer's, so the
+    grant is theirs to fix and no Atlan deployment change helps. Ownership is a
+    property of the class, so readers that take ``type(exc).audience`` route it
+    to the customer. ``PreconditionError`` comes first, as for
+    :class:`AgentSecretReadError`: the category is PRECONDITION (a grant must
+    change) and the audience USER, which a DEPENDENCY_UNAVAILABLE error may not
+    declare. The class is chosen where the error is raised
+    (:func:`application_sdk.credentials.agent._bundle_store_error`), from
+    whether the worker runs in SDR mode.
+    """
+
+    code: ClassVar[str] = "PRECONDITION_SECRET_STORE_ACCESS_DENIED"
+    default_retryable: ClassVar[bool] = False
+
+    def __init__(
+        self, message: str, *, secret_name: str | None = None, retryable: bool = False
+    ) -> None:
+        SecretStoreError.__init__(
+            self, message, secret_name=secret_name, retryable=retryable
+        )
+        self.suggested_action = SDR_SECRET_ACCESS_DENIED_ACTION
 
 
 @dataclass(kw_only=True)

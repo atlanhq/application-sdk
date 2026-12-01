@@ -18,7 +18,6 @@ var), else on the key under ``deploy.env`` / ``pools.<name>.env`` in
 
 from __future__ import annotations
 
-import re
 import sys
 from pathlib import Path
 
@@ -30,10 +29,10 @@ from conformance.suite.checks._ast_common import (
     make_cli_main,
     make_toml_finding,
     parse_toml_suppressions,
-    pkl_code_lines,
     safe_read_text,
     strip_yaml_comment,
 )
+from conformance.suite.checks._ast_common._pkl import pkl_entries
 from conformance.suite.schema.findings import Finding
 
 SERIES = "K"
@@ -41,13 +40,6 @@ _RULE_ID = "K031"
 
 __all__ = ["SERIES", "discover", "main", "scan_all"]
 
-# Masked code keeps the brackets and ``=`` but blanks the string key; the raw
-# text under the masked match must be the ATLAN_TASK_QUEUE key.
-_PKL_MASKED_RE = re.compile(r"\[\s*\]\s*=")
-_PKL_RAW_RE = re.compile(r'\[\s*"ATLAN_TASK_QUEUE"\s*\]\s*=')
-# Text before a ``{`` that names the block: ``env`` or ``name = new X<..>``.
-# Anything else (``["k"] = new Pool``, a bare ``new Mapping``) is anonymous.
-_BLOCK_NAME_RE = re.compile(r"^\s*(\w+)\s*$|(\w+)\s*=\s*new\s+[\w.]+(?:<[^{}]*>)?\s*$")
 
 _CAUSE = (
     "pins ATLAN_TASK_QUEUE in the deploy env, which overrides the SDK's "
@@ -114,26 +106,15 @@ def _pinned_lines(text: str) -> list[int]:
 
 
 def _pinned_contract_lines(text: str) -> list[int]:
-    """1-based lines of ``["ATLAN_TASK_QUEUE"] =`` directly inside a deploy ``env`` block."""
-    stack: list[str | None] = []
-    raw_lines = text.splitlines()
-    hits: list[int] = []
-    for lineno, code in enumerate(pkl_code_lines(text), start=1):
-        seg = 0  # start of the text since the last brace on this line
-        for i, ch in enumerate(code):
-            if ch == "{":
-                m = _BLOCK_NAME_RE.search(code[seg:i])
-                stack.append(m and (m.group(1) or m.group(2)))
-                seg = i + 1
-            elif ch == "}":
-                if stack:
-                    stack.pop()
-                seg = i + 1
-            elif ch == "[" and stack and stack[-1] == "env" and "deploy" in stack:
-                m = _PKL_MASKED_RE.match(code, i)
-                if m and _PKL_RAW_RE.fullmatch(raw_lines[lineno - 1][i : m.end()]):
-                    hits.append(lineno)
-    return hits
+    """1-based lines of ``["ATLAN_TASK_QUEUE"]`` directly inside a deploy ``env`` block."""
+    return [
+        e.line
+        for e in pkl_entries(text)
+        if e.key == "ATLAN_TASK_QUEUE"
+        and e.path
+        and e.path[-1] == "env"
+        and "deploy" in e.path[:-1]
+    ]
 
 
 def _contract_findings(root: Path) -> list[Finding]:
