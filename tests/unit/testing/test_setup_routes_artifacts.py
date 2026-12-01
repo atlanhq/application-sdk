@@ -188,12 +188,26 @@ class TestArtifactEncoding:
         assert _declares_any_entrypoint(tmp_path) is True
 
     def test_reads_a_non_ascii_generated_config(self, tmp_path: Path) -> None:
-        _write_flat(tmp_path)
-        (tmp_path / "app" / "generated" / "mysql.json").write_text(
-            json.dumps({"id": self._NAME}, ensure_ascii=False), encoding="utf-8"
+        # Start from a real toolkit render and change only its id, so the file
+        # carries the full generated setup-form structure around the non-ASCII
+        # value.
+        generated = tmp_path / "app" / "generated"
+        shutil.copytree(_RENDERED_BUNDLE, generated)
+        (tmp_path / "atlan.yaml").write_text(
+            "name: bigquery\nentrypoints:\n- name: crawler\n", encoding="utf-8"
+        )
+        config_path = generated / "crawler" / "bigquery-crawler.json"
+        config = json.loads(config_path.read_text(encoding="utf-8"))
+        config["id"] = self._NAME
+        config_path.write_text(
+            json.dumps(config, ensure_ascii=False, indent=2), encoding="utf-8"
         )
 
-        assert read_entrypoints(tmp_path)[0].config_id == self._NAME
+        found = read_entrypoints(tmp_path)
+
+        assert [e.config_id for e in found] == [self._NAME]
+        assert found[0].declared == declared_inputs(config)
+        assert found[0].declared
 
     @pytest.mark.parametrize(
         "read", [read_app_identity, read_entrypoint_names, _declares_any_entrypoint]
