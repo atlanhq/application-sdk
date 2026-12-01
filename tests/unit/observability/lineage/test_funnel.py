@@ -155,3 +155,19 @@ def test_bucket_values_are_stable_codes_not_label_text():
     }
     row = Assessment(Verdict.MISSING, CustomSqlParserFailure).to_row()
     assert row["funnelBucket"] == "PARSE_ERROR"
+
+
+def test_an_override_that_is_not_a_bucket_code_is_ignored():
+    class LabelText(CustomSqlParserFailure):
+        code = "TEST_LABEL_TEXT_OVERRIDE"
+        funnel = "Parse error but in words"
+
+    class Code(CustomSqlParserFailure):
+        code = "TEST_CODE_OVERRIDE"
+        funnel = "PARTIAL_PARSE"
+
+    assert (
+        funnel_bucket(Assessment(Verdict.MISSING, LabelText))
+        == FunnelBucket.PARSE_ERROR
+    )
+    assert funnel_bucket(Assessment(Verdict.MISSING, Code)) == "PARTIAL_PARSE"

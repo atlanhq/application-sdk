@@ -929,7 +929,8 @@ def test_a_failing_logger_still_cleans_up_a_failed_run(
         b"",
         b'{"keys": {"k": {"missing": ["X"]',  # truncated
         b"[1, 2]",
-        b'{"keys": 7, "skippedCalls": "abc"}',
+        b'{"keys": 7}',
+        b'{"skippedCalls": "abc"}',
     ],
 )
 def test_loading_never_raises_and_a_bad_file_is_degraded(content, run_files, tmp_path):
@@ -941,10 +942,7 @@ def test_loading_never_raises_and_a_bad_file_is_degraded(content, run_files, tmp
     summary = run_coverage_step(
         run_files, str(tmp_path / "cov"), SPEC, loaded, REGISTRY
     )
-    if content == b'{"keys": 7, "skippedCalls": "abc"}':
-        assert summary["coverageStatus"] == "OK"  # nothing lost: no keys, no error
-    else:
-        assert summary["coverageStatus"] == "DEGRADED" and summary["recorderError"]
+    assert summary["coverageStatus"] == "DEGRADED" and summary["recorderError"]
     assert len(rows(tmp_path / "cov")) == 13
 
 
@@ -1031,3 +1029,169 @@ def test_the_no_op_recorder_reports_no_skipped_calls(run_files, tmp_path):
         run_files, str(tmp_path / "cov"), SPEC, recorder, REGISTRY
     )
     assert (summary["recorderSkippedCalls"], summary["warnings"]) == (0, [])
+
+
+# -- third pass --------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "named",
+    [
+        {"typeName": "Table", "guid": "-1234"},
+        {"typeName": "Table", "attributes": {"qualifiedName": "a/b"}},
+        {"typeName": "Table", "uniqueAttributes": {"qualifiedName": "a/b"}},
+        "a/b",
+    ],
+)
+def test_an_input_names_an_asset_by_qualified_name_or_guid(named, tmp_path):
+    row, _ = one_asset(tmp_path, [process("p", "d", [named])])
+    assert (row["verdict"], row["concreteInputCount"]) == ("VALID", 1)
+
+
+def test_the_row_says_when_a_pending_asset_has_lineage_besides_its_refs(tmp_path):
+    row, _ = one_asset(tmp_path / "a", [process("p", "d", [link("u"), ref()])])
+    assert (row["verdict"], row["otherLineage"], row["concreteInputCount"]) == (
+        "PENDING",
+        True,
+        1,
+    )
+    row, _ = one_asset(tmp_path / "b", [process("p", "d", [ref()])])
+    assert (row["verdict"], row["otherLineage"], row["concreteInputCount"]) == (
+        "PENDING",
+        False,
+        0,
+    )
+
+
+def test_a_refine_hook_cannot_drop_what_the_output_showed(tmp_path):
+    from application_sdk.observability.lineage import Assessment
+
+    row, summary = one_asset(
+        tmp_path,
+        [process("p", "d", [link("u"), ref()])],
+        refine=lambda asset, recorded, a: Assessment(a.verdict, a.reason, "app"),
+    )
+    assert (row["otherLineage"], row["expectedBasis"]) == (True, "app")
+    assert summary["refineErrors"] == 0
+
+
+def test_a_refine_hook_returning_a_broken_assessment_keeps_the_rows(
+    run_files, tmp_path
+):
+    from application_sdk.observability.lineage import Assessment, Verdict
+
+    summary = run_coverage_step(
+        run_files,
+        str(tmp_path / "cov"),
+        SPEC,
+        CoverageRecorder(),
+        REGISTRY,
+        refine=lambda *args: Assessment(Verdict.MISSING, "A_CODE_STRING"),  # type: ignore[arg-type]
+    )
+    assert summary["coverageStatus"] == "DEGRADED"
+    assert len(rows(tmp_path / "cov")) == 13
+
+
+def broken_process(**changes) -> dict:
+    record = process("p", "d", [link("u")])
+    record["attributes"].update(changes)
+    return record
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        broken_process(inputs={"not": "a list"}),
+        broken_process(inputs="abc"),
+        broken_process(outputs={"not": "a list"}),
+        broken_process(qualifiedName=["p"]),
+        {"typeName": "Process", "attributes": ["not", "a", "dict"]},
+        process("p", "d", [{"typeName": "T", "attributes": ["x"]}]),
+        process("p", "d", [{"typeName": "T", "attributes": {"arsIdentity": "x"}}]),
+        process(
+            "p",
+            "d",
+            [{"typeName": "T", "attributes": {"arsIdentity": {"components": 7}}}],
+        ),
+        process("p", "d", [link("u")]) | {"typeName": ["Process"]},
+        {"typeName": "BiDataset", "attributes": ["not", "a", "dict"]},
+        {"typeName": "BiDataset", "attributes": "text"},
+        {"typeName": {"a": 1}, "attributes": {"qualifiedName": "q"}},
+        {"typeName": "BiDataset", "attributes": {"qualifiedName": ["q"]}},
+        {"typeName": "BiField", "attributes": {"qualifiedName": 7}},
+        {"typeName": "BiDataset"},
+    ],
+)
+def test_a_malformed_record_costs_its_own_row_not_the_run(record, tmp_path):
+    row, summary = one_asset(tmp_path, [record])
+    # The well-formed asset still gets its row and the step does not fail.
+    assert summary["coverageStatus"] != "FAILED", summary.get("coverageError")
+    assert row is not None and summary["totals"]["assets"] == 1
+
+
+def test_records_with_no_identity_are_counted_not_a_warning(tmp_path):
+    _, summary = one_asset(
+        tmp_path,
+        [{"typeName": "BiDataset"}, {"stats": 1}, {"typeName": "", "attributes": {}}],
+    )
+    assert summary["read"]["recordsWithoutIdentity"] == 3
+    assert (summary["coverageStatus"], summary["warnings"]) == ("OK", [])
+
+
+def test_spec_names_are_taken_as_given_not_split_or_guessed():
+    spec = CoverageSpec(
+        app_name="bi",
+        assets=SPEC.assets,
+        sql_connectors={None, 1, "Snowflake"},  # type: ignore[arg-type]
+        generic_connectors="ODBC",  # type: ignore[arg-type]
+        process_types="BiFlow",  # type: ignore[arg-type]
+        column_process_types=None,  # type: ignore[arg-type]
+    )
+    assert spec.sql_connectors == {"1", "snowflake"}
+    assert spec.generic_connectors == {"odbc"}  # one name, not four letters
+    assert spec.process_types == {"BiFlow"}
+    # None means the default, never "no process types".
+    assert spec.column_process_types == {"ColumnProcess"}
+    assert CoverageSpec(
+        app_name="bi",
+        assets=SPEC.assets,
+        process_types=None,  # type: ignore[arg-type]
+    ).process_types == {"Process", "BIProcess"}
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        {"missing": [{"a": 1}]},
+        {"unusable": [[1]]},
+        {"missing": "ABC"},
+        {"partial": [""]},
+        {"details": [1]},
+        {"fieldMissing": {"F": "many"}},
+    ],
+)
+def test_a_recorder_entry_of_the_wrong_shape_is_dropped(entry, run_files, tmp_path):
+    path = tmp_path / "recorded.json"
+    path.write_text(json.dumps({"keys": {f"{CONN}/why": entry}}))
+    loaded = CoverageRecorder.load(str(path))
+    assert loaded.get(f"{CONN}/why") is None
+    assert loaded.error == "MalformedRecorderEntry"
+    summary = run_coverage_step(
+        run_files, str(tmp_path / "cov"), SPEC, loaded, REGISTRY
+    )
+    assert summary["coverageStatus"] == "DEGRADED"
+    assert len(rows(tmp_path / "cov")) == 13
+
+
+def test_two_saves_to_one_path_use_different_temp_files(tmp_path, monkeypatch):
+    import os as os_module
+
+    temps = []
+    real = os_module.replace
+    monkeypatch.setattr(
+        os_module, "replace", lambda a, b: (temps.append(a), real(a, b))[1]
+    )
+    path = str(tmp_path / "recorded.json")
+    CoverageRecorder().save(path)
+    CoverageRecorder().save(path)
+    assert len(set(temps)) == 2

@@ -49,6 +49,26 @@ Reason = type[LineageReason] | str
 _MAX_DETAILS = 8
 
 
+def _saved_codes(value: object) -> list[str]:
+    """A code list from a recorder file. Raises ``TypeError`` if it is anything
+    but a list of non-empty strings, so the entry is dropped, not half-read."""
+    if value is None:
+        return []
+    if not isinstance(value, list) or not all(
+        isinstance(code, str) and code for code in value
+    ):
+        raise TypeError("not a list of reason codes")
+    return list(value)
+
+
+def _saved_mapping(value: object) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if not isinstance(value, dict):
+        raise TypeError("not an object")
+    return dict(value)
+
+
 def _code(reason: object) -> str | None:
     """The reason's code, or ``None`` when ``reason`` is not a usable reason."""
     if isinstance(reason, str):
@@ -230,18 +250,29 @@ class CoverageRecorder:
                 raise TypeError("recorder file is not an object")
             error = payload.get("error")
             recorder.error = str(error) if error else None
-            with contextlib.suppress(TypeError, ValueError):
-                recorder.skipped_calls = int(payload.get("skippedCalls") or 0)
+            skipped = payload.get("skippedCalls") or 0
+            if not isinstance(skipped, int) or isinstance(skipped, bool):
+                raise TypeError("recorder skippedCalls is not a count")
+            recorder.skipped_calls = skipped
             keys = payload.get("keys")
-            for key, saved in (keys if isinstance(keys, dict) else {}).items():
+            if keys is not None and not isinstance(keys, dict):
+                raise TypeError("recorder keys is not an object")
+            for key, saved in (keys or {}).items():
                 try:
                     recorder._by_key[str(key)] = Recorded(
-                        missing=list(saved.get("missing") or []),
-                        partial=list(saved.get("partial") or []),
-                        unusable=list(saved.get("unusable") or []),
-                        details=dict(saved.get("details") or {}),
-                        attributes=dict(saved.get("attributes") or {}),
-                        field_missing=Counter(saved.get("fieldMissing") or {}),
+                        missing=_saved_codes(saved.get("missing")),
+                        partial=_saved_codes(saved.get("partial")),
+                        unusable=_saved_codes(saved.get("unusable")),
+                        details=_saved_mapping(saved.get("details")),
+                        attributes=_saved_mapping(saved.get("attributes")),
+                        field_missing=Counter(
+                            {
+                                str(code): int(count)
+                                for code, count in _saved_mapping(
+                                    saved.get("fieldMissing")
+                                ).items()
+                            }
+                        ),
                     )
                 except Exception:  # noqa: BLE001 - drop the entry, keep the rest
                     recorder.error = recorder.error or "MalformedRecorderEntry"

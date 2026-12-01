@@ -140,6 +140,11 @@ class CoverageSpec:
             ("column_process_types", str),
         ):
             object.__setattr__(self, name, _names(getattr(self, name, None), fold))
+        # No process types would read every asset as missing: None is the default.
+        if not self.process_types:
+            object.__setattr__(self, "process_types", _PROCESS_TYPES)
+        if not self.column_process_types:
+            object.__setattr__(self, "column_process_types", _COLUMN_PROCESS_TYPES)
 
     def ref_resolvable(self, components: Mapping[str, Any]) -> bool:
         connector = str(components.get("connectorType") or "").lower()
@@ -192,6 +197,10 @@ class ReadStats:
     column_processes: int = 0
     refs: int = 0
     unreadable_lines: int = 0
+    #: Records that parse but have no usable ``typeName`` or ``qualifiedName``
+    #: (publish could not take them either). Counted; not a warning, since an
+    #: app's output folder may hold JSON that was never an entity.
+    records_without_identity: int = 0
     #: Process outputs that got no row: an undeclared type, or no entity at all.
     process_outputs_without_an_asset: int = 0
     #: Process outputs with no entity of any type in the files read. Above zero
@@ -234,20 +243,35 @@ def _lines(path: str, stats: ReadStats | None) -> Iterator[dict[str, Any]]:
                 stats.unreadable_lines += 1
 
 
+def _text(value: object) -> str | None:
+    """``value`` if it is a non-empty string, else ``None``."""
+    return value if isinstance(value, str) and value else None
+
+
 def _ref_qn(ref: object) -> str | None:
-    if isinstance(ref, str):
-        return ref
+    """The qualifiedName a reference names, however the app wrote it: a bare
+    string, ``uniqueAttributes.qualifiedName`` or ``attributes.qualifiedName``."""
     if isinstance(ref, dict):
-        unique = ref.get("uniqueAttributes")
-        if isinstance(unique, dict):
-            return unique.get("qualifiedName")
-    return None
+        for holder in ("uniqueAttributes", "attributes"):
+            inner = ref.get(holder)
+            if isinstance(inner, dict) and _text(inner.get("qualifiedName")):
+                return inner["qualifiedName"]
+        return None
+    return _text(ref)
+
+
+def _names_an_asset(ref: object) -> bool:
+    """A reference that points at an asset: by qualifiedName or by guid. The
+    same rule for a Process input and for a relationship attribute."""
+    if _ref_qn(ref):
+        return True
+    return isinstance(ref, dict) and bool(_text(ref.get("guid")))
 
 
 def _non_empty(value: object) -> bool:
     """A relationship attribute that names at least one asset."""
     if isinstance(value, dict):
-        return bool(_ref_qn(value) or value.get("guid"))
+        return _names_an_asset(value)
     if isinstance(value, (list, tuple)):
         return any(_non_empty(item) for item in value)
     return bool(value)
@@ -290,7 +314,7 @@ def _split_inputs(inputs: object) -> tuple[int, list[dict[str, Any]], int]:
                 identity = attributes.get("arsIdentity")
         if isinstance(identity, dict) and identity:
             identities.append(identity)
-        elif _ref_qn(item):
+        elif _names_an_asset(item):
             concrete += 1
     return len(inputs), identities, concrete
 
@@ -356,7 +380,7 @@ class _Scan:
             self._column_process(targets, identities, concrete)
             return
         self.stats.processes += 1
-        process_qn = attributes.get("qualifiedName")
+        process_qn = _text(attributes.get("qualifiedName"))
         for target in targets:
             self._process_output(target, process_qn, input_count, concrete, identities)
 
@@ -402,10 +426,17 @@ class _Scan:
 
     # -- pass 2: every other entity -------------------------------------------
 
-    def entity(self, type_name: str, attributes: dict[str, Any]) -> None:
-        qualified_name = attributes.get("qualifiedName")
-        if not qualified_name:
+    def entity(self, type_name: object, attributes: object) -> None:
+        qualified_name = (
+            _text(attributes.get("qualifiedName"))
+            if isinstance(attributes, dict)
+            else None
+        )
+        if not isinstance(type_name, str) or not type_name or qualified_name is None:
+            # Not an entity publish could take either: counted, not a row.
+            self.stats.records_without_identity += 1
             return
+        assert isinstance(attributes, dict)
         self.stats.entities += 1
         self.unseen_outputs.discard(qualified_name)
         for attribute in self.inbound.get(type_name, ()):
@@ -512,12 +543,12 @@ def read_run_output(
     for path in paths:
         stats.files += 1
         for record in _lines(path, stats):
-            if record.get("typeName") in lineage_types:
+            if _text(record.get("typeName")) in lineage_types:
                 scan.process(record)
     for path in paths:
         # Unreadable lines were counted on the first pass.
         for record in _lines(path, None):
             type_name = record.get("typeName")
-            if type_name and type_name not in lineage_types:
-                scan.entity(type_name, record.get("attributes") or {})
+            if _text(type_name) not in lineage_types:
+                scan.entity(type_name, record.get("attributes"))
     yield from scan.assets()

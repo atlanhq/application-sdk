@@ -38,6 +38,7 @@ ALWAYS = {
     "assetKey",
     "assetType",
     "columnRefCount",
+    "concreteInputCount",
     "customerMessage",
     "expectedBasis",
     "fieldsPending",
@@ -48,6 +49,7 @@ ALWAYS = {
     "hasLineage",
     "inputCount",
     "name",
+    "otherLineage",
     "processCount",
     "processQualifiedName",
     "qualifiedName",
@@ -189,6 +191,7 @@ def test_summary_keys(tmp_path):
         "processes",
         "columnProcesses",
         "unreadableLines",
+        "recordsWithoutIdentity",
         "processOutputsWithoutAnAsset",
         "processOutputsWithoutAnEntity",
     }

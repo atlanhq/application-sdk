@@ -15,12 +15,13 @@ Statuses:
 
   - ``PROCESS_OUTPUTS_WITHOUT_AN_ENTITY``: some Processes name an output that no
     entity file contains, so the step read an incomplete copy of the output.
-  - ``UNREADABLE_LINES``: a line could not be parsed (a truncated file), so
-    whatever it held has no row.
+  - ``UNREADABLE_LINES``: a line could not be parsed (a truncated file) or is
+    JSON that is not a record, so whatever it held has no row.
   - ``RECORDER_SKIPPED_CALLS``: the recorder dropped calls with an unusable
     reason.
-  - ``REFINE_ERRORS``: the app's ``refine`` hook raised for some assets; those
-    rows keep the SDK's own verdict.
+  - ``REFINE_ERRORS``: the app's ``refine`` hook raised, or returned something
+    that is not an Assessment, for some assets; those rows keep the SDK's own
+    verdict.
 - ``FAILED``: the step itself failed; ``coverageError`` names the exception type.
 
 The step logs the run's count row (:data:`LINEAGE_COVERAGE_EVENT`) itself, with
@@ -34,7 +35,7 @@ import os
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import replace
-from typing import Any, Protocol
+from typing import Any, Protocol, TypeGuard
 
 import orjson
 
@@ -56,6 +57,7 @@ from application_sdk.observability.lineage.reader import (
 )
 from application_sdk.observability.lineage.recorder import Recorded
 from application_sdk.observability.lineage.taxonomy import (
+    LineageReason,
     ReasonRegistry,
     UninstrumentedPath,
     Verdict,
@@ -147,6 +149,16 @@ def classify(
     )
 
 
+def _usable_assessment(value: object) -> TypeGuard[Assessment]:
+    """An Assessment whose verdict and reason are what a row can be built from."""
+    if not isinstance(value, Assessment) or not isinstance(value.verdict, Verdict):
+        return False
+    reason = value.reason
+    return reason is None or (
+        isinstance(reason, type) and issubclass(reason, LineageReason)
+    )
+
+
 def _recorded_columns(recorded: Recorded, assessment: Assessment) -> dict[str, Any]:
     """What the recorder held for the asset, as row keys (absent when empty)."""
     out: dict[str, Any] = {}
@@ -191,6 +203,7 @@ def _row(
         "processCount": asset.processes,
         "processQualifiedName": asset.process_qualified_name,
         "inputCount": asset.inputs,
+        "concreteInputCount": asset.concrete_inputs,
         "refCount": asset.refs,
         "resolvableRefCount": asset.resolvable_refs,
         "refConnectors": sorted(asset.ref_connectors),
@@ -237,8 +250,12 @@ def write_coverage(
                 except Exception:  # noqa: BLE001 - keep the SDK's verdict
                     refined = None
                     refine_errors += 1
-                if isinstance(refined, Assessment):
-                    assessment = refined
+                if _usable_assessment(refined):
+                    # What the output showed stays known, whatever the hook kept.
+                    assessment = replace(
+                        refined,
+                        other_lineage=refined.other_lineage or assessment.other_lineage,
+                    )
                 elif refined is not None:
                     # Not a verdict: as much the hook's error as raising.
                     refine_errors += 1
@@ -295,6 +312,7 @@ def write_coverage(
             "processes": stats.processes,
             "columnProcesses": stats.column_processes,
             "unreadableLines": stats.unreadable_lines,
+            "recordsWithoutIdentity": stats.records_without_identity,
             "processOutputsWithoutAnAsset": stats.process_outputs_without_an_asset,
             "processOutputsWithoutAnEntity": stats.process_outputs_without_an_entity,
         },

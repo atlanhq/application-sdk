@@ -97,6 +97,7 @@ class Assessment:
             "funnelBucket": funnel_bucket(self),
             "appReasonCode": self.app_reason.code if self.app_reason else None,
             "ambiguousRefCount": self.ambiguous_refs,
+            "otherLineage": self.other_lineage,
         }
 
 
@@ -145,7 +146,22 @@ def settle(assessment: Assessment, outcomes: Sequence[RefOutcome | None]) -> Ass
         outcome for outcome in outcomes if outcome is not RefOutcome.NOT_EXPECTED
     ]
     if not outcomes:
-        return Assessment(Verdict.VALID_NONE, NonSqlSource, basis="lookup")
+        if assessment.other_lineage:
+            # The refs expected nothing, and the asset has lineage without them.
+            if assessment.reason is not None:
+                return Assessment(
+                    Verdict.INVALID,
+                    assessment.reason,
+                    "lookup",
+                    app_reason=assessment.reason,
+                )
+            return Assessment(Verdict.VALID, basis="lookup")
+        return Assessment(
+            Verdict.VALID_NONE,
+            NonSqlSource,
+            basis="lookup",
+            app_reason=assessment.reason,
+        )
     counts = Counter(outcomes)
     matched = counts[RefOutcome.MATCHED] + counts[RefOutcome.AMBIGUOUS]
     missed = counts[RefOutcome.MISSED] + counts[RefOutcome.TYPE_NOT_REQUESTED]

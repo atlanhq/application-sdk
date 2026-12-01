@@ -185,3 +185,24 @@ def test_the_apps_reason_is_always_in_its_own_slot_once_settled():
     for outcomes in ([M, M], [X, X], [M, X], [M, A]):
         row = settle(pending, outcomes).to_row()
         assert row["appReasonCode"] == "UPSTREAM_IDENTITY_TOO_SPARSE", outcomes
+
+
+def test_refs_that_expected_nothing_leave_other_lineage_as_it_is():
+    from dataclasses import replace
+
+    N = RefOutcome.NOT_EXPECTED
+    alone = settle(assess(LineageStatus.PENDING), [N, N])
+    assert alone.verdict is Verdict.VALID_NONE
+    linked = replace(assess(LineageStatus.PENDING), other_lineage=True)
+    assert settle(linked, [N]).verdict is Verdict.VALID
+    partial = replace(
+        assess(LineageStatus.PENDING, UpstreamIdentityTooSparse), other_lineage=True
+    )
+    settled = settle(partial, [N])
+    assert (settled.verdict, settled.reason, settled.app_reason) == (
+        Verdict.INVALID,
+        UpstreamIdentityTooSparse,
+        UpstreamIdentityTooSparse,
+    )
+    kept = settle(assess(LineageStatus.PENDING, UpstreamIdentityTooSparse), [N])
+    assert kept.to_row()["appReasonCode"] == "UPSTREAM_IDENTITY_TOO_SPARSE"

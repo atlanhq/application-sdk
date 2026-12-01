@@ -13,6 +13,7 @@ than forced into a near fit.
 
 from __future__ import annotations
 
+import contextlib
 from enum import StrEnum
 from typing import TYPE_CHECKING
 
@@ -81,8 +82,13 @@ def funnel_bucket(assessment: Assessment) -> str | None:
     if reason is None:
         return None
     override = getattr(reason, "funnel", None)
+    if override == "":
+        return None
     if override is not None:
-        return str(override) or None
+        # Only a FunnelBucket code is written; anything else an app set (label
+        # text, say) is ignored in favour of the category's stage.
+        with contextlib.suppress(ValueError):
+            return FunnelBucket(str(override)).value
     bucket = _BY_CATEGORY.get(reason.category)
     if bucket is FunnelBucket.LOOKUP_ALL_SOURCES and verdict is Verdict.INVALID:
         return None

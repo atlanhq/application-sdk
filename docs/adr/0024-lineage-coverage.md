@@ -33,7 +33,7 @@ subclass them.
 | `GapCategory` | SDK, closed | `SOURCE` (the source gave too little), `PROCESSING` (the app couldn't build it), `ASSET_RESOLUTION` (the lookup couldn't match a ref) |
 | `Verdict` | SDK, closed | `VALID`, `INVALID` (partial or possibly wrong), `MISSING`, `VALID_NONE` (none expected), `PENDING` (waiting on the lookup) |
 | Generic reasons | SDK | One `LineageReason` per `ReasonCategory` (`ParserFailure`, `LookupMiss`, and so on) |
-| Sub-reasons | SDK | 21 connector-agnostic refinements of a generic reason. 13 for source lineage: custom SQL parse failures, non-SQL source, generic connection type, upstream not in Atlan, upstream under a type the ref didn't request, and others. 8 for BI-internal lineage (see below) |
+| Sub-reasons | SDK | 20 connector-agnostic refinements of a generic reason. 12 for source lineage: custom SQL parse failures, non-SQL source, generic connection type, upstream not in Atlan, upstream under a type the ref didn't request, and others. 8 for BI-internal lineage (see below) |
 | App reasons | App | Subclasses of a generic reason or a sub-reason, each with its own `code` |
 
 A reason is a class with ClassVars: `code`, `category`, `gap`, `expected`, `description` and
@@ -77,7 +77,7 @@ stays `PENDING` until every ref has an outcome.
 | --- | --- |
 | All matched | `VALID`, or `INVALID` if the app already had a partial failure |
 | Some missed | `INVALID` / `UPSTREAM_NOT_IN_ATLAN` |
-| None matched | `MISSING` / `UPSTREAM_NOT_IN_ATLAN` |
+| None matched | `MISSING` / `UPSTREAM_NOT_IN_ATLAN`; `INVALID` if the asset has lineage besides its refs (`otherLineage` on the row) |
 | Every miss is in Atlan under a type the ref didn't request (`matchTypeNames`) | `INVALID` or `MISSING` / `UPSTREAM_TYPE_NOT_REQUESTED`, gap `PROCESSING`: the fix is the app's type list, not a crawl |
 | Matched, but at least one was ambiguous (several candidates, the lookup picked one) | `VALID`, with `ambiguousRefCount` on the row. A miss or an app-side partial failure on the same asset still decides the verdict |
 | A ref the app marked as not expected to resolve (`NOT_EXPECTED`, e.g. a file source) | Ignored; all of them: `VALID_NONE` |
@@ -176,7 +176,7 @@ does not scale to the long tail. The SDK now owns all of it:
 | `CoverageRecorder` | The only coverage code that runs inside an app's lineage step. `missing(key, reason)`: this path built nothing, and why (ignored for the verdict if the output shows lineage after all). `partial(...)`: lineage was built but is incomplete or may be wrong. `unusable(...)`: a Process was written that the app knows can't resolve. `note(...)` and `field_missing(...)` for dimensions and per-parent field counts. `save` / `load` carry it to a later step. |
 | `guarded`, `CoverageGuard` | Every recorder method is guarded: the first error stops recording, warns once and is swallowed. A call with an unusable reason is the exception: it is skipped and counted, and recording carries on. Only `Exception` is caught. `save` and `load` never raise either; a recorder file that can't be read gives an empty recorder with its error set. |
 | `read_run_output` | Reads the NDJSON the app already wrote for publish: entities (`typeName`, `attributes.qualifiedName`) and `Process` / `BIProcess` / `ColumnProcess` (the spec can name others) with `arsIdentity` inputs. Gives the asset list, which assets have lineage, the lookup refs with their hash, and field counts per parent. Two streaming passes. |
-| `run_coverage_step` | Output plus recorder in, asset rows, ref rows and a summary out. Never raises: the summary's `coverageStatus` is `OK`, `DEGRADED` (rows written but known incomplete; `recorderError` and `warnings` say why: the recorder stopped early or skipped calls, a Process names an output no entity file contains, a line could not be parsed, or the app's `refine` hook raised) or `FAILED`. The step logs the run's count row itself, with that status, for every outcome. |
+| `run_coverage_step` | Output plus recorder in, asset rows, ref rows and a summary out. Never raises: the summary's `coverageStatus` is `OK`, `DEGRADED` (rows written but known incomplete; `recorderError` and `warnings` say why: the recorder stopped early, skipped calls or left an unreadable file, a Process names an output no entity file contains, a line could not be parsed or is not a record, or the app's `refine` hook raised or returned something that is not an assessment) or `FAILED`. The step logs the run's count row itself, with that status, for every outcome. |
 
 An app declares a `CoverageSpec` as data: which asset types should have lineage and how it shows
 (a Process output, a relationship attribute, or another entity naming the asset), which types are
@@ -287,15 +287,19 @@ can restate an SDK reason under its code to keep its own wording (5 Tableau code
   decide the verdict only when every input is a ref: a resolvable ref keeps the asset `PENDING`,
   and refs that can't resolve leave it as the output shows it.
 * A Process with no inputs is not lineage. Nor is one whose inputs name nothing: an input counts
-  only if it has a qualifiedName or carries a lookup ref. The same holds for a `ColumnProcess`.
-* A relationship counts the same as an input that names an asset: refs that can't resolve don't
-  make such an asset `VALID_NONE` or `MISSING`.
-* A `PENDING` asset that has lineage besides its refs settles to `INVALID`, not `MISSING`, when
-  every ref misses.
+  only if it names an asset (a qualifiedName, written bare, under `uniqueAttributes` or under
+  `attributes`, or a guid) or carries a lookup ref. The same holds for a `ColumnProcess`, and the
+  same rule reads a relationship attribute. The row carries the count as `concreteInputCount`.
+* A relationship counts the same as an input that names an asset. At stage 1, refs that can't
+  resolve don't make such an asset `VALID_NONE` or `MISSING`.
+* A `PENDING` asset that has lineage besides its refs says so on its row (`otherLineage`), so a
+  settler working from rows can apply the same rule as `settle`: when every ref misses it is
+  `INVALID`, not `MISSING`, and when every ref was not expected to resolve it is `VALID`, not
+  `VALID_NONE`.
 * `PENDING` has no gap category. Nothing has failed until the lookup reports, so a query on a gap
   never counts an asset that is only waiting.
-* `settle` keeps the app's own partial-failure reason (`appReasonCode` on the row) when the lookup's
-  outcome takes the reason slot.
+* Once settled, the app's own partial-failure reason is always in `appReasonCode`, whether or not
+  the lookup's outcome took the reason slot.
 * A recorder call with an unusable reason is skipped and counted, and the run is `DEGRADED`. Any
   other recorder error still stops recording for the rest of the run.
 * A ref the lookup matched to several candidates is lineage, not a gap: the asset is `VALID` and the
