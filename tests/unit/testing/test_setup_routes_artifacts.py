@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import shutil
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -21,6 +22,7 @@ from application_sdk.testing._setup_routes import (
     Entrypoint,
     RouteCheckSkipped,
     SetupRouteError,
+    _declares_any_entrypoint,
     declared_inputs,
     form_shortfall,
     read_app_identity,
@@ -162,6 +164,56 @@ class TestArtifactReaders:
         _write_flat(tmp_path)
 
         assert read_entrypoint_names(tmp_path) == []
+
+
+class TestArtifactEncoding:
+    """Committed artifacts are UTF-8 whatever the platform's locale encoding.
+
+    The valid-file tests catch a locale-dependent read on Windows (cp1252); the
+    invalid-file tests catch an escaping UnicodeDecodeError on every platform.
+    """
+
+    # U+201D encodes with byte 0x9D, which cp1252 cannot decode.
+    _NAME = "café “data”"
+    _NOT_UTF8 = b'{"id": "\xff"}'
+
+    def test_reads_non_ascii_names_from_atlan_yaml(self, tmp_path: Path) -> None:
+        (tmp_path / "atlan.yaml").write_text(
+            f"name: {self._NAME}\nentrypoints:\n- name: {self._NAME}\n",
+            encoding="utf-8",
+        )
+
+        assert read_app_identity(tmp_path).name == self._NAME
+        assert read_entrypoint_names(tmp_path) == [self._NAME]
+        assert _declares_any_entrypoint(tmp_path) is True
+
+    def test_reads_a_non_ascii_generated_config(self, tmp_path: Path) -> None:
+        _write_flat(tmp_path)
+        (tmp_path / "app" / "generated" / "mysql.json").write_text(
+            json.dumps({"id": self._NAME}, ensure_ascii=False), encoding="utf-8"
+        )
+
+        assert read_entrypoints(tmp_path)[0].config_id == self._NAME
+
+    @pytest.mark.parametrize(
+        "read", [read_app_identity, read_entrypoint_names, _declares_any_entrypoint]
+    )
+    def test_an_atlan_yaml_that_is_not_utf8_is_a_clear_error(
+        self, tmp_path: Path, read: Callable[[Path], object]
+    ) -> None:
+        (tmp_path / "atlan.yaml").write_bytes(self._NOT_UTF8)
+
+        with pytest.raises(SetupRouteError, match="not valid UTF-8"):
+            read(tmp_path)
+
+    def test_a_generated_config_that_is_not_utf8_is_a_clear_error(
+        self, tmp_path: Path
+    ) -> None:
+        _write_flat(tmp_path)
+        (tmp_path / "app" / "generated" / "mysql.json").write_bytes(self._NOT_UTF8)
+
+        with pytest.raises(SetupRouteError, match="not valid UTF-8"):
+            read_entrypoints(tmp_path)
 
 
 # ---------------------------------------------------------------------------

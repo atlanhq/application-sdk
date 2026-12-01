@@ -476,6 +476,18 @@ class AppIdentity:
         return card.name.strip().lower() in self.labels
 
 
+def _read_utf8(path: Path) -> str:
+    """Read a committed artifact as UTF-8, whatever the platform's locale encoding.
+
+    Raises:
+        SetupRouteError: when the file is not valid UTF-8.
+    """
+    try:
+        return path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise SetupRouteError(f"{path} is not valid UTF-8: {exc}") from exc
+
+
 def read_app_identity(repo_root: Path) -> AppIdentity:
     """Return the names ``atlan.yaml`` commits, as cards may report them.
 
@@ -485,14 +497,14 @@ def read_app_identity(repo_root: Path) -> AppIdentity:
     in from a step output so the check has one source for both.
 
     Raises:
-        SetupRouteError: when ``atlan.yaml`` is unreadable, is invalid YAML, or
-            declares no top-level ``name``.
+        SetupRouteError: when ``atlan.yaml`` is unreadable, is not UTF-8, is invalid
+            YAML, or declares no top-level ``name``.
     """
     import yaml  # noqa: PLC0415 — deferred so an import of this module is cheap
 
     path = repo_root / "atlan.yaml"
     try:
-        parsed = yaml.safe_load(path.read_text()) or {}
+        parsed = yaml.safe_load(_read_utf8(path)) or {}
     except OSError as exc:
         raise SetupRouteError(
             f"cannot read {path}: {exc}. The route check runs in the app repo's "
@@ -527,10 +539,13 @@ def read_entrypoint_names(repo_root: Path) -> list[str]:
     entry points (current toolkits always render it). Keying on absence would
     skip those apps and this check would assert nothing. Only an explicit
     ``false`` opts out.
+
+    Raises:
+        SetupRouteError: when ``atlan.yaml`` is not valid UTF-8.
     """
     import yaml  # noqa: PLC0415 — see read_app_identity
 
-    parsed = yaml.safe_load((repo_root / "atlan.yaml").read_text()) or {}
+    parsed = yaml.safe_load(_read_utf8(repo_root / "atlan.yaml")) or {}
     declared = parsed.get("entrypoints")
     if not isinstance(declared, list):
         return []
@@ -552,10 +567,13 @@ def _declares_any_entrypoint(repo_root: Path) -> bool:
     Distinguishes "declares entrypoints, all of which opted out of a card" from
     "declares no entrypoints at all" — a skip and a failure respectively, which
     :func:`read_entrypoint_names` cannot tell apart on its own.
+
+    Raises:
+        SetupRouteError: when ``atlan.yaml`` is not valid UTF-8.
     """
     import yaml  # noqa: PLC0415 — see read_app_identity
 
-    parsed = yaml.safe_load((repo_root / "atlan.yaml").read_text()) or {}
+    parsed = yaml.safe_load(_read_utf8(repo_root / "atlan.yaml")) or {}
     declared = parsed.get("entrypoints")
     return isinstance(declared, list) and bool(declared)
 
@@ -593,6 +611,7 @@ def read_entrypoints(
         SetupRouteError: when a declared entry point has no generated config, or
             its config carries no ``id``. Both mean the committed artifacts are
             incoherent, which is a real failure rather than nothing to check.
+            Also when a committed artifact it reads is not valid UTF-8.
     """
     generated = repo_root / generated_dir
     layout = generated_layout(generated)
@@ -638,7 +657,7 @@ def read_entrypoints(
                 "Regenerate the contract."
             )
         try:
-            payload = json.loads(path.read_text())
+            payload = json.loads(_read_utf8(path))
         except (OSError, json.JSONDecodeError) as exc:
             raise SetupRouteError(f"cannot read {path}: {exc}") from exc
         if not isinstance(payload, dict) or not payload.get("id"):
