@@ -10340,6 +10340,7 @@ def test_only_source_too_large_to_read_counts_as_unread():
             ("big.py", "over 1500 changed lines"),
         ]
     ) == [
+        ("old.py", "deleted, 2000 lines: too large to line-review"),
         ("b.py", "bundle cap (lowest-risk code, after re-packing)"),
         ("big.py", "over 1500 changed lines"),
     ]
@@ -10499,3 +10500,125 @@ def test_a_default_run_sends_a_long_file_whole(repo: Path):
     sent = json.dumps(script.requests)
     assert "x999 = 999" in sent and "diff lines omitted" not in sent
     assert res.state is not None and res.state.unread == {}
+
+
+# ---- FND-5647 round 2: lens's review of the fix --------------------------------------
+
+
+def _all_down(body):
+    return 503, {}, "upstream down"
+
+
+def test_a_failed_large_files_retry_leaves_the_file_unread(repo: Path):
+    """F-89215b: the opt-in selects the unread file, so it is not skipped; if its
+    bundle then fails, the file was still not read. It stays unread (never
+    green, never approved), and the next `/lens large-files` retries it."""
+    gh = _big_pr()
+    run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=RuleSet([], {}),
+        client_factory=_factory(_clean_script()),
+    )
+    res = run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=RuleSet([], {}),
+        client_factory=_factory(Script(*([_all_down] * 20))),
+        large_files=True,
+    )
+    assert res.mode == "retry" and res.incomplete
+    assert res.state is not None
+    assert res.state.unread == {BIG_PATH: "over 1500 changed lines"}
+    assert gh.statuses[-1]["state"] == "error"
+    assert approve_mod.decision_for(res)["action"] == "withdraw"
+    # Still unread on the stored state, so a dismissal cannot turn it green.
+    st = PRState.decode(gh.comments[0]["body"])
+    assert st is not None and BIG_PATH in st.unread
+    again = run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=RuleSet([], {}),
+        client_factory=_factory(
+            Script(*[response([tool_call("task_done", {"state": "DONE"})])] * 4)
+        ),
+        large_files=True,
+    )
+    assert again.mode == "retry"
+    assert again.state is not None and again.state.unread == {}
+    assert gh.statuses[-1]["state"] == "success"
+
+
+def test_an_unread_file_renamed_with_no_change_stays_unread(repo: Path):
+    """F-3e0115: renamed on the next head with no changed line, the range diff
+    is a hunk-less rename. Matched by path alone it was dropped, and the unread
+    marker with it. It is carried under its new name."""
+    gh = _big_pr()
+    rules = RuleSet([], {})
+    run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=rules,
+        client_factory=_factory(_clean_script()),
+    )
+    moved = "application_sdk/storage/moved.py"
+    gh.head = "h2"
+    gh.diffs[("h1", "h2")] = (
+        f"diff --git a/{BIG_PATH} b/{moved}\nsimilarity index 100%\n"
+        f"rename from {BIG_PATH}\nrename to {moved}\n"
+    )
+    gh.diffs[("b0", "h2")] = DIFF + BIG_DIFF.replace(BIG_PATH, moved)
+    gh.files[(moved, "h2")] = gh.files[(BIG_PATH, "h1")]
+    gh.files[("application_sdk/storage/fetch.py", "h2")] = SRC_V2
+    res = run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=rules,
+        client_factory=_factory(_clean_script()),
+    )
+    assert res.mode == "incremental"
+    assert res.state is not None
+    assert res.state.unread == {moved: "over 1500 changed lines"}
+    assert gh.statuses[-1]["state"] == "error"
+    assert approve_mod.decision_for(res)["action"] == "withdraw"
+
+
+def test_a_state_stored_before_unread_existed_still_decodes():
+    """F-4d86f3: PR comments written before this change carry no `unread`."""
+    import base64  # noqa: PLC0415
+    import zlib  # noqa: PLC0415
+    from dataclasses import asdict  # noqa: PLC0415
+
+    data = asdict(PRState(reviewed_head="h1", round=2, pending_files=["a.py"]))
+    del data["unread"]
+    raw = base64.b64encode(zlib.compress(json.dumps(data).encode(), 9)).decode()
+    st = PRState.decode(f"<!-- {findings_mod.STATE_MARKER}:{raw} -->")
+    assert st is not None and st.unread == {}
+    assert (st.reviewed_head, st.round, st.pending_files) == ("h1", 2, ["a.py"])
+
+
+def test_a_deleted_file_too_large_to_read_is_unread_and_offers_large_files():
+    """F-9f07d6: a large deleted source file was skipped and passed as read,
+    though the removed lines may be a guard or a check nobody saw."""
+    reason = "deleted, 2000 lines: too large to line-review"
+    st = PRState(
+        reviewed_head="h1",
+        round=1,
+        unread=dict(review_mod.unread_skips([("old.py", reason)])),
+    )
+    res = review_mod.RunResult("reviewed", state=st)
+    assert st.unread == {"old.py": reason}
+    assert approve_mod.decision_for(res)["action"] == "withdraw"
+    assert "comment `/lens large-files`" in review_mod.render_summary(res)
+    st.unread = {"old.py": "deleted, 6001 lines: too large to line-review"}
+    assert "large-files`" not in review_mod.render_summary(res)  # past the ceiling

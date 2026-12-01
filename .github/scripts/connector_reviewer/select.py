@@ -7,10 +7,10 @@ looking.
 
 A change made only of deletions is reviewed like any other: removing a guard,
 a cleanup, a check or a retry bound is a change, and the removed lines are it.
-So is a file deleted outright, with two exceptions: a deleted test file, whose
-lost expectations the regression facts already name (`facts.py`), and a
-deleted file too large to read, which is listed as skipped but not as unread
-source, as it was before deletions were reviewed.
+So is a file deleted outright, except a deleted test file, whose lost
+expectations the regression facts already name (`facts.py`). A deleted file too
+large to read is skipped and counts as unread source (`review.unread_skips`),
+as any file too large to read does (FND-5647).
 """
 
 from __future__ import annotations
@@ -109,8 +109,8 @@ def select_files(
         elif gone and context._is_test(fd.path):
             skipped.append((fd.path, "deletion only"))
         elif fd.additions + fd.deletions > max_changed_lines_per_file:
-            # Never "over …" for a file deleted whole: that reason marks unread
-            # source (`review.unread_skips`), and a deletion was never that.
+            # A file deleted whole says so: both reasons mark unread source
+            # (`review.unread_skips`), and the summary names which it was.
             skipped.append(
                 (fd.path, f"deleted, {fd.deletions} lines: too large to line-review")
                 if gone

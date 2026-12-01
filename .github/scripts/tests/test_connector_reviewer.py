@@ -12772,14 +12772,19 @@ def test_selection_reviews_deletions_and_keeps_every_skip_it_had_a_reason_for():
     }
 
 
-def test_a_deleted_file_too_large_to_read_is_skipped_but_not_unread():
-    """Deleting a large module was skipped before; making it unread source would
-    turn every such PR to `error` until waived."""
+def test_a_deleted_file_too_large_to_read_is_unread_source():
+    """FND-5647 reverses FND-5314 here: a large deleted module was skipped and
+    passed as read, though its removed lines may be a guard or a check nobody
+    saw. It is unread now; `/review large-files` reads one of up to 6,000 lines,
+    so a waive is not the only way past it."""
     sel = select_files(parse_unified_diff(LEGACY_DIFF), max_changed_lines_per_file=1)
-    assert sel.skipped == [
-        ("app/auth/legacy.py", "deleted, 2 lines: too large to line-review")
-    ]
-    assert review_mod.unread_skips(sel.skipped) == []
+    reason = "deleted, 2 lines: too large to line-review"
+    assert sel.skipped == [("app/auth/legacy.py", reason)]
+    assert review_mod.unread_skips(sel.skipped) == [("app/auth/legacy.py", reason)]
+    assert review_mod._large_files_can_read(reason)
+    assert not review_mod._large_files_can_read(
+        "deleted, 6001 lines: too large to line-review"
+    )
     # A modified file over the cap is still unread source.
     big = select_files(parse_unified_diff(DISPOSE_DIFF), max_changed_lines_per_file=1)
     assert review_mod.unread_skips(big.skipped) == [
@@ -17966,3 +17971,83 @@ def test_a_default_run_sends_a_long_file_whole(repo: Path):
     sent = json.dumps(script.requests)
     assert "x999 = 999" in sent and "diff lines omitted" not in sent
     assert state_of(res).unread == {}
+
+
+# ---- FND-5647 round 2: lens's review of the fix, ported ------------------------------
+
+
+def _all_down(body):
+    return 503, {}, "upstream down"
+
+
+def _big_app_pr() -> Any:  # as `fake_github`, which it builds on
+    gh = fake_github(diffs={("b0", "h1"): DIFF + BIG_DIFF})
+    gh.files[("app/storage/big.py", "h1")] = "".join(
+        f"    x{i} = {i}\n" for i in range(1600)
+    )
+    return gh
+
+
+def _clean() -> Script:
+    return Script(*[response([tool_call("task_done", {"state": "DONE"})])] * 4)
+
+
+def test_a_failed_large_files_retry_leaves_the_file_unread(repo: Path):
+    """F-f9a7a5: if the opt-in retry's bundle fails, the file was not read. It
+    stays unread, so the status stays `error` and the next request retries it
+    rather than skipping an unchanged head."""
+    gh = _big_app_pr()
+    principles = principles_of(repo)
+
+    def again(script: Script, large_files: bool) -> RunResult:
+        return run(
+            gh=gh,
+            number=1,
+            root=repo,
+            cfg=cfg_for(repo),
+            principles=principles,
+            client_factory=_factory(script),
+            large_files=large_files,
+        )
+
+    again(_clean(), False)
+    res = again(Script(*([_all_down] * 20)), True)
+    assert res.mode == "retry" and res.incomplete
+    assert state_of(res).unread == {"app/storage/big.py": "over 1500 changed lines"}
+    assert gh.statuses[-1]["state"] == "error"
+    res = again(_clean(), True)
+    assert res.mode == "retry" and state_of(res).unread == {}
+    assert gh.statuses[-1]["state"] == "success"
+
+
+def test_an_unread_file_renamed_with_no_change_stays_unread(repo: Path):
+    gh = _big_app_pr()
+    principles = principles_of(repo)
+    run(
+        gh=gh,
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        principles=principles,
+        client_factory=_factory(_clean()),
+    )
+    moved = "app/storage/moved.py"
+    gh.head = "h2"
+    gh.diffs[("h1", "h2")] = (
+        f"diff --git a/app/storage/big.py b/{moved}\nsimilarity index 100%\n"
+        f"rename from app/storage/big.py\nrename to {moved}\n"
+    )
+    gh.diffs[("b0", "h2")] = DIFF + BIG_DIFF.replace("app/storage/big.py", moved)
+    gh.files[(moved, "h2")] = gh.files[("app/storage/big.py", "h1")]
+    gh.files[("app/storage/fetch.py", "h2")] = SRC_V2
+    res = run(
+        gh=gh,
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        principles=principles,
+        client_factory=_factory(_clean()),
+    )
+    assert res.mode == "incremental"
+    assert state_of(res).unread == {moved: "over 1500 changed lines"}
+    assert gh.statuses[-1]["state"] == "error"
