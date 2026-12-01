@@ -279,6 +279,7 @@ SDR_SECRET_ACCESS_DENIED_ACTION = (
 )
 
 
+@dataclass(kw_only=True)
 class SdrSecretStoreAccessDeniedError(PreconditionError, SecretStoreAccessDeniedError):
     """A :class:`SecretStoreAccessDeniedError` raised on a Self-Deployed
     Runtime (SDR) agent.

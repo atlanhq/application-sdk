@@ -821,6 +821,17 @@ class TestBundleAccessDenied:
         assert err.suggested_action
         assert "AccessDeniedException" not in str(err)
 
+    def test_the_sdr_denial_carries_the_secret_path_in_its_failure_evidence(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setattr(constants, "ENABLE_ATLAN_UPLOAD", True)
+        err = _bundle_store_error(
+            "example-secret",
+            SecretStoreAccessDeniedError("denied", retryable=False),
+        )
+        assert type(err) is SdrSecretStoreAccessDeniedError
+        assert err.to_failure_details().evidence["secret_name"] == "example-secret"
+
     def test_an_iam_denial_on_a_hosted_worker_stays_the_platforms(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

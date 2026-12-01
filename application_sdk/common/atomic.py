@@ -101,6 +101,7 @@ __all__ = [
     "classify_unwritable_oserror",
     "disk_full_guard",
     "ensure_free_space",
+    "is_sdr_worker",
 ]
 
 #: ``errno`` values that mean "this filesystem has no room for your write".

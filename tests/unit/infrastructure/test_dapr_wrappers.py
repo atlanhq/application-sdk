@@ -520,6 +520,18 @@ class TestDaprSecretStore:
         assert not isinstance(exc.value, SecretStoreTransientError)
         assert exc.value.code == "DEPENDENCY_UNAVAILABLE_SECRET_STORE_ACCESS_DENIED"
 
+    def test_access_denied_errors_are_exported_from_the_package_root(self):
+        import application_sdk.infrastructure as infra
+        from application_sdk.infrastructure import secrets
+
+        assert (
+            infra.SecretStoreAccessDeniedError is secrets.SecretStoreAccessDeniedError
+        )
+        assert (
+            infra.SdrSecretStoreAccessDeniedError
+            is secrets.SdrSecretStoreAccessDeniedError
+        )
+
     @pytest.mark.parametrize("short_key", ["e", "x", "in"])
     async def test_a_short_key_does_not_erase_the_backend_wording(self, short_key):
         """The key is stripped only as a whole token. Removing every
