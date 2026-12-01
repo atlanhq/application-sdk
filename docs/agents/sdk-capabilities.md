@@ -1869,9 +1869,9 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 #### `download_file_from_upload_response`
 
 - **Import:** `from application_sdk.common.utils import download_file_from_upload_response`
-- **Signature:** `download_file_from_upload_response(response: dict | str | BaseModel) -> str`
+- **Signature:** `download_file_from_upload_response(response: dict | str | BaseModel)`
 - **Summary:** Download a file that was uploaded via the /file endpoint.
-- **Defined in:** `application_sdk/common/utils.py`
+- **Defined in:** `application_sdk/credentials/utils.py`
 
 #### `download_marker_from_s3`
 
