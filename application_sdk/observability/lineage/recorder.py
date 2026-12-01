@@ -16,7 +16,9 @@ keyed by whatever key the app has at the call site (an id, a qualifiedName):
   get no state of their own.
 
 Memory grows with failures and noted assets, not with assets. Every method is
-guarded: an error stops recording and is swallowed (:mod:`.guard`).
+guarded: an error stops recording and is swallowed (:mod:`.guard`). A call
+whose reason is not a reason class or a code string is skipped and counted
+(``skipped_calls``); recording carries on.
 """
 
 from __future__ import annotations
@@ -35,6 +37,7 @@ from application_sdk.observability.lineage.taxonomy import LineageReason
 __all__ = [
     "CoverageRecorder",
     "NoOpCoverageRecorder",
+    "Reason",
     "Recorded",
     "create_recorder",
 ]
@@ -44,8 +47,12 @@ Reason = type[LineageReason] | str
 _MAX_DETAILS = 8
 
 
-def _code(reason: Reason) -> str:
-    return reason if isinstance(reason, str) else reason.code
+def _code(reason: object) -> str | None:
+    """The reason's code, or ``None`` when ``reason`` is not a usable reason."""
+    if isinstance(reason, str):
+        return reason or None
+    code = getattr(reason, "code", None)
+    return code if isinstance(code, str) and code else None
 
 
 @dataclass
@@ -66,6 +73,9 @@ class CoverageRecorder:
     def __init__(self) -> None:
         self.enabled = True
         self.error: str | None = None
+        #: Calls dropped because their reason was not usable. Their reasons are
+        #: missing from the rows, so the run reads DEGRADED.
+        self.skipped_calls = 0
         self._by_key: dict[str, Recorded] = {}
 
     def _get(self, key: str) -> Recorded:
@@ -82,31 +92,42 @@ class CoverageRecorder:
         details: Mapping[str, Any] | None,
     ) -> None:
         code = _code(reason)
+        if code is None:
+            return
         if code not in codes:
             codes.append(code)
         if details and len(entry.details) < _MAX_DETAILS:
             entry.details.setdefault(code, dict(details))
 
+    def _usable(self, reason: object) -> bool:
+        if _code(reason) is None:
+            self.skipped_calls += 1
+            return False
+        return True
+
     @guarded
     def missing(
         self, key: str, reason: Reason, details: Mapping[str, Any] | None = None
     ) -> None:
-        entry = self._get(str(key))
-        self._add(entry.missing, entry, reason, details)
+        if self._usable(reason):
+            entry = self._get(str(key))
+            self._add(entry.missing, entry, reason, details)
 
     @guarded
     def partial(
         self, key: str, reason: Reason, details: Mapping[str, Any] | None = None
     ) -> None:
-        entry = self._get(str(key))
-        self._add(entry.partial, entry, reason, details)
+        if self._usable(reason):
+            entry = self._get(str(key))
+            self._add(entry.partial, entry, reason, details)
 
     @guarded
     def unusable(
         self, key: str, reason: Reason, details: Mapping[str, Any] | None = None
     ) -> None:
-        entry = self._get(str(key))
-        self._add(entry.unusable, entry, reason, details)
+        if self._usable(reason):
+            entry = self._get(str(key))
+            self._add(entry.unusable, entry, reason, details)
 
     @guarded
     def note(self, key: str, **attributes: object) -> None:
@@ -115,7 +136,11 @@ class CoverageRecorder:
 
     @guarded
     def field_missing(self, parent_key: str, reason: Reason, count: int = 1) -> None:
-        self._get(str(parent_key)).field_missing[_code(reason)] += count
+        code = _code(reason)
+        if code is None:
+            self.skipped_calls += 1
+            return
+        self._get(str(parent_key)).field_missing[code] += count
 
     def get(self, key: str) -> Recorded | None:
         """What was recorded for ``key``; ``None`` if nothing. Never raises."""
@@ -129,10 +154,16 @@ class CoverageRecorder:
         process) can run coverage. The file holds reason codes, the details and
         attributes the app passed, and whether recording stopped early. Written
         even after recording stopped, so the later step can say why. Never raises.
+
+        The payload is serialised before the file is opened and the file is
+        renamed into place, so a failure never leaves an empty or half-written
+        file. If what was recorded can't be serialised, the file holds the error
+        alone and the later step reports DEGRADED.
         """
         try:
             payload = {
                 "error": self.error,
+                "skippedCalls": self.skipped_calls,
                 "keys": {
                     key: {
                         "missing": entry.missing,
@@ -145,9 +176,24 @@ class CoverageRecorder:
                     for key, entry in self._by_key.items()
                 },
             }
+            try:
+                data = orjson.dumps(
+                    payload, default=str, option=orjson.OPT_NON_STR_KEYS
+                )
+            except Exception as exc:  # noqa: BLE001 - keep the error, drop the rest
+                stop_recording(self, exc)
+                data = orjson.dumps(
+                    {
+                        "error": self.error,
+                        "skippedCalls": self.skipped_calls,
+                        "keys": {},
+                    }
+                )
             os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
-            with open(path, "wb") as fh:
-                fh.write(orjson.dumps(payload, default=str))
+            tmp = f"{path}.tmp"
+            with open(tmp, "wb") as fh:
+                fh.write(data)
+            os.replace(tmp, path)
         except Exception as exc:  # noqa: BLE001 - coverage must not fail the step
             stop_recording(self, exc)
 
@@ -168,6 +214,7 @@ class CoverageRecorder:
                 field_missing=Counter(saved.get("fieldMissing") or {}),
             )
         recorder.error = payload.get("error")
+        recorder.skipped_calls = int(payload.get("skippedCalls") or 0)
         recorder.enabled = False  # a loaded recorder is read-only
         return recorder
 
@@ -183,6 +230,7 @@ class NoOpCoverageRecorder:
 
     enabled = False
     error: str | None = None
+    skipped_calls = 0
 
     def missing(self, *args: object, **kwargs: object) -> None:
         return None

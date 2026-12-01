@@ -35,7 +35,7 @@ from collections.abc import Iterable, Iterator
 from enum import StrEnum
 from typing import ClassVar
 
-from application_sdk._logging import get_logger
+from application_sdk.observability.logger_adaptor import get_logger
 
 _logger = get_logger(__name__)
 

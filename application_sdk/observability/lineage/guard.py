@@ -27,6 +27,9 @@ R = TypeVar("R")
 
 __all__ = ["CoverageGuard", "guarded", "stop_recording"]
 
+# A guard with no recorder has nowhere to remember that it warned.
+_ownerless_warned = False
+
 
 def stop_recording(owner: object | None, exc: BaseException) -> None:
     """Turn recording off on ``owner`` after a coverage error. Never raises.
@@ -36,7 +39,12 @@ def stop_recording(owner: object | None, exc: BaseException) -> None:
     """
     # The guard itself must not raise.
     with contextlib.suppress(Exception):
-        first = owner is None or getattr(owner, "error", None) is None
+        global _ownerless_warned
+        if owner is None:
+            first = not _ownerless_warned
+            _ownerless_warned = True
+        else:
+            first = getattr(owner, "error", None) is None
         if owner is not None:
             setattr(owner, "enabled", False)
             if first:

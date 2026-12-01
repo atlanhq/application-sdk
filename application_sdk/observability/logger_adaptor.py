@@ -199,7 +199,9 @@ ARTIFACT_ENFORCEMENT_KEY = "artifact_enforcement"
 # scalars; gap and category counts ride in one JSON string (JSONExtract-able).
 # Reason codes are high-cardinality and never appear here.
 LINEAGE_COVERAGE_SUMMARY_KEY = "lineage_coverage_summary"
+LINEAGE_COVERAGE_STATUS_KEY = "lineage_coverage_status"
 LINEAGE_COVERAGE_KEYS = (
+    LINEAGE_COVERAGE_STATUS_KEY,
     "lineage_assets_total",
     "lineage_valid",
     "lineage_invalid",

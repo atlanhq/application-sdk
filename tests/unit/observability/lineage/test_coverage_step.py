@@ -134,8 +134,6 @@ def run_files(tmp_path: Path) -> list[str]:
         write(tmp_path / "t" / "rel" / "result-0.json", relationships),
         write(tmp_path / "t" / "resolvable" / "processes-0.json", processes),
     ]
-    (tmp_path / "t" / "marker.json").write_text("not json\n[1, 2]\n")
-    files.append(str(tmp_path / "t" / "marker.json"))
     return files
 
 
@@ -200,7 +198,7 @@ def test_rows_come_from_the_output_and_the_recorder(run_files, tmp_path):
     assert got["why"]["reasonDetails"] == {"CUSTOM_SQL_PARSER_FAILURE": {"line": 3}}
     # A field that names its parent in an attribute is counted there.
     assert (got["linked"]["fieldsTotal"], got["linked"]["fieldsWithLineage"]) == (1, 1)
-    assert summary["read"]["unreadableLines"] == 1
+    assert summary["read"]["unreadableLines"] == 0
     assert summary["read"]["processOutputsWithoutAnAsset"] == 1
     assert summary["verdicts"] == {
         "MISSING": 6,
@@ -229,7 +227,7 @@ def test_an_incomplete_copy_of_the_output_is_degraded_not_ok(run_files, tmp_path
         only_processes, str(tmp_path / "cov"), SPEC, CoverageRecorder(), REGISTRY
     )
     assert summary["coverageStatus"] == "DEGRADED"
-    assert summary["readWarning"] == "PROCESS_OUTPUTS_WITHOUT_AN_ENTITY"
+    assert summary["warnings"] == ["PROCESS_OUTPUTS_WITHOUT_AN_ENTITY"]
     assert summary["read"]["processOutputsWithoutAnEntity"] == 8
     assert summary["totals"]["assets"] == 0
 
@@ -241,7 +239,7 @@ def test_an_output_of_an_undeclared_type_is_not_a_warning(run_files, tmp_path):
     # "ignored" is a BiFolder: an entity exists, the app just didn't declare it.
     assert summary["read"]["processOutputsWithoutAnAsset"] == 1
     assert summary["read"]["processOutputsWithoutAnEntity"] == 0
-    assert (summary["coverageStatus"], summary["readWarning"]) == ("OK", None)
+    assert (summary["coverageStatus"], summary["warnings"]) == ("OK", [])
 
 
 def test_a_partial_failure_explains_an_asset_with_no_lineage(run_files, tmp_path):
@@ -319,11 +317,13 @@ def test_saving_never_raises_and_a_stopped_recorder_stays_degraded(tmp_path, run
     recorder.save(str(tmp_path / "blocked" / "recorded.json"))
     assert recorder.error in ("NotADirectoryError", "FileExistsError")
     stopped = CoverageRecorder()
-    stopped.missing("k", object())  # type: ignore[arg-type]
+    with CoverageGuard(stopped):
+        raise Boom("injected")
     stopped.save(str(tmp_path / "recorded.json"))
     loaded = CoverageRecorder.load(str(tmp_path / "recorded.json"))
     summary = run_coverage_step(run_files, str(tmp_path / "c"), SPEC, loaded, REGISTRY)
     assert summary["coverageStatus"] == "DEGRADED"
+    assert summary["recorderError"] == "Boom"
 
 
 class Boom(RuntimeError):
@@ -354,10 +354,32 @@ def test_a_recorder_error_stops_recording_and_is_swallowed(call, monkeypatch):
     assert recorder.get("later") is None
 
 
-def test_bad_arguments_never_reach_the_caller():
+@pytest.mark.parametrize("bad", [None, object(), "", 7])
+def test_a_call_with_an_unusable_reason_is_skipped_and_counted(bad):
     recorder = CoverageRecorder()
-    recorder.missing("k", object())  # type: ignore[arg-type]
-    assert recorder.enabled is False and recorder.error == "AttributeError"
+    recorder.missing("k", bad)  # type: ignore[arg-type]
+    recorder.partial("k", bad)  # type: ignore[arg-type]
+    recorder.unusable("k", bad)  # type: ignore[arg-type]
+    recorder.field_missing("k", bad)  # type: ignore[arg-type]
+    # Recording carries on: one bad call costs one reason, not the run's.
+    assert recorder.enabled is True and recorder.error is None
+    assert recorder.skipped_calls == 4
+    recorder.missing("later", CustomSqlParserFailure)
+    assert recorder.get("later").missing == ["CUSTOM_SQL_PARSER_FAILURE"]
+
+
+def test_skipped_calls_degrade_the_run_and_survive_a_save(run_files, tmp_path):
+    recorder = CoverageRecorder()
+    recorder.missing(f"{CONN}/why", None)  # type: ignore[arg-type]
+    recorder.save(str(tmp_path / "recorded.json"))
+    loaded = CoverageRecorder.load(str(tmp_path / "recorded.json"))
+    summary = run_coverage_step(
+        run_files, str(tmp_path / "cov"), SPEC, loaded, REGISTRY
+    )
+    assert summary["coverageStatus"] == "DEGRADED"
+    assert summary["warnings"] == ["RECORDER_SKIPPED_CALLS"]
+    assert summary["recorderSkippedCalls"] == 1
+    assert summary["recorderError"] is None
 
 
 def test_guard_swallows_exceptions_only():
@@ -374,12 +396,13 @@ def test_guard_swallows_exceptions_only():
 
 def test_a_stopped_recorder_degrades_the_run(run_files, tmp_path):
     recorder = CoverageRecorder()
-    recorder.missing("k", object())  # type: ignore[arg-type]
+    with CoverageGuard(recorder):
+        raise Boom("injected")
     summary = run_coverage_step(
         run_files, str(tmp_path / "cov"), SPEC, recorder, REGISTRY
     )
     assert summary["coverageStatus"] == "DEGRADED"
-    assert summary["recorderError"] == "AttributeError"
+    assert summary["recorderError"] == "Boom"
     assert len(rows(tmp_path / "cov")) == 13
 
 
@@ -392,10 +415,10 @@ class BrokenRecorder:
 
 @pytest.mark.parametrize(
     "case",
-    ["missing_file", "recorder", "key_for", "refine", "registry", "output_dir"],
+    ["missing_file", "recorder", "key_for", "registry", "output_dir"],
 )
 def test_the_step_never_raises(case, run_files, tmp_path):
-    spec, recorder, registry, refine = SPEC, CoverageRecorder(), REGISTRY, None
+    spec, recorder, registry = SPEC, CoverageRecorder(), REGISTRY
     paths, out = list(run_files), tmp_path / "cov"
     if case == "missing_file":
         paths.append(str(tmp_path / "gone.json"))
@@ -403,20 +426,19 @@ def test_the_step_never_raises(case, run_files, tmp_path):
         recorder = BrokenRecorder()
     elif case == "key_for":
         spec = CoverageSpec(app_name="bi", assets=SPEC.assets, key_for=boom)
-    elif case == "refine":
-        refine = boom
     elif case == "registry":
         registry = None
         recorder.missing(f"{CONN}/why", "X")
     elif case == "output_dir":
         out.write_text("a file where the directory should be")
 
-    summary = run_coverage_step(
-        paths, str(out), spec, recorder, registry, refine=refine
-    )
+    summary = run_coverage_step(paths, str(out), spec, recorder, registry)
 
     assert summary["coverageStatus"] == "FAILED"
     assert summary["coverageError"]
+    # The count row is there to log even when nothing was assessed.
+    assert summary["outcome"]["lineage_coverage_status"] == "FAILED"
+    assert summary["outcome"]["lineage_assets_total"] == 0
     if case != "output_dir":
         assert (
             json.loads((out / SUMMARY_FILE).read_text())["coverageStatus"] == "FAILED"
@@ -428,3 +450,252 @@ def test_reading_does_not_touch_the_input(run_files):
     before = {p: Path(p).read_bytes() for p in run_files}
     list(read_run_output(run_files, SPEC))
     assert before == {p: Path(p).read_bytes() for p in run_files}
+
+
+# -- what the output shows wins over what the refs can do ----------------------
+
+
+def one_asset(tmp_path: Path, records: list, spec: CoverageSpec = SPEC, **kwargs):
+    """Run the step on ``records`` plus one BiDataset named ``d``; return its
+    row (or ``None``) and the summary."""
+    path = write(tmp_path / "in" / "out.json", [entity("BiDataset", "d"), *records])
+    summary = run_coverage_step(
+        [path], str(tmp_path / "cov"), spec, CoverageRecorder(), REGISTRY, **kwargs
+    )
+    return rows(tmp_path / "cov").get("d"), summary
+
+
+@pytest.mark.parametrize("connector", ["excel", "odbc"])
+def test_an_input_that_names_an_asset_is_lineage_whatever_the_refs_say(
+    connector, tmp_path
+):
+    row, _ = one_asset(
+        tmp_path, [process("p", "d", [link("upstream"), ref(connector)])]
+    )
+    assert (row["verdict"], row["reasonCode"], row["hasLineage"]) == (
+        "VALID",
+        None,
+        True,
+    )
+    assert (row["inputCount"], row["refCount"], row["resolvableRefCount"]) == (2, 1, 0)
+
+
+def test_a_resolvable_ref_keeps_an_asset_with_a_named_input_pending(tmp_path):
+    row, _ = one_asset(tmp_path, [process("p", "d", [link("upstream"), ref()])])
+    assert row["verdict"] == "PENDING"
+
+
+def test_a_process_with_no_inputs_is_not_lineage(tmp_path):
+    row, _ = one_asset(tmp_path, [process("p", "d", [])])
+    assert (row["verdict"], row["hasLineage"], row["processCount"]) == (
+        "MISSING",
+        False,
+        1,
+    )
+
+
+def test_a_bi_process_is_lineage(tmp_path):
+    record = process("p", "d", [link("upstream")])
+    record["typeName"] = "BIProcess"
+    row, summary = one_asset(tmp_path, [record])
+    assert (row["verdict"], row["hasLineage"]) == ("VALID", True)
+    assert summary["read"]["processes"] == 1
+
+
+def test_an_app_can_declare_its_own_process_types(tmp_path):
+    record = process("p", "d", [link("upstream")])
+    record["typeName"] = "BiFlow"
+    spec = CoverageSpec(
+        app_name="bi",
+        assets=SPEC.assets,
+        process_types=frozenset({"BiFlow"}),
+    )
+    row, _ = one_asset(tmp_path, [record], spec)
+    assert row["verdict"] == "VALID"
+
+
+def test_connector_sets_are_compared_case_insensitively(tmp_path):
+    spec = CoverageSpec(
+        app_name="bi",
+        assets=SPEC.assets,
+        sql_connectors=frozenset({"Snowflake"}),
+        generic_connectors=frozenset({"ODBC"}),
+        system_schemas=frozenset({"sys"}),
+    )
+    assert spec.sql_connectors == {"snowflake"}
+    assert spec.generic_connectors == {"odbc"}
+    row, _ = one_asset(tmp_path / "a", [process("p", "d", [ref("snowflake")])], spec)
+    assert row["verdict"] == "PENDING"
+    row, _ = one_asset(tmp_path / "b", [process("p", "d", [ref("odbc")])], spec)
+    assert row["reasonCode"] == "GENERIC_CONNECTION_TYPE"
+    row, _ = one_asset(tmp_path / "c", [process("p", "d", [ref(schema="SYS")])], spec)
+    assert row["verdict"] == "VALID_NONE"
+
+
+def test_a_generic_connector_never_resolves_even_with_no_sql_list(tmp_path):
+    spec = CoverageSpec(
+        app_name="bi", assets=SPEC.assets, generic_connectors=frozenset({"odbc"})
+    )
+    row, _ = one_asset(tmp_path, [process("p", "d", [ref("odbc")])], spec)
+    assert (row["verdict"], row["reasonCode"]) == (
+        "MISSING",
+        "GENERIC_CONNECTION_TYPE",
+    )
+    assert row["resolvableRefCount"] == 0
+
+
+def test_an_apps_non_sql_reason_that_expects_lineage_is_missing(tmp_path):
+    class FileSourceShouldResolve(CustomSqlParserFailure):
+        code = "FILE_SOURCE_SHOULD_RESOLVE"
+        expected = False
+
+    spec = CoverageSpec(
+        app_name="bi",
+        assets=SPEC.assets,
+        sql_connectors=SPEC.sql_connectors,
+        non_sql_reason=FileSourceShouldResolve,
+    )
+    row, _ = one_asset(tmp_path, [process("p", "d", [ref("excel")])], spec)
+    assert (row["verdict"], row["reasonCode"]) == (
+        "MISSING",
+        "FILE_SOURCE_SHOULD_RESOLVE",
+    )
+
+
+# -- the run says so when its rows are incomplete --------------------------------
+
+
+def test_a_truncated_line_degrades_the_run(run_files, tmp_path):
+    cut = tmp_path / "t" / "cut.json"
+    cut.write_text(json.dumps(entity("BiDataset", "lost"))[:-5] + "\n")
+    summary = run_coverage_step(
+        [*run_files, str(cut)],
+        str(tmp_path / "cov"),
+        SPEC,
+        CoverageRecorder(),
+        REGISTRY,
+    )
+    assert summary["coverageStatus"] == "DEGRADED"
+    assert summary["warnings"] == ["UNREADABLE_LINES"]
+    assert summary["read"]["unreadableLines"] == 1
+    assert "lost" not in rows(tmp_path / "cov")
+
+
+def test_an_app_whose_processes_output_other_assets_is_not_degraded(tmp_path):
+    elsewhere = process("p2", "d", [link("upstream")])
+    elsewhere["attributes"]["outputs"] = [
+        {"typeName": "Table", "uniqueAttributes": {"qualifiedName": "default/wh/1/T"}}
+    ]
+    _, summary = one_asset(tmp_path / "bi", [elsewhere])
+    assert summary["warnings"] == ["PROCESS_OUTPUTS_WITHOUT_AN_ENTITY"]
+    spec = CoverageSpec(app_name="etl", assets=SPEC.assets, outputs_have_entities=False)
+    _, summary = one_asset(tmp_path / "etl", [elsewhere], spec)
+    assert (summary["coverageStatus"], summary["warnings"]) == ("OK", [])
+    assert summary["read"]["processOutputsWithoutAnAsset"] == 1
+
+
+def test_a_failing_refine_hook_keeps_the_rows(run_files, tmp_path):
+    summary = run_coverage_step(
+        run_files,
+        str(tmp_path / "cov"),
+        SPEC,
+        CoverageRecorder(),
+        REGISTRY,
+        refine=boom,
+    )
+    assert summary["coverageStatus"] == "DEGRADED"
+    assert summary["warnings"] == ["REFINE_ERRORS"]
+    assert summary["refineErrors"] == 13
+    got = rows(tmp_path / "cov")
+    assert len(got) == 13 and got["internal"]["verdict"] == "VALID"
+
+
+def test_an_unknown_code_recorded_as_partial_stays_visible(run_files, tmp_path):
+    recorder = CoverageRecorder()
+    recorder.partial(f"{CONN}/internal", "NOT_A_KNOWN_CODE")
+    run_coverage_step(run_files, str(tmp_path / "cov"), SPEC, recorder, REGISTRY)
+    row = rows(tmp_path / "cov")["internal"]
+    assert (row["verdict"], row["reasonCode"], row["recordedCode"]) == (
+        "INVALID",
+        "UNINSTRUMENTED_PATH",
+        "NOT_A_KNOWN_CODE",
+    )
+
+
+# -- the step logs the run's count row itself ------------------------------------
+
+
+@pytest.mark.parametrize("failing", [False, True])
+def test_the_step_logs_the_outcome_event_once(
+    failing, run_files, tmp_path, monkeypatch
+):
+    from application_sdk.observability.lineage import run as run_module
+    from application_sdk.observability.lineage.outcome import LINEAGE_COVERAGE_EVENT
+
+    logged = []
+    monkeypatch.setattr(
+        run_module.logger,
+        "info",
+        lambda event, **fields: logged.append((event, fields)),
+    )
+    paths = [*run_files, str(tmp_path / "gone.json")] if failing else run_files
+    summary = run_coverage_step(
+        paths, str(tmp_path / "cov"), SPEC, CoverageRecorder(), REGISTRY
+    )
+    assert logged == [(LINEAGE_COVERAGE_EVENT, summary["outcome"])]
+    assert summary["outcome"]["lineage_coverage_status"] == (
+        "FAILED" if failing else "OK"
+    )
+
+
+def test_a_logger_that_raises_does_not_fail_the_step(run_files, tmp_path, monkeypatch):
+    from application_sdk.observability.lineage import run as run_module
+
+    monkeypatch.setattr(run_module.logger, "info", boom)
+    summary = run_coverage_step(
+        run_files, str(tmp_path / "cov"), SPEC, CoverageRecorder(), REGISTRY
+    )
+    assert summary["coverageStatus"] == "OK"
+
+
+# -- saving ----------------------------------------------------------------------
+
+
+def test_a_save_keeps_details_with_keys_that_are_not_strings(tmp_path):
+    recorder = CoverageRecorder()
+    recorder.missing("k", CustomSqlParserFailure, {"ids": {1: "a"}})
+    path = tmp_path / "recorded.json"
+    recorder.save(str(path))
+    assert recorder.error is None and not (tmp_path / "recorded.json.tmp").exists()
+    loaded = CoverageRecorder.load(str(path))
+    assert loaded.get("k").details == {"CUSTOM_SQL_PARSER_FAILURE": {"ids": {"1": "a"}}}
+
+
+def test_a_save_that_cannot_serialise_writes_the_error_not_an_empty_file(
+    run_files, tmp_path
+):
+    recorder = CoverageRecorder()
+    recorder.missing("k", CustomSqlParserFailure, {"ids": {(1, 2): "a"}})
+    path = tmp_path / "recorded.json"
+    recorder.save(str(path))
+    assert path.stat().st_size > 0
+    loaded = CoverageRecorder.load(str(path))
+    assert loaded.error == "TypeError" and loaded.recorded_keys == 0
+    summary = run_coverage_step(
+        run_files, str(tmp_path / "cov"), SPEC, loaded, REGISTRY
+    )
+    assert summary["coverageStatus"] == "DEGRADED"
+
+
+def test_a_guard_with_no_recorder_warns_once(monkeypatch):
+    from application_sdk.observability.lineage import guard as guard_module
+
+    warned = []
+    monkeypatch.setattr(guard_module, "_ownerless_warned", False)
+    monkeypatch.setattr(
+        guard_module.logger, "warning", lambda *args, **kwargs: warned.append(args)
+    )
+    for _ in range(3):
+        with CoverageGuard(None):
+            raise Boom("no owner")
+    assert len(warned) == 1
