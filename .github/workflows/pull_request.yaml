@@ -56,6 +56,9 @@ jobs:
       #          the connector / sdr-k8s-e2e dispatch glue re-runs those jobs
       #          in the merge queue — otherwise workflow-only PRs merge blind.
       ci: ${{ steps.filter.outputs.ci }}
+      # 'allowlist' — the central CVE allowlist or its validator changed, so
+      #               Validate CVE Allowlist runs (FND-5244).
+      allowlist: ${{ steps.filter.outputs.allowlist }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -111,6 +114,9 @@ jobs:
               # exclusion is handled in the sdk-refine step below instead.
             ci:
               - '.github/workflows/pull_request.yaml'
+            allowlist:
+              - '.security/**'
+              - '.github/scripts/validate_allowlist.py'
             storage:
               - 'application_sdk/storage/**'
               - 'tests/integration/storage/**'
@@ -190,6 +196,31 @@ jobs:
           chainguard-password: ${{ secrets.CHAINGUARD_PASSWORD }}
           github-token: ${{ steps.app-token.outputs.token }}
           fail-on-vulns: 'true'
+
+  # The vuln-triage rover runs this same validator before it pushes an allowlist
+  # PR, and it checks every entry, not only the new one. A hand-written entry
+  # that breaks the policy (e.g. a HIGH expiring past the _expiry_policy window,
+  # or no case/ticket) would otherwise land unchecked and stall the rover's next
+  # run for every new finding. Fork PRs run it too: it needs no secrets. Not
+  # gated on the bump-PR opt-in (`opted_in`): it is a few seconds of python, and
+  # an allowlist change must be validated whichever branch carries it.
+  validate-allowlist:
+    name: Validate CVE Allowlist
+    needs: changes
+    if: needs.changes.outputs.allowlist == 'true'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .security
+            .github/scripts
+          persist-credentials: false
+      - name: Validate .security/base-allowlist.json
+        run: python3 .github/scripts/validate_allowlist.py
 
   # NOTE: SDK unit / integration / storage-emulator tests moved to
   # sdk-tests-reusable.yaml and now run under the composing sdk-gate.yaml.
