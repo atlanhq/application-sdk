@@ -36,7 +36,7 @@ import os
 import shutil
 import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable
-from contextlib import AbstractAsyncContextManager, asynccontextmanager
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -466,6 +466,40 @@ async def _run_event_handlers(handlers: list[Callable[[], Any]]) -> None:
         result = handler()
         if inspect.isawaitable(result):
             await result
+
+
+def _service_lifespan(
+    state: _HandlerServiceState,
+    mcp_lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None,
+) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
+    """The handler service's lifespan over *state*.
+
+    Supplying a lifespan replaces FastAPI's default one, which is what runs
+    the app's ``on_startup`` / ``on_shutdown`` handlers (registered through
+    ``app.router.add_event_handler``, or copied from an app router by
+    ``include_router``), so this runs them itself, as the default does.
+    Routers' own lifespans are merged in by FastAPI. The service also owns its
+    Temporal client and token-refresh task, so it stops them when it stops: a
+    process that serves several apps, or removes one, must not keep a
+    refresher running per removed service.
+
+    Every teardown step is pushed on one exit stack as soon as its setup has
+    run, so each one runs, in reverse order, even when an earlier one raises.
+    """
+
+    @asynccontextmanager
+    async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
+        async with AsyncExitStack() as stack:
+            stack.push_async_callback(_close_service_state, state)
+            await _run_event_handlers(fastapi_app.router.on_startup)
+            stack.push_async_callback(
+                _run_event_handlers, fastapi_app.router.on_shutdown
+            )
+            if mcp_lifespan is not None:
+                await stack.enter_async_context(mcp_lifespan(fastapi_app))
+            yield
+
+    return lifespan
 
 
 def _service_state(app: FastAPI) -> _HandlerServiceState:
@@ -1392,31 +1426,11 @@ def create_app_handler_service(
 
         mcp_lifespan = _mcp_lifespan
 
-    @asynccontextmanager
-    async def _lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
-        # A lifespan replaces FastAPI's default one, which is what runs the
-        # app's on_startup / on_shutdown handlers (``app.add_event_handler``,
-        # and those copied from an app router by ``include_router``), so this
-        # runs them itself. Routers' own lifespans are merged in by FastAPI.
-        # The service also owns its Temporal client and token-refresh task, so
-        # it stops them when it stops: a process that serves several apps, or
-        # removes one, must not keep a refresher running per removed service.
-        try:
-            await _run_event_handlers(fastapi_app.router.on_startup)
-            if mcp_lifespan is None:
-                yield
-            else:
-                async with mcp_lifespan(fastapi_app):
-                    yield
-            await _run_event_handlers(fastapi_app.router.on_shutdown)
-        finally:
-            await _close_service_state(state)
-
     app = FastAPI(
         title=title,
         description=description,
         version=version,
-        lifespan=_lifespan,
+        lifespan=_service_lifespan(state, mcp_lifespan),
         telemetry=fastapi_telemetry,
     )
 

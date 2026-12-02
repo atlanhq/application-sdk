@@ -9,17 +9,22 @@ check that each one's routes read only its own.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import orjson
+import pytest
 from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from obstore.store import MemoryStore
 
 from application_sdk.handler.service import (
+    WorkflowClientConfig,
     _get_temporal_client,
+    _HandlerServiceState,
+    _service_lifespan,
     _service_state,
     create_app_handler_service,
 )
@@ -231,3 +236,81 @@ class TestServiceLifespanKeepsEventHandlers:
         assert "router-startup" in expected_started
         assert started == expected_started
         assert finished == expected_finished
+
+
+def _closable_state() -> tuple[_HandlerServiceState, AsyncMock]:
+    """A service state holding a client and an auth manager whose
+    ``shutdown`` is recorded."""
+    auth_manager = MagicMock()
+    auth_manager.shutdown = AsyncMock()
+    state = _HandlerServiceState(
+        workflow_config=WorkflowClientConfig(),
+        temporal_client=MagicMock(),
+        auth_manager=auth_manager,
+    )
+    return state, auth_manager.shutdown
+
+
+class TestServiceLifespanTeardown:
+    """Every teardown step runs, in reverse order, whichever one fails."""
+
+    async def test_mcp_teardown_failure_still_runs_shutdown_hooks_and_closes(
+        self,
+    ) -> None:
+        events: list[str] = []
+
+        @asynccontextmanager
+        async def failing_mcp(_: FastAPI) -> AsyncIterator[None]:
+            events.append("mcp-up")
+            yield
+            events.append("mcp-down")
+            raise RuntimeError("MCP teardown failed")
+
+        app = FastAPI()
+        app.router.add_event_handler("startup", lambda: events.append("startup"))
+        app.router.add_event_handler("shutdown", lambda: events.append("shutdown"))
+        state, shutdown = _closable_state()
+
+        with pytest.raises(RuntimeError, match="MCP teardown failed"):
+            async with _service_lifespan(state, failing_mcp)(app):
+                events.append("serving")
+
+        assert events == ["startup", "mcp-up", "serving", "mcp-down", "shutdown"]
+        shutdown.assert_awaited_once()
+        assert state.temporal_client is None
+
+    async def test_failed_startup_skips_shutdown_hooks_but_closes_the_state(
+        self,
+    ) -> None:
+        """As under FastAPI's default lifespan, shutdown hooks run only once
+        startup has; the service's own client is released either way."""
+        events: list[str] = []
+
+        def failing_startup() -> None:
+            raise RuntimeError("startup failed")
+
+        app = FastAPI()
+        app.router.add_event_handler("startup", failing_startup)
+        app.router.add_event_handler("shutdown", lambda: events.append("shutdown"))
+        state, shutdown = _closable_state()
+
+        with pytest.raises(RuntimeError, match="startup failed"):
+            async with _service_lifespan(state, None)(app):
+                pass  # pragma: no cover - startup raises first
+
+        assert events == []
+        shutdown.assert_awaited_once()
+
+    async def test_failed_shutdown_hook_still_closes_the_state(self) -> None:
+        def failing_shutdown() -> None:
+            raise RuntimeError("shutdown failed")
+
+        app = FastAPI()
+        app.router.add_event_handler("shutdown", failing_shutdown)
+        state, shutdown = _closable_state()
+
+        with pytest.raises(RuntimeError, match="shutdown failed"):
+            async with _service_lifespan(state, None)(app):
+                pass
+
+        shutdown.assert_awaited_once()
