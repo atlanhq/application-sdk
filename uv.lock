@@ -526,6 +526,7 @@ test = [
     { name = "atlan-application-sdk", extra = ["sql"] },
     { name = "pytest" },
     { name = "pytest-asyncio" },
+    { name = "pytest-timeout" },
 ]
 
 [package.dev-dependencies]
@@ -542,6 +543,7 @@ requires-dist = [
     { name = "pydantic", specifier = ">=2.10.6,<3.0.0" },
     { name = "pytest", marker = "extra == 'test'", specifier = ">=8.3.3,<10.0.0" },
     { name = "pytest-asyncio", marker = "extra == 'test'", specifier = ">=1.4.0,<2.0.0" },
+    { name = "pytest-timeout", marker = "extra == 'test'", specifier = ">=2.3.0,<3.0.0" },
 ]
 provides-extras = ["test"]
 

@@ -243,17 +243,23 @@ def test_converted_checks_parse_only_through_the_cache(module_name: str) -> None
     assert _module_parses(module_name) == []
 
 
+#: Hand-written modules, stored as ``.py.txt`` so the repo's linters and type
+#: checker leave their deliberate smells alone. Between them they hold every
+#: AST node type the checks walked when this test ran over the package's own
+#: 314 modules (52 s), plus async, ``match`` and ``except*`` shapes.
+_MUTATION_FIXTURE = Path(__file__).parent / "fixtures" / "shared_tree_mutation"
+
+
 def test_no_check_mutates_a_shared_tree(tmp_path: Path) -> None:
     # Trees are shared between checks for the whole run, so a check that
     # edited one would change what every later check sees. Run every check
-    # over real, construct-rich source (this package's own checks) and
-    # compare each cached tree with a fresh parse of the same text.
-    checks_dir = Path(error_handling.__file__).resolve().parent.parent
-    shutil.copytree(
-        checks_dir,
-        tmp_path / "app" / "checks",
-        ignore=shutil.ignore_patterns("__pycache__"),
-    )
+    # over a small, construct-rich app and compare each cached tree with a
+    # fresh parse of the same text.
+    fixtures = sorted(_MUTATION_FIXTURE.glob("*.py.txt"))
+    app = tmp_path / "app"
+    app.mkdir()
+    for fixture in fixtures:
+        shutil.copyfile(fixture, app / fixture.name.removesuffix(".txt"))
 
     with source_cache():
         runner._collect(
@@ -268,7 +274,10 @@ def test_no_check_mutates_a_shared_tree(tmp_path: Path) -> None:
         assert cache is not None
         trees = dict(cache.trees)
 
-    assert len(trees) > 50
+    # Every fixture module reached the shared cache, so the comparison below
+    # covers each one.
+    assert len(fixtures) >= 3
+    assert {f.read_text(encoding="utf-8") for f in fixtures} <= trees.keys()
     changed = [
         text.splitlines()[0] if text else "<empty>"
         for text, tree in trees.items()
