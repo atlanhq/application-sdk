@@ -46,19 +46,12 @@ from lens import findings as findings_mod
 from lens import prompts as prompts_mod
 from lens import review as review_mod
 from lens.config import Config
-from lens.diff import (
-    parse_unified_diff,
-)
 from lens.event import (
     decide,
 )
 from lens.findings import Finding, PRState
 from lens.github import GitHub
-from lens.index import build_index
-from lens.llm import (
-    Client,
-    Ledger,
-)
+from lens.identity import IDENTITY
 from lens.review import (
     SUMMARY_MARKER,
     RunResult,
@@ -67,6 +60,14 @@ from lens.review import (
 from lens.rules import load_rules
 from lens.tools import (
     Workspace,
+)
+from reviewer_core.diff import (
+    parse_unified_diff,
+)
+from reviewer_core.index import build_index
+from reviewer_core.llm import (
+    Client,
+    Ledger,
 )
 
 # ---- /lens recheck ----------------------------------------------------------------------
@@ -720,6 +721,7 @@ def _check_new(repo: Path, transport, findings: list[Finding], cap: float = 1.0)
     ws, _ = _ws(repo)
     res = RunResult("reviewed")
     client = Client(
+        identity=IDENTITY,
         model="m",
         price=PRICE,
         ledger=Ledger(cap_usd=cap),

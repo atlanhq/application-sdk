@@ -36,10 +36,11 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, TypeVar
 
-from . import context
-from .diff import FileDiff, Line, parse_unified_diff
+from reviewer_core import context
+from reviewer_core.diff import FileDiff, Line, parse_unified_diff
+from reviewer_core.typed import EMPTY, objects
+
 from .tools import Workspace
-from .typed import EMPTY, objects
 
 # What the history and churn checks are measured with. Tests replace them.
 _now: Callable[[], datetime] = lambda: datetime.now(UTC)  # noqa: E731

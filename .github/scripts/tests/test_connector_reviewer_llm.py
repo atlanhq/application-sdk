@@ -28,7 +28,16 @@ from connector_reviewer import agent as agent_mod
 from connector_reviewer import review as review_mod
 from connector_reviewer.agent import BundleResult
 from connector_reviewer.config import load_config
-from connector_reviewer.llm import (
+from connector_reviewer.identity import IDENTITY
+from connector_reviewer.principles import (
+    PrincipleSet,
+)
+from connector_reviewer.review import (
+    SUMMARY_MARKER,
+    RunResult,
+    run,
+)
+from reviewer_core.llm import (
     BUDGET_PATH,
     BudgetExhausted,
     Client,
@@ -39,14 +48,6 @@ from connector_reviewer.llm import (
     gateway_cost,
     read_stream,
 )
-from connector_reviewer.principles import (
-    PrincipleSet,
-)
-from connector_reviewer.review import (
-    SUMMARY_MARKER,
-    RunResult,
-    run,
-)
 
 # ---- ledger & client ----------------------------------------------------------------------
 
@@ -54,7 +55,11 @@ from connector_reviewer.review import (
 def test_call_is_refused_before_it_is_sent_when_it_could_break_the_cap():
     sent = Script(response())
     c = Client(
-        model="m", price=Price(5, 1, 30), ledger=Ledger(cap_usd=0.01), transport=sent
+        identity=IDENTITY,
+        model="m",
+        price=Price(5, 1, 30),
+        ledger=Ledger(cap_usd=0.01),
+        transport=sent,
     )
     with pytest.raises(BudgetExhausted):
         c.complete("review", [{"role": "user", "content": "x" * 4000}], max_tokens=4000)
@@ -65,7 +70,13 @@ def test_budget_exceeded_429_is_never_retried():
     sent = Script(
         (429, {}, '{"error": "Budget has been exceeded for key"}'), response()
     )
-    c = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=sent)
+    c = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=sent,
+    )
     with pytest.raises(BudgetExhausted):
         c.complete("review", [{"role": "user", "content": "hi"}], max_tokens=10)
     assert len(sent.requests) == 1
@@ -74,7 +85,13 @@ def test_budget_exceeded_429_is_never_retried():
 def test_model_gateway_budget_exceeded_429_is_never_retried():
     body = '{"error": {"reason": "budget_exceeded", "message": "spent"}}'
     sent = Script((429, {"Retry-After": "86400"}, body), response())
-    c = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=sent)
+    c = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=sent,
+    )
     with pytest.raises(BudgetExhausted):
         c.complete("review", [{"role": "user", "content": "hi"}], max_tokens=10)
     assert len(sent.requests) == 1
@@ -85,7 +102,13 @@ def test_model_gateway_rate_limit_429_is_retried_even_if_it_mentions_budget(reas
     # The reason decides, not a word in the message: a metering limit clears in seconds.
     body = json.dumps({"error": {"reason": reason, "message": "budget meter busy"}})
     sent = Script((429, {"Retry-After": "0"}, body), response())
-    c = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=sent)
+    c = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=sent,
+    )
     c.complete("review", [{"role": "user", "content": "hi"}], max_tokens=10)
     assert len(sent.requests) == 2
 
@@ -101,6 +124,7 @@ def test_preflight_reads_the_least_remaining_budget_in_nano_usd():
         )
 
     c = Client(
+        identity=IDENTITY,
         model="m",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -136,6 +160,7 @@ def test_budget_check_goes_to_the_gateway_origin_not_the_openai_base(
 
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     c = Client(
+        identity=IDENTITY,
         model="m",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -179,6 +204,7 @@ def test_no_price_header_books_the_list_price():
     led = Ledger(cap_usd=1)
     body = json.loads(response()[2])
     c = Client(
+        identity=IDENTITY,
         model="m",
         price=PRICE,
         ledger=led,
@@ -191,7 +217,13 @@ def test_no_price_header_books_the_list_price():
 def test_a_provider_rejected_forced_tool_choice_downgrades_to_auto_once():
     rejected = (400, {}, '{"error": {"reason": "provider_rejected"}}')
     sent = Script(rejected, response())
-    c = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=sent)
+    c = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=sent,
+    )
     tools = [{"type": "function", "function": {"name": "t", "parameters": {}}}]
     c.complete(
         "review",
@@ -209,7 +241,12 @@ def test_transient_errors_retry_a_bounded_number_of_times():
         (503, {}, "down"), (429, {}, "rate limited"), (503, {}, "down"), response()
     )
     c = Client(
-        model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=sent, max_retries=2
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=sent,
+        max_retries=2,
     )
     with pytest.raises(LLMError):
         c.complete("review", [{"role": "user", "content": "hi"}], max_tokens=10)
@@ -218,7 +255,13 @@ def test_transient_errors_retry_a_bounded_number_of_times():
 
 def test_reported_cost_is_booked_and_reservations_released():
     led = Ledger(cap_usd=1)
-    c = Client(model="m", price=PRICE, ledger=led, transport=Script(response()))
+    c = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=led,
+        transport=Script(response()),
+    )
     c.complete("review:x", [{"role": "user", "content": "hi"}], max_tokens=10)
     assert led.spent_usd == pytest.approx(0.002)
     assert led.reserved_usd == 0
@@ -257,7 +300,13 @@ def test_loop_places_comments_from_quoted_code_and_reflector_can_only_remove(
             ]
         ),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client,
         ws,
@@ -305,7 +354,13 @@ def test_reflector_never_removes_a_protected_subject(repo: Path):
             ]
         ),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client, ws, bundle, PrincipleSet(), {}, [], agent_mod.AgentLimits()
     )
@@ -319,7 +374,13 @@ def test_tool_turns_are_capped_then_a_final_comment_only_turn_runs(repo: Path):
         for i in range(10)
     ]
     script = Script(*endless, response([tool_call("task_done", {"state": "DONE"})]))
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client,
         ws,
@@ -339,7 +400,13 @@ def test_tool_turns_are_capped_then_a_final_comment_only_turn_runs(repo: Path):
 def test_turns_without_tool_calls_end_the_loop(repo: Path):
     ws, bundle = _ws(repo)
     script = Script(response(content="thinking"), response(content="still thinking"))
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client, ws, bundle, PrincipleSet(), {}, [], agent_mod.AgentLimits()
     )
@@ -356,7 +423,13 @@ def test_every_turn_extends_the_previous_turn_so_the_prefix_stays_cached(repo: P
         response([tool_call("read_file", {"file_path": "app/storage/fetch.py"})]),
         response([tool_call("task_done", {"state": "DONE"})]),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     agent_mod.review_bundle(
         client,
         ws,
@@ -381,7 +454,11 @@ def test_static_prefix_is_identical_across_bundles_and_prs(repo: Path):
         (second, {"title": "two", "body": "other"}),
     ):
         client = Client(
-            model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script
+            identity=IDENTITY,
+            model="m",
+            price=PRICE,
+            ledger=Ledger(cap_usd=1),
+            transport=script,
         )
         agent_mod.review_bundle(
             client,
@@ -404,7 +481,13 @@ def test_cache_key_is_dropped_once_if_the_gateway_rejects_it():
         response(),
         response(),
     )
-    c = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=sent)
+    c = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=sent,
+    )
     c.complete(
         "review",
         [{"role": "user", "content": "hi"}],
@@ -432,6 +515,7 @@ def test_cached_tokens_are_priced_at_the_cached_rate_when_no_cost_header():
     }
     led = Ledger(cap_usd=5)
     c = Client(
+        identity=IDENTITY,
         model="m",
         price=Price(1.0, 0.1, 4.0),
         ledger=led,
@@ -448,7 +532,13 @@ def test_cached_tokens_are_priced_at_the_cached_rate_when_no_cost_header():
 @pytest.mark.parametrize("status", [401, 403, 404, 422])
 def test_a_request_we_got_wrong_stops_the_whole_run_without_retries(status):
     sent = Script((status, {}, '{"error": "nope"}'), response(), response())
-    c = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=sent)
+    c = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=sent,
+    )
     with pytest.raises(FatalRequestError):
         c.complete("review:a", [{"role": "user", "content": "hi"}], max_tokens=5)
     with pytest.raises(LLMError, match="not sent"):
@@ -459,6 +549,7 @@ def test_a_request_we_got_wrong_stops_the_whole_run_without_retries(status):
 def test_breaker_stops_every_bundle_after_consecutive_failures():
     sent = Script(*[(503, {}, "down")] * 20)
     c = Client(
+        identity=IDENTITY,
         model="m",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -480,6 +571,7 @@ def test_an_unsupported_parameter_fails_once_then_is_never_sent_again():
         response(),
     )
     c = Client(
+        identity=IDENTITY,
         model="m",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -497,7 +589,13 @@ def test_an_unsupported_parameter_fails_once_then_is_never_sent_again():
 
 def test_rate_limits_wait_for_retry_after():
     sent = Script((429, {"Retry-After": "7"}, "slow down"), response())
-    c = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=sent)
+    c = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=sent,
+    )
     t0 = time.monotonic()  # the conftest clock: sleeps advance it
     c.complete("x", [{"role": "user", "content": "hi"}], max_tokens=5)
     assert time.monotonic() - t0 >= 7
@@ -550,6 +648,7 @@ def _meta(
 def test_preflight_catches_bad_alias_key_and_budget_with_zero_tokens(meta, expect):
     sent = Script()
     c = Client(
+        identity=IDENTITY,
         model="gpt-6-luna",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -568,6 +667,7 @@ def test_preflight_says_what_answered_an_unexpected_status_and_redacts_keys():
         return 403, '{"error": "route not allowed for key sk-abc123XYZ"}'
 
     c = Client(
+        identity=IDENTITY,
         model="gpt-6-luna",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -609,6 +709,7 @@ def test_every_gateway_request_carries_the_reviewer_user_agent(
 
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     c = Client(
+        identity=IDENTITY,
         model="gpt-6-luna",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -624,6 +725,7 @@ def test_every_gateway_request_carries_the_reviewer_user_agent(
 
 def test_preflight_names_cloudflare_error_1010():
     c = Client(
+        identity=IDENTITY,
         model="gpt-6-luna",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -642,6 +744,7 @@ def test_a_failed_preflight_sends_no_request_and_turns_the_status_error(repo: Pa
 
     def factory(ledger):
         return Client(
+            identity=IDENTITY,
             model="gpt-6-luna",
             price=PRICE,
             ledger=ledger,
@@ -674,6 +777,7 @@ CALL = {
 def test_responses_request_carries_reasoning_and_flattened_tools():
     sent = Script(_responses_reply([REASONING, CALL]))
     c = Client(
+        identity=IDENTITY,
         model="gpt-6-luna",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -737,6 +841,7 @@ def test_reasoning_items_are_replayed_on_the_next_turn_and_not_counted_as_prompt
         ),
     )
     c = Client(
+        identity=IDENTITY,
         model="gpt-6-luna",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -766,6 +871,7 @@ def test_a_gateway_without_responses_falls_back_to_chat_once_with_reasoning_off(
     chat_ok = response([tool_call("task_done", {"state": "DONE"})])
     sent = Script((404, {}, '{"error": "Not Found"}'), chat_ok, chat_ok)
     c = Client(
+        identity=IDENTITY,
         model="gpt-6-luna",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -838,6 +944,7 @@ def test_a_rejected_effort_level_steps_down_one_rung_instead_of_dropping_reasoni
         ok,
     )
     c = Client(
+        identity=IDENTITY,
         model="gpt-6-luna",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -927,6 +1034,7 @@ def test_responses_requests_ask_to_stream_and_a_refusal_turns_it_off_once():
     refused = (400, {}, '{"error": {"message": "stream is not supported"}}')
     sent = Script(refused, _responses_reply([]), _responses_reply([]))
     c = Client(
+        identity=IDENTITY,
         model="m",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -946,6 +1054,7 @@ def test_an_upstream_error_does_not_turn_streaming_off():
         '{"error": {"message": "upstream provider rejected the prompt"}}',
     )
     c = Client(
+        identity=IDENTITY,
         model="m",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -990,6 +1099,7 @@ def test_a_streamed_http_response_is_read_as_events(monkeypatch: pytest.MonkeyPa
 
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     c = Client(
+        identity=IDENTITY,
         model="m",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -1032,6 +1142,7 @@ def test_an_upper_case_event_stream_media_type_is_still_read_as_events(
 
     monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
     c = Client(
+        identity=IDENTITY,
         model="m",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -1055,6 +1166,7 @@ def test_a_stream_cut_mid_chunk_is_retried_as_transport_weather():
         return _responses_reply([])
 
     c = Client(
+        identity=IDENTITY,
         model="m",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -1086,11 +1198,17 @@ def _refused(pad: int = 400):
 
 
 def test_a_refused_request_is_not_retried_names_its_size_and_keeps_the_error_whole():
-    from connector_reviewer.llm import ContentRejected  # noqa: PLC0415 - class under test
+    from reviewer_core.llm import ContentRejected  # noqa: PLC0415 - class under test
 
     status, _, text = _refused()
     sent = Script(_refused(), response())
-    c = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=sent)
+    c = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=sent,
+    )
     with pytest.raises(ContentRejected) as exc:
         c.complete("review:a", [{"role": "user", "content": "hi"}], max_tokens=5)
     e = exc.value
@@ -1107,11 +1225,12 @@ def test_a_refused_request_is_not_retried_names_its_size_and_keeps_the_error_who
 def test_consecutive_refusals_never_open_the_breaker_but_are_counted_as_failed():
     """Every part of a PR can be refused (one did: all four). Each refusal is a
     failed request, but none may stop a later bundle's call from being sent."""
-    from connector_reviewer.llm import ContentRejected  # noqa: PLC0415 - class under test
+    from reviewer_core.llm import ContentRejected  # noqa: PLC0415 - class under test
 
     sent = Script(*[_refused()] * 5, response())
     led = Ledger(cap_usd=1)
     c = Client(
+        identity=IDENTITY,
         model="m",
         price=PRICE,
         ledger=led,
@@ -1129,6 +1248,7 @@ def test_consecutive_refusals_never_open_the_breaker_but_are_counted_as_failed()
 def test_every_failed_call_keeps_its_whole_redacted_error_in_the_run_report():
     long = '{"error": "' + "x" * 500 + ' key sk-abc123def"}'
     c = Client(
+        identity=IDENTITY,
         model="m",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -1144,7 +1264,13 @@ def test_every_failed_call_keeps_its_whole_redacted_error_in_the_run_report():
 def test_a_turn_zero_refusal_names_the_first_prompts_files_and_hunks(repo: Path):
     ws, bundle = _ws(repo)
     script = Script(_refused())
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client,
         ws,
@@ -1184,7 +1310,13 @@ def test_a_later_refusal_suspects_only_what_the_last_tool_call_pulled_in(repo: P
         ),
         _refused(),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client, ws, bundle, PrincipleSet(), {}, [], agent_mod.AgentLimits()
     )

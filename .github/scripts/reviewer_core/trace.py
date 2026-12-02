@@ -1,6 +1,6 @@
-"""Step-by-step trace of a lens run, for the job log.
+"""Step-by-step trace of a review run, for the job log.
 
-Every decision lens makes is printed as it happens, one collapsible section
+Every decision a reviewer makes is printed as it happens, one collapsible section
 per phase in the Actions log (``::group::``), so a run can be read top to
 bottom: why it was admitted, which files and bundles, what the approach check
 concluded, every turn and tool call each bundle's agent made, where each
@@ -9,6 +9,10 @@ comment landed, what the fact-check removed, what was posted.
 Only metadata is printed: paths, counts, ids, statuses, short tool-argument
 summaries. Never a prompt, a model's reasoning, source code beyond a one-line
 quote, or a credential.
+
+Each reviewer holds one `Trace`, named for it (`lens/identity.py`,
+`connector_reviewer/identity.py`), and prints through that: the prefix is the
+reviewer's name, never module state.
 """
 
 from __future__ import annotations
@@ -20,6 +24,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from typing import Any
 
+from .typed import objects
+
 _lock = threading.Lock()
 
 
@@ -27,26 +33,41 @@ def _in_actions() -> bool:
     return os.environ.get("GITHUB_ACTIONS") == "true"
 
 
-def line(msg: str) -> None:
-    with _lock:
-        print(f"lens: {msg}", file=sys.stderr, flush=True)
+class Trace:
+    """The job-log trace of one reviewer, every line prefixed with its name."""
 
+    def __init__(self, name: str) -> None:
+        self.name = name
 
-@contextmanager
-def group(title: str) -> Iterator[None]:
-    """A collapsible section in the Actions log (a plain header elsewhere)."""
-    with _lock:
-        print(
-            f"::group::lens · {title}" if _in_actions() else f"── lens · {title}",
-            file=sys.stderr,
-            flush=True,
-        )
-    try:
-        yield
-    finally:
-        if _in_actions():
-            with _lock:
-                print("::endgroup::", file=sys.stderr, flush=True)
+    def line(self, msg: str) -> None:
+        with _lock:
+            print(f"{self.name}: {msg}", file=sys.stderr, flush=True)
+
+    @contextmanager
+    def group(self, title: str) -> Iterator[None]:
+        """A collapsible section in the Actions log (a plain header elsewhere)."""
+        with _lock:
+            print(
+                f"::group::{self.name} · {title}"
+                if _in_actions()
+                else f"── {self.name} · {title}",
+                file=sys.stderr,
+                flush=True,
+            )
+        try:
+            yield
+        finally:
+            if _in_actions():
+                with _lock:
+                    print("::endgroup::", file=sys.stderr, flush=True)
+
+    @staticmethod
+    def short(value: Any, limit: int = 120) -> str:
+        return short(value, limit)
+
+    @staticmethod
+    def args_summary(name: str, args: dict[str, Any]) -> str:
+        return args_summary(name, args)
 
 
 def short(value: Any, limit: int = 120) -> str:
@@ -58,11 +79,10 @@ def short(value: Any, limit: int = 120) -> str:
 def args_summary(name: str, args: dict[str, Any]) -> str:
     """What a tool call asked for, in a few words — never a full payload."""
     if name == "code_comment":
-        items = args.get("comments") or []
-        sev = {}
-        for c in items:
-            if isinstance(c, dict):
-                sev[c.get("severity", "?")] = sev.get(c.get("severity", "?"), 0) + 1
+        items: list[Any] = args.get("comments") or []
+        sev: dict[Any, int] = {}
+        for c in objects(items):
+            sev[c.get("severity", "?")] = sev.get(c.get("severity", "?"), 0) + 1
         return f"{len(items)} comment(s) " + ", ".join(
             f"{k}×{v}" for k, v in sev.items()
         )

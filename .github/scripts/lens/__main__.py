@@ -21,11 +21,13 @@ import sys
 from datetime import UTC, datetime
 from pathlib import Path
 
-from . import approve, report, trace
+from reviewer_core.llm import Client, register_secret
+
+from . import approve, report
 from .config import load_config, validate
 from .event import USAGE_ERRORS, decide
 from .github import GitHub
-from .llm import Client, register_secret
+from .identity import IDENTITY, trace
 from .lock import BUSY_NOTE, WORKFLOW_FILE, older_active_run
 from .review import dismiss, recheck, render_summary, run, to_json
 from .rules import load_rules
@@ -63,7 +65,7 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     # First thing with a key in reach: an error raised before a client exists is
     # masked too.
-    register_secret(os.environ.get("LENS_GATEWAY_KEY", ""))
+    register_secret(os.environ.get(IDENTITY.gateway_key_env, ""))
     if args.cmd == "approve":
         return approve.run_step(args.repo, args.decision)
 
@@ -139,6 +141,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def client_factory(ledger):  # noqa: ANN001, ANN202
         client = Client(
+            identity=IDENTITY,
             model=cfg.model,
             price=cfg.price,
             ledger=ledger,

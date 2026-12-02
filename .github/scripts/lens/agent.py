@@ -28,12 +28,11 @@ import re
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from . import context, prompts, trace
-from .baseline import PRAdditions
-from .bundle import Bundle
-from .diff import anchor, locate_in_text
-from .findings import BLOCKING, Finding
-from .llm import (
+from reviewer_core import context
+from reviewer_core.baseline import PRAdditions
+from reviewer_core.bundle import Bundle
+from reviewer_core.diff import anchor, locate_in_text
+from reviewer_core.llm import (
     BudgetExhausted,
     Client,
     Completion,
@@ -44,8 +43,13 @@ from .llm import (
     estimate_tokens,
     prompt_view,
 )
+from reviewer_core.tooling import parse_args
+
+from . import prompts
+from .findings import BLOCKING, Finding
+from .identity import LAYOUT, trace
 from .rules import RuleSet
-from .tools import TOOL_SCHEMAS, Workspace, parse_args, run_tool
+from .tools import TOOL_SCHEMAS, Workspace, run_tool
 
 # The whole description of a normal PR: a declared behaviour change is often past
 # the first paragraphs. It sits in the cached prefix, so each turn pays for it once.
@@ -281,8 +285,11 @@ def build_context(
         )
     # Callers (followed through thin wrappers), ranked tests, public-API flags,
     # each changed function in full, and repo code the change or the PR names.
-    ctx_block, _api = context.build(
-        ws, bundle.files, f"{pr_meta.get('title') or ''}\n{pr_meta.get('body') or ''}"
+    ctx_block = context.build(
+        ws,
+        bundle.files,
+        f"{pr_meta.get('title') or ''}\n{pr_meta.get('body') or ''}",
+        LAYOUT,
     )
     if ctx_block:
         parts.append(ctx_block)

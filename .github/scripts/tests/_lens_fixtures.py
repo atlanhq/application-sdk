@@ -14,7 +14,7 @@ import pytest
 from _lens_support import (
     SRC_V1,
 )
-from lens import llm as llm_mod
+from reviewer_core import llm as llm_mod
 
 __all__ = [
     "no_registered_secrets",

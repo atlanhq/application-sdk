@@ -31,15 +31,15 @@ from _connector_reviewer_support import (
 from connector_reviewer import facts as facts_mod
 from connector_reviewer import review as review_mod
 from connector_reviewer.config import load_config, validate
-from connector_reviewer.diff import (
-    parse_unified_diff,
-)
 from connector_reviewer.github import GitHubError
 from connector_reviewer.principles import (
     PrincipleSet,
 )
 from connector_reviewer.review import (
     run,
+)
+from reviewer_core.diff import (
+    parse_unified_diff,
 )
 
 # ---- regression and history facts, computed in code (FND-5312) ------------------------------------
