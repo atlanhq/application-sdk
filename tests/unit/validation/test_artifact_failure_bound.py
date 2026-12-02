@@ -1,0 +1,231 @@
+"""The artifact report keeps a bounded sample of failures and counts the rest.
+
+The field-map scan runs in the worker, so a drift that fails every record used to
+hold one failure object per failing field per record until the activity ended.
+The report now keeps ``_RETAINED_FAILURES`` samples and counts every later failure
+by kind.
+
+Two claims are asserted against the real validators:
+
+* **Nothing a reader sees changes.** The counts, the rendered report and the
+  telemetry matrix equal those of the same scan with the cap lifted.
+* **Memory stays bounded.** ``tracemalloc`` peak over a 50k-record, all-failing
+  scan stays far below what one object per failure would hold.
+"""
+
+from __future__ import annotations
+
+import sys
+import tracemalloc
+from pathlib import Path
+
+import orjson
+import pytest
+
+from application_sdk.validation import artifacts as artifacts_module
+from application_sdk.validation.artifacts import (
+    FORMAT_NDJSON,
+    FORMAT_PARQUET,
+    OUTCOME_FLAGGED,
+    ArtifactValidationFailure,
+    ArtifactValidationReport,
+    DeclaredField,
+    FieldMapDeclaration,
+    artifact_validation_matrix_json,
+)
+from application_sdk.validation.ndjson import NdjsonValidator
+
+_CAP = artifacts_module._RETAINED_FAILURES
+_RECORDS = 50_000
+_UNDECODABLE_EVERY = 1_000
+
+_NDJSON_DECLARATION = FieldMapDeclaration(
+    fields=(
+        # Declared upper-case, written lower-case: the re-cased column drift that
+        # fails every record.
+        DeclaredField(path="QUERY_ID", type="string"),
+        DeclaredField(path="ROWS", type="int"),
+    ),
+    artifact_format=FORMAT_NDJSON,
+)
+
+
+def _write_all_failing(path: Path) -> Path:
+    """Write ``_RECORDS`` lines: every record misses QUERY_ID and mistypes ROWS,
+    and every ``_UNDECODABLE_EVERY``-th line is not JSON at all."""
+    lines = []
+    for i in range(_RECORDS):
+        if i % _UNDECODABLE_EVERY == 0:
+            lines.append(b"{not json")
+        else:
+            lines.append(orjson.dumps({"query_id": f"q{i}", "ROWS": "many"}))
+    path.write_bytes(b"\n".join(lines))
+    return path
+
+
+def _uncapped(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Lift the sample cap, so the report keeps every failure as before."""
+    monkeypatch.setattr(artifacts_module, "_RETAINED_FAILURES", sys.maxsize)
+
+
+class TestNdjsonAllFailing:
+    def test_samples_are_capped_and_every_count_is_unchanged(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        artifact = _write_all_failing(tmp_path / "out.json")
+        undecodable = _RECORDS // _UNDECODABLE_EVERY
+        decodable = _RECORDS - undecodable
+
+        report = NdjsonValidator().validate(artifact, _NDJSON_DECLARATION)
+
+        assert len(report.failures) == _CAP
+        assert report.outcome == OUTCOME_FLAGGED
+        assert report.total == _RECORDS
+        assert report.passed == 0
+        assert report.failed == _RECORDS
+        assert report.undecodable == undecodable
+        assert report.failure_count == undecodable + 2 * decodable
+        assert report.failure_counts == {
+            "undecodable": undecodable,
+            "missing": decodable,
+            "type_mismatch": decodable,
+        }
+
+        with monkeypatch.context() as m:
+            _uncapped(m)
+            full = NdjsonValidator().validate(artifact, _NDJSON_DECLARATION)
+        assert len(full.failures) == full.failure_count == report.failure_count
+
+        # What a reader sees is the same as when every failure was kept.
+        assert report.format_report() == full.format_report()
+        assert artifact_validation_matrix_json(
+            report
+        ) == artifact_validation_matrix_json(full)
+        assert report.failures == full.failures[:_CAP]
+        assert report.undecodable == full.undecodable
+        assert report.ok is full.ok is False
+
+    def test_the_overflow_line_counts_failures_that_were_only_counted(
+        self, tmp_path: Path
+    ) -> None:
+        artifact = _write_all_failing(tmp_path / "out.json")
+        report = NdjsonValidator().validate(artifact, _NDJSON_DECLARATION)
+
+        shown = report.failures[:_CAP]
+        tail = [line for line in report.format_report().splitlines() if "more" in line]
+        expected = []
+        for kind, total in sorted(report.failure_counts.items()):
+            rest = total - sum(1 for f in shown if f.kind == kind)
+            if rest:
+                expected.append(f"  ... and {rest} more {kind}")
+        assert tail == expected
+        assert sum(int(line.split()[2]) for line in tail) == (
+            report.failure_count - _CAP
+        )
+
+    def test_peak_memory_stays_bounded(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        artifact = _write_all_failing(tmp_path / "out.json")
+
+        def peak() -> int:
+            tracemalloc.start()
+            try:
+                NdjsonValidator().validate(artifact, _NDJSON_DECLARATION)
+                return tracemalloc.get_traced_memory()[1]
+            finally:
+                tracemalloc.stop()
+
+        bounded = peak()
+        with monkeypatch.context() as m:
+            _uncapped(m)
+            unbounded = peak()
+
+        # Measured: ~99k retained failures peak near 30 MB; the capped scan, 25
+        # samples plus one record at a time, peaks near 150 KB.
+        assert bounded < 1024 * 1024, bounded
+        assert bounded * 20 < unbounded, (bounded, unbounded)
+
+
+class TestParquetAllFailing:
+    def test_corrupt_parts_are_counted_past_the_cap(self, tmp_path: Path) -> None:
+        pa = pytest.importorskip("pyarrow")
+        pq = pytest.importorskip("pyarrow.parquet")
+        from application_sdk.validation.parquet import (
+            ParquetFooterValidator,
+        )
+
+        parts = tmp_path / "parts"
+        parts.mkdir()
+        schema = pa.schema([pa.field("QUERY_ID", pa.string())])
+        pq.write_table(
+            pa.table({"QUERY_ID": pa.array([], pa.string())}, schema=schema),
+            parts / "chunk-000.parquet",
+        )
+        corrupt = 40
+        for i in range(1, corrupt + 1):
+            (parts / f"chunk-{i:03d}.parquet").write_bytes(b"not a parquet file")
+        declaration = FieldMapDeclaration(
+            fields=(
+                DeclaredField(path="QUERY_ID", type="string"),
+                DeclaredField(path="START_TIME", type="timestamp"),
+            ),
+            artifact_format=FORMAT_PARQUET,
+        )
+
+        report = ParquetFooterValidator().validate(parts, declaration)
+
+        assert len(report.failures) == _CAP
+        assert report.total == 2 * (corrupt + 1)
+        # The readable part misses START_TIME; each corrupt part fails both columns.
+        assert report.failure_counts == {"missing": 1, "undecodable": 2 * corrupt}
+        assert report.failed == report.failure_count == 2 * corrupt + 1
+        assert report.passed == 1
+        assert report.undecodable == 2 * corrupt
+
+
+class TestReportCounts:
+    @staticmethod
+    def _failure(kind: str = "missing") -> ArtifactValidationFailure:
+        return ArtifactValidationFailure(kind=kind, field="F")  # type: ignore[arg-type]
+
+    def test_a_report_built_from_a_list_counts_every_entry(self) -> None:
+        report = ArtifactValidationReport(
+            failures=[self._failure() for _ in range(_CAP + 5)]
+        )
+        assert report.failure_count == _CAP + 5
+        assert report.failure_counts == {"missing": _CAP + 5}
+
+    def test_direct_appends_and_add_failure_are_both_counted(self) -> None:
+        report = ArtifactValidationReport()
+        for _ in range(_CAP):
+            report.add_failure(self._failure())
+        report.add_failure(self._failure("undecodable"))
+        report.failures.append(self._failure("type_mismatch"))
+
+        assert report.dropped_failures == {"undecodable": 1}
+        assert report.failure_count == _CAP + 2
+        assert report.undecodable == 1
+        assert report.failure_counts == {
+            "missing": _CAP,
+            "undecodable": 1,
+            "type_mismatch": 1,
+        }
+
+    def test_max_items_above_the_cap_lists_the_samples_and_counts_the_rest(
+        self,
+    ) -> None:
+        report = ArtifactValidationReport(artifact_format=FORMAT_NDJSON, total=1)
+        for _ in range(_CAP + 10):
+            report.add_failure(self._failure())
+
+        text = report.format_report(max_items=_CAP + 100)
+
+        assert text.count("MISSING F") == _CAP
+        assert text.endswith("  ... and 10 more missing")
+
+    def test_only_dropped_failures_still_fail_the_report(self) -> None:
+        report = ArtifactValidationReport(dropped_failures={"missing": 3})
+        assert not report.ok
+        assert report.outcome == OUTCOME_FLAGGED
+        assert report.format_report(max_items=0).endswith("  ... and 3 more missing")
