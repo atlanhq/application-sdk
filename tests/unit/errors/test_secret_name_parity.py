@@ -91,7 +91,11 @@ _NAMES: list[tuple[str, bool]] = [
 def test_every_consumer_agrees_on_the_name(name: str, secret: bool) -> None:
     assert is_secret_name(name) is secret
 
-    for text in (f"{{'{name}': '{_OPAQUE}'}}", f"{name}='{_OPAQUE}'"):
+    for text in (
+        f"{{'{name}': '{_OPAQUE}'}}",
+        f"{name}='{_OPAQUE}'",
+        f"{name}={_OPAQUE}",
+    ):
         assert (_OPAQUE not in redact_secrets(text)) is secret, text
 
     assert (secret_named_evidence_keys({name: _OPAQUE}) == {name}) is secret

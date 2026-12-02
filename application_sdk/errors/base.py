@@ -174,13 +174,26 @@ _SECRET_HEADER_NAMES = r"(?:(?:authorization|cookie|api-key|auth-token)s?)"
 # either list must start with one of these letters
 # (``test_every_secret_name_passes_the_first_letter_gate`` checks).
 _SECRET_NAME_START = r"(?=[abceiprst])"
-_SECRET_PARAM_RE = re.compile(
-    r"(?i)(" + _SECRET_NAME_START + _SECRET_NAMES + r"=)(?!(['\"])\*\*\*\2)"
-    r"(?:\*\*\*(?=['\"<>]?(?:[\s&,;#]|$))|\{[^}]*\}|[^\s&,;#]+)",
-)
 # An ``Authorization`` scheme, kept in front of the masked credential so the
 # line still says how the request authenticated.
 _AUTH_SCHEME = r"(?:(?:bearer|basic|token)\s+)?"
+# A bare ``name=value`` pair under a secret name or a credential header name
+# (``cookies=…``, ``authorization=Basic …``): every name :func:`is_secret_name`
+# matches is masked in this form too. An ``Authorization`` scheme stays in front
+# of the masked value, as in the header passes, so ``authorization=Basic x``
+# masks the credential rather than the word ``Basic``.
+_SECRET_PARAM_RE = re.compile(
+    r"(?i)("
+    + _SECRET_NAME_START
+    + "(?:"
+    + _SECRET_NAMES
+    + "|"
+    + _SECRET_HEADER_NAMES
+    + r")="
+    + _AUTH_SCHEME
+    + r")(?!(['\"])\*\*\*\2)"
+    r"(?:\*\*\*(?=['\"<>]?(?:[\s&,;#]|$))|\{[^}]*\}|[^\s&,;#]+)",
+)
 # Where a header name or ``Bearer`` may start: a token boundary, or just after
 # an escaped ``\n`` / ``\r`` / ``\t``. A message rendered through ``repr()``
 # (loguru's ``diagnose`` annotations, an exception repr) puts each header on
