@@ -7,8 +7,9 @@ looking.
 
 A change made only of deletions is reviewed like any other: removing a guard,
 a cleanup, a check or a retry bound is a change, and the removed lines are it.
-So is a file deleted outright, except a deleted test file, whose lost
-expectations the regression facts already name (`facts.py`). A deleted file too
+So is a file deleted outright, except a deleted test file, which stays skipped
+(connector-reviewer's regression facts name its lost expectations,
+`connector_reviewer/facts.py`). A deleted file too
 large to read is skipped and counts as unread source (`review.unread_skips`),
 as any file too large to read does (FND-5647).
 """
@@ -20,7 +21,7 @@ from dataclasses import dataclass
 
 from . import context
 from .diff import FileDiff
-from .tools import secret_diff
+from .tooling import secret_diff
 
 DEFAULT_EXCLUDE = (
     "uv.lock",
@@ -42,11 +43,13 @@ DEFAULT_EXCLUDE = (
     "**/snapshots/**",
     ".worktrees/**",
 )
+# A reviewer adds its own repository's generated files to these (lens:
+# `lens.config.DEFAULT_EXCLUDE`); a repo's config.toml adds more on top.
 
 
 # Past this many changed lines (added + deleted) a file is not line-reviewed.
 DEFAULT_MAX_CHANGED_LINES = 1500
-# The ceiling `/review large-files` raises it to, for one run only: such a file is
+# The ceiling `/lens large-files` (`/review large-files`) raises it to, for one run only: such a file is
 # reviewed in parts (`bundle._parts`) under the PR's $ cap. Bounded on purpose;
 # a file past it stays unread and needs a person.
 LARGE_FILES_MAX_CHANGED_LINES = 6000

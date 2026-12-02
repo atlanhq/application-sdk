@@ -48,21 +48,22 @@ from _connector_reviewer_support import (
 from connector_reviewer import findings as findings_mod
 from connector_reviewer import review as review_mod
 from connector_reviewer.config import load_config
-from connector_reviewer.diff import (
-    parse_unified_diff,
-)
 from connector_reviewer.findings import Finding, PRState
-from connector_reviewer.index import build_index
-from connector_reviewer.llm import (
-    Client,
-    Ledger,
-)
+from connector_reviewer.identity import IDENTITY
 from connector_reviewer.review import (
     run,
     verdict_status,
 )
 from connector_reviewer.tools import (
     Workspace,
+)
+from reviewer_core.diff import (
+    parse_unified_diff,
+)
+from reviewer_core.index import build_index
+from reviewer_core.llm import (
+    Client,
+    Ledger,
 )
 
 # ---- verify sees the paths the PR removes ----------------------------------------
@@ -103,7 +104,13 @@ def test_verify_is_told_which_paths_no_longer_exist(repo: Path):
     script = Script(
         response([tool_call("verdicts", {"items": [{"id": f.id, "status": "fixed"}]})])
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     removed = review_mod.removed_paths(parse_unified_diff(RENAME_DIFF))
 
     assert review_mod._verify(client, ws, [f], "--- a.py", removed=removed).fixed == [
@@ -123,7 +130,13 @@ def test_verify_gets_no_removed_block_when_nothing_was_removed(repo: Path):
     ws, _ = _ws(repo)
     f = Finding("app/storage/fetch.py", 1, "low", "bug", "t", "b", "x")
     script = Script(response([tool_call("verdicts", {"items": []})]))
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
 
     review_mod._verify(client, ws, [f], "--- a.py")
 
@@ -221,7 +234,13 @@ def _review_context(script: Script) -> str:
 
 def _verify_user(ws: Workspace, f: Finding, verdicts: list[dict] | None = None):
     script = Script(response([tool_call("verdicts", {"items": verdicts or []})]))
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     got = review_mod._verify(client, ws, [f], "--- a.py")
     return script.requests[0]["messages"][1]["content"], got
 
@@ -385,7 +404,13 @@ def test_a_verify_cut_off_is_not_read_as_nothing_fixed(repo: Path):
     f = Finding("app/storage/fetch.py", 1, "low", "bug", "t", "b", "x")
     concern = ("A1", {"title": "skipped not refused", "why": "w"})
     script = Script(_cut_off_reply())
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
 
     got = review_mod._verify(client, ws, [f], "--- a.py", [concern])
 
@@ -401,7 +426,11 @@ def test_a_verdict_reply_at_the_cap_is_still_read(repo: Path):
         [tool_call("verdicts", {"items": [{"id": f.id, "status": "fixed"}]})], out=8000
     )
     client = Client(
-        model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=Script(reply)
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=Script(reply),
     )
 
     got = review_mod._verify(client, ws, [f], "--- a.py")
@@ -416,7 +445,13 @@ def test_verify_keeps_its_budget_unless_opted_in(repo: Path):
         response([tool_call("verdicts", {"items": []})]),
         response([tool_call("verdicts", {"items": []})]),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
 
     review_mod._verify(client, ws, [f], "--- a.py")
     review_mod._verify(client, ws, [f], "--- a.py", max_tokens=24000)
@@ -517,6 +552,7 @@ def test_a_responses_api_cut_off_is_read_from_its_incomplete_status(repo: Path):
     body = json.loads(text)
     body["status"] = "incomplete"
     client = Client(
+        identity=IDENTITY,
         model="gpt-6-luna",
         price=PRICE,
         ledger=Ledger(cap_usd=1),

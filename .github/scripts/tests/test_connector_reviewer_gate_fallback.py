@@ -36,11 +36,11 @@ from _connector_reviewer_support import (
     state_of,
 )
 from connector_reviewer import gate as gate_mod
-from connector_reviewer.diff import (
-    parse_unified_diff,
-)
 from connector_reviewer.review import (
     run,
+)
+from reviewer_core.diff import (
+    parse_unified_diff,
 )
 
 # ---- the fallback for a gate file the pinned version does not manage (FND-5325) ----

@@ -123,6 +123,7 @@ jobs:
           ref: ${{ job.workflow_sha }}
           sparse-checkout: |
             .github/scripts/connector_reviewer
+            .github/scripts/reviewer_core
             .github/scripts/_gha.py
           sparse-checkout-cone-mode: false
           path: sdk
@@ -269,6 +270,7 @@ jobs:
           ref: ${{ job.workflow_sha }}
           sparse-checkout: |
             .github/scripts/connector_reviewer
+            .github/scripts/reviewer_core
             .github/scripts/_gha.py
             .github/connector-reviewer
           sparse-checkout-cone-mode: false

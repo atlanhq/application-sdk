@@ -85,12 +85,13 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
 
+from reviewer_core.diff import FileDiff
+from reviewer_core.select import DEFAULT_EXCLUDE, excluded
+from reviewer_core.tooling import secret_path
+
 from . import sdk_source
-from .diff import FileDiff
 from .finalize import pr_number
 from .findings import Finding, PRState
-from .select import DEFAULT_EXCLUDE, excluded
-from .tools import secret_path
 
 CONFORMANCE = "atlan-application-sdk-conformance"
 FACT_ENV = "CONNECTOR_REVIEWER_GATE_FACT"

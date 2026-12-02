@@ -7,8 +7,9 @@ through it (`reportUnknownMemberType`), and `.github/scripts` holds a new file
 to zero such findings (docs/standards/ci.md). `EMPTY` and `objects` say the
 same thing with a type. Neither changes what the code does at run time.
 
-lens writes these reads with `{}` and `isinstance(x, dict)`; this module is one
-of the fork's differences (`.github/connector-reviewer/FORK.md`).
+Written for connector-reviewer and shared by both reviewers since the engine
+moved to `reviewer_core`; lens's own modules still read with `{}` and
+`isinstance(x, dict)`.
 """
 
 from __future__ import annotations

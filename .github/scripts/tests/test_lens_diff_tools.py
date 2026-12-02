@@ -36,21 +36,10 @@ from lens import agent as agent_mod
 from lens import findings as findings_mod
 from lens import review as review_mod
 from lens.agent import BundleResult
-from lens.bundle import group
 from lens.config import Config, load_config, validate
-from lens.diff import (
-    anchor,
-    parse_unified_diff,
-    snippet_in_text,
-)
 from lens.findings import Finding, PRState
 from lens.github import GitHub
-from lens.holistic import build_input
-from lens.index import build_index
-from lens.llm import (
-    Client,
-    Ledger,
-)
+from lens.identity import IDENTITY, LAYOUT
 from lens.review import (
     RunResult,
     plan_bundles,
@@ -58,13 +47,25 @@ from lens.review import (
     run,
 )
 from lens.rules import RuleSet, glob_match, load_rules
-from lens.select import select_files
 from lens.tools import (
     Workspace,
     find_symbol,
     read_file,
     search_code,
 )
+from reviewer_core.bundle import group
+from reviewer_core.diff import (
+    anchor,
+    parse_unified_diff,
+    snippet_in_text,
+)
+from reviewer_core.holistic import build_input
+from reviewer_core.index import build_index
+from reviewer_core.llm import (
+    Client,
+    Ledger,
+)
+from reviewer_core.select import select_files
 
 # ---- diff & anchoring ------------------------------------------------------------
 
@@ -185,7 +186,7 @@ def test_select_skips_lockfiles_and_binaries_and_reviews_deletions():
 
 def test_small_change_is_one_bundle_and_large_change_clusters_with_its_tests():
     files = parse_unified_diff(DIFF)
-    assert len(group(files)) == 1
+    assert len(group(files, LAYOUT)) == 1
 
     def fd(path, n):
         body = "".join(f"+line{i}\n" for i in range(n))
@@ -198,9 +199,9 @@ def test_small_change_is_one_bundle_and_large_change_clusters_with_its_tests():
         + fd("application_sdk/credentials/c.py", 80)
     )
     # Fits one bundle's budget: one bundle, whatever the file count.
-    assert len(group(big)) == 1
+    assert len(group(big, LAYOUT)) == 1
     # Over budget: module clusters, each test with its source.
-    bundles = {b.label: b.paths for b in group(big, max_diff_tokens=1000)}
+    bundles = {b.label: b.paths for b in group(big, LAYOUT, max_diff_tokens=1000)}
     assert set(bundles["storage"]) == {
         "application_sdk/storage/a.py",
         "application_sdk/storage/b.py",
@@ -372,9 +373,21 @@ def test_large_bundle_plans_first_in_the_same_cached_conversation(repo: Path):
         response(content="1. [high] nothing risky → none"),
         response([tool_call("task_done", {"state": "DONE"})]),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
-        client, ws, group(big)[0], RuleSet([], {}), {}, [], agent_mod.AgentLimits()
+        client,
+        ws,
+        group(big, LAYOUT)[0],
+        RuleSet([], {}),
+        {},
+        [],
+        agent_mod.AgentLimits(),
     )
     plan, first = script.requests
     assert res.planned and plan["tool_choice"] == "none"
@@ -388,7 +401,13 @@ def test_large_bundle_plans_first_in_the_same_cached_conversation(repo: Path):
 def test_small_bundle_skips_the_plan(repo: Path):
     ws, bundle = _ws(repo)
     script = Script(response([tool_call("task_done", {"state": "DONE"})]))
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client, ws, bundle, RuleSet([], {}), {}, [], agent_mod.AgentLimits()
     )
@@ -462,9 +481,13 @@ def test_no_round_ever_opens_a_review_thread(repo: Path):
 
 def test_temperature_is_omitted_by_default():
     sent = Script(response())
-    Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=sent).complete(
-        "x", [{"role": "user", "content": "hi"}], max_tokens=5
-    )
+    Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=sent,
+    ).complete("x", [{"role": "user", "content": "hi"}], max_tokens=5)
     assert "temperature" not in sent.requests[0]
 
 
@@ -472,7 +495,11 @@ def test_approach_input_is_capped(repo: Path):
     files = parse_unified_diff(DIFF)
     ws = Workspace(root=repo, head_text={}, diffs={}, index=build_index(repo))
     text = build_input(
-        ws, files * 50, {"title": "t", "body": "b" * 50_000}, max_input_tokens=3000
+        ws,
+        files * 50,
+        {"title": "t", "body": "b" * 50_000},
+        max_input_tokens=3000,
+        layout=LAYOUT,
     )
     assert len(text) < 3000 * 4
 
@@ -517,7 +544,13 @@ def test_a_bundle_that_spends_its_share_wraps_up_instead_of_starving_others(repo
         for i in range(10)
     ]
     script = Script(*looping)
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client,
         ws,

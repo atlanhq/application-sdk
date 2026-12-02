@@ -399,16 +399,21 @@ def test_the_gate_fact_reaches_the_review_and_never_blocks_it(
 def test_both_reviewer_checkouts_hold_every_script_the_package_imports(
     gate_job: dict[str, Any], job: dict[str, Any]
 ) -> None:
-    """The reviewer is checked out sparse, so a sibling script it imports
-    from `.github/scripts` (`_gha`, the shared step-output writer, F-f0dbf5)
-    must be in both checkouts, or `python -m connector_reviewer` fails on its
-    first import. `gate_render.py` is left out: it runs only in the gate's
-    venv, where the conformance package it imports is installed."""
+    """The reviewer is checked out sparse, so a sibling it imports from
+    `.github/scripts` (`_gha`, the shared step-output writer, F-f0dbf5; the
+    `reviewer_core` engine package, FND-5640) must be in both checkouts, or
+    `python -m connector_reviewer` fails on its first import. `gate_render.py`
+    is left out: it runs only in the gate's venv, where the conformance package
+    it imports is installed."""
     import ast  # noqa: PLC0415
     import sys  # noqa: PLC0415
 
     siblings: set[str] = set()
-    for module in sorted((_SCRIPTS / "connector_reviewer").glob("*.py")):
+    modules = [
+        *(_SCRIPTS / "connector_reviewer").glob("*.py"),
+        *(_SCRIPTS / "reviewer_core").glob("*.py"),
+    ]
+    for module in sorted(modules):
         if module.name == "gate_render.py":
             continue
         for node in ast.walk(ast.parse(module.read_text(encoding="utf-8"))):
@@ -423,7 +428,7 @@ def test_both_reviewer_checkouts_hold_every_script_the_package_imports(
                 top = name.split(".")[0]
                 if top and top not in sys.stdlib_module_names:
                     siblings.add(top)
-    assert siblings, "the package imports _gha; this test must see it"
+    assert {"_gha", "reviewer_core"} <= siblings, "this test must see both"
     for checkouts in (gate_job, job):
         [sdk] = [
             c
@@ -432,8 +437,12 @@ def test_both_reviewer_checkouts_hold_every_script_the_package_imports(
         ]
         held = sdk["with"]["sparse-checkout"].split()
         for name in siblings:
-            assert (_SCRIPTS / f"{name}.py").is_file(), name
-            assert f".github/scripts/{name}.py" in held, name
+            if (_SCRIPTS / name).is_dir():  # a package: the whole directory
+                assert (_SCRIPTS / name / "__init__.py").is_file(), name
+                assert f".github/scripts/{name}" in held, name
+            else:
+                assert (_SCRIPTS / f"{name}.py").is_file(), name
+                assert f".github/scripts/{name}.py" in held, name
 
 
 #: What the gate job's steps other than `gate-base` and `gate-fact` may take,

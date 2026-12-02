@@ -63,14 +63,16 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import trace
-from .diff import locate_in_text, snippet_lines
+from reviewer_core.diff import locate_in_text, snippet_lines
+from reviewer_core.llm import BudgetExhausted, Client, LLMError, assistant_turn
+from reviewer_core.select import model_visible
+from reviewer_core.tooling import parse_args
+from reviewer_core.typed import EMPTY, objects
+
 from .findings import BLOCKING, Finding
-from .llm import BudgetExhausted, Client, LLMError, assistant_turn
+from .identity import trace
 from .prompts import CONNECTOR_PROFILE
-from .select import model_visible
-from .tools import TOOL_SCHEMAS, Workspace, parse_args, run_tool
-from .typed import EMPTY, objects
+from .tools import TOOL_SCHEMAS, Workspace, run_tool
 
 # The severity a refuted finding drops to: still open and shown, never blocking.
 CONTESTED_SEVERITY = "medium"

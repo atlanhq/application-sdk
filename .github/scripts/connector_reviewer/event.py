@@ -78,8 +78,9 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from reviewer_core.typed import EMPTY
+
 from .github import GitHubError
-from .typed import EMPTY
 
 COMMAND = "/review"
 REASON_KEEP = 300
