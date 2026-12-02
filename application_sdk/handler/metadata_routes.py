@@ -541,7 +541,9 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
     # ------------------------------------------------------------------
 
     @app.get("/workflows/v1/configmap/{config_map_id}")
-    async def get_configmap(config_map_id: str) -> JSONResponse:
+    async def get_configmap(
+        config_map_id: str, entrypoint: str | None = None
+    ) -> JSONResponse:
         log = source.log()
         generated_dir = source.generated_dir()
         # 0. The reserved build-identity id (FND-1684).
@@ -593,7 +595,19 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
                     target = json_file
                     break
 
-        # 2. Default-entrypoint fallback. The marketplace UI sometimes builds
+        # 2. The entry point the caller named: Heracles forwards the card's own,
+        #    whose id may not match its form stem (FND-5759).
+        served_name = config_map_id
+        if (
+            target is None
+            and entrypoint
+            and entrypoint in tree_entrypoints(generated_dir)
+        ):
+            target, _ = entrypoint_form(generated_dir, entrypoint)
+            if target is not None:
+                served_name = target.stem
+
+        # 3. Default-entrypoint fallback. The marketplace UI sometimes builds
         #    the configmap URL from the app/marketplace id (e.g.
         #    "atlan-snowflake") rather than the form stem. Resolve to the app's
         #    default entrypoint and serve its form. When there is none, or it
@@ -641,7 +655,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
             configmap = {
                 "kind": "ConfigMap",
                 "apiVersion": "v1",
-                "metadata": {"name": config_map_id},
+                "metadata": {"name": served_name},
                 "data": data,
             }
             return JSONResponse(
