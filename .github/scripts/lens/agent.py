@@ -465,7 +465,9 @@ def review_bundle(
             )
             res.second_pass_added = len(raw_comments) - before
         if no_answer(res):
-            _retry_final(client, ws, bundle, messages, raw_comments, res, limits)
+            _retry_final(
+                client, ws, bundle, messages, raw_comments, res, limits, budget_usd
+            )
     except BudgetExhausted as e:
         res.stop, res.error = "budget", str(e)
     except ContentRejected as e:
@@ -570,14 +572,7 @@ def _loop(
             estimate_tokens(json.dumps(prompt_view(messages)))
             > limits.context_limit_tokens
         )
-        # This bundle's share of the budget: once spent, it must wrap up (a clean
-        # final turn), not run until the shared cap refuses someone else's call.
-        spent = sum(
-            v
-            for k, v in client.ledger.by_stage.items()
-            if k.endswith(f":{bundle.label}")
-        )
-        broke = budget_usd is not None and spent >= budget_usd * 0.85
+        broke = _share_spent(client, bundle, budget_usd)
         if (turns >= turn_budget or over or broke) and not final:
             final = True
             why = (
@@ -685,6 +680,16 @@ def _answer(
     return done
 
 
+def _share_spent(client: Client, bundle: Bundle, budget_usd: float | None) -> bool:
+    """Whether this bundle has spent its share of the budget. Once it has, it
+    must wrap up (a clean final turn), not run until the shared cap refuses
+    someone else's call."""
+    spent = sum(
+        v for k, v in client.ledger.by_stage.items() if k.endswith(f":{bundle.label}")
+    )
+    return budget_usd is not None and spent >= budget_usd * 0.85
+
+
 def _retry_final(
     client: Client,
     ws: Workspace,
@@ -693,6 +698,7 @@ def _retry_final(
     raw_comments: list[dict[str, Any]],
     res: BundleResult,
     limits: AgentLimits,
+    budget_usd: float | None = None,
 ) -> None:
     """One more final turn for a bundle whose loop ended without an answer
     (`no_answer`): a message that asks for the answer, not more analysis, with
@@ -701,7 +707,16 @@ def _retry_final(
     degraded gateway returning empty completions, or a model answering in
     prose, ends the same way. Leaves `stop` as it is when the retry is empty
     too, or cannot be made (a refused reservation or a failed call): the
-    bundle then ends `unanswered`."""
+    bundle then ends `unanswered`. Not made once the bundle has spent its
+    share of the budget (`_share_spent`): a full-size retry there could take
+    the run-wide headroom a sibling bundle's next call needs, and leaving
+    this bundle `unanswered` already keeps it from being approved."""
+    if _share_spent(client, bundle, budget_usd):
+        trace.line(
+            f"[{bundle.label}] bundle ended without an answer; no retry: "
+            "it has spent its share of the budget"
+        )
+        return
     res.retried = True
     trace.line(
         f"[{bundle.label}] bundle ended without an answer: one retry of the final turn"

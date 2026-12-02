@@ -529,9 +529,11 @@ def test_a_bundle_that_spends_its_share_wraps_up_instead_of_starving_others(repo
         budget_usd=0.005,
     )
     # Each call books $0.002: after 3 it has spent its share and gets one comment-only turn.
-    # That turn calls search_code again, which is no answer, so one retry follows (FND-5646).
-    assert res.turns == 5 and script.requests[3]["tool_choice"] == "required"
-    assert res.retried and res.unanswered
+    # That turn calls search_code again, which is no answer; the share is spent, so no
+    # retry may take a sibling's headroom (FND-5646): the bundle ends unanswered.
+    assert res.turns == 4 and script.requests[-1]["tool_choice"] == "required"
+    assert len(script.requests) == 4
+    assert (res.retried, res.unanswered) == (False, True)
 
 
 def test_a_partly_failed_run_keeps_what_it_reviewed_and_retries_only_the_rest(

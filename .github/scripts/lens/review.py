@@ -2007,9 +2007,13 @@ def no_review_note(result: BundleResult, bundles: list[Bundle], command: str) ->
     shown = ", ".join(f"`{p}`" for p in paths[:NO_REVIEW_FILES_SHOWN])
     if len(paths) > NO_REVIEW_FILES_SHOWN:
         shown += f" and {len(paths) - NO_REVIEW_FILES_SHOWN} more"
+    how = (
+        "neither its last turn nor one retry gave an answer"
+        if result.retried
+        else "its last turn gave no answer and its budget share was spent"
+    )
     return (
-        f"Bundle `{result.label}` got no real review: neither its last turn nor "
-        f"one retry gave an answer, so its 0 findings do "
+        f"Bundle `{result.label}` got no real review: {how}, so its 0 findings do "
         f"not mean it is clean ({shown}); `{command}` retries it"
     )
 

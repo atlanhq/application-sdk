@@ -823,3 +823,34 @@ def test_a_text_only_first_round_reports_error_and_posts_no_approval(repo: Path)
     assert "got no real review" in gh.comments[-1]["body"]
     assert approve_mod.decision_for(res)["action"] != "approve"
     assert state_of(res).reviewed_head == ""
+
+
+def test_an_unanswered_bundle_within_its_share_is_retried(repo: Path):
+    """The retry is skipped only once the share is spent (F-6cecb4); with room
+    left in the share it is made."""
+    ws, bundle = _ws(repo)
+    script = Script(
+        response(content="looks fine"),
+        response(content="still fine"),
+        response([tool_call("task_done", {"state": "DONE"})]),
+    )
+    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    res = agent_mod.review_bundle(
+        client,
+        ws,
+        bundle,
+        RuleSet([], {}),
+        {},
+        [],
+        agent_mod.AgentLimits(plan=0),
+        budget_usd=1.0,
+    )
+    assert (res.stop, res.turns, res.retried) == ("done", 3, True)
+
+
+def test_the_no_review_note_says_why_no_retry_was_made():
+    b = agent_mod.BundleResult("change", unanswered=True)
+    bundles = group([])
+    assert "budget share was spent" in review_mod.no_review_note(b, bundles, "/lens")
+    b.retried = True
+    assert "nor one retry" in review_mod.no_review_note(b, bundles, "/lens")
