@@ -1204,7 +1204,7 @@ class TestUploadStoreRouting:
                 True,
             ),
             mock.patch(
-                "application_sdk.storage.transfer.upload",
+                "application_sdk.storage._app_tasks._upload",
                 new_callable=mock.AsyncMock,
                 return_value=mock_result,
             ) as mock_upload,
@@ -1253,7 +1253,7 @@ class TestUploadStoreRouting:
                 False,
             ),
             mock.patch(
-                "application_sdk.storage.transfer.upload",
+                "application_sdk.storage._app_tasks._upload",
                 new_callable=mock.AsyncMock,
                 return_value=mock_result,
             ) as mock_upload,
@@ -1283,7 +1283,7 @@ class TestUploadStoreRouting:
 
         mock_result = UploadOutput()
         with mock.patch(
-            "application_sdk.storage.transfer.upload",
+            "application_sdk.storage._app_tasks._upload",
             new_callable=mock.AsyncMock,
             return_value=mock_result,
         ) as mock_upload:
@@ -1313,7 +1313,7 @@ class TestUploadStoreRouting:
 
         mock_result = DownloadOutput()
         with mock.patch(
-            "application_sdk.storage.transfer.download",
+            "application_sdk.storage._app_tasks._download",
             new_callable=mock.AsyncMock,
             return_value=mock_result,
         ) as mock_download:
@@ -1341,7 +1341,7 @@ class TestUploadStoreRouting:
 
         mock_result = DownloadOutput()
         with mock.patch(
-            "application_sdk.storage.transfer.download",
+            "application_sdk.storage._app_tasks._download",
             new_callable=mock.AsyncMock,
             return_value=mock_result,
         ) as mock_download:

@@ -30,6 +30,9 @@ from application_sdk._context_errors import (
 from application_sdk._runtime.offload import run_best_effort, run_in_thread
 from application_sdk.constants import (
     ASSET_VALIDATION_MAX_ITEMS_PER_AXIS,
+    CLEANUP_BASE_PATHS,
+    PROTECTED_STORAGE_PREFIXES,
+    TRACKED_FILE_REFS_KEY,
     _run_prefix,
 )
 from application_sdk.contracts.cleanup import (
@@ -51,6 +54,7 @@ from application_sdk.contracts.storage import (
 from application_sdk.contracts.types import FileReference, StorageTier, StoreTarget
 from application_sdk.errors.leaves import InternalError as _InternalError
 from application_sdk.execution._temporal._activity_errors import RunTempDirEscapeError
+from application_sdk.execution._temporal.activity_utils import run_temp_dir
 from application_sdk.execution._temporal.run_scope import (
     _current_run_key,
     _remove_run_credential_dirs,
@@ -67,6 +71,16 @@ from application_sdk.execution._temporal.run_scope import (
 # because shipped dashboards and alert rules key off the exact string.
 from application_sdk.observability.events import ASSET_VALIDATION_EVENT
 from application_sdk.observability.logger_adaptor import get_logger
+from application_sdk.storage.batch import list_data_keys
+from application_sdk.storage.ops import (
+    _exists_confirmed,
+    _resolve_store,
+    delete,
+    normalize_key,
+)
+from application_sdk.storage.reference import _fetch_manifest
+from application_sdk.storage.transfer import download as _download
+from application_sdk.storage.transfer import upload as _upload
 
 if TYPE_CHECKING:
     from obstore.store import ObjectStore
@@ -524,12 +538,6 @@ async def upload(
         DEPLOYMENT_ARTIFACT_DUAL_WRITE_REQUIRED,
         ENABLE_ATLAN_UPLOAD,
     )
-    from application_sdk.storage.ops import (  # noqa: PLC0415 — circular: app.base is imported by execution which imports storage
-        normalize_key,
-    )
-    from application_sdk.storage.transfer import (  # noqa: PLC0415 — patched at module path in tests; lifting would break mock.patch sites
-        upload as _upload,
-    )
 
     deployment = app.context.storage
     upstream = app.context.upstream_storage
@@ -649,10 +657,6 @@ async def download(
     input: DownloadInput,
 ) -> DownloadOutput:
     """Body of :meth:`App.download`; see its docstring."""
-    from application_sdk.storage.transfer import (  # noqa: PLC0415 — patched at module path in tests; lifting would break mock.patch sites
-        download as _download,
-    )
-
     store = app.context.upstream_storage or app.context.storage
     if store is None:
         raise ObjectStoreNotConfiguredError()
@@ -687,16 +691,6 @@ async def _missing_for_ref(
 
     *ref* has a ``storage_path`` inside the hand-off prefix; the caller checks both.
     """
-    from application_sdk.storage.batch import (  # noqa: PLC0415 — patched at module path in tests; lifting would break mock.patch sites
-        list_data_keys,
-    )
-    from application_sdk.storage.ops import (  # noqa: PLC0415 — patched at module path in tests; lifting would break mock.patch sites
-        _exists_confirmed,
-    )
-    from application_sdk.storage.reference import (  # noqa: PLC0415 — patched at module path in tests; lifting would break mock.patch sites
-        _fetch_manifest,
-    )
-
     raw_key = ref.storage_path or ""
     key = raw_key.strip("/")
     # Directory or single file? Two independent signals, because
@@ -959,13 +953,6 @@ async def _remove_local(path: str, path_results: dict[str, bool], what: str) -> 
 
 def _cleanup_dir_paths(input: CleanupInput) -> list[str]:
     """The convention-based temp directories ``cleanup_files`` sweeps."""
-    from application_sdk.constants import (  # noqa: PLC0415 — patched at module path in tests; lifting would break mock.patch sites
-        CLEANUP_BASE_PATHS,
-    )
-    from application_sdk.execution._temporal.activity_utils import (  # noqa: PLC0415 — patched at module path in tests; lifting would break mock.patch sites
-        run_temp_dir,
-    )
-
     if input.extra_paths:
         return input.extra_paths
     if CLEANUP_BASE_PATHS:
@@ -993,10 +980,6 @@ async def cleanup_files(
     state: TaskStateAccessor,
 ) -> CleanupOutput:
     """Body of :meth:`App.cleanup_files`; see its docstring."""
-    from application_sdk.constants import (  # noqa: PLC0415 — patched at module path in tests; lifting would break mock.patch sites
-        TRACKED_FILE_REFS_KEY,
-    )
-
     path_results: dict[str, bool] = {}
 
     # 1. Delete tracked FileReference local paths (+ .sha256 sidecars).
@@ -1072,10 +1055,6 @@ class _StorageSweep:
         )
 
     async def delete_one(self, key: str) -> bool:
-        from application_sdk.storage.ops import (  # noqa: PLC0415 — patched at module path in tests; lifting would break mock.patch sites
-            delete,
-        )
-
         async with self.sem:
             try:
                 await delete(key, self.store, normalize=False)
@@ -1181,15 +1160,8 @@ async def cleanup_storage(
     state: TaskStateAccessor,
 ) -> StorageCleanupOutput:
     """Body of :meth:`App.cleanup_storage`; see its docstring."""
-    from application_sdk.constants import (  # noqa: PLC0415 — patched at module path in tests; lifting would break mock.patch sites
-        PROTECTED_STORAGE_PREFIXES,
-        TRACKED_FILE_REFS_KEY,
-    )
     from application_sdk.execution import (  # noqa: PLC0415 — circular: execution/__init__.py loads _temporal which imports app.base
         build_output_path,
-    )
-    from application_sdk.storage.ops import (  # noqa: PLC0415 — patched at module path in tests; lifting would break mock.patch sites
-        _resolve_store,
     )
 
     store = app.context.storage if app._context is not None else None
