@@ -21,6 +21,7 @@ from application_sdk.credentials.types import (
     BasicCredential,
     RawCredential,
 )
+from application_sdk.errors import DependencyUnavailableError
 from application_sdk.infrastructure.secrets import SecretStoreUnavailableError
 from application_sdk.testing.mocks import MockSecretStore
 
@@ -316,6 +317,86 @@ class TestGuidResolutionPath:
             ref = _guid_credential_ref("abc-123")
             with pytest.raises(CredentialNotFoundError):
                 await getattr(resolver, method)(ref)
+
+    @pytest.mark.parametrize("method", ["resolve_raw", "resolve"])
+    async def test_bare_dependency_unavailable_propagates(
+        self, store, resolver, method
+    ):
+        """A vault that raises DependencyUnavailableError directly (not the
+        CredentialVaultUnavailableError wrapper) is a platform outage: it must
+        propagate as-is, not become a user-facing CredentialNotFoundError.
+        """
+        outage = DependencyUnavailableError(
+            message="vault unreachable", service="credential-vault"
+        )
+        p_vault, p_dapr, _ = _make_vault_patches(vault_side_effect=outage)
+        with p_vault, p_dapr:
+            ref = _guid_credential_ref("abc-123")
+            with pytest.raises(DependencyUnavailableError) as ei:
+                await getattr(resolver, method)(ref)
+
+        assert ei.value is outage
+        assert not isinstance(ei.value, CredentialNotFoundError)
+
+    @pytest.mark.parametrize(
+        "vault_kwargs",
+        [
+            {"vault_return": {"host": "db.example.com"}},
+            {"vault_side_effect": RuntimeError("vault down")},
+        ],
+        ids=["success", "failure"],
+    )
+    async def test_dapr_client_closed_on_success_and_failure(
+        self, store, resolver, vault_kwargs
+    ):
+        """The per-resolve Dapr client is closed whether the vault answers or raises."""
+        from unittest.mock import MagicMock, patch
+
+        p_vault, _, _ = _make_vault_patches(**vault_kwargs)
+        dapr_client = MagicMock(close=AsyncMock())
+        # Patched where the resolver looks it up: the package re-export
+        # caches the class on first access, so patching its source module
+        # alone can leave a real client in place.
+        p_dapr = patch(
+            "application_sdk.infrastructure.AsyncDaprClient",
+            MagicMock(return_value=dapr_client),
+        )
+        with p_vault, p_dapr:
+            ref = _guid_credential_ref("abc-123")
+            try:
+                await resolver.resolve_raw(ref)
+            except CredentialNotFoundError:
+                pass
+
+        dapr_client.close.assert_awaited_once()
+
+
+class TestAgentTypedSection:
+    """An agent credential's typed section is what the registry parses."""
+
+    async def test_typed_section_is_parsed_not_flat_dict(self, store, resolver):
+        from unittest.mock import patch
+
+        from application_sdk.credentials.spec import AgentCredentialSpec
+
+        agent_data = {
+            "auth-type": "basic",
+            "username": "flat-user",
+            "password": "flat-pass",
+            "basic": {"username": "section-user", "password": "section-pass"},
+        }
+        spec = AgentCredentialSpec.model_validate(
+            {"agent-name": "test-agent", "secret-path": "atlan/dev/x"}
+        )
+        with patch(
+            "application_sdk.credentials.agent.resolve_agent_credential",
+            AsyncMock(return_value=agent_data),
+        ):
+            cred = await resolver.resolve(CredentialRef(agent_spec=spec))
+
+        assert isinstance(cred, BasicCredential)
+        assert cred.username == "section-user"
+        assert cred.password == "section-pass"
 
 
 # ---------------------------------------------------------------------------

@@ -302,6 +302,61 @@
       "why": "Control: the role path builds the RDS client in the resolved region"
     },
     {
+      "id": "resolver-dependency-unavailable-reraise",
+      "file": "application_sdk/credentials/resolver.py",
+      "old": "        except DependencyUnavailableError:\n            raise\n",
+      "new": "",
+      "tests": [
+        "tests/unit/credentials",
+        "tests/unit/infrastructure"
+      ],
+      "why": "FND-5671: a vault outage must propagate as DependencyUnavailableError, not collapse into CredentialNotFoundError (the FND-4077 defect, on the GUID path)"
+    },
+    {
+      "id": "resolver-agent-typed-section",
+      "file": "application_sdk/credentials/resolver.py",
+      "old": "        parser_input = data.get(type_name, data)\n",
+      "new": "        parser_input = data\n",
+      "tests": [
+        "tests/unit/credentials",
+        "tests/unit/infrastructure"
+      ],
+      "why": "FND-5671: an agent credential's typed section (e.g. data['basic']) is what the registry parses"
+    },
+    {
+      "id": "resolver-dapr-client-close",
+      "file": "application_sdk/credentials/resolver.py",
+      "old": "        finally:\n            await dapr_client.close()",
+      "new": "        finally:\n            pass",
+      "tests": [
+        "tests/unit/credentials",
+        "tests/unit/infrastructure"
+      ],
+      "why": "FND-5671: the per-resolve Dapr client must be closed on success and failure, or it leaks on every GUID resolve"
+    },
+    {
+      "id": "secrets-sole-entry-only",
+      "file": "application_sdk/infrastructure/secrets.py",
+      "old": "        if len(raw) == 1 and _is_present(",
+      "new": "        if len(raw) >= 1 and _is_present(",
+      "tests": [
+        "tests/unit/credentials",
+        "tests/unit/infrastructure"
+      ],
+      "why": "FND-5671: a multi-key secret document must not return its first value as if it were the named secret"
+    },
+    {
+      "id": "secrets-env-list-prefix-filter",
+      "file": "application_sdk/infrastructure/secrets.py",
+      "old": "            for k in os.environ.keys()\n            if k.startswith(self._prefix)\n        ]",
+      "new": "            for k in os.environ.keys()\n        ]",
+      "tests": [
+        "tests/unit/credentials",
+        "tests/unit/infrastructure"
+      ],
+      "why": "FND-5671: a prefixed EnvironmentSecretStore must list only its own names, not every environment variable"
+    },
+    {
       "id": "backend-task-queue",
       "file": "application_sdk/execution/_temporal/backend.py",
       "old": "task_queue=self._task_queue,",
