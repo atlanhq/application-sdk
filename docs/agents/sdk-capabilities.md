@@ -37,7 +37,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 144 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
-| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 517 |
+| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 518 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
 | `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 96 |
@@ -13320,6 +13320,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Import:** `from application_sdk.testing.integration.fixtures import integration_app_cls`
 - **Signature:** `integration_app_cls() -> type[App]`
 - **Summary:** The App class under test. Every adopting conftest overrides this.
+- **Defined in:** `application_sdk/testing/integration/fixtures.py`
+
+#### `integration_handler`
+
+- **Import:** `from application_sdk.testing.integration.fixtures import integration_handler`
+- **Signature:** `integration_handler(integration_app_cls: type[App]) -> Handler | None`
+- **Summary:** The App's Handler, found the way a deployed worker finds it.
 - **Defined in:** `application_sdk/testing/integration/fixtures.py`
 
 #### `integration_options`

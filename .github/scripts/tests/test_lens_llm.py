@@ -325,7 +325,9 @@ def test_tool_turns_are_capped_then_a_final_comment_only_turn_runs(repo: Path):
         [],
         agent_mod.AgentLimits(max_tool_turns=3),
     )
-    assert res.turns == 4
+    # Turn 4 is the final turn; it calls search_code (refused there), which is no
+    # answer, so turn 5 is the one retry of the final turn (FND-5646).
+    assert res.turns == 5 and res.retried
     # The final turn keeps the SAME tool list (a swap would break the cached prefix);
     # it is enforced by requiring a tool call and refusing everything but comment/done.
     assert script.requests[-1]["tools"] == script.requests[0]["tools"]
@@ -334,12 +336,14 @@ def test_tool_turns_are_capped_then_a_final_comment_only_turn_runs(repo: Path):
 
 def test_turns_without_tool_calls_end_the_loop(repo: Path):
     ws, bundle = _ws(repo)
-    script = Script(response(content="thinking"), response(content="still thinking"))
+    script = Script(*[response(content="thinking")] * 3)
     client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
     res = agent_mod.review_bundle(
         client, ws, bundle, RuleSet([], {}), {}, [], agent_mod.AgentLimits()
     )
-    assert res.stop == "empty_turns" and res.turns == 2
+    # Two empty turns end the loop; the one retry of the final turn is empty too.
+    assert res.stop == "empty_turns" and res.turns == 3
+    assert res.retried and res.unanswered
 
 
 # ---- prompt caching ------------------------------------------------------------------------------------------

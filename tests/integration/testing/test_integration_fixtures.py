@@ -89,6 +89,24 @@ class PublishApp(App):
         return await self.write(input)
 
 
+FAILING_RUNS = []
+"""One entry per FailingApp task attempt; the in-process worker shares this module."""
+
+
+class FailingApp(App):
+    """Fails its only task, which allows one attempt — so one entry per workflow attempt."""
+
+    name = "kitfailing"
+
+    @task(retry_max_attempts=1)
+    async def explode(self, input: EchoInput) -> EchoOutput:
+        FAILING_RUNS.append(input.value)
+        raise ValueError("kit: deliberate task failure")
+
+    async def run(self, input: EchoInput) -> EchoOutput:
+        return await self.explode(input)
+
+
 class WallClockApp(App):
     """Reads the wall clock in workflow code, which the sandbox refuses."""
 
@@ -97,6 +115,96 @@ class WallClockApp(App):
     async def run(self, input: EchoInput) -> EchoOutput:
         return EchoOutput(result=date.today().day)
 '''
+
+# A hard-gated App and the Handler a deployed worker would load for it: found
+# by convention (``{AppClassName}Handler`` in the App's module), as the kit's
+# ``integration_handler`` default finds it.
+_GATED_APP_MODULE = """
+from application_sdk.app.base import App
+from application_sdk.contracts.base import Input, Output
+from application_sdk.credentials.spec import AgentCredentialSpec
+from application_sdk.handler.base import DefaultHandler
+from application_sdk.handler.contracts import (
+    PreflightGateMode,
+    PreflightOutput,
+    PreflightStatus,
+)
+
+RUNS = []
+
+
+class GatedInput(Input):
+    # The credential-routing fields make the input gate-eligible; left empty,
+    # the gate resolves no credential and needs no seeded secret.
+    extraction_method: str = ""
+    credential_guid: str = ""
+    agent_json: AgentCredentialSpec | None = None
+
+
+class GatedOutput(Output):
+    ran: bool = False
+
+
+class GatedApp(App):
+    name = "kitgated"
+    preflight_gate_mode = PreflightGateMode.HARD
+    preflight_gate_max_attempts = 1
+
+    async def run(self, input: GatedInput) -> GatedOutput:
+        RUNS.append(1)
+        return GatedOutput(ran=True)
+
+
+class GatedAppHandler(DefaultHandler):
+    async def preflight_check(self, input):
+        return PreflightOutput(
+            status=PreflightStatus.NOT_READY,
+            message="kit: source unreachable",
+        )
+"""
+
+_GATED_CONFTEST = """
+import os
+
+os.environ.setdefault("ATLAN_APPLICATION_NAME", "kitgated")
+os.environ.setdefault("ATLAN_DEPLOYMENT_NAME", "ci")
+
+import pytest  # noqa: E402
+
+from application_sdk.testing.integration.fixtures import *  # noqa: E402, F403
+
+from kit_gated_app import GatedApp  # noqa: E402
+
+
+@pytest.fixture(scope="session")
+def integration_app_cls():
+    return GatedApp
+"""
+
+_GATED_TEST = """
+import asyncio
+
+import pytest
+from temporalio.client import WorkflowFailureError
+
+import kit_gated_app
+from kit_gated_app import GatedApp, GatedInput
+
+
+async def test_a_hard_gate_blocks_on_the_apps_own_verdict(executor):
+    with pytest.raises(WorkflowFailureError) as info:
+        await asyncio.wait_for(
+            executor.execute_app(GatedApp, GatedInput()), timeout=120
+        )
+    chain = []
+    exc = info.value
+    while exc is not None:
+        chain.append(str(exc))
+        exc = exc.__cause__
+    assert any("kit: source unreachable" in message for message in chain), chain
+    assert kit_gated_app.RUNS == [], "the gate let run() go ahead"
+"""
+
 
 # Verbatim the shape documented in docs/guides/integration-fixtures.md.
 _CONFTEST = """
@@ -267,14 +375,23 @@ def _clean_env() -> dict[str, str]:
     and ``tests/integration/conftest.py`` sets the ``APPLICATION_SDK_ENABLE_*``
     ones autouse for every integration test, this file included. Inheriting
     either would mask a conftest that never sets them, or let a child assertion
-    pass on the parent's value instead of the kit's own default. Pinned by
+    pass on the parent's value instead of the kit's own default. That includes
+    ``ATLAN_HANDLER_MODULE``: ``integration_handler`` honours it before
+    discovery, so a parent pointing it at a connector's handler would make a
+    child suite import that handler instead of the one its own App module
+    declares. Pinned by
     :func:`test_clean_env_drops_the_vars_the_conftest_must_own`, because a strip
     nothing asserts on is a strip that can be deleted with this suite green.
     """
     return {
         k: v
         for k, v in os.environ.items()
-        if k not in {"ATLAN_APPLICATION_NAME", "ATLAN_DEPLOYMENT_NAME"}
+        if k
+        not in {
+            "ATLAN_APPLICATION_NAME",
+            "ATLAN_DEPLOYMENT_NAME",
+            "ATLAN_HANDLER_MODULE",
+        }
         and not k.startswith("APPLICATION_SDK_ENABLE_")
     }
 
@@ -298,10 +415,12 @@ def test_clean_env_drops_the_vars_the_conftest_must_own(
     monkeypatch.setenv("ATLAN_APPLICATION_NAME", "parent")
     monkeypatch.setenv("ATLAN_DEPLOYMENT_NAME", "parent")
     monkeypatch.setenv("APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR", "false")
+    monkeypatch.setenv("ATLAN_HANDLER_MODULE", "some_connector.handler:ParentHandler")
     leaked = sorted(
         k
         for k in _clean_env()
-        if k in {"ATLAN_APPLICATION_NAME", "ATLAN_DEPLOYMENT_NAME"}
+        if k
+        in {"ATLAN_APPLICATION_NAME", "ATLAN_DEPLOYMENT_NAME", "ATLAN_HANDLER_MODULE"}
         or k.startswith("APPLICATION_SDK_ENABLE_")
     )
     assert leaked == [], f"_clean_env forwarded to the child: {leaked}"
@@ -391,6 +510,60 @@ def test_a_sandbox_refusal_in_workflow_code_fails_the_run(
     suite = adopting_suite / "tests" / "integration"
     (suite / "test_kit.py").write_text(_NONDETERMINISM_TEST)
     result = _run_pytest(adopting_suite, "-q")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "1 passed" in result.stdout
+
+
+_FAILING_TEST = """
+import asyncio
+
+import pytest
+from temporalio.client import WorkflowFailureError
+
+import kit_smoke_app
+from kit_smoke_app import EchoInput, FailingApp
+
+
+async def test_a_failed_workflow_is_not_retried(executor):
+    with pytest.raises(WorkflowFailureError):
+        await asyncio.wait_for(
+            executor.execute_app(FailingApp, EchoInput(value=7)), timeout=120
+        )
+    assert kit_smoke_app.FAILING_RUNS == [7]
+"""
+
+
+def test_a_failed_workflow_runs_once_as_in_production(adopting_suite: Path) -> None:
+    """One workflow attempt, so a task's own retry budget is the whole budget.
+
+    The handler routes start a workflow with no retry policy, which Temporal
+    reads as one attempt. The kit passed a three-attempt policy, so every
+    failing run repeated in full: an unreachable source cost three workflow
+    attempts of three activity attempts each, nine connect timeouts per test
+    (FND-5677).
+    """
+    suite = adopting_suite / "tests" / "integration"
+    (suite / "test_kit.py").write_text(_FAILING_TEST)
+    result = _run_pytest(adopting_suite, "-q")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "1 passed" in result.stdout
+
+
+def test_the_hard_gate_runs_the_apps_handler(tmp_path: Path) -> None:
+    """The gate calls the App's Handler, so a hard gate can block a run.
+
+    The kit built its worker without a handler, so the gate called
+    ``DefaultHandler`` — ``READY``, no checks — and a ``HARD`` gate let
+    extraction run against a source the app's own preflight called unreachable
+    (FND-5677). The Handler here is found the way a deployed worker finds it.
+    """
+    (tmp_path / "kit_gated_app.py").write_text(_GATED_APP_MODULE)
+    (tmp_path / "pytest.ini").write_text(_INI)
+    suite = tmp_path / "tests" / "integration"
+    suite.mkdir(parents=True)
+    (suite / "conftest.py").write_text(_GATED_CONFTEST)
+    (suite / "test_gate.py").write_text(_GATED_TEST)
+    result = _run_pytest(tmp_path, "-q")
     assert result.returncode == 0, result.stdout + result.stderr
     assert "1 passed" in result.stdout
 

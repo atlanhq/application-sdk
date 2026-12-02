@@ -178,6 +178,46 @@
       "why": "FND-5481: the unwritable-OSError branch must not chain the raw cause into workflow history"
     },
     {
+      "id": "log-outbound-activity-correlation-header",
+      "file": "application_sdk/execution/_temporal/interceptors/log.py",
+      "old": "return self.next.start_activity(\n            dataclasses.replace(input, headers=self._inject(input.headers))\n        )",
+      "new": "return self.next.start_activity(input)",
+      "tests": [
+        "tests/unit/execution/_temporal/interceptors"
+      ],
+      "why": "FND-5672: a workflow's activities must receive the x-correlation-id header, or their logs stop joining the run"
+    },
+    {
+      "id": "log-outbound-child-correlation-header",
+      "file": "application_sdk/execution/_temporal/interceptors/log.py",
+      "old": "return self.next.start_child_workflow(\n            dataclasses.replace(input, headers=self._inject(input.headers))\n        )",
+      "new": "return self.next.start_child_workflow(input)",
+      "tests": [
+        "tests/unit/execution/_temporal/interceptors"
+      ],
+      "why": "FND-5672: a child workflow must receive the x-correlation-id header, or its logs stop joining the parent's run"
+    },
+    {
+      "id": "log-workflow-legacy-correlation-header",
+      "file": "application_sdk/execution/_temporal/interceptors/log.py",
+      "old": "# Priority 2: inherit from headers (child workflow path).\n        try:\n            for hdr_key in (_HEADER_CORRELATION_ID, _HEADER_CORRELATION_ID_LEGACY):",
+      "new": "# Priority 2: inherit from headers (child workflow path).\n        try:\n            for hdr_key in (_HEADER_CORRELATION_ID,):",
+      "tests": [
+        "tests/unit/execution/_temporal/interceptors"
+      ],
+      "why": "FND-5672: the workflow inbound must still accept the legacy correlation_id header from callers that send it"
+    },
+    {
+      "id": "log-activity-legacy-correlation-header",
+      "file": "application_sdk/execution/_temporal/interceptors/log.py",
+      "old": "correlation_id = \"\"\n        try:\n            for hdr_key in (_HEADER_CORRELATION_ID, _HEADER_CORRELATION_ID_LEGACY):",
+      "new": "correlation_id = \"\"\n        try:\n            for hdr_key in (_HEADER_CORRELATION_ID,):",
+      "tests": [
+        "tests/unit/execution/_temporal/interceptors"
+      ],
+      "why": "FND-5672: the activity inbound must still accept the legacy correlation_id header from callers that send it"
+    },
+    {
       "id": "handler-start-memo",
       "file": "application_sdk/handler/workflow_routes.py",
       "old": "memo=corr_ctx.to_temporal_memo(),",
@@ -196,6 +236,26 @@
         "tests/unit/execution"
       ],
       "why": "TemporalBackend.start must pass the workflow retry policy the caller chose"
+    },
+    {
+      "id": "event-direct-ingress-tls-verify",
+      "file": "application_sdk/execution/_temporal/interceptors/events.py",
+      "old": "httpx.AsyncClient(verify=get_ssl_context(), timeout=timeout)",
+      "new": "httpx.AsyncClient(verify=False, timeout=timeout)",
+      "tests": [
+        "tests/unit/execution/_temporal/interceptors/test_events.py"
+      ],
+      "why": "FND-5673: the direct Event Ingress fallback carries an OAuth bearer token, so its client must verify TLS with the SDK SSL context"
+    },
+    {
+      "id": "lock-retry-interval",
+      "file": "application_sdk/execution/_temporal/interceptors/lock.py",
+      "old": "seconds=int(LOCK_RETRY_INTERVAL_SECONDS)",
+      "new": "seconds=1",
+      "tests": [
+        "tests/unit/execution/test_lock_interceptor.py"
+      ],
+      "why": "FND-5673: a lock waiter must retry acquire on the configured LOCK_RETRY_INTERVAL_SECONDS, not a hard-coded interval"
     },
     {
       "id": "task-start-to-close",
