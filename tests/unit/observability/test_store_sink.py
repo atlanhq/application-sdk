@@ -244,16 +244,19 @@ class TestDefaultBatchSizeLetsTheIntervalDecide:
             Path(local_path).unlink()
 
         now = time.time()
-        started = time.monotonic()
-        with mock.patch.object(sink, "_upload_and_delete", new=_record_upload):
+        # The burst happens inside one interval: the sink's clock stands still
+        # at its last flush, so only the size trigger can start a flush and
+        # the count measures it alone, however slow the runner.
+        frozen_clock = mock.Mock(return_value=sink._last_flush_time)
+        with (
+            mock.patch.object(sink, "_upload_and_delete", new=_record_upload),
+            mock.patch.object(observability, "monotonic", new=frozen_clock),
+        ):
             for n in range(10_000):
                 sink.add_record({"timestamp": now, "message": f"line {n}"})
                 if n % 500 == 0:
                     # Let started flushes run, as a real activity's awaits do.
                     await asyncio.sleep(0)
-            # The burst must stay inside one interval, or the time trigger,
-            # not the size trigger, is what the count measures.
-            assert time.monotonic() - started < flush_interval
             await asyncio.gather(*list(sink._flush_tasks))
             remaining, sink._buffer = sink._buffer, []
             await sink._flush_records(remaining)
