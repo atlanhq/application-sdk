@@ -34,8 +34,13 @@ if sys.platform == "win32":
 # dynamic, so a worker could draw that pairing and fail while its siblings passed.
 # That is what made it look platform- and version-specific. See FND-961.
 #
+# `fluent_search` covers the asset models only. The async client is a second,
+# disjoint graph: `pyatlan.client.aio` pulls in `pyatlan.model.open_lineage`,
+# whose validators collide the same way, so it is preloaded too (FND-5669).
+#
 # The SDK itself imports pyatlan lazily (inside functions) and must keep doing so
 # — this is a test-session concern only.
+import pyatlan.client.aio  # noqa: E402, F401
 import pyatlan.model.fluent_search  # noqa: E402, F401
 import pytest  # noqa: E402
 
