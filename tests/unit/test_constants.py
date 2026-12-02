@@ -214,14 +214,14 @@ class TestStorageLockWaitProgressSeconds:
             == 1.0
         )
 
-    @pytest.mark.parametrize("budget", ["0", "-60"])
+    @pytest.mark.parametrize("budget", ["0", "-60", "0.5"])
     def test_an_unusable_watchdog_budget_caps_from_the_default(
         self, monkeypatch: pytest.MonkeyPatch, budget: str
     ):
-        # Zero or negative is "use the default 900" for the watchdog, so the
+        # Under 1s (zero and negative included) is "use the default 900" for the watchdog, so the
         # cap is a quarter of 900 and the 30s default survives. Reading the raw
         # value instead would cap at 1s and mark progress every second.
-        with pytest.warns(RuntimeWarning, match="not positive"):
+        with pytest.warns(RuntimeWarning, match="below 1s"):
             assert self._load(monkeypatch, ATLAN_MAX_NO_PROGRESS_SECONDS=budget) == 30.0
 
     def test_a_float_watchdog_budget_is_read_as_a_float(

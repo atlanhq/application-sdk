@@ -514,7 +514,8 @@ class TestAllowanceAgreesWithTheLockWaitCap:
     """
 
     @pytest.mark.parametrize(
-        ("raw", "allowance"), [("1200.0", 1200.0), ("0", 900.0), ("-60", 900.0)]
+        ("raw", "allowance"),
+        [("1200.0", 1200.0), ("0", 900.0), ("-60", 900.0), ("0.5", 900.0)],
     )
     def test_every_reader_resolves_the_same_allowance(
         self, monkeypatch: pytest.MonkeyPatch, raw: str, allowance: float

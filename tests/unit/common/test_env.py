@@ -109,7 +109,8 @@ class TestMaxNoProgressSeconds:
         assert reports == []
 
     @pytest.mark.parametrize(
-        ("raw", "expected"), [("1200", 1200.0), ("1200.0", 1200.0), ("0.5", 0.5)]
+        ("raw", "expected"),
+        [("1200", 1200.0), ("1200.0", 1200.0), ("1", 1.0), ("2.5", 2.5)],
     )
     def test_a_positive_number_is_taken_as_a_float(
         self, monkeypatch: pytest.MonkeyPatch, raw: str, expected: float
@@ -117,15 +118,17 @@ class TestMaxNoProgressSeconds:
         monkeypatch.setenv(self.ALLOWANCE, raw)
         assert _env.max_no_progress_seconds() == expected
 
-    @pytest.mark.parametrize("raw", ["0", "-60", "-0.5"])
-    def test_zero_or_negative_reports_and_is_the_default(
+    @pytest.mark.parametrize("raw", ["0", "-60", "-0.5", "0.5", "0.999"])
+    def test_below_one_second_reports_and_is_the_default(
         self, monkeypatch: pytest.MonkeyPatch, raw: str
     ) -> None:
         monkeypatch.setenv(self.ALLOWANCE, raw)
         reports: list[str] = []
         assert _env.max_no_progress_seconds(report=reports.append) == 900.0
         assert len(reports) == 1
-        assert "not positive" in reports[0]
+        # Sub-second included: the lock-wait cadence is floored at 1s, so a
+        # shorter allowance could expire between a queued waiter's marks.
+        assert "below 1s" in reports[0]
         assert "ATLAN_PROGRESS_WATCHDOG=off" in reports[0]
 
     @pytest.mark.parametrize("raw", ["fifteen minutes", "nan", "inf"])
@@ -139,7 +142,7 @@ class TestMaxNoProgressSeconds:
 
     def test_without_a_reporter_it_warns(self, monkeypatch: pytest.MonkeyPatch) -> None:
         monkeypatch.setenv(self.ALLOWANCE, "-60")
-        with pytest.warns(RuntimeWarning, match="not positive"):
+        with pytest.warns(RuntimeWarning, match="below 1s"):
             assert _env.max_no_progress_seconds() == 900.0
 
 
