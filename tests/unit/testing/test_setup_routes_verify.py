@@ -588,3 +588,14 @@ class TestBundleCardResolvedByEntrypoint:
         assert "DEFAULT entry point" in message
         assert "clickhouse app-crawler" in message
         assert "clickhouse app-miner" in message
+        assert "answered 200 with metadata.name 'clickhouse app-crawler'" in message
+
+    def test_reports_the_status_when_the_pod_fails(self, tmp_path: Path) -> None:
+        _write_bundle(tmp_path)
+        catalog = [_card_payload(card_id, entrypoint=ep) for card_id, ep in self._CARDS]
+        routes = _FakeRoutes(
+            [catalog], {card_id: (503, {}) for card_id, _ in self._CARDS}
+        )
+
+        with pytest.raises(SetupRouteError, match="answered 503"):
+            verify(tmp_path, routes, wait_seconds=0)

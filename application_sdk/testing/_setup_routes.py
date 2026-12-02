@@ -741,8 +741,7 @@ def route_mismatch(entrypoint: Entrypoint, card: Card) -> str | None:
             "to the DEFAULT entry point's form — meaning /workflows/setup/"
             f"{card.id} either 404s or renders another entry point's form. A "
             "contract change that moves the card id — setting `packageId` on "
-            "the entrypoint is the known one (FND-1659) — is the cause. An app "
-            "pod that resolves the card's ?entrypoint= (FND-5759) is exempt."
+            "the entrypoint is the known one (FND-1659) — is the cause."
         )
     return None
 
@@ -1473,11 +1472,14 @@ def _check_route(
         return mismatch, None
 
     status, body = routes.configmap(card.id)
-    if by_entrypoint and (
-        status != 200
-        or (body.get("metadata") or {}).get("name") != entrypoint.config_id
-    ):
-        return mismatch, None
+    served_name = (body.get("metadata") or {}).get("name")
+    if by_entrypoint and (status != 200 or served_name != entrypoint.config_id):
+        return (
+            f"{mismatch} Heracles forwards ?entrypoint={card.entrypoint!r} to "
+            f"the pod, which answered {status} with metadata.name "
+            f"{served_name!r}, not {entrypoint.config_id!r}, so it did not "
+            "resolve the card's entrypoint (FND-5759)."
+        ), None
     if status != 200:
         return (
             f"Entrypoint {entrypoint.name!r}: GET "
