@@ -150,12 +150,20 @@ def _public_callables(
             if not node.name.startswith("_"):
                 yield node.name, node
         elif isinstance(node, ast.ClassDef) and not node.name.startswith("_"):
-            for item in node.body:
-                if not isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
-                    continue
-                dunder = item.name.startswith("__") and item.name.endswith("__")
-                if item.name == "__init__" or not (item.name.startswith("_") or dunder):
-                    yield f"{node.name}.{item.name}", item
+            yield from _public_methods(node, node.name)
+
+
+def _public_methods(
+    cls: ast.ClassDef, prefix: str
+) -> Iterator[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef]]:
+    """Public methods of *cls*, and of its public nested classes, recursively."""
+    for item in cls.body:
+        if isinstance(item, ast.ClassDef) and not item.name.startswith("_"):
+            yield from _public_methods(item, f"{prefix}.{item.name}")
+        elif isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            dunder = item.name.startswith("__") and item.name.endswith("__")
+            if item.name == "__init__" or not (item.name.startswith("_") or dunder):
+                yield f"{prefix}.{item.name}", item
 
 
 def _violates(arg: ast.arg) -> bool:
@@ -215,3 +223,20 @@ def test_guard_flags_each_banned_shape() -> None:
         if _violates(arg)
     ]
     assert flagged == ["a_s", "b_millis", "timeout", "interval"]
+
+
+def test_guard_reaches_methods_of_public_nested_classes() -> None:
+    tree = ast.parse(
+        "class Outer:\n"
+        "    class Inner:\n"
+        "        def wait(self, timeout_s: float) -> None: ...\n"
+        "    class _Hidden:\n"
+        "        def wait(self, timeout_s: float) -> None: ...\n"
+    )
+    flagged = [
+        (qualname, arg.arg)
+        for qualname, func in _public_callables(tree)
+        for arg in func.args.args
+        if _violates(arg)
+    ]
+    assert flagged == [("Outer.Inner.wait", "timeout_s")]
