@@ -10,10 +10,10 @@ Public API:
     set_fetched_binding_secrets(name, secrets)         → publish startup-fetched secrets for sync callers
     SecretMap / BindingSecretRefs                      → public shapes for the above
     normalize_key(key)                                 → str  (path normalisation)
-    upload_file(key, local_path)      → str  (streaming upload, returns sha256)
+    upload_file(key, local_path=...)  → str  (streaming upload, returns sha256)
     upload_bytes(key, data)           → str  (the byte-put primitive, returns sha256)
-    download_file(key, local_path)    → str | None  (streaming download)
-    download_file_chunked(key, local_path) → str | None  (parallel range GETs for
+    download_file(key, local_path=...) → str | None  (streaming download)
+    download_file_chunked(key, local_path=...) → str | None  (parallel range GETs for
         large files; resumable + version-pinned — prefer for GB-class objects)
     get_file_meta(key, store=None)    → (size, e_tag) | None  (single HEAD)
     delete(key, store=None)           → bool
@@ -47,8 +47,8 @@ You have / want                        Use
 Bytes in memory → one key              ``upload_bytes(key, data)``
 A JSON value → one key                 ``put_json(key, obj)`` (no readback,
                                        no sidecar)
-A local file → one key                 ``upload_file(key, local_path)``
-One key → a local file                 ``download_file(key, local_path)``
+A local file → one key                 ``upload_file(key, local_path=...)``
+One key → a local file                 ``download_file(key, local_path=...)``
 One GB-class key → a local file        ``download_file_chunked(key, local_path)``
 A directory, from a ``@task``          ``App.upload`` / ``App.download`` (adds
                                        validation and ``FileReference`` tagging)
@@ -62,6 +62,16 @@ A customer's own bucket                ``CloudStore`` (its ``upload`` /
 =====================================  ============================================
 
 ``upload_file_from_bytes`` is a deprecated alias of ``upload_bytes``.
+
+Arguments: one positional, the rest by keyword
+----------------------------------------------
+A call names one thing positionally: the key or prefix it acts on (the local
+source for ``upload_prefix`` and ``CloudStore.upload``). The other endpoint and
+``store`` are keyword arguments; a payload stays positional beside its key
+(``upload_bytes(key, data)``, ``put_json(key, obj)``). A key and a local path
+are both ``str``, so a positional swap type-checks and can upload the wrong
+file. Passing a later parameter positionally still works and emits a
+``DeprecationWarning``; those parameters become keyword-only in v4.0.0.
 
 When ``store`` is omitted all I/O functions resolve the store from the current
 infrastructure context (set via ``set_infrastructure()`` in ``main.py``).

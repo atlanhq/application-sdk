@@ -1057,7 +1057,7 @@ class _StorageSweep:
     async def delete_one(self, key: str) -> bool:
         async with self.sem:
             try:
-                await delete(key, self.store, normalize=False)
+                await delete(key, store=self.store, normalize=False)
                 return True
             except Exception:
                 logger.warning(

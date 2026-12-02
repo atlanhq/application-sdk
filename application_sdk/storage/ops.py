@@ -119,6 +119,7 @@ from application_sdk.storage._ops_stream import (
     _stream_upload,
     _write_download,
 )
+from application_sdk.storage._positional import keyword_only_after
 
 # Back-compat re-export: the chunked/resumable download path lives in
 # storage/chunked.py (BLDX-1513 follow-up split); existing
@@ -374,9 +375,10 @@ async def _finalize_upload_integrity(
         )
 
     if digest is not None and integrity.sidecar_writes_enabled(write_sidecar):
-        await integrity.write_digest_sidecar(store, key, digest)
+        await integrity.write_digest_sidecar(store, key, digest=digest)
 
 
+@keyword_only_after("key")
 async def upload_file(
     key: str,
     local_path: str | Path,
@@ -512,6 +514,7 @@ async def upload_file(
     return digest
 
 
+@keyword_only_after("key")
 async def download_file(
     key: str,
     local_path: str | Path,
@@ -687,10 +690,11 @@ async def get_file_size(
         StorageError: For non-404 errors.
         ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
     """
-    meta = await get_file_meta(key, store, normalize=normalize)
+    meta = await get_file_meta(key, store=store, normalize=normalize)
     return None if meta is None else meta[0]
 
 
+@keyword_only_after("key")
 async def get_file_meta(
     key: str,
     store: BoundStore | ObjectStore | None = None,
@@ -865,6 +869,7 @@ async def _put(
         ) from exc
 
 
+@keyword_only_after("data")
 async def upload_bytes(
     key: str,
     data: bytes,
@@ -940,6 +945,7 @@ async def upload_bytes(
     return digest
 
 
+@keyword_only_after("obj")
 async def put_json(
     key: str,
     obj: JsonValue,
@@ -976,6 +982,7 @@ async def put_json(
     await _put(key, orjson.dumps(obj), store, normalize=normalize)
 
 
+@keyword_only_after("key")
 async def delete(
     key: str,
     store: BoundStore | ObjectStore | None = None,
@@ -1018,6 +1025,7 @@ async def delete(
         ) from exc
 
 
+@keyword_only_after("key")
 async def exists(
     key: str,
     store: BoundStore | ObjectStore | None = None,
@@ -1130,7 +1138,7 @@ async def _get_file_meta_confirmed(
     resolved = _resolve_store(store)
     if normalize:
         key = normalize_key(key)
-    meta = await get_file_meta(key, resolved, normalize=False)
+    meta = await get_file_meta(key, store=resolved, normalize=False)
     if meta is not None:
         return meta
     return await _confirm_head_miss(resolved, key, listing_cache)

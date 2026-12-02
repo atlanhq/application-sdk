@@ -896,9 +896,9 @@ class TestUploadOnTheSharedEngine:
         real_download = ops.download_file_chunked
         staged: list[Path] = []
 
-        async def recording_download(key, dest, *args, **kwargs):
-            staged.append(Path(dest))
-            return await real_download(key, dest, *args, **kwargs)
+        async def recording_download(key, *, local_path, **kwargs):
+            staged.append(Path(local_path))
+            return await real_download(key, local_path=local_path, **kwargs)
 
         with patch(
             "application_sdk.storage.ops.download_file_chunked",

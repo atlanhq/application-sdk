@@ -473,6 +473,7 @@ exclude = [
     "application_sdk/storage/_ops_listing.py",
     "application_sdk/storage/_ops_seam.py",
     "application_sdk/storage/_ops_stream.py",
+    "application_sdk/storage/_positional.py",
     "application_sdk/storage/_settings.py",
     "application_sdk/storage/_telemetry.py",
     "application_sdk/storage/chunked.py",

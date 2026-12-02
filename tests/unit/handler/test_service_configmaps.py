@@ -991,8 +991,8 @@ class TestConfigEndpointPersistence:
         )
         client = TestClient(app)
 
-        async def fake_download(key, dest, store):
-            Path(dest).write_bytes(orjson.dumps({"hello": "world"}))
+        async def fake_download(key, *, local_path, store):
+            Path(local_path).write_bytes(orjson.dumps({"hello": "world"}))
 
         with patch(
             "application_sdk.storage.ops.download_file",

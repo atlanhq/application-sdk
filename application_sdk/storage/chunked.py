@@ -54,6 +54,7 @@ from application_sdk.storage._ops_errors import (
     _is_precondition,
 )
 from application_sdk.storage._ops_seam import _log_storage_event, _past_gateway_no_route
+from application_sdk.storage._positional import keyword_only_after
 from application_sdk.storage._telemetry import _log_transfer_progress
 
 if TYPE_CHECKING:
@@ -542,6 +543,7 @@ def _handle_chunk_failure(
     ) from exc
 
 
+@keyword_only_after("key")
 async def download_file_chunked(
     key: str,
     local_path: str | Path,
@@ -778,8 +780,8 @@ async def _download_chunked_locked(
             _discard_transfer_state(path)
             return await download_file(
                 key,
-                path,
-                resolved,
+                local_path=path,
+                store=resolved,
                 compute_hash=compute_hash,
                 normalize=False,
                 # Resolved above — pass through so the delegate does not

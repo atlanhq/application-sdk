@@ -1199,7 +1199,7 @@ class TestSkippedPartsUseTheRunningApp:
     def uploaded(self, tmp_path):
         keys: list[str] = []
 
-        async def upload_file(key, _local_path):
+        async def upload_file(key, *, local_path):
             keys.append(key)
 
         with (

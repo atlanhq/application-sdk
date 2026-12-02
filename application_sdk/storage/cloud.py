@@ -88,6 +88,7 @@ from application_sdk.storage._classify import (  # noqa: F401 — _DENIED_* impo
 )
 from application_sdk.storage._classify import denied_evidence as _denied_evidence
 from application_sdk.storage._ops_errors import _store_target
+from application_sdk.storage._positional import keyword_only_after
 from application_sdk.storage.batch import DataObject, _download_listed, _upload_tree
 from application_sdk.storage.binding import _with_gcs_adc_provider
 from application_sdk.storage.errors import (
@@ -296,6 +297,7 @@ class CloudStore:
             )
         return data
 
+    @keyword_only_after("key")
     async def download(
         self,
         key: str = "",
@@ -358,7 +360,7 @@ class CloudStore:
         try:
             await download_file_chunked(
                 key,
-                local_path,
+                local_path=local_path,
                 store=self._store,
                 normalize=False,
                 sidecar_present=False,
@@ -589,6 +591,7 @@ class CloudStore:
     # Write operations
     # ------------------------------------------------------------------
 
+    @keyword_only_after("local_path")
     async def upload(
         self,
         local_path: str | Path,
@@ -644,8 +647,8 @@ class CloudStore:
         try:
             await upload_file(
                 key,
-                path,
-                BoundStore(self._store, self._put_attributes),
+                local_path=path,
+                store=BoundStore(self._store, self._put_attributes),
                 normalize=False,
                 compute_hash=False,
             )
@@ -692,7 +695,7 @@ class CloudStore:
             upload_bytes(
                 key,
                 data,
-                BoundStore(self._store, self._put_attributes),
+                store=BoundStore(self._store, self._put_attributes),
                 normalize=False,
                 compute_hash=False,
                 verify=verify,
@@ -700,6 +703,7 @@ class CloudStore:
         )
         return len(data)
 
+    @keyword_only_after("local_dir")
     async def upload_dir(
         self,
         local_dir: str | Path,
@@ -736,7 +740,7 @@ class CloudStore:
             # Per file, so each failure is typed before it can group with a
             # sibling's: a 401/403 becomes a USER error, and a file that
             # vanished or became unreadable after the walk a keyed StorageError.
-            return await self.upload(path, key)
+            return await self.upload(path, key=key)
 
         # batch's tree engine with the sidecar protocol off: no sidecars and no
         # key normalisation, and a local ``.sha256`` file uploads as data. The
