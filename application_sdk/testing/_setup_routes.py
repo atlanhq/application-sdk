@@ -752,6 +752,11 @@ def _resolves_by_entrypoint(entrypoint: Entrypoint, card: Card) -> bool:
     Heracles forwards the card's ``entrypoint`` to the pod, and an SDK that
     honours it serves that entry point's form under its real id (FND-5759).
     :func:`_check_route` still requires the pod to prove it.
+
+    The probe sends no ``?entrypoint=`` of its own, on purpose: the setup page
+    sends only the card id, and Heracles fills the entry point in from the
+    card's marketplace record. Sending it here would pass even when that
+    lookup is broken, which is the path a user's page actually takes.
     """
     return (
         not entrypoint.is_sole
