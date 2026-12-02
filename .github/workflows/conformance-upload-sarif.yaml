@@ -26,6 +26,17 @@ permissions:
   security-events: write
   actions: read  # required to download artifacts from the triggering run
 
+# Uploads land in the order their Conformance runs completed, which is push
+# order: conformance.yaml cancels a superseded run, so runs complete oldest
+# first. Without a group, an older upload still running could finish after a
+# newer one and leave stale SARIF. Not cancel-in-progress: a newer upload waits
+# for the one in flight rather than cutting it off part-way through its
+# categories. A queued upload that has not started is replaced by a newer one,
+# which supersedes it.
+concurrency:
+  group: conformance-upload-sarif
+  cancel-in-progress: false
+
 jobs:
   upload:
     if: github.event.workflow_run.conclusion != 'cancelled'
