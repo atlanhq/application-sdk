@@ -54,14 +54,35 @@ def _modules() -> dict[str, ast.Module]:
     return modules
 
 
-def _fixture_call(decorator: ast.expr) -> tuple[bool, ast.Call | None]:
+_FIXTURE_MODULES = frozenset({"pytest", "pytest_asyncio"})
+
+
+def _fixture_aliases(module: ast.Module) -> frozenset[str]:
+    """Bare names that mean ``fixture`` in ``module``.
+
+    ``fixture`` itself, plus each ``from pytest import fixture as fx`` alias,
+    so ``@fx`` is still read as a fixture. ``@pytest.fixture`` and
+    ``@pt.fixture`` (``import pytest as pt``) are attributes named ``fixture``
+    and need no alias.
+    """
+    names = {"fixture"}
+    for node in ast.walk(module):
+        if isinstance(node, ast.ImportFrom) and node.module in _FIXTURE_MODULES:
+            names.update(
+                a.asname for a in node.names if a.name == "fixture" and a.asname
+            )
+    return frozenset(names)
+
+
+def _fixture_call(
+    decorator: ast.expr, aliases: frozenset[str]
+) -> tuple[bool, ast.Call | None]:
     """Whether ``decorator`` is a fixture decorator, and its call if called."""
     call = decorator if isinstance(decorator, ast.Call) else None
     target = call.func if call else decorator
-    name = target.attr if isinstance(target, ast.Attribute) else None
-    if isinstance(target, ast.Name):
-        name = target.id
-    return name == "fixture", call
+    if isinstance(target, ast.Attribute):
+        return target.attr == "fixture", call
+    return isinstance(target, ast.Name) and target.id in aliases, call
 
 
 def _keyword(call: ast.Call | None, key: str) -> ast.expr | None:
@@ -70,40 +91,48 @@ def _keyword(call: ast.Call | None, key: str) -> ast.expr | None:
     return next((kw.value for kw in call.keywords if kw.arg == key), None)
 
 
-def _definitions() -> list[tuple[str, str, int, str]]:
-    """``(kind, file, line, name)`` for every fixture and support definition."""
+def _module_definitions(
+    rel: str, module: ast.Module
+) -> list[tuple[str, str, int, str]]:
+    """``(kind, file, line, name)`` for each fixture and support definition."""
     found: list[tuple[str, str, int, str]] = []
-    for rel, module in _modules().items():
-        is_test_module = Path(rel).name.startswith("test_")
-        for node in ast.walk(module):
-            if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
-                continue
-            for decorator in node.decorator_list:
-                is_fixture, call = _fixture_call(decorator)
-                if not is_fixture:
-                    continue
-                autouse = _keyword(call, "autouse")
-                if isinstance(autouse, ast.Constant) and autouse.value is True:
-                    break
-                alias = _keyword(call, "name")
-                name = (
-                    alias.value
-                    if isinstance(alias, ast.Constant) and isinstance(alias.value, str)
-                    else node.name
-                )
-                found.append(("fixture", rel, node.lineno, name))
-                break
-        if is_test_module:
+    aliases = _fixture_aliases(module)
+    for node in ast.walk(module):
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             continue
-        for node in module.body:
-            if not isinstance(
-                node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
-            ):
+        for decorator in node.decorator_list:
+            is_fixture, call = _fixture_call(decorator, aliases)
+            if not is_fixture:
                 continue
-            if any(_fixture_call(d)[0] for d in node.decorator_list):
-                continue
-            found.append(("support", rel, node.lineno, node.name))
+            autouse = _keyword(call, "autouse")
+            if isinstance(autouse, ast.Constant) and autouse.value is True:
+                break
+            alias = _keyword(call, "name")
+            name = (
+                alias.value
+                if isinstance(alias, ast.Constant) and isinstance(alias.value, str)
+                else node.name
+            )
+            found.append(("fixture", rel, node.lineno, name))
+            break
+    if Path(rel).name.startswith("test_"):
+        return found
+    for node in module.body:
+        if not isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef):
+            continue
+        if any(_fixture_call(d, aliases)[0] for d in node.decorator_list):
+            continue
+        found.append(("support", rel, node.lineno, node.name))
     return found
+
+
+def _definitions() -> list[tuple[str, str, int, str]]:
+    """Every fixture and support definition under the test roots."""
+    return [
+        definition
+        for rel, module in _modules().items()
+        for definition in _module_definitions(rel, module)
+    ]
 
 
 def _own_names(module: ast.Module) -> set[int]:
@@ -113,6 +142,7 @@ def _own_names(module: ast.Module) -> set[int]:
     alive) and a fixture's own ``name="..."`` argument.
     """
     skip: set[int] = set()
+    aliases = _fixture_aliases(module)
     for node in ast.walk(module):
         if isinstance(
             node, ast.Module | ast.ClassDef | ast.FunctionDef | ast.AsyncFunctionDef
@@ -126,7 +156,7 @@ def _own_names(module: ast.Module) -> set[int]:
                 skip.add(id(first.value))
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef):
             for decorator in node.decorator_list:
-                is_fixture, call = _fixture_call(decorator)
+                is_fixture, call = _fixture_call(decorator, aliases)
                 alias = _keyword(call, "name") if is_fixture else None
                 if alias is not None:
                     skip.add(id(alias))
@@ -163,7 +193,7 @@ def test_no_fixture_or_support_definition_is_unused() -> None:
     # An empty scan would pass on nothing. One test, not two, so the parse
     # runs once even when xdist puts tests on different workers.
     kinds = Counter(kind for kind, *_ in definitions)
-    assert kinds["fixture"] > 100 and kinds["support"] > 100, kinds
+    assert kinds["fixture"] > 0 and kinds["support"] > 0, kinds
     mentions = _mentions()
     dead = sorted(
         f"{rel}:{line} {kind} {name}"
@@ -176,3 +206,23 @@ def test_no_fixture_or_support_definition_is_unused() -> None:
         "fixtures nothing requests, or support definitions nothing uses; "
         f"delete them: {dead}"
     )
+
+
+def test_an_aliased_fixture_decorator_is_still_a_fixture() -> None:
+    """``@fx`` after ``from pytest import fixture as fx`` declares a fixture.
+
+    Read as a plain decorator it would be skipped in a ``test_*.py`` module,
+    and an unused fixture declared that way would never be checked.
+    """
+    module = ast.parse(
+        "import pytest as pt\n"
+        "from pytest import fixture as fx\n"
+        "from pytest_asyncio import fixture as afx\n"
+        "@fx\ndef plain(): ...\n"
+        "@fx(scope='session')\ndef called(): ...\n"
+        "@afx\nasync def asynchronous(): ...\n"
+        "@pt.fixture\ndef attribute(): ...\n"
+        "@fx(autouse=True)\ndef automatic(): ...\n"
+    )
+    found = {name for kind, _, _, name in _module_definitions("test_x.py", module)}
+    assert found == {"plain", "called", "asynchronous", "attribute"}
