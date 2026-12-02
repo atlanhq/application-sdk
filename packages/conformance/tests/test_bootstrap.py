@@ -3545,9 +3545,7 @@ def test_every_reusable_input_has_a_slot_or_a_documented_reason() -> None:
         "skip-on-bump-pr",
         # Policy drop, not a slot — see redundant_install_app_to_tenant.
         "install-app-to-tenant",
-        # Deprecated and ignored by the reusable; the template no longer
-        # forwards it and resync drops it (RETIRED_TESTS_YAML_KEYS).
-        *extract_mod.RETIRED_TESTS_YAML_KEYS,
+        *extract_mod.RETIRED_TESTS_YAML_KEYS,  # ignored; resync drops them
     }
     assert declared - slotted == set(), (
         f"tests-reusable.yaml inputs with no slot in the bootstrap template: "
