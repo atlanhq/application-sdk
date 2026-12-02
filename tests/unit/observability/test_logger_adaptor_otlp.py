@@ -380,7 +380,7 @@ class TestOtlpShutdownFlush:
         before = set(threading.enumerate())
         try:
             for _ in range(10):
-                la.flush_otlp_logs(timeout_millis=20)
+                la.flush_otlp_logs(timeout_seconds=0.02)
             flushers = [
                 t
                 for t in threading.enumerate()
@@ -393,7 +393,7 @@ class TestOtlpShutdownFlush:
             # rather than treating the finished thread as covering it.
             release.set()
             flushers[0].join(5)
-            la.flush_otlp_logs(timeout_millis=2000)
+            la.flush_otlp_logs(timeout_seconds=2.0)
             assert provider.force_flush.call_count == 2
         finally:
             release.set()
@@ -406,10 +406,51 @@ class TestOtlpShutdownFlush:
         provider = mock.MagicMock()
         adapter.logger_provider = provider
         try:
-            la.flush_otlp_logs(timeout_millis=123)
+            la.flush_otlp_logs(timeout_seconds=0.123)
             provider.force_flush.assert_called_once_with(timeout_millis=123)
         finally:
             adapter.logger_provider = None
+
+    def test_flush_otlp_logs_timeout_millis_is_deprecated_and_still_milliseconds(
+        self,
+    ):
+        """``timeout_millis`` (keyword or positional) keeps its meaning for one
+        release and warns, so ``flush_otlp_logs(5)`` cannot silently become
+        five seconds."""
+        from application_sdk.observability import logger_adaptor as la
+
+        adapter = get_logger("app.flush_millis_test")
+        provider = mock.MagicMock()
+        adapter.logger_provider = provider
+        try:
+            with pytest.warns(DeprecationWarning, match=r"timeout_millis.*4\.0\.0"):
+                la.flush_otlp_logs(timeout_millis=250)
+            with pytest.warns(DeprecationWarning, match=r"timeout_millis"):
+                la.flush_otlp_logs(40)
+        finally:
+            adapter.logger_provider = None
+        assert provider.force_flush.call_args_list == [
+            mock.call(timeout_millis=250),
+            mock.call(timeout_millis=40),
+        ]
+
+    def test_flush_otlp_logs_timeout_seconds_does_not_warn(self):
+        from application_sdk.observability import logger_adaptor as la
+
+        adapter = get_logger("app.flush_seconds_test")
+        provider = mock.MagicMock()
+        adapter.logger_provider = provider
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", DeprecationWarning)
+                la.flush_otlp_logs(timeout_seconds=1.5)
+                la.flush_otlp_logs()
+        finally:
+            adapter.logger_provider = None
+        assert provider.force_flush.call_args_list == [
+            mock.call(timeout_millis=1500),
+            mock.call(timeout_millis=5000),
+        ]
 
     def test_shutdown_otlp_logs_is_idempotent(self):
         from application_sdk.observability import logger_adaptor as la
@@ -475,7 +516,7 @@ class TestOtlpShutdownFlush:
 
         def _flush() -> None:
             try:
-                la.flush_otlp_logs(timeout_millis=200)
+                la.flush_otlp_logs(timeout_seconds=0.2)
             except BaseException as e:
                 raised.append(e)
 
@@ -568,7 +609,7 @@ class TestOtlpShutdownFlush:
             ):
                 for i in range(50):
                     adapter.info("queued record %d", i)
-                la.flush_otlp_logs(timeout_millis=2000)
+                la.flush_otlp_logs(timeout_seconds=2.0)
 
             assert not [n for n in sent_names if n.startswith("opentelemetry")]
             assert len(processor._batch_processor._queue) == 0

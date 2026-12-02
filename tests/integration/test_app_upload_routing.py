@@ -125,22 +125,25 @@ class _DeploymentWriteError(RuntimeError):
 
 
 def _inject_deployment_failure(deployment_store, monkeypatch):
-    """Monkeypatch storage.transfer.upload so the deployment-store call raises
+    """Monkeypatch the upload App.upload calls so the deployment-store call raises
     _DeploymentWriteError while the upstream call runs the real implementation.
+
+    Patched where it is used (``storage._app_tasks._upload``), not at
+    ``storage.transfer.upload``: ``_app_tasks`` binds the name at import.
 
     Works regardless of the process UID (unlike chmod 0o555 which is ignored
     by root and in most CI container runtimes).
     """
-    import application_sdk.storage.transfer as _transfer_mod
+    import application_sdk.storage._app_tasks as _app_tasks_mod
 
-    _real_upload = _transfer_mod.upload  # capture before patching
+    _real_upload = _app_tasks_mod._upload  # capture before patching
 
     async def _patched(*args, store, **kwargs):
         if store is deployment_store:
             raise _DeploymentWriteError("injected deployment write failure")
         return await _real_upload(*args, store=store, **kwargs)
 
-    monkeypatch.setattr(_transfer_mod, "upload", _patched)
+    monkeypatch.setattr(_app_tasks_mod, "_upload", _patched)
 
 
 # ---------------------------------------------------------------------------

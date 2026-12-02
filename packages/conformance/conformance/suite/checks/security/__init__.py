@@ -7,12 +7,15 @@ Scans Python source for secret-handling drift (BLDX-1419):
 * ``S002`` RawEnvCredentialAccess — a credential-named environment variable read
   directly via ``os.getenv`` / ``os.environ`` instead of the SDK secret store
   (app-scoped — the runner skips it on the SDK).
+* ``S003`` CredentialInTaskPayload — a credential value declared on a task
+  ``Input`` / ``Output`` contract, or returned by a ``@task`` from a
+  credential-resolution call, so it lands in Temporal workflow history.
 
 The issue's "no credentials in logs" clause is enforced by the existing
 ``L010 CredentialInLogOutput`` rule, not restated here.
 
 Every check is purely deterministic: the same source text always produces the
-same findings.  Both rules are per-file (no cross-file pass).
+same findings.  Every rule is per-file (no cross-file pass).
 
 Discovery extends the shared Python-source walk with two security-specific
 exclusions — ``run_dev*.py`` and ``scripts/`` — which are local dev harnesses
@@ -51,6 +54,7 @@ from conformance.suite.schema.findings import Finding
 
 from ._s001 import HardcodedCredentialChecker
 from ._s002 import check_s002
+from ._s003 import check_s003
 
 SERIES = "S"
 
@@ -105,7 +109,7 @@ def _is_standalone_utility(file: str, tree: ast.Module) -> bool:
 
 
 def scan_text(text: str, file: str) -> list[Finding]:
-    """Scan a single Python source *text* for S001 + S002 findings."""
+    """Scan a single Python source *text* for S001, S002 and S003 findings."""
     try:
         tree = ast.parse(text, filename=file)
     except SyntaxError:
@@ -116,9 +120,10 @@ def scan_text(text: str, file: str) -> list[Finding]:
     s001 = HardcodedCredentialChecker(filename=file, directives=directives)
     s001.visit(tree)
 
+    s003 = check_s003(tree, file, directives)
     if _is_standalone_utility(file, tree):
-        return s001._findings
-    return s001._findings + check_s002(tree, file, directives)
+        return s001._findings + s003
+    return s001._findings + check_s002(tree, file, directives) + s003
 
 
 scan_path = make_scan_path(scan_text)

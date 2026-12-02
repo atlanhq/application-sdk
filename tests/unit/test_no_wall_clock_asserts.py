@@ -64,16 +64,6 @@ _KNOWN: dict[tuple[str, str], tuple[int, str]] = {
         "tests/unit/clients/test_sql_client_cancellation.py",
         'assert ticks > before, "loop did not run other tasks after the cancel"',
     ): (1, "FND-4234"),
-    # Lower bounds that the budget was waited out; an upper bound is what
-    # measures load, so these were kept.
-    (
-        "tests/unit/common/test_restart_marker.py",
-        'assert loop.time() - started >= 1, "returned before the budget was spent"',
-    ): (1, "FND-4234"),
-    (
-        "tests/unit/common/test_restart_marker.py",
-        'assert loop.time() - started >= 1, "a scheduled eviction must be waited for"',
-    ): (1, "FND-4234"),
     # Found when the scan was widened past tests/unit (FND-5651). Lower bounds
     # read the CI script suite's conftest clock, which a stubbed sleep advances
     # by exactly the seconds slept, so they are deterministic.

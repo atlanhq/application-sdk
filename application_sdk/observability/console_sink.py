@@ -30,6 +30,8 @@ from collections import deque
 from collections.abc import Callable
 from typing import TextIO
 
+from application_sdk import _deprecation
+
 __all__ = [
     "console_log_drop_count",
     "CONSOLE_QUEUE_MAX_RECORDS",
@@ -199,16 +201,31 @@ def console_log_drop_count() -> int:
     return console_writer.dropped
 
 
-def flush_console_logs(timeout: float = 5.0) -> bool:
-    """Wait up to *timeout* seconds for queued console records to be written.
+def flush_console_logs(
+    timeout: float | None = None, *, timeout_seconds: float = 5.0
+) -> bool:
+    """Wait up to *timeout_seconds* for queued console records to be written.
 
     Safe for shutdown paths and for threads without a running event loop.
     Returns ``True`` when everything was written.
+
+    Args:
+        timeout: Deprecated: pass ``timeout_seconds``. Also in seconds; when
+            passed, it is used in place of ``timeout_seconds``.
+        timeout_seconds: How long to wait, in seconds.
     """
-    return console_writer.flush(timeout)
+    if timeout is not None:
+        _deprecation.warn_deprecated(
+            "flush_console_logs(timeout=...)",
+            "flush_console_logs(timeout_seconds=...)",
+            "4.0.0",
+            note="the value is in seconds either way",
+        )
+        timeout_seconds = timeout
+    return console_writer.flush(timeout_seconds)
 
 
 # Interpreter exit stops daemon threads where they stand, so give the writer a
 # bounded window to empty the queue first. A stalled stream can't hold exit
 # open past the timeout.
-atexit.register(flush_console_logs, 2.0)
+atexit.register(flush_console_logs, timeout_seconds=2.0)

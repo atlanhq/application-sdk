@@ -113,7 +113,7 @@ class TestCleanupFiles:
             "application_sdk.app.base.TaskStateAccessor.get", return_value=None
         ):
             with mock.patch(
-                "application_sdk.constants.CLEANUP_BASE_PATHS", [str(test_dir)]
+                "application_sdk.storage._app_tasks.CLEANUP_BASE_PATHS", [str(test_dir)]
             ):
                 result = await app.cleanup_files(CleanupInput())
 
@@ -127,7 +127,9 @@ class TestCleanupFiles:
         with mock.patch(
             "application_sdk.app.base.TaskStateAccessor.get", return_value=None
         ):
-            with mock.patch("application_sdk.constants.CLEANUP_BASE_PATHS", [missing]):
+            with mock.patch(
+                "application_sdk.storage._app_tasks.CLEANUP_BASE_PATHS", [missing]
+            ):
                 result = await app.cleanup_files(CleanupInput())
 
         assert result.path_results[missing] is True
@@ -176,7 +178,7 @@ class TestCleanupFiles:
             mock.patch(
                 "application_sdk.app.base.TaskStateAccessor.get", return_value=None
             ),
-            mock.patch("application_sdk.constants.CLEANUP_BASE_PATHS", []),
+            mock.patch("application_sdk.storage._app_tasks.CLEANUP_BASE_PATHS", []),
         ):
             result = await app.cleanup_files(CleanupInput())
 
@@ -215,7 +217,7 @@ class TestCleanupFiles:
             mock.patch(
                 "application_sdk.app.base.TaskStateAccessor.get", return_value=None
             ),
-            mock.patch("application_sdk.constants.CLEANUP_BASE_PATHS", []),
+            mock.patch("application_sdk.storage._app_tasks.CLEANUP_BASE_PATHS", []),
         ):
             result = await app.cleanup_files(CleanupInput())
 

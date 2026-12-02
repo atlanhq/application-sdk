@@ -16,7 +16,13 @@ from __future__ import annotations
 
 import os
 
-from application_sdk._env import env_bool, env_float, env_int, sdk_constant
+from application_sdk._env import (
+    env_bool,
+    env_float,
+    env_int,
+    max_no_progress_seconds,
+    sdk_constant,
+)
 
 __all__ = [
     "lock_wait_progress_seconds",
@@ -61,7 +67,7 @@ def lock_wait_progress_seconds() -> float:
             1.0,
             min(
                 env_float("ATLAN_STORAGE_LOCK_WAIT_PROGRESS_SECONDS", 30.0),
-                env_float("ATLAN_MAX_NO_PROGRESS_SECONDS", 900.0) / 4.0,
+                max_no_progress_seconds() / 4.0,
             ),
         ),
     )

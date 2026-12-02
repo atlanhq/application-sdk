@@ -57,7 +57,8 @@ class TestUploadRequiresUpstreamWhenAtlanUploadEnabled:
         with (
             mock.patch("application_sdk.constants.ENABLE_ATLAN_UPLOAD", True),
             mock.patch(
-                "application_sdk.storage.transfer.upload", new_callable=mock.AsyncMock
+                "application_sdk.storage._app_tasks._upload",
+                new_callable=mock.AsyncMock,
             ) as mock_upload,
             pytest.raises(UpstreamObjectStoreNotConfiguredError),
         ):
@@ -75,7 +76,7 @@ class TestUploadRequiresUpstreamWhenAtlanUploadEnabled:
         with (
             mock.patch("application_sdk.constants.ENABLE_ATLAN_UPLOAD", False),
             mock.patch(
-                "application_sdk.storage.transfer.upload",
+                "application_sdk.storage._app_tasks._upload",
                 new_callable=mock.AsyncMock,
                 return_value=UploadOutput(),
             ) as mock_upload,
@@ -99,7 +100,7 @@ class TestUploadRequiresUpstreamWhenAtlanUploadEnabled:
                 False,
             ),
             mock.patch(
-                "application_sdk.storage.transfer.upload",
+                "application_sdk.storage._app_tasks._upload",
                 new_callable=mock.AsyncMock,
                 return_value=UploadOutput(),
             ) as mock_upload,
@@ -131,7 +132,7 @@ class TestUploadRequiresUpstreamWhenAtlanUploadEnabled:
                 True,
             ),
             mock.patch(
-                "application_sdk.storage.transfer.upload",
+                "application_sdk.storage._app_tasks._upload",
                 new_callable=mock.AsyncMock,
                 return_value=UploadOutput(),
             ) as mock_upload,
@@ -156,7 +157,8 @@ class TestUploadRequiresUpstreamWhenAtlanUploadEnabled:
         with (
             mock.patch("application_sdk.constants.ENABLE_ATLAN_UPLOAD", True),
             mock.patch(
-                "application_sdk.storage.transfer.upload", new_callable=mock.AsyncMock
+                "application_sdk.storage._app_tasks._upload",
+                new_callable=mock.AsyncMock,
             ),
             pytest.raises(UpstreamObjectStoreNotConfiguredError) as exc,
         ):

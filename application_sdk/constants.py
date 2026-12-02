@@ -68,6 +68,7 @@ from application_sdk._env import (
     env_float,
     env_int,
     env_str,
+    max_no_progress_seconds,
     warn_rejected,
 )
 
@@ -753,7 +754,7 @@ def _load_storage_lock_wait_progress_seconds() -> float:
         1.0,
         min(
             env_float("ATLAN_STORAGE_LOCK_WAIT_PROGRESS_SECONDS", 30.0),
-            env_float("ATLAN_MAX_NO_PROGRESS_SECONDS", 900.0) / 4.0,
+            max_no_progress_seconds() / 4.0,
         ),
     )
 

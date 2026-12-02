@@ -452,10 +452,13 @@ session at ingest time).
 
 #### Evidence keys may not be secret-named
 
-`FailureDetails` refuses evidence keys that advertise a secret -- exact names
-(`password`, `token`, `secret`, `api_key`, `private_key`, `authorization`, `auth_header`,
-`cookie`) and compound suffixes (`*_password`, `*_token`, `*_secret`, so `client_secret`
-and `db_password` are rejected while `object_key` and `cache_key` pass). Construction
+`FailureDetails` refuses evidence keys that advertise a secret, by
+`application_sdk.errors.base.is_secret_name`: the same name rule `redact_secrets` masks by.
+A key is refused when it is, or ends in, a credential name (`password`, `passwd`, `secret`,
+`secret_key`, `account_key`, `api_key`, `apikey`, `private_key`, `authorization`,
+`cookie`, `token` and `*_token` other than pagination cursors such as `next_token`, and
+plurals such as `credentials`), so `client_secret` and `db_password` are rejected while
+`object_key`, `cache_key` and the identifier `access_key_id` pass. Construction
 raises `ValidationError`, so a leaf that declares such a dataclass field cannot serialise
 at all:
 

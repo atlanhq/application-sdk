@@ -1075,10 +1075,10 @@ def test_catalog_k_series_present() -> None:
 
 
 def test_catalog_s_series_present() -> None:
-    """The S-series secret-hygiene rules are exactly S001 and S002."""
+    """The S-series secret-hygiene rules are exactly S001, S002 and S003."""
     rules = load_catalog()
     s_ids = {r.id for r in rules if r.id.startswith("S")}
-    expected = {"S001", "S002"}
+    expected = {"S001", "S002", "S003"}
     missing = expected - s_ids
     assert not missing, f"Missing S-series rules: {missing}"
     extra = s_ids - expected

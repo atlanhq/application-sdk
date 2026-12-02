@@ -52,8 +52,6 @@ from __future__ import annotations
 import argparse
 import ast
 import json
-import shutil
-import subprocess
 import sys
 import tempfile
 from collections import Counter
@@ -62,9 +60,18 @@ from pathlib import Path, PurePosixPath
 from typing import cast
 
 # Run as a script, so its own directory is sys.path[0] and this resolves. The
-# base-revision git handling is shared with the other ratchets (FND-4987:
-# never re-shallow a full clone).
-from check_pyright_baseline import BaseRevisionError, _fetch_depth, _git
+# base-revision git handling and the ruff runner are shared, so a fix to them
+# reaches every baseline gate (FND-5643).
+from _baseline_gate import (
+    BaseRevisionError,
+    RuffRunError,
+    Runner,
+    _git,
+    base_worktree,
+    read_base_baseline,
+    ruff_findings,
+    run_ruff,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BASELINE_REL = ".github/scripts/complexity_baseline.json"
@@ -84,8 +91,6 @@ CANARY = (
     + "".join(f"    y{i} = x\n" for i in range(40))
     + "    return x\n"
 )
-#: ruff over the package takes a few seconds; a hang must not hold the runner.
-RUFF_TIMEOUT_S = 300
 UPDATE_COMMAND = (
     "uv run --frozen python .github/scripts/check_complexity_baseline.py --update"
 )
@@ -98,16 +103,6 @@ Measure = Callable[[Path], tuple[Baseline, list[Violation]]]
 #: Repo-relative file -> its source in one revision, or None when it is absent
 #: or unreadable there.
 SourceOf = Callable[[str], "str | None"]
-Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
-
-
-class RuffRunError(RuntimeError):
-    """ruff could not be run, or its output could not be read."""
-
-
-def _ruff_cmd() -> list[str]:
-    exe = shutil.which("ruff")
-    return [exe] if exe else [sys.executable, "-m", "ruff"]
 
 
 def measure(tree: Path = REPO_ROOT) -> tuple[Baseline, list[Violation]]:
@@ -115,33 +110,17 @@ def measure(tree: Path = REPO_ROOT) -> tuple[Baseline, list[Violation]]:
 
     ``--isolated``: no config file can suppress, exclude or re-scope a finding.
     """
-    try:
-        proc = subprocess.run(
-            [
-                *_ruff_cmd(),
-                "check",
-                "--no-cache",
-                "--exit-zero",
-                "--isolated",
-                "--ignore-noqa",
-                f"--target-version={TARGET_VERSION}",
-                f"--config=lint.mccabe.max-complexity={MAX_COMPLEXITY}",
-                f"--config=lint.pylint.max-statements={MAX_STATEMENTS}",
-                "--output-format=json",
-                f"--select={','.join(RULES)}",
-                SOURCE_DIR,
-            ],
-            cwd=tree,
-            capture_output=True,
-            text=True,
-            timeout=RUFF_TIMEOUT_S,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise RuffRunError(f"could not run ruff: {exc}") from exc
-    if proc.returncode != 0:
-        raise RuffRunError(f"ruff exited {proc.returncode}: {proc.stderr.strip()}")
-    return parse_report(proc.stdout, tree)
+    stdout = run_ruff(
+        tree,
+        [
+            f"--target-version={TARGET_VERSION}",
+            f"--config=lint.mccabe.max-complexity={MAX_COMPLEXITY}",
+            f"--config=lint.pylint.max-statements={MAX_STATEMENTS}",
+            f"--select={','.join(RULES)}",
+            SOURCE_DIR,
+        ],
+    )
+    return parse_report(stdout, tree)
 
 
 def _functions(source: str) -> list[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef]]:
@@ -191,19 +170,10 @@ def parse_report(stdout: str, tree: Path) -> tuple[Baseline, list[Violation]]:
     Each finding is named by the qualified name of the function whose ``def``
     is on the reported line, read from the source ruff analysed.
     """
-    try:
-        items = json.loads(stdout)
-    except json.JSONDecodeError as exc:
-        raise RuffRunError(f"ruff did not print JSON: {exc}") from exc
-    if not isinstance(items, list):
-        raise RuffRunError("ruff's JSON report is not a list")
     root = tree.resolve()
     names_by_file: dict[str, dict[int, str]] = {}
     violations: list[Violation] = []
-    for raw in cast("list[object]", items):
-        if not isinstance(raw, dict):
-            raise RuffRunError("ruff's JSON report has a non-object entry")
-        item = cast("dict[str, object]", raw)
+    for item in ruff_findings(stdout):
         rule = item.get("code")
         if rule not in RULES:
             continue
@@ -399,54 +369,12 @@ def raised_since_base(
     return raised
 
 
-def read_base_baseline(base_sha: str, git: Runner = _git) -> Baseline | None:
-    """The base revision's baseline, or None when the base provably has none.
-
-    Fails closed: a missing commit, a failed fetch or an unreadable tree raises.
-    """
-    if not base_sha:
-        raise BaseRevisionError("--base-sha was given but is empty")
-    if git(["cat-file", "-e", f"{base_sha}^{{commit}}"]).returncode != 0:
-        fetch = git(["fetch", "--no-tags", *_fetch_depth(git), "origin", base_sha])
-        if fetch.returncode != 0:
-            raise BaseRevisionError(
-                f"could not fetch base {base_sha}: {fetch.stderr.strip()}"
-            )
-    if git(["cat-file", "-e", f"{base_sha}^{{commit}}"]).returncode != 0:
-        raise BaseRevisionError(f"base {base_sha} is not a commit in this checkout")
-    listing = git(["ls-tree", "--full-tree", base_sha, "--", BASELINE_REL])
-    if listing.returncode != 0:
-        raise BaseRevisionError(
-            f"could not list {BASELINE_REL} at {base_sha}: {listing.stderr.strip()}"
-        )
-    if not listing.stdout.strip():
-        return None
-    show = git(["show", f"{base_sha}:{BASELINE_REL}"])
-    if show.returncode != 0:
-        raise BaseRevisionError(f"could not read {BASELINE_REL} at {base_sha}")
-    try:
-        return parse_baseline(show.stdout)
-    except ValueError as exc:
-        raise BaseRevisionError(
-            f"{BASELINE_REL} at {base_sha} is not a baseline: {exc}"
-        ) from exc
-
-
 def base_tree_findings(
     base_sha: str, git: Runner = _git, measure_tree: Measure = measure
 ) -> Baseline:
     """C901/PLR0915 on the base revision's own tree, for a base with no baseline."""
-    with tempfile.TemporaryDirectory(prefix="complexity-base-") as tmp:
-        tree = Path(tmp) / "base"
-        add = git(["worktree", "add", "--detach", str(tree), base_sha])
-        if add.returncode != 0:
-            raise BaseRevisionError(
-                f"could not check out base {base_sha}: {add.stderr.strip()}"
-            )
-        try:
-            return measure_tree(tree)[0]
-        finally:
-            git(["worktree", "remove", "--force", str(tree)])
+    with base_worktree(base_sha, git, "complexity-base-") as tree:
+        return measure_tree(tree)[0]
 
 
 def check_base(
@@ -458,7 +386,7 @@ def check_base(
 ) -> bool:
     """Print and return whether the PR's baseline adds a function the base lacks."""
     try:
-        base = read_base_baseline(base_sha, git)
+        base = read_base_baseline(base_sha, BASELINE_REL, parse_baseline, git)
         source = f"the base revision's {BASELINE_REL}"
         if base is None:
             print(

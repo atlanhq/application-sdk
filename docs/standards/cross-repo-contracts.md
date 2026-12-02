@@ -67,9 +67,9 @@ What this means in practice:
 - **Adding an `evidence` key is safe; repurposing one is not.** Evidence is the
   producing dataclass's fields, so a new field appears automatically — but a
   field that changes meaning silently changes what a consumer reads. Note that
-  `evidence` keys are also gated by the secret-name denylist in
-  `errors/wire.py`, which rejects the envelope outright rather than dropping the
-  key.
+  `evidence` keys are also gated by `is_secret_name` in `errors/base.py`
+  (checked in `errors/wire.py`), which rejects the envelope outright rather
+  than dropping the key.
 - **`retryable` is not advisory.** It becomes `non_retryable=not
   effective_retryable` on the `ApplicationError`, so it *is* Temporal's retry
   decision. Flipping it for an existing failure class changes production retry

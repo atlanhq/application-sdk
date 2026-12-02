@@ -340,6 +340,9 @@ def test_redacts_keyword_repr_entries(text: str, expected: str) -> None:
         "security_token",
         "bearer_token",
         "encryption_key",
+        "auth_header",
+        "oauth_token",
+        "github_token",
         "sig",
         "token",
         "auth",
@@ -359,7 +362,9 @@ def test_every_secret_name_passes_the_first_letter_gate(name: str) -> None:
     from application_sdk.errors import redact_secrets
     from application_sdk.errors.base import _SECRET_HEADER_NAMES, _SECRET_NAMES
 
-    listed = re.findall(r"[a-z_-]{3,}", _SECRET_NAMES + _SECRET_HEADER_NAMES)
+    listed = re.findall(
+        r"[a-z_-]{3,}", _strip_lookbehinds(_SECRET_NAMES + _SECRET_HEADER_NAMES)
+    )
     assert name.lower() in listed or any(name.lower().endswith(n) for n in listed)
     assert redact_secrets(f"{{'{name}': 'FAKEV'}}") == f"{{'{name}': '***'}}"
 
@@ -386,6 +391,14 @@ def test_redaction_is_idempotent(text: str) -> None:
     assert redact_secrets(once) == once
 
 
+def _strip_lookbehinds(pattern: str) -> str:
+    """``pattern`` without its ``(?<!…)`` groups, which hold the cursor prefixes
+    exempted from ``token`` (``next_``, ``page_``), not secret names."""
+    import re
+
+    return re.sub(r"\(\?<![^)]*\)", "", pattern)
+
+
 def _listed_secret_names() -> list[str]:
     """Every literal name the name-keyed redaction passes match on."""
     import re
@@ -396,7 +409,9 @@ def _listed_secret_names() -> list[str]:
         _SECRET_NAMES,
     )
 
-    names = re.findall(r"[a-z_-]{3,}", _SECRET_NAMES + _SECRET_HEADER_NAMES)
+    names = re.findall(
+        r"[a-z_-]{3,}", _strip_lookbehinds(_SECRET_NAMES + _SECRET_HEADER_NAMES)
+    )
     header_lines = re.search(
         r"\(\?:(proxy-authorization[a-z|-]*)\)", _SECRET_HEADER_LINE_RE.pattern
     )

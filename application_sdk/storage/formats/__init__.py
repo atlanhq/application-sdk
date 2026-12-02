@@ -264,8 +264,7 @@ class Reader(ABC):
             Iterator["pd.DataFrame"]: An iterator of batched pandas DataFrames.
 
         Raises:
-            NotImplementedError: If the method is not implemented.
-            ValueError: If the reader has been closed.
+            AbstractFormatReaderError: If the subclass does not override it.
         """
         raise AbstractFormatReaderError()
 
@@ -277,8 +276,7 @@ class Reader(ABC):
             "pd.DataFrame": A pandas DataFrame.
 
         Raises:
-            NotImplementedError: If the method is not implemented.
-            ValueError: If the reader has been closed.
+            AbstractFormatReaderError: If the subclass does not override it.
         """
         raise AbstractFormatReaderError()
 
@@ -628,8 +626,9 @@ class Writer(ABC):
             **kwargs: Additional parameters passed to the underlying write method.
 
         Raises:
-            ValueError: If the writer has been closed or dataframe_type is unsupported.
-            TypeError: If data type is not supported.
+            WriterClosedError: If the writer has been closed.
+            UnsupportedDataTypeError: If data type is not supported.
+            UnsupportedDataframeTypeError: If dataframe_type is unsupported.
         """
         if self._is_closed:
             raise WriterClosedError()
@@ -663,7 +662,8 @@ class Writer(ABC):
             dataframe: Async or sync generator yielding DataFrames.
 
         Raises:
-            ValueError: If the writer has been closed or dataframe_type is unsupported.
+            WriterClosedError: If the writer has been closed.
+            UnsupportedDataframeTypeError: If dataframe_type is unsupported.
         """
         if self._is_closed:
             raise WriterClosedError()
@@ -884,8 +884,8 @@ class Writer(ABC):
                 (ephemeral ``FileReference`` to the output directory).
 
         Raises:
-            ValueError: If statistics data is invalid.
-            Exception: If there's an error during finalization or writing statistics.
+            FormatCloseError: If finalization or the statistics write fails,
+                or no statistics were produced.
 
         Example:
             ```python
