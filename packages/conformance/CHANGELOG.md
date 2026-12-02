@@ -2,6 +2,25 @@
 
 All notable changes to `atlan-application-sdk-conformance` are documented here.
 
+## [0.64.0] - 2026-12-02
+
+### Features
+
+- flag credentials passed between tasks (S003) [PARTCON-246] (#5333) ([117667b](https://github.com/atlanhq/application-sdk/commit/117667b))
+
+### Bug fixes
+
+- Release Gate checks out the shared review engine package beside connector_reviewer [FND-5640] (#5334) ([32bb78c](https://github.com/atlanhq/application-sdk/commit/32bb78c))
+- run the shared-tree mutation test over a small fixture and time out a hung suite test [FND-5666] (#5318) ([5f4cd24](https://github.com/atlanhq/application-sdk/commit/5f4cd24))
+- point E008's canonical reference at a real logged ImportError fallback [FND-5701] (#5301) ([cbe56c7](https://github.com/atlanhq/application-sdk/commit/cbe56c7))
+- only a review run carries the one-review lock's run name, and the lock reads every active run [FND-5649] (#5289) ([431f3cf](https://github.com/atlanhq/application-sdk/commit/431f3cf))
+- an SDR secret-store access denial is the customer's config failure, not a retryable outage (#5279) ([03b46f4](https://github.com/atlanhq/application-sdk/commit/03b46f4))
+- read Pkl `name = new { … }` blocks in K031/K032/K033 [FND-5645] (#5280) ([0aeefb3](https://github.com/atlanhq/application-sdk/commit/0aeefb3))
+
+### Other changes
+
+- chore: hold every test root to the 1,500-line and wall-clock guards, and split the two reviewer test modules by area [FND-5651] (#5302) ([ade41bc](https://github.com/atlanhq/application-sdk/commit/ade41bc))
+
 ## [0.63.0] - 2026-12-01
 
 ### Features
