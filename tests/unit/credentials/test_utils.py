@@ -17,6 +17,7 @@ from application_sdk.credentials.utils import (
     resolve_credential_file,
 )
 from application_sdk.handler.context import HandlerContext, bind_handler_context
+from application_sdk.testing.fixtures import _redirect_temporary_path
 from tests.unit.private_stdlib import private_stdlib
 
 _UPLOAD_DOWNLOAD = "application_sdk.storage.ops.download_file_chunked"
@@ -29,8 +30,22 @@ _UPLOAD_REF = (
 
 @pytest.fixture(autouse=True)
 def _default_credential_base(tmp_path, monkeypatch):
-    """Point the default credential base directory at the test's tmp_path."""
-    monkeypatch.setattr(credential_utils, "_DEFAULT_CREDENTIAL_FILE_DIR", str(tmp_path))
+    """Redirect TEMPORARY_PATH, and so the default credential base
+    (``tmp_path/credential_files``, made up front so a test can list it
+    even when the code under test refused before making it), under tmp_path."""
+    _redirect_temporary_path(monkeypatch, str(tmp_path))
+    (tmp_path / "credential_files").mkdir()
+
+
+def test_credential_dir_follows_a_redirected_temporary_path(tmp_path, monkeypatch):
+    """The default base is read at call time, so the shipped TEMPORARY_PATH
+    redirect moves credential files out of the checkout's ./local/tmp."""
+    redirected = tmp_path / "redirected"
+    _redirect_temporary_path(monkeypatch, str(redirected))
+
+    d = credential_utils.credential_dir()
+
+    assert os.path.dirname(d) == os.path.join(str(redirected), "credential_files")
 
 
 class TestParseCredentialsExtra:
@@ -200,7 +215,7 @@ class TestResolveCredentialFile:
         )
 
         mock_download.assert_awaited_once_with(key=_UPLOAD_KEY, local_path=result)
-        _assert_in_call_dir(result, tmp_path, "keytab.keytab")
+        _assert_in_call_dir(result, tmp_path / "credential_files", "keytab.keytab")
 
     @patch(_UPLOAD_DOWNLOAD, new_callable=AsyncMock)
     async def test_upload_reference_gets_a_distinct_path_per_call(
@@ -214,8 +229,8 @@ class TestResolveCredentialFile:
             _UPLOAD_REF, "keytab.keytab", raise_on_error=True
         )
         assert first != second
-        _assert_in_call_dir(first, tmp_path, "keytab.keytab")
-        _assert_in_call_dir(second, tmp_path, "keytab.keytab")
+        _assert_in_call_dir(first, tmp_path / "credential_files", "keytab.keytab")
+        _assert_in_call_dir(second, tmp_path / "credential_files", "keytab.keytab")
 
     @pytest.mark.parametrize("raise_on_error", [True, False])
     @patch(_UPLOAD_DOWNLOAD, new_callable=AsyncMock)
@@ -227,7 +242,7 @@ class TestResolveCredentialFile:
             await resolve_credential_file(
                 _UPLOAD_REF, "keytab.keytab", raise_on_error=raise_on_error
             )
-        assert os.listdir(tmp_path) == []
+        assert os.listdir(tmp_path / "credential_files") == []
 
     @patch(_UPLOAD_DOWNLOAD, new_callable=AsyncMock)
     async def test_upload_reference_with_only_filekey_is_still_missing_its_key(
@@ -241,7 +256,7 @@ class TestResolveCredentialFile:
         with pytest.raises(ResponseKeyMissingError):
             await resolve_credential_file(value, "krb5.conf", raise_on_error=False)
         mock_download.assert_not_awaited()
-        assert os.listdir(tmp_path) == []
+        assert os.listdir(tmp_path / "credential_files") == []
 
     # ------------------------------------------------------------------
     # Base64 content path (SDR / secret store)
@@ -258,7 +273,7 @@ class TestResolveCredentialFile:
             b64_value, "keytab.keytab", raise_on_error=False
         )
 
-        _assert_in_call_dir(result, tmp_path, "keytab.keytab")
+        _assert_in_call_dir(result, tmp_path / "credential_files", "keytab.keytab")
         assert open(result, "rb").read() == original_bytes
 
     async def test_base64_text_file_written_correctly(self, tmp_path):
@@ -270,7 +285,7 @@ class TestResolveCredentialFile:
             b64_value, "krb5.conf", raise_on_error=False
         )
 
-        _assert_in_call_dir(result, tmp_path, "krb5.conf")
+        _assert_in_call_dir(result, tmp_path / "credential_files", "krb5.conf")
         assert open(result, "rb").read() == krb5_content
 
     async def test_base64_with_leading_trailing_whitespace(self, tmp_path):
@@ -345,7 +360,7 @@ class TestResolveCredentialFile:
         mock_download.assert_awaited_once_with(
             "kerberos/hiveadmin.keytab", result, store=fake_store
         )
-        _assert_in_call_dir(result, tmp_path, "keytab.keytab")
+        _assert_in_call_dir(result, tmp_path / "credential_files", "keytab.keytab")
 
     @patch(
         "application_sdk.storage.ops.download_file",
@@ -394,7 +409,7 @@ class TestResolveCredentialFile:
         mock_download.assert_awaited_once()
         called_key = mock_download.await_args.args[0]
         assert called_key == "foo/bar.keytab"
-        _assert_in_call_dir(result, tmp_path, "keytab.keytab")
+        _assert_in_call_dir(result, tmp_path / "credential_files", "keytab.keytab")
 
     async def test_objectstore_prefix_rejects_empty_key(self, tmp_path):
         """objectstore:// with no key after the prefix returns None."""
@@ -450,7 +465,7 @@ class TestResolveCredentialFile:
         )
         assert result is None
         # The per-call directory goes with the failure.
-        assert os.listdir(tmp_path) == []
+        assert os.listdir(tmp_path / "credential_files") == []
 
     # ------------------------------------------------------------------
     # Empty / None inputs
@@ -575,8 +590,8 @@ class TestResolveCredentialFilePerCallPaths:
         )
 
         assert a != b
-        _assert_in_call_dir(a, tmp_path, "keytab.keytab")
-        _assert_in_call_dir(b, tmp_path, "keytab.keytab")
+        _assert_in_call_dir(a, tmp_path / "credential_files", "keytab.keytab")
+        _assert_in_call_dir(b, tmp_path / "credential_files", "keytab.keytab")
         assert open(a, "rb").read() == b"keytab-a"
         assert open(b, "rb").read() == b"keytab-b"
 
@@ -597,7 +612,7 @@ class TestResolveCredentialFilePerCallPaths:
                     "ca_cert.pem",
                     raise_on_error=True,
                 )
-        assert os.listdir(tmp_path) == []
+        assert os.listdir(tmp_path / "credential_files") == []
 
     async def test_outside_a_task_nothing_is_tracked(self, tmp_path):
         from application_sdk.execution._temporal import run_scope
@@ -641,7 +656,7 @@ class TestResolveCredentialFilePerCallPaths:
         with pytest.raises(CredentialParseError):
             await resolve_credential_file(value, filename, raise_on_error=True)
         # Nothing written: not in a call dir, and not beside dest_dir.
-        assert os.listdir(tmp_path) == []
+        assert os.listdir(tmp_path / "credential_files") == []
         assert not os.path.exists(tmp_path.parent / "outside.key")
 
     @pytest.mark.skipif(os.name != "posix", reason="NAME_MAX is a POSIX limit")
@@ -664,7 +679,7 @@ class TestResolveCredentialFilePerCallPaths:
         too_long = "k" * 4096  # past NAME_MAX: os.open raises ENAMETOOLONG
         with pytest.raises(OSError, match="name too long"):
             await resolve_credential_file(value, too_long, raise_on_error=True)
-        assert os.listdir(tmp_path) == []
+        assert os.listdir(tmp_path / "credential_files") == []
         with credential_utils._issued_dirs_lock:
             assert not any(
                 p.startswith(str(tmp_path)) for p in credential_utils._issued_dirs
@@ -719,8 +734,8 @@ class TestCredentialDir:
         assert pse == os.path.join(d, "SAPSNCS.pse")
         assert cred == os.path.join(d, "cred_v2")
         assert sorted(os.listdir(d)) == ["SAPSNCS.pse", "cred_v2"]
-        _assert_in_call_dir(pse, tmp_path, "SAPSNCS.pse")
-        _assert_in_call_dir(cred, tmp_path, "cred_v2")
+        _assert_in_call_dir(pse, tmp_path / "credential_files", "SAPSNCS.pse")
+        _assert_in_call_dir(cred, tmp_path / "credential_files", "cred_v2")
 
     async def test_each_credential_dir_is_new(self, tmp_path):
         assert credential_utils.credential_dir() != credential_utils.credential_dir()
@@ -950,7 +965,11 @@ class TestHandlerScopedCleanup:
                 await resolve_credential_file(
                     base64.b64encode(b"ca").decode(), "ca.pem", raise_on_error=True
                 )
-        assert [e for e in os.listdir(tmp_path) if e.startswith("cred-")] == []
+        assert [
+            e
+            for e in os.listdir(tmp_path / "credential_files")
+            if e.startswith("cred-")
+        ] == []
 
     async def test_a_directory_that_cannot_be_removed_is_retried_on_a_later_exit(
         self, tmp_path

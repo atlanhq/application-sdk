@@ -663,11 +663,12 @@ _DOWNLOAD = "application_sdk.storage.ops.download_file_chunked"
 
 @pytest.fixture
 def _private_base(tmp_path, monkeypatch) -> Path:
-    """Point the base of the private per-call directories at tmp_path."""
-    from application_sdk.credentials import utils as credential_utils
+    """Redirect TEMPORARY_PATH to tmp_path; the private per-call
+    directories' base is then ``tmp_path/credential_files``."""
+    from application_sdk.testing.fixtures import _redirect_temporary_path
 
-    monkeypatch.setattr(credential_utils, "_DEFAULT_CREDENTIAL_FILE_DIR", str(tmp_path))
-    return tmp_path
+    _redirect_temporary_path(monkeypatch, str(tmp_path))
+    return tmp_path / "credential_files"
 
 
 def _assert_private_upload_path(result: str, base: Path, name: str = "abc123.csv"):
@@ -964,18 +965,14 @@ class TestDownloadFileFromUploadResponseRunLifecycle:
         mock_download.assert_not_called()
 
     @pytest.mark.skipif(os.name != "posix", reason="POSIX ownership and modes")
-    async def test_a_base_others_can_write_to_is_tightened(
-        self, _private_base, monkeypatch
-    ) -> None:
+    async def test_a_base_others_can_write_to_is_tightened(self, _private_base) -> None:
         """Another user who could write to the base could swap the
         predictable directory for a symlink (lens F-0d008e)."""
-        from application_sdk.credentials import utils as credential_utils
         from application_sdk.execution._temporal import run_scope
 
-        base = _private_base / "shared"
+        base = _private_base
         base.mkdir()
         os.chmod(base, 0o777)
-        monkeypatch.setattr(credential_utils, "_DEFAULT_CREDENTIAL_FILE_DIR", str(base))
 
         run = ("example-workflow", "run-a")
         with patch.object(run_scope, "_current_run_key", return_value=run):
@@ -988,17 +985,14 @@ class TestDownloadFileFromUploadResponseRunLifecycle:
         os.name != "posix", reason="symlinks need privileges on Windows"
     )
     async def test_a_symlinked_base_is_used_by_its_real_path(
-        self, _private_base, monkeypatch, tmp_path_factory
+        self, _private_base, tmp_path_factory
     ) -> None:
         """Later operations use the resolved base, so swapping the symlink
         after the check cannot redirect the download."""
-        from application_sdk.credentials import utils as credential_utils
         from application_sdk.execution._temporal import run_scope
 
         target = tmp_path_factory.mktemp("real-base")
-        link = _private_base / "linked"
-        os.symlink(target, link)
-        monkeypatch.setattr(credential_utils, "_DEFAULT_CREDENTIAL_FILE_DIR", str(link))
+        os.symlink(target, _private_base)
 
         run = ("example-workflow", "run-a")
         with patch.object(run_scope, "_current_run_key", return_value=run):
@@ -1017,14 +1011,13 @@ class TestDownloadFileFromUploadResponseRunLifecycle:
 
         from application_sdk.credentials import utils as credential_utils
         from application_sdk.execution._temporal import run_scope
+        from application_sdk.testing.fixtures import _redirect_temporary_path
 
-        shared = _private_base / "shared"
+        shared = _private_base.parent / "shared"
         shared.mkdir()
         os.chmod(shared, 0o777)
-        monkeypatch.setattr(
-            credential_utils, "_DEFAULT_CREDENTIAL_FILE_DIR", str(shared / "base")
-        )
-        system_tmp = _private_base / "system-tmp"
+        _redirect_temporary_path(monkeypatch, str(shared))
+        system_tmp = _private_base.parent / "system-tmp"
         system_tmp.mkdir()
         monkeypatch.setattr(tempfile, "tempdir", str(system_tmp))
 
@@ -1042,7 +1035,7 @@ class TestDownloadFileFromUploadResponseRunLifecycle:
             _assert_private_upload_path(path, system_tmp)
             assert os.stat(os.path.dirname(path)).st_mode & 0o777 == 0o700
         assert warning.call_count == 1
-        assert os.listdir(shared / "base") == []
+        assert os.listdir(shared / "credential_files") == []
 
     async def test_the_dir_is_tracked_before_it_is_made(self, _private_base) -> None:
         """A cancellation while the directory is being made cannot strand it

@@ -179,7 +179,8 @@ def _redirect_temporary_path(patcher: pytest.MonkeyPatch, path: str) -> None:
     and then every already-imported ``application_sdk`` module carrying its own
     binding of the old value. The scan matches by value, so a module that stored
     a *derived* path at import time (say, a pre-computed abspath) would be
-    missed; no current consumer does that.
+    missed. A module that needs a derived path computes it from
+    ``constants.TEMPORARY_PATH`` when called, as ``credential_dir()`` does.
 
     Every patch goes through *patcher*, so ``patcher.undo()`` restores them all.
     """

@@ -19,11 +19,12 @@ from application_sdk.app import base as app_base
 from application_sdk.credentials import utils as credential_utils
 from application_sdk.execution._temporal import credential_sweep, run_scope
 from application_sdk.execution._temporal.worker import AppWorker
+from application_sdk.testing.fixtures import _redirect_temporary_path
 
 
 @pytest.fixture(autouse=True)
 def _clean_registry(tmp_path: Any, monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
-    monkeypatch.setattr(credential_utils, "_DEFAULT_CREDENTIAL_FILE_DIR", str(tmp_path))
+    _redirect_temporary_path(monkeypatch, str(tmp_path))
     with run_scope._credential_dirs_lock:
         run_scope._credential_dirs_by_run.clear()
         run_scope._on_removed.clear()

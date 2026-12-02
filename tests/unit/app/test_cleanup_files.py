@@ -390,13 +390,11 @@ class TestCleanupCredentialFiles:
     ) -> None:
         import base64
 
-        from application_sdk.credentials import utils as credential_utils
         from application_sdk.credentials.utils import resolve_credential_file
+        from application_sdk.testing.fixtures import _redirect_temporary_path
 
         keytab_a, keytab_b = b"connection-a-keytab", b"connection-b-keytab"
-        monkeypatch.setattr(
-            credential_utils, "_DEFAULT_CREDENTIAL_FILE_DIR", str(tmp_path)
-        )
+        _redirect_temporary_path(monkeypatch, str(tmp_path))
         with _in_run():
             path_a = await resolve_credential_file(
                 base64.b64encode(keytab_a).decode(),
