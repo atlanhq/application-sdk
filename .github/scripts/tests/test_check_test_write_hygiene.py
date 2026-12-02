@@ -229,12 +229,68 @@ def test_an_empty_leaked_dir_fails(tmp_path: Path) -> None:
 
 def test_pytest_basetemp_and_uv_lock_pass(tmp_path: Path) -> None:
     def write(tmpdir: Path) -> None:
-        basetemp = tmpdir / "pytest-of-runner" / "pytest-0" / "test_x0"
+        basetemp = tmpdir / hygiene.pytest_root_name() / "pytest-0" / "test_x0"
         basetemp.mkdir(parents=True)
         (basetemp / "file.sha256").write_text("", encoding="utf-8")
         (tmpdir / "uv-0123456789abcdef.lock").write_text("", encoding="utf-8")
 
     assert _tmpdir_round_trip(tmp_path, write) == 0
+
+
+@pytest.mark.parametrize(
+    "name", ["pytest-of-someone-else", "uv-test.lock", "uv-0123456789ABCDEF.lock"]
+)
+def test_lookalikes_of_pytest_and_uv_entries_fail(
+    tmp_path: Path, name: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Only this user's pytest root and uv's hash-named lock are exempt.
+
+    A glob would let a test hide a leak behind a pytest- or uv-shaped name.
+    """
+
+    def write(tmpdir: Path) -> None:
+        (tmpdir / hygiene.pytest_root_name()).mkdir()
+        (tmpdir / name).write_text("", encoding="utf-8")
+
+    assert _tmpdir_round_trip(tmp_path, write) == 1
+    assert f"  {name}\n" in capsys.readouterr().out
+
+
+def test_a_real_pytest_run_leaves_only_what_is_allowed(tmp_path: Path) -> None:
+    """The root the check allows is the one pytest really makes in ``TMPDIR``."""
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "test_one.py").write_text(
+        "def test_it(tmp_path):\n    (tmp_path / 'x').write_text('')\n",
+        encoding="utf-8",
+    )
+    tmpdir = tmp_path / "unit-test-tmpdir"
+    tmpdir.mkdir()
+    env = {k: v for k, v in os.environ.items() if k != "PYTEST_DEBUG_TEMPROOT"}
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-q",
+            "-p",
+            "no:cacheprovider",
+            "-p",
+            "no:randomly",
+        ],
+        cwd=project,
+        env={**env, "TMPDIR": str(tmpdir), "PYTEST_ADDOPTS": ""},
+        check=True,
+        capture_output=True,
+    )
+
+    assert [p.name for p in tmpdir.iterdir()] == [hygiene.pytest_root_name()]
+    assert hygiene.tmpdir_leftovers(tmpdir) == []
+
+
+def test_pytest_root_name_falls_back_like_pytest() -> None:
+    assert hygiene.pytest_root_name("ci") == "pytest-of-ci"
+    assert hygiene.pytest_root_name("") == "pytest-of-unknown"
 
 
 def test_snapshot_empties_a_reused_tmpdir(tmp_path: Path) -> None:

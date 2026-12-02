@@ -30,8 +30,8 @@ sidecar the SDK writes beside a file a test then deletes on its own — and the
 checkout check never sees it (FND-5664). So the step also runs pytest with
 ``TMPDIR`` pointed at a directory of its own, emptied by ``snapshot
 --tmpdir``, and ``check --tmpdir`` fails on anything left in it but pytest's
-basetemp root (``pytest-of-*``, where ``tmp_path`` lives and which pytest
-prunes itself)::
+basetemp root (``pytest-of-<user>``, where ``tmp_path`` lives and which pytest
+prunes itself) and uv's run lock::
 
     python3 .github/scripts/check_test_write_hygiene.py snapshot "$SNAPSHOT" --tmpdir "$TMP"
     TMPDIR="$TMP" pytest ...
@@ -44,11 +44,12 @@ variable redirects ``tempfile`` on the Windows legs too.
 from __future__ import annotations
 
 import argparse
+import getpass
+import re
 import shutil
 import subprocess
 import sys
 from collections.abc import Callable
-from fnmatch import fnmatchcase
 from pathlib import Path
 
 #: Files the test step writes on purpose, matched against the path git prints.
@@ -56,10 +57,10 @@ ALLOWED_PATHS = frozenset({"coverage.xml", ".coverage"})
 #: Directories it writes on purpose; anything beneath them is allowed.
 ALLOWED_DIRS = ("htmlcov/", ".pytest_cache/")
 
-#: What may be left directly in the run's ``TMPDIR``: pytest's basetemp root,
-#: and the lock ``uv run`` takes there before it starts pytest — the runner's,
-#: not a test's.
-ALLOWED_TMPDIR_ENTRIES = ("pytest-of-*", "uv-*.lock")
+#: The lock ``uv run`` takes in ``TMPDIR`` before it starts pytest — the
+#: runner's, not a test's. uv names it by a 16-hex-digit hash; anything else
+#: spelled ``uv-*.lock`` is not uv's and fails the check.
+UV_LOCK = re.compile(r"uv-[0-9a-f]{16}\.lock")
 
 #: How many leaked paths to print before summarising the rest.
 REPORT_LIMIT = 50
@@ -121,16 +122,32 @@ def prepare_tmpdir(tmpdir: Path) -> None:
     tmpdir.mkdir(parents=True)
 
 
-def tmpdir_leftovers(tmpdir: Path) -> list[str]:
+def pytest_root_name(user: str | None = None) -> str:
+    """The basetemp root pytest makes in ``TMPDIR``: ``pytest-of-<user>``.
+
+    Spelled the way ``_pytest.tmpdir`` spells it, for the user running this
+    check — the same one that ran pytest. Only that one name is pytest's: a
+    ``pytest-of-<anything else>`` is a test's leak and fails the check.
+    """
+    if user is None:
+        try:
+            user = getpass.getuser()
+        except (ImportError, OSError, KeyError):
+            user = None
+    return f"pytest-of-{user or 'unknown'}"
+
+
+def tmpdir_leftovers(tmpdir: Path, user: str | None = None) -> list[str]:
     """Entries directly in *tmpdir* that pytest and uv did not put there.
 
     Top level only: a leaked directory is reported once, by name, rather than
     file by file.
     """
+    pytest_root = pytest_root_name(user)
     return sorted(
         child.name
         for child in tmpdir.iterdir()
-        if not any(fnmatchcase(child.name, p) for p in ALLOWED_TMPDIR_ENTRIES)
+        if child.name != pytest_root and not UV_LOCK.fullmatch(child.name)
     )
 
 
