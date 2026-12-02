@@ -332,6 +332,21 @@ class TestLogActivityInboundInterceptor:
         assert ctx is not None
         assert ctx.correlation_id == "from-header"
 
+    async def test_reads_correlation_id_from_legacy_header(self, interceptor):
+        # A legacy-only ``correlation_id`` header still sets the activity's
+        # correlation context.
+        headers = {"correlation_id": _encode_header("from-legacy-header")}
+
+        with patch(
+            "application_sdk.execution._temporal.interceptors.log.activity"
+        ) as mock_act:
+            mock_act.info.return_value = ActivityInfo()
+            await interceptor.execute_activity(ExecuteInput(headers=headers))
+
+        ctx = get_correlation_context()
+        assert ctx is not None
+        assert ctx.correlation_id == "from-legacy-header"
+
     async def test_falls_back_to_context_var_when_no_header(self, interceptor):
         set_correlation_context(CorrelationContext(correlation_id="ctx-id"))
 
