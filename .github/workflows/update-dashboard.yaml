@@ -28,12 +28,12 @@ on:
   workflow_call:
     inputs:
       dashboard_path:
-        description: "S3 path for dashboard deployment"
+        description: "Deprecated, ignored: the dashboard jobs that read it are gone (FND-3462). Still declared so an unresynced shim that passes it keeps validating."
         required: false
         type: string
         default: "security-dashboard"
       scan_workflow:
-        description: "Name of the scan workflow file to download artifacts from"
+        description: "Deprecated, ignored: the dashboard jobs that read it are gone (FND-3462). Still declared so an unresynced shim that passes it keeps validating."
         required: false
         type: string
         default: "vulnerability-scan.yml"
