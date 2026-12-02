@@ -22,7 +22,6 @@ from temporalio.client import Client
 
 from application_sdk.app.base import App
 from application_sdk.app.entrypoint import entrypoint
-from application_sdk.handler import service as svc_module
 from application_sdk.handler.service import create_app_handler_service
 from tests.unit.handler._service_support import (
     _RoutingInput,
@@ -33,20 +32,17 @@ from tests.unit.handler._service_support import (
 
 @pytest.fixture
 def connect() -> Iterator[AsyncMock]:
-    """Patch temporalio's ``Client.connect`` and reset the cached client.
+    """Patch temporalio's ``Client.connect``.
 
-    The connect succeeds with a client whose ``start_workflow`` fails, so the
+    Each service caches its own client, so there is nothing to reset. The
+    connect succeeds with a client whose ``start_workflow`` fails, so the
     positive control fails fast instead of waiting out the connect retries.
     """
-    svc_module._temporal_client = None
-    svc_module._handler_auth_manager = None
     client = MagicMock(spec=Client)
     client.start_workflow = AsyncMock(side_effect=RuntimeError("no Temporal here"))
     mock = AsyncMock(return_value=client)
     with patch.object(Client, "connect", new=mock):
         yield mock
-    svc_module._temporal_client = None
-    svc_module._handler_auth_manager = None
 
 
 def _service():

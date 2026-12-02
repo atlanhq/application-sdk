@@ -36,23 +36,12 @@ from application_sdk.handler.contracts import (
 
 
 @pytest.fixture(autouse=True)
-def _reset_service_globals():
-    """Reset handler service module globals and infrastructure context before/after each test."""
-    from application_sdk.handler import service as svc
+def _reset_infrastructure():
+    """Clear the infrastructure context before and after each test."""
     from application_sdk.infrastructure import clear_infrastructure
 
-    svc._temporal_client = None
-    svc._workflow_config = svc.WorkflowClientConfig()
-    svc._secret_store = None
-    svc._storage = None
     clear_infrastructure()
-
     yield
-
-    svc._temporal_client = None
-    svc._workflow_config = svc.WorkflowClientConfig()
-    svc._secret_store = None
-    svc._storage = None
     clear_infrastructure()
 
 
@@ -390,7 +379,7 @@ async def trivial_workflow_app(temporal_client, task_queue, reregister_app):
         task_queue=task_queue,
     )
     # Inject the already-connected client to avoid a second connection
-    svc._temporal_client = temporal_client
+    svc._service_state(app).temporal_client = temporal_client
 
     return app, TrivialApp
 
@@ -420,7 +409,7 @@ async def long_running_workflow_app(temporal_client, task_queue, reregister_app)
         temporal_host="localhost:7233",
         task_queue=task_queue,
     )
-    svc._temporal_client = temporal_client
+    svc._service_state(app).temporal_client = temporal_client
 
     return app
 
@@ -523,7 +512,7 @@ async def credential_wf_client(temporal_client, task_queue, reregister_app):
         temporal_host="localhost:7233",
         task_queue=task_queue,
     )
-    svc._temporal_client = temporal_client
+    svc._service_state(app).temporal_client = temporal_client
 
     return app
 
@@ -653,7 +642,7 @@ async def multi_route_wf_client(temporal_client, task_queue, reregister_app):
         temporal_host="localhost:7233",
         task_queue=task_queue,
     )
-    svc._temporal_client = temporal_client
+    svc._service_state(app).temporal_client = temporal_client
 
     async with httpx.AsyncClient(
         transport=httpx.ASGITransport(app=app), base_url="http://test"
