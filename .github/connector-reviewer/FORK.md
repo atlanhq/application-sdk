@@ -15,12 +15,12 @@ can be ported knowingly. Update it in the same change as any new difference.
 | application-sdk `main` when the copy was made | `3dbd51f96589897bb17b1d50a22c580232476d98` |
 | Last commit that touched `.github/scripts/lens/` | `d5a10fc5dc3bc22e32ee450d31c09602f87e7412` |
 | Last commit that touched `.github/lens/config.toml` | `ebed442eed361a72d3ea25f4e72ebb655b60be14` |
-| Last commit that touched `.github/scripts/tests/test_lens.py` | `d58a4f90da6bd3deddcdc6abae111669a02890ce` |
+| Last commit that touched `.github/scripts/tests/test_lens.py` (split into `test_lens_*.py`, `_lens_support.py` and `_lens_fixtures.py` by FND-5651) | `d58a4f90da6bd3deddcdc6abae111669a02890ce` |
 
 To see what lens changed since the fork:
 
 ```bash
-git log 3dbd51f96589897bb17b1d50a22c580232476d98..origin/main -- .github/scripts/lens .github/lens .github/scripts/tests/test_lens.py
+git log 3dbd51f96589897bb17b1d50a22c580232476d98..origin/main -- .github/scripts/lens .github/lens .github/scripts/tests/test_lens.py '.github/scripts/tests/test_lens_*.py' '.github/scripts/tests/_lens_*.py'
 ```
 
 ## What was copied
@@ -30,6 +30,11 @@ git log 3dbd51f96589897bb17b1d50a22c580232476d98..origin/main -- .github/scripts
 | `.github/scripts/lens/` | `.github/scripts/connector_reviewer/` |
 | `.github/lens/config.toml` | `.github/connector-reviewer/config.toml` |
 | `.github/scripts/tests/test_lens.py` | `.github/scripts/tests/test_connector_reviewer.py` |
+
+FND-5651 split both test modules by area: `test_lens_<area>.py` and
+`test_connector_reviewer_<area>.py`, with what several of them share in
+`_lens_support.py` / `_connector_reviewer_support.py` and the shared fixtures in
+`_lens_fixtures.py` / `_connector_reviewer_fixtures.py`.
 
 Not copied: `.github/lens/rules.toml`, `.github/lens/cards/`, `.github/workflows/lens.yml`.
 There is no connector-reviewer workflow yet, so nothing triggers this package.
@@ -613,7 +618,7 @@ computed in code (`gate.py`).
 | Resync | A resync pull request is still exempt (`exempt.py`), with no gate check. Under `/review force` it is reviewed, and a resync whose files match the render raises no gate finding. |
 | The fact file | Read as untrusted data (`gate.load_fact`): schema 1, a 40-hex head, a release version, at most 100 plain repo-relative paths (no `.`, `..`, empty or absolute segment), both the mismatch and the unchecked maps present (a fact without them is unusable, never all clean), a mismatch only on a listed gate file and of a known kind, a diff cut at 2,000 characters, a reason stripped to plain characters. |
 
-Tests: `test_connector_reviewer.py` (the gate section at its end: the ref, the
+Tests: `test_connector_reviewer_gate.py` and `test_connector_reviewer_gate_fallback.py` (the ref, the
 pin, the isolated install, a check that cannot be made, the fact's validation,
 one finding per changed mismatched file, deletion and rename, head and version
 binding, `reconcile`, a two-round review, a forced resync, recheck refused, a

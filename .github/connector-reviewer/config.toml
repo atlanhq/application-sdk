@@ -108,7 +108,7 @@ resync_bots = ["atlan-conformance-sync[bot]"]
 version_bump_branches = ["bump-version"]
 # What `atlan-application-sdk-conformance bootstrap` writes, removes or merges into in a
 # connector repo. A managed workflow is named one by one, so the app's own workflows are
-# not covered. test_connector_reviewer.py reads the destination lists out of
+# not covered. test_connector_reviewer_triage_exempt.py reads the destination lists out of
 # packages/conformance/conformance/bootstrap/render.py and fails when one is missing here.
 bootstrap_managed = [
   ".github/workflows/conformance.yaml",

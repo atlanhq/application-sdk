@@ -25,7 +25,7 @@ few structural facts about the file, not on anyone remembering them:
 * no PAT is referenced anywhere;
 * the run report is uploaded even when the review fails.
 
-lens has the same guards for `lens.yml` in `test_lens.py`. They were not copied
+lens has the same guards for `lens.yml` in `test_lens_*.py`. They were not copied
 with the fork because the fork ships no workflow; this file brings them back
 for the workflow that runs it.
 """
