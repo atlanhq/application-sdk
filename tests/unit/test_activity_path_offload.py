@@ -160,11 +160,7 @@ class TestCleanupStorageListing:
             )
             try:
                 with (
-                    mock.patch(
-                        "application_sdk.storage.ops._resolve_store",
-                        return_value=store,
-                    ),
-                    mock.patch("application_sdk.storage.ops.delete", _delete),
+                    mock.patch("application_sdk.storage._app_tasks.delete", _delete),
                     mock.patch("obstore.list", side_effect=_list),
                 ):
                     with probe.bound():

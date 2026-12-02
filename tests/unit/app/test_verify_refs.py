@@ -81,7 +81,7 @@ class TestVerifyRefs:
         refs = [_ref(e) for e in ("database", "schema", "table", "column")]
 
         with mock.patch(
-            "application_sdk.storage.ops._exists_confirmed",
+            "application_sdk.storage._app_tasks._exists_confirmed",
             new_callable=mock.AsyncMock,
             return_value=True,
         ) as head:
@@ -109,7 +109,8 @@ class TestVerifyRefs:
 
         with (
             mock.patch(
-                "application_sdk.storage.ops._exists_confirmed", side_effect=_exists
+                "application_sdk.storage._app_tasks._exists_confirmed",
+                side_effect=_exists,
             ),
             mock.patch(
                 "application_sdk.storage.batch.list_keys",
@@ -138,7 +139,7 @@ class TestVerifyRefs:
 
         with (
             mock.patch(
-                "application_sdk.storage.ops._exists_confirmed",
+                "application_sdk.storage._app_tasks._exists_confirmed",
                 new_callable=mock.AsyncMock,
                 return_value=True,
             ) as head,
@@ -157,7 +158,7 @@ class TestVerifyRefs:
 
         with (
             mock.patch(
-                "application_sdk.storage.ops._exists_confirmed",
+                "application_sdk.storage._app_tasks._exists_confirmed",
                 new_callable=mock.AsyncMock,
                 return_value=True,
             ),
@@ -217,7 +218,7 @@ class TestVerifyRefs:
                 return_value=[f"{PREFIX}/table/only.json"],
             ) as listing,
             mock.patch(
-                "application_sdk.storage.ops._exists_confirmed",
+                "application_sdk.storage._app_tasks._exists_confirmed",
                 new_callable=mock.AsyncMock,
             ) as head,
         ):
@@ -239,7 +240,7 @@ class TestVerifyRefs:
                 return_value=[f"{PREFIX}/table/{i}.json" for i in range(2)],
             ) as listing,
             mock.patch(
-                "application_sdk.storage.ops._exists_confirmed",
+                "application_sdk.storage._app_tasks._exists_confirmed",
                 new_callable=mock.AsyncMock,
             ) as head,
         ):
@@ -326,7 +327,7 @@ class TestVerifyRefs:
         app = _make_app()
 
         with mock.patch(
-            "application_sdk.storage.ops._exists_confirmed",
+            "application_sdk.storage._app_tasks._exists_confirmed",
             new_callable=mock.AsyncMock,
             return_value=True,
         ) as head:
@@ -342,7 +343,7 @@ class TestVerifyRefs:
         app = _make_app(upstream=upstream)
 
         with mock.patch(
-            "application_sdk.storage.ops._exists_confirmed",
+            "application_sdk.storage._app_tasks._exists_confirmed",
             new_callable=mock.AsyncMock,
             return_value=True,
         ) as head:
@@ -355,7 +356,7 @@ class TestVerifyRefs:
         app = _make_app(upstream=upstream)
 
         with mock.patch(
-            "application_sdk.storage.ops._exists_confirmed",
+            "application_sdk.storage._app_tasks._exists_confirmed",
             new_callable=mock.AsyncMock,
             return_value=True,
         ) as head:
@@ -369,7 +370,8 @@ class TestVerifyRefs:
         app = _make_app()
 
         with mock.patch(
-            "application_sdk.storage.ops._exists_confirmed", new_callable=mock.AsyncMock
+            "application_sdk.storage._app_tasks._exists_confirmed",
+            new_callable=mock.AsyncMock,
         ) as head:
             out = await app.verify_refs(VerifyRefsInput(refs=[], prefix=PREFIX))
 
@@ -395,7 +397,7 @@ class TestVerifyRefsFeedsTheStallWatchdog:
         refs = [_ref(e) for e in ("database", "schema", "table", "column")]
 
         with mock.patch(
-            "application_sdk.storage.ops._exists_confirmed",
+            "application_sdk.storage._app_tasks._exists_confirmed",
             new_callable=mock.AsyncMock,
             return_value=True,
         ):
@@ -412,7 +414,7 @@ class TestVerifyRefsFeedsTheStallWatchdog:
 
         with (
             mock.patch(
-                "application_sdk.storage.ops._exists_confirmed",
+                "application_sdk.storage._app_tasks._exists_confirmed",
                 new_callable=mock.AsyncMock,
                 return_value=False,
             ),
