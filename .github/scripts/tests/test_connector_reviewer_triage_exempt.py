@@ -489,14 +489,63 @@ def test_a_resync_near_miss_is_reviewed(near_miss):
     assert _kind(**(given | near_miss)) is None
 
 
-def test_a_version_bump_branch_is_exempt_and_still_needs_gate_check():
-    found = _classify(
-        head_ref="bump-version-2.4.1", author="atlan-connectivity-release-train[bot]"
-    )
+BUMP_FILES = ["pyproject.toml", "uv.lock", "CHANGELOG.md"]
+# What release-version-bump.yaml produces: the fleet App opens it, atlan-ci commits.
+BUMP_PR = {
+    "author": FLEET,
+    "head_ref": "bump-version-main",
+    "commit_authors": ["atlan-ci"],
+    "paths": BUMP_FILES,
+}
+
+
+def test_the_release_bump_is_exempt_and_still_needs_gate_check():
+    found = _classify(**BUMP_PR)
     assert found is not None and found.kind == exempt_mod.VERSION_BUMP
     assert "/gate-check" in found.reminder
-    assert _kind(head_ref="feature/bump-version") is None  # a prefix, not a substring
-    assert _kind(head_ref="bump") is None
+    assert FLEET in found.why and "bump-version-main" in found.why
+    # A changelog-only or lock-only bump is still the bump.
+    assert _kind(**(BUMP_PR | {"paths": ["CHANGELOG.md"]})) == exempt_mod.VERSION_BUMP
+
+
+def test_a_hand_made_bump_version_branch_with_code_is_reviewed():
+    """FND-5648: the branch name alone exempted any pull request, and the release
+    gate passed it without a review."""
+    probe = {
+        "author": "some-dev",
+        "head_ref": "bump-version-hotfix",
+        "commit_authors": ["some-dev"],
+        "paths": ["app/handler.py", "app/clients/sql.py"],
+    }
+    assert _kind(**probe) is None
+    assert _kind(**(probe | {"head_ref": "feature/x"})) is None
+
+
+@pytest.mark.parametrize(
+    "near_miss",
+    [
+        # A person opened it, even with only the three files.
+        {"author": "some-dev", "commit_authors": ["some-dev"]},
+        {"author": "some-dev"},
+        # A person pushed a commit onto the bot's branch.
+        {"commit_authors": ["atlan-ci", "some-dev"]},
+        # A commit GitHub could not attribute, or authors not known.
+        {"commit_authors": ["atlan-ci", ""]},
+        {"commit_authors": []},
+        # The bot's branch carrying anything beyond the version, lock and changelog.
+        {"paths": [*BUMP_FILES, "app/handler.py"]},
+        {"paths": [*BUMP_FILES, "contract/PklProject"]},
+        {"paths": ["packages/x/pyproject.toml"]},  # exact paths, not a basename
+        {"paths": []},
+        # Another bot is not the release bump.
+        {"author": RENOVATE, "commit_authors": [RENOVATE]},
+        # The bump shape off a bump-version branch.
+        {"head_ref": "feature/bump-version"},  # a prefix, not a substring
+        {"head_ref": "bump"},
+    ],
+)
+def test_a_version_bump_near_miss_is_reviewed(near_miss):
+    assert _kind(**(BUMP_PR | near_miss)) is None
 
 
 @pytest.mark.parametrize(
@@ -535,9 +584,12 @@ def test_the_exempt_lists_come_from_the_config(tmp_path: Path):
     assert shipped.exempt == exempt_mod.ExemptConfig()  # the file and the code agree
     assert shipped.exempt.dependency_bots == [FLEET, RENOVATE, "dependabot[bot]"]
     assert shipped.exempt.resync_bots == [RESYNC]
+    assert shipped.exempt.version_bump_bots == [FLEET, "atlan-ci"]
+    assert shipped.exempt.version_bump_files == BUMP_FILES
     (tmp_path / "config.toml").write_text(
         '[exempt]\ndependency_bots = ["my-bot[bot]"]\ndependency_branches = ["deps/"]\n'
         'resync_bots = []\nbootstrap_managed = ["managed/**"]\nversion_bump_branches = ["release/"]\n'
+        'version_bump_bots = ["my-bot[bot]"]\nversion_bump_files = ["VERSION"]\n'
     )
     cfg = load_config(tmp_path).exempt
     mine = {"author": "my-bot[bot]", "commit_authors": ["my-bot[bot]"], "cfg": cfg}
@@ -548,8 +600,10 @@ def test_the_exempt_lists_come_from_the_config(tmp_path: Path):
         )
         is None
     )
-    assert _kind(head_ref="release/1.2", cfg=cfg) == exempt_mod.VERSION_BUMP
-    assert _kind(head_ref="bump-version-1", cfg=cfg) is None
+    bump = mine | {"paths": ["VERSION"]}
+    assert _kind(head_ref="release/1.2", **bump) == exempt_mod.VERSION_BUMP
+    assert _kind(head_ref="bump-version-1", **bump) is None
+    assert _kind(**(BUMP_PR | {"cfg": cfg})) is None
     assert exempt_mod.is_managed("managed/a/b.txt", cfg) and not exempt_mod.is_managed(
         "CLAUDE.md", cfg
     )
@@ -673,9 +727,26 @@ def test_an_exempt_pull_request_costs_no_model_call_and_is_green(repo: Path):
     assert script.requests == [] and "not reviewed · exempt: docs only" in gh.posted[-1]
 
 
+def _bump_pr() -> Any:
+    diff = (
+        "diff --git a/pyproject.toml b/pyproject.toml\n--- a/pyproject.toml\n"
+        '+++ b/pyproject.toml\n@@ -1 +1 @@\n-version = "1.2.2"\n+version = "1.2.3"\n'
+        "diff --git a/CHANGELOG.md b/CHANGELOG.md\n--- a/CHANGELOG.md\n"
+        "+++ b/CHANGELOG.md\n@@ -1 +1,2 @@\n+## 1.2.3\n # Changelog\n"
+    )
+    gh = fake_github(
+        diffs={("b0", "h1"): diff},
+        files={
+            ("pyproject.toml", "h1"): 'version = "1.2.3"\n',
+            ("CHANGELOG.md", "h1"): "## 1.2.3\n# Changelog\n",
+        },
+    )
+    gh.author, gh.head_ref, gh.commit_authors = FLEET, "bump-version-main", ["atlan-ci"]
+    return gh
+
+
 def test_a_version_bump_summary_reminds_that_it_needs_gate_check(repo: Path):
-    gh = fake_github()
-    gh.head_ref = "bump-version-1.2.3"
+    gh = _bump_pr()
     res = run(
         gh=gh,
         number=1,
@@ -690,8 +761,10 @@ def test_a_version_bump_summary_reminds_that_it_needs_gate_check(repo: Path):
 
 
 def test_force_reviews_an_exempt_pull_request_and_it_is_never_exempt_again(repo: Path):
+    # A dependency bot's pull request: exempt with the code DIFF, so the forced
+    # review has something to find.
     gh = fake_github()
-    gh.head_ref = "bump-version-1.2.3"
+    gh.author, gh.head_ref, gh.commit_authors = RENOVATE, "renovate/x", [RENOVATE]
     cfg = cfg_for(repo)
     first = run(
         gh=gh,

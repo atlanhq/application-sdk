@@ -50,6 +50,13 @@ DEPENDENCY_FILES = (
 )
 RESYNC_BOTS = ("atlan-conformance-sync[bot]",)
 VERSION_BUMP_BRANCHES = ("bump-version",)
+# The release bump (.github/workflows/release-version-bump.yaml): the fleet App
+# opens the pull request and the atlan-ci machine user writes its one commit,
+# which changes only these three files. A branch name anyone can choose is not
+# enough: a person's `bump-version-*` branch, or the bot's branch carrying any
+# other file or anyone else's commit, is reviewed (FND-5648).
+VERSION_BUMP_BOTS = ("atlan-app-fleet[bot]", "atlan-ci")
+VERSION_BUMP_FILES = ("pyproject.toml", "uv.lock", "CHANGELOG.md")
 # What `atlan-application-sdk-conformance bootstrap` writes, removes or merges
 # into in a connector repo (packages/conformance/conformance/bootstrap:
 # render.py for the lists, command.py for the single files). A workflow is
@@ -140,6 +147,12 @@ class ExemptConfig:
     version_bump_branches: list[str] = field(
         default_factory=lambda: list(VERSION_BUMP_BRANCHES)
     )
+    version_bump_bots: list[str] = field(
+        default_factory=lambda: list(VERSION_BUMP_BOTS)
+    )
+    version_bump_files: list[str] = field(
+        default_factory=lambda: list(VERSION_BUMP_FILES)
+    )
 
 
 @dataclass(frozen=True)
@@ -213,10 +226,18 @@ def classify(
             f"opened by {author}, every commit is the resync bot's, and all "
             f"{len(paths)} changed file(s) are managed by the SDK bootstrap",
         )
-    if head_ref.startswith(tuple(cfg.version_bump_branches)):
+    if (
+        author in cfg.version_bump_bots
+        and head_ref.startswith(tuple(cfg.version_bump_branches))
+        and by
+        and by <= set(cfg.version_bump_bots)
+        and paths
+        and all(p in cfg.version_bump_files for p in paths)
+    ):
         return Exemption(
             VERSION_BUMP,
-            f"the branch `{head_ref}` is a version bump",
+            f"opened by {author} on `{head_ref}`, every commit is the release bump's, "
+            f"and all {len(paths)} changed file(s) are the version, lock and changelog",
             reminder="It still needs `/gate-check` before it can merge.",
         )
     if paths and all(_docs(p) for p in paths):
