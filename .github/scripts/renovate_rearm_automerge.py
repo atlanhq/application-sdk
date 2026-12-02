@@ -3,7 +3,7 @@
 
 Reads what the Renovate dashboard scanner already produced, and acts on one
 classification: ``automerge_not_armed``. ``renovate-dashboard.yaml`` runs this
-hourly, right after the scanner has written ``repos/<slug>.json``.
+every four hours, right after the scanner has written ``repos/<slug>.json``.
 
 Why this exists
 ---------------
@@ -71,10 +71,10 @@ NOT_ARMED = "automerge_not_armed"
 MAX_EJECTIONS = 3
 
 # Re-arms attempted per run. Each costs two GraphQL calls against the fleet
-# App's hourly budget, the same budget the Renovate sweep needs. A normal hour
+# App's hourly budget, the same budget the Renovate sweep needs. A normal run
 # has zero to a handful of candidates; a release fan-out that ejected the fleet
-# can have dozens, and those drain over the next few hourly runs (see
-# select_batch for why they drain rather than repeat).
+# can have dozens, and those drain over the next few runs (see select_batch for
+# why they drain rather than repeat).
 DEFAULT_MAX_REARMS = 25
 
 _PR_STATE_QUERY = """
@@ -234,8 +234,11 @@ def select_batch(found: list[Candidate], cap: int, run_index: int) -> list[Candi
     early in the sorted list would take every slot every hour and nothing after
     them would ever be reached. Moving the window by ``cap`` each run reaches
     every candidate within ``ceil(len(found) / cap)`` runs, with no state to
-    keep between runs. ``run_index`` is the hour, so consecutive hourly runs get
-    consecutive windows.
+    keep between runs, provided ``run_index`` goes up by one per run. The
+    workflow passes ``github.run_number`` for that reason (FND-5745): the epoch
+    hour it used to be steps by four on a four-hourly cron, and ``4 * cap`` is a
+    multiple of ``len(found)`` often enough (50 or 100 candidates at cap 25)
+    that the window would never move.
     """
     if cap <= 0 or not found:
         return []
@@ -341,6 +344,16 @@ def main(
     parser.add_argument(
         "--dry-run", action="store_true", help="report what would be armed"
     )
+    parser.add_argument(
+        "--run-index",
+        type=_non_negative_int,
+        default=None,
+        help=(
+            "a number that goes up by one each run, which moves the per-run "
+            "window (see select_batch); the workflow passes github.run_number. "
+            "Defaults to the epoch hour."
+        ),
+    )
     args = parser.parse_args(argv)
 
     token = os.environ.get("GH_TOKEN", "")
@@ -349,6 +362,8 @@ def main(
         return 2
 
     found = candidates(args.out_dir)
+    if run_index is None:
+        run_index = args.run_index
     if run_index is None:
         run_index = int(time.time() // 3600)
     todo = select_batch(found, args.max_rearms, run_index)

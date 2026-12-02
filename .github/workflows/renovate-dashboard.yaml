@@ -23,7 +23,7 @@
 #     Scans only the specified repo. Skips fleet.json and fleet history so a
 #     partial scan never overwrites the full-fleet aggregate. Manual use only.
 #
-# HOURLY, NOT PUSH-BASED. renovate-auto-approve-reusable.yml used to dispatch a
+# EVERY FOUR HOURS, NOT PUSH-BASED. renovate-auto-approve-reusable.yml used to dispatch a
 # single-repo run after every gate evaluation. The caller fires on four
 # workflow_run completions per Renovate push, and rebaseWhen=behind-base-branch
 # re-pushes every open Renovate PR whenever one merges, so a fleet sweep turned
@@ -31,8 +31,14 @@
 # against the atlan-app-fleet installation, the same hourly budget the Renovate
 # sweep itself needs (a sweep ran out of it at exactly that point). One
 # full-fleet run is ~85 REST + tens of GraphQL points, a fixed cost that no
-# longer scales with PR churn. The price is up to an hour of staleness;
-# dispatch this workflow by hand when you need it fresher.
+# longer scales with PR churn.
+#
+# It ran hourly until FND-5745. Renovate only changes the fleet once per 4-hour
+# sweep, so three runs in four re-read the same state, at ~15 minutes and ~2,500
+# runner-minutes a week. The hourly runs also tripped the secondary rate limit
+# on the same App installation they were scheduled to protect. The price is up
+# to four hours of staleness; dispatch this workflow by hand when you need it
+# fresher.
 #
 # :20 past, not :00: renovate.yaml sweeps at 0 */4 and takes ~15 minutes, so
 # :20 publishes that sweep's results instead of racing it for the budget.
@@ -40,7 +46,7 @@ name: Update Renovate Dashboard
 
 on:
   schedule:
-    - cron: "20 * * * *" # hourly, after the 0 */4 Renovate sweep settles
+    - cron: "20 */4 * * *" # after each 0 */4 Renovate sweep settles
   workflow_dispatch:
     inputs:
       repo:
@@ -146,6 +152,20 @@ jobs:
             --modes-out /tmp/renovate-repo-modes.json \
             --fail-on-empty
 
+      # Merged PRs from closed days do not change, and re-reading 30 days of
+      # them was most of the run (FND-5745). renovate_fleet_scan.py fetches
+      # only the last two days plus any missing day, and prunes the directory
+      # to the current 30-day range. Restore and save are separate steps so a
+      # later alarm failing the job still saves the cache. Full-fleet runs only:
+      # a single-repo scan is a manual one-off with nothing to reuse.
+      - name: Restore merged-PR cache
+        if: inputs.repo == ''
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/renovate-merged-cache
+          key: renovate-merged-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: renovate-merged-
+
       - name: Gather Renovate PR data
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
@@ -172,10 +192,18 @@ jobs:
             --open-dir /tmp/renovate-input/open \
             --merged-dir /tmp/renovate-input/merged \
             --known-repos-file /tmp/renovate-known-repos.json \
-            --repo-modes-file /tmp/renovate-repo-modes.json
+            --repo-modes-file /tmp/renovate-repo-modes.json \
+            --merged-cache-dir /tmp/renovate-merged-cache
 
           echo "Open PR files:   $(ls /tmp/renovate-input/open   | wc -l)"
           echo "Merged PR files: $(ls /tmp/renovate-input/merged | wc -l)"
+
+      - name: Save merged-PR cache
+        if: inputs.repo == ''
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: /tmp/renovate-merged-cache
+          key: renovate-merged-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -253,10 +281,14 @@ jobs:
       - name: Re-arm auto-merge on green PRs that lost it
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
+          # run_number, not the clock: the batch window has to move by one
+          # each run, and the epoch hour steps by four on this cron.
           python3 .github/scripts/renovate_rearm_automerge.py \
-            --out-dir /tmp/renovate-output
+            --out-dir /tmp/renovate-output \
+            --run-index "$RUN_NUMBER"
 
       # Last, and deliberately after the deploy: this step can fail the job, and
       # a dashboard that stops publishing because it found something to report

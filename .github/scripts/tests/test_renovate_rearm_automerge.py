@@ -8,6 +8,7 @@ only write this script makes, so most tests assert on whether it was sent.
 from __future__ import annotations
 
 import json
+from pathlib import Path
 
 import pytest
 import renovate_rearm_automerge as rearm
@@ -209,7 +210,7 @@ def test_graphql_errors_on_state_query_do_not_write() -> None:
     assert gh.mutations == []
 
 
-def test_candidates_selects_only_not_armed(tmp_path) -> None:
+def test_candidates_selects_only_not_armed(tmp_path: Path) -> None:
     _write_repo_report(
         tmp_path,
         "app-one",
@@ -223,7 +224,9 @@ def test_candidates_selects_only_not_armed(tmp_path) -> None:
     ]
 
 
-def test_candidates_survives_bad_reports(tmp_path, capsys) -> None:
+def test_candidates_survives_bad_reports(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     repos = tmp_path / "repos"
     repos.mkdir()
     (repos / "broken.json").write_text("{not json", encoding="utf-8")
@@ -236,11 +239,13 @@ def test_candidates_survives_bad_reports(tmp_path, capsys) -> None:
     assert "repo report without a repo: norepo.json" in err
 
 
-def test_candidates_missing_dir_is_empty(tmp_path) -> None:
+def test_candidates_missing_dir_is_empty(tmp_path: Path) -> None:
     assert rearm.candidates(str(tmp_path / "absent")) == []
 
 
-def test_main_caps_per_run_and_exits_zero(tmp_path, monkeypatch, capsys) -> None:
+def test_main_caps_per_run_and_exits_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setenv("GH_TOKEN", "t")
     _write_repo_report(tmp_path, "app-one", [_pr(n) for n in range(1, 6)])
     gh = FakeGitHub()
@@ -253,7 +258,7 @@ def test_main_caps_per_run_and_exits_zero(tmp_path, monkeypatch, capsys) -> None
 
 
 def test_main_warns_but_passes_on_errors_and_ejection_cap(
-    tmp_path, monkeypatch, capsys
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("GH_TOKEN", "t")
     _write_repo_report(tmp_path, "app-one", [_pr(1)])
@@ -269,7 +274,9 @@ def test_main_warns_but_passes_on_errors_and_ejection_cap(
     assert "::warning::could not re-arm atlanhq/app-one#1" in capsys.readouterr().out
 
 
-def test_main_requires_a_token_unless_dry_run(tmp_path, monkeypatch) -> None:
+def test_main_requires_a_token_unless_dry_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.delenv("GH_TOKEN", raising=False)
     _write_repo_report(tmp_path, "app-one", [_pr(1)])
     assert rearm.main(["--out-dir", str(tmp_path)], post=FakeGitHub()) == 2
@@ -310,7 +317,9 @@ def test_permission_403_stays_a_plain_error() -> None:
     assert rearm.rearm("t", _CANDIDATE, post=gh).outcome is rearm.Outcome.ERROR
 
 
-def test_main_stops_the_run_on_a_rate_limit(tmp_path, monkeypatch, capsys) -> None:
+def test_main_stops_the_run_on_a_rate_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setenv("GH_TOKEN", "t")
     _write_repo_report(tmp_path, "app-one", [_pr(n) for n in range(1, 6)])
     gh = FakeGitHub(raise_on="state", raise_message=_SECONDARY_403)
@@ -321,7 +330,9 @@ def test_main_stops_the_run_on_a_rate_limit(tmp_path, monkeypatch, capsys) -> No
     assert "rate limit hit; stopping with 4 PR(s) left for the next run" in out
 
 
-def test_main_keeps_going_past_a_permission_error(tmp_path, monkeypatch) -> None:
+def test_main_keeps_going_past_a_permission_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("GH_TOKEN", "t")
     _write_repo_report(tmp_path, "app-one", [_pr(n) for n in range(1, 4)])
     gh = FakeGitHub(raise_on="enable", raise_message="Resource not accessible")
@@ -359,7 +370,9 @@ def test_select_batch_sizes(n, cap, expected) -> None:
     assert len(rearm.select_batch(_cands(n), cap, 7)) == expected
 
 
-def test_negative_max_rearms_is_rejected(tmp_path, monkeypatch, capsys) -> None:
+def test_negative_max_rearms_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setenv("GH_TOKEN", "t")
     gh = FakeGitHub()
     with pytest.raises(SystemExit) as exc:
@@ -372,3 +385,39 @@ def test_negative_max_rearms_is_rejected(tmp_path, monkeypatch, capsys) -> None:
 @pytest.mark.skipif(_BlockingReason is None, reason="conformance not importable")
 def test_not_armed_literal_matches_the_classifier() -> None:
     assert rearm.NOT_ARMED == _BlockingReason.AUTOMERGE_NOT_ARMED.value
+
+
+def test_a_four_hour_step_in_run_index_would_pin_the_window() -> None:
+    """Why the workflow passes github.run_number, not the epoch hour (FND-5745).
+
+    On a four-hourly cron the epoch hour steps by four. With 50 candidates at
+    cap 25 every such run starts at the same offset, so half the fleet's
+    not-armed PRs would never be reached.
+    """
+    found = _cands(50)
+    hour = 493_000  # any epoch hour; only the step matters
+    starts = {rearm.select_batch(found, 25, hour + 4 * k)[0].number for k in range(4)}
+    assert starts == {0}
+    by_run_number = {rearm.select_batch(found, 25, k)[0].number for k in range(2)}
+    assert by_run_number == {0, 25}
+
+
+def test_run_index_flag_moves_the_window(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GH_TOKEN", "t")
+    _write_repo_report(tmp_path, "app-one", [_pr(n) for n in range(1, 5)])
+    handled: list[list[int]] = []
+    for run in ("0", "1"):
+        gh = FakeGitHub()
+        argv = ["--out-dir", str(tmp_path), "--max-rearms", "2", "--run-index", run]
+        assert rearm.main(argv, post=gh) == 0
+        handled.append(
+            sorted(
+                c["variables"]["number"]
+                for c in gh.calls
+                if "enablePullRequestAutoMerge" not in c["query"]
+            )
+        )
+    assert handled[0] != handled[1]
+    assert sorted(handled[0] + handled[1]) == [1, 2, 3, 4]

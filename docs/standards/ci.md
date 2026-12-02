@@ -1864,10 +1864,10 @@ committer `sign-bot-commits` sets, or add a lane with a different author, add
 the new email to `gitIgnoredAuthors` in the same change.
 
 A lane can stall in other ways too. `renovate_stale_lock_alarm.py` runs last in
-`renovate-dashboard.yaml` and fails the hourly run when a lock-maintenance PR in
+`renovate-dashboard.yaml` and fails the scheduled run when a lock-maintenance PR in
 this repo is 7 or more days old, whatever the cause. Stale lock PRs in other
 repos are listed and warned on but never fail the run, because their repos own
-them and an hourly job that is always red stops being read. A run with no scan
+them and a scheduled job that is always red stops being read. A run with no scan
 report for this repo also fails, so a scan that dropped it does not pass for a
 healthy lane.
 

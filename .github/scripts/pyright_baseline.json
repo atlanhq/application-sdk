@@ -3,7 +3,7 @@
   "pyright_version": "1.1.414",
   "totals": {
     "error": 258,
-    "warning": 5002
+    "warning": 4929
   },
   "files": {
     ".github/scripts/_gh_refs.py": {
@@ -241,7 +241,7 @@
     },
     ".github/scripts/renovate_fleet_scan.py": {
       "warning:reportGeneralTypeIssues": 1,
-      "warning:reportUnknownMemberType": 66
+      "warning:reportUnknownMemberType": 65
     },
     ".github/scripts/renovate_reap_refused_locks.py": {
       "error:reportArgumentType": 4,
@@ -606,7 +606,7 @@
     },
     ".github/scripts/tests/test_renovate_fleet_scan.py": {
       "error:reportArgumentType": 1,
-      "warning:reportUnknownMemberType": 167
+      "warning:reportUnknownMemberType": 114
     },
     ".github/scripts/tests/test_renovate_pkl_sync.py": {
       "warning:reportUnknownMemberType": 109
@@ -618,7 +618,7 @@
     },
     ".github/scripts/tests/test_renovate_rearm_automerge.py": {
       "error:reportOptionalMemberAccess": 1,
-      "warning:reportUnknownMemberType": 65
+      "warning:reportUnknownMemberType": 46
     },
     ".github/scripts/tests/test_renovate_rebase_conflicted.py": {
       "warning:reportUnknownMemberType": 6

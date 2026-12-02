@@ -6,8 +6,11 @@ import email.message
 import inspect
 import io
 import json
+import re
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
+import pytest
 import renovate_fleet_scan as rfs
 from _frozen_clock import freeze_clock
 
@@ -147,7 +150,9 @@ def test_fetch_all_prs_raises_when_search_api_cap_truncates_results():
         assert "cap" in str(exc).lower()
 
 
-def test_fetch_all_prs_tolerates_a_count_that_drifted_during_pagination(capsys):
+def test_fetch_all_prs_tolerates_a_count_that_drifted_during_pagination(
+    capsys: pytest.CaptureFixture[str],
+):
     # issueCount is measured once, on the first page, while the walk takes
     # minutes. A PR merging in between leaves the count one ahead of what came
     # back — nothing is missing. Observed live 2026-08-30: a scheduled run died
@@ -273,7 +278,6 @@ def test_normalize_open_pr_full_shape():
         "headRefName": "renovate/foo-2.x",
         "labels": [{"name": "update:minor"}],
         "mergeable": "MERGEABLE",
-        "reviewDecision": "APPROVED",
         "autoMergeEnabled": True,
         "statusCheckRollup": [],
         "files": [{"path": "uv.lock"}],
@@ -384,20 +388,20 @@ def test_slug_for():
     assert rfs.slug_for("atlanhq/atlan-mysql-app") == "atlanhq_atlan-mysql-app"
 
 
-def test_write_repo_files_writes_empty_list_for_known_repo_with_no_prs(tmp_path):
+def test_write_repo_files_writes_empty_list_for_known_repo_with_no_prs(tmp_path: Path):
     rfs.write_repo_files({}, tmp_path, known_repos=["atlanhq/quiet-repo"])
     written = json.loads((tmp_path / "atlanhq_quiet-repo.json").read_text())
     assert written == []
 
 
-def test_write_repo_files_writes_grouped_data(tmp_path):
+def test_write_repo_files_writes_grouped_data(tmp_path: Path):
     grouped = {"atlanhq/busy-repo": [{"number": 1}]}
     rfs.write_repo_files(grouped, tmp_path, known_repos=["atlanhq/busy-repo"])
     written = json.loads((tmp_path / "atlanhq_busy-repo.json").read_text())
     assert written == [{"number": 1}]
 
 
-def test_write_repo_files_falls_back_to_grouped_with_no_scope(tmp_path):
+def test_write_repo_files_falls_back_to_grouped_with_no_scope(tmp_path: Path):
     # No known_repos at all (the file was absent) can only mean "whatever the
     # search found" — there is no other scope available to honour.
     grouped = {"atlanhq/surprise-repo": [{"number": 7}]}
@@ -406,7 +410,7 @@ def test_write_repo_files_falls_back_to_grouped_with_no_scope(tmp_path):
     assert written == [{"number": 7}]
 
 
-def test_write_repo_files_writes_nothing_for_an_empty_scope(tmp_path):
+def test_write_repo_files_writes_nothing_for_an_empty_scope(tmp_path: Path):
     """An empty scope is a scope, not a missing one.
 
     Discovery returning zero repos is a failure — a 401 on `gh repo list` is
@@ -419,7 +423,9 @@ def test_write_repo_files_writes_nothing_for_an_empty_scope(tmp_path):
     assert list(tmp_path.iterdir()) == []
 
 
-def test_main_passes_none_when_the_known_repos_file_is_absent(tmp_path, monkeypatch):
+def test_main_passes_none_when_the_known_repos_file_is_absent(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     """The None-vs-[] distinction has to survive argument parsing.
 
     `main` used to initialise known_repos to [], which merged "no file" into
@@ -455,7 +461,7 @@ def test_main_passes_none_when_the_known_repos_file_is_absent(tmp_path, monkeypa
     assert seen["known_repos"] == []
 
 
-def test_write_repo_files_excludes_repos_outside_the_known_list(tmp_path):
+def test_write_repo_files_excludes_repos_outside_the_known_list(tmp_path: Path):
     """known_repos BOUNDS the output; grouped only supplies contents.
 
     The org-wide PR search returns every repo in the org with a Renovate PR, most
@@ -473,7 +479,7 @@ def test_write_repo_files_excludes_repos_outside_the_known_list(tmp_path):
     ]
 
 
-def test_a_collapsed_discovery_yields_a_near_empty_dashboard(tmp_path):
+def test_a_collapsed_discovery_yields_a_near_empty_dashboard(tmp_path: Path):
     """A broken discovery must be visible, not papered over.
 
     Discovery collapsing to 1 repo used to produce a FULL dashboard of the wrong
@@ -491,7 +497,7 @@ def test_a_collapsed_discovery_yields_a_near_empty_dashboard(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_run_writes_open_and_merged_files(tmp_path):
+def test_run_writes_open_and_merged_files(tmp_path: Path):
     open_dir = tmp_path / "open"
     merged_dir = tmp_path / "merged"
 
@@ -635,7 +641,9 @@ def test_fetch_lock_texts_attaches_only_to_candidates():
     assert "uvLockText" not in prs[1]
 
 
-def test_fetch_lock_texts_survives_an_unreadable_blob(capsys):
+def test_fetch_lock_texts_survives_an_unreadable_blob(
+    capsys: pytest.CaptureFixture[str],
+):
     # Deleted branch / permissions / an unexpected object type. The PR then
     # classifies exactly as it did before this signal existed.
     prs = [_candidate()]
@@ -658,7 +666,9 @@ def test_fetch_lock_texts_skips_a_null_object():
     assert "uvLockText" not in prs[0]
 
 
-def test_fetch_lock_texts_caps_fetches_and_reports_what_it_skipped(monkeypatch, capsys):
+def test_fetch_lock_texts_caps_fetches_and_reports_what_it_skipped(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
     monkeypatch.setattr(rfs, "MAX_LOCK_FETCHES", 2)
     prs = [_candidate(url=f"https://x/{i}") for i in range(4)]
 
@@ -677,7 +687,9 @@ def test_open_pr_fields_request_the_head_commit_date():
     assert "committedDate" in rfs._OPEN_PR_FIELDS
 
 
-def test_post_graphql_wraps_transport_errors_as_runtime_error(monkeypatch):
+def test_post_graphql_wraps_transport_errors_as_runtime_error(
+    monkeypatch: pytest.MonkeyPatch,
+):
     # urlopen raises URLError for DNS/connect failures. Left unwrapped it escapes
     # fetch_lock_texts' handler and one flaky blob fetch aborts the whole
     # dashboard update before any repo file is written.
@@ -694,7 +706,7 @@ def test_post_graphql_wraps_transport_errors_as_runtime_error(monkeypatch):
         assert "name resolution failed" in str(exc)
 
 
-def test_post_graphql_wraps_timeouts_as_runtime_error(monkeypatch):
+def test_post_graphql_wraps_timeouts_as_runtime_error(monkeypatch: pytest.MonkeyPatch):
     # urlopen raises TimeoutError directly rather than wrapping it in URLError,
     # so it needs naming separately.
     def boom(req, timeout=None):
@@ -708,7 +720,9 @@ def test_post_graphql_wraps_timeouts_as_runtime_error(monkeypatch):
         assert "timed out" in str(exc)
 
 
-def test_post_graphql_wraps_a_truncated_body_as_runtime_error(monkeypatch):
+def test_post_graphql_wraps_a_truncated_body_as_runtime_error(
+    monkeypatch: pytest.MonkeyPatch,
+):
     # GitHub closing the connection mid-body raises IncompleteRead from
     # resp.read(). It is not a URLError, so before this was wrapped it escaped
     # every handler and failed the whole dashboard run.
@@ -733,7 +747,9 @@ def test_post_graphql_wraps_a_truncated_body_as_runtime_error(monkeypatch):
         assert rfs._is_retryable(exc)
 
 
-def test_post_graphql_wraps_a_reset_during_read_as_runtime_error(monkeypatch):
+def test_post_graphql_wraps_a_reset_during_read_as_runtime_error(
+    monkeypatch: pytest.MonkeyPatch,
+):
     # A reset after the status line raises ConnectionResetError directly, unlike
     # a reset during connect, which urlopen wraps in URLError.
     class _Reset:
@@ -756,7 +772,9 @@ def test_post_graphql_wraps_a_reset_during_read_as_runtime_error(monkeypatch):
         assert rfs._is_retryable(exc)
 
 
-def test_fetch_lock_texts_survives_a_transport_failure(capsys):
+def test_fetch_lock_texts_survives_a_transport_failure(
+    capsys: pytest.CaptureFixture[str],
+):
     # The whole point of the wrap: an enrichment pass degrades to "no signal for
     # this PR", never to a dashboard that skipped every repo.
     prs = [_candidate()]
@@ -801,7 +819,7 @@ def _wrapped(status: int, reason: str = "Bad Gateway") -> RuntimeError:
     return RuntimeError(f"GraphQL request failed: {status} {reason}: <html>")
 
 
-def test_retries_past_a_502_and_succeeds(monkeypatch):
+def test_retries_past_a_502_and_succeeds(monkeypatch: pytest.MonkeyPatch):
     # The exact failure that took the dashboard down for ten days.
     post = _ScriptedPost([_wrapped(502), _wrapped(502), {"data": {"ok": True}}])
     monkeypatch.setattr(rfs, "_post_graphql_once", post)
@@ -814,7 +832,7 @@ def test_retries_past_a_502_and_succeeds(monkeypatch):
     assert slept == [15.0, 30.0]  # exponential, and it really did back off
 
 
-def test_retry_gives_up_at_the_attempt_cap(monkeypatch):
+def test_retry_gives_up_at_the_attempt_cap(monkeypatch: pytest.MonkeyPatch):
     # A sustained outage still fails the run rather than retrying forever.
     post = _ScriptedPost([_wrapped(502)] * rfs.GRAPHQL_ATTEMPTS)
     monkeypatch.setattr(rfs, "_post_graphql_once", post)
@@ -827,7 +845,7 @@ def test_retry_gives_up_at_the_attempt_cap(monkeypatch):
     assert post.calls == rfs.GRAPHQL_ATTEMPTS
 
 
-def test_retry_covers_every_transient_status(monkeypatch):
+def test_retry_covers_every_transient_status(monkeypatch: pytest.MonkeyPatch):
     # 500/503/504 are the same class of GitHub-side blip as 502.
     for status in (500, 503, 504):
         post = _ScriptedPost([_wrapped(status), {"ok": 1}])
@@ -837,7 +855,7 @@ def test_retry_covers_every_transient_status(monkeypatch):
         assert post.calls == 2, f"{status} should have been retried"
 
 
-def test_does_not_retry_an_auth_failure(monkeypatch):
+def test_does_not_retry_an_auth_failure(monkeypatch: pytest.MonkeyPatch):
     # A 401 fails identically every attempt; retrying only delays the report.
     post = _ScriptedPost([_wrapped(401, "Unauthorized")])
     monkeypatch.setattr(rfs, "_post_graphql_once", post)
@@ -850,7 +868,7 @@ def test_does_not_retry_an_auth_failure(monkeypatch):
     assert post.calls == 1
 
 
-def test_does_not_retry_a_malformed_query(monkeypatch):
+def test_does_not_retry_a_malformed_query(monkeypatch: pytest.MonkeyPatch):
     # 422 means the query is wrong — a human's problem, not the network's.
     post = _ScriptedPost([_wrapped(422, "Unprocessable Entity")])
     monkeypatch.setattr(rfs, "_post_graphql_once", post)
@@ -900,7 +918,9 @@ def _truncated_http_error(status: int):
     )
 
 
-def test_a_truncated_error_body_keeps_its_status_and_retries(monkeypatch):
+def test_a_truncated_error_body_keeps_its_status_and_retries(
+    monkeypatch: pytest.MonkeyPatch,
+):
     # A 502 whose body is cut short must still classify as a 502. Before, the
     # IncompleteRead escaped the HTTPError handler and bypassed retry entirely.
     def boom(req, timeout=None):
@@ -916,7 +936,7 @@ def test_a_truncated_error_body_keeps_its_status_and_retries(monkeypatch):
 
 
 def test_a_truncated_error_body_does_not_make_an_auth_failure_retryable(
-    monkeypatch,
+    monkeypatch: pytest.MonkeyPatch,
 ):
     def boom(req, timeout=None):
         raise _truncated_http_error(401)
@@ -944,7 +964,7 @@ class _ScriptedUrlopen:
         return io.BytesIO(b'{"data": {"ok": true}}')
 
 
-def test_retries_a_secondary_rate_limit_after_a_minute(monkeypatch):
+def test_retries_a_secondary_rate_limit_after_a_minute(monkeypatch: pytest.MonkeyPatch):
     # The exact failure: 403, no retry headers, "secondary rate limit" in the body.
     urlopen = _ScriptedUrlopen([_http_error(403, _SECONDARY_LIMIT_BODY)])
     monkeypatch.setattr(rfs.urllib.request, "urlopen", urlopen)
@@ -957,7 +977,7 @@ def test_retries_a_secondary_rate_limit_after_a_minute(monkeypatch):
     assert slept == [60.0]
 
 
-def test_retries_an_abuse_detection_403(monkeypatch):
+def test_retries_an_abuse_detection_403(monkeypatch: pytest.MonkeyPatch):
     # GitHub's older wording for the same limit carries no "rate limit" text.
     body = b'{"message": "You have triggered an abuse detection mechanism."}'
     urlopen = _ScriptedUrlopen([_http_error(403, body)])
@@ -968,7 +988,7 @@ def test_retries_an_abuse_detection_403(monkeypatch):
     assert slept == [60.0]
 
 
-def test_rate_limit_backoff_grows_exponentially(monkeypatch):
+def test_rate_limit_backoff_grows_exponentially(monkeypatch: pytest.MonkeyPatch):
     urlopen = _ScriptedUrlopen(
         [_http_error(403, _SECONDARY_LIMIT_BODY) for _ in range(3)]
     )
@@ -980,7 +1000,7 @@ def test_rate_limit_backoff_grows_exponentially(monkeypatch):
     assert slept == [60.0, 120.0, 240.0]
 
 
-def test_rate_limit_honours_a_longer_retry_after(monkeypatch):
+def test_rate_limit_honours_a_longer_retry_after(monkeypatch: pytest.MonkeyPatch):
     urlopen = _ScriptedUrlopen(
         [_http_error(403, _SECONDARY_LIMIT_BODY, {"Retry-After": "90"})]
     )
@@ -992,7 +1012,7 @@ def test_rate_limit_honours_a_longer_retry_after(monkeypatch):
     assert slept == [90.0]
 
 
-def test_rate_limit_wait_is_capped(monkeypatch):
+def test_rate_limit_wait_is_capped(monkeypatch: pytest.MonkeyPatch):
     # An hour-long hint would outlive the job; clamp, and let the attempt cap
     # fail the run with the real 403 if the limit really has not cleared.
     urlopen = _ScriptedUrlopen([_http_error(429, b"{}", {"Retry-After": "3600"})])
@@ -1004,7 +1024,7 @@ def test_rate_limit_wait_is_capped(monkeypatch):
     assert slept == [rfs._RATE_LIMIT_MAX_WAIT_SECONDS]
 
 
-def test_rate_limit_gives_up_at_the_attempt_cap(monkeypatch):
+def test_rate_limit_gives_up_at_the_attempt_cap(monkeypatch: pytest.MonkeyPatch):
     urlopen = _ScriptedUrlopen(
         [_http_error(403, _SECONDARY_LIMIT_BODY) for _ in range(rfs.GRAPHQL_ATTEMPTS)]
     )
@@ -1018,7 +1038,7 @@ def test_rate_limit_gives_up_at_the_attempt_cap(monkeypatch):
     assert urlopen.calls == rfs.GRAPHQL_ATTEMPTS
 
 
-def test_does_not_retry_a_403_that_is_not_a_rate_limit(monkeypatch):
+def test_does_not_retry_a_403_that_is_not_a_rate_limit(monkeypatch: pytest.MonkeyPatch):
     # A token without access fails identically every time — still one attempt.
     urlopen = _ScriptedUrlopen(
         [_http_error(403, b'{"message": "Resource not accessible by integration"}')]
@@ -1051,7 +1071,7 @@ def test_rate_limit_hint_ignores_reset_while_quota_remains():
     assert not rfs._is_rate_limited(403, hdrs, "{}")
 
 
-def test_retries_a_transport_failure(monkeypatch):
+def test_retries_a_transport_failure(monkeypatch: pytest.MonkeyPatch):
     # Connection reset / DNS blip carries no status but is the same transient.
     post = _ScriptedPost(
         [
@@ -1065,7 +1085,7 @@ def test_retries_a_transport_failure(monkeypatch):
     assert post.calls == 2
 
 
-def test_retries_a_read_timeout(monkeypatch):
+def test_retries_a_read_timeout(monkeypatch: pytest.MonkeyPatch):
     post = _ScriptedPost(
         [
             RuntimeError("GraphQL request failed: The read operation timed out"),
@@ -1078,7 +1098,7 @@ def test_retries_a_read_timeout(monkeypatch):
     assert post.calls == 2
 
 
-def test_retries_a_truncated_response(monkeypatch):
+def test_retries_a_truncated_response(monkeypatch: pytest.MonkeyPatch):
     post = _ScriptedPost(
         [
             RuntimeError(
@@ -1122,7 +1142,7 @@ _SERVER_ERROR = {
 }
 
 
-def test_retries_a_server_error_delivered_in_the_body(monkeypatch):
+def test_retries_a_server_error_delivered_in_the_body(monkeypatch: pytest.MonkeyPatch):
     bodies = [_SERVER_ERROR, {"data": {"ok": True}}]
     monkeypatch.setattr(
         rfs.urllib.request, "urlopen", lambda req, timeout=None: _Body(bodies.pop(0))
@@ -1133,7 +1153,9 @@ def test_retries_a_server_error_delivered_in_the_body(monkeypatch):
     assert slept == [rfs._BACKOFF_BASE_SECONDS]
 
 
-def test_a_server_error_in_the_body_still_fails_at_the_attempt_cap(monkeypatch):
+def test_a_server_error_in_the_body_still_fails_at_the_attempt_cap(
+    monkeypatch: pytest.MonkeyPatch,
+):
     monkeypatch.setattr(
         rfs.urllib.request, "urlopen", lambda req, timeout=None: _Body(_SERVER_ERROR)
     )
@@ -1144,7 +1166,7 @@ def test_a_server_error_in_the_body_still_fails_at_the_attempt_cap(monkeypatch):
         assert "Something went wrong" in str(exc)
 
 
-def test_a_query_error_in_the_body_is_not_retried(monkeypatch):
+def test_a_query_error_in_the_body_is_not_retried(monkeypatch: pytest.MonkeyPatch):
     # A field that does not exist fails identically every attempt; it reaches
     # fetch_all_prs, which raises on it as before.
     calls = []
@@ -1161,7 +1183,7 @@ def test_a_query_error_in_the_body_is_not_retried(monkeypatch):
     assert len(calls) == 1
 
 
-def test_a_mixed_error_body_is_not_retried(monkeypatch):
+def test_a_mixed_error_body_is_not_retried(monkeypatch: pytest.MonkeyPatch):
     # Only an all-server-error body is GitHub's fault; one query error in the
     # list means the query is wrong too.
     mixed = {
@@ -1173,7 +1195,7 @@ def test_a_mixed_error_body_is_not_retried(monkeypatch):
     assert rfs._post_graphql("tok", {}, sleep=lambda _: None) == mixed
 
 
-def test_a_successful_first_attempt_never_sleeps(monkeypatch):
+def test_a_successful_first_attempt_never_sleeps(monkeypatch: pytest.MonkeyPatch):
     # The happy path must not pay for the retry machinery.
     post = _ScriptedPost([{"data": {}}])
     monkeypatch.setattr(rfs, "_post_graphql_once", post)
@@ -1185,7 +1207,9 @@ def test_a_successful_first_attempt_never_sleeps(monkeypatch):
     assert slept == []
 
 
-def test_retry_warns_so_a_degraded_run_is_visible(monkeypatch, capsys):
+def test_retry_warns_so_a_degraded_run_is_visible(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
     # A run that only succeeded after three retries is healthy-but-degraded, and
     # worth seeing before it becomes a run that fails outright.
     post = _ScriptedPost([_wrapped(502), {"ok": 1}])
@@ -1369,7 +1393,7 @@ def test_normalize_open_pr_stamps_unknown_for_a_repo_outside_the_map():
     assert out["repoAutomergeMode"] == "unknown"
 
 
-def test_run_stamps_modes_onto_the_written_open_pr_files(tmp_path):
+def test_run_stamps_modes_onto_the_written_open_pr_files(tmp_path: Path):
     # End to end through run(): the map has to reach the per-repo files, which is
     # the only path the dashboard actually reads.
     open_dir = tmp_path / "open"
@@ -1454,7 +1478,7 @@ def test_merged_date_windows_never_returns_empty_on_clock_skew():
     assert windows == ["is:merged merged:2026-09-11..2026-09-11"]
 
 
-def test_merged_date_windows_defaults_until_to_today(monkeypatch):
+def test_merged_date_windows_defaults_until_to_today(monkeypatch: pytest.MonkeyPatch):
     # Frozen, so "today" is one reading of the clock, not two across midnight.
     freeze_clock(monkeypatch, rfs, datetime(2026, 9, 10, 12, 0, tzinfo=UTC))
     windows = rfs.merged_date_windows("2026-01-01", None, window_days=365_000)
@@ -1566,7 +1590,9 @@ def test_fetch_merged_prs_still_raises_when_ONE_window_is_truncated():
         assert "1366" in str(exc)
 
 
-def test_run_uses_windowed_merged_queries(tmp_path, monkeypatch):
+def test_run_uses_windowed_merged_queries(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+):
     # The live regression, end to end: before windowing, run() issued
     # `is:merged merged:>=<since>` once per author and the 30-day fleet volume
     # tripped the cap guard, failing every scheduled dashboard run.
@@ -1594,3 +1620,163 @@ def test_run_uses_windowed_merged_queries(tmp_path, monkeypatch):
     # today-30..today inclusive is 31 days; at the 1-day default that is 31
     # windows, x2 authors.
     assert len(merged_queries) == 62
+
+
+# ---------------------------------------------------------------------------
+# Open-PR field set (FND-5745)
+# ---------------------------------------------------------------------------
+
+
+def test_open_pr_fields_do_not_request_review_decision() -> None:
+    # Second-slowest field on a page that runs into GitHub's ~10s timeout, and
+    # nothing reads it. Re-adding it should be a deliberate, re-timed choice.
+    # test_normalize_open_pr_full_shape pins the output side.
+    assert "reviewDecision" not in rfs._OPEN_PR_FIELDS
+
+
+def test_open_pr_fields_still_request_files() -> None:
+    # The classifier's NON_DEP_FILES and lock-refusal rules need every file.
+    assert "files(first: 100)" in rfs._OPEN_PR_FIELDS
+
+
+# ---------------------------------------------------------------------------
+# Merged-window cache (FND-5745)
+# ---------------------------------------------------------------------------
+
+
+def _window_post(calls: list[str]):
+    """Fake transport: one PR per window and author, named after both."""
+
+    def fake_post(token: str, payload: dict[str, str]):
+        query = payload["query"]
+        calls.append(query)
+        match = re.search(r"merged:(\d{4}-\d\d-\d\d\.\.\d{4}-\d\d-\d\d)", query)
+        assert match is not None
+        window = match[1]
+        author = "fleet" if "atlan-app-fleet" in query else "mend"
+        return _page([{"url": f"{window}/{author}"}], has_next=False)
+
+    return fake_post
+
+
+def _fetch_with_cache(
+    cache_dir: Path | None,
+    calls: list[str],
+    until: str = "2026-09-10",
+    since: str = "2026-09-01",
+    scope: str = "org:atlanhq",
+    fields: str = "url",
+) -> list[dict[str, str]]:
+    return rfs.fetch_merged_prs(
+        "tok",
+        scope,
+        since,
+        fields,
+        post=_window_post(calls),
+        until=until,
+        cache_dir=cache_dir,
+    )
+
+
+def test_merged_cache_second_run_fetches_only_the_recent_windows(
+    tmp_path: Path,
+) -> None:
+    first_calls: list[str] = []
+    first = _fetch_with_cache(tmp_path, first_calls)
+    assert len(first_calls) == 20  # 10 days x 2 authors
+
+    second_calls: list[str] = []
+    second = _fetch_with_cache(tmp_path, second_calls)
+
+    # Only the last MERGED_CACHE_REFETCH_DAYS windows (09-09, 09-10) go out.
+    fetched = sorted({q.split("merged:")[1][:22] for q in second_calls})
+    assert fetched == ["2026-09-09..2026-09-09", "2026-09-10..2026-09-10"]
+    assert len(second_calls) == 2 * rfs.MERGED_CACHE_REFETCH_DAYS
+    # And the answer is the same PR set, in the same order.
+    assert [n["url"] for n in second] == [n["url"] for n in first]
+
+
+def test_merged_cache_never_stores_a_recent_window(tmp_path: Path) -> None:
+    _fetch_with_cache(tmp_path, [])
+    names = sorted(p.name for p in tmp_path.glob("*.json"))
+    assert len(names) == 8  # 09-01..09-08
+    # Plain file names: no ':' from the "org:" scope prefix.
+    assert all(re.fullmatch(r"[A-Za-z0-9._-]+", n) for n in names)
+    assert not any("2026-09-09" in n or "2026-09-10" in n for n in names)
+
+
+def test_merged_cache_is_pruned_to_the_current_range(tmp_path: Path) -> None:
+    _fetch_with_cache(tmp_path, [])
+    # A day later the range slides by one: 09-01 drops out, 09-09 becomes cacheable.
+    _fetch_with_cache(tmp_path, [], until="2026-09-11", since="2026-09-02")
+    names = sorted(p.name for p in tmp_path.glob("*.json"))
+    assert len(names) == 8  # 09-02..09-09
+    assert not any("2026-09-01" in n for n in names)
+    assert any("2026-09-09_2026-09-09" in n for n in names)
+
+
+def test_merged_cache_misses_when_the_field_set_changes(tmp_path: Path) -> None:
+    _fetch_with_cache(tmp_path, [])
+    calls: list[str] = []
+    _fetch_with_cache(tmp_path, calls, fields="url mergedBy { login }")
+    assert len(calls) == 20
+    # The old field set's entries are pruned, not left to accumulate.
+    assert len(list(tmp_path.glob("*.json"))) == 8
+
+
+def test_merged_cache_is_keyed_by_scope(tmp_path: Path) -> None:
+    _fetch_with_cache(tmp_path, [])
+    calls: list[str] = []
+    _fetch_with_cache(tmp_path, calls, scope="repo:atlanhq/atlan-mysql-app")
+    assert len(calls) == 20
+
+
+def test_an_unreadable_cache_entry_is_fetched_again(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    _fetch_with_cache(tmp_path, [])
+    victim = sorted(tmp_path.glob("*.json"))[0]
+    victim.write_text("{not json")
+    calls: list[str] = []
+    out = _fetch_with_cache(tmp_path, calls)
+    assert len(calls) == 2 * (rfs.MERGED_CACHE_REFETCH_DAYS + 1)
+    assert "2026-09-01..2026-09-01/fleet" in [n["url"] for n in out]
+    assert "unreadable merged-PR cache" in capsys.readouterr().err
+    assert json.loads(victim.read_text())  # rewritten with the fresh answer
+
+
+def test_a_cache_entry_that_is_not_a_list_is_fetched_again(tmp_path: Path) -> None:
+    _fetch_with_cache(tmp_path, [])
+    sorted(tmp_path.glob("*.json"))[0].write_text('{"nodes": []}')
+    calls: list[str] = []
+    _fetch_with_cache(tmp_path, calls)
+    assert len(calls) == 2 * (rfs.MERGED_CACHE_REFETCH_DAYS + 1)
+
+
+def test_no_cache_dir_fetches_every_window(tmp_path: Path) -> None:
+    calls: list[str] = []
+    _fetch_with_cache(None, calls)
+    _fetch_with_cache(None, calls)
+    assert len(calls) == 40
+
+
+def test_main_threads_the_cache_dir_into_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    seen: dict[str, object] = {}
+    monkeypatch.setenv("GH_TOKEN", "tok")
+    monkeypatch.setattr(rfs, "run", lambda **kw: seen.update(kw) or ({}, {}))
+    argv = [
+        "--org",
+        "atlanhq",
+        "--since",
+        "2026-09-01",
+        "--open-dir",
+        str(tmp_path / "o"),
+        "--merged-dir",
+        str(tmp_path / "m"),
+        "--merged-cache-dir",
+        str(tmp_path / "cache"),
+    ]
+    assert rfs.main(argv) == 0
+    assert seen["merged_cache_dir"] == tmp_path / "cache"

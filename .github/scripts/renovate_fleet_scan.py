@@ -13,6 +13,10 @@ One follow-up query per PR is issued after the search, and only for PRs that are
 with a uv.lock-only diff: it reads that lock so the classifier can distinguish a stale
 bounded-lock refusal from an ordinary broken build (FND-782). See fetch_lock_texts.
 
+Merged PRs from days that are over do not change, so with --merged-cache-dir each
+closed day is fetched once and read back from the cache after that. See
+fetch_merged_prs.
+
 Environment:
     GH_TOKEN   bearer token (GitHub App installation token or PAT) for api.github.com
 
@@ -29,9 +33,11 @@ Usage:
 from __future__ import annotations
 
 import argparse
+import hashlib
 import http.client
 import json
 import os
+import re
 import sys
 import time
 import urllib.error
@@ -80,6 +86,11 @@ MERGED_PAGE_SIZE = 100
 MERGED_WINDOW_DAYS = 1
 # Back-compat alias for callers/tests that predate the split.
 PAGE_SIZE = OPEN_PAGE_SIZE
+# Merged windows ending this many days before `until` or later are always
+# fetched, never read from the cache. A merge lands in the search index a little
+# after it happens, the runner's date and GitHub's can disagree around midnight,
+# and a review can be posted just after a merge. Two days covers all three.
+MERGED_CACHE_REFETCH_DAYS = 2
 # Safety backstop, not a real ceiling: 50 pages x 100 = 5000 PRs in one search window,
 # far beyond any realistic fleet. Trips only if a query is unexpectedly unbounded.
 MAX_PAGES = 50
@@ -177,6 +188,22 @@ def _is_rate_limited(status: int, headers, body: str) -> bool:
     return "rate limit" in lowered or "abuse detection" in lowered
 
 
+# Every field here is read by conformance.renovate.scan._parse_pr. The 502 on a
+# big page is GitHub's ~10s request timeout, so what matters is how long each
+# field takes. Timed per field on 2026-12-02 over 25 open PRs: statusCheckRollup
+# ~3.2s, reviewDecision ~3.1s, files ~1.5s, mergeable ~1.1s, the rest ~1.2s
+# together. A full 25-PR page took 7 to 11s and sometimes 502'd; it now takes 6
+# to 8s.
+#
+# reviewDecision was dropped then (FND-5745). It was the second-slowest field
+# and nothing read it: the classifier stopped using it in the automerge_not_armed
+# rule, and the dashboard output never carried it. Re-adding a field means
+# re-timing a page.
+#
+# files stays in this query. Only a CONFLICTING PR can skip it without copying
+# the classifier's category rules here, and none of the 50 open PRs sampled on
+# 2026-12-02 were CONFLICTING. A second files-only pass would add requests to
+# save a field that is not the slow one.
 _OPEN_PR_FIELDS = """
 number
 url
@@ -187,7 +214,6 @@ headRefName
 isDraft
 body
 mergeable
-reviewDecision
 autoMergeRequest { enabledAt }
 repository { nameWithOwner }
 labels(first: 20) { nodes { name } }
@@ -518,18 +544,69 @@ def merged_date_windows(
     A `since` later than `until` yields a single window covering the one day, so
     a clock skew of a few hours cannot produce an empty scan.
     """
+    return [
+        _merged_filter(start, stop)
+        for start, stop in _merged_date_spans(since, until, window_days)
+    ]
+
+
+def _merged_filter(start: date, stop: date) -> str:
+    return f"is:merged merged:{start.isoformat()}..{stop.isoformat()}"
+
+
+def _resolve_until(until: str | None) -> date:
+    return date.fromisoformat(until) if until else datetime.now(UTC).date()
+
+
+def _merged_date_spans(
+    since: str, until: str | None, window_days: int
+) -> list[tuple[date, date]]:
+    """The (start, stop) dates behind merged_date_windows, both inclusive."""
     start = date.fromisoformat(since)
-    end = date.fromisoformat(until) if until else datetime.now(UTC).date()
+    end = _resolve_until(until)
     if end < start:
         end = start
     step = timedelta(days=max(1, window_days))
-    windows: list[str] = []
+    spans: list[tuple[date, date]] = []
     cursor = start
     while cursor <= end:
         stop = min(cursor + step - timedelta(days=1), end)
-        windows.append(f"is:merged merged:{cursor.isoformat()}..{stop.isoformat()}")
+        spans.append((cursor, stop))
         cursor = stop + timedelta(days=1)
-    return windows
+    return spans
+
+
+def _merged_cache_name(scope: str, fields: str, start: date, stop: date) -> str:
+    """One cache file per scope, field set and window.
+
+    The field set is hashed into the name so that changing _MERGED_PR_FIELDS
+    makes every old entry a miss. A cached node then always has the shape the
+    current query returns, with no version number to remember to bump.
+    """
+    digest = hashlib.sha256(fields.encode()).hexdigest()[:12]
+    safe_scope = re.sub(r"[^A-Za-z0-9._-]", "_", scope)
+    return f"{safe_scope}_{digest}_{start.isoformat()}_{stop.isoformat()}.json"
+
+
+def _read_merged_cache(path: Path) -> list[dict] | None:
+    """The nodes cached at ``path``, or None to fetch them again."""
+    if not path.exists():
+        return None
+    try:
+        nodes = json.loads(path.read_text())
+    except (OSError, ValueError) as exc:
+        print(
+            f"::warning::ignoring unreadable merged-PR cache {path.name}: {exc}",
+            file=sys.stderr,
+        )
+        return None
+    if not isinstance(nodes, list):
+        print(
+            f"::warning::ignoring merged-PR cache {path.name}: not a JSON list",
+            file=sys.stderr,
+        )
+        return None
+    return nodes
 
 
 def fetch_merged_prs(
@@ -541,6 +618,7 @@ def fetch_merged_prs(
     page_size: int | None = None,
     window_days: int = MERGED_WINDOW_DAYS,
     until: str | None = None,
+    cache_dir: Path | None = None,
 ) -> list[dict]:
     """Merged PRs over [since, today], queried one date window at a time.
 
@@ -561,17 +639,53 @@ def fetch_merged_prs(
     Deduplicated by URL like the author slicing, for the same reason: windows
     are disjoint by construction, and a slicing bug that double-counted would
     inflate every merged-PR number on the dashboard instead of failing.
+
+    ``cache_dir`` (FND-5745). Re-reading 30 days of merges took most of each
+    run: about 6,600 PRs and 120 search calls. Search time grows with the number
+    of results, not the fields asked for, so the only saving is to not ask
+    again. A window that ended at least MERGED_CACHE_REFETCH_DAYS before
+    ``until`` is read from ``cache_dir`` when present and written to it when
+    fetched. Newer windows are always fetched and never cached. The directory
+    is pruned to the current windows, so it never grows past the 30-day range.
+    An unreadable entry is fetched again, never trusted.
     """
+    end = _resolve_until(until)
+    cache_before = end - timedelta(days=MERGED_CACHE_REFETCH_DAYS)
+    if cache_dir is not None:
+        cache_dir.mkdir(parents=True, exist_ok=True)
+    keep: set[str] = set()
+    hits = 0
     seen: set[str] = set()
     out: list[dict] = []
-    for window in merged_date_windows(since, until, window_days):
-        for node in fetch_prs_by_author(token, scope, window, fields, post, page_size):
+    for start, stop in _merged_date_spans(since, until, window_days):
+        cache_path: Path | None = None
+        nodes: list[dict] | None = None
+        if cache_dir is not None and stop <= cache_before:
+            cache_path = cache_dir / _merged_cache_name(scope, fields, start, stop)
+            keep.add(cache_path.name)
+            nodes = _read_merged_cache(cache_path)
+            hits += nodes is not None
+        if nodes is None:
+            nodes = fetch_prs_by_author(
+                token, scope, _merged_filter(start, stop), fields, post, page_size
+            )
+            if cache_path is not None:
+                cache_path.write_text(json.dumps(nodes))
+        for node in nodes:
             url = node.get("url")
             if url is not None and url in seen:
                 continue
             if url is not None:
                 seen.add(url)
             out.append(node)
+    if cache_dir is not None:
+        for stale in cache_dir.glob("*.json"):
+            if stale.name not in keep:
+                stale.unlink()
+        print(
+            f"Merged-PR windows read from cache: {hits} of {len(keep)} cacheable",
+            file=sys.stderr,
+        )
     return out
 
 
@@ -726,7 +840,6 @@ def normalize_open_pr(pr: dict, repo_modes: dict | None = None) -> dict:
             {"name": lb["name"]} for lb in (pr.get("labels") or {}).get("nodes") or []
         ],
         "mergeable": pr.get("mergeable") or "UNKNOWN",
-        "reviewDecision": pr.get("reviewDecision"),
         # autoMergeRequest is non-null iff GitHub-native auto-merge is armed.
         "autoMergeEnabled": pr.get("autoMergeRequest") is not None,
         "statusCheckRollup": _status_rollup_to_list(pr),
@@ -827,6 +940,7 @@ def run(
     post: PostFn = _post_graphql,
     repo_modes: dict[str, str] | None = None,
     merged_window_days: int = MERGED_WINDOW_DAYS,
+    merged_cache_dir: Path | None = None,
 ) -> tuple[dict[str, list[dict]], dict[str, list[dict]]]:
     # Sliced per author and paged at a size the API can actually serve — see
     # fetch_prs_by_author for the 1000-result cap and OPEN_PAGE_SIZE for the
@@ -844,6 +958,7 @@ def run(
         post,
         MERGED_PAGE_SIZE,
         merged_window_days,
+        cache_dir=merged_cache_dir,
     )
 
     # Second pass, deliberately narrow: only the red uv.lock-only PRs, and only
@@ -913,6 +1028,17 @@ def main(argv: list[str] | None = None) -> int:
         ),
     )
     parser.add_argument(
+        "--merged-cache-dir",
+        type=Path,
+        default=None,
+        help=(
+            "directory that keeps fetched merged-PR windows between runs. "
+            f"Windows ending {MERGED_CACHE_REFETCH_DAYS}+ days before today are "
+            "read from it when present; anything in it outside the current "
+            "windows is deleted. Omit to fetch every window."
+        ),
+    )
+    parser.add_argument(
         "--repo-modes-file",
         type=Path,
         default=None,
@@ -948,6 +1074,7 @@ def main(argv: list[str] | None = None) -> int:
         token=token,
         repo_modes=repo_modes,
         merged_window_days=args.merged_window_days,
+        merged_cache_dir=args.merged_cache_dir,
     )
 
     open_count = sum(len(v) for v in open_grouped.values())
