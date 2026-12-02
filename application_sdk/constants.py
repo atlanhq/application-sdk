@@ -1320,7 +1320,8 @@ OTEL_QUEUE_SIZE = env_int("OTEL_QUEUE_SIZE", 2048)
 AWS_SESSION_NAME = env_str("AWS_SESSION_NAME", "temp-session")
 
 # Log batching configuration
-# A flush writes and uploads one gzip object. The batch size is a ceiling for
+# A flush writes and uploads one gzip object per hour partition its records
+# span (almost always one). The batch size is a ceiling for
 # bursts, sized so the flush interval, not the record count, decides at normal
 # volume: 2000 records per 10 s is 200 lines per second before the size trigger
 # fires. At the old default of 100, a chatty pod made one tiny (~1 KiB) upload

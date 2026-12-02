@@ -12,7 +12,9 @@ interval, not the record count, decides when an object is uploaded.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
+import os
 import subprocess
 import sys
 import time
@@ -174,32 +176,61 @@ def _fresh_instances():
     observability.AtlanObservability._reset_for_testing()
 
 
+_BATCH_ENV_VARS = (
+    "ATLAN_LOG_BATCH_SIZE",
+    "ATLAN_LOG_FLUSH_INTERVAL_SECONDS",
+    "ATLAN_METRICS_BATCH_SIZE",
+    "ATLAN_METRICS_FLUSH_INTERVAL_SECONDS",
+)
+
+
+@pytest.fixture(scope="module")
+def shipped_defaults() -> dict[str, tuple[int, int]]:
+    """The batch size and interval each signal ships with, read with no override.
+
+    ``constants`` reads the environment at import, so the values this process
+    holds may be an operator's or CI's, not the defaults. A fresh interpreter
+    with the four variables removed reads the shipped ones.
+    """
+    env = {k: v for k, v in os.environ.items() if k not in _BATCH_ENV_VARS}
+    code = (
+        "import json\n"
+        "from application_sdk import constants as c\n"
+        "print(json.dumps({\n"
+        "    'logs': [c.LOG_BATCH_SIZE, c.LOG_FLUSH_INTERVAL_SECONDS],\n"
+        "    'metrics': [c.METRICS_BATCH_SIZE, c.METRICS_FLUSH_INTERVAL_SECONDS],\n"
+        "}))\n"
+    )
+    result = subprocess.run(
+        [sys.executable, "-c", code],
+        capture_output=True,
+        text=True,
+        timeout=120,
+        env=env,
+        check=True,
+    )
+    loaded = json.loads(result.stdout.strip().splitlines()[-1])
+    return {signal: (size, interval) for signal, (size, interval) in loaded.items()}
+
+
 @pytest.mark.usefixtures("_fresh_instances")
 class TestDefaultBatchSizeLetsTheIntervalDecide:
     """10,000 lines inside one flush interval make a handful of objects, not 100.
 
-    Each flush writes and uploads one gzip object. At the old default batch
-    size of 100, this burst made about 100 uploads of ~1 KiB each.
+    Each flush writes and uploads one gzip object per hour partition its
+    records span, so one here: every record carries the same timestamp. At the
+    old default batch size of 100, this burst made about 100 uploads of ~1 KiB
+    each.
     """
 
-    @pytest.mark.parametrize(
-        ("batch_size", "flush_interval"),
-        [
-            pytest.param(
-                constants.LOG_BATCH_SIZE,
-                constants.LOG_FLUSH_INTERVAL_SECONDS,
-                id="logs",
-            ),
-            pytest.param(
-                constants.METRICS_BATCH_SIZE,
-                constants.METRICS_FLUSH_INTERVAL_SECONDS,
-                id="metrics",
-            ),
-        ],
-    )
+    @pytest.mark.parametrize("signal", ["logs", "metrics"])
     async def test_ten_thousand_records_make_at_most_ten_uploads(
-        self, tmp_path: Path, batch_size: int, flush_interval: int
+        self,
+        tmp_path: Path,
+        signal: str,
+        shipped_defaults: dict[str, tuple[int, int]],
     ) -> None:
+        batch_size, flush_interval = shipped_defaults[signal]
         sink = _CountingSink(
             batch_size=batch_size,
             flush_interval=flush_interval,
