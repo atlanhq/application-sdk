@@ -7,8 +7,11 @@ plain ``git status --porcelain`` misses.
 
 from __future__ import annotations
 
+import os
 import shutil
 import subprocess
+import sys
+from collections.abc import Callable
 from pathlib import Path
 
 import check_test_write_hygiene as hygiene
@@ -160,3 +163,106 @@ def test_entries_keep_their_status_code() -> None:
     before = hygiene.parse_entries(" M a.py\0!! local/\0")
     after = hygiene.parse_entries(" M a.py\0!! local/\0?? b.txt\0")
     assert hygiene.new_entries(before, after) == ["?? b.txt"]
+
+
+# ---------------------------------------------------------------------------
+# The temp dir (FND-5664)
+# ---------------------------------------------------------------------------
+
+
+def _tmpdir_round_trip(tmp_path: Path, write: Callable[[Path], object]) -> int:
+    """snapshot → *write* into the tmpdir → check, with a clean checkout."""
+    snap = tmp_path / "snapshot.txt"
+    tmpdir = tmp_path / "unit-test-tmpdir"
+    assert hygiene.snapshot(snap, status=lambda: "", tmpdir=tmpdir) == 0
+    write(tmpdir)
+    return hygiene.check(snap, status=lambda: "", tmpdir=tmpdir)
+
+
+def test_a_planted_mkstemp_leak_fails(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A bare ``tempfile.mkstemp()`` in a process run with the step's TMPDIR.
+
+    In a subprocess, as pytest runs in the step, so this exercises the same
+    ``TMPDIR`` lookup ``tempfile`` makes there rather than passing ``dir=``.
+    """
+
+    def write(tmpdir: Path) -> None:
+        subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                "import os, tempfile; fd, _ = tempfile.mkstemp(); os.close(fd)",
+            ],
+            env={**os.environ, "TMPDIR": str(tmpdir)},
+            check=True,
+        )
+
+    assert _tmpdir_round_trip(tmp_path, write) == 1
+    out = capsys.readouterr().out
+    assert "left files in the temp dir" in out
+    assert "  tmp" in out
+
+
+@pytest.mark.parametrize(
+    "relative", ["tmpabc.sha256", ".sdk-partial/x.part", "atlan-dapr-x1y2"]
+)
+def test_anything_outside_pytest_of_fails(
+    tmp_path: Path, relative: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """The three leaks a whole unit run left before FND-5664, by top-level name."""
+
+    def write(tmpdir: Path) -> None:
+        target = tmpdir / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text("", encoding="utf-8")
+
+    assert _tmpdir_round_trip(tmp_path, write) == 1
+    assert f"  {relative.split('/')[0]}\n" in capsys.readouterr().out
+
+
+def test_an_empty_leaked_dir_fails(tmp_path: Path) -> None:
+    """Unlike git, the tmpdir check sees a directory with nothing in it."""
+    assert _tmpdir_round_trip(tmp_path, lambda d: (d / ".sdk-partial").mkdir()) == 1
+
+
+def test_pytest_basetemp_and_uv_lock_pass(tmp_path: Path) -> None:
+    def write(tmpdir: Path) -> None:
+        basetemp = tmpdir / "pytest-of-runner" / "pytest-0" / "test_x0"
+        basetemp.mkdir(parents=True)
+        (basetemp / "file.sha256").write_text("", encoding="utf-8")
+        (tmpdir / "uv-0123456789abcdef.lock").write_text("", encoding="utf-8")
+
+    assert _tmpdir_round_trip(tmp_path, write) == 0
+
+
+def test_snapshot_empties_a_reused_tmpdir(tmp_path: Path) -> None:
+    """A leftover from an earlier run on the same runner is not this run's leak."""
+    tmpdir = tmp_path / "unit-test-tmpdir"
+    tmpdir.mkdir()
+    (tmpdir / "stale.txt").write_text("", encoding="utf-8")
+
+    assert _tmpdir_round_trip(tmp_path, lambda _: None) == 0
+
+
+def test_a_missing_tmpdir_fails_the_check(tmp_path: Path) -> None:
+    """Reading a vanished tmpdir as clean would hide whatever was in it."""
+    snap = tmp_path / "snapshot.txt"
+    snap.write_text("", encoding="utf-8")
+
+    with pytest.raises(FileNotFoundError):
+        hygiene.check(snap, status=lambda: "", tmpdir=tmp_path / "absent")
+
+
+@needs_git
+def test_the_cli_passes_tmpdir_through(repo: Path) -> None:
+    """``--tmpdir`` reaches both subcommands; without it only git is checked."""
+    snap = repo.parent / "snapshot.txt"
+    tmpdir = repo.parent / "unit-test-tmpdir"
+
+    assert hygiene.main(["snapshot", str(snap), "--tmpdir", str(tmpdir)]) == 0
+    assert tmpdir.is_dir()
+    (tmpdir / "leak.txt").write_text("", encoding="utf-8")
+    assert hygiene.main(["check", str(snap)]) == 0
+    assert hygiene.main(["check", str(snap), "--tmpdir", str(tmpdir)]) == 1
