@@ -451,7 +451,9 @@ _S003_HEADER = (
     "from pydantic import Field, SecretStr\n"
     "from application_sdk.app import App, task\n"
     "from application_sdk.contracts import Input, Output\n"
-    "from application_sdk.credentials import CredentialMap, CredentialRef\n"
+    "from application_sdk.credentials import (\n"
+    "    CredentialMap, CredentialRef, CredentialValue, InlineCredentials,\n"
+    ")\n"
 )
 _S003_HEADER_LINES = _S003_HEADER.count("\n")
 
@@ -505,7 +507,7 @@ def test_s003_fires_on_credential_named_contract_fields() -> None:
     assert [f.line - _S003_HEADER_LINES for f in findings] == [3, 4, 6, 7, 8]
 
 
-def test_s003_silent_on_references_and_sdk_carrier_types() -> None:
+def test_s003_silent_on_reference_types() -> None:
     assert not _s003(
         "class FetchInput(Input):\n"
         '    credential_guid: str = ""\n'
@@ -513,9 +515,26 @@ def test_s003_silent_on_references_and_sdk_carrier_types() -> None:
         "    metabase_credential: CredentialRef | None = None\n"
         '    quoted_credential: "CredentialRef | None" = None\n'
         "    agent_credential: AgentCredentialSpec | None = None\n"
+    )
+
+
+def test_s003_fires_on_inline_map_types_outside_the_inline_channel() -> None:
+    """``CredentialMap`` / ``InlineCredentials`` hold plaintext scalars
+    (``CredentialValue = str | int | float | bool | None``), so the type does not
+    make a credential-named field safe; only the inline-channel field names do."""
+    assert _flagged_fields(
+        "class FetchInput(Input):\n"
         "    source_credentials: CredentialMap = {}\n"
         "    other_credentials: InlineCredentials = []\n"
-    )
+        "    password: CredentialValue = None\n"
+        "class SetupOutput(Output):\n"
+        "    credentials: CredentialMap = {}\n"
+    ) == [
+        "FetchInput.source_credentials",
+        "FetchInput.other_credentials",
+        "FetchInput.password",
+        "SetupOutput.credentials",
+    ]
 
 
 def test_s003_a_reference_type_does_not_excuse_a_string_in_the_same_union() -> None:
@@ -553,6 +572,25 @@ def test_s003_inline_channel_is_exempt_on_an_input_only() -> None:
         "    credentials: dict[str, str] = {}\n"
         "    inline_credentials: dict[str, str] = {}\n"
     ) == ["SetupOutput.credentials", "SetupOutput.inline_credentials"]
+
+
+def test_s003_entrypoint_input_keeps_only_the_field_start_strips() -> None:
+    """``/workflows/v1/start`` deletes ``credentials`` from the entry-point body and
+    validates the rest, so an entry-point ``inline_credentials`` goes into history
+    as the caller sent it.  A task input keeps the exemption: it is filled from the
+    stripped field, so a deployed run leaves it empty."""
+    assert _flagged_fields(
+        "from application_sdk.app import entrypoint\n"
+        "class RunInput(Input):\n"
+        "    credentials: InlineCredentials = []\n"
+        "    inline_credentials: CredentialMap = {}\n"
+        "class FetchInput(Input):\n"
+        "    inline_credentials: CredentialMap = {}\n"
+        "class DemoApp(App):\n"
+        "    @entrypoint\n"
+        "    async def run(self, input: RunInput) -> Output:\n"
+        "        ...\n"
+    ) == ["RunInput.inline_credentials"]
 
 
 def test_s003_silent_on_fields_that_cannot_hold_a_secret() -> None:
@@ -661,6 +699,48 @@ def test_s003_fires_when_a_task_returns_a_credential_named_key() -> None:
         messages = _s003(_task(body))
         assert len(messages) == 1, body
         assert f"returns {what}" in messages[0], body
+
+
+def test_s003_follows_a_resolution_call_returned_without_a_local() -> None:
+    """The call written straight into the result is the same leak as a local."""
+
+    def task(line: str) -> str:
+        return (
+            "class DemoApp(App):\n"
+            "    @task(timeout_seconds=60)\n"
+            "    async def setup(self, input):\n"
+            f"        {line}\n"
+        )
+
+    ref = "input.credential_ref"
+    for line, what in (
+        (
+            f"return SetupOutput(value=await self.context.resolve_credential_raw({ref}))",
+            "the whole credential",
+        ),
+        (
+            f"return await self.context.resolve_credential_raw({ref})",
+            "the whole credential",
+        ),
+        (f"return SetupOutput(**self._get_creds({ref}))", "the whole credential"),
+        (
+            f'return SetupOutput(key=(await self.context.resolve_credential_raw({ref}))["password"])',
+            "the 'password' value",
+        ),
+    ):
+        messages = _s003(task(line))
+        assert len(messages) == 1, line
+        assert f"returns {what}" in messages[0], line
+        assert (
+            "resolve_credential_raw(...)" in messages[0]
+            or "_get_creds(...)" in messages[0]
+        )
+    for line in (
+        f"return await self._fetch(await self.context.resolve_credential_raw({ref}))",
+        f'return SetupOutput(host=(await self.context.resolve_credential_raw({ref}))["host"])',
+        f"return SetupOutput(ref=await self.context.resolve_credential_ref({ref}))",
+    ):
+        assert not _s003(task(line)), line
 
 
 def test_s003_silent_when_a_task_only_uses_the_credential() -> None:

@@ -19,9 +19,10 @@ stays cheap and predictable:
 
 * only classes that list ``Input`` / ``Output`` directly as a base are read (the
   same gate P011 / P012 use), so a nested model's fields are not inspected;
-* the return shape follows a local bound straight from a resolution call.  A
-  value first copied into another local, stored on ``self``, or handed to a
-  helper that builds the result is not followed;
+* the return shape follows a resolution call written in the ``return``
+  expression, or a local bound straight from one.  A value first copied into
+  another local, stored on ``self``, or handed to a helper that builds the
+  result is not followed;
 * field names are matched in snake_case only.
 """
 
@@ -32,14 +33,17 @@ import re
 from collections.abc import Iterator
 
 from conformance.suite.checks._ast_common import _IgnoreDirective, make_finding
+from conformance.suite.checks._ast_common._auth_tokens import (
+    RESOURCE_TOKEN_AUTH_QUALIFIERS,
+)
 from conformance.suite.checks._ast_common._names import leaf_name
-from conformance.suite.checks.logging._constants import RESOURCE_TOKEN_AUTH_QUALIFIERS
 from conformance.suite.checks.prescriptions._contract_common import (
     collect_foreign_contract_names,
     iter_contract_classes,
 )
 from conformance.suite.checks.prescriptions._decorator_provenance import (
     collect_import_provenance,
+    is_entrypoint_decorator,
     is_task_decorator,
 )
 from conformance.suite.schema.findings import Finding
@@ -65,16 +69,16 @@ _RETURN_MESSAGE = (
 
 # ── field shape ──────────────────────────────────────────────────────────────────
 
-# Types that are safe under a credential-like name: SDK references, the SDK's
-# inline map, and pydantic's secret types, which serialize as a mask.
+# Types that are safe under a credential-like name: SDK references, and
+# pydantic's secret types, which serialize as a mask.  The SDK's inline-channel
+# types (``CredentialMap``, ``InlineCredentials``, ``CredentialValue``) are not
+# here: they hold plaintext scalars, so they are only as safe as the field that
+# carries them (see ``_INLINE_CHANNEL_FIELDS``).
 _SAFE_TYPES: frozenset[str] = frozenset(
     {
         "CredentialRef",
         "_CredentialRef",
         "AgentCredentialSpec",
-        "CredentialMap",
-        "CredentialValue",
-        "InlineCredentials",
         "SecretStr",
         "SecretBytes",
     }
@@ -95,15 +99,21 @@ _MAPPING_TYPES: frozenset[str] = frozenset({"dict", "Mapping"})
 # Wrappers that say nothing about what the field holds.
 _TYPE_WRAPPERS: frozenset[str] = frozenset({"None", "Optional", "Union"})
 
-# The SDK's inline channel (``route_credentials``), the local-dev and test path.
-# ``/workflows/v1/start`` strips ``credentials`` from the entry-point input, and a
-# task's ``inline_credentials`` is filled from that, so production leaves both
-# empty.  Exempt on an ``Input`` only: a resolved credential can reach a task
-# input only through the ``Output`` of the task that resolved it, and that is
-# where it is flagged.
+# The SDK's inline channel (``route_credentials``), the local-dev and test path,
+# exempt by name whatever its type (apps below SDK 3.40 type it with their own
+# aliases).  ``/workflows/v1/start`` strips ``credentials`` from the entry-point
+# body, and a task's ``inline_credentials`` is filled only from that stripped
+# field, so in a deployed run both are empty; what reaches Temporal is a value
+# an in-process caller (an ``AppExecutor`` test) supplied itself.  The
+# exemption holds on an ``Input`` only, and ``inline_credentials`` loses it on
+# an entry-point input: ``/start`` does not strip that name, so a caller's
+# value would go straight into history.  An ``Output`` is never exempt: a
+# resolved credential reaches a task input only through the result of the
+# task that resolved it, and that is where it is flagged.
 _INLINE_CHANNEL_FIELDS: frozenset[str] = frozenset(
     {"credentials", "inline_credentials"}
 )
+_ENTRYPOINT_STRIPPED_FIELDS: frozenset[str] = frozenset({"credentials"})
 
 
 def _type_names(annotation: ast.expr) -> set[str]:
@@ -178,20 +188,44 @@ def _is_secret_field_name(name: str) -> bool:
     return True
 
 
+def _entrypoint_input_names(tree: ast.AST) -> set[str]:
+    """Class names this file uses as the input of an ``@entrypoint`` method."""
+    provenance = collect_import_provenance(tree)
+    names: set[str] = set()
+    for func in ast.walk(tree):
+        if not isinstance(func, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            continue
+        if not any(is_entrypoint_decorator(d, provenance) for d in func.decorator_list):
+            continue
+        for arg in func.args.posonlyargs + func.args.args:
+            if arg.arg not in {"self", "cls"} and arg.annotation is not None:
+                names |= _type_names(arg.annotation)
+    return names
+
+
+def _is_inline_channel(name: str, is_output: bool, is_entry_input: bool) -> bool:
+    lower = name.lower()
+    if is_output or lower not in _INLINE_CHANNEL_FIELDS:
+        return False
+    return not is_entry_input or lower in _ENTRYPOINT_STRIPPED_FIELDS
+
+
 def _check_fields(
     tree: ast.AST, filename: str, directives: dict[int, _IgnoreDirective]
 ) -> list[Finding]:
     findings: list[Finding] = []
     foreign = collect_foreign_contract_names(tree)
+    entry_inputs = _entrypoint_input_names(tree)
     for classdef in iter_contract_classes(tree, foreign):
         is_output = any(leaf_name(base) == "Output" for base in classdef.bases)
+        is_entry_input = classdef.name in entry_inputs
         for stmt in classdef.body:
             if not (
                 isinstance(stmt, ast.AnnAssign) and isinstance(stmt.target, ast.Name)
             ):
                 continue
             name = stmt.target.id
-            if not is_output and name.lower() in _INLINE_CHANNEL_FIELDS:
+            if _is_inline_channel(name, is_output, is_entry_input):
                 continue
             if _is_secret_field_name(name) and _field_can_hold_secret(stmt.annotation):
                 findings.append(
@@ -397,6 +431,26 @@ def _reaches_result(
     return True
 
 
+def _credential_source(
+    node: ast.AST, resolved: set[str], parents: dict[ast.AST, ast.AST]
+) -> str | None:
+    """The name *node* reads a resolved credential through, if it does.
+
+    A local bound from a resolution call, or the call itself written inline
+    (``Output(value=await self.context.resolve_credential_raw(ref))``).  An
+    awaited call is taken at its ``await``, so the call inside is not a second
+    source.
+    """
+    if isinstance(node, ast.Name):
+        return node.id if node.id in resolved else None
+    if isinstance(node, ast.Call) and isinstance(parents.get(node), ast.Await):
+        return None
+    call = node.value if isinstance(node, ast.Await) else node
+    if isinstance(call, ast.Call) and _is_resolver_call(call):
+        return f"{leaf_name(call.func)}(...)"
+    return None
+
+
 def _exposure(expr: ast.expr, resolved: set[str]) -> tuple[str, str] | None:
     """``(what, name)`` for the first resolved credential *expr* puts in the result."""
     parents: dict[ast.AST, ast.AST] = {
@@ -405,7 +459,8 @@ def _exposure(expr: ast.expr, resolved: set[str]) -> tuple[str, str] | None:
         for child in ast.iter_child_nodes(parent)
     }
     for node in ast.walk(expr):
-        if not (isinstance(node, ast.Name) and node.id in resolved):
+        source = _credential_source(node, resolved, parents)
+        if source is None:
             continue
         chain = _access_chain(node, parents)
         if chain is None:
@@ -413,7 +468,7 @@ def _exposure(expr: ast.expr, resolved: set[str]) -> tuple[str, str] | None:
         outer, keys = chain
         what = _exposed_part(keys)
         if what is not None and _reaches_result(outer, expr, parents):
-            return what, node.id
+            return what, source
     return None
 
 
@@ -428,8 +483,6 @@ def _check_returns(
         if not any(is_task_decorator(d, provenance) for d in func.decorator_list):
             continue
         resolved = _resolved_locals(func)
-        if not resolved:
-            continue
         for node in _own_nodes(func):
             if not (isinstance(node, ast.Return) and node.value is not None):
                 continue
