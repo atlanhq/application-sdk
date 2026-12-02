@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from application_sdk.errors.base import (
     AppError,
+    is_secret_name,
     redact_secrets,
     redact_wire_value,
     sanitize_cause_repr,
@@ -43,32 +44,15 @@ __all__ = [
 ]
 
 
-# Keys that may carry secrets — rejected at envelope construction.
-_EVIDENCE_KEY_DENYLIST: frozenset[str] = frozenset(
-    {
-        "auth_header",
-        "authorization",
-        "cookie",
-        "token",
-        "password",
-        "secret",
-        "api_key",
-        "private_key",
-    }
-)
-
-# Compound variants like ``client_secret`` or ``db_password``, matched by
-# suffix so generic names such as ``object_key`` or ``cache_key`` still pass.
-_EVIDENCE_KEY_SUFFIX_DENYLIST: tuple[str, ...] = ("_secret", "_password", "_token")
-
-
 def secret_named_evidence_keys(evidence: Mapping[str, Any]) -> frozenset[str]:
     """Return the ``evidence`` keys :class:`FailureDetails` rejects as secret-named.
 
     The envelope's validator refuses secret-named keys outright, so a producer
     holding a rejected verdict has no way to ask *which* key was the problem
-    without re-deriving the denylist. Exposing the predicate keeps that single
-    source of truth here, at the wire layer where the rule lives.
+    without re-deriving the rule. A key is secret-named when
+    :func:`~application_sdk.errors.base.is_secret_name` says so, the same rule
+    :func:`redact_secrets` masks by, so a name masked in a log line is never
+    carried readable in the envelope.
 
     Args:
         evidence: Candidate evidence mapping, keyed by the producing
@@ -81,12 +65,7 @@ def secret_named_evidence_keys(evidence: Mapping[str, Any]) -> frozenset[str]:
         >>> sorted(secret_named_evidence_keys({"host": "db", "api_key": "x"}))
         ['api_key']
     """
-    return frozenset(
-        k
-        for k in evidence
-        if k.lower() in _EVIDENCE_KEY_DENYLIST
-        or any(k.lower().endswith(s) for s in _EVIDENCE_KEY_SUFFIX_DENYLIST)
-    )
+    return frozenset(k for k in evidence if is_secret_name(k))
 
 
 # Not a contract: an error envelope a contract may carry. ``evidence`` is the

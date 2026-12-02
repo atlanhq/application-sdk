@@ -109,7 +109,7 @@ from application_sdk import _deprecation
 from application_sdk._logging import get_logger
 from application_sdk.errors import _legacy_codes
 from application_sdk.errors._legacy_codes import ErrorCode
-from application_sdk.errors.base import _LegacyErrorCodeMixin
+from application_sdk.errors.base import _LegacyErrorCodeMixin, is_secret_name
 from application_sdk.errors.leaves import InvalidInputError as _InvalidInputError
 
 __all__ = [
@@ -465,14 +465,10 @@ class Input(BaseModel):
 
         Excludes:
         - Underscore-prefixed fields
-        - Fields with sensitive names (credential, secret, password, token, key, auth)
+        - Secret-named fields, by :func:`~application_sdk.errors.base.is_secret_name`
+          (the rule the failure envelope and ``redact_secrets`` use)
         - Truncates long strings (>200 chars) and large lists (show count only)
         """
-        SENSITIVE = {"credential", "secret", "password", "token", "key", "auth"}
-
-        def is_sensitive(name: str) -> bool:
-            n = name.lower()
-            return any(p in n for p in SENSITIVE)
 
         def safe_value(v: object) -> object:
             if isinstance(v, str):
@@ -495,7 +491,7 @@ class Input(BaseModel):
         for name in type(self).model_fields:
             if name.startswith("_"):
                 continue
-            if is_sensitive(name):
+            if is_secret_name(name):
                 continue
             result[name] = safe_value(getattr(self, name))
         return result

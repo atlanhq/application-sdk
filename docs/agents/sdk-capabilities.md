@@ -25,7 +25,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
 | `application_sdk.dev` | Local-iteration helpers — embedded Dapr and Temporal daemons managed by the SDK, no host install needed | 11 |
 | `application_sdk.discovery` | Dynamic App and Handler loading from "module.path:ClassName" strings at container startup | 5 |
-| `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 86 |
+| `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 87 |
 | `application_sdk.execution` | Task/workflow execution — retry, heartbeat, sandbox, AppWorker, Temporal client | 69 |
 | `application_sdk.handler` | HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service factory | 127 |
 | `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 57 |
@@ -5643,6 +5643,13 @@ Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundE
 - **Signature:** `error_from_failure_details(details: FailureDetails)`
 - **Summary:** Rebuild a typed error from its wire envelope.
 - **Defined in:** `application_sdk/errors/wire.py`
+
+#### `is_secret_name`
+
+- **Import:** `from application_sdk.errors.base import is_secret_name`
+- **Signature:** `is_secret_name(name: str) -> bool`
+- **Summary:** Whether a field, key or parameter called ``name`` holds a secret.
+- **Defined in:** `application_sdk/errors/base.py`
 
 #### `redact_and_cap`
 
