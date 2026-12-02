@@ -113,6 +113,7 @@ class CredentialNotFoundError(NotFoundError, CredentialError):
     """
 
     code: ClassVar[str] = "NOT_FOUND_CREDENTIAL"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
     category: ClassVar[FailureCategory] = FailureCategory.NOT_FOUND
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.USER
@@ -133,6 +134,7 @@ class CredentialParseError(InvalidInputError, CredentialError):
     """
 
     code: ClassVar[str] = "INVALID_INPUT_CREDENTIAL_PARSE"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
     category: ClassVar[FailureCategory] = FailureCategory.INVALID_INPUT
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.USER
@@ -164,6 +166,7 @@ class CredentialValidationError(InvalidInputError, CredentialError):
     """
 
     code: ClassVar[str] = "INVALID_INPUT_CREDENTIAL_VALIDATION"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
     category: ClassVar[FailureCategory] = FailureCategory.INVALID_INPUT
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.USER

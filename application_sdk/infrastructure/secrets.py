@@ -296,6 +296,7 @@ class SdrSecretStoreAccessDeniedError(PreconditionError, SecretStoreAccessDenied
     """
 
     code: ClassVar[str] = "PRECONDITION_SECRET_STORE_ACCESS_DENIED"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
     category: ClassVar[FailureCategory] = FailureCategory.PRECONDITION
     audience: ClassVar[Audience] = Audience.USER
     default_retryable: ClassVar[bool] = False
@@ -408,6 +409,7 @@ class AgentSecretReadError(PreconditionError, SecretStoreError):
     """
 
     code: ClassVar[str] = "PRECONDITION_AGENT_SECRET_READ"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
     category: ClassVar[FailureCategory] = FailureCategory.PRECONDITION
     audience: ClassVar[Audience] = Audience.USER
     default_retryable: ClassVar[bool] = False
@@ -438,6 +440,7 @@ class SecretNotFoundError(NotFoundError, SecretStoreError):
     """
 
     code: ClassVar[str] = "NOT_FOUND_SECRET"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
     category: ClassVar[FailureCategory] = FailureCategory.NOT_FOUND
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.USER

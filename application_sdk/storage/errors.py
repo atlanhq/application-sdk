@@ -300,6 +300,7 @@ class StorageNotFoundError(NotFoundError, StorageError):
     """
 
     code: ClassVar[str] = "NOT_FOUND_STORAGE"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
     category: ClassVar[FailureCategory] = FailureCategory.NOT_FOUND
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.USER
@@ -339,6 +340,7 @@ class StoragePermissionError(AppPermissionDeniedError, StorageError):
     """
 
     code: ClassVar[str] = "PERMISSION_STORAGE"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
     category: ClassVar[FailureCategory] = FailureCategory.PERMISSION
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.USER
@@ -383,6 +385,7 @@ class StorageAuthError(AuthError, StoragePermissionError):
     """
 
     code: ClassVar[str] = "AUTH_STORAGE"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
     category: ClassVar[FailureCategory] = FailureCategory.AUTH
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.USER
@@ -422,6 +425,7 @@ class StorageConfigError(InvalidInputError, StorageError):
     """
 
     code: ClassVar[str] = "INVALID_INPUT_STORAGE_CONFIG"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
     category: ClassVar[FailureCategory] = FailureCategory.INVALID_INPUT
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.USER
@@ -591,6 +595,7 @@ class StorageEmptyUploadError(DataIntegrityError, StorageError):
     """
 
     code: ClassVar[str] = "DATA_INTEGRITY_STORAGE_EMPTY_UPLOAD"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
     category: ClassVar[FailureCategory] = FailureCategory.DATA_INTEGRITY
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.APP_OWNER
@@ -646,6 +651,7 @@ class StorageIntegrityError(DataIntegrityError, StorageError):
     """
 
     code: ClassVar[str] = "DATA_INTEGRITY_STORAGE_TRANSFER"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
     category: ClassVar[FailureCategory] = FailureCategory.DATA_INTEGRITY
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.APP_OWNER
@@ -759,6 +765,7 @@ class StorageHandoffIncompleteError(DataIntegrityError, StorageError):
     """
 
     code: ClassVar[str] = "DATA_INTEGRITY_STORAGE_HANDOFF_INCOMPLETE"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
     category: ClassVar[FailureCategory] = FailureCategory.DATA_INTEGRITY
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.APP_OWNER
@@ -824,6 +831,7 @@ class UnplaceableDeclaredFileError(InvalidInputError, StorageError):
     """
 
     code: ClassVar[str] = "INVALID_INPUT_UNPLACEABLE_DECLARED_FILE"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
     category: ClassVar[FailureCategory] = FailureCategory.INVALID_INPUT
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.APP_OWNER
@@ -872,6 +880,7 @@ class StorageDiskFullError(DiskFullError, StorageError):
     # prescription requires: consumers that classify a full disk by this code
     # (alerting, RCA tooling) must match both classes.
     code: ClassVar[str] = "RESOURCE_EXHAUSTED_DISK_FULL"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
     category: ClassVar[FailureCategory] = FailureCategory.RESOURCE_EXHAUSTED
 
     def __init__(
