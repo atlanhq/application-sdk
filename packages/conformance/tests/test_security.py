@@ -1,4 +1,4 @@
-"""Meta-tests for the S-series security / secret-hygiene checks (S001, S002).
+"""Meta-tests for the S-series security / secret-hygiene checks (S001, S002, S003).
 
 These checks fan out across the fleet — a buggy check false-positives across
 hundreds of apps and triggers spurious remediations.  So each rule is tested to
@@ -19,6 +19,7 @@ from conformance.suite.checks.security._secret_names import is_credential_value_
 from conformance.suite.rules import get_rule
 from conformance.suite.schema import SarifReport, derive_disposition
 from conformance.suite.schema.disposition import Disposition, EnforcementTier, RuleScope
+from conformance.suite.schema.findings import Finding
 
 
 def _ids(src: str) -> list[str]:
@@ -440,3 +441,356 @@ def test_secret_hygiene_rules_are_never_applied_unattended() -> None:
         assert rule.autofixable is False, rule_id
         assert rule.remediation_reference is not None
         assert rule.remediation_reference.kind.value == "guide"
+
+
+# ── S003 CredentialInTaskPayload ─────────────────────────────────────────────────
+
+_S003_HEADER = (
+    "from typing import Annotated, ClassVar, Literal\n"
+    "import typing\n"
+    "from pydantic import Field, SecretStr\n"
+    "from application_sdk.app import App, task\n"
+    "from application_sdk.contracts import Input, Output\n"
+    "from application_sdk.credentials import CredentialMap, CredentialRef\n"
+)
+_S003_HEADER_LINES = _S003_HEADER.count("\n")
+
+
+def _s003_findings(body: str, file: str = "app/connector.py") -> list[Finding]:
+    """S003 findings for *body* placed under the SDK imports."""
+    return [f for f in scan_text(_S003_HEADER + body, file) if f.rule_id == "S003"]
+
+
+def _s003(body: str) -> list[str]:
+    return [f.message for f in _s003_findings(body)]
+
+
+def _flagged_fields(body: str) -> list[str]:
+    """``Class.field`` for each field finding, in source order."""
+    return [m.split("'")[1] for m in _s003(body)]
+
+
+def _task(*lines: str) -> str:
+    """A task that resolves ``creds`` and then runs *lines*."""
+    body = "".join(f"        {line}\n" for line in lines)
+    return (
+        "class DemoApp(App):\n"
+        "    @task(timeout_seconds=60)\n"
+        "    async def setup(self, input):\n"
+        "        creds = await self.context.resolve_credential_raw(input.credential_ref)\n"
+        f"{body}"
+    )
+
+
+def test_s003_fires_on_credential_named_contract_fields() -> None:
+    """The shape found in production: a setup task's output hands the secret on."""
+    findings = _s003_findings(
+        "class ConnectionOutput(Output):\n"
+        '    username: str = ""\n'
+        '    secret: str = ""\n'
+        '    atlan_api_key: str = ""\n'
+        "class SyncInput(Input):\n"
+        "    client_secret: str | None = None\n"
+        '    password: "str" = ""\n'
+        "    source_credentials: dict = {}\n"
+    )
+    assert [f.message.split("'")[1] for f in findings] == [
+        "ConnectionOutput.secret",
+        "ConnectionOutput.atlan_api_key",
+        "SyncInput.client_secret",
+        "SyncInput.password",
+        "SyncInput.source_credentials",
+    ]
+    # Anchored on the field, not the class, so a directive can sit on the field.
+    assert [f.line - _S003_HEADER_LINES for f in findings] == [3, 4, 6, 7, 8]
+
+
+def test_s003_silent_on_references_and_sdk_carrier_types() -> None:
+    assert not _s003(
+        "class FetchInput(Input):\n"
+        '    credential_guid: str = ""\n'
+        "    credential_ref: CredentialRef | None = None\n"
+        "    metabase_credential: CredentialRef | None = None\n"
+        '    quoted_credential: "CredentialRef | None" = None\n'
+        "    agent_credential: AgentCredentialSpec | None = None\n"
+        "    source_credentials: CredentialMap = {}\n"
+        "    other_credentials: InlineCredentials = []\n"
+    )
+
+
+def test_s003_a_reference_type_does_not_excuse_a_string_in_the_same_union() -> None:
+    assert _flagged_fields(
+        "class FetchInput(Input):\n    password: str | CredentialRef = ''\n"
+    ) == ["FetchInput.password"]
+
+
+def test_s003_silent_on_a_masked_secret_type() -> None:
+    """pydantic's SecretStr serializes as a mask, so the value is not stored."""
+    assert not _s003(
+        "class FetchInput(Input):\n    password: SecretStr | None = None\n"
+    )
+
+
+def test_s003_inline_channel_is_exempt_on_an_input_only() -> None:
+    """``/workflows/v1/start`` strips ``credentials`` from the request; nothing
+    strips a task result.
+
+    Apps below SDK 3.40 type the inline channel with their own aliases, so a type
+    check alone would flag a field production never fills.
+    """
+    assert not _s003(
+        "class RunInput(Input):\n"
+        "    credentials: list[dict[str, str]] | dict[str, str] = {}\n"
+        "class FetchInput(Input):\n"
+        "    inline_credentials: dict[str, str] = {}\n"
+    )
+    assert _flagged_fields(
+        "class SetupOutput(Output):\n    credentials: dict[str, str] = {}\n"
+    ) == ["SetupOutput.credentials"]
+
+
+def test_s003_silent_on_fields_that_cannot_hold_a_secret() -> None:
+    assert not _s003(
+        "class FetchInput(Input):\n"
+        "    has_password: bool = False\n"
+        "    has_secret: typing.Optional[bool] = None\n"
+        "    refresh_token: Annotated[int, Field(ge=0)] = 0\n"
+        "    has_api_key: Annotated[bool, Field(description='set when a key exists')] = False\n"
+        "    auth_credential: Literal['basic', 'oauth'] = 'basic'\n"
+        "    _token: str = ''\n"
+        "    token_url: str = ''\n"
+        "    password: ClassVar[str] = 'x-not-a-field'\n"
+    )
+
+
+def test_s003_reads_the_type_inside_annotated_and_dotted_names() -> None:
+    assert _flagged_fields(
+        "class FetchInput(Input):\n"
+        "    password: Annotated[str, Field(min_length=1)] = ''\n"
+        "    client_secret: typing.Optional[str] = None\n"
+    ) == ["FetchInput.password", "FetchInput.client_secret"]
+
+
+def test_s003_token_fields_fire_only_for_auth_tokens() -> None:
+    """A cursor or a resource id a source API calls a token is not a credential.
+
+    ``workspace_token`` is the false positive a fleet run surfaced: Mode's
+    workspace id, written into the app's own output records.
+    """
+    assert _flagged_fields(
+        "class FetchInput(Input):\n"
+        '    next_page_token: str = ""\n'
+        "    continuation_token: str | None = None\n"
+        '    pagination_token: str = ""\n'
+        '    workspace_token: str = ""\n'
+        '    token: str = ""\n'
+        '    access_token: str = ""\n'
+        '    atlan_api_token: str = ""\n'
+        '    refresh_token: str = ""\n'
+    ) == [
+        "FetchInput.token",
+        "FetchInput.access_token",
+        "FetchInput.atlan_api_token",
+        "FetchInput.refresh_token",
+    ]
+
+
+def test_s003_silent_on_a_class_that_is_not_an_sdk_contract() -> None:
+    assert not _s003('class ApiClientConfig:\n    password: str = ""\n')
+    foreign = (
+        "from pydantic_ai import Output\n"
+        'class AgentReply(Output):\n    password: str = ""\n'
+    )
+    assert not [f for f in scan_text(foreign, "x.py") if f.rule_id == "S003"]
+
+
+def test_s003_fires_when_a_task_returns_the_whole_credential() -> None:
+    for body in (
+        "return creds",
+        "return SetupOutput(auth=creds)",
+        "return SetupOutput(**creds)",
+        "return SetupOutput(auth=creds or {})",
+        "return SetupOutput(config=dict(creds))",
+        "return SetupOutput(config=creds.copy())",
+        "return SetupOutput(config=creds.model_dump())",
+        "return SetupOutput(pairs=list(creds.items()))",
+        "return SetupOutput(headers=creds.to_headers())",
+        "return SetupOutput(blob=json.dumps(creds))",
+        'return {"auth": creds}',
+    ):
+        messages = _s003(_task(body))
+        assert len(messages) == 1, body
+        assert "returns the whole credential" in messages[0], body
+
+
+def test_s003_fires_when_a_task_returns_a_credential_named_key() -> None:
+    """The output field's own name does not matter: ``key`` is not credential-named."""
+    for body, what in (
+        ('return SetupOutput(key=creds["api_key"])', "the 'api_key' value"),
+        (
+            'return SetupOutput(key=creds.get("client_secret", ""))',
+            "the 'client_secret' value",
+        ),
+        ('return SetupOutput(key=creds.pop("password"))', "the 'password' value"),
+        ("return SetupOutput(key=creds.password)", "the 'password' value"),
+        (
+            'return SetupOutput(key=creds["extra"]["client_secret"])',
+            "the 'client_secret' value",
+        ),
+        ('return SetupOutput(extra=creds.get("extra", {}))', "the 'extra' section"),
+        (
+            "return SetupOutput(dsn=f\"pg://u:{creds['password']}@host\")",
+            "the 'password' value",
+        ),
+    ):
+        messages = _s003(_task(body))
+        assert len(messages) == 1, body
+        assert f"returns {what}" in messages[0], body
+
+
+def test_s003_silent_when_a_task_only_uses_the_credential() -> None:
+    """Resolve-then-delegate is the normal task shape and must stay silent."""
+    for body in (
+        "return SetupOutput(count=1)",
+        "return await self._fetch_databases(creds, input)",
+        "return SetupOutput(passed=await self.handler.test_auth(credentials=creds))",
+        'return SetupOutput(host=creds["host"])',
+        'return SetupOutput(host=creds["extra"]["host"])',
+        'return SetupOutput(user=creds.get("username", ""))',
+        "return SetupOutput(host=creds.host)",
+        "return SetupOutput(field_count=len(creds))",
+        "return SetupOutput(found=bool(creds))",
+        "return SetupOutput(found=creds is not None)",
+        'return SetupOutput(has_password="password" in creds)',
+        'return SetupOutput(host=creds["host"] if creds else "")',
+        "return SetupOutput(keys=[k for k in creds])",
+        "return SetupOutput(key=creds[name])",
+    ):
+        assert not _s003(_task(body)), body
+
+
+def test_s003_return_shape_needs_a_task_and_a_resolution_call() -> None:
+    not_a_task = (
+        "class DemoApp(App):\n"
+        "    async def _build_client(self, input):\n"
+        "        creds = await self.context.resolve_credential_raw(input.credential_ref)\n"
+        "        return creds\n"
+    )
+    assert not _s003(not_a_task)
+    not_resolved = (
+        "class DemoApp(App):\n"
+        "    @task(timeout_seconds=60)\n"
+        "    async def setup(self, input):\n"
+        "        creds = CredentialRef.resolve(input)\n"
+        "        ref = self.resolve_credential_ref(input)\n"
+        "        return SetupOutput(credential_ref=creds, other=ref)\n"
+    )
+    assert not _s003(not_resolved)
+
+
+def test_s003_follows_sdk_resolvers_and_app_helpers_named_like_one() -> None:
+    for call in (
+        "await self.context.resolve_credential(ref)",
+        "await self.context.resolve_credential_raw(ref)",
+        "await self.context.resolve_credential_raw_or_inline(ref, inline)",
+        "await resolver.resolve_raw(ref)",
+        "await vault.get_credentials(guid)",
+        'await self.context.get_secret("name")',
+        'await self.context.get_secret_optional("name")',
+        "await self._resolve_credentials(input)",
+        "resolve_credentials(input)",
+        "self._get_source_creds()",
+    ):
+        src = (
+            "class DemoApp(App):\n"
+            "    @sdk_task(timeout_seconds=60)\n"
+            "    async def setup(self, input):\n"
+            f"        value: dict = {call}\n"
+            "        return SetupOutput(value=value)\n"
+        )
+        src = "from application_sdk.app import task as sdk_task\n" + src
+        assert len(_s003(src)) == 1, call
+
+
+def test_s003_follows_a_walrus_binding() -> None:
+    src = (
+        "class DemoApp(App):\n"
+        "    @task(timeout_seconds=60)\n"
+        "    async def setup(self, input):\n"
+        "        if (creds := await self.context.resolve_credential_raw(input.ref)):\n"
+        "            return SetupOutput(auth=creds)\n"
+        "        return SetupOutput()\n"
+    )
+    assert len(_s003(src)) == 1
+
+
+def test_s003_drops_a_name_that_is_also_bound_to_something_else() -> None:
+    """Without flow analysis a reused name cannot be trusted either way."""
+    assert not _s003(
+        _task(
+            "creds = await self.client.list_databases()",
+            "return SetupOutput(dbs=creds)",
+        )
+    )
+
+
+def test_s003_ignores_a_return_inside_a_nested_function() -> None:
+    assert not _s003(
+        _task(
+            "def build():",
+            "    return creds",
+            "client = Client(build)",
+            "return SetupOutput(count=client.count())",
+        )
+    )
+
+
+def test_s003_reports_one_finding_per_return() -> None:
+    body = 'return SetupOutput(a=creds["password"], b=creds["api_key"], c=creds)'
+    assert len(_s003(_task(body))) == 1
+
+
+def test_s003_return_finding_is_anchored_on_the_return_and_suppressible() -> None:
+    src = _task(
+        "# conformance: ignore[S003] returns a public share id the API calls api_key",
+        'return SetupOutput(share=creds["api_key"])',
+    )
+    (finding,) = _s003_findings(src)
+    assert finding.line - _S003_HEADER_LINES == 6
+    assert finding.suppressed is True
+
+
+def test_s003_field_finding_suppressed_by_directive_line_above() -> None:
+    (finding,) = _s003_findings(
+        "class FetchInput(Input):\n"
+        "    # conformance: ignore[S003] share-link id the source API calls a secret\n"
+        '    share_secret: str = ""\n'
+    )
+    assert finding.suppressed is True
+    assert finding.suppression_justification == (
+        "share-link id the source API calls a secret"
+    )
+
+
+def test_s003_still_scans_a_standalone_utility_script() -> None:
+    """S002 skips a repo-root script with a ``__main__`` block; S003 does not."""
+    src = (
+        "from application_sdk.contracts import Output\n"
+        'class Out(Output):\n    password: str = ""\n'
+        'if __name__ == "__main__":\n    pass\n'
+    )
+    assert [f.rule_id for f in scan_text(src, "tool.py")] == ["S003"]
+
+
+def test_s003_message_never_echoes_a_value() -> None:
+    """The finding names the field, the task and the key — never what they hold."""
+    src = 'class Out(Output):\n    password: str = "hunter2"\n'
+    messages = _s003(src)
+    assert messages and all("hunter2" not in m for m in messages)
+
+
+def test_s003_is_warn_tier_and_both_scoped() -> None:
+    rule = get_rule("S003")
+    assert rule.tier == EnforcementTier.WARN
+    assert rule.scope == RuleScope.BOTH
+    assert rule.autofixable is False

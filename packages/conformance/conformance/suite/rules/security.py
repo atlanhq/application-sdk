@@ -10,6 +10,9 @@ The issue's third clause — *no credentials in logs* — is already enforced by
 ``L010 CredentialInLogOutput`` (BLOCK, scope=both, category=security); per the
 rule-id non-duplication policy the S-series does **not** restate it.
 
+``S003`` covers the one place a resolved secret is stored without anyone writing
+a log line: Temporal workflow history, which keeps every task input and result.
+
 Rule-id stability (non-migration policy)
 ----------------------------------------
 S-ids are a permanent public contract: each is exposed in SARIF ``help_uri`` and
@@ -161,6 +164,132 @@ RULES: tuple[RuleDefinition, ...] = (
             "Not auto-applied: moving a read onto the seam changes where a production\n"
             "secret comes from, and no gate proves the store holds it under that name. The\n"
             "remediation lane routes S002 findings to a person (``security.prose.md``).\n"
+        ),
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.GUIDE,
+            target="programs/areas/security.prose.md",
+        ),
+    ),
+    RuleDefinition(
+        id="S003",
+        canonical_reference=(
+            "atlan-metabase-app app/contracts.py — the task inputs `FetchInput`, "
+            "`FilterInput`, `FetchDetailInput` and `ProcessInput` each declare "
+            "`credential_ref: CredentialRef | None`, and no contract in the file has a "
+            "password, secret, token or API-key field. The secret is read inside the "
+            "task that needs it: app/connector.py `_build_client` calls "
+            "`self.context.resolve_credential_raw_or_inline` and keeps the result in the "
+            "client it builds, never in a task output."
+        ),
+        rule_interactions=(
+            "B005 + ledger-guard bound the fix for a field already recorded in the "
+            "contract ledger: deleting it in one step is a non-additive change and "
+            "fires B005 at BLOCK tier. Retire it through the ledger's active -> "
+            "deprecated -> sunset route, and stop populating it in the same change so "
+            "the secret stops reaching history before the field is gone. P053 owns how "
+            "the reference is built (`route_credentials`); S003 only says the secret "
+            "must not travel with it."
+        ),
+        terminal_state=(
+            "Zero findings, reached by carrying a CredentialRef (or credential_guid) "
+            "and resolving inside each task. A justified inline "
+            "`# conformance: ignore[S003] <reason>` is the correct end state for one "
+            "case only: the name matches but the value is not a secret — a resource "
+            "id or cursor the source API calls a token or key — and the reason names "
+            "what the value is and which API issues it. A suppression over a real "
+            "secret is never terminal, whatever the reason says."
+        ),
+        scope=RuleScope.BOTH,
+        name="CredentialInTaskPayload",
+        tier=EnforcementTier.WARN,
+        category="credential-payload",
+        autofixable=False,
+        since="0.64.0",
+        rationale=(
+            "Temporal records every task input and every task result in workflow history "
+            "so it can replay a run, and the SDK installs no payload encryption. A secret "
+            "that crosses a task boundary is therefore stored in plaintext for the whole "
+            "retention period, readable by anyone who can read the run, with no log line "
+            "written and nothing for a log scanner to catch. Customer impact: the stored "
+            "value is the customer's own source-system credential or Atlan API token; "
+            "rotating it does not help while the app still passes it, because the next run "
+            "writes the new value into history again."
+        ),
+        short_description=(
+            "Credential value declared on a task Input/Output contract, or returned by a "
+            "task from credential resolution — stored in Temporal workflow history"
+        ),
+        full_description=(
+            "A resolved credential crosses a ``@task`` boundary, so Temporal writes it\n"
+            "into workflow history.\n"
+            "\n"
+            "Two shapes fire, and the finding says which:\n"
+            "\n"
+            "* **field** — an ``Input`` / ``Output`` contract declares a field whose name\n"
+            "  marks it a credential value (``password``, ``client_secret``,\n"
+            "  ``atlan_api_key``, ``token``, …) and whose type can hold one;\n"
+            "* **return** — a ``@task`` puts what a credential-resolution call gave it\n"
+            "  into its result. The call is one of the SDK's (``resolve_credential``,\n"
+            "  ``resolve_credential_raw``, ``resolve_credential_raw_or_inline``,\n"
+            "  ``resolve_raw``, ``get_credentials``, ``get_secret``) or an app helper\n"
+            "  named like one (``_resolve_credentials``, ``get_creds``). What fires is\n"
+            "  the whole object (``return creds``, ``Output(auth=creds)``, ``**creds``,\n"
+            "  ``creds.model_dump()``, ``cred.to_headers()``), a credential-named key\n"
+            '  of it (``creds["api_key"]``, ``creds.get("password")``,\n'
+            '  ``creds.password``, ``creds["extra"]["client_secret"]``) or its nested\n'
+            '  ``extra`` section (``creds["extra"]``), whatever the output field is\n'
+            "  called.\n"
+            "\n"
+            "Pass the reference instead and resolve inside each task that needs the\n"
+            "secret:\n"
+            "\n"
+            "```python\n"
+            "class FetchInput(Input):\n"
+            "    credential_ref: CredentialRef | None = None\n"
+            "\n"
+            "@task(timeout_seconds=600)\n"
+            "async def fetch(self, input: FetchInput) -> FetchOutput:\n"
+            "    creds = await self.context.resolve_credential_raw(input.credential_ref)\n"
+            "    client = build_client(creds)  # the secret stays inside this task\n"
+            "```\n"
+            "\n"
+            "A ``setup`` task that resolves once and hands the values to later tasks is\n"
+            "the usual way this arrives; it saves a lookup per task and stores the secret\n"
+            "once per task it is handed to. An app that calls Atlan itself resolves its\n"
+            "Atlan token the same way, through ``AtlanClientMixin`` in\n"
+            "``application_sdk.credentials.atlan_client``.\n"
+            "\n"
+            "Not flagged:\n"
+            "\n"
+            "* a field typed ``CredentialRef``, ``AgentCredentialSpec``,\n"
+            "  ``CredentialMap`` or ``InlineCredentials``, and ``credential_guid``;\n"
+            "* a field typed ``SecretStr`` / ``SecretBytes``, which is stored as a mask;\n"
+            "* the SDK's inline channel fields ``credentials`` and\n"
+            "  ``inline_credentials`` on an ``Input`` — the local-dev and test path,\n"
+            "  which ``/workflows/v1/start`` strips from the request body. The same\n"
+            "  name on an ``Output`` is flagged: nothing strips a task result;\n"
+            "* a field that cannot hold a string (``has_password: bool``,\n"
+            "  ``auth_token: Literal[...]``);\n"
+            "* a ``<word>_token`` field whose word is not an auth word — a paging\n"
+            "  cursor or resource id a source API calls a token (``next_page_token``,\n"
+            "  ``workspace_token``). The auth words are L010's list (``access``,\n"
+            "  ``api``, ``auth``, ``bearer``, ``refresh``, ``session``, …);\n"
+            '* a non-secret key of the resolved object (``creds["host"]``);\n'
+            "* a credential handed to another call or only tested\n"
+            "  (``return await self._fetch(creds)``, ``Output(found=bool(creds))``).\n"
+            "\n"
+            "Limits: the check is per-file and name-based. It reads classes that list\n"
+            "``Input`` / ``Output`` directly as a base, so a secret inside a nested model\n"
+            "or under an unrelated field name is not a field finding. The return shape\n"
+            "follows a local bound straight from a resolution call: a value first\n"
+            "copied into another local, stored on ``self``, or passed to a helper that\n"
+            "builds the result is not followed. A reviewed exception is suppressed\n"
+            "inline: ``# conformance: ignore[S003] <reason>``.\n"
+            "\n"
+            "Not auto-applied: moving resolution into each task changes what every task\n"
+            "receives and where the secret is read, and no gate proves the task still\n"
+            "authenticates. The remediation lane routes S003 findings to a person\n"
+            "(``security.prose.md``).\n"
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.GUIDE,

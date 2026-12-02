@@ -18,7 +18,7 @@ paired with a model-drafted **proposed** fix for human review.
 #### violations-security
 
 The fingerprint-set of all unsuppressed FAILING S-series results.  Extends to
-include WARNING results in strict mode (both S001 and S002 ship at WARN).
+include WARNING results in strict mode (S001, S002 and S003 all ship at WARN).
 
 Postcondition (suggest-only — the loop proposes but does not apply):
 
@@ -28,7 +28,7 @@ Postcondition (suggest-only — the loop proposes but does not apply):
 > `suite.runner --series S` exit code is therefore unchanged by this area —
 > only humans clear S-series findings.
 
-**Why suggest-only, not auto-applied (not an oversight):** neither S-rule has an
+**Why suggest-only, not auto-applied (not an oversight):** no S-rule has an
 `orthogonal_gate`.  Their real fixes are semantic relocations — moving a literal
 into the secret store, or replacing a raw `os.getenv` with the SDK resolution
 seam — that change where a credential comes from at runtime.  `recheck-narrowest`
@@ -118,7 +118,7 @@ _Read by `remediate-finding` when `finding.area == "security"`._
 
 Drafts a **proposed** fix for human review.  This area is suggest-only: the
 proposal is recorded in residue and **never applied** — see **Why suggest-only**
-above.  `classification` is always `"judgment"` for both S-rules.  Read the full
+above.  `classification` is always `"judgment"` for every S-rule.  Read the full
 function/class context around `finding.line` before drafting.
 
 - **S001 HardcodedCredential** — a string literal is stored as a credential-named
@@ -192,3 +192,34 @@ function/class context around `finding.line` before drafting.
   `__main__` block) are excluded from S002 by design, so a finding there should
   not occur — if one does, treat it as a detector-scope bug, not a remediation
   target.
+
+- **S003 CredentialInTaskPayload** — a resolved credential crosses a `@task`
+  boundary, so Temporal stores it in workflow history.  The finding names the
+  shape: a credential-named **field** on an `Input` / `Output` contract, or a
+  task that **returns** what a credential-resolution call gave it.  Find every
+  task that reads the field (or the returned value) before drafting:
+
+  1. **The real fix (preferred)** — carry the reference, resolve in the task.
+     Replace the field with `credential_ref: CredentialRef | None = None` (or keep
+     the `credential_guid` the input already has) on each task input that needs
+     the secret, and in each of those tasks read it with
+     `await self.context.resolve_credential_raw(input.credential_ref)`.  Drop the
+     field from the task output that used to hand it on, and stop returning the
+     resolved object.  For a token the app uses to call Atlan itself, use
+     `AtlanClientMixin.get_or_create_async_atlan_client(input.credential_ref)`
+     (`application_sdk.credentials.atlan_client`).  A field already recorded in
+     the contract ledger is retired through the ledger's deprecate-then-sunset
+     route, not deleted in one step (B005).  List every task the proposal touches.
+     Return `outcome = "fix"`.
+
+  2. **Not a credential** — the name matches but the value is not a secret: a
+     paging cursor the detector's list does not know, an opaque public
+     identifier, a share link id.  Draft an inline
+     `# conformance: ignore[S003] <reason>` naming what the value is and which
+     source API issues it.  Return `outcome = "suppress"`.
+
+  Never clear the finding by renaming the field or by copying the value into
+  another local before returning it.  The secret still lands in workflow
+  history; only the detector stops seeing it.  After the fix ships, the
+  credential that was passed must be rotated, because the old value stays in
+  history until retention expires — say so in the proposal.
