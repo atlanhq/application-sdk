@@ -366,6 +366,29 @@ class ObservabilityLoop:
             self._tasks.add(handle)
         return handle
 
+    def call_soon_threadsafe(
+        self, callback: Callable[..., object], *args: object
+    ) -> bool:
+        """Run ``callback(*args)`` on the loop soon, from any thread.
+
+        Returns ``False``, without starting the loop, when it is not running:
+        never started, shut down, or inherited from a forked parent. Scheduled
+        under the lock, as :meth:`start` is: :meth:`shutdown` takes the lock to
+        close, so its drain always runs after the callback and finds any task
+        the callback creates.
+        """
+        with self._lock:
+            if self._pid != os.getpid() or self._closed:
+                return False
+            loop, thread = self._loop, self._thread
+            if loop is None or thread is None or not thread.is_alive():
+                return False
+            try:
+                loop.call_soon_threadsafe(callback, *args)
+            except RuntimeError:
+                return False  # The loop closed.
+        return True
+
     def shutdown(self, timeout: float = OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS) -> bool:
         """Stop every task and the loop within *timeout* seconds. Idempotent.
 

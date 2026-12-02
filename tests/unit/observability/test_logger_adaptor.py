@@ -9,7 +9,7 @@ import asyncio
 import os
 import threading
 import time
-from collections.abc import Generator
+from collections.abc import Awaitable, Callable, Generator
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime
@@ -776,6 +776,46 @@ class TestOffloadedLogsReachSinkOwner:
         assert flushed == ["worker failure"]
 
 
+@contextmanager
+def _live_store_sink(
+    tmp_path, upload: Callable[[str, str], Awaitable[None]]
+) -> Generator[AtlanLoggerAdapter, None, None]:
+    """Yield a sink owner whose periodic flush runs on the observability loop.
+
+    Uploads go to *upload*. The periodic flush has already made its first
+    flush, on the empty buffer, so only flushes the test causes upload.
+    """
+    with (
+        mock.patch(
+            "application_sdk.observability.logger_adaptor.ENABLE_OBSERVABILITY_STORE_SINK",
+            True,
+        ),
+        mock.patch(
+            "application_sdk.observability.observability.ENABLE_OBSERVABILITY_STORE_SINK",
+            True,
+        ),
+        create_logger_adapter() as owner,
+    ):
+        try:
+            owner.logger_provider = None
+            owner.data_dir = str(tmp_path)
+            barrier = observability_loop.submit(asyncio.sleep(0))
+            assert barrier is not None
+            barrier.result(timeout=5)
+            with mock.patch.object(owner, "_upload_and_delete", side_effect=upload):
+                yield owner
+        finally:
+            logger.remove()
+            AtlanLoggerAdapter._reset_for_testing()
+
+
+def _wait_for_requested_flush(owner: AtlanLoggerAdapter) -> None:
+    deadline = time.monotonic() + 10
+    while owner._flush_request is not None or owner._buffer:
+        assert time.monotonic() < deadline, "requested flush hung"
+        time.sleep(0.01)
+
+
 class TestWorkerThreadErrorFlush:
     """``error()`` on a worker thread hands the flush to the observability loop."""
 
@@ -806,47 +846,73 @@ class TestWorkerThreadErrorFlush:
             for i in range(100):
                 owner.error("bad row %d", i)
 
-        with (
-            mock.patch(
-                "application_sdk.observability.logger_adaptor.ENABLE_OBSERVABILITY_STORE_SINK",
-                True,
-            ),
-            mock.patch(
-                "application_sdk.observability.observability.ENABLE_OBSERVABILITY_STORE_SINK",
-                True,
-            ),
-            create_logger_adapter() as owner,
-        ):
+        with _live_store_sink(tmp_path, _counting_upload) as owner:
             try:
-                owner.logger_provider = None
-                owner.data_dir = str(tmp_path)
-                # The periodic flush makes its first flush when its task first
-                # runs. Let it run, on the empty buffer, before logging, so
-                # only requested flushes upload below.
-                barrier = observability_loop.submit(asyncio.sleep(0))
-                assert barrier is not None
-                barrier.result(timeout=5)
-                with mock.patch.object(
-                    owner, "_upload_and_delete", side_effect=_counting_upload
-                ):
-                    try:
-                        with ThreadPoolExecutor(max_workers=1) as pool:
-                            pool.submit(_log_errors).result(timeout=30)
-                    finally:
-                        all_logged.set()
-                    deadline = time.monotonic() + 10
-                    while owner._requested_flush_task is not None or owner._buffer:
-                        assert time.monotonic() < deadline, "requested flush hung"
-                        time.sleep(0.01)
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    pool.submit(_log_errors).result(timeout=30)
             finally:
-                logger.remove()
-                AtlanLoggerAdapter._reset_for_testing()
+                all_logged.set()
+            _wait_for_requested_flush(owner)
 
         assert 1 <= len(uploads) <= 2, f"{len(uploads)} uploads"
         # Uploaded on the observability loop, not on the logging thread.
         assert set(uploads) == {THREAD_NAME}
         console = capsys.readouterr()
         assert "bad row 99" in console.out + console.err
+
+    def test_flush_all_on_another_loop_waits_for_a_requested_flush(self, tmp_path):
+        """``flush_all`` (a worker's shutdown, on the app's loop) waits for the
+        upload a worker-thread ``error()`` requested on the observability loop.
+        """
+        uploaded = threading.Event()
+        release = threading.Event()
+
+        async def _held_upload(local_path: str, remote_key: str) -> None:
+            await asyncio.get_running_loop().run_in_executor(None, release.wait, 5)
+            os.unlink(local_path)
+            uploaded.set()
+
+        with _live_store_sink(tmp_path, _held_upload) as owner:
+            try:
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    pool.submit(owner.error, "worker failure").result(timeout=10)
+                assert owner._flush_request is not None
+                flusher = threading.Thread(
+                    target=asyncio.run, args=(AtlanLoggerAdapter.flush_all(),)
+                )
+                flusher.start()
+                flusher.join(0.3)
+                assert flusher.is_alive(), "flush_all returned mid-upload"
+            finally:
+                release.set()
+            flusher.join(10)
+            assert not flusher.is_alive()
+            assert uploaded.is_set()
+
+    def test_worker_thread_flushes_inline_when_the_loop_refuses(self, tmp_path):
+        """Once the observability loop has shut down, a worker-thread
+        ``error()`` flushes on its own thread, as before."""
+        uploads: list[str] = []
+
+        async def _counting_upload(local_path: str, remote_key: str) -> None:
+            uploads.append(threading.current_thread().name)
+            os.unlink(local_path)
+
+        with _live_store_sink(tmp_path, _counting_upload) as owner:
+            with (
+                mock.patch.object(
+                    observability_loop, "call_soon_threadsafe", return_value=False
+                ),
+                ThreadPoolExecutor(max_workers=1) as pool,
+            ):
+                pool.submit(owner.error, "worker failure").result(timeout=10)
+            remaining = list(owner._buffer)
+            request = owner._flush_request
+
+        assert len(uploads) == 1
+        assert uploads[0] != THREAD_NAME
+        assert remaining == []
+        assert request is None
 
 
 class TestCorrelationContext:

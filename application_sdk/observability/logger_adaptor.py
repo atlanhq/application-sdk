@@ -1,5 +1,6 @@
 import asyncio
 import atexit
+import concurrent.futures
 import logging
 import sys
 import threading
@@ -32,6 +33,7 @@ from application_sdk.constants import (
     LOG_FLUSH_INTERVAL_SECONDS,
     LOG_LEVEL,
     LOG_SOURCE_APP_LABEL,
+    OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS,
     OTEL_BATCH_DELAY_MS,
     OTEL_BATCH_SIZE,
     OTEL_EXPORTER_OTLP_ENDPOINT,
@@ -49,6 +51,8 @@ from application_sdk.errors.base import redact_secrets
 from application_sdk.observability.background_loop import (  # noqa: F401 — re-exported (named here before FND-4918)
     BackgroundTask,
     _new_event_loop,
+    observability_loop,
+    register_after_fork,
 )
 from application_sdk.observability.console_sink import (
     console_writer,
@@ -1106,10 +1110,10 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
     _sink_owner: ClassVar["AtlanLoggerAdapter | None"] = None
 
     # The flush ``_sync_flush`` requested from a worker thread, while one is
-    # pending or running (see :meth:`_request_flush`). Set per instance and
-    # guarded by ``_buffer_lock``, which a forked child replaces.
-    _requested_flush_task: "asyncio.Task[None] | None" = None
-    _flush_requested_on: asyncio.AbstractEventLoop | None = None
+    # pending or running (see :meth:`_request_flush`); it completes when that
+    # flush ends. Set per instance and guarded by ``_buffer_lock``. A forked
+    # child drops it (``_drop_flush_request_after_fork``).
+    _flush_request: "concurrent.futures.Future[None] | None" = None
     _flush_rerun: bool = False
 
     @classmethod
@@ -1733,7 +1737,7 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
             self_failure_logger.warning("Error during sync flush", exc_info=True)
 
     def _request_flush(self) -> bool:
-        """Ask the loop running this sink's periodic flush to flush the buffer soon.
+        """Ask the observability loop to flush this sink's buffer soon.
 
         Called from a thread with no running loop. Returns at once, without
         waiting for the flush. A request made while an earlier one is pending
@@ -1741,49 +1745,51 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         when it finishes, so the records logged during an upload still go out
         promptly, in one more upload rather than one per call.
 
-        Returns ``False`` when there is no running periodic-flush loop to ask
-        (not started, stubbed in tests, or shut down at exit); the caller then
-        flushes synchronously.
+        Returns ``False`` when no periodic flush runs for this sink (stubbed
+        in tests) or the observability loop is not running (shut down at
+        exit); the caller then flushes synchronously. The request is
+        scheduled under the loop's lock (see
+        :meth:`ObservabilityLoop.call_soon_threadsafe`), so one accepted
+        before shutdown is always found by the shutdown drain.
         """
-        handle = self._periodic_flush_task
-        if handle is None:
-            return False
-        loop = handle.loop
-        if not loop.is_running():
+        if self._periodic_flush_task is None:
             return False
         with self._buffer_lock:
-            if self._flush_requested_on is loop:
+            if self._flush_request is not None:
                 self._flush_rerun = True
                 return True
-            # A request left over from a forked parent names the parent's
-            # loop, so the identity check above lets the child start its own.
-            self._flush_requested_on = loop
+            request: concurrent.futures.Future[None] = concurrent.futures.Future()
+            self._flush_request = request
             self._flush_rerun = False
-        try:
-            loop.call_soon_threadsafe(self._start_requested_flush)
-        except RuntimeError:
-            # The loop closed after the check above.
-            with self._buffer_lock:
-                if self._flush_requested_on is loop:
-                    self._flush_requested_on = None
-            return False
-        return True
+        if observability_loop.call_soon_threadsafe(
+            self._start_requested_flush, request
+        ):
+            return True
+        self._end_flush_request(request)
+        return False
 
-    def _start_requested_flush(self) -> None:
-        """Start the requested flush as a task; runs on the periodic flush's loop.
+    def _start_requested_flush(
+        self, request: "concurrent.futures.Future[None]"
+    ) -> None:
+        """Start the requested flush as a task; runs on the observability loop.
 
-        The task joins ``_flush_tasks``, so ``flush_all`` and the loop's
-        shutdown wait for it, and test resets cancel it, as they do the batch
-        flushes ``add_record`` starts.
+        The task joins ``_flush_tasks``, so the loop's shutdown drain waits
+        for it and test resets cancel it, as they do the batch flushes
+        ``add_record`` starts. *request* completes when the task ends, however
+        it ends, which is what :meth:`_await_flush_tasks` waits on from other
+        loops.
         """
-        task = asyncio.get_running_loop().create_task(self._run_requested_flush())
+        task = asyncio.get_running_loop().create_task(
+            self._run_requested_flush(request)
+        )
         with self._buffer_lock:
-            self._requested_flush_task = task
             self._flush_tasks.add(task)
         task.add_done_callback(self._discard_flush_task)
-        task.add_done_callback(self._release_flush_request)
+        task.add_done_callback(lambda _task: self._end_flush_request(request))
 
-    async def _run_requested_flush(self) -> None:
+    async def _run_requested_flush(
+        self, request: "concurrent.futures.Future[None]"
+    ) -> None:
         """Flush the buffer, then again for as long as new requests came in."""
         while True:
             with self._buffer_lock:
@@ -1794,16 +1800,44 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
                 self_failure_logger.warning("Error in requested flush", exc_info=True)
             with self._buffer_lock:
                 if not self._flush_rerun:
-                    self._flush_requested_on = None
-                    self._requested_flush_task = None
+                    # Cleared here, under the lock that saw no rerun, so a
+                    # request arriving from now on starts a new flush instead
+                    # of asking this finishing one to rerun.
+                    if self._flush_request is request:
+                        self._flush_request = None
                     return
 
-    def _release_flush_request(self, task: "asyncio.Task[None]") -> None:
-        """Clear the request if *task* ended without clearing it (cancelled)."""
+    def _end_flush_request(self, request: "concurrent.futures.Future[None]") -> None:
+        """Retire *request*, if still current, and tell its waiters it is over."""
         with self._buffer_lock:
-            if self._requested_flush_task is task:
-                self._requested_flush_task = None
-                self._flush_requested_on = None
+            if self._flush_request is request:
+                self._flush_request = None
+        if not request.done():
+            request.set_result(None)
+
+    async def _await_flush_tasks(self) -> None:
+        """Also wait for a requested flush, which runs on the observability loop.
+
+        The base class waits only for flushes on the caller's loop. A flush
+        ``error()`` requested from a worker thread runs on the observability
+        loop and may hold records it took from the buffer, so ``flush_all``
+        on any other loop (a worker's shutdown) waits for it too, within
+        ``OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS``.
+        """
+        await super()._await_flush_tasks()
+        with self._buffer_lock:
+            request = self._flush_request
+        if request is None:
+            return
+        try:
+            await asyncio.wait_for(
+                asyncio.wrap_future(request), OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS
+            )
+        except TimeoutError:
+            self_failure_logger.warning(
+                "A requested log flush did not finish within %ss",
+                OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS,
+            )
 
     def tracing(self, msg: str, *args: Any, **kwargs: Any) -> None:
         """Log at the custom TRACING level (DEBUG severity), tagged ``log_type=trace``."""
@@ -1883,6 +1917,24 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
 
 # Create a singleton instance of the logger
 _logger_instances: dict[str, AtlanLoggerAdapter] = {}
+
+
+def _drop_flush_request_after_fork() -> None:
+    """Forget a requested log flush inherited from a forked parent.
+
+    The flush it names was scheduled on the parent's observability loop and
+    never runs in the child, where it would otherwise make every later
+    request coalesce into it. No lock is taken: the observability package
+    replaces ``_buffer_lock`` after this runs, since a parent thread may have
+    held it at the fork.
+    """
+    owner = AtlanLoggerAdapter._sink_owner
+    if owner is not None:
+        owner._flush_request = None
+        owner._flush_rerun = False
+
+
+register_after_fork(_drop_flush_request_after_fork)
 
 # Guards shutdown_otlp_logs idempotence: atexit fires it once at interpreter
 # exit, but callers (tests, explicit shutdown paths) may also invoke it.
