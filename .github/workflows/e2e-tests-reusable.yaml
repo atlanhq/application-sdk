@@ -1327,9 +1327,6 @@ jobs:
       #   * `entrypoints` is JSON, so it carries the quotes that would terminate
       #     whichever quoting style wrapped it.
       #
-      # Same finding sdk-review raised against e2e-tenant-install.yaml; applied
-      # here at the point of writing rather than waiting to be told twice.
-      #
       # --app-id is deliberately omitted: the script reads app_id from atlan.yaml
       # in the working directory (and validates the result either way), so the id
       # has one source rather than being threaded through a step output.

@@ -72,7 +72,6 @@ ALLOWED: dict[Key, str] = {
         "security-gate",
         "Mark the scanned release candidate",
     ): GHCR,
-    ("e2e-tenant-install.yaml", "install", "Log in to GHCR"): GHCR,
     ("e2e-tests-reusable.yaml", "build-e2e-image", "build"): GHCR,
     ("e2e-tests-reusable.yaml", "merge-e2e-image", "Log in to GHCR"): GHCR,
     ("e2e-tests-reusable.yaml", "build-host-image", "Log in to GHCR"): GHCR,
