@@ -1105,6 +1105,13 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
     # in; every other adapter's buffer stays empty.
     _sink_owner: ClassVar["AtlanLoggerAdapter | None"] = None
 
+    # The flush ``_sync_flush`` requested from a worker thread, while one is
+    # pending or running (see :meth:`_request_flush`). Set per instance and
+    # guarded by ``_buffer_lock``, which a forked child replaces.
+    _requested_flush_task: "asyncio.Task[None] | None" = None
+    _flush_requested_on: asyncio.AbstractEventLoop | None = None
+    _flush_rerun: bool = False
+
     @classmethod
     def _reset_for_testing(cls) -> None:
         """Reset initialization state for test isolation.
@@ -1678,11 +1685,16 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         contexts:
 
         - Async context (running event loop in this thread): schedules a task.
-        - Sync context (no running loop): creates a temporary loop to flush,
-          then waits up to ``_CONSOLE_FLUSH_TIMEOUT_SECONDS`` for queued
-          console lines to be written.
-        - Thread context (loop running in another thread, e.g. Temporal
-          activity in ThreadPoolExecutor): skips, periodic flush handles it.
+        - Worker thread with no running loop (a sync activity or a
+          ``run_in_thread`` body): requests one flush on the loop that runs
+          the owner's periodic flush and returns without waiting for it (see
+          :meth:`_request_flush`). Requests made while one is pending or
+          running coalesce into it, so a burst of errors costs one or two
+          uploads, not one per line. Then waits for the console, as below.
+        - Main thread with no running loop (a short script), or a worker
+          thread when no periodic flush is running: creates a temporary loop
+          to flush, then waits up to ``_CONSOLE_FLUSH_TIMEOUT_SECONDS`` for
+          queued console lines to be written.
 
         No-op inside a Temporal workflow. ``get_running_loop()`` there returns
         Temporal's deterministic workflow loop, so the async branch would spawn
@@ -1701,12 +1713,17 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
                 # We're in an async context — schedule non-blocking flush
                 loop.create_task(owner._flush_buffer())
             except RuntimeError:
-                # No running loop in this thread. Safe to create one.
-                loop = _new_event_loop()
-                try:
-                    loop.run_until_complete(owner._flush_buffer())
-                finally:
-                    loop.close()
+                # No running loop in this thread. Off the main thread, hand
+                # the flush to the periodic flush's loop: a new loop and a
+                # blocking upload per error line cost a worker thread an
+                # object-store round trip each (FND-5656).
+                on_main_thread = threading.current_thread() is threading.main_thread()
+                if on_main_thread or not owner._request_flush():
+                    loop = _new_event_loop()
+                    try:
+                        loop.run_until_complete(owner._flush_buffer())
+                    finally:
+                        loop.close()
                 # Also safe to block here, briefly, so the error line reaches
                 # the console before the caller continues. Async callers skip
                 # this: the writer thread drains the queue without help, and
@@ -1714,6 +1731,79 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
                 flush_console_logs(_CONSOLE_FLUSH_TIMEOUT_SECONDS)
         except Exception:
             self_failure_logger.warning("Error during sync flush", exc_info=True)
+
+    def _request_flush(self) -> bool:
+        """Ask the loop running this sink's periodic flush to flush the buffer soon.
+
+        Called from a thread with no running loop. Returns at once, without
+        waiting for the flush. A request made while an earlier one is pending
+        coalesces into it; one made while it runs makes it flush once more
+        when it finishes, so the records logged during an upload still go out
+        promptly, in one more upload rather than one per call.
+
+        Returns ``False`` when there is no running periodic-flush loop to ask
+        (not started, stubbed in tests, or shut down at exit); the caller then
+        flushes synchronously.
+        """
+        handle = self._periodic_flush_task
+        if handle is None:
+            return False
+        loop = handle.loop
+        if not loop.is_running():
+            return False
+        with self._buffer_lock:
+            if self._flush_requested_on is loop:
+                self._flush_rerun = True
+                return True
+            # A request left over from a forked parent names the parent's
+            # loop, so the identity check above lets the child start its own.
+            self._flush_requested_on = loop
+            self._flush_rerun = False
+        try:
+            loop.call_soon_threadsafe(self._start_requested_flush)
+        except RuntimeError:
+            # The loop closed after the check above.
+            with self._buffer_lock:
+                if self._flush_requested_on is loop:
+                    self._flush_requested_on = None
+            return False
+        return True
+
+    def _start_requested_flush(self) -> None:
+        """Start the requested flush as a task; runs on the periodic flush's loop.
+
+        The task joins ``_flush_tasks``, so ``flush_all`` and the loop's
+        shutdown wait for it, and test resets cancel it, as they do the batch
+        flushes ``add_record`` starts.
+        """
+        task = asyncio.get_running_loop().create_task(self._run_requested_flush())
+        with self._buffer_lock:
+            self._requested_flush_task = task
+            self._flush_tasks.add(task)
+        task.add_done_callback(self._discard_flush_task)
+        task.add_done_callback(self._release_flush_request)
+
+    async def _run_requested_flush(self) -> None:
+        """Flush the buffer, then again for as long as new requests came in."""
+        while True:
+            with self._buffer_lock:
+                self._flush_rerun = False
+            try:
+                await self._flush_buffer()
+            except Exception:
+                self_failure_logger.warning("Error in requested flush", exc_info=True)
+            with self._buffer_lock:
+                if not self._flush_rerun:
+                    self._flush_requested_on = None
+                    self._requested_flush_task = None
+                    return
+
+    def _release_flush_request(self, task: "asyncio.Task[None]") -> None:
+        """Clear the request if *task* ended without clearing it (cancelled)."""
+        with self._buffer_lock:
+            if self._requested_flush_task is task:
+                self._requested_flush_task = None
+                self._flush_requested_on = None
 
     def tracing(self, msg: str, *args: Any, **kwargs: Any) -> None:
         """Log at the custom TRACING level (DEBUG severity), tagged ``log_type=trace``."""

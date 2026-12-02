@@ -5,7 +5,12 @@ correlation context and log format function.
 Other areas live beside it in ``test_logger_adaptor_*.py``.
 """
 
+import asyncio
+import os
+import threading
+import time
 from collections.abc import Generator
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from unittest import mock
@@ -16,6 +21,10 @@ from hypothesis import strategies as st
 from loguru import logger
 
 from application_sdk.constants import APPLICATION_NAME, DEPLOYMENT_NAME
+from application_sdk.observability.background_loop import (
+    THREAD_NAME,
+    observability_loop,
+)
 from application_sdk.observability.context import (
     ExecutionContext,
     set_execution_context,
@@ -748,6 +757,96 @@ class TestOffloadedLogsReachSinkOwner:
 
         assert flushed == ["context line", "failure line"]
         assert remaining == []
+
+    def test_error_on_worker_thread_without_periodic_flush_flushes_inline(self):
+        """With no periodic-flush loop to ask, a worker thread flushes itself.
+
+        ``_store_sink_adapters`` stubs the periodic flush, as a process whose
+        observability loop has shut down would have none.
+        """
+        with _store_sink_adapters() as (owner, other):
+            with mock.patch.object(
+                owner, "_flush_records", new_callable=mock.AsyncMock
+            ) as flush:
+                with ThreadPoolExecutor(max_workers=1) as pool:
+                    pool.submit(other.error, "worker failure").result(timeout=10)
+
+            flushed = [r["message"] for c in flush.await_args_list for r in c.args[0]]
+
+        assert flushed == ["worker failure"]
+
+
+class TestWorkerThreadErrorFlush:
+    """``error()`` on a worker thread hands the flush to the observability loop."""
+
+    def test_errors_from_a_worker_thread_coalesce_into_at_most_two_uploads(
+        self, tmp_path, capsys
+    ):
+        """100 errors from a pool thread cost at most two uploads (FND-5656).
+
+        Every upload is held until all 100 errors are logged, so the later
+        errors all arrive while the first requested flush is uploading: the
+        case that used to cost one upload, and one new event loop, per line on
+        the calling thread.
+        """
+        uploads: list[str] = []
+        all_logged = threading.Event()
+
+        async def _counting_upload(local_path: str, remote_key: str) -> None:
+            uploads.append(threading.current_thread().name)
+            # Held only on the observability loop: an upload on the logging
+            # thread itself (the old behaviour) would wait on its own errors.
+            if threading.current_thread().name == THREAD_NAME:
+                await asyncio.get_running_loop().run_in_executor(
+                    None, all_logged.wait, 5
+                )
+            os.unlink(local_path)
+
+        def _log_errors() -> None:
+            for i in range(100):
+                owner.error("bad row %d", i)
+
+        with (
+            mock.patch(
+                "application_sdk.observability.logger_adaptor.ENABLE_OBSERVABILITY_STORE_SINK",
+                True,
+            ),
+            mock.patch(
+                "application_sdk.observability.observability.ENABLE_OBSERVABILITY_STORE_SINK",
+                True,
+            ),
+            create_logger_adapter() as owner,
+        ):
+            try:
+                owner.logger_provider = None
+                owner.data_dir = str(tmp_path)
+                # The periodic flush makes its first flush when its task first
+                # runs. Let it run, on the empty buffer, before logging, so
+                # only requested flushes upload below.
+                barrier = observability_loop.submit(asyncio.sleep(0))
+                assert barrier is not None
+                barrier.result(timeout=5)
+                with mock.patch.object(
+                    owner, "_upload_and_delete", side_effect=_counting_upload
+                ):
+                    try:
+                        with ThreadPoolExecutor(max_workers=1) as pool:
+                            pool.submit(_log_errors).result(timeout=30)
+                    finally:
+                        all_logged.set()
+                    deadline = time.monotonic() + 10
+                    while owner._requested_flush_task is not None or owner._buffer:
+                        assert time.monotonic() < deadline, "requested flush hung"
+                        time.sleep(0.01)
+            finally:
+                logger.remove()
+                AtlanLoggerAdapter._reset_for_testing()
+
+        assert 1 <= len(uploads) <= 2, f"{len(uploads)} uploads"
+        # Uploaded on the observability loop, not on the logging thread.
+        assert set(uploads) == {THREAD_NAME}
+        console = capsys.readouterr()
+        assert "bad row 99" in console.out + console.err
 
 
 class TestCorrelationContext:
