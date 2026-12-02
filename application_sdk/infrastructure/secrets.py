@@ -12,7 +12,7 @@ from application_sdk._context_errors import SecretStoreNotConfiguredError
 from application_sdk.errors import _legacy_codes
 from application_sdk.errors._legacy_codes import ErrorCode
 from application_sdk.errors.base import _LegacyErrorCodeMixin
-from application_sdk.errors.categories import Audience
+from application_sdk.errors.categories import Audience, FailureCategory
 from application_sdk.errors.leaves import (  # PreconditionError re-exported for existing importers
     ColdStartRaceError,
     DaprSidecarUnreachableError,
@@ -296,6 +296,9 @@ class SdrSecretStoreAccessDeniedError(PreconditionError, SecretStoreAccessDenied
     """
 
     code: ClassVar[str] = "PRECONDITION_SECRET_STORE_ACCESS_DENIED"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
+    category: ClassVar[FailureCategory] = FailureCategory.PRECONDITION
+    audience: ClassVar[Audience] = Audience.USER
     default_retryable: ClassVar[bool] = False
 
     def __init__(
@@ -406,6 +409,10 @@ class AgentSecretReadError(PreconditionError, SecretStoreError):
     """
 
     code: ClassVar[str] = "PRECONDITION_AGENT_SECRET_READ"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
+    category: ClassVar[FailureCategory] = FailureCategory.PRECONDITION
+    audience: ClassVar[Audience] = Audience.USER
+    default_retryable: ClassVar[bool] = False
 
     def __init__(
         self, label: str, *, fields: str, retryable: bool | None = None
@@ -433,6 +440,8 @@ class SecretNotFoundError(NotFoundError, SecretStoreError):
     """
 
     code: ClassVar[str] = "NOT_FOUND_SECRET"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
+    category: ClassVar[FailureCategory] = FailureCategory.NOT_FOUND
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.USER
 
