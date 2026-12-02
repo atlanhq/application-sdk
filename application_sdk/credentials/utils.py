@@ -14,7 +14,7 @@ from typing import Literal, overload
 import orjson
 from pydantic import BaseModel
 
-from application_sdk import _deprecation
+from application_sdk import _deprecation, constants
 from application_sdk._context_errors import ObjectStoreNotConfiguredError
 from application_sdk._install import api_only_install, worker_only_missing
 from application_sdk._logging import get_logger
@@ -24,7 +24,7 @@ from application_sdk._storage_keys import (
     has_unsafe_segment,
     require_safe_relative_key,
 )
-from application_sdk.constants import DEPLOYMENT_OBJECT_STORE_NAME, TEMPORARY_PATH
+from application_sdk.constants import DEPLOYMENT_OBJECT_STORE_NAME
 from application_sdk.credentials.extra import (  # re-exported; ships in the api distribution
     parse_credentials_extra,
 )
@@ -47,7 +47,13 @@ logger = get_logger(__name__)
 OBJECT_STORE_PREFIX = "objectstore://"
 
 
-_DEFAULT_CREDENTIAL_FILE_DIR = os.path.join(TEMPORARY_PATH, "credential_files")
+def _default_credential_file_dir() -> str:
+    """``<TEMPORARY_PATH>/credential_files``, read when called.
+
+    Read from ``constants`` on every call, not bound at import, so a test
+    that redirects ``TEMPORARY_PATH`` also moves the credential files.
+    """
+    return os.path.join(constants.TEMPORARY_PATH, "credential_files")
 
 
 #: Only :func:`credential_dir` holds this, so only it can make a CredentialDir.
@@ -124,7 +130,7 @@ def credential_dir(base_dir: str | None = None) -> CredentialDir:
     Returns:
         The new directory's path, as a :class:`CredentialDir`.
     """
-    base = base_dir if base_dir is not None else _DEFAULT_CREDENTIAL_FILE_DIR
+    base = base_dir if base_dir is not None else _default_credential_file_dir()
     os.makedirs(base, exist_ok=True)
     path = tempfile.mkdtemp(prefix="cred-", dir=base)
     with _issued_dirs_lock:
@@ -594,8 +600,9 @@ def _safe_run_upload_base() -> str | None:
     sticky bit (``/tmp``). Group write is not counted, so a group-0 layout
     still passes.
     """
-    os.makedirs(_DEFAULT_CREDENTIAL_FILE_DIR, exist_ok=True)
-    base = os.path.realpath(_DEFAULT_CREDENTIAL_FILE_DIR)
+    configured = _default_credential_file_dir()
+    os.makedirs(configured, exist_ok=True)
+    base = os.path.realpath(configured)
     unsafe = _unsafe_ancestor(base)
     if unsafe is None:
         base_mode = os.lstat(base).st_mode
