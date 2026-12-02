@@ -384,6 +384,18 @@ _KNOWN_EXTRA_KEYS = frozenset(
     }
 )
 
+# The console format callable (``get_log_format``) writes these display strings
+# into ``record["extra"]``, and loguru hands that same dict to every sink, so
+# the store/OTLP sink registered after the console sinks sees them on every
+# record. They are rendering scratch, not fields: ``_build_extra_dict`` skips
+# them rather than counting three false drops per line on the metric below.
+_TRACE_ID_DISPLAY_KEY = "_trace_id_str"
+_CORRELATION_ID_DISPLAY_KEY = "_correlation_id_str"
+_SOURCE_DISPLAY_KEY = "_source_str"
+_CONSOLE_DISPLAY_KEYS = frozenset(
+    {_TRACE_ID_DISPLAY_KEY, _CORRELATION_ID_DISPLAY_KEY, _SOURCE_DISPLAY_KEY}
+)
+
 # Every literal kwarg an SDK log call passes must be in ``_KNOWN_EXTRA_KEYS`` or
 # carry a passthrough prefix; ``tests/unit/observability/test_log_extra_allowlist.py``
 # scans the package for that. Keys that still get dropped (an app's dynamic
@@ -588,7 +600,7 @@ def _build_extra_dict(
     """Build a dict of structured log extra fields from a loguru record's extra dict."""
     extra: dict[str, Any] = {}
     for k, v in record_extra.items():
-        if k == "logger_name":
+        if k == "logger_name" or k in _CONSOLE_DISPLAY_KEYS:
             continue
         if k in _KNOWN_EXTRA_KEYS:
             extra[k] = _normalize_log_extra_value(k, v)
@@ -1211,7 +1223,7 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
             """
             # Build trace_id display string (only trace_id is printed, atlan-* go to OTEL)
             trace_id = record["extra"].get("trace_id", "")
-            record["extra"]["_trace_id_str"] = (
+            record["extra"][_TRACE_ID_DISPLAY_KEY] = (
                 f" trace_id={trace_id}" if trace_id else ""
             )
             record["extra"].setdefault("logger_name", "")
@@ -1219,7 +1231,7 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
             # Build correlation_id display string from extra (set by the v3
             # CorrelationContextInterceptor bridge or bound directly).
             correlation_id = record["extra"].get("correlation_id", "")
-            record["extra"]["_correlation_id_str"] = (
+            record["extra"][_CORRELATION_ID_DISPLAY_KEY] = (
                 f" correlation_id={correlation_id}" if correlation_id else ""
             )
 
@@ -1227,7 +1239,7 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
             # console reader can tell SDK / app / dapr / dependency lines
             # apart without parsing module paths.
             source = record["extra"].get("source", "")
-            record["extra"]["_source_str"] = f" [{source}]" if source else ""
+            record["extra"][_SOURCE_DISPLAY_KEY] = f" [{source}]" if source else ""
 
             if colorize:
                 return (
