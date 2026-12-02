@@ -1069,16 +1069,21 @@ class TestDirectHttpFallback:
             return_value={"Authorization": "Bearer t0k"}
         )
         p = self._patches(infra, client, token_service)
+        ssl_ctx = object()  # the bearer token must ride a verified TLS session
         with (
             p[0],
             p[1],
             p[2],
             mock.patch("httpx.AsyncClient", return_value=client) as http_client,
             p[4] as log,
+            mock.patch(
+                "application_sdk.common.ssl_utils.get_ssl_context", lambda: ssl_ctx
+            ),
         ):
             await _publish_event_via_binding(self._event())
 
         http_client.assert_called_once()
+        assert http_client.call_args.kwargs["verify"] is ssl_ctx
         assert (
             http_client.call_args.kwargs["timeout"]
             == events_module._DIRECT_PUBLISH_TIMEOUT_SECONDS

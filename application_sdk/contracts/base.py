@@ -109,7 +109,7 @@ from application_sdk import _deprecation
 from application_sdk._logging import get_logger
 from application_sdk.errors import _legacy_codes
 from application_sdk.errors._legacy_codes import ErrorCode
-from application_sdk.errors.base import _LegacyErrorCodeMixin
+from application_sdk.errors.base import _LegacyErrorCodeMixin, is_secret_name
 from application_sdk.errors.leaves import InvalidInputError as _InvalidInputError
 
 __all__ = [
@@ -337,7 +337,10 @@ class Input(BaseModel):
     # NaN and +/-Infinity travel as JSON ``NaN`` / ``Infinity`` tokens, which
     # pydantic decodes back to the same float. Pydantic's default writes them
     # as ``null``: a ``float`` field then fails to decode on the other side
-    # and a ``float | None`` field silently becomes ``None``.
+    # and a ``float | None`` field silently becomes ``None``. This config
+    # covers this model's own fields only: a plain ``BaseModel`` nested in it
+    # serializes with its own class's config, and the SDK's Temporal payload
+    # converter (``execution/_temporal/converter.py``) restores those floats.
     model_config = ConfigDict(ser_json_inf_nan="constants")
 
     workflow_id: str = ""
@@ -462,14 +465,10 @@ class Input(BaseModel):
 
         Excludes:
         - Underscore-prefixed fields
-        - Fields with sensitive names (credential, secret, password, token, key, auth)
+        - Secret-named fields, by :func:`~application_sdk.errors.base.is_secret_name`
+          (the rule the failure envelope and ``redact_secrets`` use)
         - Truncates long strings (>200 chars) and large lists (show count only)
         """
-        SENSITIVE = {"credential", "secret", "password", "token", "key", "auth"}
-
-        def is_sensitive(name: str) -> bool:
-            n = name.lower()
-            return any(p in n for p in SENSITIVE)
 
         def safe_value(v: object) -> object:
             if isinstance(v, str):
@@ -492,7 +491,7 @@ class Input(BaseModel):
         for name in type(self).model_fields:
             if name.startswith("_"):
                 continue
-            if is_sensitive(name):
+            if is_secret_name(name):
                 continue
             result[name] = safe_value(getattr(self, name))
         return result
@@ -890,7 +889,7 @@ def _collection_kind(field_type: object) -> str | None:
         return None
     # Bare ``tuple`` and ``typing.Tuple`` mean ``tuple[Any, ...]``; ``tuple[()]``
     # also has no args but is fixed at zero items.
-    variadic = field_type in (tuple, typing.Tuple) or Ellipsis in get_args(field_type)
+    variadic = field_type in (tuple, typing.Tuple) or Ellipsis in get_args(field_type)  # noqa: UP006 — the bare alias, compared by identity
     if origin is tuple and not variadic:
         return None
     return origin.__name__

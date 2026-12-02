@@ -33,7 +33,7 @@ import time
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any, Protocol, TypeVar
 
 from . import context
@@ -42,7 +42,7 @@ from .tools import Workspace
 from .typed import EMPTY, objects
 
 # What the history and churn checks are measured with. Tests replace them.
-_now: Callable[[], datetime] = lambda: datetime.now(timezone.utc)  # noqa: E731
+_now: Callable[[], datetime] = lambda: datetime.now(UTC)  # noqa: E731
 _clock: Callable[[], float] = time.monotonic
 
 TIERS = ("unit", "integration", "e2e", "other")

@@ -17,6 +17,7 @@ from typing import Any, Protocol
 
 from pydantic import ValidationError
 
+from application_sdk._storage_keys import has_unsafe_segment
 from application_sdk.common.errors import InvalidWorkflowIdError
 
 __all__ = [
@@ -26,11 +27,6 @@ __all__ = [
     "StampFailurePolicy",
     "validate_workflow_id",
 ]
-
-# Both separators: a backslash is the path separator on Windows workers, and
-# ``normalize_key`` turns it into ``/`` in a store key.
-_SEGMENT_SEPARATORS = ("/", "\\")
-_DOT_SEGMENTS = frozenset({".", ".."})
 
 
 class EntryPointIdentity(Protocol):
@@ -64,10 +60,11 @@ def validate_workflow_id(workflow_id: object) -> str:
     The workflow ID is a segment of the run prefix
     (``artifacts/apps/{app}/workflows/{workflow_id}/{run_id}``) that names
     both the run's object-store keys and its local scratch directory. A ``.``
-    or ``..`` segment (split on ``/`` and ``\\``) would resolve that prefix
-    out of the run's own tree, into another run's or another app's, so it is
-    refused. A ``/`` on its own is allowed: it nests the prefix deeper inside
-    the app's tree and never leaves it.
+    or ``..`` segment (split on ``/`` and ``\\``, by
+    :func:`~application_sdk._storage_keys.has_unsafe_segment`) would resolve
+    that prefix out of the run's own tree, into another run's or another
+    app's, so it is refused, as is a NUL. A ``/`` on its own is allowed: it
+    nests the prefix deeper inside the app's tree and never leaves it.
 
     Args:
         workflow_id: The caller-supplied workflow ID.
@@ -77,14 +74,11 @@ def validate_workflow_id(workflow_id: object) -> str:
 
     Raises:
         InvalidWorkflowIdError: If the ID is not a string, or has a ``.`` or
-            ``..`` segment. The value is never put in the error.
+            ``..`` segment or a NUL. The value is never put in the error.
     """
     if not isinstance(workflow_id, str):
         raise InvalidWorkflowIdError()
-    segments = [workflow_id]
-    for sep in _SEGMENT_SEPARATORS:
-        segments = [part for segment in segments for part in segment.split(sep)]
-    if _DOT_SEGMENTS.intersection(segments):
+    if has_unsafe_segment(workflow_id):
         raise InvalidWorkflowIdError()
     return workflow_id
 

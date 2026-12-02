@@ -19,6 +19,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from application_sdk.errors.base import (
     AppError,
+    is_secret_name,
     redact_secrets,
     redact_wire_value,
     sanitize_cause_repr,
@@ -43,32 +44,15 @@ __all__ = [
 ]
 
 
-# Keys that may carry secrets — rejected at envelope construction.
-_EVIDENCE_KEY_DENYLIST: frozenset[str] = frozenset(
-    {
-        "auth_header",
-        "authorization",
-        "cookie",
-        "token",
-        "password",
-        "secret",
-        "api_key",
-        "private_key",
-    }
-)
-
-# Compound variants like ``client_secret`` or ``db_password``, matched by
-# suffix so generic names such as ``object_key`` or ``cache_key`` still pass.
-_EVIDENCE_KEY_SUFFIX_DENYLIST: tuple[str, ...] = ("_secret", "_password", "_token")
-
-
 def secret_named_evidence_keys(evidence: Mapping[str, Any]) -> frozenset[str]:
     """Return the ``evidence`` keys :class:`FailureDetails` rejects as secret-named.
 
     The envelope's validator refuses secret-named keys outright, so a producer
     holding a rejected verdict has no way to ask *which* key was the problem
-    without re-deriving the denylist. Exposing the predicate keeps that single
-    source of truth here, at the wire layer where the rule lives.
+    without re-deriving the rule. A key is secret-named when
+    :func:`~application_sdk.errors.base.is_secret_name` says so, the same rule
+    :func:`redact_secrets` masks by, so a name masked in a log line is never
+    carried readable in the envelope.
 
     Args:
         evidence: Candidate evidence mapping, keyed by the producing
@@ -81,12 +65,7 @@ def secret_named_evidence_keys(evidence: Mapping[str, Any]) -> frozenset[str]:
         >>> sorted(secret_named_evidence_keys({"host": "db", "api_key": "x"}))
         ['api_key']
     """
-    return frozenset(
-        k
-        for k in evidence
-        if k.lower() in _EVIDENCE_KEY_DENYLIST
-        or any(k.lower().endswith(s) for s in _EVIDENCE_KEY_SUFFIX_DENYLIST)
-    )
+    return frozenset(k for k in evidence if is_secret_name(k))
 
 
 # Not a contract: an error envelope a contract may carry. ``evidence`` is the
@@ -162,7 +141,7 @@ class FailureDetails(BaseModel):
         bad = secret_named_evidence_keys(v)
         if bad:
             raise ValueError(  # stdlib-interop: pydantic field_validator requires ValueError
-                "evidence keys may not use secret-named fields: %s" % sorted(bad)
+                f"evidence keys may not use secret-named fields: {sorted(bad)}"
             )
         return v
 
@@ -245,8 +224,8 @@ def register_wire_leaf(leaf: _LeafT) -> _LeafT:
     missing = _missing_rebuild_keywords(leaf)
     if missing:
         raise TypeError(  # stdlib-interop: programming error at import, before any AppError context exists
-            "%s.%s cannot be a wire leaf: its constructor does not take %s"
-            % (leaf.__module__, leaf.__qualname__, sorted(missing))
+            f"{leaf.__module__}.{leaf.__qualname__} cannot be a wire leaf: "
+            f"its constructor does not take {sorted(missing)}"
         )
     with _WIRE_LEAVES_LOCK:
         existing = _WIRE_LEAVES.get(leaf.code)
@@ -257,8 +236,8 @@ def register_wire_leaf(leaf: _LeafT) -> _LeafT:
             leaf.__qualname__,
         ):
             raise TypeError(  # stdlib-interop: programming error at import, before any AppError context exists
-                "wire code %r is already registered to %s.%s"
-                % (leaf.code, existing.__module__, existing.__qualname__)
+                f"wire code {leaf.code!r} is already registered to "
+                f"{existing.__module__}.{existing.__qualname__}"
             )
         _WIRE_LEAVES[leaf.code] = leaf
     return leaf

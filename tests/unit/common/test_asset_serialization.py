@@ -9,7 +9,7 @@ published unmapped source rows as entities and reported SUCCESS.
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 from unittest.mock import patch
@@ -28,6 +28,7 @@ from application_sdk.common.asset_serialization import (
     NestedDictAsset,
     entity_bytes,
     orjson_default,
+    raw_record_bytes,
 )
 from application_sdk.common.entity_envelope import EntityEnvelopePolicy, EnvelopeShape
 from application_sdk.common.errors import UnserializableMapperResultError
@@ -574,6 +575,102 @@ class TestNestedValueFailures:
         assert isinstance(exc.value.__cause__, TypeError)
 
 
+class TestRawRecordBytes:
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            (float("nan"), "NaN"),
+            (float("inf"), "Infinity"),
+            (float("-inf"), "-Infinity"),
+        ],
+    )
+    def test_non_finite_float_is_not_null(self, value, expected):
+        # orjson writes a native non-finite float as null without calling
+        # default=, which is what SQL NULL looks like.
+        assert orjson.loads(raw_record_bytes({"n": value})) == {"n": expected}
+
+    def test_non_finite_float_text_matches_the_decimal_text(self):
+        floats = raw_record_bytes(
+            {"a": float("nan"), "b": float("inf"), "c": float("-inf")}
+        )
+        decimals = raw_record_bytes(
+            {"a": Decimal("NaN"), "b": Decimal("Infinity"), "c": Decimal("-Infinity")}
+        )
+
+        assert floats == decimals
+
+    def test_non_finite_float_inside_nested_values_is_not_null(self):
+        record = {"arr": [1.0, float("nan")], "obj": {"x": (float("-inf"),)}}
+
+        out = orjson.loads(raw_record_bytes(record))
+
+        assert out == {"arr": [1.0, "NaN"], "obj": {"x": ["-Infinity"]}}
+
+    def test_non_finite_float_inside_a_dataclass_is_not_null(self):
+        # orjson encodes a dataclass natively, so its float fields never reach
+        # default= either.
+        @dataclass
+        class Point:
+            x: float
+            y: float
+
+        record = {"p": Point(float("nan"), 1.5), "ps": [Point(2.0, float("inf"))]}
+
+        raw = raw_record_bytes(record)
+
+        assert orjson.loads(raw) == {
+            "p": {"x": "NaN", "y": 1.5},
+            "ps": [{"x": 2.0, "y": "Infinity"}],
+        }
+        assert raw == orjson.dumps(
+            {"p": {"x": "NaN", "y": 1.5}, "ps": [{"x": 2.0, "y": "Infinity"}]},
+            option=orjson.OPT_APPEND_NEWLINE,
+        )
+
+    def test_finite_dataclass_keeps_the_bytes_orjson_writes(self):
+        @dataclass
+        class Point:
+            x: float
+            y: float
+
+        record = {"p": Point(0.5, 1.5)}
+
+        assert raw_record_bytes(record) == orjson.dumps(
+            record, option=orjson.OPT_APPEND_NEWLINE
+        )
+
+    def test_record_is_not_changed(self):
+        nan = float("nan")
+        record = {"n": nan, "arr": [nan]}
+
+        raw_record_bytes(record)
+
+        assert record["n"] is nan
+        assert record["arr"][0] is nan
+
+    def test_finite_record_keeps_the_bytes_orjson_writes(self):
+        record = {"s": "x", "f": 1.5, "i": 3, "b": True, "none": None, "l": [0.1]}
+
+        assert raw_record_bytes(record) == orjson.dumps(
+            record, option=orjson.OPT_APPEND_NEWLINE
+        )
+
+    def test_null_stays_null(self):
+        assert orjson.loads(raw_record_bytes({"n": None})) == {"n": None}
+
+    def test_decimal_and_bytes_go_through_orjson_default(self):
+        out = orjson.loads(
+            raw_record_bytes(
+                {"d": Decimal("NaN"), "b": b"hi", "big": Decimal("1E+400")}
+            )
+        )
+
+        assert out == {"d": "NaN", "b": "hi", "big": "1E+400"}
+
+    def test_one_line_per_record(self):
+        assert raw_record_bytes({"a": 1}).endswith(b"\n")
+
+
 class TestOrjsonDefault:
     def test_decimal_becomes_float(self):
         assert orjson_default(Decimal("1.5")) == 1.5
@@ -665,7 +762,7 @@ class TestOrjsonDefault:
         assert out["attributes"] == {"rows": 42.0, "blob": "bin"}
 
     def test_datetime_needs_no_default(self):
-        stamp = datetime(2026, 9, 15, 12, 0, tzinfo=timezone.utc)
+        stamp = datetime(2026, 9, 15, 12, 0, tzinfo=UTC)
 
         out = orjson.loads(entity_bytes({"attributes": {"created": stamp}}))
 

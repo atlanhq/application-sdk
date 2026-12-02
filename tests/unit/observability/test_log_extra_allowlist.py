@@ -21,11 +21,13 @@ from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 import application_sdk
 from application_sdk.observability import logger_adaptor
 from application_sdk.observability.logger_adaptor import (
+    _CONSOLE_DISPLAY_KEYS,
     _KNOWN_EXTRA_KEYS,
     _PREFIXES_PASSTHROUGH,
     _build_extra_dict,
     get_logger,
 )
+from tests.unit.observability._logger_adaptor_support import create_logger_adapter
 
 _PACKAGE_ROOT = Path(application_sdk.__file__).parent
 
@@ -250,6 +252,25 @@ class TestDroppedFieldsAreCounted:
 
         assert _dropped_counts(reader) == {"not_allowlisted": 1}
         provider.shutdown()
+
+
+class TestConsoleDisplayKeysAreNotDrops:
+    """The console format writes its display strings into ``record["extra"]``,
+    and loguru hands that same dict to the store sink, which runs after it."""
+
+    def test_a_logged_line_counts_no_drop(
+        self, drop_state: InMemoryMetricReader
+    ) -> None:
+        with create_logger_adapter(store_sink=True) as adapter:
+            try:
+                adapter.info("one line", workflow_id="w")
+                (record,) = [r for r in adapter._buffer if r["message"] == "one line"]
+            finally:
+                adapter._buffer.clear()
+
+        assert _dropped_counts(drop_state) == {}
+        assert record["extra"]["workflow_id"] == "w"
+        assert not _CONSOLE_DISPLAY_KEYS & record["extra"].keys()
 
 
 class TestDroppedFieldsAreReportedOnce:

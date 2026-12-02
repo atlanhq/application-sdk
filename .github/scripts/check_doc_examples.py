@@ -40,9 +40,9 @@ import argparse
 import ast
 import re
 import sys
+from collections.abc import Iterator, Sequence
 from functools import cache
 from pathlib import Path
-from typing import Iterator, Sequence
 
 from _doc_blocks import LEGACY_MARKER, CodeBlock, iter_code_blocks
 

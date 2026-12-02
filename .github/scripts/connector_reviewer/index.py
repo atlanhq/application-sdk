@@ -315,7 +315,7 @@ class Index:
         )
 
     @classmethod
-    def from_json(cls, text: str) -> "Index":
+    def from_json(cls, text: str) -> Index:
         raw = json.loads(text)
         idx = cls(
             root=raw["root"],

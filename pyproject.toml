@@ -1,6 +1,6 @@
 [project]
 name = "atlan-application-sdk"
-version = "3.60.0"
+version = "3.62.0"
 description = "Atlan Application SDK is a Python library for developing applications on the Atlan Platform"
 license = "Apache-2.0"
 authors = [
@@ -21,7 +21,7 @@ classifiers = [
 ]
 keywords = ["atlan", "sdk", "platform", "app", "development"]
 dependencies = [
-    "atlan-application-sdk-api==3.60.0",
+    "atlan-application-sdk-api==3.62.0",
     # The OTLP gRPC exporters only, not the opentelemetry-exporter-otlp meta
     # package: that also pulls the HTTP exporter, which nothing imports.
     "opentelemetry-exporter-otlp-proto-grpc>=1.45.0,<2.0.0",
@@ -400,6 +400,7 @@ exclude = [
     "application_sdk/_runtime/progress.py",
     "application_sdk/_runtime/run_holds.py",
     "application_sdk/_storage_classify.py",
+    "application_sdk/_storage_keys.py",
     "application_sdk/clients/__init__.py",
     "application_sdk/clients/_interface.py",
     "application_sdk/clients/_sql_failure_classifier.py",
@@ -429,11 +430,9 @@ exclude = [
     "application_sdk/common/ssl_utils.py",
     "application_sdk/common/task_queue.py",
     "application_sdk/common/types.py",
-    "application_sdk/common/utils.py",
     "application_sdk/constants.py",
     "application_sdk/contracts/__init__.py",
     "application_sdk/contracts/base.py",
-    "application_sdk/contracts/events.py",
     "application_sdk/contracts/types.py",
     "application_sdk/contracts/types_errors.py",
     "application_sdk/credentials/__init__.py",
@@ -465,9 +464,6 @@ exclude = [
     "application_sdk/handler/request_contract.py",
     "application_sdk/handler/routes.py",
     "application_sdk/handler/service_errors.py",
-    "application_sdk/server/__init__.py",
-    "application_sdk/server/fastapi/__init__.py",
-    "application_sdk/server/fastapi/models.py",
     "application_sdk/storage/__init__.py",
     "application_sdk/storage/_budget.py",
     "application_sdk/storage/_classify.py",
@@ -542,7 +538,9 @@ pythonpath = ["."]
 # `load`; each `xdist_group` runs on a single worker. "procpool" marks the tests
 # that spawn run_fault_isolated's process-pool children, so one worker owns them
 # instead of every worker spawning its own and starving timing-sensitive tests
-# of CPU (FND-4237). Inert without -n.
+# of CPU (FND-4237). Inert without -n. pytest 9.2 breaks the grouping with
+# pytest-xdist 3.8, hence the `pytest<9.2` constraint under [tool.uv]; the
+# guard is tests/unit/test_xdist_loadgroup.py (FND-5243).
 # --strict-markers: an unregistered mark is a collection error, so a typo such
 # as `@pytest.mark.integraton` cannot slip past the -m filter and run a
 # Temporal-bound test in the unit legs. Register new marks in `markers` below.
@@ -684,7 +682,12 @@ extend-select = [
     "DTZ",     # naive datetime: now()/fromtimestamp()/strptime() without a tz read host-local time (FND-5226)
     "B017",    # `pytest.raises(Exception)`: passes whatever went wrong (FND-5483)
     "PT011",   # `pytest.raises(ValueError)` etc. with no `match=`: passes on the wrong ValueError (FND-5483)
+    "UP",      # pyupgrade: syntax older than requires-python (`Optional`, `typing.List`, `%`-format, ...) (FND-5249)
+    "B006",    # mutable argument default: one dict shared by every call that takes the default (FND-5249)
 ]
+# UP042 (`class X(str, Enum)` -> `StrEnum`) changes what str() and format()
+# return for a member, and those strings reach the wire. Not a syntax upgrade.
+ignore = ["UP042"]
 # ANN401 (`typing.Any` in a signature) is deliberately NOT selected here: ~490
 # existing sites would make every run red. .github/scripts/check_ann401_baseline.py
 # holds application_sdk/ to .github/scripts/ann401_baseline.json, per file, and
@@ -717,6 +720,9 @@ extend-select = [
 # for PLC0415) made F841 stricter on tuple unpacking and codemod tests
 # routinely capture-and-discard return values for assertion staging.
 "tests/**" = ["G004", "PLC0415", "F841"]
+# canonical_type_str is tested against every spelling an app can write, the
+# `typing` aliases included; rewriting them would test the PEP 604/585 forms twice.
+"tests/unit/contracts/test_compat.py" = ["UP006", "UP007", "UP035", "UP045"]
 "tools/**" = ["T201", "PLC0415"]
 "application_sdk/tools/**" = ["T201", "PLC0415"]
 "contract-toolkit/scripts/**" = ["T201", "PLC0415"]
@@ -835,7 +841,6 @@ extend-select = [
 ".github/scripts/tests/test_import_smoke.py" = ["RUF100"]
 ".github/scripts/tests/test_install_apt_packages.py" = ["RUF100"]
 ".github/scripts/tests/test_label_trigger_gates.py" = ["RUF100"]
-".github/scripts/tests/test_lens.py" = ["RUF100"]
 ".github/scripts/tests/test_main_push_build_gate.py" = ["RUF100"]
 ".github/scripts/tests/test_marketplace_publish_body.py" = ["RUF100"]
 ".github/scripts/tests/test_no_bot_pr_labels.py" = ["RUF100"]
@@ -913,14 +918,14 @@ extend-select = [
 "tests/unit/errors/test_app_subclassing.py" = ["BLE001"]
 "tests/unit/errors/test_back_compat.py" = ["BLE001"]
 "tests/unit/errors/test_http.py" = ["BLE001"]
-"tests/unit/execution/test_preflight_gate_classification.py" = ["BLE001"]
+"tests/unit/execution/test_preflight_gate_classification_budget.py" = ["BLE001"]
 "tests/unit/execution/test_progress_telemetry_exposition.py" = ["BLE001"]
 "tests/unit/execution/test_stall_failure.py" = ["RUF100"]
 "tests/unit/execution/test_worker.py" = ["RUF100"]
 "tests/unit/handler/test_import_boundary.py" = ["RUF100"]
 "tests/unit/infrastructure/test_pubsub.py" = ["RUF100"]
 "tests/unit/observability/test_background_loop.py" = ["RUF100"]
-"tests/unit/observability/test_logger_adaptor.py" = ["BLE001"]
+"tests/unit/observability/test_logger_adaptor_otlp.py" = ["BLE001"]
 "tests/unit/observability/test_objectstore_metric_exporter.py" = ["BLE001", "RUF100"]
 "tests/unit/observability/test_observability_cleanup.py" = ["RUF100"]
 "tests/unit/observability/test_prometheus_enrichment.py" = ["BLE001"]
@@ -958,6 +963,14 @@ constraint-dependencies = [
     "certifi>=2026.10.19",  # GHSA-6q48-6c7w-9gw2
     "filelock>=4.2.1",           # ReadWriteLock SQLite symlink/journal overwrite (dev/test only)
     "dnspython>=2.9.2",          # CVE-2026-128089
+    # Not a CVE floor. pytest 9.2 ignores the `_nodeid` rewrite pytest-xdist
+    # 3.8 uses to tag `xdist_group` tests, so `--dist loadgroup` silently runs
+    # like `load` and the procpool group spreads over every worker (FND-5243).
+    # Lift once a pytest-xdist release after 3.8.0 ships the fix
+    # (pytest-dev/pytest-xdist#1388); tests/unit/test_xdist_loadgroup.py goes
+    # red if grouping breaks. A lock-only constraint: the published `tests`
+    # extra keeps `pytest<10` for consumer apps.
+    "pytest<9.2",
 ]
 
 # packages/conformance is a workspace member, so this uv.lock is the only lock

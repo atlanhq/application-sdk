@@ -12,7 +12,6 @@ from typing import TYPE_CHECKING, Any
 from urllib.parse import urlsplit
 
 from temporalio.client import Client
-from temporalio.contrib.pydantic import pydantic_data_converter
 from temporalio.runtime import (
     LogForwardingConfig,
     LoggingConfig,
@@ -40,6 +39,7 @@ from application_sdk.execution._temporal._backend_errors import (
     TlsCertFileNotFoundError,
     UnknownEntryPointError,
 )
+from application_sdk.execution._temporal.converter import create_data_converter
 from application_sdk.execution.retry import RetryPolicy, _to_temporal_retry_policy
 from application_sdk.observability.correlation import CorrelationContext
 from application_sdk.observability.logger_adaptor import get_logger
@@ -141,7 +141,7 @@ if TYPE_CHECKING:
     from application_sdk.app.context import AppContext
 
 
-def _stamp_start_correlation(input_data: Any, context: "AppContext") -> str:
+def _stamp_start_correlation(input_data: Any, context: AppContext) -> str:
     """Resolve and stamp the correlation ID for a workflow start (CNCT-104).
 
     A caller-supplied ``input_data.correlation_id`` wins; otherwise the
@@ -648,7 +648,7 @@ async def create_temporal_client(
                 domain=tls_domain,
             )
         else:
-            from application_sdk.clients.ssl_utils import (  # deferred: only needed when no explicit TLS cert paths are provided  # noqa: PLC0415 — cold path: ssl_utils only when no explicit cert paths
+            from application_sdk.common.ssl_utils import (  # deferred: only needed when no explicit TLS cert paths are provided  # noqa: PLC0415 — cold path: ssl_utils only when no explicit cert paths
                 get_custom_ca_cert_bytes,
             )
 
@@ -717,7 +717,7 @@ async def create_temporal_client(
         "tls": tls_config,
         "data_converter": data_converter
         if data_converter is not None
-        else pydantic_data_converter,
+        else create_data_converter(),
     }
     if api_key:
         kwargs["api_key"] = api_key

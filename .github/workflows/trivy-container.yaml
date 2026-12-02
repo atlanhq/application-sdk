@@ -110,6 +110,9 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: ${{ inputs.private_dep_repo && format('application-sdk,{0}', inputs.private_dep_repo) || '' }}
+          # the application-sdk sparse checkout, and PRIVATE_REPO_ACCESS_TOKEN for
+          # Dockerfiles that clone private atlanhq repos
+          permission-contents: read
 
       - name: Checkout base allowlist from SDK
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

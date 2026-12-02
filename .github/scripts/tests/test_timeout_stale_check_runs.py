@@ -4,14 +4,14 @@ from __future__ import annotations
 
 import json
 import subprocess
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import _gh
 import pytest
 import timeout_stale_check_runs as mod
 
 REPO = "atlanhq/application-sdk"
-NOW = datetime(2026, 7, 5, 12, 0, 0, tzinfo=timezone.utc)
+NOW = datetime(2026, 7, 5, 12, 0, 0, tzinfo=UTC)
 PREFIX = "Connector E2E run / "
 
 

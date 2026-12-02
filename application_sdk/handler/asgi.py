@@ -38,10 +38,12 @@ from fastapi import FastAPI
 from application_sdk._env import env_str
 from application_sdk._logging import get_logger
 from application_sdk._runtime.offload import blocking_executor, offload_owner
+from application_sdk.common._generated_tree import form_entrypoints
 from application_sdk.common.task_queue import (
     deployment_name_from_env,
     derive_task_queue,
 )
+from application_sdk.handler._dispatch import audit_entrypoint_hooks
 from application_sdk.handler.base import Handler
 from application_sdk.handler.metadata_routes import (
     MetadataSource,
@@ -284,4 +286,19 @@ def build_asgi_app(
     register_object_routes(app, host_object_source(app_name, store))
     # The app's own routers go last, so one that redefines an SDK route is refused.
     include_app_routers_on(app, handler, app_name)
+    # FND-5235: name every per-entry-point hook that is shadowing a Handler
+    # method or being ignored (this host never runs core.compute_manifest).
+    if generated is not None:
+        try:
+            audit_entrypoint_hooks(
+                handler,
+                form_entrypoints(generated),
+                app_package=app_package,
+                serves_core_hooks=False,
+            )
+        except Exception:
+            logger.warning(
+                "Could not check the per-entry-point hooks against the handler",
+                exc_info=True,
+            )
     return app

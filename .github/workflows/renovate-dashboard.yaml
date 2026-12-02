@@ -79,6 +79,15 @@ jobs:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
+          # contents: discover_org_consumers.py reads each renovate.json; write is
+          # what enablePullRequestAutoMerge (renovate_rearm_automerge.py) requires
+          permission-contents: write
+          # pull-requests: renovate_fleet_scan.py's GraphQL PR search and the
+          # re-arm's timeline read and enablePullRequestAutoMerge
+          permission-pull-requests: write
+          # checks + statuses: the scan reads each PR head's statusCheckRollup
+          permission-checks: read
+          permission-statuses: read
 
       # Single-repo mode: skip fleet discovery entirely. Split from
       # the full-fleet step so the mode branch lives in `if:` rather than inside
@@ -171,7 +180,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
 
       - name: Run Renovate scanner
         id: scan
@@ -187,7 +196,7 @@ jobs:
             --out /tmp/renovate-output
 
       - name: Setup AWS Credentials
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
         with:
           aws-region: ap-south-1
           role-to-assume: arn:aws:iam::733936409301:role/kryptonite-store_FullAccess

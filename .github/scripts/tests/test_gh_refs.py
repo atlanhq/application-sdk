@@ -188,7 +188,7 @@ class _FakeHTTP:
     def __init__(self, routes: dict[str, tuple[int, object]]) -> None:
         self.routes = routes
 
-    def __call__(self, cmd: list[str], **kwargs: Any) -> "_Completed":
+    def __call__(self, cmd: list[str], **kwargs: Any) -> _Completed:
         url = cmd[-1]
         for fragment, (status, body) in self.routes.items():
             if fragment in url:

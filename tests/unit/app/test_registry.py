@@ -1,7 +1,5 @@
 """Tests for AppRegistry and TaskRegistry."""
 
-from dataclasses import dataclass
-
 import pytest
 
 from application_sdk.app.registry import (
@@ -20,12 +18,10 @@ from application_sdk.contracts.base import Input, Output
 # =============================================================================
 
 
-@dataclass
 class TestInput(Input):
     value: str = ""
 
 
-@dataclass
 class TestOutput(Output):
     result: str = ""
 

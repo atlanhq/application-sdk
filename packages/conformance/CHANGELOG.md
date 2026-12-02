@@ -2,6 +2,55 @@
 
 All notable changes to `atlan-application-sdk-conformance` are documented here.
 
+## [0.64.0] - 2026-12-02
+
+### Features
+
+- flag credentials passed between tasks (S003) [PARTCON-246] (#5333) ([117667b](https://github.com/atlanhq/application-sdk/commit/117667b))
+
+### Bug fixes
+
+- Release Gate checks out the shared review engine package beside connector_reviewer [FND-5640] (#5334) ([32bb78c](https://github.com/atlanhq/application-sdk/commit/32bb78c))
+- run the shared-tree mutation test over a small fixture and time out a hung suite test [FND-5666] (#5318) ([5f4cd24](https://github.com/atlanhq/application-sdk/commit/5f4cd24))
+- point E008's canonical reference at a real logged ImportError fallback [FND-5701] (#5301) ([cbe56c7](https://github.com/atlanhq/application-sdk/commit/cbe56c7))
+- only a review run carries the one-review lock's run name, and the lock reads every active run [FND-5649] (#5289) ([431f3cf](https://github.com/atlanhq/application-sdk/commit/431f3cf))
+- an SDR secret-store access denial is the customer's config failure, not a retryable outage (#5279) ([03b46f4](https://github.com/atlanhq/application-sdk/commit/03b46f4))
+- read Pkl `name = new { … }` blocks in K031/K032/K033 [FND-5645] (#5280) ([0aeefb3](https://github.com/atlanhq/application-sdk/commit/0aeefb3))
+
+### Other changes
+
+- chore: hold every test root to the 1,500-line and wall-clock guards, and split the two reviewer test modules by area [FND-5651] (#5302) ([ade41bc](https://github.com/atlanhq/application-sdk/commit/ade41bc))
+
+## [0.63.0] - 2026-12-01
+
+### Features
+
+- add K034 — flag main-worker keda/vpa overrides of the platform defaults [FND-3541] (#5228) ([fc8067f](https://github.com/atlanhq/application-sdk/commit/fc8067f))
+- flag imports inside workflow code (P069) [FND-5533] (#5165) ([aec24a7](https://github.com/atlanhq/application-sdk/commit/aec24a7))
+
+### Bug fixes
+
+- deprecate the clients.ssl_utils and storage._obstore_config shims [FND-5239] (#5262) ([0d54b9f](https://github.com/atlanhq/application-sdk/commit/0d54b9f))
+- retire the per-repo mothership, Claude and Codex PR reviewers via bootstrap [FND-5614] (#5250) ([1c81e5b](https://github.com/atlanhq/application-sdk/commit/1c81e5b))
+- check nested models for payload safety, and fail an oversized task result without retrying [FND-5457] (#5224) ([8064005](https://github.com/atlanhq/application-sdk/commit/8064005))
+- cap requires-python below 3.15 and report next-Python install blockers [FND-5476] (#5195) ([d20cd39](https://github.com/atlanhq/application-sdk/commit/d20cd39))
+- enable ruff B017 and PT011 and make every broad pytest.raises name the failure it expects [FND-5483] (#5187) ([c28df92](https://github.com/atlanhq/application-sdk/commit/c28df92))
+- rename the colliding testing.Handler and template Upload contracts, deprecate ExecutionSettings' unread Temporal fields, mark deprecated names in the capability manifest [FND-4095] (#5180) ([41dc11c](https://github.com/atlanhq/application-sdk/commit/41dc11c))
+- give DAPR_COMPONENTS_PATH, ATLAN_DEPLOYMENT_NAME and the pod name one reader and one default each [FND-4265] (#5175) ([a9ed95d](https://github.com/atlanhq/application-sdk/commit/a9ed95d))
+- drop unread freshness frontmatter and fix add-mcp-tool's tool-list check [FND-5247] (#5151) ([a54ecec](https://github.com/atlanhq/application-sdk/commit/a54ecec))
+- record a def whose first statement warns DeprecationWarning in the deprecation manifest [FND-4269] (#5152) ([4ecd5eb](https://github.com/atlanhq/application-sdk/commit/4ecd5eb))
+- remove the signal-over-noise skill, move typed-error-prescription.md into typed-failures [FND-5245] (#5150) ([f9cbe2d](https://github.com/atlanhq/application-sdk/commit/f9cbe2d))
+
+### Other changes
+
+- chore(contract-toolkit): release v0.40.0 (#5172) ([8dd2d9d](https://github.com/atlanhq/application-sdk/commit/8dd2d9d))
+- chore(lint): give each BaseClient its own default dicts, and enable ruff UP and B006 [FND-5249] (#5273) ([7965ebd](https://github.com/atlanhq/application-sdk/commit/7965ebd))
+- refactor(structure): collapse duplicated helpers into one in-workflow check, one workflow-id reader, one signature validator and one reader body [FND-4264] (#5214) ([537b228](https://github.com/atlanhq/application-sdk/commit/537b228))
+- refactor(structure): move workflow generation and storage task bodies out of app/base.py and break the app/execution import cycle [FND-4263] (#5201) ([5b219e2](https://github.com/atlanhq/application-sdk/commit/5b219e2))
+- chore(tests): pin the asyncio fixture loop scope and fail SDK-attributed DeprecationWarnings [FND-5474] (#5194) ([789de8b](https://github.com/atlanhq/application-sdk/commit/789de8b))
+- refactor: delete the state_store= parameter and the interceptor build-constant aliases past their removal version [FND-4094] (#5178) ([46f6560](https://github.com/atlanhq/application-sdk/commit/46f6560))
+- refactor: declare __all__ on every public module so imported names stop pinning the symbol-removal gate [FND-4259] (#5174) ([19243b0](https://github.com/atlanhq/application-sdk/commit/19243b0))
+
 ## [0.62.0] - 2026-11-26
 
 ### Features

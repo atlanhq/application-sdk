@@ -20,13 +20,13 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from _gh import GhError, gh, gh_paginated
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def list_open_prs(repo: str) -> list[dict]:
@@ -103,7 +103,7 @@ def sweep(
 ) -> list[str]:
     """Time out stale check runs across every open PR. Returns the list of
     'name (PR #n)' descriptions that were timed out, for logging."""
-    now = now or datetime.now(timezone.utc)
+    now = now or datetime.now(UTC)
     max_age = timedelta(minutes=max_age_minutes)
     timed_out = []
 

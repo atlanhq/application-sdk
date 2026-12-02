@@ -13,7 +13,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import threading
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import pytest
 from temporalio.client import Client
@@ -216,7 +216,7 @@ async def test_an_unversioned_poller_reports_no_build_id_rather_than_an_empty_on
 async def test_last_access_comes_back_timezone_aware():
     """A naive value compared against an aware ``now()`` raises at the call site,
     hours from the conversion that produced it."""
-    seen = datetime(2026, 8, 26, 12, 30, tzinfo=timezone.utc)
+    seen = datetime(2026, 8, 26, 12, 30, tzinfo=UTC)
     fake = FakeTemporal(pollers=[describe_response(poller("1@host", last_access=seen))])
 
     pollers = await reader_over(fake).task_queue_pollers(
@@ -279,7 +279,7 @@ async def test_the_per_call_timeout_is_handed_to_the_rpc():
 
 
 async def test_workflow_status_reports_what_temporal_says():
-    started = datetime(2026, 8, 26, 9, 0, tzinfo=timezone.utc)
+    started = datetime(2026, 8, 26, 9, 0, tzinfo=UTC)
     fake = FakeTemporal(
         descriptions=[await workflow_description(started_at=started, history_length=17)]
     )
@@ -385,7 +385,7 @@ async def test_an_unspecified_status_reads_as_unknown_rather_than_crashing():
 async def test_a_terminal_status_carries_its_close_time():
     from temporalio.api.enums.v1 import WorkflowExecutionStatus as WireStatus
 
-    closed = datetime(2026, 8, 26, 10, 0, tzinfo=timezone.utc)
+    closed = datetime(2026, 8, 26, 10, 0, tzinfo=UTC)
     fake = FakeTemporal(
         descriptions=[
             await workflow_description(
@@ -768,7 +768,7 @@ def _unused():  # pragma: no cover — the constructor never calls its factory
 def _p(build_id: str | None) -> PollerInfo:
     return PollerInfo(
         identity="1@host",
-        last_access=datetime(2026, 8, 26, tzinfo=timezone.utc),
+        last_access=datetime(2026, 8, 26, tzinfo=UTC),
         build_id=build_id,
     )
 

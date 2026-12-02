@@ -208,7 +208,12 @@ def test_the_repair_follows_the_recorded_verdict_and_fails_open(
     assert names.index(_REPAIR) < names.index("Enforce gate")
     step = step_named(gate_job, _REPAIR)
     assert step["continue-on-error"] is True
-    assert step["env"]["GH_TOKEN"] == "${{ secrets.ORG_PAT_GITHUB || github.token }}"
+    # The scoped fleet App token (`actions: write`, this repo only), never the
+    # org PAT; github.token (read-only) only when the soft mint fails (FND-5623).
+    assert (
+        step["env"]["GH_TOKEN"]
+        == "${{ steps.repair-token.outputs.token || github.token }}"
+    )
     assert "rerun_deferred_gate.py" in step["run"]
 
 

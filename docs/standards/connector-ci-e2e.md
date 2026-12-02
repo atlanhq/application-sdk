@@ -1601,7 +1601,7 @@ The check is `application_sdk/testing/_setup_routes.py`; the CI shell around it 
 - It therefore needs the SDK importable, which rules out `prepare-tenant`: that job runs a bare `python3` with no `uv sync`. By this point in `sdr-e2e` the app's environment is synced.
 - The `e2e` job that invokes this composite has `prepare-tenant` in its `needs:`, so every step here is strictly after the install.
 
-One insertion covers the e2e caller (the `e2e` legs in `e2e-tests-reusable.yaml`), and no app repo carries any of it. `.github/scripts/tests/test_setup_routes_wiring.py` pins the placement, gate and injection discipline; `tests/unit/testing/test_setup_routes.py` proves the check bites, including a round-trip against the live configmap endpoint.
+One insertion covers the e2e caller (the `e2e` legs in `e2e-tests-reusable.yaml`), and no app repo carries any of it. `.github/scripts/tests/test_setup_routes_wiring.py` pins the placement, gate and injection discipline; `tests/unit/testing/test_setup_routes*.py` prove the check bites, and `test_setup_routes_artifacts.py` holds a round-trip against the live configmap endpoint.
 
 ### Known limitation
 

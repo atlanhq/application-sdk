@@ -541,10 +541,12 @@ class TestWaitForDaprReady:
 def _private_spawn_and_log_dir(
     monkeypatch: pytest.MonkeyPatch, spawn, log_dir: Path
 ) -> Iterator[None]:
-    """Route ``_dapr``'s subprocess spawn to *spawn* and its temp log into
-    *log_dir*, on private copies of ``asyncio`` / ``tempfile`` so no other
-    caller in the worker sees either patch."""
+    """Route ``_dapr``'s subprocess spawn to *spawn* and its temp log and
+    generated components directory into *log_dir*, on private copies of
+    ``asyncio`` / ``tempfile`` so no other caller in the worker sees either
+    patch."""
     real_mkstemp = tempfile.mkstemp
+    real_mkdtemp = tempfile.mkdtemp
     with (
         private_stdlib(_dapr, "asyncio") as local_asyncio,
         private_stdlib(_dapr, "tempfile") as local_tempfile,
@@ -554,6 +556,11 @@ def _private_spawn_and_log_dir(
             local_tempfile,
             "mkstemp",
             lambda **kw: real_mkstemp(**{**kw, "dir": str(log_dir)}),
+        )
+        monkeypatch.setattr(
+            local_tempfile,
+            "mkdtemp",
+            lambda **kw: real_mkdtemp(**{**kw, "dir": str(log_dir)}),
         )
         yield
 
@@ -677,11 +684,17 @@ class TestSpawnFailureCleanup:
     async def test_log_removed_when_spawn_fails(
         self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
     ) -> None:
+        """A failed spawn leaves no log, no generated components directory, and
+        the ``DAPR_*`` variables exactly as they were: one previously set, two
+        previously absent, so both restore branches are exercised."""
         monkeypatch.chdir(tmp_path)
-        # embedded_dapr sets these before spawning; register them so monkeypatch
-        # restores them after this test.
-        for k in ("DAPR_HTTP_PORT", "DAPR_GRPC_PORT", "DAPR_COMPONENTS_PATH"):
-            monkeypatch.delenv(k, raising=False)
+        monkeypatch.setenv("DAPR_HTTP_PORT", "preexisting-3500")
+        monkeypatch.delenv("DAPR_GRPC_PORT", raising=False)
+        monkeypatch.delenv("DAPR_COMPONENTS_PATH", raising=False)
+        env_before = {
+            k: os.environ.get(k)
+            for k in ("DAPR_HTTP_PORT", "DAPR_GRPC_PORT", "DAPR_COMPONENTS_PATH")
+        }
         monkeypatch.setattr(
             "application_sdk.dev._dapr._ensure_daprd_binary", lambda: tmp_path / "d"
         )
@@ -704,4 +717,5 @@ class TestSpawnFailureCleanup:
         ):
             async with embedded_dapr():
                 pass
-        assert not [p for p in log_dir.iterdir() if p.suffix == ".log"]
+        assert list(log_dir.iterdir()) == []
+        assert {k: os.environ.get(k) for k in env_before} == env_before

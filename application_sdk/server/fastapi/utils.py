@@ -10,9 +10,8 @@ import mimetypes
 import time
 import uuid
 import warnings
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Optional
 
 from fastapi import UploadFile, status
 from fastapi.responses import JSONResponse
@@ -84,7 +83,7 @@ def _resolve_extension(original_filename: str, resolved_content_type: str) -> st
     return extension
 
 
-def _build_object_store_key(stored_filename: str, prefix: Optional[str]) -> str:
+def _build_object_store_key(stored_filename: str, prefix: str | None) -> str:
     """Build object store key with optional prefix directory."""
     if prefix:
         return f"{prefix}/{stored_filename}"
@@ -99,9 +98,9 @@ def _build_object_store_key(stored_filename: str, prefix: Optional[str]) -> str:
 )
 async def upload_file_to_object_store(
     file: UploadFile,
-    filename: Optional[str] = None,
-    prefix: Optional[str] = "workflow_file_upload",
-    content_type: Optional[str] = None,
+    filename: str | None = None,
+    prefix: str | None = "workflow_file_upload",
+    content_type: str | None = None,
 ) -> FileUploadResponse:
     """Upload file to object store and return metadata.
 
@@ -155,6 +154,6 @@ async def upload_file_to_object_store(
             isEncrypted=False,
             redirectUrl="",
             isUploaded=True,
-            uploadedAt=datetime.now(timezone.utc).isoformat().replace("+00:00", "Z"),
+            uploadedAt=datetime.now(UTC).isoformat().replace("+00:00", "Z"),
             isArchived=False,
         )

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from typing import Any
+from typing import Any, get_args
+
+from pydantic import ValidationError
+from pydantic_core.core_schema import ErrorType
 
 from application_sdk.credentials.atlan import (
     AtlanApiToken,
@@ -119,15 +122,24 @@ class CredentialTypeRegistry:
             raise CredentialParseError(
                 f"No parser registered for credential type '{type_name}'",
             )
-        _, parser = entry
+        cls, parser = entry
+        # No parser failure is quoted or chained as the cause: its text can
+        # carry the raw secret dict, and a CredentialParseError's message and
+        # cause both reach logs and FailureDetails. A ValidationError is
+        # summarised field by field; anything else is named by type only.
         try:
             return parser(data)
-        # conformance: ignore[E004] always re-raises as CredentialParseError; exception is never swallowed
-        except Exception as exc:
+        except ValidationError as exc:
             raise CredentialParseError(
-                f"Failed to parse credential of type '{type_name}': {exc}",
-                cause=exc,
-            ) from exc
+                f"Failed to parse credential of type '{type_name}': "
+                f"{_describe_validation_error(exc, trusted=_is_sdk_class(cls))}",
+            ) from None
+        # conformance: ignore[E004] always re-raises as CredentialParseError; exception is never swallowed
+        except Exception as exc:  # noqa: BLE001 — re-raised as CredentialParseError, named by type only: its message can quote the secret
+            raise CredentialParseError(
+                f"Failed to parse credential of type '{type_name}': "
+                f"parser raised {type(exc).__name__}",
+            ) from None
 
     def get_class(self, type_name: str) -> type | None:
         """Return the class registered for ``type_name``, or None."""
@@ -139,6 +151,43 @@ class CredentialTypeRegistry:
         """Return a sorted list of all registered type names."""
         self._ensure_initialized()
         return sorted(self._registry.keys())
+
+
+#: pydantic-core's own error types. Their messages are fixed templates filled
+#: from the schema (lengths, allowed literals), never from the input, except
+#: for the two whose text is whatever a validator author wrote.
+_TEMPLATED_ERROR_TYPES: frozenset[str] = frozenset(get_args(ErrorType)) - {
+    "value_error",
+    "assertion_error",
+}
+
+
+def _is_sdk_class(cls: type) -> bool:
+    """Whether ``cls`` is a built-in credential, whose validator messages the SDK wrote."""
+    return cls.__module__.startswith("application_sdk.credentials.")
+
+
+def _describe_validation_error(exc: ValidationError, *, trusted: bool) -> str:
+    """Summarise a ValidationError as ``field: reason`` pairs, without input values.
+
+    A pydantic template message is kept. A validator's own message (a
+    ``ValueError``, an assertion, a ``PydanticCustomError``) is kept only when
+    ``trusted`` (an SDK credential type); for a custom type it can quote the
+    value it rejected (``ValueError(f"bad token: {v}")``), so only its error
+    type is reported.
+    """
+    parts = []
+    for error in exc.errors(
+        include_url=False, include_input=False, include_context=False
+    ):
+        loc = ".".join(str(part) for part in error["loc"]) or "credential"
+        reason = (
+            error["msg"]
+            if trusted or error["type"] in _TEMPLATED_ERROR_TYPES
+            else error["type"]
+        )
+        parts.append(f"{loc}: {reason}")
+    return "; ".join(parts)
 
 
 # Module-level singleton accessor

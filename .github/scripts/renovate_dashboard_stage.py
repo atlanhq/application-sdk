@@ -49,7 +49,6 @@ import json
 import shutil
 import sys
 from pathlib import Path
-from typing import Optional
 
 # The scanner names fleet-wide history differently from a repo's, and it must
 # never be treated as a repo slug.
@@ -58,7 +57,7 @@ HISTORY_PREFIX = "history_"
 HISTORY_SUFFIX = ".jsonl"
 
 
-def merge_history(existing: Optional[Path], new: Path) -> str:
+def merge_history(existing: Path | None, new: Path) -> str:
     """Existing rows plus this run's, deduplicated, in stable sorted order.
 
     Mirrors the `cat ... | sort -u` the shell loop did. Sorting is what makes a
@@ -153,7 +152,7 @@ def stage(
     }
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--output-dir", required=True, type=Path)
     parser.add_argument("--existing-history-dir", required=True, type=Path)

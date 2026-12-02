@@ -15,7 +15,6 @@ it.
 from __future__ import annotations
 
 import pathlib
-from dataclasses import dataclass
 from unittest import mock
 
 import pytest
@@ -71,12 +70,10 @@ def test_the_value_is_not_frozen_at_import(monkeypatch: pytest.MonkeyPatch) -> N
     assert build_identity() == "second"
 
 
-@dataclass
 class _StampInput(Input):
     value: str = ""
 
 
-@dataclass
 class _StampOutput(Output):
     result: str = ""
 

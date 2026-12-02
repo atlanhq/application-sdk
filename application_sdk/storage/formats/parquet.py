@@ -88,8 +88,8 @@ class _ThreadConfinedParquetReader:
         self._file_path = file_path
         self._chunk_size = chunk_size
         self._lock = threading.Lock()
-        self._parquet_file: "pq.ParquetFile | None" = None
-        self._batches: "Iterator[pa.RecordBatch] | None" = None
+        self._parquet_file: pq.ParquetFile | None = None
+        self._batches: Iterator[pa.RecordBatch] | None = None
         self._closed = False
 
     def next_frame(self) -> "pd.DataFrame | None":

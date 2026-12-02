@@ -30,7 +30,7 @@ Key Test Areas:
 • Type safety and structure validation
 """
 
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 import pytest
 
@@ -262,10 +262,10 @@ class TestMCPToolDecorator:
 
         @mcp_tool(name="complex_tool")
         def complex_function(
-            items: List[str],
-            config: Dict[str, Any],
-            optional_param: Optional[int] = None,
-        ) -> Dict[str, Any]:
+            items: list[str],
+            config: dict[str, Any],
+            optional_param: int | None = None,
+        ) -> dict[str, Any]:
             """A function with complex parameters."""
             return {"items": items, "config": config, "optional": optional_param}
 

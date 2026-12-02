@@ -820,7 +820,7 @@ async def _lookup_bucket_region(bucket: str) -> str:
             environment_proxies,
             proxy_for,
         )
-        from application_sdk.clients.ssl_utils import get_ssl_context  # noqa: PLC0415
+        from application_sdk.common.ssl_utils import get_ssl_context  # noqa: PLC0415
 
         proxies = environment_proxies()
         # trust_env=False below would also drop httpx's SSL_CERT_FILE handling;

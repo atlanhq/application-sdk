@@ -135,7 +135,7 @@ Process-wide defaults for `@task` timing, read once at startup. An explicit valu
 | `ATLAN_HEARTBEAT_TIMEOUT_SECONDS` | `60` | Default `heartbeat_timeout_seconds`: Temporal retries the activity when no heartbeat arrives within this window. The framework heartbeats every 10 s. |
 | `ATLAN_SCHEDULE_TO_CLOSE_TIMEOUT_SECONDS` | _(unset: unbounded)_ | Default `schedule_to_close_seconds`: ceiling on a task's total time across every retry. `0` reads as unset; a negative value logs a warning and is ignored. |
 | `ATLAN_PROGRESS_WATCHDOG` | `warn` | Stall-watchdog mode: `off`, `warn` or `enforce`. `off` disables the watchdog and beats a per-task declaration. An unrecognised value logs a warning and uses `warn`. |
-| `ATLAN_MAX_NO_PROGRESS_SECONDS` | `900` | Default `max_no_progress_seconds`: how long an attempt may report no progress before the watchdog reports a gap. `0` or negative uses the default. |
+| `ATLAN_MAX_NO_PROGRESS_SECONDS` | `900` | Default `max_no_progress_seconds`: how long an attempt may report no progress before the watchdog reports a gap. Seconds, fractional allowed (`1200.0` is 1200). A value below `1` (including `0` and negative) or a non-number logs a warning and uses the default, since the lock-wait cadence never drops below 1 s; the storage lock-wait cap (`ATLAN_STORAGE_LOCK_WAIT_PROGRESS_SECONDS`) is computed from the same resolved value. |
 | `ATLAN_RUN_LENGTH_SLA_SECONDS` | `86400` (24 h) | How long a run may take before the run-length alert is raised. `0` disables it. See [Tasks](concepts/tasks.md). |
 | `ATLAN_SDR_<OP>_START_TO_CLOSE_SECONDS` | `300` | Per-attempt timeout for one SDR handler activity. `<OP>` is `AUTH` (`test_auth`), `PREFLIGHT` (`preflight_check`) or `METADATA` (`fetch_metadata`). |
 | `ATLAN_SDR_<OP>_SCHEDULE_TO_CLOSE_SECONDS` | `300` | Total-time ceiling for the same SDR activity across retries. A value lower than the matching start-to-close timeout logs a warning, because Temporal rejects that pair. |
@@ -423,7 +423,7 @@ Every SDK connection that can go through an egress proxy resolves it with one ru
 |----------|---------|-------------|
 | `ATLAN_LOG_LEVEL` | `INFO` | Log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`). **Fallback:** `LOG_LEVEL`. `CRITICAL` is accepted by loguru but prohibited in app code per [ADR-0011](adr/0011-logging-level-guidelines.md). |
 | `ATLAN_LOG_DIAGNOSE` | `false` | Annotate console tracebacks with the **values** of the names on each frame's source line (loguru's `diagnose`). Off by default, unlike loguru's own default: those values print verbatim, so a credential dict passed to a failing call has its contents rendered onto stderr. Useful locally; leave off anywhere real credentials exist. Independent of `ATLAN_LOG_LEVEL` by design — raising verbosity to `DEBUG` does not re-enable it. Traceback frames are unaffected either way. |
-| `ATLAN_LOG_BATCH_SIZE` | `100` | Records buffered before flushing to the object-store sink. |
+| `ATLAN_LOG_BATCH_SIZE` | `2000` | Records buffered before flushing to the object-store sink. Each flush uploads one object per hour partition its records span (almost always one), so this caps the upload rate during a burst; below `ATLAN_LOG_BATCH_SIZE / ATLAN_LOG_FLUSH_INTERVAL_SECONDS` records per second (200 by default) the interval decides instead. A crash loses at most the unflushed buffer: up to this many records, or one interval's worth. |
 | `ATLAN_LOG_FLUSH_INTERVAL_SECONDS` | `10` | Seconds between object-store sink flushes. |
 | `ATLAN_OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS` | `10` | Upper bound, in seconds, on stopping the observability background loop at process exit. Covers the final flush of every periodic sink (logs, metrics, traces, sizing) and the Segment sender's last batch together. Past it, the remaining work is abandoned. See [Monitoring](concepts/monitoring.md#the-background-flush-loop). |
 | `ATLAN_LOG_RETENTION_DAYS` | _(removed)_ | No longer read; setting it logs a startup warning. The SDK never deletes exported files; bound object-store growth with a lifecycle rule on the bucket, for example expiring objects under `artifacts/apps/observability/` after N days. See [ADR-0012](adr/0012-observability-consolidation.md#addendum-retention-of-exported-files-belongs-to-the-bucket-not-the-sdk-fnd-4889). |
@@ -439,7 +439,7 @@ Every SDK connection that can go through an egress proxy resolves it with one ru
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ATLAN_METRICS_BATCH_SIZE` | `100` | Records buffered before flushing to the object-store sink. |
+| `ATLAN_METRICS_BATCH_SIZE` | `2000` | Records buffered before flushing to the object-store sink. Sized, as `ATLAN_LOG_BATCH_SIZE` is, so the interval decides at normal volume. |
 | `ATLAN_METRICS_FLUSH_INTERVAL_SECONDS` | `10` | Seconds between object-store sink flushes. |
 | `ATLAN_METRICS_FILE_NAME` | `metrics.parquet` | Signal-type discriminator for metrics records, as `ATLAN_LOG_FILE_NAME` is for logs. Not a real file name. |
 | `ATLAN_SIZING_BATCH_SIZE` | `500` | Activity sizing-telemetry records buffered before a flush. |
@@ -569,5 +569,5 @@ ATLAN_ENABLE_TEMPORAL_CORE_METRICS=true       # default; binds Temporal Rust-cor
 ```bash
 ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS=8      # higher on fast network
 DAPR_MAX_GRPC_MESSAGE_LENGTH=209715200        # 200 MB for large payloads
-ATLAN_LOG_BATCH_SIZE=500                      # fewer flushes under load
+ATLAN_LOG_BATCH_SIZE=5000                     # fewer flushes under load
 ```

@@ -531,6 +531,38 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
             log.warning(context, source.app_name(), exc_info=True)
             return None
 
+    def _entrypoint_form_logged(
+        log: SdkLogger, generated_dir: Path, ep_name: str
+    ) -> Path | None:
+        """:func:`entrypoint_form`, warning when the form was chosen alphabetically.
+
+        Searches the nested layout first, then the flat one, so an app-id
+        request resolves for either shape. Within a directory
+        `choose_form_configmap` picks a form named for the entrypoint, else the
+        only eligible file, else the alphabetically first. That last step is a
+        compatibility guess; the warning is what makes a wrong guess visible
+        before anyone opens the wizard.
+        """
+        target, candidates = entrypoint_form(generated_dir, ep_name)
+        if (
+            target is not None
+            and len(candidates) > 1
+            and not names_entrypoint(target.stem, ep_name)
+        ):
+            log.warning(
+                "ConfigMap form chosen alphabetically for entrypoint "
+                "%s: %d generated files are eligible and none is "
+                "named for it, so %s.json was served as the setup "
+                "form (candidates=%s). If that is the wrong file, "
+                "name the form <entrypoint>.json or "
+                "<source>-<entrypoint>.json in the app's contract.",
+                ep_name,
+                len(candidates),
+                target.stem,
+                [c.stem for c in candidates],
+            )
+        return target
+
     def _explicit_entrypoints() -> list[str]:
         if source.explicit_entrypoints is not None:
             return source.explicit_entrypoints()
@@ -541,7 +573,9 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
     # ------------------------------------------------------------------
 
     @app.get("/workflows/v1/configmap/{config_map_id}")
-    async def get_configmap(config_map_id: str) -> JSONResponse:
+    async def get_configmap(
+        config_map_id: str, entrypoint: str | None = None
+    ) -> JSONResponse:
         log = source.log()
         generated_dir = source.generated_dir()
         # 0. The reserved build-identity id (FND-1684).
@@ -593,7 +627,18 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
                     target = json_file
                     break
 
-        # 2. Default-entrypoint fallback. The marketplace UI sometimes builds
+        # 2. The entry point the caller named: Heracles forwards the card's own,
+        #    whose id may not match its form stem (FND-5759).
+        served_name = config_map_id
+        if target is None and entrypoint:
+            for ep_name in tree_entrypoints(generated_dir):
+                if ep_name == entrypoint:
+                    target = _entrypoint_form_logged(log, generated_dir, ep_name)
+                    if target is not None:
+                        served_name = target.stem
+                    break
+
+        # 3. Default-entrypoint fallback. The marketplace UI sometimes builds
         #    the configmap URL from the app/marketplace id (e.g.
         #    "atlan-snowflake") rather than the form stem. Resolve to the app's
         #    default entrypoint and serve its form. When there is none, or it
@@ -603,29 +648,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
                 log, "No default entrypoint for app %s; serving configmap 404"
             )
             if ep_name is not None:
-                # Searches the nested layout first, then the flat one, so an
-                # app-id request resolves for either shape. Within a directory
-                # `choose_form_configmap` picks a form named for the entrypoint,
-                # else the only eligible file, else the alphabetically first.
-                # That last step is a compatibility guess; the warning below is
-                # what makes a wrong guess visible before anyone opens the wizard.
-                target, candidates = entrypoint_form(generated_dir, ep_name)
-                if target is not None:
-                    if len(candidates) > 1 and not names_entrypoint(
-                        target.stem, ep_name
-                    ):
-                        log.warning(
-                            "ConfigMap form chosen alphabetically for entrypoint "
-                            "%s: %d generated files are eligible and none is "
-                            "named for it, so %s.json was served as the setup "
-                            "form (candidates=%s). If that is the wrong file, "
-                            "name the form <entrypoint>.json or "
-                            "<source>-<entrypoint>.json in the app's contract.",
-                            ep_name,
-                            len(candidates),
-                            target.stem,
-                            [c.stem for c in candidates],
-                        )
+                target = _entrypoint_form_logged(log, generated_dir, ep_name)
 
         if target is not None:
             with open(target, encoding="utf-8") as f:
@@ -641,7 +664,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
             configmap = {
                 "kind": "ConfigMap",
                 "apiVersion": "v1",
-                "metadata": {"name": config_map_id},
+                "metadata": {"name": served_name},
                 "data": data,
             }
             return JSONResponse(

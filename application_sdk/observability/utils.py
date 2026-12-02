@@ -9,7 +9,10 @@ from collections.abc import Callable
 from opentelemetry.sdk.resources import Resource
 
 from application_sdk._env import pod_name as read_pod_name
-from application_sdk._install import worker_only_missing
+
+# Unused here since in_temporal_workflow imports temporalio unconditionally,
+# but importable from this module in past releases (docs/standards/symbols.md).
+from application_sdk._install import worker_only_missing  # noqa: F401
 from application_sdk.constants import (
     APP_SDK_VERSION,
     APP_TYPE,
@@ -208,15 +211,9 @@ def in_temporal_workflow() -> bool:
         worker process shutdown, tests and CLI tools.
     """
     # conformance: ignore[P006] safety guard, not orchestration. Relocating this behind execution/_temporal/ would invert the dependency (observability would import execution, which already imports observability). The ExecutionContext ContextVar alternative is a derived signal that reads False for any worker not built by create_worker, failing the guard open; temporalio's own in_workflow() is ground truth.
-    try:
-        from temporalio import (  # noqa: PLC0415 — cold path: consulted only on flush/shutdown paths
-            workflow,
-        )
-    except ModuleNotFoundError as exc:
-        if not worker_only_missing(exc):
-            raise
-        # api-only install (the API host): no Temporal, so never workflow code.
-        return False
+    from temporalio import (  # noqa: PLC0415 — cold path: consulted only on flush/shutdown paths
+        workflow,
+    )
 
     return workflow.in_workflow()
 

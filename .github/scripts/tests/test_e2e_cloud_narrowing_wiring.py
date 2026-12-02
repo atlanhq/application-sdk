@@ -36,7 +36,7 @@ _WORKFLOWS = {
 _DISCOVER_ACTION = "atlanhq/application-sdk/.github/actions/discover-e2e-suites@main"
 _KEYS_SCRIPT = "e2e_tenant_matrix_clouds.py"
 _KEYS_STEP_ID = "matrix-clouds"
-_AVAILABLE = "${{ steps.%s.outputs.clouds }}" % _KEYS_STEP_ID
+_AVAILABLE = f"${{{{ steps.{_KEYS_STEP_ID}.outputs.clouds }}}}"
 
 #: A mention of the tenant-matrix secret, with `op` capturing the comparison
 #: that makes it a presence test rather than a substitution of its value.

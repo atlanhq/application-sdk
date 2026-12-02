@@ -689,7 +689,7 @@ async def download_file_chunked(
 
 
 async def _download_chunked_locked(
-    resolved: "ObjectStore",
+    resolved: ObjectStore,
     key: str,
     path: Path,
     *,

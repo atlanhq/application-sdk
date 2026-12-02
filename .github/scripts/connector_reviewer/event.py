@@ -12,6 +12,10 @@ connector-reviewer reviews only when asked — a push never spends money on its 
   approach check (the $ cap still holds — force cannot buy more budget).
   `/review verify-budget` (or `/review force verify-budget`) gives the verify call
   its larger output budget for that run; the run itself says when it is worth it.
+  `/review large-files` (with or without the others) reads, for that run only,
+  a file over the per-file line limit (1,500) in parts, up to 6,000 changed
+  lines. Never on by default: the run says when a file was left unread for size.
+  On a head already reviewed it reads only the files left unread.
 - `/review dismiss F-1a2b3c [F-…] <reason>`: close findings the team decided not to
   fix, with the reason on record. No model call. A blocking (critical/high) finding
   cannot be dismissed by the PR's own author: someone else has to agree.
@@ -95,6 +99,8 @@ class Decision:
     actor: str = ""  # who asked
     pr_author: str = ""
     verify_budget: bool = False  # `/review verify-budget`: the raised verify budget
+    # `/review large-files`: read files over the per-file line limit, in parts, this run.
+    large_files: bool = False
     recheck: list[str] = field(
         default_factory=list
     )  # finding ids to re-judge, for `/review recheck`
@@ -109,17 +115,18 @@ class Decision:
 _FINDING_ID = re.compile(r"^F-[0-9a-f]{6}$")
 _APP_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 VERIFY_BUDGET = "verify-budget"
+LARGE_FILES = "large-files"
 DISMISS_USAGE = "usage: `/review dismiss F-1a2b3c [F-…] <reason>` — at least one finding id and a reason"
 RECHECK_USAGE = "usage: `/review recheck [verify-budget] F-1a2b3c [F-…] [reason]` — at least one finding id"
 WAIVE_USAGE = "usage: `/review waive <reason>` — a reason is required"
 REVIEW_USAGE = (
-    "usage: `/review [force] [verify-budget]` to review, or "
+    "usage: `/review [force] [verify-budget] [large-files]` to review, or "
     "`/review dismiss|recheck|waive …` — that command is not one of these, "
     "so nothing was started"
 )
 USAGE_ERRORS = (DISMISS_USAGE, RECHECK_USAGE, WAIVE_USAGE, REVIEW_USAGE)
 # What may follow `/review` in a plain review request.
-REVIEW_OPTIONS = ("force", VERIFY_BUDGET)
+REVIEW_OPTIONS = ("force", VERIFY_BUDGET, LARGE_FILES)
 ROLE_REFUSAL = (
     "only people with the Write, Maintain or Admin role on this repository "
     "can ask for a review"
@@ -321,6 +328,7 @@ def decide(
             force=force,
             comment_id=comment_id,
             verify_budget=VERIFY_BUDGET in options,
+            large_files=LARGE_FILES in options,
             actor=actor,
             pr_author=pr_author,
         )

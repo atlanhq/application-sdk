@@ -52,9 +52,10 @@ import collections
 import functools
 import re
 import typing
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Final, Iterator, Sequence
+from typing import Final
 
 import msgspec
 import orjson
@@ -299,7 +300,7 @@ def _annotation_is_relationship(annotation: object) -> bool:
     return any(_annotation_is_relationship(arg) for arg in typing.get_args(annotation))
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _relationship_field_names(cls: type) -> tuple[str, ...]:
     """Relationship-typed field names for a concrete asset class (cached per class).
 

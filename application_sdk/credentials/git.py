@@ -77,5 +77,5 @@ def _parse_git_ssh(data: dict[str, Any]) -> GitSshCredential:
 def _parse_git_token(data: dict[str, Any]) -> GitTokenCredential:
     return GitTokenCredential(
         token=data.get("token", ""),
-        expires_at=data.get("expires_at", ""),
+        expires_at=data.get("expires_at"),
     )

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from datetime import timedelta
 from unittest import mock
 
@@ -26,82 +25,66 @@ from application_sdk.execution._temporal.activities import (
 
 
 # Module-level types so get_type_hints can resolve them
-@dataclass
 class _ActInput(Input, allow_unbounded_fields=True):
     name: str = "default"
 
 
-@dataclass
 class _ActOutput(Output, allow_unbounded_fields=True):
     greeting: str = ""
 
 
-@dataclass
 class _AppAInput(Input, allow_unbounded_fields=True):
     x: str = ""
 
 
-@dataclass
 class _AppAOutput(Output, allow_unbounded_fields=True):
     y: str = ""
 
 
-@dataclass
 class _AppBInput(Input, allow_unbounded_fields=True):
     x: str = ""
 
 
-@dataclass
 class _AppBOutput(Output, allow_unbounded_fields=True):
     y: str = ""
 
 
-@dataclass
 class _In1(Input, allow_unbounded_fields=True):
     x: str = ""
 
 
-@dataclass
 class _Out1(Output, allow_unbounded_fields=True):
     y: str = ""
 
 
-@dataclass
 class _In2(Input, allow_unbounded_fields=True):
     x: str = ""
 
 
-@dataclass
 class _Out2(Output, allow_unbounded_fields=True):
     y: str = ""
 
 
-@dataclass
 class _PrimaryIn(Input, allow_unbounded_fields=True):
     x: str = ""
 
 
-@dataclass
 class _PrimaryOut(Output, allow_unbounded_fields=True):
     y: str = ""
 
 
-@dataclass
 class _SecondaryIn(Input, allow_unbounded_fields=True):
     x: str = ""
 
 
-@dataclass
 class _SecondaryOut(Output, allow_unbounded_fields=True):
     y: str = ""
 
 
-@dataclass
 class _UnrelatedIn(Input, allow_unbounded_fields=True):
     x: str = ""
 
 
-@dataclass
 class _UnrelatedOut(Output, allow_unbounded_fields=True):
     y: str = ""
 
@@ -1156,3 +1139,76 @@ class TestRunPrefixUsesTheTaskApp:
             persist.await_args.kwargs["output_path"]
             == "artifacts/apps/_prefix-app/workflows/wf-1/run-1"
         )
+
+
+class _RefRowsOut(Output, allow_unbounded_fields=True):
+    rows: int = 0
+    ref: FileReference = FileReference()
+
+
+class TestUndecodableResultUploadsNothing:
+    """FND-5629: the decode check runs before persist, not after it.
+
+    A result that fails the check is never recorded, so anything persist had
+    already uploaded would stay in the store, named by no task result.
+    """
+
+    async def test_undecodable_output_with_ephemeral_ref_leaves_store_empty(
+        self, tmp_path
+    ) -> None:
+        import obstore
+
+        from application_sdk.execution.errors import ApplicationError
+        from application_sdk.storage.factory import create_memory_store
+
+        local = tmp_path / "rows.json"
+        local.write_bytes(b"rows")
+
+        class _UndecodableApp(App):
+            @task(timeout_seconds=60)
+            async def emit(self, input: _AfnIn) -> _RefRowsOut:
+                out = _RefRowsOut(rows=1, ref=FileReference(local_path=str(local)))
+                # pydantic does not validate assignment: the workflow-side
+                # decode into _RefRowsOut rejects this None.
+                out.rows = None  # type: ignore[assignment]
+                return out
+
+            async def run(self, input: _AfnIn) -> _RefRowsOut:
+                return await self.emit(input)
+
+        tasks = TaskRegistry.get_instance().get_tasks_for_app("_undecodable-app")
+        activity_fn = create_activity_from_task(
+            next(t for t in tasks if t.name == "emit")
+        )
+        ctx = TaskContext(
+            app_name="_undecodable-app",
+            task_name="emit",
+            run_id="run-1",
+            workflow_id="wf-1",
+            heartbeat_timeout_seconds=None,
+            auto_heartbeat_seconds=None,
+        )
+        store = create_memory_store()
+        infra = mock.MagicMock()
+        infra.storage = store
+        infra.storage_put_attributes = None
+        infra.upstream_storage = None
+        info = mock.MagicMock(
+            workflow_id="wf-1", workflow_run_id="run-1", activity_type="emit"
+        )
+        with (
+            mock.patch.object(activities_module.activity, "info", return_value=info),
+            mock.patch(
+                "application_sdk.execution._temporal.interceptors.outputs.activity.info",
+                return_value=info,
+            ),
+            mock.patch(
+                "application_sdk.infrastructure.context.get_infrastructure",
+                return_value=infra,
+            ),
+            pytest.raises(ApplicationError, match="does not decode"),
+        ):
+            await activity_fn(ctx, _AfnIn(name="x"))
+
+        keys = [str(item["path"]) for batch in obstore.list(store) for item in batch]
+        assert keys == []

@@ -10,8 +10,6 @@ convention-derived type. The alias is accepted, never produced.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-
 import pytest
 
 from application_sdk.app.base import App
@@ -31,22 +29,18 @@ from application_sdk.contracts.base import Input, Output
 # ---------------------------------------------------------------------------
 
 
-@dataclass
 class _QiInput(Input):
     value: str = ""
 
 
-@dataclass
 class _QiOutput(Output):
     result: str = ""
 
 
-@dataclass
 class _KeifuInput(Input):
     partition: str = ""
 
 
-@dataclass
 class _KeifuOutput(Output):
     count: int = 0
 
@@ -565,9 +559,8 @@ class TestAppRegistration:
 
 
 @pytest.fixture
-def _qi_app():  # type: ignore[no-untyped-def]
-    """Register a two-entry-point app with aliases and point the handler at it."""
-    from application_sdk.handler import service as svc
+def _qi_app() -> type[App]:
+    """Register a two-entry-point app with aliases."""
 
     class QueryIntelligenceApp(App):
         name = "query-intelligence"
@@ -589,44 +582,38 @@ def _qi_app():  # type: ignore[no-untyped-def]
         ) -> _KeifuOutput:  # pragma: no cover - not executed
             return _KeifuOutput()
 
-    previous = svc._workflow_config
-    svc._workflow_config = svc.WorkflowClientConfig(
-        app_name="query-intelligence",
-        app_class=QueryIntelligenceApp,
-    )
-    yield QueryIntelligenceApp
-    svc._workflow_config = previous
+    return QueryIntelligenceApp
+
+
+def _resolve_output_type(app_class: type[App], workflow_type_name: str) -> type | None:
+    """The declared output type the handler's workflow routes resolve for
+    *workflow_type_name*, for a service configured with *app_class*."""
+    from application_sdk.handler.service import WorkflowClientConfig
+    from application_sdk.handler.workflow_routes import _output_type_for
+
+    config = WorkflowClientConfig(app_name="query-intelligence", app_class=app_class)
+    return _output_type_for(config, workflow_type_name)
 
 
 class TestResolveOutputType:
-    def test_resolves_alias(self, _qi_app: type) -> None:
-        from application_sdk.handler.service import _resolve_output_type_for_workflow
+    def test_resolves_alias(self, _qi_app: type[App]) -> None:
+        assert _resolve_output_type(_qi_app, "KeifuWorkflow") is _KeifuOutput
 
-        assert _resolve_output_type_for_workflow("KeifuWorkflow") is _KeifuOutput
-
-    def test_resolves_canonical(self, _qi_app: type) -> None:
-        from application_sdk.handler.service import _resolve_output_type_for_workflow
-
-        assert (
-            _resolve_output_type_for_workflow("query-intelligence:keifu")
-            is _KeifuOutput
-        )
+    def test_resolves_canonical(self, _qi_app: type[App]) -> None:
+        assert _resolve_output_type(_qi_app, "query-intelligence:keifu") is _KeifuOutput
 
     @pytest.mark.parametrize(
         "unknown",
         ["NotRegisteredWorkflow", "other-app:keifu", "query-intelligence:missing"],
     )
-    def test_unknown_type_returns_none(self, _qi_app: type, unknown: str) -> None:
-        from application_sdk.handler.service import _resolve_output_type_for_workflow
-
-        assert _resolve_output_type_for_workflow(unknown) is None
+    def test_unknown_type_returns_none(self, _qi_app: type[App], unknown: str) -> None:
+        assert _resolve_output_type(_qi_app, unknown) is None
 
 
 class TestImplicitBareTypeSelector:
     def test_bare_app_name_in_body_selector_reaches_run(self) -> None:
         """A legacy body selector carrying the bare app name must keep
         reaching the implicit run() entry point on a mixed app."""
-        from application_sdk.handler import service as svc
         from application_sdk.handler.service import _resolve_app_entrypoint
 
         class MixedPostgresApp(App):
@@ -641,18 +628,10 @@ class TestImplicitBareTypeSelector:
             ) -> _KeifuOutput:  # pragma: no cover - not executed
                 return _KeifuOutput()
 
-        previous = svc._workflow_config
-        svc._workflow_config = svc.WorkflowClientConfig(
-            app_name="postgres-mixed",
-            app_class=MixedPostgresApp,
+        _, ep = _resolve_app_entrypoint(
+            "postgres-mixed", "postgres-mixed", allow_workflow_type=True
         )
-        try:
-            _, ep = _resolve_app_entrypoint(
-                "postgres-mixed", "postgres-mixed", allow_workflow_type=True
-            )
-            assert ep.implicit is True
-        finally:
-            svc._workflow_config = previous
+        assert ep.implicit is True
 
 
 class TestInboundSelector:

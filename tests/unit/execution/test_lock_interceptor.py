@@ -169,10 +169,12 @@ class TestStartActivityWithLock:
 
         # Track call order
         call_order = []
+        acquire_kwargs: dict = {}
 
         async def mock_execute_activity(activity_name, *args, **kwargs):
             call_order.append(activity_name)
             if activity_name == "acquire_distributed_lock":
+                acquire_kwargs.update(kwargs)
                 return lock_result
             return None
 
@@ -199,6 +201,10 @@ class TestStartActivityWithLock:
                 "application_sdk.execution._temporal.interceptors.lock.workflow.info",
                 return_value=wf_info,
             ),
+            patch(
+                "application_sdk.execution._temporal.interceptors.lock.LOCK_RETRY_INTERVAL_SECONDS",
+                7,
+            ),
         ):
             await interceptor.start_activity(inp)
 
@@ -207,6 +213,8 @@ class TestStartActivityWithLock:
             "business_activity",
             "release_distributed_lock",
         ]
+        # A waiter retries on the configured interval, not a hard-coded one.
+        assert acquire_kwargs["retry_policy"].initial_interval == timedelta(seconds=7)
 
     async def test_lock_released_even_when_activity_fails(self):
         """Lock release runs in finally block even when business activity raises."""

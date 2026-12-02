@@ -1,8 +1,6 @@
-import contextlib
 import os
 import shutil
 import threading
-from collections.abc import Generator
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -74,68 +72,6 @@ def sample_dataframe() -> pd.DataFrame:
             "year": [2023, 2023, 2024, 2024, 2023],
         }
     )
-
-
-@pytest.fixture
-def large_dataframe() -> pd.DataFrame:
-    """Create a large pandas DataFrame for testing chunking."""
-    data = {
-        "id": list(range(1000)),
-        "name": [f"user_{i}" for i in range(1000)],
-        "value": [i * 10 for i in range(1000)],
-        "category": [["A", "B", "C"][i % 3] for i in range(1000)],
-    }
-    return pd.DataFrame(data)
-
-
-@pytest.fixture
-def consolidation_dataframes() -> Generator[pd.DataFrame, None, None]:
-    """Create multiple DataFrames for consolidation testing."""
-    for i in range(5):  # 5 DataFrames of 300 records each = 1500 total
-        df = pd.DataFrame(
-            {
-                "id": range(i * 300, (i + 1) * 300),
-                "value": [f"batch_{i}_value_{j}" for j in range(300)],
-                "category": [f"cat_{j % 3}" for j in range(300)],
-                "batch_id": [i] * 300,
-            }
-        )
-        yield df
-
-
-@pytest.fixture
-def mock_consolidation_files():
-    """Create a reusable context manager for mocking consolidation files with proper cleanup."""
-
-    @contextlib.contextmanager
-    def _create_mock_files(base_path: str, file_names: list[str]):
-        """Create temporary files and return proper mock setup."""
-        temp_dir = os.path.join(base_path, f"temp_mock_{id(file_names)}")
-        os.makedirs(temp_dir, exist_ok=True)
-
-        created_files = []
-        try:
-            # Create mock files and return their paths
-            for file_name in file_names:
-                file_path = os.path.join(temp_dir, file_name)
-                with open(file_path, "w") as f:
-                    f.write("dummy")
-                created_files.append(file_path)
-
-            # Return a function that creates properly mocked results
-            def create_mock_result(paths: list[str]):
-                mock_result = MagicMock()
-                mock_result.to_pydict.return_value = {"path": paths}
-                return mock_result
-
-            yield created_files, create_mock_result
-
-        finally:
-            # Cleanup
-            if os.path.exists(temp_dir):
-                shutil.rmtree(temp_dir, ignore_errors=True)
-
-    return _create_mock_files
 
 
 class TestParquetFileWriterInit:

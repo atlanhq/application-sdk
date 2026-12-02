@@ -23,7 +23,7 @@ import re
 import shutil
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import connector_reviewer.github as reviewer_github
@@ -38,7 +38,13 @@ from conformance.bootstrap.render import (
     RETIRED_FILES,
     render,
 )
-from connector_reviewer.exempt import DOCS, VERSION_BUMP, Exemption
+from connector_reviewer.exempt import (
+    DOCS,
+    VERSION_BUMP,
+    ExemptConfig,
+    Exemption,
+    classify,
+)
 from connector_reviewer.findings import Finding, PRState
 from connector_reviewer.github import STATUS_CONTEXT, bot_login
 from connector_reviewer.review import SUMMARY_MARKER
@@ -449,6 +455,42 @@ def test_a_version_bump_needs_gate_check_but_no_review() -> None:
     assert not any(line.startswith("Connector review") for line in blocked.failed)
 
 
+def _classified(**pr: Any) -> rg.ReviewFacts:
+    """The facts the gate reads when the reviewer's real classifier is asked."""
+    return rg.review_facts(
+        rows=[],
+        reviewer_login=APP,
+        load_state=lambda: None,
+        classify=lambda: classify(**pr, cfg=ExemptConfig()),
+    )
+
+
+def test_a_hand_made_bump_version_branch_with_code_needs_a_review() -> None:
+    """FND-5648: the branch name alone was an exemption, so a hotfix pushed on a
+    `bump-version-*` branch passed the review duty unreviewed."""
+    facts = _classified(
+        author="some-dev",
+        head_ref="bump-version-hotfix",
+        commit_authors=["some-dev"],
+        paths=["app/handler.py", "app/clients/sql.py"],
+    )
+    assert facts.exemption is None
+    outcome = _decide("bump-version-hotfix", "success", facts)
+    assert not outcome.passes
+    assert f"Connector review: {rg.REVIEW_MISSING}" in outcome.failed
+
+
+def test_the_release_bump_still_needs_no_review() -> None:
+    facts = _classified(
+        author=APP,
+        head_ref=BUMP,
+        commit_authors=["atlan-ci"],
+        paths=["pyproject.toml", "uv.lock", "CHANGELOG.md"],
+    )
+    assert facts.exemption is not None and facts.exemption[0] == VERSION_BUMP
+    assert _decide(BUMP, "success", facts).passes
+
+
 def test_an_ordinary_pr_has_only_the_review_duty() -> None:
     outcome = _decide("feat/x", "", rg.ReviewFacts())
     assert not outcome.passes
@@ -553,7 +595,7 @@ def test_rerun_uses_the_gate_check_rerun(monkeypatch: pytest.MonkeyPatch) -> Non
     argv = ["rerun", "--repo", "o/r", "--sha", HEAD, "--context", STATUS_CONTEXT]
     assert rg.main([*argv, "--creator", APP, "--at", "2026-11-25T10:00:00Z"]) == 0
     assert calls and calls[0][:2] == ("o/r", HEAD)
-    assert calls[0][2] == datetime(2026, 11, 25, 10, tzinfo=timezone.utc)
+    assert calls[0][2] == datetime(2026, 11, 25, 10, tzinfo=UTC)
     calls.clear()
     assert rg.main([*argv, "--creator", "someone"]) == 0
     assert calls == []

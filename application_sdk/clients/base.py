@@ -222,18 +222,22 @@ class BaseClient(ClientInterface):
 
     def __init__(
         self,
-        credentials: dict[str, Any] = {},
-        http_headers: HeaderTypes = {},
+        credentials: dict[str, Any] | None = None,
+        http_headers: HeaderTypes | None = None,
     ):
         """
         Initialize the base client.
 
         Args:
-            credentials (Dict[str, Any], optional): Client credentials for authentication. Defaults to {}.
-            http_headers (HeaderTypes, optional): HTTP headers for all requests. Defaults to {}.
+            credentials (dict[str, Any], optional): Client credentials for authentication. Defaults to a new empty dict.
+            http_headers (HeaderTypes, optional): HTTP headers for all requests. Defaults to a new empty dict.
         """
-        self.credentials = credentials
-        self.http_headers = http_headers
+        # A fresh dict per instance: a `{}` default is one object shared by
+        # every client built without the argument, so a subclass that sets
+        # `self.http_headers["Authorization"]` in place would hand that token
+        # to all of them.
+        self.credentials = credentials if credentials is not None else {}
+        self.http_headers = http_headers if http_headers is not None else {}
 
         # Pool limits prevent CLOSE_WAIT zombie socket accumulation (see
         # BLDX-1153). httpcore retries only connection setup (ConnectError,

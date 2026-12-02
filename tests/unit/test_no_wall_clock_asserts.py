@@ -1,4 +1,4 @@
-"""No unit test asserts on how much wall-clock time passed.
+"""No test asserts on how much wall-clock time passed.
 
 An assertion like ``assert elapsed < 1.0`` or ``assert lag < 0.1`` measures the
 runner, not the code: a loaded 4-vCPU CI runner (GIL contention, a slow
@@ -16,7 +16,9 @@ Each property such a bar stood in for has a deterministic form:
 * "it is linear, not quadratic" — count the steps, or size the input so the
   regression takes minutes and bound it far below that.
 
-This scans every test module for an ``assert`` that orders (``<``, ``<=``,
+This scans every test module under the repo's test roots — ``tests/unit``,
+``.github/scripts/tests`` and ``packages/conformance/tests`` (FND-5651) — for
+an ``assert`` that orders (``<``, ``<=``,
 ``>``, ``>=``) a clock reading delta, a variable assigned from one, or a value
 named like one (``elapsed``, ``lag``, ``ticks``, ``gap``/``gaps``, ``took``).
 """
@@ -31,7 +33,8 @@ from pathlib import Path
 
 import pytest
 
-_UNIT_ROOT = Path(__file__).parent
+_REPO = Path(__file__).resolve().parents[2]
+_ROOTS = ("tests/unit", ".github/scripts/tests", "packages/conformance/tests")
 
 #: Attribute calls that read a clock: ``time.monotonic()``, ``loop.time()``.
 _CLOCK_ATTRS = frozenset(
@@ -53,21 +56,49 @@ _CANCEL_UNWIND = 'assert elapsed < _PROMPT, f"loop blocked {elapsed:.2f}s on can
 _KNOWN: dict[tuple[str, str], tuple[int, str]] = {
     # Cancel-unwind upper bounds, widened to ``_PROMPT = 3.0`` against a 10s
     # self-release rather than made structural.
-    ("clients/test_sql_client_cancellation.py", _CANCEL_UNWIND): (5, "FND-4234"),
+    ("tests/unit/clients/test_sql_client_cancellation.py", _CANCEL_UNWIND): (
+        5,
+        "FND-4234",
+    ),
     (
-        "clients/test_sql_client_cancellation.py",
+        "tests/unit/clients/test_sql_client_cancellation.py",
         'assert ticks > before, "loop did not run other tasks after the cancel"',
     ): (1, "FND-4234"),
-    # Lower bounds that the budget was waited out; an upper bound is what
-    # measures load, so these were kept.
+    # Found when the scan was widened past tests/unit (FND-5651). Lower bounds
+    # read the CI script suite's conftest clock, which a stubbed sleep advances
+    # by exactly the seconds slept, so they are deterministic.
     (
-        "common/test_restart_marker.py",
-        'assert loop.time() - started >= 1, "returned before the budget was spent"',
-    ): (1, "FND-4234"),
+        ".github/scripts/tests/test_connector_reviewer_llm.py",
+        "assert time.monotonic() - t0 >= 7",
+    ): (1, "FND-5651"),
     (
-        "common/test_restart_marker.py",
-        'assert loop.time() - started >= 1, "a scheduled eviction must be waited for"',
-    ): (1, "FND-4234"),
+        ".github/scripts/tests/test_lens_llm.py",
+        "assert time.monotonic() - t0 >= 7",
+    ): (1, "FND-5651"),
+    (
+        ".github/scripts/tests/test_e2e_tenant_app.py",
+        "assert time.monotonic() - before >= 120",
+    ): (1, "FND-5651"),
+    (
+        ".github/scripts/tests/test_gh.py",
+        "assert time.monotonic() - start >= _gh.BACKOFF_SECONDS",
+    ): (1, "FND-5651"),
+    # Upper bounds on real time, each far above what it measures (a 0.2s
+    # cap against a 5s stall, a linear-time glob match, a 1s history cap
+    # against a 30s stall). Kept as found; each should become one of the
+    # deterministic forms in this module's docstring.
+    (
+        ".github/scripts/tests/test_connector_reviewer_gate_fallback.py",
+        "assert time.monotonic() - started < 2",
+    ): (1, "FND-5651"),
+    (
+        ".github/scripts/tests/test_connector_reviewer_principle_sets.py",
+        "assert time.monotonic() - started < 2",
+    ): (1, "FND-5651"),
+    (".github/scripts/tests/test_connector_reviewer_facts.py", "assert took < 3"): (
+        2,
+        "FND-5651",
+    ),
 }
 
 _ORDERING = (ast.Lt, ast.LtE, ast.Gt, ast.GtE)
@@ -80,7 +111,7 @@ class _Finding:
     source: str
 
     def __str__(self) -> str:
-        return f"tests/unit/{self.path}:{self.line}: {self.source}"
+        return f"{self.path}:{self.line}: {self.source}"
 
 
 def _is_clock_call(node: ast.AST) -> bool:
@@ -195,7 +226,7 @@ _MENTIONS_TIMING = re.compile(
 )
 
 
-def _scan(path: Path, root: Path = _UNIT_ROOT) -> list[_Finding]:
+def _scan(path: Path, root: Path = _REPO) -> list[_Finding]:
     source = path.read_text(encoding="utf-8")
     if not _MENTIONS_TIMING.search(source):
         return []
@@ -231,12 +262,18 @@ def _scan(path: Path, root: Path = _UNIT_ROOT) -> list[_Finding]:
 
 def _test_modules() -> list[Path]:
     this = Path(__file__).resolve()
-    return sorted(
-        p
-        for p in _UNIT_ROOT.rglob("*.py")
-        if p.resolve() != this
-        and (p.name.startswith("test_") or p.name == "conftest.py")
-    )
+    modules: list[Path] = []
+    for root in _ROOTS:
+        base = _REPO / root
+        # A moved or renamed root would otherwise leave nothing to scan.
+        assert base.is_dir(), f"test root {root} is gone; update _ROOTS"
+        modules.extend(
+            p
+            for p in base.rglob("*.py")
+            if p.resolve() != this
+            and (p.name.startswith("test_") or p.name == "conftest.py")
+        )
+    return sorted(modules)
 
 
 @functools.cache
@@ -249,7 +286,7 @@ def _findings_by_site() -> dict[tuple[str, str], list[_Finding]]:
     return sites
 
 
-def test_no_unit_test_asserts_on_elapsed_wall_clock_time() -> None:
+def test_no_test_asserts_on_elapsed_wall_clock_time() -> None:
     findings = [
         f
         for site, found in _findings_by_site().items()
@@ -269,7 +306,7 @@ def test_every_known_exemption_still_matches_exactly(site: tuple[str, str]) -> N
     count, issue = _KNOWN[site]
     found = len(_findings_by_site().get(site, []))
     assert found == count, (
-        f"tests/unit/{site[0]} now has {found} of {site[1]!r}, not {count}; "
+        f"{site[0]} now has {found} of {site[1]!r}, not {count}; "
         f"update _KNOWN (kept by {issue})"
     )
 

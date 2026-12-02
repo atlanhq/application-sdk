@@ -2,7 +2,7 @@
 
 import json
 import math
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from decimal import Decimal
 from unittest.mock import AsyncMock, MagicMock
 
@@ -29,6 +29,7 @@ from application_sdk.infrastructure.bindings import (
 from application_sdk.infrastructure.pubsub import PubSubUnavailableError
 from application_sdk.infrastructure.secrets import (
     SecretNotFoundError,
+    SecretStoreAccessDeniedError,
     SecretStoreError,
     SecretStoreTransientError,
     SecretStoreUnavailableError,
@@ -278,15 +279,6 @@ class TestDaprSecretStore:
                 "couldn't get secret: operation error Secrets Manager: "
                 "GetSecretValue, https response error StatusCode: 400, "
                 "RequestID: 00000000-0000-0000-0000-000000000000, api error "
-                "AccessDeniedException: User: arn:aws:sts::000000000000:"
-                "assumed-role/example-role/example is not authorized to "
-                "perform: secretsmanager:GetSecretValue on resource: db/creds",
-                id="access-denied",
-            ),
-            pytest.param(
-                "couldn't get secret: operation error Secrets Manager: "
-                "GetSecretValue, https response error StatusCode: 400, "
-                "RequestID: 00000000-0000-0000-0000-000000000000, api error "
                 "DecryptionFailure: Access to KMS is not allowed",
                 id="kms",
             ),
@@ -300,9 +292,10 @@ class TestDaprSecretStore:
     async def test_err_secret_get_store_failure_is_retryable_store_error(
         self, backend_error: str
     ):
-        """FND-4077: a throttled / denied / KMS ``ERR_SECRET_GET`` is the store
-        failing, not the key being absent — a retryable ``SecretStoreError``
-        carrying the cause, never ``SecretNotFoundError``."""
+        """A throttled or KMS ``ERR_SECRET_GET`` is the store failing, not the key
+        being absent — a retryable ``SecretStoreError`` carrying the cause, never
+        ``SecretNotFoundError``. A permission denial is not retryable; see
+        ``test_an_iam_denial_is_a_non_retryable_access_denied_error``."""
         self._dapr_error(
             500,
             "ERR_SECRET_GET",
@@ -468,6 +461,68 @@ class TestDaprSecretStore:
             await self.store.get("db/creds")
         assert not isinstance(exc.value, SecretStoreTransientError)
         assert not isinstance(exc.value, SecretNotFoundError)
+
+    @pytest.mark.parametrize(
+        "backend_error",
+        [
+            pytest.param(
+                "couldn't get secret: operation error Secrets Manager: "
+                "GetSecretValue, https response error StatusCode: 400, "
+                "RequestID: 00000000-0000-0000-0000-000000000000, api error "
+                "AccessDeniedException: User: "
+                "arn:aws:sts::123456789012:assumed-role/example-role/i-0abc123 "
+                "is not authorized to perform: secretsmanager:GetSecretValue "
+                "on resource: example-secret because no identity-based policy "
+                "allows the secretsmanager:GetSecretValue action",
+                id="aws-access-denied",
+            ),
+            pytest.param(
+                "rpc error: code = PermissionDenied desc = Permission "
+                "'secretmanager.versions.access' denied on resource",
+                id="gcp-permission-denied",
+            ),
+            pytest.param(
+                "GET https://example.vault.azure.net/secrets/example-secret "
+                "RESPONSE 403: 403 Forbidden",
+                id="azure-forbidden",
+            ),
+            pytest.param("1 error occurred: permission denied", id="vault"),
+            pytest.param(
+                'secrets "example-secret" is forbidden: User cannot get resource',
+                id="kubernetes-forbidden",
+            ),
+        ],
+    )
+    async def test_an_iam_denial_is_a_non_retryable_access_denied_error(
+        self, backend_error: str
+    ):
+        """A store that answers with a permission denial for this identity
+        will answer the same way on every retry, and the denial is neither a
+        missing key nor a throttle."""
+        self._dapr_error(
+            500,
+            "ERR_SECRET_GET",
+            "failed getting secret with key example-secret from secret store "
+            f"secretstore: {backend_error}",
+        )
+        with pytest.raises(SecretStoreAccessDeniedError) as exc:
+            await self.store.get("example-secret")
+        assert exc.value.effective_retryable is False
+        assert not isinstance(exc.value, SecretNotFoundError)
+        assert not isinstance(exc.value, SecretStoreTransientError)
+        assert exc.value.code == "DEPENDENCY_UNAVAILABLE_SECRET_STORE_ACCESS_DENIED"
+
+    def test_access_denied_errors_are_exported_from_the_package_root(self):
+        import application_sdk.infrastructure as infra
+        from application_sdk.infrastructure import secrets
+
+        assert (
+            infra.SecretStoreAccessDeniedError is secrets.SecretStoreAccessDeniedError
+        )
+        assert (
+            infra.SdrSecretStoreAccessDeniedError
+            is secrets.SdrSecretStoreAccessDeniedError
+        )
 
     @pytest.mark.parametrize("short_key", ["e", "x", "in"])
     async def test_a_short_key_does_not_erase_the_backend_wording(self, short_key):
@@ -876,7 +931,7 @@ class TestIsDaprComponentRegistered:
 
 _NON_JSON_VALUES = [
     pytest.param(
-        {"t": datetime(2026, 1, 1, tzinfo=timezone.utc)},
+        {"t": datetime(2026, 1, 1, tzinfo=UTC)},
         "$.t",
         "datetime",
         id="datetime",

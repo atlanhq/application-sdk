@@ -411,93 +411,101 @@ async def embedded_dapr(
 
     binary = _ensure_daprd_binary()
     http_port, grpc_port = _pick_free_ports(2)
-    if components_dir is not None:
-        # Caller supplies (and owns) the component YAMLs — use them as-is and
-        # do not delete the directory on exit (validated above).
-        components_path = Path(components_dir)
-        _owns_components_dir = False
-    else:
-        components_path = Path(tempfile.mkdtemp(prefix="atlan-dapr-"))
-        _write_components(
-            components_path,
-            Path(objectstore_root),
-            Path(eventstore_root),
-            secrets_file=secrets_file,
-        )
-        _owns_components_dir = True
-
-    # Set env BEFORE spawning the subprocess so the observability sink's
-    # flush cycle (which may fire during the ~3s daprd startup window) finds
-    # the auto-generated component YAMLs instead of the default ``./components``.
     _prev_env = {
         k: os.environ.get(k)
         for k in ("DAPR_HTTP_PORT", "DAPR_GRPC_PORT", "DAPR_COMPONENTS_PATH")
     }
-    os.environ["DAPR_HTTP_PORT"] = str(http_port)
-    os.environ["DAPR_GRPC_PORT"] = str(grpc_port)
-    os.environ["DAPR_COMPONENTS_PATH"] = str(components_path)
+    # A caller-supplied components_dir belongs to the caller; only a directory
+    # generated here is removed on exit.
+    generated_components_path: Path | None = None
+    # This outer try owns the env restore and the generated components dir, so
+    # every exit after this point undoes both — including a spawn that raises,
+    # which otherwise left DAPR_HTTP_PORT pointing at a port nothing listens on.
+    try:
+        if components_dir is not None:
+            # Caller supplies (and owns) the component YAMLs — use them as-is
+            # (validated above).
+            components_path = Path(components_dir)
+        else:
+            components_path = Path(tempfile.mkdtemp(prefix="atlan-dapr-"))
+            generated_components_path = components_path
+            _write_components(
+                components_path,
+                Path(objectstore_root),
+                Path(eventstore_root),
+                secrets_file=secrets_file,
+            )
 
-    logger.info("Starting embedded Dapr (http=%d grpc=%d)", http_port, grpc_port)
-    # daprd's own output goes to a temp log rather than DEVNULL, so a daprd that
-    # dies on startup reports why. The log is kept only in that case.
-    log_fd, log_name = tempfile.mkstemp(prefix="atlan-daprd-", suffix=".log")
-    log_path = Path(log_name)
-    keep_log = False
-    try:
-        proc = await asyncio.create_subprocess_exec(
-            str(binary),
-            "--app-id",
-            app_id,
-            "--dapr-http-port",
-            str(http_port),
-            "--dapr-grpc-port",
-            str(grpc_port),
-            "--resources-path",
-            str(components_path),
-            "--log-level",
-            log_level,
-            # Disable the metrics + placement endpoints we don't need for local dev.
-            "--enable-metrics=false",
-            *(("--config", config_file) if config_file is not None else ()),
-            stdout=log_fd,
-            stderr=asyncio.subprocess.STDOUT,
-        )
-    except BaseException:
-        # Nothing was spawned, so the cleanup below is never reached. Close
-        # before unlinking: Windows refuses to delete a file that is still open.
-        os.close(log_fd)
-        log_path.unlink(missing_ok=True)
-        raise
-    # The child holds its own copy of the descriptor.
-    os.close(log_fd)
-    try:
+        # Set env BEFORE spawning the subprocess so the observability sink's
+        # flush cycle (which may fire during the ~3s daprd startup window) finds
+        # the auto-generated component YAMLs instead of the default
+        # ``./components``.
+        os.environ["DAPR_HTTP_PORT"] = str(http_port)
+        os.environ["DAPR_GRPC_PORT"] = str(grpc_port)
+        os.environ["DAPR_COMPONENTS_PATH"] = str(components_path)
+
+        logger.info("Starting embedded Dapr (http=%d grpc=%d)", http_port, grpc_port)
+        # daprd's own output goes to a temp log rather than DEVNULL, so a daprd
+        # that dies on startup reports why. The log is kept only in that case.
+        log_fd, log_name = tempfile.mkstemp(prefix="atlan-daprd-", suffix=".log")
+        log_path = Path(log_name)
+        keep_log = False
         try:
-            await _wait_for_dapr_ready(http_port, proc=proc, log_path=log_path)
-        except DaprdExitedError:
-            keep_log = True
-            raise
-        logger.info("Embedded Dapr ready at http://127.0.0.1:%d", http_port)
-        yield EmbeddedDapr(
-            http_port=http_port,
-            grpc_port=grpc_port,
-            components_dir=str(components_path),
-        )
-    finally:
-        logger.info("Shutting down embedded Dapr")
-        if proc.returncode is None:
-            proc.terminate()
-            try:
-                await asyncio.wait_for(proc.wait(), timeout=5.0)
-            except TimeoutError:
-                proc.kill()
-                await proc.wait()
-        # Only clean up the temp dir we generated; a caller-supplied
-        # components_dir belongs to the caller.
-        if _owns_components_dir:
-            # conformance: ignore[P023] local-dev teardown of a self-generated temp dir holding a few component YAMLs — not a data-scaled tree, and an await here would be skipped on the cancellation path this finally exists to serve
-            shutil.rmtree(components_path, ignore_errors=True)
-        if not keep_log:
+            proc = await asyncio.create_subprocess_exec(
+                str(binary),
+                "--app-id",
+                app_id,
+                "--dapr-http-port",
+                str(http_port),
+                "--dapr-grpc-port",
+                str(grpc_port),
+                "--resources-path",
+                str(components_path),
+                "--log-level",
+                log_level,
+                # Disable the metrics + placement endpoints we don't need for
+                # local dev.
+                "--enable-metrics=false",
+                *(("--config", config_file) if config_file is not None else ()),
+                stdout=log_fd,
+                stderr=asyncio.subprocess.STDOUT,
+            )
+        except BaseException:
+            # Nothing was spawned, so the process cleanup below is never
+            # reached. Close before unlinking: Windows refuses to delete a file
+            # that is still open.
+            os.close(log_fd)
             log_path.unlink(missing_ok=True)
+            raise
+        # The child holds its own copy of the descriptor.
+        os.close(log_fd)
+        try:
+            try:
+                await _wait_for_dapr_ready(http_port, proc=proc, log_path=log_path)
+            except DaprdExitedError:
+                keep_log = True
+                raise
+            logger.info("Embedded Dapr ready at http://127.0.0.1:%d", http_port)
+            yield EmbeddedDapr(
+                http_port=http_port,
+                grpc_port=grpc_port,
+                components_dir=str(components_path),
+            )
+        finally:
+            logger.info("Shutting down embedded Dapr")
+            if proc.returncode is None:
+                proc.terminate()
+                try:
+                    await asyncio.wait_for(proc.wait(), timeout=5.0)
+                except TimeoutError:
+                    proc.kill()
+                    await proc.wait()
+            if not keep_log:
+                log_path.unlink(missing_ok=True)
+    finally:
+        if generated_components_path is not None:
+            # conformance: ignore[P023] local-dev teardown of a self-generated temp dir holding a few component YAMLs — not a data-scaled tree, and an await here would be skipped on the cancellation path this finally exists to serve
+            shutil.rmtree(generated_components_path, ignore_errors=True)
         for _k, _v in _prev_env.items():
             if _v is None:
                 os.environ.pop(_k, None)

@@ -7,7 +7,6 @@ import os
 import shutil
 import threading
 from collections.abc import Iterator
-from dataclasses import dataclass
 from typing import Any
 from unittest import mock
 
@@ -25,12 +24,10 @@ from application_sdk.storage import _app_tasks as app_tasks
 from tests.unit.private_stdlib import private_stdlib
 
 
-@dataclass
 class _CFInput(Input, allow_unbounded_fields=True):
     value: str = ""
 
 
-@dataclass
 class _CFOutput(Output, allow_unbounded_fields=True):
     result: str = ""
 
@@ -116,7 +113,7 @@ class TestCleanupFiles:
             "application_sdk.app.base.TaskStateAccessor.get", return_value=None
         ):
             with mock.patch(
-                "application_sdk.constants.CLEANUP_BASE_PATHS", [str(test_dir)]
+                "application_sdk.storage._app_tasks.CLEANUP_BASE_PATHS", [str(test_dir)]
             ):
                 result = await app.cleanup_files(CleanupInput())
 
@@ -130,7 +127,9 @@ class TestCleanupFiles:
         with mock.patch(
             "application_sdk.app.base.TaskStateAccessor.get", return_value=None
         ):
-            with mock.patch("application_sdk.constants.CLEANUP_BASE_PATHS", [missing]):
+            with mock.patch(
+                "application_sdk.storage._app_tasks.CLEANUP_BASE_PATHS", [missing]
+            ):
                 result = await app.cleanup_files(CleanupInput())
 
         assert result.path_results[missing] is True
@@ -179,7 +178,7 @@ class TestCleanupFiles:
             mock.patch(
                 "application_sdk.app.base.TaskStateAccessor.get", return_value=None
             ),
-            mock.patch("application_sdk.constants.CLEANUP_BASE_PATHS", []),
+            mock.patch("application_sdk.storage._app_tasks.CLEANUP_BASE_PATHS", []),
         ):
             result = await app.cleanup_files(CleanupInput())
 
@@ -218,7 +217,7 @@ class TestCleanupFiles:
             mock.patch(
                 "application_sdk.app.base.TaskStateAccessor.get", return_value=None
             ),
-            mock.patch("application_sdk.constants.CLEANUP_BASE_PATHS", []),
+            mock.patch("application_sdk.storage._app_tasks.CLEANUP_BASE_PATHS", []),
         ):
             result = await app.cleanup_files(CleanupInput())
 
@@ -393,13 +392,11 @@ class TestCleanupCredentialFiles:
     ) -> None:
         import base64
 
-        from application_sdk.credentials import utils as credential_utils
         from application_sdk.credentials.utils import resolve_credential_file
+        from application_sdk.testing.fixtures import _redirect_temporary_path
 
         keytab_a, keytab_b = b"connection-a-keytab", b"connection-b-keytab"
-        monkeypatch.setattr(
-            credential_utils, "_DEFAULT_CREDENTIAL_FILE_DIR", str(tmp_path)
-        )
+        _redirect_temporary_path(monkeypatch, str(tmp_path))
         with _in_run():
             path_a = await resolve_credential_file(
                 base64.b64encode(keytab_a).decode(),

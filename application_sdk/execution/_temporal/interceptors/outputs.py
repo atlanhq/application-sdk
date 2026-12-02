@@ -36,7 +36,7 @@ Usage:
 import asyncio
 import inspect
 from collections.abc import Awaitable, Mapping
-from typing import TYPE_CHECKING, Any, Optional, Type, get_type_hints
+from typing import TYPE_CHECKING, Any, get_type_hints
 
 from temporalio import activity
 from temporalio.worker import (
@@ -126,7 +126,7 @@ def _attach_outputs(result: Any, collector: OutputCollector) -> Any:
     return result
 
 
-def _carried_outputs(result: Any) -> Optional[OutputCollector]:
+def _carried_outputs(result: Any) -> OutputCollector | None:
     """Read the outputs an activity carried on its result, if any."""
     if isinstance(result, Output):
         metrics, artifacts = result.metrics, result.artifacts
@@ -382,7 +382,7 @@ class OutputWorkflowInboundInterceptor(WorkflowInboundInterceptor):
     def __init__(self, next: WorkflowInboundInterceptor) -> None:
         super().__init__(next)
         self._collector = OutputCollector()
-        self._outbound: Optional[_OutputWorkflowOutboundInterceptor] = None
+        self._outbound: _OutputWorkflowOutboundInterceptor | None = None
 
     def init(self, outbound: WorkflowOutboundInterceptor) -> None:
         self._outbound = _OutputWorkflowOutboundInterceptor(outbound, self._collector)
@@ -539,7 +539,7 @@ class OutputInterceptor(Interceptor):
 
     def workflow_interceptor_class(
         self, input: WorkflowInterceptorClassInput
-    ) -> Optional[Type[WorkflowInboundInterceptor]]:
+    ) -> type[WorkflowInboundInterceptor] | None:
         """Get the workflow interceptor class for output merging.
 
         Args:

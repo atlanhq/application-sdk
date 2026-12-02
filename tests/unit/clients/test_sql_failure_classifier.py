@@ -183,7 +183,7 @@ def test_root_cause_stops_on_a_cycle() -> None:
             ),
             UNAVAILABLE,
         ),
-        (_chain(SQLClientWrapperError("x"), socket.timeout("timed out")), TIMEOUT),
+        (_chain(SQLClientWrapperError("x"), TimeoutError("timed out")), TIMEOUT),
         (
             _chain(SQLClientWrapperError("x"), ssl.SSLCertVerificationError("bad")),
             UNAVAILABLE,

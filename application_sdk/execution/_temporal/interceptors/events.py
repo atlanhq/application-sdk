@@ -788,7 +788,7 @@ async def _publish_event_direct(
     """
     import httpx  # noqa: PLC0415 — cold path: only after a binding failure
 
-    from application_sdk.clients.ssl_utils import (  # noqa: PLC0415 — cold path
+    from application_sdk.common.ssl_utils import (  # noqa: PLC0415 — cold path
         get_ssl_context,
     )
 

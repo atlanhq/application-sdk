@@ -304,6 +304,9 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): connector images are org-level
+          # GHCR packages, several PAT-published, that the run's github.token
+          # and the fleet App (repo-level Packages only) cannot write.
           password: ${{ secrets.ORG_PAT_GITHUB }}
 
       # The `git_token` build secret for both build attempts below (FND-4744):
@@ -668,6 +671,8 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: application-sdk
+          # only the checkout of application-sdk@main below
+          permission-contents: read
 
       - name: Checkout base allowlist from SDK
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

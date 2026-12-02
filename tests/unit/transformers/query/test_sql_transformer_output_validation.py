@@ -46,7 +46,7 @@ def test_transform_metadata_output_validation(
         logger.info("Testing for Asset: %s", file_name)
 
         # Read the json file into a pyarrow Table
-        with open(json_file, "r") as f:
+        with open(json_file) as f:
             records = [json.loads(line) for line in f if line.strip()]
         input_df = pa.Table.from_pylist(records)
 
@@ -64,7 +64,7 @@ def test_transform_metadata_output_validation(
 
         # read the expected transformed json file
         expected_transformed_output: list[dict[str, Any]] = []
-        with open(json_file.replace("raw", "transformed"), "r") as f:
+        with open(json_file.replace("raw", "transformed")) as f:
             for line in f:
                 json_object = json.loads(line)
                 expected_transformed_output.append(json_object)

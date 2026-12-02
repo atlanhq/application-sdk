@@ -23,12 +23,10 @@ from application_sdk.contracts.base import Input, Output
 # =============================================================================
 
 
-@dataclass
 class SimpleInput(Input):
     value: str = ""
 
 
-@dataclass
 class SimpleOutput(Output):
     result: str = ""
 
@@ -246,6 +244,56 @@ class TestTaskContractValidation:
             class MyApp:
                 @task
                 async def my_task(self, input: SimpleInput):  # type: ignore[return]
+                    return SimpleOutput()
+
+    def test_dataclass_input_rejected_at_decoration(self) -> None:
+        """A ``@dataclass`` Input fails at ``@task``, not at first construction.
+
+        Input is a pydantic model; ``@dataclass`` swaps in an ``__init__`` that
+        never sets pydantic's state, so building one with a field raises
+        ``AttributeError`` deep inside the run.
+        """
+
+        @dataclass
+        class DcInput(Input):
+            value: str = ""
+
+        with pytest.raises(TaskDeclarationError, match="DcInput.*@dataclass"):
+
+            class MyApp:
+                @task
+                async def my_task(self, input: DcInput) -> SimpleOutput:
+                    return SimpleOutput()
+
+    def test_dataclass_output_rejected_at_decoration(self) -> None:
+        """A ``@dataclass`` Output fails at ``@task`` too."""
+
+        @dataclass
+        class DcOutput(Output):
+            result: str = ""
+
+        with pytest.raises(TaskDeclarationError, match="DcOutput.*@dataclass"):
+
+            class MyApp:
+                @task
+                async def my_task(self, input: SimpleInput) -> DcOutput:
+                    return DcOutput()
+
+    def test_subclass_of_dataclass_input_rejected(self) -> None:
+        """A plain subclass of a ``@dataclass`` Input inherits its broken init."""
+
+        @dataclass
+        class DcBase(Input):
+            value: str = ""
+
+        class Child(DcBase):
+            other: str = ""
+
+        with pytest.raises(TaskDeclarationError, match="Child.*@dataclass"):
+
+            class MyApp:
+                @task
+                async def my_task(self, input: Child) -> SimpleOutput:
                     return SimpleOutput()
 
     def test_sync_task_rejected_at_class_definition(self) -> None:

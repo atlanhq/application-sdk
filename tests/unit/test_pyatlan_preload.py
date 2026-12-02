@@ -33,3 +33,9 @@ def test_pyatlan_is_loaded_before_any_test_runs() -> None:
     # asset models in eagerly through pyatlan's lazy_loader; asserting on it
     # directly is what pins that behaviour rather than trusting it.
     assert "pyatlan.model.assets.purpose" in sys.modules
+    # The client half is a separate import graph that `fluent_search` does not
+    # reach. `pyatlan.client.aio` loads the open_lineage models, whose
+    # `validate_event_time` validator collided when only `fluent_search` was
+    # preloaded. See FND-5669.
+    assert "pyatlan.client.aio.client" in sys.modules
+    assert "pyatlan.model.open_lineage.base" in sys.modules

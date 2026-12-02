@@ -395,7 +395,7 @@ sanctioned channel, silently disabling the gate is not.
   carries it into residue, and `/remediate` runs the named skill after the
   loop (interactive sessions only).
   **A guide that is the finding's own area file** (`kind = guide`, `target`
-  `programs/areas/<area>.prose.md`, as for S001/S002): the rule is migration
+  `programs/areas/<area>.prose.md`, as for S001/S002/S003): the rule is migration
   only so the loop never applies it unattended; the person still gets that
   area's suggest-only proposal.  Follow the area's Fix Prescription for the
   rule and put its concrete proposal in the `migration_brief` — the exact

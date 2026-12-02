@@ -315,6 +315,11 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): connector images are org-level
+          # GHCR packages, several PAT-published, that the run's github.token
+          # and the fleet App (repo-level Packages only) cannot write.
+          # github.token is the fallback for a caller that does not share the
+          # PAT.
           password: ${{ secrets.ORG_PAT_GITHUB || github.token }}
 
       # Buildx for `imagetools`, which is a buildx subcommand.
@@ -486,9 +491,9 @@ jobs:
 
       - name: Install uv
         if: steps.detect.outputs.hosted == 'true'
-        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.8"
+          version: "0.13.10"
 
       # Writes hosted-api-apps.overrides.toml for this app only, then re-stages,
       # re-locks and re-syncs atlan.yaml (common-app-server's e2e_host_build.py).
@@ -613,6 +618,9 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): connector images are org-level
+          # GHCR packages, several PAT-published, that the run's github.token
+          # and the fleet App (repo-level Packages only) cannot write.
           password: ${{ secrets.ORG_PAT_GITHUB }}
 
       - name: Set up Docker Buildx
@@ -661,6 +669,9 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): connector images are org-level
+          # GHCR packages, several PAT-published, that the run's github.token
+          # and the fleet App (repo-level Packages only) cannot write.
           password: ${{ secrets.ORG_PAT_GITHUB }}
 
       - name: Set up Docker Buildx
@@ -1634,15 +1645,12 @@ jobs:
             .github/actions/twingate-connect
           sparse-checkout-cone-mode: false
           path: application-sdk-scripts
-          # Falls back to the run's own token because this step became
-          # unconditional. It used to run only when the caller declared
-          # E2E_SOURCE_ENV_JSON — a repo that already had ORG_PAT_GITHUB — so an
-          # empty PAT was unreachable; now every e2e leg hits it, and passing
-          # `token: ''` explicitly overrides checkout's own default and 403s on
-          # the clone. application-sdk is public, so github.token is sufficient
-          # and this is a strictly wider set of callers that can fetch, not a
-          # privilege escalation.
-          token: ${{ secrets.ORG_PAT_GITHUB || github.token }}
+          # The run's own token: application-sdk is public, so github.token
+          # reads it from any caller, private ones included (the other SDK
+          # script checkouts in this file pass no token at all). The org PAT
+          # bought nothing here but load on its fleet-wide rate limit
+          # (FND-5623).
+          token: ${{ github.token }}
           persist-credentials: false
 
       # This leg's tenant. Takes E2E_TENANT_MATRIX_JSON[E2E_CLOUD] when both are
@@ -1799,7 +1807,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
           enable-cache: true
 
       - uses: atlanhq/application-sdk/.github/actions/sdr-e2e@main

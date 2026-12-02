@@ -68,6 +68,7 @@ from application_sdk._env import (
     env_float,
     env_int,
     env_str,
+    max_no_progress_seconds,
     warn_rejected,
 )
 
@@ -424,9 +425,16 @@ CLEANUP_BASE_PATHS = [
 TRACKED_FILE_REFS_KEY = "_tracked_file_refs"
 
 # Object-store prefixes that must never be deleted by cleanup_storage.
-# These store cross-run persistent state (connection configs, incremental markers, etc.)
+# These store cross-run persistent state (connection configs, incremental markers,
+# each connection's published current state under argo-artifacts/<qn>/current-state)
 # and platform-owned objects an app may read but never owns (the connection cache).
-PROTECTED_STORAGE_PREFIXES = ("persistent-artifacts/", "connection-cache/")
+# The root of every SDK ``*_PREFIX_TEMPLATE`` outside the run tree (``artifacts/``)
+# must be here; tests/unit/handler/test_object_routes_host.py fails when one is missing.
+PROTECTED_STORAGE_PREFIXES = (
+    "persistent-artifacts/",
+    "connection-cache/",
+    "argo-artifacts/",
+)
 
 # State Store Constants
 #: Path template for state store files.
@@ -746,7 +754,7 @@ def _load_storage_lock_wait_progress_seconds() -> float:
         1.0,
         min(
             env_float("ATLAN_STORAGE_LOCK_WAIT_PROGRESS_SECONDS", 30.0),
-            env_float("ATLAN_MAX_NO_PROGRESS_SECONDS", 900.0) / 4.0,
+            max_no_progress_seconds() / 4.0,
         ),
     )
 
@@ -1313,7 +1321,13 @@ OTEL_QUEUE_SIZE = env_int("OTEL_QUEUE_SIZE", 2048)
 AWS_SESSION_NAME = env_str("AWS_SESSION_NAME", "temp-session")
 
 # Log batching configuration
-LOG_BATCH_SIZE = env_int("ATLAN_LOG_BATCH_SIZE", 100)
+# A flush writes and uploads one gzip object per hour partition its records
+# span (almost always one). The batch size is a ceiling for
+# bursts, sized so the flush interval, not the record count, decides at normal
+# volume: 2000 records per 10 s is 200 lines per second before the size trigger
+# fires. At the old default of 100, a chatty pod made one tiny (~1 KiB) upload
+# per second per signal.
+LOG_BATCH_SIZE = env_int("ATLAN_LOG_BATCH_SIZE", 2000)
 LOG_FLUSH_INTERVAL_SECONDS = env_int("ATLAN_LOG_FLUSH_INTERVAL_SECONDS", 10)
 #: Minimum seconds between repeated INFO summaries for the Cloudflare 504
 #: long-poll suppression filter (TFKB ERROR-NET-001).  Increase for very
@@ -1336,7 +1350,8 @@ LOG_FILE_NAME = env_str("ATLAN_LOG_FILE_NAME", "log.parquet")
 # REMOVED: ENABLE_HIVE_PARTITIONING — unused.
 
 # Metrics batching / sink configuration
-METRICS_BATCH_SIZE = env_int("ATLAN_METRICS_BATCH_SIZE", 100)
+# Same reasoning as LOG_BATCH_SIZE: let the interval decide at normal volume.
+METRICS_BATCH_SIZE = env_int("ATLAN_METRICS_BATCH_SIZE", 2000)
 METRICS_FLUSH_INTERVAL_SECONDS = env_int("ATLAN_METRICS_FLUSH_INTERVAL_SECONDS", 10)
 # Same signal-discriminator convention as LOG_FILE_NAME above — not a real file name.
 METRICS_FILE_NAME = env_str("ATLAN_METRICS_FILE_NAME", "metrics.parquet")

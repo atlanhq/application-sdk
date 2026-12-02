@@ -373,7 +373,7 @@ def _relay_for(
 
 
 def _collect_interaction_relays(
-    app_cls: "type[App]", cls_name: str
+    app_cls: type[App], cls_name: str
 ) -> dict[str, Callable[..., object]]:
     """Scan the App class for @signal / @query / @update runtime interactions and
     synthesize per-interaction relay methods bound to the generated wf_cls.
@@ -396,7 +396,7 @@ def _collect_interaction_relays(
     return relays
 
 
-async def _merge_skipped_records(app_instance: "App") -> None:
+async def _merge_skipped_records(app_instance: App) -> None:
     """Schedule ``merge_skipped_records`` when the run skipped anything (FND-4881).
 
     Workflow code. Reads the run's summed skip metrics from the workflow's
@@ -432,7 +432,7 @@ async def _merge_skipped_records(app_instance: "App") -> None:
             )
 
 
-async def _merge_fetch_failures(app_instance: "App") -> None:
+async def _merge_fetch_failures(app_instance: App) -> None:
     """Schedule ``merge_fetch_failures`` when the run recorded any (FND-5294).
 
     Workflow code, the sibling of :func:`_merge_skipped_records`. A run with
@@ -1013,8 +1013,8 @@ def _make_wf_init(
 
 
 def generate_workflow_class(
-    app_cls: "type[App]",
-    ep: "EntryPointMetadata",
+    app_cls: type[App],
+    ep: EntryPointMetadata,
     workflow_name: str | None = None,
 ) -> type:
     """Generate a Temporal workflow class for one entry point.
@@ -1099,7 +1099,7 @@ def generate_workflow_class(
     return wf_cls
 
 
-def _install_workflow_classes(app_cls: "type[App]") -> None:
+def _install_workflow_classes(app_cls: type[App]) -> None:
     """Rebuild an app's generated workflow classes on its sandbox copy.
 
     Temporal's sandbox runs a workflow by re-importing the module named by the
@@ -1180,7 +1180,7 @@ def _create_task_activity_wrapper(
     retry_initial_interval_seconds: int = 1,
     pool: str | None = None,
     schedule_to_close_seconds: int | None = None,
-    progress_watchdog: "ProgressWatchdogMode | None" = None,
+    progress_watchdog: ProgressWatchdogMode | None = None,
     max_no_progress_seconds: float | None = None,
     stored_refs: _RunStoredRefs | None = None,
 ) -> Callable[[Input], Awaitable[Output]]:

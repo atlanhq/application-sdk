@@ -13,14 +13,14 @@ import os
 import re
 import subprocess
 import tomllib
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence
 
 import check_complexity_baseline as ccb
 import pytest
 import python_support_window as psw
 import yaml
-from check_pyright_baseline import BaseRevisionError
+from _baseline_gate import BaseRevisionError, Runner, read_base_baseline
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 _M = f"{ccb.SOURCE_DIR}/m.py"
@@ -486,17 +486,22 @@ class TestSources:
         assert ccb.git_source("abc", missing)("application_sdk/old.py") is None
 
 
+def _read_base(base_sha: str, git: Runner) -> object:
+    """The script's base baseline, read the way its ``check_base`` reads it."""
+    return read_base_baseline(base_sha, ccb.BASELINE_REL, ccb.parse_baseline, git)
+
+
 class TestReadBaseBaseline:
     def test_empty_sha_fails_closed(self) -> None:
         with pytest.raises(BaseRevisionError):
-            ccb.read_base_baseline("", _Git({}))
+            _read_base("", _Git({}))
 
     def test_missing_file_is_none(self) -> None:
-        assert ccb.read_base_baseline("abc", _Git({"ls-tree": _git_result()})) is None
+        assert _read_base("abc", _Git({"ls-tree": _git_result()})) is None
 
     def test_reads_the_base_file(self) -> None:
         base = {"application_sdk/a.py": {"C901": ["f"]}}
-        assert ccb.read_base_baseline("abc", _base_has(base)) == base
+        assert _read_base("abc", _base_has(base)) == base
 
     def test_unfetchable_base_fails_closed(self) -> None:
         git = _Git(
@@ -507,12 +512,12 @@ class TestReadBaseBaseline:
             }
         )
         with pytest.raises(BaseRevisionError, match="could not fetch"):
-            ccb.read_base_baseline("abc", git)
+            _read_base("abc", git)
 
     def test_unreadable_listing_fails_closed(self) -> None:
         git = _Git({"ls-tree": _git_result(returncode=128, stderr="bad tree")})
         with pytest.raises(BaseRevisionError):
-            ccb.read_base_baseline("abc", git)
+            _read_base("abc", git)
 
     def test_malformed_base_baseline_fails_closed(self) -> None:
         git = _Git(
@@ -522,7 +527,7 @@ class TestReadBaseBaseline:
             }
         )
         with pytest.raises(BaseRevisionError, match="not a baseline"):
-            ccb.read_base_baseline("abc", git)
+            _read_base("abc", git)
 
 
 class TestCheckBase:

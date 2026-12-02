@@ -451,7 +451,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
 
       # Before `uv sync`: a dependency that builds a native extension (hive's
       # pykerberos needs libkrb5-dev) cannot install without its headers, and
@@ -594,7 +594,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
 
       # ── 1. v3 shape ─────────────────────────────────────────────────────────
       # check_migration is stdlib only, so it runs on the runner's python3
@@ -779,6 +779,8 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: application-sdk
+          # only the sparse checkout of application-sdk's .github/scripts below
+          permission-contents: read
 
       - name: Checkout SDK gate assets
         # Pull only the vendored scanner + ruleset from the SDK at main, so the
@@ -999,6 +1001,10 @@ jobs:
         id: base_redirect
         if: ${{ inputs.use_ghcr_base }}
         env:
+          # PAT, not github.token (FND-5623): resolves the SDK base image's
+          # digest from its org-level GHCR package (app-runtime-base), which
+          # github.token and the fleet App (repo-level Packages only) cannot
+          # reach.
           GHCR_TOKEN: ${{ secrets.ORG_PAT_GITHUB }}
           GHCR_USER: ${{ github.actor }}
         run: |
@@ -1060,6 +1066,10 @@ jobs:
           REPO: ${{ github.event.repository.name }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           GHCR_USER: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): reads the release-candidate tags
+          # of this app's org-level GHCR package, which is PAT-published and not
+          # readable by github.token or the fleet App (repo-level Packages
+          # only).
           GHCR_TOKEN: ${{ secrets.ORG_PAT_GITHUB }}
         run: python3 .sdk-entrypoint/.github/scripts/release_candidate.py lookup
 
@@ -1102,6 +1112,9 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): connector images are org-level
+          # GHCR packages, several PAT-published, that the run's github.token
+          # and the fleet App (repo-level Packages only) cannot write.
           password: ${{ secrets.ORG_PAT_GITHUB }}
 
       - name: Bake build identity into the image
@@ -1251,13 +1264,16 @@ jobs:
 
       - name: Install Cosign
         if: needs.prepare.outputs.enable_sdr == 'true'
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): connector images are org-level
+          # GHCR packages, several PAT-published, that the run's github.token
+          # and the fleet App (repo-level Packages only) cannot write.
           password: ${{ secrets.ORG_PAT_GITHUB }}
 
       - name: Log in to Docker Hub
@@ -1309,6 +1325,9 @@ jobs:
             ${{ needs.prepare.outputs.ghcr_branch_tag }}
             ${{ needs.prepare.outputs.release_tags }}
           GHCR_USER: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): connector images are org-level
+          # GHCR packages, several PAT-published, that the run's github.token
+          # and the fleet App (repo-level Packages only) cannot write.
           GHCR_TOKEN: ${{ secrets.ORG_PAT_GITHUB }}
         run: python3 .sdk-entrypoint/.github/scripts/release_candidate.py promote
 
@@ -1321,6 +1340,9 @@ jobs:
         env:
           IMAGE: ${{ needs.prepare.outputs.ghcr_image }}
           GHCR_USER: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): connector images are org-level
+          # GHCR packages, several PAT-published, that the run's github.token
+          # and the fleet App (repo-level Packages only) cannot write.
           GHCR_TOKEN: ${{ secrets.ORG_PAT_GITHUB }}
         run: python3 .sdk-entrypoint/.github/scripts/release_candidate.py pin
 
@@ -1452,6 +1474,8 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: atlan-apps-deployment
+          # peter-evans/repository-dispatch: POST repos/{r}/dispatches
+          permission-contents: write
 
       - name: Repository Dispatch
         uses: peter-evans/repository-dispatch@28959ce8df70de7be546dd1250a005dd32156697 # v4.0.1

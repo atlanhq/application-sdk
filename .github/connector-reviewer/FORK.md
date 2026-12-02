@@ -15,12 +15,12 @@ can be ported knowingly. Update it in the same change as any new difference.
 | application-sdk `main` when the copy was made | `3dbd51f96589897bb17b1d50a22c580232476d98` |
 | Last commit that touched `.github/scripts/lens/` | `d5a10fc5dc3bc22e32ee450d31c09602f87e7412` |
 | Last commit that touched `.github/lens/config.toml` | `ebed442eed361a72d3ea25f4e72ebb655b60be14` |
-| Last commit that touched `.github/scripts/tests/test_lens.py` | `d58a4f90da6bd3deddcdc6abae111669a02890ce` |
+| Last commit that touched `.github/scripts/tests/test_lens.py` (split into `test_lens_*.py`, `_lens_support.py` and `_lens_fixtures.py` by FND-5651) | `d58a4f90da6bd3deddcdc6abae111669a02890ce` |
 
 To see what lens changed since the fork:
 
 ```bash
-git log 3dbd51f96589897bb17b1d50a22c580232476d98..origin/main -- .github/scripts/lens .github/lens .github/scripts/tests/test_lens.py
+git log 3dbd51f96589897bb17b1d50a22c580232476d98..origin/main -- .github/scripts/lens .github/lens .github/scripts/tests/test_lens.py '.github/scripts/tests/test_lens_*.py' '.github/scripts/tests/_lens_*.py'
 ```
 
 ## What was copied
@@ -30,6 +30,11 @@ git log 3dbd51f96589897bb17b1d50a22c580232476d98..origin/main -- .github/scripts
 | `.github/scripts/lens/` | `.github/scripts/connector_reviewer/` |
 | `.github/lens/config.toml` | `.github/connector-reviewer/config.toml` |
 | `.github/scripts/tests/test_lens.py` | `.github/scripts/tests/test_connector_reviewer.py` |
+
+FND-5651 split both test modules by area: `test_lens_<area>.py` and
+`test_connector_reviewer_<area>.py`, with what several of them share in
+`_lens_support.py` / `_connector_reviewer_support.py` and the shared fixtures in
+`_lens_fixtures.py` / `_connector_reviewer_fixtures.py`.
 
 Not copied: `.github/lens/rules.toml`, `.github/lens/cards/`, `.github/workflows/lens.yml`.
 There is no connector-reviewer workflow yet, so nothing triggers this package.
@@ -41,7 +46,7 @@ There is no connector-reviewer workflow yet, so nothing triggers this package.
 | What | lens | connector-reviewer |
 |---|---|---|
 | Python package | `lens` (`python -m lens`) | `connector_reviewer` (`python -m connector_reviewer`) |
-| Comment command | `/lens`, `/lens force`, `/lens dismiss …`, `/lens recheck …`, `/lens verify-budget` | `/review`, `/review force`, `/review dismiss …`, `/review recheck …`, `/review verify-budget` |
+| Comment command | `/lens`, `/lens force`, `/lens dismiss …`, `/lens recheck …`, `/lens verify-budget`, `/lens large-files` | `/review`, `/review force`, `/review dismiss …`, `/review recheck …`, `/review verify-budget`, `/review large-files` |
 | Commit status context | `lens` | `connector-reviewer` |
 | Summary comment marker | `<!-- lens-summary -->` | `<!-- connector-reviewer-summary -->` |
 | State marker | `lens-state` | `connector-reviewer-state` |
@@ -290,9 +295,9 @@ was read and every finding is closed.
 | | lens | connector-reviewer |
 |---|---|---|
 | A nit | Keeps the status red | The same, now by decision: the design's verdict table puts "only medium or low open" at failure, "not ready". |
-| A changed file skipped for size (`over 1500 changed lines`) or past the bundle cap | Listed under "not reviewed"; the status can still go green | Unread source (`review.unread_skips`, by the reasons `UNREAD_REASONS`). `PRState.unread` (path -> why) holds them; while it is not empty the status is `error`. Each unread file rides along, whole, with every later review, so a later round re-decides and an incremental round never reviews only the slice the new commits touched. A retry cannot help, so they are not `pending_files`, and the summary says to split the change or waive, not to retry. Excluded, binary, deletion-only and secret-bearing files are skipped on purpose and are not unread, with one exception: a test file deleted outright that weakens an expectation, in a round with no line review at all (`review.WEAKENED_UNREVIEWED`). No prompt could carry its facts and it has no line to comment on, so it is unread until a person waives it, never a silent green. |
+| A changed file skipped for size (`over 1500 changed lines`, or `deleted, N lines` for a file deleted whole) or past the bundle cap | The same since FND-5647: `PRState.unread`, status `error`, approval withdrawn. The summary offers `/lens large-files` when it can help: it reads a file of up to 6,000 changed lines whole, for that run. A file still unread after that (over 6,000 lines, or past the bundle cap) needs a split or a person's code-owner review; lens has no `waive` | Unread source (`review.unread_skips`, by the reasons `UNREAD_REASONS`). `PRState.unread` (path -> why) holds them; while it is not empty the status is `error`. Each unread file rides along, whole, with every later review (followed through a rename), so a later round re-decides and an incremental round never reviews only the slice the new commits touched. A plain retry cannot help, so they are not `pending_files`; the summary offers `/review large-files` when it can help (a file of up to 6,000 changed lines, read whole for that run), and otherwise says to split the change or waive. A bundle that fails to read an unread file leaves it unread. Excluded, binary, deletion-only and secret-bearing files are skipped on purpose and are not unread, with one exception: a test file deleted outright that weakens an expectation, in a round with no line review at all (`review.WEAKENED_UNREVIEWED`). No prompt could carry its facts and it has no line to comment on, so it is unread until a person waives it, never a silent green. |
 | Past the bundle cap | Bundles sorted by their riskiest file and the rest set aside, "bundle cap (lowest-risk code, after re-packing)" | `review.plan_bundles` (FND-5316). A test file joins the cluster of the source it tests (`bundle._module_key`), so on a large pull request test tokens filled the bundles that held app code, and more bundles held app code than the cap allowed: app code could be cut while tests were read. Still over the cap after re-packing, the code the app ships (`risk_rank` below `tests/`: app, contract, build files, CI) and the rest (tests, then other files) are packed apart, shipped first, so the cap cuts tests and other files before any app code. Under the cap nothing changes. Each skip names what was not read (`review._cap_skips`): `bundle cap: not reviewed, past the N-bundle cap`, or for a file reviewed in parts `bundle cap: lines A-B, … not reviewed, the rest was`. The incomplete reason lists up to 20 unread files (was 5), the summary's list counts any past 50, and both say once what the cap reviews first (`CAP_NOTE`). A state written with the old reason still starts `bundle cap`, so it is still unread. On the replayed pull request every app file was already reviewed and part of one test file was still cut, so that review stays incomplete: whether capped tests should keep a review incomplete is not decided here. |
-| What the status reads | `res.incomplete` of the run | `review.incomplete_reasons`: the run's reasons plus the state's (`pending_files`, `unread`). A dismissal or a re-check builds a fresh result, so in lens dismissing the last finding could turn an incomplete review green; here it stays `error`. The run report and the CLI's reaction read the same list. |
+| What the status reads | `review.incomplete_reasons` since FND-5647: the run's reasons plus the state's `unread` (lens's `pending_files` still read from the run) | `review.incomplete_reasons`: the run's reasons plus the state's (`pending_files`, `unread`). A dismissal or a re-check builds a fresh result, so before FND-5647 dismissing the last finding in lens could turn an incomplete review green; in both it now stays `error` while a file is unread. The run report and the CLI's reaction read the same list. |
 | The round cap or a spent budget stops `/review` on a new head | No status on that head | `error` on that head (`_no_verdict`), "not reviewed — round cap …" or "review incomplete — PR budget … spent; `/review waive` …". A head already reviewed keeps its verdict. |
 | A crash, a cancel or a timeout | The `pending` status stays | `finalize.py`, new: `python -m connector_reviewer finalize` reads the latest `connector-reviewer` status (`GitHub.status_of`, read-only, paginated up to `STATUS_PAGES` pages of 100) of the pull request's current head and of the head this run set `pending` on, and turns each into `error` only when it is `pending` and links to this run (`GITHUB_RUN_ID`). It rewrites a progress note this run left behind into the failure note. Everything else is left alone, so it is safe after any outcome. The review's own crash handler calls it too, before it replaces the progress note. A push during the run moves the current head, so `review.run` calls `on_pending(head)` the moment it sets `pending`, and the CLI records that head on its progress note as a hidden marker (`finalize.progress_with_head`); finalize reads it only from a note the reviewer's App posted. Known limit: when the progress note could not be posted, only the current head is checked. |
 | A finding that names no principle | Kept | `agent.cite`, after placement and before the fact-check: `Finding.rule_id` (from the comment's new optional `principle` field, or an applicable id written in its title or content) stands only when it names a principle that applies to the finding's own file (a bundle can mix `app/` code and its tests, and FP01 does not apply to the test). A finding left without one is dropped unless its category is `bug` or `security` (`CONCRETE_CATEGORIES`). `BundleResult.uncited` and the run report count them. The tool schema has no per-bundle enum, so the cached prefix stays the same for every bundle. |
@@ -613,7 +618,7 @@ computed in code (`gate.py`).
 | Resync | A resync pull request is still exempt (`exempt.py`), with no gate check. Under `/review force` it is reviewed, and a resync whose files match the render raises no gate finding. |
 | The fact file | Read as untrusted data (`gate.load_fact`): schema 1, a 40-hex head, a release version, at most 100 plain repo-relative paths (no `.`, `..`, empty or absolute segment), both the mismatch and the unchecked maps present (a fact without them is unusable, never all clean), a mismatch only on a listed gate file and of a known kind, a diff cut at 2,000 characters, a reason stripped to plain characters. |
 
-Tests: `test_connector_reviewer.py` (the gate section at its end: the ref, the
+Tests: `test_connector_reviewer_gate.py` and `test_connector_reviewer_gate_fallback.py` (the ref, the
 pin, the isolated install, a check that cannot be made, the fact's validation,
 one finding per changed mismatched file, deletion and rename, head and version
 binding, `reconcile`, a two-round review, a forced resync, recheck refused, a

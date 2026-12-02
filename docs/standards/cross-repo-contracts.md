@@ -67,9 +67,9 @@ What this means in practice:
 - **Adding an `evidence` key is safe; repurposing one is not.** Evidence is the
   producing dataclass's fields, so a new field appears automatically — but a
   field that changes meaning silently changes what a consumer reads. Note that
-  `evidence` keys are also gated by the secret-name denylist in
-  `errors/wire.py`, which rejects the envelope outright rather than dropping the
-  key.
+  `evidence` keys are also gated by `is_secret_name` in `errors/base.py`
+  (checked in `errors/wire.py`), which rejects the envelope outright rather
+  than dropping the key.
 - **`retryable` is not advisory.** It becomes `non_retryable=not
   effective_retryable` on the `ApplicationError`, so it *is* Temporal's retry
   decision. Flipping it for an existing failure class changes production retry
@@ -394,7 +394,7 @@ Constraints that come from the readers:
 | **Produced by** | `_gate_error()` and `_plumbing_error()` in `application_sdk/execution/_temporal/preflight_gate.py`, on every error that leaves the `{app}:preflight` activity, and on the block the workflow raises for a dead gate frame (`build_workflow_block()`, which routes through `_gate_error()`) |
 | **Shape** | An `ApplicationError` whose `details[0]` is one `FailureDetails` (category, code, audience, retryable, message, suggested_action, evidence) and whose `details[1]` is `{"status": ..., "checks": [...], "attempt": N}`, every check in wire form. `status` is `not_ready` on every exit the gate attributes to the source, and `null` on a gate-plumbing failure, where no verdict was reached and the run proceeds. `attempt` is the activity attempt that raised. The wire `type` is `PreflightFailed` for the block, `PreflightNoVerdict` for a non-final attempt's retry marker, and the raising class name (e.g. `DependencyUnavailableError`) for a gate-plumbing failure. `details[0]` is present even when the raising leaf's own evidence cannot be serialised; the gate synthesises one rather than leave the position empty. For a verdict with no typed error, `details[0].message` is the handler's `result.message`, else every failed check's line joined with `; `, else a fixed line — the same string the raised error's message and the log rows carry |
 | **Read by** | The Automation Engine, which attributes a failed run from `details[0]` of the terminal failure and of the gate activity's failure; the Temporal UI's activity pane, which renders `details[1]`; the workflow itself, which reads `attempt` and the marker's evidence off a killed frame's chain |
-| **Pinned by** | `TestEveryExitCarriesFailureDetails`, `TestPlumbingPayloadNeverLosesItsPrimary` and `TestEveryGateErrorCarriesTheAttempt` in `tests/unit/execution/test_preflight_gate_classification.py` |
+| **Pinned by** | `TestEveryExitCarriesFailureDetails`, `TestPlumbingPayloadNeverLosesItsPrimary` in `tests/unit/execution/test_preflight_gate_classification.py`, and `TestEveryGateErrorCarriesTheAttempt` in `tests/unit/execution/test_preflight_gate_classification_attempts.py` |
 
 Every exit shares one builder on purpose. A consumer must be able to read a killed attempt's
 chain and find the previous attempt's typed evidence, so the retry marker cannot carry less

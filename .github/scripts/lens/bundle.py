@@ -13,6 +13,13 @@ and never varies between runs:
   split at hunk boundaries into parts that fit, each a bundle file of its own
   (same path, some of its hunks). A hunk is never split: one hunk that is over
   the limit on its own is the only thing that goes into a bundle over it, alone.
+- A file whose diff is longer than the prompt shows in a shared bundle
+  (`RENDER_MAX_LINES`) is never cut: it gets a bundle of its own and is shown
+  whole (`Bundle.whole`). Cut, its first lines would be read and the rest
+  silently omitted, or a guard and its use would land in different reviews.
+  The file's size is bounded by `select.select_files`, so a whole one fits the
+  context; a bundle that reaches the context ceiling anyway is marked shallow,
+  which makes the review incomplete.
 
 Each bundle is reviewed by its own bounded agent with isolated context, so a
 large PR degrades into more small reviews, not one huge unstable one.
@@ -26,11 +33,21 @@ from pathlib import PurePosixPath
 from .diff import FileDiff, Hunk
 from .llm import estimate_tokens
 
+# The most diff lines a file shows in a bundle shared with other files.
+RENDER_MAX_LINES = 600
+
 
 @dataclass
 class Bundle:
     label: str
     files: list[FileDiff] = field(default_factory=list)
+    # One file too long for a shared bundle, shown whole (never cut, never capped).
+    whole: bool = False
+
+    def render(self, fd: FileDiff) -> str:
+        """`fd` as this bundle's prompt shows it: whole in a `whole` bundle, else
+        up to `RENDER_MAX_LINES` lines."""
+        return fd.render(max_lines=None if self.whole else RENDER_MAX_LINES)
 
     @property
     def paths(self) -> list[str]:
@@ -78,9 +95,15 @@ def group(
     packed greedily, in path order, up to the limits."""
     if not files:
         return []
+    # Too long to show in a shared bundle: a bundle of its own, shown whole.
+    long = [f for f in files if _rendered_lines(f) > RENDER_MAX_LINES]
+    whole = [Bundle(f"whole/{f.path}", [f], whole=True) for f in long]
+    files = [f for f in files if f not in long]
+    if not files:
+        return whole
     total = sum(estimate_tokens(f.render()) for f in files)
     if len(files) <= max_files and total <= max_diff_tokens:
-        return [Bundle("change", list(files))]
+        return [Bundle("change", list(files)), *whole]
 
     by_key: dict[str, Bundle] = {}
     for f in (part for fd in files for part in _parts(fd, max_diff_tokens)):
@@ -103,7 +126,12 @@ def group(
             last.label = f"{last.label}+{c.label}"
         else:
             out.append(Bundle(c.label, list(c.files)))
-    return out
+    return out + whole
+
+
+def _rendered_lines(f: FileDiff) -> int:
+    """How many lines the prompt would show for `f` uncapped (hunk headers included)."""
+    return sum(1 + len(h.lines) for h in f.hunks)
 
 
 def _parts(f: FileDiff, max_tokens: int) -> list[FileDiff]:

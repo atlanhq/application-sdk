@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import sys
 import types
-from dataclasses import dataclass
 
 import pytest
 
@@ -27,12 +26,10 @@ from application_sdk.discovery import (
 from application_sdk.handler.base import Handler
 
 
-@dataclass
 class _DiscInput(Input):
     name: str = ""
 
 
-@dataclass
 class _DiscOutput(Output):
     result: str = ""
 
@@ -104,11 +101,9 @@ class TestLoadAppClass:
         mod_name = "_test_discovery_app_module"
         mod = types.ModuleType(mod_name)
 
-        @dataclass
         class _In(Input):
             x: str = ""
 
-        @dataclass
         class _Out(Output):
             y: str = ""
 
@@ -164,11 +159,9 @@ class TestLoadHandlerClass:
     ) -> types.ModuleType:
         mod = types.ModuleType(mod_name)
 
-        @dataclass
         class _In(Input):
             x: str = ""
 
-        @dataclass
         class _Out(Output):
             y: str = ""
 
@@ -208,11 +201,9 @@ class TestLoadHandlerClass:
 
         app_module = types.ModuleType(app_mod)
 
-        @dataclass
         class _In(Input):
             x: str = ""
 
-        @dataclass
         class _Out(Output):
             y: str = ""
 
@@ -248,11 +239,9 @@ class TestLoadHandlerClass:
         mod_name = "_test_disc_convention"
         mod = types.ModuleType(mod_name)
 
-        @dataclass
         class _In(Input):
             x: str = ""
 
-        @dataclass
         class _Out(Output):
             y: str = ""
 
@@ -279,11 +268,9 @@ class TestLoadHandlerClass:
         mod_name = "_test_disc_fallback"
         mod = types.ModuleType(mod_name)
 
-        @dataclass
         class _In(Input):
             x: str = ""
 
-        @dataclass
         class _Out(Output):
             y: str = ""
 
@@ -311,11 +298,9 @@ class TestLoadHandlerClass:
         mod_name = "_test_disc_no_handler"
         mod = types.ModuleType(mod_name)
 
-        @dataclass
         class _In(Input):
             x: str = ""
 
-        @dataclass
         class _Out(Output):
             y: str = ""
 
@@ -334,12 +319,10 @@ class TestLoadHandlerClass:
             del sys.modules[mod_name]
 
 
-@dataclass
 class _ValidateIn(Input):
     x: str = ""
 
 
-@dataclass
 class _ValidateOut(Output):
     y: str = ""
 

@@ -106,6 +106,26 @@
       "why": "FND-5479: the IAM-user token must be signed for the configured port"
     },
     {
+      "id": "sql-app-connection-qn-dropped",
+      "file": "application_sdk/templates/sql_app.py",
+      "old": "            connection_qn = input.connection.attributes.qualified_name or \"\"",
+      "new": "            connection_qn = \"\"",
+      "tests": [
+        "tests/unit/templates/test_sql_app.py"
+      ],
+      "why": "FND-5674: run() must return the connection qualified name every downstream asset qualified name hangs off"
+    },
+    {
+      "id": "sql-app-source-tag-prefix-dropped",
+      "file": "application_sdk/templates/sql_app.py",
+      "old": "            source_tag_prefix=getattr(src, \"source_tag_prefix\", \"\"),",
+      "new": "            source_tag_prefix=\"\",",
+      "tests": [
+        "tests/unit/templates/test_sql_app.py"
+      ],
+      "why": "FND-5674: build_task_input must carry the source tag prefix, or tag matching changes"
+    },
+    {
       "id": "task-heartbeat-timeout",
       "file": "application_sdk/execution/_temporal/app_workflow.py",
       "old": "            heartbeat_timeout=heartbeat_timeout,\n            retry_policy=temporal_retry_policy,",
@@ -178,6 +198,46 @@
       "why": "FND-5481: the unwritable-OSError branch must not chain the raw cause into workflow history"
     },
     {
+      "id": "log-outbound-activity-correlation-header",
+      "file": "application_sdk/execution/_temporal/interceptors/log.py",
+      "old": "return self.next.start_activity(\n            dataclasses.replace(input, headers=self._inject(input.headers))\n        )",
+      "new": "return self.next.start_activity(input)",
+      "tests": [
+        "tests/unit/execution/_temporal/interceptors"
+      ],
+      "why": "FND-5672: a workflow's activities must receive the x-correlation-id header, or their logs stop joining the run"
+    },
+    {
+      "id": "log-outbound-child-correlation-header",
+      "file": "application_sdk/execution/_temporal/interceptors/log.py",
+      "old": "return self.next.start_child_workflow(\n            dataclasses.replace(input, headers=self._inject(input.headers))\n        )",
+      "new": "return self.next.start_child_workflow(input)",
+      "tests": [
+        "tests/unit/execution/_temporal/interceptors"
+      ],
+      "why": "FND-5672: a child workflow must receive the x-correlation-id header, or its logs stop joining the parent's run"
+    },
+    {
+      "id": "log-workflow-legacy-correlation-header",
+      "file": "application_sdk/execution/_temporal/interceptors/log.py",
+      "old": "# Priority 2: inherit from headers (child workflow path).\n        try:\n            for hdr_key in (_HEADER_CORRELATION_ID, _HEADER_CORRELATION_ID_LEGACY):",
+      "new": "# Priority 2: inherit from headers (child workflow path).\n        try:\n            for hdr_key in (_HEADER_CORRELATION_ID,):",
+      "tests": [
+        "tests/unit/execution/_temporal/interceptors"
+      ],
+      "why": "FND-5672: the workflow inbound must still accept the legacy correlation_id header from callers that send it"
+    },
+    {
+      "id": "log-activity-legacy-correlation-header",
+      "file": "application_sdk/execution/_temporal/interceptors/log.py",
+      "old": "correlation_id = \"\"\n        try:\n            for hdr_key in (_HEADER_CORRELATION_ID, _HEADER_CORRELATION_ID_LEGACY):",
+      "new": "correlation_id = \"\"\n        try:\n            for hdr_key in (_HEADER_CORRELATION_ID,):",
+      "tests": [
+        "tests/unit/execution/_temporal/interceptors"
+      ],
+      "why": "FND-5672: the activity inbound must still accept the legacy correlation_id header from callers that send it"
+    },
+    {
       "id": "handler-start-memo",
       "file": "application_sdk/handler/workflow_routes.py",
       "old": "memo=corr_ctx.to_temporal_memo(),",
@@ -188,6 +248,26 @@
       "why": "The HTTP start route must stamp the correlation memo, or the run cannot be joined to its request"
     },
     {
+      "id": "handler-body-declared-length",
+      "file": "application_sdk/handler/object_routes.py",
+      "old": "                if declared is not None and declared > limit:\n",
+      "new": "                if False:\n",
+      "tests": [
+        "tests/unit/handler/test_request_body_limit.py"
+      ],
+      "why": "FND-5670: a declared Content-Length over the route's cap must be refused before the body is read (FND-5214)"
+    },
+    {
+      "id": "handler-body-streamed-limit",
+      "file": "application_sdk/handler/object_routes.py",
+      "old": "                if received > limit:\n",
+      "new": "                if received > limit * 2:\n",
+      "tests": [
+        "tests/unit/handler/test_request_body_limit.py"
+      ],
+      "why": "FND-5670: a streamed body must be refused at limit + 1 byte, not some multiple of the cap (FND-5214)"
+    },
+    {
       "id": "backend-start-retry-policy",
       "file": "application_sdk/execution/_temporal/backend.py",
       "old": "retry_policy=_to_temporal_retry_policy(retry_policy),\n            memo=",
@@ -196,6 +276,26 @@
         "tests/unit/execution"
       ],
       "why": "TemporalBackend.start must pass the workflow retry policy the caller chose"
+    },
+    {
+      "id": "event-direct-ingress-tls-verify",
+      "file": "application_sdk/execution/_temporal/interceptors/events.py",
+      "old": "httpx.AsyncClient(verify=get_ssl_context(), timeout=timeout)",
+      "new": "httpx.AsyncClient(verify=False, timeout=timeout)",
+      "tests": [
+        "tests/unit/execution/_temporal/interceptors/test_events.py"
+      ],
+      "why": "FND-5673: the direct Event Ingress fallback carries an OAuth bearer token, so its client must verify TLS with the SDK SSL context"
+    },
+    {
+      "id": "lock-retry-interval",
+      "file": "application_sdk/execution/_temporal/interceptors/lock.py",
+      "old": "seconds=int(LOCK_RETRY_INTERVAL_SECONDS)",
+      "new": "seconds=1",
+      "tests": [
+        "tests/unit/execution/test_lock_interceptor.py"
+      ],
+      "why": "FND-5673: a lock waiter must retry acquire on the configured LOCK_RETRY_INTERVAL_SECONDS, not a hard-coded interval"
     },
     {
       "id": "task-start-to-close",
@@ -302,6 +402,61 @@
       "why": "Control: the role path builds the RDS client in the resolved region"
     },
     {
+      "id": "resolver-dependency-unavailable-reraise",
+      "file": "application_sdk/credentials/resolver.py",
+      "old": "        except DependencyUnavailableError:\n            raise\n",
+      "new": "",
+      "tests": [
+        "tests/unit/credentials",
+        "tests/unit/infrastructure"
+      ],
+      "why": "FND-5671: a vault outage must propagate as DependencyUnavailableError, not collapse into CredentialNotFoundError (the FND-4077 defect, on the GUID path)"
+    },
+    {
+      "id": "resolver-agent-typed-section",
+      "file": "application_sdk/credentials/resolver.py",
+      "old": "        parser_input = data.get(type_name, data)\n",
+      "new": "        parser_input = data\n",
+      "tests": [
+        "tests/unit/credentials",
+        "tests/unit/infrastructure"
+      ],
+      "why": "FND-5671: an agent credential's typed section (e.g. data['basic']) is what the registry parses"
+    },
+    {
+      "id": "resolver-dapr-client-close",
+      "file": "application_sdk/credentials/resolver.py",
+      "old": "        finally:\n            await dapr_client.close()",
+      "new": "        finally:\n            pass",
+      "tests": [
+        "tests/unit/credentials",
+        "tests/unit/infrastructure"
+      ],
+      "why": "FND-5671: the per-resolve Dapr client must be closed on success and failure, or it leaks on every GUID resolve"
+    },
+    {
+      "id": "secrets-sole-entry-only",
+      "file": "application_sdk/infrastructure/secrets.py",
+      "old": "        if len(raw) == 1 and _is_present(",
+      "new": "        if len(raw) >= 1 and _is_present(",
+      "tests": [
+        "tests/unit/credentials",
+        "tests/unit/infrastructure"
+      ],
+      "why": "FND-5671: a multi-key secret document must not return its first value as if it were the named secret"
+    },
+    {
+      "id": "secrets-env-list-prefix-filter",
+      "file": "application_sdk/infrastructure/secrets.py",
+      "old": "            for k in os.environ.keys()\n            if k.startswith(self._prefix)\n        ]",
+      "new": "            for k in os.environ.keys()\n        ]",
+      "tests": [
+        "tests/unit/credentials",
+        "tests/unit/infrastructure"
+      ],
+      "why": "FND-5671: a prefixed EnvironmentSecretStore must list only its own names, not every environment variable"
+    },
+    {
       "id": "backend-task-queue",
       "file": "application_sdk/execution/_temporal/backend.py",
       "old": "task_queue=self._task_queue,",
@@ -345,7 +500,7 @@
     {
       "id": "storage-traversal-guard",
       "file": "application_sdk/storage/reference.py",
-      "old": "    if \"..\" in path.parts:\n        raise UnsafeUploadPathError",
+      "old": "    if has_unsafe_segment(\"/\".join(path.parts)):\n        raise UnsafeUploadPathError",
       "new": "    if False:\n        raise UnsafeUploadPathError",
       "tests": [
         "tests/unit/storage"

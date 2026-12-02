@@ -70,14 +70,15 @@ from application_sdk._runtime.offload import (  # noqa: F401 — raise_if_offloa
     raise_if_offload_abandoned,
     run_in_thread,
 )
-
-# Unused here since HostObjectStore calls the worker's primitives, but
-# importable from this module in past releases (docs/standards/symbols.md).
 from application_sdk._storage_classify import (  # noqa: F401
     StorageFailureKind,
     classify_storage_failure,
     past_gateway_no_route,
 )
+
+# Unused here since HostObjectStore calls the worker's primitives, but
+# importable from this module in past releases (docs/standards/symbols.md).
+from application_sdk._storage_keys import has_unsafe_segment
 from application_sdk.handler.contracts import FileUploadResponse
 from application_sdk.handler.routes import _wrap_response
 from application_sdk.handler.service_errors import (
@@ -130,11 +131,10 @@ _MAX_UPLOAD_PREFIX = 256
 
 def valid_upload_prefix(prefix: str) -> bool:
     """Whether *prefix* is a safe relative object-store prefix (see above)."""
-    if not prefix or len(prefix) > _MAX_UPLOAD_PREFIX:
+    if not prefix or len(prefix) > _MAX_UPLOAD_PREFIX or has_unsafe_segment(prefix):
         return False
     return all(
-        segment not in (".", "..") and _UPLOAD_PREFIX_SEGMENT_RE.fullmatch(segment)
-        for segment in prefix.split("/")
+        _UPLOAD_PREFIX_SEGMENT_RE.fullmatch(segment) for segment in prefix.split("/")
     )
 
 
@@ -146,8 +146,10 @@ def valid_upload_prefix(prefix: str) -> bool:
 #: ``argo-artifacts/<connection_qn>/current-state``
 #: (``PublishInputMixin.CURRENT_STATE_PREFIX_TEMPLATE``), each listed and read
 #: back by its owner. The root of every SDK ``*_PREFIX_TEMPLATE`` constant
-#: must be here; ``tests/unit/handler/test_object_routes_host.py`` fails
-#: when a new template's root is missing. The host needs no such list: it puts
+#: must be here, and so must every
+#: :data:`~application_sdk.constants.PROTECTED_STORAGE_PREFIXES` root;
+#: ``tests/unit/handler/test_object_routes_host.py`` fails when either is
+#: missing. The host needs no such list: it puts
 #: every upload under the app's own namespace.
 _RESERVED_UPLOAD_ROOTS = frozenset(
     {"persistent-artifacts", "artifacts", "connection-cache", "argo-artifacts"}

@@ -8,7 +8,7 @@ are always available regardless of which extras a connector installs.
 from __future__ import annotations
 
 import os
-from datetime import timezone
+from datetime import UTC
 from typing import TYPE_CHECKING, Any
 
 import boto3
@@ -68,7 +68,7 @@ class _UtcExpiryStsCredentialProvider(StsCredentialProvider):
         credential = super().__call__()
         expires_at = credential.get("expires_at")
         if expires_at is not None:
-            credential["expires_at"] = expires_at.astimezone(timezone.utc)
+            credential["expires_at"] = expires_at.astimezone(UTC)
         return credential
 
 

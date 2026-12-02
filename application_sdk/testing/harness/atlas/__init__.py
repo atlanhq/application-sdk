@@ -47,7 +47,7 @@ from collections.abc import AsyncIterator, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import TYPE_CHECKING, TypeAlias, TypeVar, Union
+from typing import TYPE_CHECKING, TypeAlias, TypeVar
 
 from application_sdk.errors.leaves import InvalidInputValueError
 from application_sdk.observability.logger_adaptor import get_logger
@@ -84,9 +84,8 @@ T = TypeVar("T")
 #: possible answers. Still an ``Outcome``, so a caller accumulating verdicts for
 #: :func:`~application_sdk.testing.harness.outcome.grade` takes it unchanged.
 #:
-#: ``Union`` rather than ``|`` for the same reason ``Outcome`` uses it: the alias
-#: is generic and has to stay subscriptable at runtime.
-Reading: TypeAlias = Union[Settled[T], Indeterminate[T]]
+#: Generic and subscriptable at runtime, for the same reason ``Outcome`` is.
+Reading: TypeAlias = Settled[T] | Indeterminate[T]
 
 __all__ = [
     "ADMIN_ROLE_NAME",

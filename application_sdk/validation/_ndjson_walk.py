@@ -9,8 +9,9 @@ can import it at module scope without importing each other.
 from __future__ import annotations
 
 import os
+from collections.abc import Iterator, Sequence
 from pathlib import Path
-from typing import Final, Iterator, Sequence
+from typing import Final
 
 from application_sdk.observability.logger_adaptor import get_logger
 

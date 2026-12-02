@@ -39,7 +39,7 @@ import asyncio
 import time
 import warnings
 from collections.abc import Awaitable, Callable, Iterable, Iterator
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import orjson
@@ -1626,13 +1626,13 @@ def _attempt_is_live(beats: _Beats | None = None) -> bool:
     ):
         return True
     if started_time.tzinfo is None:
-        started_time = started_time.replace(tzinfo=timezone.utc)
+        started_time = started_time.replace(tzinfo=UTC)
     deadline = (
         started_time
         + start_to_close
         + timedelta(seconds=GATE_LIVENESS_CLOCK_GRACE_SECONDS)
     )
-    return datetime.now(timezone.utc) < deadline
+    return datetime.now(UTC) < deadline
 
 
 def _deprecated_fail_open_leaf(exc: BaseException) -> AppError | None:

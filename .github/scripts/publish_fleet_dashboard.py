@@ -41,8 +41,8 @@ import json
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
 
 BUCKET = "s3://kryptonite-store"
 
@@ -174,7 +174,7 @@ def refresh_manifest(
     tmp_dir: Path,
     run: RunFn = _run_aws,
     *,
-    scanned: Optional[set] = None,
+    scanned: set | None = None,
 ) -> list:
     """Rewrite ``repos.json`` from what is actually in the bucket.
 
@@ -284,7 +284,7 @@ def publish(
     }
 
 
-def main(argv: Optional[list] = None) -> int:
+def main(argv: list | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

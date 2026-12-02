@@ -6,7 +6,7 @@ import email.message
 import inspect
 import io
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 import renovate_fleet_scan as rfs
 from _frozen_clock import freeze_clock
@@ -1456,7 +1456,7 @@ def test_merged_date_windows_never_returns_empty_on_clock_skew():
 
 def test_merged_date_windows_defaults_until_to_today(monkeypatch):
     # Frozen, so "today" is one reading of the clock, not two across midnight.
-    freeze_clock(monkeypatch, rfs, datetime(2026, 9, 10, 12, 0, tzinfo=timezone.utc))
+    freeze_clock(monkeypatch, rfs, datetime(2026, 9, 10, 12, 0, tzinfo=UTC))
     windows = rfs.merged_date_windows("2026-01-01", None, window_days=365_000)
     assert windows[-1] == "is:merged merged:2026-01-01..2026-09-10"
 
@@ -1572,9 +1572,7 @@ def test_run_uses_windowed_merged_queries(tmp_path, monkeypatch):
     # tripped the cap guard, failing every scheduled dashboard run.
     # Frozen: `since` and run()'s default `until` would otherwise be two clock
     # readings, and a midnight between them adds a 32nd window.
-    at = freeze_clock(
-        monkeypatch, rfs, datetime(2026, 9, 10, 12, 0, tzinfo=timezone.utc)
-    )
+    at = freeze_clock(monkeypatch, rfs, datetime(2026, 9, 10, 12, 0, tzinfo=UTC))
     queries = []
 
     def fake_post(token, payload):

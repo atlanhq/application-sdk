@@ -3,9 +3,9 @@
 Tasks are operations with external side effects that need to be
 executed as Temporal activities for durability and retry support.
 
-Like Apps, Tasks follow the single-dataclass contract pattern:
-- One Input dataclass parameter (extending Input base class)
-- One Output dataclass return value (extending Output base class)
+Like Apps, Tasks follow the single-model contract pattern:
+- One Input parameter (a pydantic model extending the Input base class)
+- One Output return value (a pydantic model extending the Output base class)
 
 This ensures type safety, proper serialization, and backwards compatibility.
 
@@ -15,7 +15,6 @@ Tasks support heartbeating for long-running operations:
 - If heartbeats stop, Temporal restarts the activity (default: after 60s)
 """
 
-import inspect
 import math
 import re
 import warnings
@@ -260,10 +259,10 @@ class TaskMetadata:
     """The original function/method."""
 
     input_type: type[Input]
-    """The Input dataclass type for this task."""
+    """The Input model type for this task."""
 
     output_type: type[Output]
-    """The Output dataclass type for this task."""
+    """The Output model type for this task."""
 
     app_name: str = ""
     """Parent app name (set by @app decorator)."""
@@ -376,29 +375,12 @@ def _validate_task_signature(
     """Validate and extract Input/Output types from a task method.
 
     Thin caller of :func:`~application_sdk.app._signature_validation.validate_contract_signature`,
-    the single-dataclass contract check shared with ``@entrypoint``.
+    the single-model contract check shared with ``@entrypoint``.
 
     Raises:
-        TaskDeclarationError: If the signature is invalid.
+        TaskDeclarationError: If the method is not ``async def`` or the
+            signature is invalid.
     """
-    # Every caller awaits a task, so a plain ``def`` passes every other check
-    # and fails on its first call with a TypeError that names neither the task
-    # nor ``async``. A decorator's sync wrapper that returns the task's
-    # coroutine looks identical to a sync task here, so it must say what it
-    # wraps: ``functools.wraps`` (followed by ``inspect.unwrap``) or, on 3.12+,
-    # ``inspect.markcoroutinefunction`` (honoured by ``iscoroutinefunction``).
-    if not (
-        inspect.iscoroutinefunction(fn)
-        or inspect.iscoroutinefunction(inspect.unwrap(fn))
-    ):
-        fn_name = getattr(fn, "__name__", repr(fn))
-        raise TaskDeclarationError(
-            message=f"Task '{fn_name}' must be declared 'async def'; "
-            "the SDK awaits every task, so a plain 'def' would fail on its "
-            "first call. If a decorator's sync wrapper returns the task's "
-            "coroutine, apply functools.wraps(fn) to the wrapper (or "
-            "inspect.markcoroutinefunction on Python 3.12+)."
-        )
     return validate_contract_signature(
         fn,
         kind="Task",
@@ -480,9 +462,9 @@ def task(
 ) -> F | Callable[[F], F]:
     """Decorator to mark a method as a task (Temporal activity).
 
-    Tasks follow the single-dataclass contract pattern (like Apps):
-    - Exactly one Input parameter (dataclass extending Input)
-    - Exactly one Output return type (dataclass extending Output)
+    Tasks follow the single-model contract pattern (like Apps):
+    - Exactly one Input parameter (a pydantic model extending Input)
+    - Exactly one Output return type (a pydantic model extending Output)
 
     This ensures type safety, proper serialization, and backwards compatibility.
 
@@ -502,12 +484,10 @@ def task(
 
     Example::
 
-        @dataclass
         class FetchInput(Input):
             endpoint: str
             timeout: int = 30
 
-        @dataclass
         class FetchOutput(Output):
             data: dict[str, Any]
             status_code: int
@@ -696,7 +676,7 @@ def task(
     # Only touched when the author declared one of the two, which keeps the
     # `application_sdk.execution` import out of the SDK's own import-time
     # decorations in `app/base.py` — see _validate_watchdog_declaration.
-    resolved_watchdog: "ProgressWatchdogMode | None" = None
+    resolved_watchdog: ProgressWatchdogMode | None = None
     resolved_no_progress: float | None = None
     if progress_watchdog is not None or max_no_progress_seconds is not None:
         resolved_watchdog, resolved_no_progress = _validate_watchdog_declaration(

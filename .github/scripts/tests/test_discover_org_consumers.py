@@ -10,7 +10,6 @@ from __future__ import annotations
 import inspect
 import json
 import re
-from typing import Optional
 
 import discover_org_consumers as doc
 import pytest
@@ -21,7 +20,7 @@ MARKER = doc.PRESET_MARKER
 NOT_FOUND = (1, "", "gh: Not Found (HTTP 404)")
 
 
-def _fake_gh(repo_list, renovate_json: dict, fails: Optional[dict] = None):
+def _fake_gh(repo_list, renovate_json: dict, fails: dict | None = None):
     """Build a `run` stub returning (returncode, stdout, stderr).
 
     `repo_list` is what `gh repo list` returns (as a JSON array of

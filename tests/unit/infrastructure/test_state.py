@@ -1,6 +1,6 @@
 """Unit tests for MockStateStore (state store implementation)."""
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 import pytest
 
@@ -186,6 +186,4 @@ async def test_mock_save_refuses_non_json_value_like_dapr() -> None:
     """The mock applies the Dapr implementation's rule, so an app's unit test
     catches a value production would refuse (FND-5458)."""
     with pytest.raises(NonJsonValueError):
-        await MockStateStore().save(
-            "k", {"t": datetime(2026, 1, 1, tzinfo=timezone.utc)}
-        )
+        await MockStateStore().save("k", {"t": datetime(2026, 1, 1, tzinfo=UTC)})

@@ -34,7 +34,7 @@ import argparse
 import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import libcst as cst
@@ -91,7 +91,7 @@ class RunResult:
         """Return a JSON-serialisable representation of the result."""
         d = asdict(self)
         d["todos_inserted"] = self.todos_inserted
-        d["generated_at"] = datetime.now(tz=timezone.utc).isoformat()
+        d["generated_at"] = datetime.now(tz=UTC).isoformat()
         return d
 
     def write_report(self, path: Path) -> None:
@@ -157,15 +157,20 @@ def _run_pyright(root: Path) -> list[str]:
 # ---------------------------------------------------------------------------
 
 
-def _should_skip_dir(d: Path) -> bool:
-    return d.name in _SKIP_DIRS or d.name.startswith(".")
+def _should_skip_dir(name: str) -> bool:
+    return name in _SKIP_DIRS or name.startswith(".")
 
 
 def _collect_py_files(root: Path) -> list[Path]:
-    """Collect all .py files under *root*, skipping ignored directories."""
+    """Collect all .py files under *root*, skipping ignored directories.
+
+    Only the directories between *root* and the file are tested; the root's
+    own ancestors are not, so an app checked out under a dot-directory (such
+    as ``.claude/worktrees/``) is still collected.
+    """
     results: list[Path] = []
     for path in sorted(root.rglob("*.py")):
-        if any(_should_skip_dir(p) for p in path.parents):
+        if any(_should_skip_dir(part) for part in path.relative_to(root).parts[:-1]):
             continue
         results.append(path)
     return results

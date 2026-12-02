@@ -6,9 +6,10 @@ workflow outputs from activities.
 
 import asyncio
 import math
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Mapping, Optional
+from typing import Any
 from unittest import mock
 
 import orjson
@@ -257,7 +258,7 @@ class TestOutputActivityInboundInterceptor:
         """
 
         class _LooseOutput(Output):
-            rows: Optional[int] = None
+            rows: int | None = None
 
         async def declared_activity(input_data: Any) -> _TaskOutput:
             raise AssertionError("never called; only its annotation is read")
@@ -284,7 +285,7 @@ class TestOutputActivityInboundInterceptor:
         """An SDK task activity carries its output_type in ``__annotations__``."""
 
         class _LooseOutput(Output):
-            rows: Optional[int] = None
+            rows: int | None = None
 
         async def activity_fn(context, input_data):
             raise AssertionError("never called")
@@ -334,7 +335,7 @@ class TestOutputActivityInboundInterceptor:
 
         class _AggregateOutput(Output):
             mean: float = 0.0
-            peak: Optional[float] = None
+            peak: float | None = None
 
         returned = _AggregateOutput(mean=math.nan, peak=math.inf)
         mock_next_inbound.execute_activity.return_value = returned

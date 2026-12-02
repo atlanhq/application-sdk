@@ -414,7 +414,7 @@ class TestExportRecord:
 
 
 @pytest.fixture
-def recorded_spans() -> "Iterator[tuple[AtlanTracesAdapter, InMemorySpanExporter]]":
+def recorded_spans() -> Iterator[tuple[AtlanTracesAdapter, InMemorySpanExporter]]:
     """An adapter whose tracer exports to memory, on a provider of its own."""
     exporter = InMemorySpanExporter()
     provider = TracerProvider()

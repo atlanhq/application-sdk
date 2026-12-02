@@ -104,11 +104,17 @@ dependency_files = [
 # Conformance resync: opened by one of resync_bots, every commit by one of them, and every
 # changed file matches bootstrap_managed.
 resync_bots = ["atlan-conformance-sync[bot]"]
-# Version bump: the branch starts with one of these. It still needs `/gate-check`.
+# Version bump: opened by one of version_bump_bots on a branch that starts with one of
+# version_bump_branches, EVERY commit by one of version_bump_bots, and EVERY changed file
+# is one of version_bump_files (exact paths, not globs). release-version-bump.yaml opens
+# it as the fleet App and commits as atlan-ci. A person's bump-version branch, or one
+# carrying any other file, is reviewed. It still needs `/gate-check`.
 version_bump_branches = ["bump-version"]
+version_bump_bots = ["atlan-app-fleet[bot]", "atlan-ci"]
+version_bump_files = ["pyproject.toml", "uv.lock", "CHANGELOG.md"]
 # What `atlan-application-sdk-conformance bootstrap` writes, removes or merges into in a
 # connector repo. A managed workflow is named one by one, so the app's own workflows are
-# not covered. test_connector_reviewer.py reads the destination lists out of
+# not covered. test_connector_reviewer_triage_exempt.py reads the destination lists out of
 # packages/conformance/conformance/bootstrap/render.py and fails when one is missing here.
 bootstrap_managed = [
   ".github/workflows/conformance.yaml",

@@ -39,7 +39,7 @@ from application_sdk.app._ep_registration import (
     _apply_app_registration,
     _build_entry_points,
     _collect_implicit_ep,
-    _register_tasks,
+    _register_tasks,  # noqa: F401 — private re-export kept importable from app.base (FND-5238)
     _scan_entrypoints,
 )
 from application_sdk.app._run_scratch import run_scratch_dir as _run_scratch_dir
@@ -914,7 +914,7 @@ class AppStateAccessor:
             The stored value, or None if not set.
 
         Raises:
-            RuntimeError: If called outside a @task method.
+            AppContextError: If called outside a @task method.
         """
         return self._app.get_app_state(key)
 
@@ -926,7 +926,7 @@ class AppStateAccessor:
             value: Value to store (any Python object).
 
         Raises:
-            RuntimeError: If called outside a @task method.
+            AppContextError: If called outside a @task method.
         """
         self._app.set_app_state(key, value)
 
@@ -1015,8 +1015,8 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
 
     Apps are the fundamental unit of execution in Application SDK.
     Each App:
-    - Has a single typed input (dataclass)
-    - Has a single typed output (dataclass)
+    - Has a single typed input (a pydantic model extending Input)
+    - Has a single typed output (a pydantic model extending Output)
     - Is durable and resumable
 
     The run() method must be deterministic - use @task methods for side effects.
@@ -1515,7 +1515,7 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         return self._task_context.get_last_heartbeat_details()
 
     def get_heartbeat_details(self, cls: type[HT]) -> HT | None:
-        """Get last heartbeat details deserialized as a typed dataclass.
+        """Get last heartbeat details deserialized as a typed pydantic model.
 
         Args:
             cls: HeartbeatDetails subclass to deserialize into.
@@ -1721,10 +1721,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         - File I/O, network calls - use @task methods instead
 
         Args:
-            input: The typed input dataclass.
+            input: The typed input model.
 
         Returns:
-            The typed output dataclass.
+            The typed output model.
         """
         raise AbstractRunNotImplementedError(app_class=type(self).__name__)
 
@@ -2138,7 +2138,7 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
            way to remove ``RETAINED`` refs.
 
         Objects under ``PROTECTED_STORAGE_PREFIXES`` (``persistent-artifacts/``,
-        ``connection-cache/``) are never deleted. Pass 1 also skips every ref
+        ``connection-cache/``, ``argo-artifacts/``) are never deleted. Pass 1 also skips every ref
         tagged ``store=UPSTREAM``: those bytes are in the upstream store, not
         the deployment store this task deletes from. Pass 2 does not consult
         refs: every deployment key under this run's prefix belongs to this
@@ -2309,7 +2309,8 @@ _sandbox_workflow_installer: "Callable[[type[App]], None] | None" = None
 # =============================================================================
 # _register_tasks, _collect_implicit_ep, _scan_entrypoints,
 # _build_entry_points, _apply_app_registration are imported at the top of this
-# module from _ep_registration and re-exported via __all__ for backward compat.
+# module from _ep_registration. They stay importable from here for backward
+# compat, but are private, so they are not listed in __all__ (FND-5238).
 
 
 async def _run_preflight_gate(
@@ -2824,15 +2825,6 @@ __all__ = [
     "PersistentStateAccessor",
     "RetryableError",
     "TaskStateAccessor",
-    "_app_state",
-    "_app_state_lock",
-    "_apply_app_registration",
-    "_pascal_to_kebab",
-    "_register_tasks",
-    "_safe_log",
-    "_safe_now",
-    "_safe_uuid",
-    "_scan_entrypoints",
     "task",
 ]
 
