@@ -15,6 +15,14 @@ permissions:
   contents: read
   pull-requests: read
 
+# Each push to main supersedes the last one's SARIF baseline, so a newer push
+# cancels the run still computing the old one. A cancelled run uploads nothing:
+# conformance-upload-sarif.yaml skips a workflow_run whose conclusion is
+# 'cancelled'. This also stops an older upload landing after a newer one.
+concurrency:
+  group: conformance-main
+  cancel-in-progress: true
+
 jobs:
   suite:
     uses: ./.github/workflows/conformance-reusable.yaml
