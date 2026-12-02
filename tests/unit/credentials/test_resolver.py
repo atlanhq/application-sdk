@@ -138,8 +138,11 @@ class TestNamedPathColdStartRetry:
 def _make_vault_patches(vault_return=None, vault_side_effect=None):
     """Build mock DaprCredentialVault + DaprClient patches for resolver tests.
 
-    DaprCredentialVault and DaprClient are lazy-imported inside _resolve_by_guid,
-    so they must be patched at their source modules, not on the resolver module.
+    DaprCredentialVault and AsyncDaprClient are lazy-imported inside
+    _resolve_by_guid from the ``application_sdk.infrastructure`` package, so
+    they are patched there. Patching ``_dapr.http.AsyncDaprClient`` instead
+    leaks: the package's lazy ``__getattr__`` caches whatever it resolves in
+    its own globals, and the patch's teardown restores only the source module.
     """
     from unittest.mock import MagicMock, patch
 
@@ -156,7 +159,7 @@ def _make_vault_patches(vault_return=None, vault_side_effect=None):
     mock_dapr_instance = MagicMock()
     mock_dapr_instance.close = AsyncMock()
     p_dapr = patch(
-        "application_sdk.infrastructure._dapr.http.AsyncDaprClient",
+        "application_sdk.infrastructure.AsyncDaprClient",
         MagicMock(return_value=mock_dapr_instance),
     )
     return p_vault, p_dapr, mock_vault
@@ -204,7 +207,7 @@ class TestGuidResolutionPath:
                 MagicMock(return_value=mock_vault),
             ),
             patch(
-                "application_sdk.infrastructure._dapr.http.AsyncDaprClient",
+                "application_sdk.infrastructure.AsyncDaprClient",
                 MagicMock(return_value=mock_dapr),
             ),
         ):
@@ -350,17 +353,8 @@ class TestGuidResolutionPath:
         self, store, resolver, vault_kwargs
     ):
         """The per-resolve Dapr client is closed whether the vault answers or raises."""
-        from unittest.mock import MagicMock, patch
-
-        p_vault, _, _ = _make_vault_patches(**vault_kwargs)
-        dapr_client = MagicMock(close=AsyncMock())
-        # Patched where the resolver looks it up: the package re-export
-        # caches the class on first access, so patching its source module
-        # alone can leave a real client in place.
-        p_dapr = patch(
-            "application_sdk.infrastructure.AsyncDaprClient",
-            MagicMock(return_value=dapr_client),
-        )
+        p_vault, p_dapr, _ = _make_vault_patches(**vault_kwargs)
+        dapr_client = p_dapr.new.return_value
         with p_vault, p_dapr:
             ref = _guid_credential_ref("abc-123")
             try:
