@@ -225,6 +225,35 @@ def test_stop_without_a_writer_thread_returns_at_once() -> None:
     assert stream.lines == ["direct\n"]
 
 
+@pytest.mark.skipif(not hasattr(os, "fork"), reason="needs os.fork")
+def test_stop_in_a_forked_child_stops_the_childs_writer() -> None:
+    """A forked child inherits the exit handler. Its stop() must leave later
+    records on the logging thread, not start a writer thread at exit."""
+    writer = ConsoleWriter()
+    stream = _GatedStream()
+    stream.release.set()
+    writer.put(stream, "parent\n")
+    assert writer.flush(timeout=5.0)
+    read_fd, write_fd = os.pipe()
+    pid = os.fork()
+    if pid == 0:  # pragma: no cover - runs in the child
+        os.close(read_fd)
+        ok = writer.stop(timeout=1.0)
+        child_stream = _GatedStream()
+        child_stream.release.set()
+        writer.put(child_stream, "late\n")
+        result = ok and writer._thread is None and child_stream.lines == ["late\n"]
+        os.write(write_fd, b"1" if result else b"0")
+        os._exit(0)
+    os.close(write_fd)
+    try:
+        assert os.read(read_fd, 1) == b"1"
+    finally:
+        os.close(read_fd)
+        os.waitpid(pid, 0)
+    writer.stop(timeout=5.0)
+
+
 def test_stop_times_out_while_stream_is_stalled() -> None:
     writer = ConsoleWriter()
     stream = _GatedStream()

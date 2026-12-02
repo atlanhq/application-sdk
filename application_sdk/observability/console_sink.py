@@ -166,10 +166,15 @@ class ConsoleWriter:
 
         Later records are written on the thread that logs them. Returns
         ``True`` when the thread ended, so nothing is left writing in the
-        background. Never call this on an event loop's thread.
+        background. Returns ``False`` when *timeout* passed first, for
+        example on a stalled stream: the thread is then still inside a write,
+        and nothing can end it. Never call this on an event loop's thread.
         """
         if self._pid != os.getpid():
-            return True
+            # A forked child inherits the queue but not the thread. Reset, then
+            # stop, so a record logged later in the child is written on its own
+            # thread rather than starting a new writer at exit.
+            self._init_state()
         with self._cond:
             self._stopped = True
             thread = self._thread
