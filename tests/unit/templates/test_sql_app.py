@@ -17,6 +17,8 @@ import pytest
 
 from application_sdk.contracts.storage import VerifyRefsOutput
 from application_sdk.contracts.types import (
+    ConnectionAttributes,
+    ConnectionRef,
     FileReference,
 )
 from application_sdk.credentials.ref import CredentialRef
@@ -66,6 +68,13 @@ class TestBuildTaskInput:
         assert result.output_path == "/out"
         assert result.exclude_filter == "^temp$"
         assert result.include_filter == "^prod$"
+
+    def test_carries_source_tag_prefix(self):
+        """The tag prefix reaches the task input; dropping it changes which
+        source tags the extract matches (FND-5674)."""
+        src = ExtractionInput(workflow_id="wf-3", source_tag_prefix="example_tag_")
+        result = SqlApp.build_task_input(ExtractionTaskInput, src)
+        assert result.source_tag_prefix == "example_tag_"
 
     def test_builds_with_credential_ref(self):
         src = ExtractionInput(workflow_id="wf-2")
@@ -938,6 +947,31 @@ class TestRunOutputPrefixes:
 
         # build_output_path must NOT be called from run() — it would crash in workflow context
         mock_bop.assert_not_called()
+
+    async def test_run_returns_the_connection_qualified_name(self):
+        """Every downstream asset's qualified name hangs off the connection's,
+        so run() must hand it on unchanged rather than empty (FND-5674)."""
+        app = self._make_minimal_app()
+        input_ = ExtractionInput(
+            output_path="./local/tmp/artifacts/apps/test/workflows/wf-1/run-1",
+            connection=ConnectionRef(
+                type_name="Connection",
+                attributes=ConnectionAttributes(
+                    qualified_name="default/example/1700000000"
+                ),
+            ),
+        )
+
+        patches = self._patch_extract_tasks()
+        for p in patches:
+            p.start()
+        try:
+            out = await app.run(input_)
+        finally:
+            for p in patches:
+                p.stop()
+
+        assert out.connection_qualified_name == "default/example/1700000000"
 
     async def test_successful_run_reports_success_true(self):
         """A successful run used to serialize as

@@ -106,6 +106,26 @@
       "why": "FND-5479: the IAM-user token must be signed for the configured port"
     },
     {
+      "id": "sql-app-connection-qn-dropped",
+      "file": "application_sdk/templates/sql_app.py",
+      "old": "            connection_qn = input.connection.attributes.qualified_name or \"\"",
+      "new": "            connection_qn = \"\"",
+      "tests": [
+        "tests/unit/templates/test_sql_app.py"
+      ],
+      "why": "FND-5674: run() must return the connection qualified name every downstream asset qualified name hangs off"
+    },
+    {
+      "id": "sql-app-source-tag-prefix-dropped",
+      "file": "application_sdk/templates/sql_app.py",
+      "old": "            source_tag_prefix=getattr(src, \"source_tag_prefix\", \"\"),",
+      "new": "            source_tag_prefix=\"\",",
+      "tests": [
+        "tests/unit/templates/test_sql_app.py"
+      ],
+      "why": "FND-5674: build_task_input must carry the source tag prefix, or tag matching changes"
+    },
+    {
       "id": "task-heartbeat-timeout",
       "file": "application_sdk/execution/_temporal/app_workflow.py",
       "old": "            heartbeat_timeout=heartbeat_timeout,\n            retry_policy=temporal_retry_policy,",
