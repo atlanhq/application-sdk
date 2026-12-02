@@ -1320,7 +1320,13 @@ OTEL_QUEUE_SIZE = env_int("OTEL_QUEUE_SIZE", 2048)
 AWS_SESSION_NAME = env_str("AWS_SESSION_NAME", "temp-session")
 
 # Log batching configuration
-LOG_BATCH_SIZE = env_int("ATLAN_LOG_BATCH_SIZE", 100)
+# A flush writes and uploads one gzip object per hour partition its records
+# span (almost always one). The batch size is a ceiling for
+# bursts, sized so the flush interval, not the record count, decides at normal
+# volume: 2000 records per 10 s is 200 lines per second before the size trigger
+# fires. At the old default of 100, a chatty pod made one tiny (~1 KiB) upload
+# per second per signal.
+LOG_BATCH_SIZE = env_int("ATLAN_LOG_BATCH_SIZE", 2000)
 LOG_FLUSH_INTERVAL_SECONDS = env_int("ATLAN_LOG_FLUSH_INTERVAL_SECONDS", 10)
 #: Minimum seconds between repeated INFO summaries for the Cloudflare 504
 #: long-poll suppression filter (TFKB ERROR-NET-001).  Increase for very
@@ -1343,7 +1349,8 @@ LOG_FILE_NAME = env_str("ATLAN_LOG_FILE_NAME", "log.parquet")
 # REMOVED: ENABLE_HIVE_PARTITIONING — unused.
 
 # Metrics batching / sink configuration
-METRICS_BATCH_SIZE = env_int("ATLAN_METRICS_BATCH_SIZE", 100)
+# Same reasoning as LOG_BATCH_SIZE: let the interval decide at normal volume.
+METRICS_BATCH_SIZE = env_int("ATLAN_METRICS_BATCH_SIZE", 2000)
 METRICS_FLUSH_INTERVAL_SECONDS = env_int("ATLAN_METRICS_FLUSH_INTERVAL_SECONDS", 10)
 # Same signal-discriminator convention as LOG_FILE_NAME above — not a real file name.
 METRICS_FILE_NAME = env_str("ATLAN_METRICS_FILE_NAME", "metrics.parquet")
