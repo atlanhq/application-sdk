@@ -73,6 +73,10 @@ names it on every run, whichever asset was picked.
 the lookup's per-ref outcomes (`MATCHED`, `MISSED`, `AMBIGUOUS`, `TYPE_NOT_REQUESTED`). An asset
 stays `PENDING` until every ref has an outcome.
 
+`settle` and `RefOutcome` are in the private module `_lookup` for now. Nothing calls them: neither
+lookup reports an outcome per ref, and how it will is the lookup owners' design. The table below
+is the proposed rule, not a released one.
+
 | Ref outcomes | Settled verdict |
 | --- | --- |
 | All matched | `VALID`, or `INVALID` if the app already had a partial failure |
@@ -109,6 +113,10 @@ candidates or a miss with a reason, and plans to export failures as rows by conn
 That export is the natural source for this table; the SDK only defines the shape and `settle`.
 
 ### Funnel buckets
+
+The funnel code is in the private module `_funnel` for now: the mapping below has been checked
+against few closed tickets. Rows carry `funnelBucket`; its values are provisional until the
+mapping is calibrated.
 
 `funnel_bucket(assessment)` gives a verdict its stage in the support `lineage-funnel` (one label per
 closed lineage ticket), so run-time counts can be compared with closed tickets. The SDK owns the
@@ -178,8 +186,8 @@ does not scale to the long tail. The SDK now owns all of it:
 | `read_run_output` | Reads the NDJSON the app already wrote for publish: entities (`typeName`, `attributes.qualifiedName`) and `Process` / `BIProcess` / `ColumnProcess` (the spec can name others) with `arsIdentity` inputs. Gives the asset list, which assets have lineage, the lookup refs with their hash, and field counts per parent. Two streaming passes. |
 | `run_coverage_step` | Output plus recorder in, asset rows, ref rows and a summary out. Never raises: the summary's `coverageStatus` is `OK`, `DEGRADED` (rows written but known incomplete; `recorderError` and `warnings` say why: the recorder stopped early, skipped calls or left an unreadable file, a Process names an output no entity file contains, a line could not be parsed or is not a record, or the app's `refine` hook raised or returned something that is not an assessment) or `FAILED`. The step logs the run's count row itself, with that status, for every outcome. |
 
-An app declares a `CoverageSpec` as data: which asset types should have lineage and how it shows
-(a Process output, a relationship attribute, or another entity naming the asset), which types are
+An app declares a `CoverageSpec` as data: which asset types should have lineage (a Process that
+outputs the asset, and nothing else: see "Lineage kinds" below), which types are
 fields and how a field names its parent, which connector types the lookup can resolve, and the key
 its recorder calls use. It writes recorder calls where its lineage code skips or fails, and its own
 reason subclasses. Nothing registers assets: the asset list is never built inside lineage code.
@@ -194,8 +202,7 @@ Why read the output instead of tracking inline (the #2204 tracker):
 * Memory grows with failures, not assets.
 
 What it costs: coverage runs after the app's transform, in its own step; the app's output must be
-readable by that step; a relationship that only exists in the app's memory needs a declared
-attribute; and what only the lineage code knows (why a path was skipped) still needs a recorder
+readable by that step; and what only the lineage code knows (why a path was skipped) still needs a recorder
 call.
 
 Where an app already has a tracker of its own with call sites in lineage code, as Tableau does, a
@@ -279,6 +286,27 @@ can restate an SDK reason under its code to keep its own wording (5 Tableau code
 * **An SDK lakehouse writer.** Deferred. pyiceberg would be a new SDK dependency. The Tableau POC's
   writer stays in the app until a second app needs one.
 
+### Lineage kinds
+
+Lineage is a Process. Every row says which kind its lineage is (`lineageKind`):
+
+| Kind | What it is | Example |
+|---|---|---|
+| `RELATIONSHIP` | Every input is an asset of the output's own connection | a datasource feeding a worksheet |
+| `CROSS_SOURCE` | At least one input is outside the connection: a lookup ref, or an asset named under another connection | a warehouse table feeding a datasource |
+
+A relationship between two entities with no Process (a worksheet's workbook, a table's schema) is
+hierarchy. It is not lineage and is not read. An earlier version let a spec count such an
+attribute as lineage; on a real run every asset wrongly reported as having lineage came from that
+rule, so it was removed.
+
+For an asset with no lineage the kind can't be read from inputs, so the row takes the kind its
+`AssetRule` declares (`expected_kind`), or none. The summary counts verdicts per kind (`byKind`)
+and gives a rate per kind (`totals.coverageRateByKind`), and the run event carries the same counts
+in its summary JSON. One rate over both kinds hides the gap that matters: on the first app's
+internal run every `VALID` asset was relationship lineage, and every cross-source asset was
+`PENDING`, `MISSING` or expected to have none.
+
 ## Decided in review
 
 * The SDK ships generic reasons and sub-reasons, and apps extend either (reverses #2204's rule).
@@ -288,10 +316,9 @@ can restate an SDK reason under its code to keep its own wording (5 Tableau code
   and refs that can't resolve leave it as the output shows it.
 * A Process with no inputs is not lineage. Nor is one whose inputs name nothing: an input counts
   only if it names an asset (a qualifiedName, written bare, under `uniqueAttributes` or under
-  `attributes`, or a guid) or carries a lookup ref. The same holds for a `ColumnProcess`, and the
-  same rule reads a relationship attribute. The row carries the count as `concreteInputCount`.
-* A relationship counts the same as an input that names an asset. At stage 1, refs that can't
-  resolve don't make such an asset `VALID_NONE` or `MISSING`.
+  `attributes`, or a guid) or carries a lookup ref. The same holds for a `ColumnProcess`. The row
+  carries the count as `concreteInputCount`.
+* A relationship with no Process is not lineage (see "Lineage kinds").
 * A `PENDING` asset that has lineage besides its refs says so on its row (`otherLineage`), so a
   settler working from rows can apply the same rule as `settle`: when every ref misses it is
   `INVALID`, not `MISSING`, and when every ref was not expected to resolve it is `VALID`, not
@@ -315,6 +342,11 @@ can restate an SDK reason under its code to keep its own wording (5 Tableau code
 * The funnel stage stays in the SDK as stable codes (`FunnelBucket`), so every app's rows carry it
   with no app code; the label text for each code is owned by whoever reads the rows. The eight
   label constants and the category map are no longer public names.
+* The three decisions above that rest on the lookup or on ticket calibration (an ambiguous pick as
+  `VALID`, the `settle` rule, the funnel stages) are held in private modules (`_lookup`,
+  `_funnel`) rather than released as public names, so they can change when the lookup's owners
+  and the calibration data say so. The public names are what an app needs to report stage 1: the
+  recorder, the spec and reader, the coverage step, and the reasons.
 
 ## Open questions
 
@@ -329,6 +361,13 @@ can restate an SDK reason under its code to keep its own wording (5 Tableau code
 4. A whole phase failing (Power BI's report-definition step catches one exception for all of it)
    used to surface as `UNINSTRUMENTED_PATH`. Each asset in it can now carry `EDGE_BUILD_FAILED`.
    Is a run-level flag also needed?
+5. A Process that only restates hierarchy. An app setting can make an app write a Process from a
+   container to its children (the first app writes workbook to worksheet when a setting is on). A
+   child whose own lineage failed then reads `VALID`, because it has a Process; the failure stays
+   on the row (`failedAttempts`) but not in the verdict. Not changed here. Proposed: when an
+   asset's only inputs are its own container and a failure was recorded for it, the verdict is
+   `INVALID` with the recorded reason. That needs the input types on the row, and has not been
+   run on real data (the test tenant has the setting off).
 
 ## Not in this spike
 

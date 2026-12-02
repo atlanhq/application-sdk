@@ -10,11 +10,8 @@ from application_sdk.observability.lineage.assessment import (
     Assessment,
     CoverageCounts,
     LineageStatus,
-    RefOutcome,
     assess,
-    settle,
 )
-from application_sdk.observability.lineage.funnel import FunnelBucket, funnel_bucket
 from application_sdk.observability.lineage.guard import (
     CoverageGuard,
     guarded,
@@ -29,6 +26,7 @@ from application_sdk.observability.lineage.reader import (
     CoverageSpec,
     DerivedAsset,
     FieldRule,
+    LineageKind,
     read_run_output,
 )
 from application_sdk.observability.lineage.recorder import (
@@ -83,7 +81,6 @@ from application_sdk.observability.lineage.taxonomy import (
 )
 
 __all__ = [
-    "FunnelBucket",
     "IDENTITY_SCHEMA_VERSION",
     "SDK_REASONS",
     "Assessment",
@@ -111,6 +108,7 @@ __all__ = [
     "GapCategory",
     "GenericConnectionType",
     "LineageDisabledBySetting",
+    "LineageKind",
     "LineageReason",
     "LineageStatus",
     "MissingMetadata",
@@ -124,7 +122,6 @@ __all__ = [
     "ProcessMappingFailure",
     "ReasonCategory",
     "ReasonRegistry",
-    "RefOutcome",
     "RelationshipFallback",
     "TemplatedSqlUnresolved",
     "UninstrumentedPath",
@@ -138,11 +135,9 @@ __all__ = [
     "classify",
     "components_hash",
     "create_recorder",
-    "funnel_bucket",
     "guarded",
     "read_run_output",
     "run_coverage_step",
-    "settle",
     "stop_recording",
     "write_coverage",
 ]

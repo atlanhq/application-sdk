@@ -1,18 +1,14 @@
 from __future__ import annotations
 
-from application_sdk.observability.lineage import (
-    Assessment,
-    RefOutcome,
-    Verdict,
-    settle,
-)
-from application_sdk.observability.lineage.funnel import (
+from application_sdk.observability.lineage import Assessment, Verdict
+from application_sdk.observability.lineage._funnel import (
     _BY_CATEGORY as FUNNEL_BY_CATEGORY,
 )
-from application_sdk.observability.lineage.funnel import (
+from application_sdk.observability.lineage._funnel import (
     FunnelBucket,
     funnel_bucket,
 )
+from application_sdk.observability.lineage._lookup import RefOutcome, settle
 from application_sdk.observability.lineage.taxonomy import (
     BiDefinitionUnavailable,
     BiReferenceAmbiguous,

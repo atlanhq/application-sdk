@@ -31,7 +31,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 55 |
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
-| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 231 |
+| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 228 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
@@ -8033,8 +8033,8 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 
 - **Import:** `from application_sdk.observability.lineage import AssetRule`
 - **Also importable from:** `application_sdk.observability.lineage.reader`
-- **Signature:** `class AssetRule(type_name: str, ...)`
-- **Summary:** One asset type that should have lineage.
+- **Signature:** `class AssetRule(type_name: str, keep_attributes: tuple[str, ...] = (), expected_kind: LineageKind | None = None)`
+- **Summary:** One asset type that should have lineage: a Process that outputs it.
 - **Defined in:** `application_sdk/observability/lineage/reader.py`
 
 #### `AtlanLoggerAdapter`
@@ -8268,14 +8268,6 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** A field type rolled up into its parent's row.
 - **Defined in:** `application_sdk/observability/lineage/reader.py`
 
-#### `FunnelBucket`
-
-- **Import:** `from application_sdk.observability.lineage import FunnelBucket`
-- **Also importable from:** `application_sdk.observability.lineage.funnel`
-- **Signature:** `class FunnelBucket`
-- **Summary:** Funnel stages. Values are written to rows: add members, never rename.
-- **Defined in:** `application_sdk/observability/lineage/funnel.py`
-
 #### `GapCategory`
 
 - **Import:** `from application_sdk.observability.lineage import GapCategory`
@@ -8320,6 +8312,14 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `class LineageDisabledBySetting`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
+
+#### `LineageKind`
+
+- **Import:** `from application_sdk.observability.lineage import LineageKind`
+- **Also importable from:** `application_sdk.observability.lineage.reader`
+- **Signature:** `class LineageKind`
+- **Summary:** Which assets a piece of lineage joins. Both kinds are Processes.
+- **Defined in:** `application_sdk/observability/lineage/reader.py`
 
 #### `LineageReason`
 
@@ -8495,14 +8495,6 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `class RecorderLike`
 - **Summary:** What the coverage step needs from a recorder: what was recorded per key.
 - **Defined in:** `application_sdk/observability/lineage/run.py`
-
-#### `RefOutcome`
-
-- **Import:** `from application_sdk.observability.lineage import RefOutcome`
-- **Also importable from:** `application_sdk.observability.lineage.assessment`
-- **Signature:** `class RefOutcome`
-- **Summary:** What the asset lookup did with one ref (stage 2).
-- **Defined in:** `application_sdk/observability/lineage/assessment.py`
 
 #### `RelationshipFallback`
 
@@ -8829,14 +8821,6 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** Force-flush any buffered OTLP log records (CNCT-107).
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
 
-#### `funnel_bucket`
-
-- **Import:** `from application_sdk.observability.lineage import funnel_bucket`
-- **Also importable from:** `application_sdk.observability.lineage.funnel`
-- **Signature:** `funnel_bucket(assessment: Assessment)`
-- **Summary:** The funnel stage (a :class:`FunnelBucket` value) for one asset's verdict,
-- **Defined in:** `application_sdk/observability/lineage/funnel.py`
-
 #### `get_correlation_context`
 
 - **Import:** `from application_sdk.observability import get_correlation_context`
@@ -9081,14 +9065,6 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `set_replay_predicate(pred: Callable[[], bool] | None) -> None`
 - **Summary:** Inject the replay-detection callable into the current async context.
 - **Defined in:** `application_sdk/observability/context.py`
-
-#### `settle`
-
-- **Import:** `from application_sdk.observability.lineage import settle`
-- **Also importable from:** `application_sdk.observability.lineage.assessment`
-- **Signature:** `settle(assessment: Assessment, outcomes: Sequence[RefOutcome | None])`
-- **Summary:** Fold the lookup's per-ref outcomes into a PENDING asset.
-- **Defined in:** `application_sdk/observability/lineage/assessment.py`
 
 #### `setup_tracer_provider`
 

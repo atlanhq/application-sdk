@@ -79,7 +79,7 @@ __all__ = [
 ]
 
 #: Bump when a row's keys or their meaning change.
-LEDGER_VERSION = 8
+LEDGER_VERSION = 9
 
 ASSETS_FILE = "lineage-coverage-assets.json"
 REFS_FILE = "lineage-coverage-refs.json"
@@ -106,8 +106,8 @@ def classify(
     output shows, then why nothing was built (``missing``).
 
     Refs decide the verdict only when nothing else links the asset: no input
-    that names an asset outright and no relationship. With either, the asset
-    has lineage whatever its refs can do: a resolvable ref keeps it PENDING
+    that names an asset outright. With one, the asset has lineage whatever its
+    refs can do: a resolvable ref keeps it PENDING
     (and marks that it has lineage besides its refs, so a later lookup miss
     makes it INVALID, not MISSING), and refs that can't resolve (a file source,
     a generic connector) leave it as the output shows it.
@@ -122,7 +122,7 @@ def classify(
         else None
     )
     if asset.processes and asset.refs:
-        linked_otherwise = asset.concrete_inputs > 0 or asset.has_relationship
+        linked_otherwise = asset.concrete_inputs > 0
         if asset.resolvable_refs:
             pending = assess(LineageStatus.PENDING, partial)
             return replace(pending, other_lineage=linked_otherwise)
@@ -193,6 +193,7 @@ def _row(
     assessment: Assessment,
     key: str,
 ) -> dict[str, Any]:
+    kind = asset.lineage_kind
     row: dict[str, Any] = {
         "assetType": asset.type_name,
         "qualifiedName": asset.qualified_name,
@@ -200,10 +201,12 @@ def _row(
         "assetKey": key,
         **assessment.to_row(),
         "hasLineage": asset.has_lineage,
+        "lineageKind": kind.value if kind else None,
         "processCount": asset.processes,
         "processQualifiedName": asset.process_qualified_name,
         "inputCount": asset.inputs,
         "concreteInputCount": asset.concrete_inputs,
+        "crossSourceInputCount": asset.cross_source_inputs,
         "refCount": asset.refs,
         "resolvableRefCount": asset.resolvable_refs,
         "refConnectors": sorted(asset.ref_connectors),
@@ -259,7 +262,8 @@ def write_coverage(
                 elif refined is not None:
                     # Not a verdict: as much the hook's error as raising.
                     refine_errors += 1
-            counts.add(assessment)
+            kind = asset.lineage_kind
+            counts.add(assessment, kind.value if kind else None)
             with_lineage += asset.has_lineage
             resolvable_refs += asset.resolvable_refs
             by_type.setdefault(asset.type_name, Counter())[
@@ -301,9 +305,11 @@ def write_coverage(
             "refs": stats.refs,
             "resolvableRefs": resolvable_refs,
             "coverageRate": counts.coverage_rate,
+            "coverageRateByKind": counts.coverage_rate_by_kind,
         },
         "verdicts": {v.value: n for v, n in sorted(counts.verdicts.items())},
         "byType": {t: dict(sorted(c.items())) for t, c in sorted(by_type.items())},
+        "byKind": counts.by_kind,
         "gaps": {g.value: n for g, n in sorted(counts.gaps.items())},
         "categories": dict(sorted(counts.categories.items())),
         "read": {

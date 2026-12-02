@@ -11,14 +11,13 @@ from application_sdk.observability.lineage import (
     GapCategory,
     LineageStatus,
     NonSqlSource,
-    RefOutcome,
     UninstrumentedPath,
     UpstreamIdentityTooSparse,
     UpstreamNotInAtlan,
     Verdict,
     assess,
-    settle,
 )
+from application_sdk.observability.lineage._lookup import RefOutcome, settle
 
 M, X, A = RefOutcome.MATCHED, RefOutcome.MISSED, RefOutcome.AMBIGUOUS
 

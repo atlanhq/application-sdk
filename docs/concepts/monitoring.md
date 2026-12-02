@@ -728,7 +728,7 @@ summary = run_coverage_step(paths, output_dir, spec, recorder, registry)
 | `lineage_assets_total` | assets assessed in the run |
 | `lineage_valid`, `lineage_invalid`, `lineage_missing`, `lineage_valid_none`, `lineage_pending` | assets per verdict |
 | `lineage_coverage_rate` | `VALID / (VALID + INVALID + MISSING)`, 4 decimals; empty when nothing settled. `PENDING` and `VALID_NONE` stay out |
-| `lineage_coverage_summary` | JSON `{"gap": {<GapCategory>: n}, "category": {<ReasonCategory>: n}}` over `INVALID` and `MISSING` assets |
+| `lineage_coverage_summary` | JSON `{"gap": {<GapCategory>: n}, "category": {<ReasonCategory>: n}, "kind": {<kind>: {<Verdict>: n}}}`. `gap` and `category` are over `INVALID` and `MISSING` assets. `kind` counts every asset's verdict under `RELATIONSHIP` (lineage between assets of one connection), `CROSS_SOURCE` (lineage from another connection) or `UNKNOWN`; read the two kinds separately, since `lineage_coverage_rate` mixes them |
 
 Reason codes are per-app and high-cardinality, so they never appear here; only the closed
 `GapCategory` and `ReasonCategory` sets do. The same two ClickHouse rules as the asset-validation

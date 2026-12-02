@@ -1,4 +1,9 @@
-"""Which stage of the lineage funnel a verdict falls in.
+"""Which stage of the lineage funnel a verdict falls in. Private for now.
+
+The stages follow the label support puts on a closed lineage ticket, and have
+been checked against few tickets. Until the mapping is calibrated this module
+is private, so the stages can change without a deprecation cycle (ADR-0024).
+Rows still carry the stage as ``funnelBucket``; treat its values as provisional.
 
 Support closes each lineage ticket with one ``lineage-funnel`` label. Giving
 every verdict the same stage lets run-time counts be compared with closed

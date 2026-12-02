@@ -1,27 +1,26 @@
-"""Per-asset verdicts, settling PENDING once the lookup reports, and run counts.
+"""Per-asset verdicts and run counts.
 
 Two stages decide an asset's lineage. The app (stage 1) knows whether it built
 lineage, why not, or that it handed refs to the asset lookup. The lookup
-(stage 2) knows what happened to each ref. :func:`assess` covers stage 1;
-:func:`settle` folds stage 2's :class:`RefOutcome` values into a PENDING asset.
+(stage 2) knows what happened to each ref. :func:`assess` covers stage 1.
+Folding the lookup's outcomes into a PENDING asset is not public yet: the
+lookup does not report per ref, so that code is in the private ``_lookup``
+module until its shape is agreed with the lookup's owners (ADR-0024).
 """
 
 from __future__ import annotations
 
 from collections import Counter
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from enum import StrEnum
 from typing import Any
 
-from application_sdk.observability.lineage.funnel import funnel_bucket
+from application_sdk.observability.lineage._funnel import funnel_bucket
 from application_sdk.observability.lineage.taxonomy import (
     GapCategory,
     LineageReason,
-    NonSqlSource,
     UninstrumentedPath,
-    UpstreamNotInAtlan,
-    UpstreamTypeNotRequested,
     Verdict,
 )
 
@@ -29,9 +28,7 @@ __all__ = [
     "Assessment",
     "CoverageCounts",
     "LineageStatus",
-    "RefOutcome",
     "assess",
-    "settle",
 ]
 
 
@@ -45,21 +42,6 @@ class LineageStatus(StrEnum):
     """The app emitted refs the asset lookup must resolve."""
 
 
-class RefOutcome(StrEnum):
-    """What the asset lookup did with one ref (stage 2)."""
-
-    MATCHED = "MATCHED"
-    MISSED = "MISSED"
-    AMBIGUOUS = "AMBIGUOUS"
-    """More than one candidate; the lookup picked one."""
-    NOT_EXPECTED = "NOT_EXPECTED"
-    """The producer marked the ref as not expected to resolve (a file source,
-    say). The lookup may still report it as missed; settle ignores it."""
-    TYPE_NOT_REQUESTED = "TYPE_NOT_REQUESTED"
-    """A miss whose asset is in Atlan under a type the ref did not request
-    (JoeStar: filtered_by_type). Counts as missed; the fix is the app's type list."""
-
-
 @dataclass(frozen=True)
 class Assessment:
     """One asset's verdict and, when lineage is missing or partial, why."""
@@ -68,14 +50,14 @@ class Assessment:
     reason: type[LineageReason] | None = None
     basis: str = "default"
     #: The app's own partial-failure reason, kept when the lookup's outcome
-    #: takes the ``reason`` slot (:func:`settle`).
+    #: takes the ``reason`` slot.
     app_reason: type[LineageReason] | None = None
     #: Refs the lookup matched to more than one asset and picked one for. The
     #: pick is kept as lineage; this count is the flag that it was a pick.
     ambiguous_refs: int = 0
     #: A PENDING asset that has lineage besides its refs (an input naming an
-    #: asset outright, or a relationship). If every ref then misses, lineage is
-    #: partial, not missing.
+    #: asset outright). If every ref then misses, lineage is partial, not
+    #: missing.
     other_lineage: bool = False
 
     @property
@@ -123,75 +105,16 @@ def assess(
     return Assessment(Verdict.MISSING, reason)
 
 
-def settle(assessment: Assessment, outcomes: Sequence[RefOutcome | None]) -> Assessment:
-    """Fold the lookup's per-ref outcomes into a PENDING asset.
-
-    An asset stays PENDING until every ref it emitted has an outcome (``None``
-    means not reported yet). Anything that is not PENDING is returned as is.
-    Refs marked ``NOT_EXPECTED`` don't count; an asset whose refs are all
-    ``NOT_EXPECTED`` expects no lineage. A miss whose asset exists under a type
-    the ref didn't request (``TYPE_NOT_REQUESTED``) is reported as such only when
-    every miss is one; any plain miss reports the upstream as not in Atlan.
-
-    A ref with several candidates (``AMBIGUOUS``) counts as matched: the lookup
-    picked one and the edge exists. The asset stays VALID and
-    ``ambiguous_refs`` says how many of its refs were a pick, so a reader can
-    count them without the coverage rate treating a duplicate crawl as a gap.
-    """
-    if assessment.verdict is not Verdict.PENDING or not outcomes:
-        return assessment
-    if any(outcome is None for outcome in outcomes):
-        return assessment
-    outcomes = [
-        outcome for outcome in outcomes if outcome is not RefOutcome.NOT_EXPECTED
-    ]
-    if not outcomes:
-        if assessment.other_lineage:
-            # The refs expected nothing, and the asset has lineage without them.
-            if assessment.reason is not None:
-                return Assessment(
-                    Verdict.INVALID,
-                    assessment.reason,
-                    "lookup",
-                    app_reason=assessment.reason,
-                )
-            return Assessment(Verdict.VALID, basis="lookup")
-        return Assessment(
-            Verdict.VALID_NONE,
-            NonSqlSource,
-            basis="lookup",
-            app_reason=assessment.reason,
-        )
-    counts = Counter(outcomes)
-    matched = counts[RefOutcome.MATCHED] + counts[RefOutcome.AMBIGUOUS]
-    missed = counts[RefOutcome.MISSED] + counts[RefOutcome.TYPE_NOT_REQUESTED]
-    miss_reason = (
-        UpstreamNotInAtlan if counts[RefOutcome.MISSED] else UpstreamTypeNotRequested
+def _rate(verdicts: Counter[Verdict]) -> float | None:
+    """VALID over settled assets that should have lineage; ``None`` if none."""
+    settled = (
+        verdicts[Verdict.VALID] + verdicts[Verdict.INVALID] + verdicts[Verdict.MISSING]
     )
-    # The lookup's reason takes the slot; the app's partial failure stays on
-    # the assessment so neither explanation is lost.
-    carried = assessment.reason
-    picks = counts[RefOutcome.AMBIGUOUS]
-    if matched == 0:
-        verdict = Verdict.INVALID if assessment.other_lineage else Verdict.MISSING
-        return Assessment(verdict, miss_reason, "lookup", app_reason=carried)
-    if missed:
-        return Assessment(
-            Verdict.INVALID,
-            miss_reason,
-            "lookup",
-            app_reason=carried,
-            ambiguous_refs=picks,
-        )
-    if carried is not None:
-        return Assessment(
-            Verdict.INVALID,
-            carried,
-            "lookup",
-            app_reason=carried,
-            ambiguous_refs=picks,
-        )
-    return Assessment(Verdict.VALID, basis="lookup", ambiguous_refs=picks)
+    return verdicts[Verdict.VALID] / settled if settled else None
+
+
+#: The ``by_kind`` key for an asset whose lineage kind is not known.
+UNKNOWN_KIND = "UNKNOWN"
 
 
 @dataclass
@@ -201,9 +124,15 @@ class CoverageCounts:
     verdicts: Counter[Verdict] = field(default_factory=Counter)
     gaps: Counter[GapCategory] = field(default_factory=Counter)
     categories: Counter[str] = field(default_factory=Counter)
+    #: Verdicts per lineage kind (relationship, cross-source, unknown). One
+    #: rate over both hides which kind is missing.
+    kinds: dict[str, Counter[Verdict]] = field(default_factory=dict)
 
-    def add(self, assessment: Assessment) -> None:
+    def add(self, assessment: Assessment, kind: object = None) -> None:
         self.verdicts[assessment.verdict] += 1
+        # A caller may pass the enum member: the key is always its plain value.
+        key = str(getattr(kind, "value", kind) or UNKNOWN_KIND)
+        self.kinds.setdefault(key, Counter())[assessment.verdict] += 1
         if assessment.verdict in (Verdict.MISSING, Verdict.INVALID):
             gap = assessment.gap
             if gap is not None:
@@ -222,9 +151,17 @@ class CoverageCounts:
     @property
     def coverage_rate(self) -> float | None:
         """VALID over settled assets that should have lineage; ``None`` if none."""
-        settled = (
-            self.verdicts[Verdict.VALID]
-            + self.verdicts[Verdict.INVALID]
-            + self.verdicts[Verdict.MISSING]
-        )
-        return self.verdicts[Verdict.VALID] / settled if settled else None
+        return _rate(self.verdicts)
+
+    @property
+    def by_kind(self) -> dict[str, dict[str, int]]:
+        """Verdict counts per lineage kind, as plain values for a summary."""
+        return {
+            kind: {v.value: n for v, n in sorted(verdicts.items())}
+            for kind, verdicts in sorted(self.kinds.items())
+        }
+
+    @property
+    def coverage_rate_by_kind(self) -> dict[str, float | None]:
+        """:attr:`coverage_rate` within each lineage kind."""
+        return {kind: _rate(verdicts) for kind, verdicts in sorted(self.kinds.items())}

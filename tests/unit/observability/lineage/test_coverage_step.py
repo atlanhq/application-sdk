@@ -34,8 +34,8 @@ SPEC = CoverageSpec(
     app_name="bi",
     assets=(
         AssetRule("BiDataset", keep_attributes=("kind", "absent")),
-        AssetRule("BiReport", relationship_attributes=("dataset",)),
-        AssetRule("BiBook", inbound_from=(("BiDataset", "book"),)),
+        AssetRule("BiReport"),
+        AssetRule("BiBook"),
     ),
     fields=(
         FieldRule("BiField"),
@@ -169,8 +169,10 @@ def test_rows_come_from_the_output_and_the_recorder(run_files, tmp_path):
         "fallback": ("MISSING", "CUSTOM_SQL_PARSER_FAILURE"),
         "sparse": ("PENDING", "UPSTREAM_IDENTITY_TOO_SPARSE"),
         "report": ("MISSING", "UNINSTRUMENTED_PATH"),
-        "linked": ("VALID", None),
-        "book": ("VALID", None),
+        # A relationship with no Process is hierarchy, not lineage: "linked"
+        # names a dataset and "book" is named by one, and neither has a Process.
+        "linked": ("MISSING", "UNINSTRUMENTED_PATH"),
+        "book": ("MISSING", "UNINSTRUMENTED_PATH"),
         "empty-book": ("MISSING", "UNINSTRUMENTED_PATH"),
     }
     pending = got["pending"]
@@ -179,7 +181,7 @@ def test_rows_come_from_the_output_and_the_recorder(run_files, tmp_path):
     assert pending["refConnectors"] == ["snowflake"]
     assert pending["inputCount"] == 2 and got["internal"]["inputCount"] == 1
     assert (pending["columnRefCount"], pending["resolvableColumnRefCount"]) == (1, 1)
-    assert summary["totals"]["withLineage"] == 9
+    assert summary["totals"]["withLineage"] == 7
     assert summary["totals"]["resolvableRefs"] == 4
     assert (
         pending["fieldsTotal"],
@@ -201,9 +203,9 @@ def test_rows_come_from_the_output_and_the_recorder(run_files, tmp_path):
     assert summary["read"]["unreadableLines"] == 0
     assert summary["read"]["processOutputsWithoutAnAsset"] == 1
     assert summary["verdicts"] == {
-        "MISSING": 6,
+        "MISSING": 8,
         "PENDING": 2,
-        "VALID": 3,
+        "VALID": 1,
         "VALID_NONE": 2,
     }
     assert summary["outcome"]["lineage_assets_total"] == 13
@@ -725,28 +727,197 @@ def test_an_input_that_names_nothing_is_not_lineage(hollow, tmp_path):
     assert (row["verdict"], row["hasLineage"]) == ("MISSING", False)
 
 
-def test_a_relationship_is_lineage_whatever_the_refs_say(tmp_path):
-    for connector, folder in (("odbc", "a"), ("excel", "b")):
-        records = [
-            entity("BiReport", "r", dataset=link("d")),
-            process("p", "r", [ref(connector)]),
-        ]
-        path = write(tmp_path / folder / "out.json", records)
-        out = tmp_path / folder / "cov"
-        run_coverage_step([path], str(out), SPEC, CoverageRecorder(), REGISTRY)
-        row = rows(out)["r"]
-        assert (row["verdict"], row["hasLineage"]) == ("VALID", True)
+def test_a_relationship_without_a_process_is_not_lineage(tmp_path):
+    # Hierarchy (a report's dataset attribute) is not read: the Process decides.
+    expected = {
+        "odbc": ("MISSING", "GENERIC_CONNECTION_TYPE"),
+        "excel": ("VALID_NONE", "NON_SQL_SOURCE"),
+        None: ("MISSING", "UNINSTRUMENTED_PATH"),
+    }
+    for connector, want in expected.items():
+        records = [entity("BiReport", "r", dataset=link("d"))]
+        if connector:
+            records.append(process("p", "r", [ref(connector)]))
+        folder = tmp_path / str(connector)
+        path = write(folder / "out.json", records)
+        run_coverage_step(
+            [path], str(folder / "cov"), SPEC, CoverageRecorder(), REGISTRY
+        )
+        row = rows(folder / "cov")["r"]
+        assert (row["verdict"], row["reasonCode"]) == want
+
+
+def other(name: str) -> dict:
+    """An input named under another connection."""
+    return {
+        "typeName": "Table",
+        "uniqueAttributes": {"qualifiedName": f"default/snowflake/9/DB/S/{name}"},
+    }
+
+
+def test_lineage_kind_is_relationship_or_cross_source(tmp_path):
+    from application_sdk.observability.lineage import LineageKind
+
+    spec = CoverageSpec(
+        app_name="bi",
+        assets=(
+            AssetRule("BiDataset", expected_kind=LineageKind.CROSS_SOURCE),
+            AssetRule("BiReport", expected_kind="not a kind"),  # type: ignore[arg-type]
+        ),
+        sql_connectors=frozenset({"snowflake"}),
+    )
+    records = [
+        entity("BiDataset", "inside"),
+        entity("BiDataset", "ref"),
+        entity("BiDataset", "named-elsewhere"),
+        entity("BiDataset", "both"),
+        entity("BiDataset", "by-guid"),
+        entity("BiDataset", "file"),
+        entity("BiDataset", "file-and-inside"),
+        entity("BiDataset", "none"),
+        entity("BiReport", "report"),
+        entity("BiReport", "no-report-lineage"),
+        process("p1", "inside", [link("ref")]),
+        process("p2", "ref", [ref()]),
+        process("p3", "named-elsewhere", [other("T")]),
+        process("p4", "both", [link("ref"), other("T"), other("U")]),
+        process("p5", "by-guid", [{"typeName": "X", "guid": "g-1"}]),
+        process("p6", "file", [ref("excel")]),
+        process("p7", "report", [link("inside")]),
+        process("p8", "file-and-inside", [ref("excel"), link("inside")]),
+    ]
+    path = write(tmp_path / "out.json", records)
+    out = tmp_path / "cov"
+    summary = run_coverage_step([path], str(out), spec, CoverageRecorder(), REGISTRY)
+
+    got = {
+        name: (r["lineageKind"], r["crossSourceInputCount"], r["verdict"])
+        for name, r in rows(out).items()
+    }
+    assert got == {
+        "inside": ("RELATIONSHIP", 0, "VALID"),
+        "ref": ("CROSS_SOURCE", 0, "PENDING"),
+        "named-elsewhere": ("CROSS_SOURCE", 1, "VALID"),
+        "both": ("CROSS_SOURCE", 2, "VALID"),
+        # Named by guid alone: nothing says which connection it is under.
+        "by-guid": (None, 0, "VALID"),
+        "file": ("CROSS_SOURCE", 0, "VALID_NONE"),
+        # The input inside the connection is what links it; a ref that can
+        # never resolve must not count it as cross-source lineage.
+        "file-and-inside": ("RELATIONSHIP", 0, "VALID"),
+        # No lineage: the kind the rule declares, or none.
+        "none": ("CROSS_SOURCE", 0, "MISSING"),
+        "report": ("RELATIONSHIP", 0, "VALID"),
+        "no-report-lineage": (None, 0, "MISSING"),
+    }
+    assert summary["coverageStatus"] == "OK"
+    assert summary["byKind"] == {
+        "CROSS_SOURCE": {"MISSING": 1, "PENDING": 1, "VALID": 2, "VALID_NONE": 1},
+        "RELATIONSHIP": {"VALID": 3},
+        "UNKNOWN": {"MISSING": 1, "VALID": 1},
+    }
+    assert summary["totals"]["coverageRateByKind"] == {
+        "CROSS_SOURCE": 2 / 3,
+        "RELATIONSHIP": 1.0,
+        "UNKNOWN": 0.5,
+    }
+    # Every row is in exactly one kind.
+    assert sum(sum(v.values()) for v in summary["byKind"].values()) == len(got)
+    kinds = json.loads(summary["outcome"]["lineage_coverage_summary"])["kind"]
+    assert kinds == summary["byKind"]
+
+
+def test_lineage_kind_when_a_connection_cannot_be_compared(tmp_path):
+    # A qualifiedName with no more than a connection's three segments has no
+    # connection to compare, so the kind is not known rather than guessed.
+    spec = CoverageSpec(app_name="x", assets=(AssetRule("T"),))
+    records = [
+        {"typeName": "T", "attributes": {"qualifiedName": "c/a", "name": "short"}},
+        {
+            "typeName": "Process",
+            "attributes": {
+                "qualifiedName": "c/p",
+                "inputs": [other("T")],
+                "outputs": [{"uniqueAttributes": {"qualifiedName": "c/a"}}],
+            },
+        },
+        # One Process, two outputs in different connections: each is compared
+        # with its own connection.
+        {
+            "typeName": "T",
+            "attributes": {"qualifiedName": "default/bi/1/x", "name": "here"},
+        },
+        {
+            "typeName": "T",
+            "attributes": {"qualifiedName": "default/bi/2/y", "name": "there"},
+        },
+        {
+            "typeName": "Process",
+            "attributes": {
+                "qualifiedName": "default/bi/1/p2",
+                "inputs": [{"uniqueAttributes": {"qualifiedName": "default/bi/1/z"}}],
+                "outputs": [
+                    {"uniqueAttributes": {"qualifiedName": "default/bi/1/x"}},
+                    {"uniqueAttributes": {"qualifiedName": "default/bi/2/y"}},
+                ],
+            },
+        },
+    ]
+    path = write(tmp_path / "out.json", records)
+    out = tmp_path / "cov"
+    summary = run_coverage_step([path], str(out), spec, CoverageRecorder(), REGISTRY)
+    got = {n: (r["lineageKind"], r["verdict"]) for n, r in rows(out).items()}
+    assert got == {
+        "short": (None, "VALID"),
+        "here": ("RELATIONSHIP", "VALID"),
+        "there": ("CROSS_SOURCE", "VALID"),
+    }
+    assert summary["byKind"]["UNKNOWN"] == {"VALID": 1}
+
+
+def test_a_kind_set_by_the_refine_hook_as_text_does_not_fail_the_step(tmp_path):
+    def refine(asset, recorded, assessment):
+        asset.expected_kind = "CROSS_SOURCE" if asset.name == "a" else "nonsense"
+        return None
+
+    spec = CoverageSpec(app_name="x", assets=(AssetRule("BiDataset"),))
+    path = write(
+        tmp_path / "out.json", [entity("BiDataset", "a"), entity("BiDataset", "b")]
+    )
+    out = tmp_path / "cov"
+    summary = run_coverage_step(
+        [path], str(out), spec, CoverageRecorder(), REGISTRY, None, refine
+    )
+    assert summary["coverageStatus"] == "OK"
+    assert {n: r["lineageKind"] for n, r in rows(out).items()} == {
+        "a": "CROSS_SOURCE",
+        "b": None,
+    }
+
+
+def test_counts_take_the_kind_as_text_or_as_the_enum_member():
+    from application_sdk.observability.lineage import (
+        Assessment,
+        CoverageCounts,
+        LineageKind,
+        Verdict,
+    )
+    from application_sdk.observability.lineage.outcome import coverage_outcome_fields
+
+    counts = CoverageCounts()
+    counts.add(Assessment(Verdict.VALID), LineageKind.RELATIONSHIP)
+    counts.add(Assessment(Verdict.VALID), "RELATIONSHIP")
+    counts.add(Assessment(Verdict.PENDING))
+    assert counts.by_kind == {"RELATIONSHIP": {"VALID": 2}, "UNKNOWN": {"PENDING": 1}}
+    fields = coverage_outcome_fields(counts, "example-app")
+    assert json.loads(fields["lineage_coverage_summary"])["kind"] == counts.by_kind
 
 
 def test_a_lookup_miss_on_an_asset_with_other_lineage_is_partial_not_missing(
     tmp_path,
 ):
-    from application_sdk.observability.lineage import (
-        RefOutcome,
-        Verdict,
-        classify,
-        settle,
-    )
+    from application_sdk.observability.lineage import Verdict, classify
+    from application_sdk.observability.lineage._lookup import RefOutcome, settle
     from application_sdk.observability.lineage.reader import DerivedAsset
 
     mixed = DerivedAsset(

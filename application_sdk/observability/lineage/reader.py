@@ -8,8 +8,7 @@ inside the app's lineage step: they are read from those files afterwards.
 
 The app declares, as data (:class:`CoverageSpec`):
 
-- which asset types should have lineage and how lineage shows for each
-  (a Process that outputs the asset, or a relationship attribute on the entity);
+- which asset types should have lineage (a Process that outputs the asset);
 - which types are fields, and how a field names its parent;
 - the key its recorder calls use, when that is not the qualifiedName.
 
@@ -22,6 +21,7 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
+from enum import StrEnum
 from typing import Any, BinaryIO
 
 import orjson
@@ -42,6 +42,7 @@ __all__ = [
     "CoverageSpec",
     "DerivedAsset",
     "FieldRule",
+    "LineageKind",
     "ReadStats",
     "read_run_output",
 ]
@@ -55,26 +56,38 @@ _PROCESS_TYPES = frozenset({"Process", "BIProcess"})
 _COLUMN_PROCESS_TYPES = frozenset({"ColumnProcess"})
 
 
+class LineageKind(StrEnum):
+    """Which assets a piece of lineage joins. Both kinds are Processes.
+
+    A relationship between two entities that has no Process (a worksheet's
+    workbook, a table's schema) is hierarchy, not lineage, and is not read.
+    """
+
+    RELATIONSHIP = "RELATIONSHIP"
+    """The inputs are assets of the output's own connection (a datasource
+    feeding a worksheet)."""
+    CROSS_SOURCE = "CROSS_SOURCE"
+    """An input is outside the output's connection: a lookup ref, or an asset
+    named under another connection (a warehouse table feeding a datasource)."""
+
+
 @dataclass(frozen=True)
 class AssetRule:
-    """One asset type that should have lineage.
+    """One asset type that should have lineage: a Process that outputs it.
 
     Args:
         type_name: The entity ``typeName``.
-        relationship_attributes: Attributes whose non-empty value is lineage for
-            this type (apps that link BI assets by relationship, not Process).
-            An asset with a Process output also counts.
-        inbound_from: ``(typeName, attribute)`` pairs: an entity of that type
-            naming this asset in that attribute is lineage for this asset (an
-            embedded datasource naming its workbook, say).
+        keep_attributes: Entity attributes copied onto the asset (and its row)
+            for the app's own rules and for readers. Keep these few and small:
+            one copy per asset.
+        expected_kind: The kind of lineage an asset of this type would have.
+            Used only for an asset with no lineage, whose kind can't be read
+            from inputs it doesn't have. ``None``: not known.
     """
 
     type_name: str
-    relationship_attributes: tuple[str, ...] = ()
-    inbound_from: tuple[tuple[str, str], ...] = ()
-    #: Entity attributes copied onto the asset (and its row) for the app's own
-    #: rules and for readers. Keep these few and small: one copy per asset.
     keep_attributes: tuple[str, ...] = ()
+    expected_kind: LineageKind | None = None
 
 
 @dataclass(frozen=True)
@@ -169,7 +182,6 @@ class DerivedAsset:
     refs: int = 0
     resolvable_refs: int = 0
     ref_connectors: frozenset[str] = frozenset()
-    has_relationship: bool = False
     fields_total: int = 0
     fields_with_lineage: int = 0
     fields_pending: int = 0
@@ -181,12 +193,38 @@ class DerivedAsset:
     #: to a ref the lookup still has to resolve. An input that names nothing
     #: (no qualifiedName, no ref) is in ``inputs`` but in neither count.
     concrete_inputs: int = 0
+    #: Of ``concrete_inputs``, those named under another connection, and those
+    #: named under the asset's own. One named by guid alone, or compared with
+    #: an asset whose qualifiedName has no connection, is in neither.
+    cross_source_inputs: int = 0
+    within_source_inputs: int = 0
+    #: The rule's ``expected_kind``, for an asset with no lineage.
+    expected_kind: LineageKind | None = None
 
     @property
     def has_lineage(self) -> bool:
-        # A Process whose inputs name nothing links the asset to nothing.
-        linked = self.concrete_inputs + self.refs > 0
-        return (self.processes > 0 and linked) or self.has_relationship
+        # Lineage is a Process, and one whose inputs name nothing links the
+        # asset to nothing.
+        return self.processes > 0 and self.concrete_inputs + self.refs > 0
+
+    @property
+    def lineage_kind(self) -> LineageKind | None:
+        """What the inputs show; for an asset with no lineage, what its type
+        would have had (``None`` when the rule doesn't say).
+
+        A ref the lookup can resolve, or an input under another connection,
+        makes it cross-source. Otherwise an input under the asset's own
+        connection makes it relationship lineage, even beside a ref that can
+        never resolve (a file): that ref is not what links the asset. Refs
+        alone are cross-source. ``None`` when no input can be placed.
+        """
+        if not self.has_lineage:
+            return _kind(self.expected_kind)
+        if self.resolvable_refs or self.cross_source_inputs:
+            return LineageKind.CROSS_SOURCE
+        if self.within_source_inputs:
+            return LineageKind.RELATIONSHIP
+        return LineageKind.CROSS_SOURCE if self.refs else None
 
 
 @dataclass
@@ -215,6 +253,8 @@ class _Out:
     first: str | None = None
     inputs: int = 0
     concrete: int = 0
+    cross: int = 0
+    within: int = 0
     refs: int = 0
     resolvable: int = 0
     connectors: set[str] = field(default_factory=set)
@@ -261,20 +301,29 @@ def _ref_qn(ref: object) -> str | None:
 
 
 def _names_an_asset(ref: object) -> bool:
-    """A reference that points at an asset: by qualifiedName or by guid. The
-    same rule for a Process input and for a relationship attribute."""
+    """A reference that points at an asset: by qualifiedName or by guid."""
     if _ref_qn(ref):
         return True
     return isinstance(ref, dict) and bool(_text(ref.get("guid")))
 
 
-def _non_empty(value: object) -> bool:
-    """A relationship attribute that names at least one asset."""
-    if isinstance(value, dict):
-        return _names_an_asset(value)
-    if isinstance(value, (list, tuple)):
-        return any(_non_empty(item) for item in value)
-    return bool(value)
+def _connection(qualified_name: str | None) -> str | None:
+    """The connection a qualifiedName is under (its first three segments,
+    ``default/<connector>/<id>``); ``None`` when it has no more than those."""
+    if not qualified_name:
+        return None
+    parts = qualified_name.split("/", 3)
+    return "/".join(parts[:3]) if len(parts) > 3 else None
+
+
+def _kind(value: object) -> LineageKind | None:
+    """The declared kind, or ``None`` for anything that is not one. Never raises."""
+    if value is None:
+        return None
+    try:
+        return LineageKind(value)
+    except (ValueError, TypeError):
+        return None
 
 
 def _names(values: object, fold: Callable[[str], str]) -> frozenset[str]:
@@ -296,16 +345,19 @@ def _components(identity: Mapping[str, Any]) -> dict[str, Any]:
     return components if isinstance(components, dict) else {}
 
 
-def _split_inputs(inputs: object) -> tuple[int, list[dict[str, Any]], int]:
+def _split_inputs(
+    inputs: object,
+) -> tuple[int, list[dict[str, Any]], list[str | None]]:
     """``(inputs, lookup refs, inputs that name an asset outright)``.
 
     A ref is an input carrying ``arsIdentity``; a concrete input is any other
-    that has a qualifiedName. An input with neither names nothing.
+    that names an asset, given as the connection it is under (``None`` when it
+    is named by guid alone). An input with neither names nothing.
     """
     if not isinstance(inputs, list):
-        return 0, [], 0
+        return 0, [], []
     identities: list[dict[str, Any]] = []
-    concrete = 0
+    concrete: list[str | None] = []
     for item in inputs:
         identity = None
         if isinstance(item, dict):
@@ -315,7 +367,7 @@ def _split_inputs(inputs: object) -> tuple[int, list[dict[str, Any]], int]:
         if isinstance(identity, dict) and identity:
             identities.append(identity)
         elif _names_an_asset(item):
-            concrete += 1
+            concrete.append(_connection(_ref_qn(item)))
     return len(inputs), identities, concrete
 
 
@@ -356,12 +408,6 @@ class _Scan:
         self.unseen_outputs: set[str] = set()
         # digest of a field with lineage -> [lookup refs, resolvable lookup refs]
         self.field_lineage: dict[bytes, list[int]] = {}
-        # source typeName -> attributes that may name an asset as its lineage
-        self.inbound: dict[str, list[str]] = {}
-        for rule in spec.assets:
-            for source_type, attribute in rule.inbound_from:
-                self.inbound.setdefault(source_type, []).append(attribute)
-        self.named: set[str] = set()
         self.parents: dict[str, DerivedAsset] = {}
         # parent qn -> [fields, with lineage, pending, column refs, resolvable]
         self.field_counts: dict[str, list[int]] = {}
@@ -377,7 +423,7 @@ class _Scan:
         targets = [t for t in map(_ref_qn, outputs) if t]
         if record.get("typeName") in self.spec.column_process_types:
             self.stats.column_processes += 1
-            self._column_process(targets, identities, concrete)
+            self._column_process(targets, identities, len(concrete))
             return
         self.stats.processes += 1
         process_qn = _text(attributes.get("qualifiedName"))
@@ -403,7 +449,7 @@ class _Scan:
         target: str,
         process_qn: str | None,
         input_count: int,
-        concrete: int,
+        concrete: list[str | None],
         identities: list[dict[str, Any]],
     ) -> None:
         out = self.outputs.get(target)
@@ -413,7 +459,14 @@ class _Scan:
         out.processes += 1
         out.first = out.first or process_qn
         out.inputs += input_count
-        out.concrete += concrete
+        out.concrete += len(concrete)
+        home = _connection(target)
+        if home is not None:
+            # An input named by guid alone has no connection to compare.
+            placed = [c for c in concrete if c is not None]
+            within = sum(1 for c in placed if c == home)
+            out.within += within
+            out.cross += len(placed) - within
         for identity in identities:
             components = _components(identity)
             resolvable = self.spec.ref_resolvable(components)
@@ -439,12 +492,6 @@ class _Scan:
         assert isinstance(attributes, dict)
         self.stats.entities += 1
         self.unseen_outputs.discard(qualified_name)
-        for attribute in self.inbound.get(type_name, ()):
-            value = attributes.get(attribute)
-            for item in value if isinstance(value, list) else [value]:
-                target = _ref_qn(item)
-                if target:
-                    self.named.add(target)
         field_rule = self.field_rules.get(type_name)
         if field_rule is not None:
             self._field(field_rule, qualified_name, attributes)
@@ -479,31 +526,27 @@ class _Scan:
         asset = self.parents.get(qualified_name)
         if asset is None:
             asset = self.parents[qualified_name] = DerivedAsset(
-                type_name=rule.type_name, qualified_name=qualified_name
+                type_name=rule.type_name,
+                qualified_name=qualified_name,
+                expected_kind=_kind(rule.expected_kind),
             )
         asset.name = asset.name or attributes.get("name")
         for name in rule.keep_attributes:
             if name in attributes and name not in asset.attributes:
                 asset.attributes[name] = attributes[name]
-        # An app may write one asset in several files (entity, relationships).
-        asset.has_relationship = asset.has_relationship or any(
-            _non_empty(attributes.get(name)) for name in rule.relationship_attributes
-        )
 
     # -- result ---------------------------------------------------------------
 
     def assets(self) -> Iterator[DerivedAsset]:
         for qualified_name, asset in self.parents.items():
-            if qualified_name in self.named and (
-                self.asset_rules[asset.type_name].inbound_from
-            ):
-                asset.has_relationship = True
             out = self.outputs.pop(qualified_name, None)
             if out is not None:
                 asset.processes = out.processes
                 asset.process_qualified_name = out.first
                 asset.inputs = out.inputs
                 asset.concrete_inputs = out.concrete
+                asset.cross_source_inputs = out.cross
+                asset.within_source_inputs = out.within
                 asset.refs = out.refs
                 asset.resolvable_refs = out.resolvable
                 asset.ref_connectors = frozenset(out.connectors)
