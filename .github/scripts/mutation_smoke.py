@@ -291,20 +291,37 @@ def expand_tests(tests: Sequence[str], root: Path) -> list[str]:
 
 
 def _defines(source: str, names: Sequence[str]) -> bool:
-    """Whether *source* defines the class/function chain *names*, outermost first."""
+    """Whether *source* defines test function *names[-1]* inside classes *names[:-1]*."""
     body: list[ast.stmt] = ast.parse(source).body
     for i, name in enumerate(names):
         last = i == len(names) - 1
-        kinds = (
-            (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
-            if last
-            else (ast.ClassDef,)
+        kinds: tuple[type[ast.stmt], ...] = (
+            (ast.FunctionDef, ast.AsyncFunctionDef) if last else (ast.ClassDef,)
         )
         found = next((n for n in body if isinstance(n, kinds) and n.name == name), None)
         if found is None:
             return False
         body = found.body
     return True
+
+
+def _not_collected(file_part: str, names: Sequence[str]) -> str | None:
+    """Why pytest's default collection would skip this node, or None if it would not.
+
+    The repo sets no ``python_files``/``python_classes``/``python_functions``,
+    so pytest collects ``test_*.py``/``*_test.py`` files, ``Test*`` classes and
+    ``test*`` functions. A helper that holds the assertion is not a killer.
+    """
+    name = Path(file_part).name
+    if not (name.startswith("test_") or name.endswith("_test.py")):
+        return f"{file_part} is not a test_*.py or *_test.py file"
+    if not name.endswith(".py"):
+        return f"{file_part} is not a Python file"
+    if any(not c.startswith("Test") for c in names[:-1]):
+        return "its classes must be named Test*"
+    if not names[-1].startswith("test"):
+        return f"{names[-1]} is not a test* function"
+    return None
 
 
 def _covered(path: Path, roots: Sequence[Path]) -> bool:
@@ -318,13 +335,24 @@ def check_killers(m: Mutation, root: Path) -> list[str]:
     roots = [r for r in resolved if r is not None]
     for node in m.killed_by:
         file_part, _, rest = node.partition("::")
-        names = [n.split("[", 1)[0] for n in rest.split("::")] if rest else []
+        names = rest.split("::") if rest else []
         path = resolve_under(root, file_part)
-        if path is None:
+        if "[" in node:
+            # A parameter case cannot be checked without collecting, and its
+            # ID may itself hold "::"; record the base test node instead.
+            problems.append(
+                f"{m.id}: killing test {node} names a parameter case; "
+                "record the base test node, without [...]"
+            )
+        elif path is None:
             problems.append(f"{m.id}: killing test {node} is outside {root}")
-        elif not names:
+        elif not names or not all(names):
             problems.append(
                 f"{m.id}: killing test {node} must name a test (path::test)"
+            )
+        elif (why := _not_collected(file_part, names)) is not None:
+            problems.append(
+                f"{m.id}: killing test {node} is not collected by pytest: {why}"
             )
         elif not path.is_file():
             problems.append(f"{m.id}: killing test file {file_part} does not exist")

@@ -161,9 +161,67 @@ def test_check_seams_passes_a_matching_entry(repo: Path) -> None:
     assert _check(repo, [_entry()]) == []
 
 
-def test_check_seams_accepts_a_parametrized_killer(repo: Path) -> None:
-    node = "tests/test_mod.py::TestFlag::test_flag[case-1]"
-    assert _check(repo, [_entry(killed_by=[node])]) == []
+@pytest.mark.parametrize(
+    "node",
+    [
+        "tests/test_mod.py::TestFlag::test_flag[case-1]",
+        # A parameter ID holding "::" must not be split into a bogus class chain.
+        "tests/test_mod.py::TestFlag::test_flag[group::case]",
+    ],
+)
+def test_check_seams_rejects_a_parameter_case_killer(repo: Path, node: str) -> None:
+    problems = _check(repo, [_entry(killed_by=[node])])
+    assert len(problems) == 1
+    assert "names a parameter case" in problems[0]
+
+
+@pytest.mark.parametrize(
+    ("helpers", "node", "fragment"),
+    [
+        (
+            "class TestHelpers:\n    def helper(self):\n        pass\n",
+            "tests/test_helpers.py::TestHelpers::helper",
+            "helper is not a test* function",
+        ),
+        (
+            "class Helpers:\n    def test_x(self):\n        pass\n",
+            "tests/test_helpers.py::Helpers::test_x",
+            "classes must be named Test*",
+        ),
+        (
+            "class TestFlag:\n    pass\n",
+            "tests/test_helpers.py::TestFlag",
+            "TestFlag is not a test* function",
+        ),
+        (
+            "def test_x():\n    pass\n",
+            "tests/helpers.py::test_x",
+            "is not a test_*.py or *_test.py file",
+        ),
+    ],
+)
+def test_check_seams_rejects_a_killer_pytest_does_not_collect(
+    repo: Path, helpers: str, node: str, fragment: str
+) -> None:
+    name = node.split("::", 1)[0]
+    (repo / name).write_text(helpers, encoding="utf-8")
+    problems = _check(repo, [_entry(killed_by=[node])])
+    assert len(problems) == 1
+    assert "is not collected by pytest" in problems[0]
+    assert fragment in problems[0]
+
+
+def test_glob_drops_a_match_that_links_out_of_the_root(
+    repo: Path, tmp_path_factory: pytest.TempPathFactory
+) -> None:
+    outside = tmp_path_factory.mktemp("outside") / "test_victim.py"
+    outside.write_text(KILLER, encoding="utf-8")
+    (repo / "tests" / "test_link.py").symlink_to(outside)
+    assert mutation_smoke.expand_tests(["tests/test_*.py"], repo) == [
+        "tests/test_mod.py"
+    ]
+    problems = _check(repo, [_entry(tests=["tests", "tests/test_l*.py"])])
+    assert problems == ["flag-false: test glob tests/test_l*.py matches nothing"]
 
 
 def test_glob_test_paths_cover_the_killer_and_expand_for_pytest(repo: Path) -> None:
@@ -190,7 +248,10 @@ def test_glob_test_paths_cover_the_killer_and_expand_for_pytest(repo: Path) -> N
             {"killed_by": ["tests/test_mod.py::test_flag"]},
             "is not defined in tests/test_mod.py",
         ),
-        ({"killed_by": ["tests/gone.py::test_flag"]}, "tests/gone.py does not exist"),
+        (
+            {"killed_by": ["tests/test_gone.py::test_flag"]},
+            "test_gone.py does not exist",
+        ),
         ({"killed_by": ["tests/test_mod.py"]}, "must name a test"),
         (
             {"tests": ["pkg"], "killed_by": ["tests/test_mod.py::TestFlag::test_flag"]},
@@ -488,12 +549,15 @@ def test_run_returns_2_on_a_stale_seam_without_running_anything(
 
 
 def test_run_only_selects_the_named_mutations(repo: Path) -> None:
+    (repo / "pkg" / "test_pkg.py").write_text(
+        "def test_flog():\n    pass\n", encoding="utf-8"
+    )
     second = _entry(
         id="other",
         old="def flag",
         new="def flog",
         tests=["pkg"],
-        killed_by=["pkg/mod.py::flag"],
+        killed_by=["pkg/test_pkg.py::test_flog"],
     )
     status, runner = _run(repo, [_entry(), second], [0, 1], only=["other"])
     assert status == 0
