@@ -229,3 +229,15 @@ class TestReportCounts:
         assert not report.ok
         assert report.outcome == OUTCOME_FLAGGED
         assert report.format_report(max_items=0).endswith("  ... and 3 more missing")
+
+    def test_earlier_fields_keep_their_positional_slots(self) -> None:
+        # The report is an exported, non-keyword-only dataclass, so a caller may
+        # build it positionally. The new field must not shift any earlier one.
+        report = ArtifactValidationReport(
+            FORMAT_NDJSON, "contract", "record", 2, 3, 3, [], True, False, "why"
+        )
+        assert report.boundary is True
+        assert report.validator_broken is False
+        assert report.reason == "why"
+        assert report.dropped_failures == {}
+        assert report.ok

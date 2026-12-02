@@ -627,13 +627,12 @@ class ArtifactValidationReport:
     """Sample failures, in scan order. When recorded through :meth:`add_failure`,
     at most ``_RETAINED_FAILURES``; the rest are counted in
     :attr:`dropped_failures`. Read :attr:`failure_count` or :attr:`failure_counts`
-    for totals, never ``len(failures)``."""
-    dropped_failures: dict[ArtifactFailureKind, int] = dataclasses.field(
-        default_factory=dict
-    )
-    """Failures counted but not kept, by kind. Every count the report gives is the
-    samples plus these, so a validator that appends to :attr:`failures` directly
-    is still counted correctly."""
+    for totals, never ``len(failures)``.
+
+    Before FND-5657 the built-in validators kept every failure here. They now
+    keep a sample, and per-failure detail past it is not retained: a consumer
+    that iterated this list for totals must read :attr:`failure_count` or
+    :attr:`failure_counts` instead."""
     boundary: bool = False
     """Whether this hand-off sits on an entrypoint's public interface."""
     validator_broken: bool = False
@@ -651,6 +650,14 @@ class ArtifactValidationReport:
     """Short explanation, chiefly for the non-scan outcomes."""
     verdict: ArtifactValidationOutcome | None = None
     """Pinned non-scan outcome. ``None`` means "a scan ran; derive it"."""
+    dropped_failures: dict[ArtifactFailureKind, int] = dataclasses.field(
+        default_factory=dict
+    )
+    """Failures counted but not kept, by kind. Every count the report gives is the
+    samples plus these, so a validator that appends to :attr:`failures` directly
+    is still counted correctly.
+
+    Declared last so every earlier field keeps its positional slot."""
 
     # -- derived ---------------------------------------------------------
 
