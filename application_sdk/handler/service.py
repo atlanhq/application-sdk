@@ -33,6 +33,7 @@ import dataclasses
 import inspect
 import json
 import os
+import shutil
 import tempfile
 from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
@@ -892,9 +893,11 @@ async def _config_load_from_objectstore(
     from application_sdk.storage.ops import download_file  # noqa: PLC0415
 
     key = _config_objectstore_key(config_id, config_type)
-    fd, tmp = tempfile.mkstemp(suffix=".json")
-    safe_tmp = _validated_temp_path(tmp)
-    os.close(fd)
+    # A private directory, removed whole: download_file stages through a
+    # ``.sdk-partial/`` directory beside its destination, which a bare
+    # mkstemp file would leave behind in the shared temp dir on every read.
+    tmp_dir = _validated_temp_path(tempfile.mkdtemp())
+    safe_tmp = os.path.join(tmp_dir, "config.json")
 
     try:
         await download_file(key, safe_tmp, storage)
@@ -904,8 +907,7 @@ async def _config_load_from_objectstore(
         # route answers 503, since the store could not answer.
         return None
     finally:
-        if os.path.exists(safe_tmp):
-            os.unlink(safe_tmp)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 async def _config_save_to_objectstore(
