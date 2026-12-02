@@ -9,10 +9,12 @@ check that each one's routes read only its own.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import orjson
+from fastapi import APIRouter, FastAPI
 from fastapi.testclient import TestClient
 from obstore.store import MemoryStore
 
@@ -165,3 +167,67 @@ class TestServiceShutdown:
             assert client.get("/health").status_code == 200
 
         assert _service_state(app).temporal_client is None
+
+
+def _lifecycle_events(app: FastAPI, events: list[str]) -> tuple[list[str], list[str]]:
+    """The events recorded by *app*'s startup, then by its whole lifespan."""
+    with TestClient(app):
+        started = list(events)
+    return started, list(events)
+
+
+def _event_router(events: list[str]) -> APIRouter:
+    """An app router with one sync startup handler and one async shutdown handler."""
+    router = APIRouter()
+    router.add_event_handler("startup", lambda: events.append("router-startup"))
+
+    async def on_shutdown() -> None:
+        events.append("router-shutdown")
+
+    router.add_event_handler("shutdown", on_shutdown)
+    return router
+
+
+class TestServiceLifespanKeepsEventHandlers:
+    """The service's lifespan replaces FastAPI's default one, so it must run
+    the startup / shutdown handlers that default one would have run."""
+
+    def test_app_event_handlers_run(self) -> None:
+        events: list[str] = []
+
+        async def on_startup() -> None:
+            events.append("app-startup")
+
+        app = create_app_handler_service(_TestHandler(), app_name="svc")
+        app.router.add_event_handler("startup", on_startup)
+        app.router.add_event_handler("shutdown", lambda: events.append("app-shutdown"))
+
+        started, finished = _lifecycle_events(app, events)
+
+        assert started == ["app-startup"]
+        assert finished == ["app-startup", "app-shutdown"]
+
+    def test_app_router_event_handlers_run_as_under_the_default_lifespan(
+        self,
+    ) -> None:
+        """An app router's handlers run exactly as a plain FastAPI app with
+        the default lifespan runs them (which, through ``include_router``,
+        is more than once: the service must not change that either way)."""
+        expected: list[str] = []
+        reference = FastAPI()
+        reference.include_router(_event_router(expected))
+        expected_started, expected_finished = _lifecycle_events(reference, expected)
+
+        events: list[str] = []
+        router = _event_router(events)
+
+        class _RouterHandler(_TestHandler):
+            def routers(self) -> Sequence[APIRouter]:
+                return [router]
+
+        app = create_app_handler_service(_RouterHandler(), app_name="svc")
+        started, finished = _lifecycle_events(app, events)
+
+        assert "router-startup" in expected_started
+        assert started == expected_started
+        assert finished == expected_finished

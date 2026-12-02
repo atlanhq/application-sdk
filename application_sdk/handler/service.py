@@ -459,6 +459,15 @@ async def _close_service_state(state: _HandlerServiceState) -> None:
         await auth_manager.shutdown()
 
 
+async def _run_event_handlers(handlers: list[Callable[[], Any]]) -> None:
+    """Run FastAPI ``startup`` / ``shutdown`` event handlers in order, as its
+    default lifespan does: a sync handler is called, an async one awaited."""
+    for handler in handlers:
+        result = handler()
+        if inspect.isawaitable(result):
+            await result
+
+
 def _service_state(app: FastAPI) -> _HandlerServiceState:
     """The :class:`_HandlerServiceState` of an app built by :func:`create_app_handler_service`."""
     return cast("_HandlerServiceState", getattr(app.state, _SERVICE_STATE_ATTR))
@@ -1385,15 +1394,21 @@ def create_app_handler_service(
 
     @asynccontextmanager
     async def _lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
-        # The service owns its Temporal client and token-refresh task, so it
-        # stops them when it stops: a process that serves several apps, or
+        # A lifespan replaces FastAPI's default one, which is what runs the
+        # app's on_startup / on_shutdown handlers (``app.add_event_handler``,
+        # and those copied from an app router by ``include_router``), so this
+        # runs them itself. Routers' own lifespans are merged in by FastAPI.
+        # The service also owns its Temporal client and token-refresh task, so
+        # it stops them when it stops: a process that serves several apps, or
         # removes one, must not keep a refresher running per removed service.
         try:
+            await _run_event_handlers(fastapi_app.router.on_startup)
             if mcp_lifespan is None:
                 yield
             else:
                 async with mcp_lifespan(fastapi_app):
                     yield
+            await _run_event_handlers(fastapi_app.router.on_shutdown)
         finally:
             await _close_service_state(state)
 
