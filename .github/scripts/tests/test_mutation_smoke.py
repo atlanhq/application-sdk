@@ -8,6 +8,7 @@ that moves a seam fails on its own PR rather than on the next nightly run.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import signal
@@ -42,6 +43,7 @@ AUDIT_SURVIVORS = {
 }
 
 SOURCE = "def flag():\n    return True\n"
+KILLER = "class TestFlag:\n    def test_flag(self):\n        pass\n"
 
 
 def _entry(**overrides: object) -> dict[str, object]:
@@ -51,6 +53,7 @@ def _entry(**overrides: object) -> dict[str, object]:
         "old": "return True",
         "new": "return False",
         "tests": ["tests"],
+        "killed_by": ["tests/test_mod.py::TestFlag::test_flag"],
         "why": "flag() must be True",
     }
     entry.update(overrides)
@@ -74,6 +77,7 @@ def repo(tmp_path: Path) -> Path:
     (tmp_path / "pkg").mkdir()
     (tmp_path / "pkg" / "mod.py").write_text(SOURCE, encoding="utf-8")
     (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_mod.py").write_text(KILLER, encoding="utf-8")
     return tmp_path
 
 
@@ -122,6 +126,8 @@ def test_load_seams_rejects_a_malformed_top_level(
         ({"new": 3}, "'new' must be a string"),
         ({"tests": []}, "'tests' must be a non-empty list"),
         ({"tests": ["ok", ""]}, "'tests' must be a non-empty list"),
+        ({"killed_by": []}, "'killed_by' must be a non-empty list"),
+        ({"killed_by": "tests/t.py::test"}, "'killed_by' must be a non-empty list"),
         ({"occurrences": 0}, "'occurrences' must be a positive integer"),
         ({"occurrences": True}, "'occurrences' must be a positive integer"),
         ({"why": ""}, "'why' must be a non-empty string"),
@@ -155,6 +161,19 @@ def test_check_seams_passes_a_matching_entry(repo: Path) -> None:
     assert _check(repo, [_entry()]) == []
 
 
+def test_check_seams_accepts_a_parametrized_killer(repo: Path) -> None:
+    node = "tests/test_mod.py::TestFlag::test_flag[case-1]"
+    assert _check(repo, [_entry(killed_by=[node])]) == []
+
+
+def test_glob_test_paths_cover_the_killer_and_expand_for_pytest(repo: Path) -> None:
+    (repo / "tests" / "test_other.py").write_text("", encoding="utf-8")
+    entry = _entry(tests=["tests/test_*.py"])
+    assert _check(repo, [entry]) == []
+    _, runner = _run(repo, [entry], [0, 1])
+    assert runner.argvs[1][-2:] == ["tests/test_mod.py", "tests/test_other.py"]
+
+
 @pytest.mark.parametrize(
     ("overrides", "fragment"),
     [
@@ -162,6 +181,21 @@ def test_check_seams_passes_a_matching_entry(repo: Path) -> None:
         ({"old": "return None"}, "found 0; the seam moved"),
         ({"occurrences": 2}, "expected 2 occurrence(s)"),
         ({"tests": ["tests/missing"]}, "test path tests/missing does not exist"),
+        ({"tests": ["tests", "tests/nope_*.py"]}, "test glob tests/nope_*.py matches"),
+        (
+            {"killed_by": ["tests/test_mod.py::TestFlag::test_gone"]},
+            "is not defined in tests/test_mod.py",
+        ),
+        (
+            {"killed_by": ["tests/test_mod.py::test_flag"]},
+            "is not defined in tests/test_mod.py",
+        ),
+        ({"killed_by": ["tests/gone.py::test_flag"]}, "tests/gone.py does not exist"),
+        ({"killed_by": ["tests/test_mod.py"]}, "must name a test"),
+        (
+            {"tests": ["pkg"], "killed_by": ["tests/test_mod.py::TestFlag::test_flag"]},
+            "is not under the entry's test paths",
+        ),
         ({"new": "return True"}, "'new' equals 'old'"),
     ],
 )
@@ -169,8 +203,8 @@ def test_check_seams_reports_a_stale_entry(
     repo: Path, overrides: dict[str, object], fragment: str
 ) -> None:
     problems = _check(repo, [_entry(**overrides)])
-    assert len(problems) == 1
-    assert fragment in problems[0]
+    # Dropping the killer's directory from 'tests' also uncovers the killer.
+    assert any(fragment in p for p in problems), problems
 
 
 @pytest.mark.parametrize("field", ["file", "tests"])
@@ -182,8 +216,7 @@ def test_check_seams_refuses_a_path_outside_the_root(
     for escape in (str(outside), os.path.relpath(outside, repo)):
         value: object = escape if field == "file" else [escape]
         problems = _check(repo, [_entry(**{field: value})])
-        assert len(problems) == 1
-        assert "is outside" in problems[0]
+        assert any("is outside" in p for p in problems), problems
     assert outside.read_text(encoding="utf-8") == SOURCE
 
 
@@ -455,7 +488,13 @@ def test_run_returns_2_on_a_stale_seam_without_running_anything(
 
 
 def test_run_only_selects_the_named_mutations(repo: Path) -> None:
-    second = _entry(id="other", old="def flag", new="def flog", tests=["pkg"])
+    second = _entry(
+        id="other",
+        old="def flag",
+        new="def flog",
+        tests=["pkg"],
+        killed_by=["pkg/mod.py::flag"],
+    )
     status, runner = _run(repo, [_entry(), second], [0, 1], only=["other"])
     assert status == 0
     assert runner.argvs[0][-1] == "pkg"
@@ -488,8 +527,11 @@ def test_real_pytest_kills_a_guarded_mutation_and_reports_an_unguarded_one(
     (repo / "pkg" / "__init__.py").write_text("", encoding="utf-8")
     monkeypatch.setenv("PYTHONPATH", str(repo))
     monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
-    guarded = _entry()
-    unguarded = _entry(id="docstring", old="def flag():", new="def flag():  # x")
+    killer = ["tests/test_mod.py::test_flag"]
+    guarded = _entry(killed_by=killer)
+    unguarded = _entry(
+        id="docstring", old="def flag():", new="def flag():  # x", killed_by=killer
+    )
     seams_path = _write_seams(repo / "s.json", [guarded, unguarded])
 
     status = mutation_smoke.run(seams_path, repo, ["flag-false"])
@@ -522,8 +564,36 @@ def test_run_pytest_returns_the_exit_status(tmp_path: Path) -> None:
 
 
 def test_checked_in_seams_match_the_tree() -> None:
+    """Runs on every PR (scripts-tests is not path-filtered).
+
+    A PR that splits a test module so a seam's killing test leaves the
+    entry's test paths fails here, not on the next nightly (FND-5720).
+    """
     seams = mutation_smoke.load_seams(mutation_smoke.SEAMS_FILE)
     assert mutation_smoke.check_seams(seams, REPO_ROOT) == []
+
+
+def test_seam_listing_the_pre_split_test_files_is_reported_stale() -> None:
+    """Red-green on the FND-5242 layout that turned the nightly red.
+
+    The test_main.py split moved the client-argument assertions into
+    test_main_worker_mode.py and test_main_combined_mode.py. Listing only the
+    pre-split files must fail the check; the checked-in glob must pass it.
+    """
+    seams = mutation_smoke.load_seams(mutation_smoke.SEAMS_FILE)
+    entry = next(m for m in seams.mutations if m.id == "main-data-converter")
+    assert mutation_smoke.check_killers(entry, REPO_ROOT) == []
+    pre_split = dataclasses.replace(
+        entry,
+        tests=(
+            "tests/unit/test_main.py",
+            "tests/unit/test_main_binding_secrets.py",
+            "tests/unit/execution",
+        ),
+    )
+    problems = mutation_smoke.check_killers(pre_split, REPO_ROOT)
+    assert problems
+    assert all("is not under the entry's test paths" in p for p in problems)
 
 
 def test_every_audit_survivor_stays_must_kill() -> None:

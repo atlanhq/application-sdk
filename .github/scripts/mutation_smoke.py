@@ -15,19 +15,29 @@ arguments again turns this job red the next night.
 
 What it does
 ------------
-``mutation_smoke_seams.json`` lists ``(file, old, new, tests)`` entries. For
-each one the script replaces the exact text ``old`` with ``new`` in the source
-file, runs pytest over that entry's test paths, and restores the file. A
-mutation is *killed* when pytest exits 1 (a test failed). Anything else fails
-the run:
+``mutation_smoke_seams.json`` lists ``(file, old, new, tests, killed_by)``
+entries. For each one the script replaces the exact text ``old`` with ``new``
+in the source file, runs pytest over that entry's test paths, and restores the
+file. A mutation is *killed* when pytest exits 1 (a test failed). Anything else
+fails the run:
 
 * ``survived``: pytest exited 0, so no test noticed the change.
 * ``error``: any other exit (collection error, no tests, timeout). The entry
   proves nothing until that is fixed.
 * ``stale``: ``old`` no longer appears the expected number of times, a test
-  path is gone, or the entry is malformed. The seam moved; update the entry.
+  path is gone, a ``killed_by`` test is gone or no longer under the entry's
+  test paths, or the entry is malformed. The seam moved; update the entry.
   Stale entries are checked before anything runs, so a refactor that renames
   a line fails loudly instead of the entry silently testing nothing.
+
+``tests`` entries are files, directories or globs (``tests/unit/test_main*.py``)
+relative to the root; a glob that matches nothing is stale. ``killed_by`` names
+the pytest node IDs (``path::Class::test``) known to kill the mutation. The
+check that each one still exists and still lies under the entry's test paths
+is static, needs no mutation run, and runs on every PR in
+``test_checked_in_seams_match_the_tree``: a split test module that moves the
+killing assertion into a file the entry does not run fails there, on the PR,
+instead of surviving the next nightly (FND-5720).
 
 Before the first mutation, the union of every entry's test paths runs once
 unmutated. A red baseline would make every mutation look killed, so it aborts
@@ -64,6 +74,7 @@ Exit status: 0 when every mutation is killed, 1 when any survives or errors,
 from __future__ import annotations
 
 import argparse
+import ast
 import contextlib
 import errno
 import fcntl
@@ -116,6 +127,7 @@ class Mutation:
     old: str
     new: str
     tests: tuple[str, ...]
+    killed_by: tuple[str, ...]
     occurrences: int
     why: str
 
@@ -189,6 +201,11 @@ def _parse_mutation(raw: object, index: int) -> Mutation:
     tests = _str_list(entry.get("tests"))
     if not tests:
         raise StaleSeamsError([f"{where}: 'tests' must be a non-empty list of paths"])
+    killed_by = _str_list(entry.get("killed_by"))
+    if not killed_by:
+        raise StaleSeamsError(
+            [f"{where}: 'killed_by' must be a non-empty list of pytest node IDs"]
+        )
     occurrences = entry.get("occurrences", 1)
     if (
         not isinstance(occurrences, int)
@@ -202,6 +219,7 @@ def _parse_mutation(raw: object, index: int) -> Mutation:
         old=_require_str(entry, "old", where),
         new=new,
         tests=tuple(tests),
+        killed_by=tuple(killed_by),
         occurrences=occurrences,
         why=_require_str(entry, "why", where),
     )
@@ -246,6 +264,84 @@ def resolve_under(root: Path, relative: str) -> Path | None:
     return target if target.is_relative_to(base) else None
 
 
+_GLOB_CHARS = frozenset("*?[")
+
+
+def is_glob(pattern: str) -> bool:
+    """Whether a ``tests`` entry is a glob rather than a literal path."""
+    return any(c in _GLOB_CHARS for c in pattern)
+
+
+def expand_tests(tests: Sequence[str], root: Path) -> list[str]:
+    """*tests* with each glob replaced by its sorted matches under *root*.
+
+    A literal path is kept as written; a match outside *root* is dropped, so
+    a glob cannot widen what the script reads or runs beyond the checkout.
+    """
+    base = root.resolve()
+    paths: list[str] = []
+    for t in tests:
+        if not is_glob(t):
+            paths.append(t)
+            continue
+        for match in sorted(base.glob(t)):
+            if resolve_under(base, str(match.relative_to(base))) is not None:
+                paths.append(match.relative_to(base).as_posix())
+    return list(dict.fromkeys(paths))
+
+
+def _defines(source: str, names: Sequence[str]) -> bool:
+    """Whether *source* defines the class/function chain *names*, outermost first."""
+    body: list[ast.stmt] = ast.parse(source).body
+    for i, name in enumerate(names):
+        last = i == len(names) - 1
+        kinds = (
+            (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+            if last
+            else (ast.ClassDef,)
+        )
+        found = next((n for n in body if isinstance(n, kinds) and n.name == name), None)
+        if found is None:
+            return False
+        body = found.body
+    return True
+
+
+def _covered(path: Path, roots: Sequence[Path]) -> bool:
+    return any(path == r or path.is_relative_to(r) for r in roots)
+
+
+def check_killers(m: Mutation, root: Path) -> list[str]:
+    """Every ``killed_by`` node of *m* that is gone or outside its test paths."""
+    problems: list[str] = []
+    resolved = [resolve_under(root, t) for t in expand_tests(m.tests, root)]
+    roots = [r for r in resolved if r is not None]
+    for node in m.killed_by:
+        file_part, _, rest = node.partition("::")
+        names = [n.split("[", 1)[0] for n in rest.split("::")] if rest else []
+        path = resolve_under(root, file_part)
+        if path is None:
+            problems.append(f"{m.id}: killing test {node} is outside {root}")
+        elif not names:
+            problems.append(
+                f"{m.id}: killing test {node} must name a test (path::test)"
+            )
+        elif not path.is_file():
+            problems.append(f"{m.id}: killing test file {file_part} does not exist")
+        elif not _defines(path.read_text(encoding="utf-8"), names):
+            problems.append(
+                f"{m.id}: killing test {node} is not defined in {file_part}; "
+                "it was renamed or moved, update 'killed_by'"
+            )
+        elif not _covered(path, roots):
+            problems.append(
+                f"{m.id}: killing test {node} is not under the entry's test "
+                f"paths {list(m.tests)}, so the nightly would not run it; "
+                "add its file (or a glob over it) to 'tests'"
+            )
+    return problems
+
+
 def check_seams(seams: Seams, root: Path) -> list[str]:
     """Every way the seams no longer match the tree under *root*; empty if none."""
     problems: list[str] = []
@@ -269,11 +365,16 @@ def check_seams(seams: Seams, root: Path) -> list[str]:
                     f"{m.file}, found {count}; the seam moved, update the entry"
                 )
         for t in m.tests:
+            if is_glob(t):
+                if not expand_tests([t], root):
+                    problems.append(f"{m.id}: test glob {t} matches nothing")
+                continue
             test_path = resolve_under(root, t)
             if test_path is None:
                 problems.append(f"{m.id}: test path {t} is outside {root}")
             elif not test_path.exists():
                 problems.append(f"{m.id}: test path {t} does not exist")
+        problems += check_killers(m, root)
     return problems
 
 
@@ -305,7 +406,11 @@ def apply_and_run(
         )
     restored = False
     try:
-        status = runner(pytest_argv(seams, mutation.tests), root, seams.timeout_seconds)
+        status = runner(
+            pytest_argv(seams, expand_tests(mutation.tests, root)),
+            root,
+            seams.timeout_seconds,
+        )
     finally:
         restored = _restore(source, mutated, original, stat)
     seconds = time.monotonic() - started
@@ -408,9 +513,9 @@ def run_lock(root: Path) -> Iterator[None]:
         os.close(fd)
 
 
-def union_tests(mutations: Sequence[Mutation]) -> list[str]:
-    """Every test path the *mutations* name, once each, in first-seen order."""
-    return list(dict.fromkeys(t for m in mutations for t in m.tests))
+def union_tests(mutations: Sequence[Mutation], root: Path) -> list[str]:
+    """Every test path the *mutations* name, globs expanded, once each, in order."""
+    return expand_tests([t for m in mutations for t in m.tests], root)
 
 
 def render_summary(outcomes: Sequence[Outcome]) -> str:
@@ -473,10 +578,9 @@ def _run_locked(
             print(f"  {problem}", file=sys.stderr)
         return 2
 
-    print(f"Baseline: running {len(union_tests(chosen))} test path(s) unmutated")
-    baseline = runner(
-        pytest_argv(seams, union_tests(chosen)), root, seams.timeout_seconds
-    )
+    baseline_tests = union_tests(chosen, root)
+    print(f"Baseline: running {len(baseline_tests)} test path(s) unmutated")
+    baseline = runner(pytest_argv(seams, baseline_tests), root, seams.timeout_seconds)
     if baseline != 0:
         print(
             f"Baseline is red (pytest status {baseline}); a mutation verdict "
