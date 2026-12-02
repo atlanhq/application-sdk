@@ -203,7 +203,9 @@ function/class context around `finding.line` before drafting.
      Replace the field with `credential_ref: CredentialRef | None = None` (or keep
      the `credential_guid` the input already has) on each task input that needs
      the secret, and in each of those tasks read it with
-     `await self.context.resolve_credential_raw(input.credential_ref)`.  Drop the
+     `await self.context.resolve_credential_raw(input.credential_ref)` — or
+     `resolve_credential_raw_or_inline(ref, inline)` when the task already takes
+     the local-dev inline channel, so local runs keep working.  Drop the
      field from the task output that used to hand it on, and stop returning the
      resolved object.  For a token the app uses to call Atlan itself, use
      `AtlanClientMixin.get_or_create_async_atlan_client(input.credential_ref)`

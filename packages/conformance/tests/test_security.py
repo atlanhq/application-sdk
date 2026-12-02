@@ -527,13 +527,17 @@ def test_s003_a_reference_type_does_not_excuse_a_string_in_the_same_union() -> N
 def test_s003_silent_on_a_masked_secret_type() -> None:
     """pydantic's SecretStr serializes as a mask, so the value is not stored."""
     assert not _s003(
-        "class FetchInput(Input):\n    password: SecretStr | None = None\n"
+        "class FetchInput(Input):\n"
+        "    password: SecretStr | None = None\n"
+        "    private_key: SecretBytes | None = None\n"
+        "    client_secret: list[SecretStr] = []\n"
     )
 
 
 def test_s003_inline_channel_is_exempt_on_an_input_only() -> None:
-    """``/workflows/v1/start`` strips ``credentials`` from the request; nothing
-    strips a task result.
+    """Production leaves the inline channel empty on inputs: ``/workflows/v1/start``
+    strips ``credentials`` and a task's ``inline_credentials`` is filled from it.
+    A task result is different — that is where a resolved credential gets out.
 
     Apps below SDK 3.40 type the inline channel with their own aliases, so a type
     check alone would flag a field production never fills.
@@ -545,8 +549,10 @@ def test_s003_inline_channel_is_exempt_on_an_input_only() -> None:
         "    inline_credentials: dict[str, str] = {}\n"
     )
     assert _flagged_fields(
-        "class SetupOutput(Output):\n    credentials: dict[str, str] = {}\n"
-    ) == ["SetupOutput.credentials"]
+        "class SetupOutput(Output):\n"
+        "    credentials: dict[str, str] = {}\n"
+        "    inline_credentials: dict[str, str] = {}\n"
+    ) == ["SetupOutput.credentials", "SetupOutput.inline_credentials"]
 
 
 def test_s003_silent_on_fields_that_cannot_hold_a_secret() -> None:
@@ -560,6 +566,8 @@ def test_s003_silent_on_fields_that_cannot_hold_a_secret() -> None:
         "    _token: str = ''\n"
         "    token_url: str = ''\n"
         "    password: ClassVar[str] = 'x-not-a-field'\n"
+        "    private_key: Path | None = None\n"
+        "    source_credentials: dict[str, CredentialRef] = {}\n"
     )
 
 
@@ -587,11 +595,13 @@ def test_s003_token_fields_fire_only_for_auth_tokens() -> None:
         '    access_token: str = ""\n'
         '    atlan_api_token: str = ""\n'
         '    refresh_token: str = ""\n'
+        '    session_token: str = ""\n'
     ) == [
         "FetchInput.token",
         "FetchInput.access_token",
         "FetchInput.atlan_api_token",
         "FetchInput.refresh_token",
+        "FetchInput.session_token",
     ]
 
 
@@ -613,8 +623,13 @@ def test_s003_fires_when_a_task_returns_the_whole_credential() -> None:
         "return SetupOutput(config=dict(creds))",
         "return SetupOutput(config=creds.copy())",
         "return SetupOutput(config=creds.model_dump())",
-        "return SetupOutput(pairs=list(creds.items()))",
+        "return SetupOutput(pairs=creds.items())",
+        "return SetupOutput(config=creds.to_dict())",
         "return SetupOutput(headers=creds.to_headers())",
+        "return SetupOutput(header=creds.to_auth_header())",
+        "return SetupOutput(auth=creds) if input.ok else SetupOutput()",
+        "return SetupOutput(wrapped=Wrapper(creds))",
+        "return creds, 1",
         "return SetupOutput(blob=json.dumps(creds))",
         'return {"auth": creds}',
     ):
@@ -664,6 +679,8 @@ def test_s003_silent_when_a_task_only_uses_the_credential() -> None:
         'return SetupOutput(has_password="password" in creds)',
         'return SetupOutput(host=creds["host"] if creds else "")',
         "return SetupOutput(keys=[k for k in creds])",
+        "return SetupOutput(keys=list(creds))",
+        "return SetupOutput(ok=creds and True)",
         "return SetupOutput(key=creds[name])",
     ):
         assert not _s003(_task(body)), body
@@ -695,8 +712,9 @@ def test_s003_follows_sdk_resolvers_and_app_helpers_named_like_one() -> None:
         "await self.context.resolve_credential_raw_or_inline(ref, inline)",
         "await resolver.resolve_raw(ref)",
         "await vault.get_credentials(guid)",
-        'await self.context.get_secret("name")',
-        'await self.context.get_secret_optional("name")',
+        'await self.context.get_secret("snowflake_password")',
+        "await self.context.get_secret(name)",
+        'await self.context.get_secret_optional("API_KEY")',
         "await self._resolve_credentials(input)",
         "resolve_credentials(input)",
         "self._get_source_creds()",
@@ -710,6 +728,41 @@ def test_s003_follows_sdk_resolvers_and_app_helpers_named_like_one() -> None:
         )
         src = "from application_sdk.app import task as sdk_task\n" + src
         assert len(_s003(src)) == 1, call
+
+
+def test_s003_does_not_follow_calls_that_return_no_secret() -> None:
+    """Config read from the secret store, a cleaned copy, a label, a path, a ref."""
+    for call in (
+        'await self.context.get_secret("BUCKET_NAME")',
+        'await get_deployment_secret("tenant_name")',
+        "await self.get_masked_credentials(ref)",
+        "self.get_secret_name()",
+        "self.load_credentials_schema()",
+        "await resolve_credential_file(ref)",
+    ):
+        src = (
+            "class DemoApp(App):\n"
+            "    @task(timeout_seconds=60)\n"
+            "    async def setup(self, input):\n"
+            f"        value = {call}\n"
+            "        return SetupOutput(value=value)\n"
+        )
+        assert not _s003(src), call
+
+
+def test_s003_reads_returns_inside_blocks_without_crashing() -> None:
+    src = _task(
+        "try:",
+        "    with open(input.path) as handle:",
+        "        match input.mode:",
+        '            case "a":',
+        "                return SetupOutput(auth=creds)",
+        "            case _:",
+        "                return SetupOutput()",
+        "except* ValueError:",
+        "    return SetupOutput()",
+    )
+    assert len(_s003(src)) == 1
 
 
 def test_s003_follows_a_walrus_binding() -> None:

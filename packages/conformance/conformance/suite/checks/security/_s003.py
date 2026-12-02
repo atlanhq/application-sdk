@@ -80,15 +80,27 @@ _SAFE_TYPES: frozenset[str] = frozenset(
     }
 )
 
-# Types that cannot hold a secret string (``has_password: bool``, ``token_count: int``).
-_NON_SECRET_TYPES: frozenset[str] = frozenset({"bool", "int", "float", "Literal"})
+# Types that cannot hold a secret string (``has_password: bool``,
+# ``private_key: Path`` — a path to the key, not the key).
+_NON_SECRET_TYPES: frozenset[str] = frozenset(
+    {"bool", "int", "float", "Literal", "Path", "FileReference"}
+)
+
+# Containers: what matters is the type of what they hold.
+_CONTAINER_TYPES: frozenset[str] = frozenset(
+    {"list", "set", "frozenset", "tuple", "dict", "Sequence", "Mapping"}
+)
+_MAPPING_TYPES: frozenset[str] = frozenset({"dict", "Mapping"})
 
 # Wrappers that say nothing about what the field holds.
 _TYPE_WRAPPERS: frozenset[str] = frozenset({"None", "Optional", "Union"})
 
-# The SDK's inline channel (``route_credentials``): the local-dev and test path,
-# which ``/workflows/v1/start`` strips from the request body.  Exempt on an
-# ``Input`` only — nothing strips a task ``Output``.
+# The SDK's inline channel (``route_credentials``), the local-dev and test path.
+# ``/workflows/v1/start`` strips ``credentials`` from the entry-point input, and a
+# task's ``inline_credentials`` is filled from that, so production leaves both
+# empty.  Exempt on an ``Input`` only: a resolved credential can reach a task
+# input only through the ``Output`` of the task that resolved it, and that is
+# where it is flagged.
 _INLINE_CHANNEL_FIELDS: frozenset[str] = frozenset(
     {"credentials", "inline_credentials"}
 )
@@ -99,39 +111,55 @@ def _type_names(annotation: ast.expr) -> set[str]:
 
     Reads through string annotations, keeps only the last part of a dotted name
     (``typing.Optional`` → ``Optional``), reads only the type out of
-    ``Annotated[T, ...]``, and reports ``Literal[...]`` without its values.
+    ``Annotated[T, ...]``, reports ``Literal[...]`` without its values, and
+    reads only the value type of a mapping (``dict[str, T]`` → ``dict``, ``T``).
     """
     if isinstance(annotation, ast.Constant):
-        if annotation.value is None:
-            return {"None"}
-        if isinstance(annotation.value, str):
-            try:
-                return _type_names(ast.parse(annotation.value, mode="eval").body)
-            except SyntaxError:
-                return set()
-        return set()
+        return _constant_type_names(annotation)
     if isinstance(annotation, ast.BinOp):
         return _type_names(annotation.left) | _type_names(annotation.right)
     if isinstance(annotation, ast.Tuple):
         return set().union(*(_type_names(e) for e in annotation.elts))
     if isinstance(annotation, ast.Subscript):
-        base = leaf_name(annotation.value) or ""
-        if base == "Literal":
-            return {base}
-        args = annotation.slice
-        if base == "Annotated":
-            first = args.elts[0] if isinstance(args, ast.Tuple) and args.elts else args
-            return _type_names(first)
-        return {base} | _type_names(args)
+        return _subscript_type_names(annotation)
     name = leaf_name(annotation)
     return {name} if name else set()
+
+
+def _constant_type_names(annotation: ast.Constant) -> set[str]:
+    """``None``, or the types named inside a string annotation."""
+    if annotation.value is None:
+        return {"None"}
+    if not isinstance(annotation.value, str):
+        return set()
+    try:
+        return _type_names(ast.parse(annotation.value, mode="eval").body)
+    except (SyntaxError, ValueError):
+        return set()
+
+
+def _subscript_type_names(annotation: ast.Subscript) -> set[str]:
+    """``Base[args]``: the base, plus the arguments that say what it holds."""
+    base = leaf_name(annotation.value) or ""
+    if base == "Literal":
+        return {base}
+    args = annotation.slice
+    if base == "Annotated":
+        first = args.elts[0] if isinstance(args, ast.Tuple) and args.elts else args
+        return _type_names(first)
+    if base in _MAPPING_TYPES and isinstance(args, ast.Tuple) and args.elts:
+        args = args.elts[-1]
+    return {base} | _type_names(args)
 
 
 def _field_can_hold_secret(annotation: ast.expr) -> bool:
     names = _type_names(annotation) - _TYPE_WRAPPERS
     if "ClassVar" in names or not names:
         return False
-    return not names <= _SAFE_TYPES and not names <= _NON_SECRET_TYPES
+    held = names - _CONTAINER_TYPES
+    if not held:
+        return True  # a bare ``dict`` / ``list`` can hold anything
+    return not held <= _SAFE_TYPES and not held <= _NON_SECRET_TYPES
 
 
 def _is_secret_field_name(name: str) -> bool:
@@ -196,20 +224,32 @@ _SDK_RESOLVERS: frozenset[str] = frozenset(
 
 # App helpers that wrap one of the above: ``_resolve_credentials``,
 # ``get_creds``, ``load_secret``.  Names that return a reference, a path or a
-# label are left out (``resolve_credential_ref``, ``resolve_credential_file``).
+# label are left out (``resolve_credential_ref``, ``resolve_credential_file``),
+# and so are helpers that say they return a cleaned copy.
 _APP_RESOLVER_RE = re.compile(
     r"^_?(?:resolve|get|fetch|load|read)_(?:\w+_)?(?:credentials?|creds|secrets?)(?:_raw)?$"
 )
+_CLEANED_COPY_WORDS: tuple[str, ...] = ("masked", "redacted", "sanitized", "safe")
 
 # Methods that copy the whole object out, or build auth headers from it.
 _WHOLE_COPY_METHODS: frozenset[str] = frozenset(
-    {"copy", "dict", "model_dump", "items", "values", "to_headers", "to_auth_header"}
+    {
+        "copy",
+        "dict",
+        "to_dict",
+        "model_dump",
+        "items",
+        "values",
+        "to_headers",
+        "to_auth_header",
+    }
 )
 
 # Lowercase callables that build a value out of their arguments.  A CapWords
 # callee (a contract or model constructor) counts too; any other call is taken
 # to use the credential, not return it.
-_BUILDER_CALLS: frozenset[str] = frozenset({"dict", "list", "tuple", "str", "dumps"})
+# ``list`` / ``tuple`` are absent: over a dict they return its keys.
+_BUILDER_CALLS: frozenset[str] = frozenset({"dict", "str", "dumps"})
 
 _NESTED_SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
 
@@ -217,7 +257,6 @@ _CARRIER_NODES = (
     ast.keyword,
     ast.Starred,
     ast.Await,
-    ast.BoolOp,
     ast.JoinedStr,
     ast.FormattedValue,
     ast.Dict,
@@ -237,13 +276,28 @@ def _own_nodes(func: ast.AST) -> Iterator[ast.AST]:
             stack.extend(ast.iter_child_nodes(node))
 
 
+def _literal_key(node: ast.expr | None) -> str | None:
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    return None
+
+
 def _is_resolver_call(node: ast.expr) -> bool:
     if isinstance(node, ast.Await):
         node = node.value
     if not isinstance(node, ast.Call):
         return False
     name = leaf_name(node.func) or ""
-    return name in _SDK_RESOLVERS or bool(_APP_RESOLVER_RE.match(name))
+    if name not in _SDK_RESOLVERS and not _APP_RESOLVER_RE.match(name):
+        return False
+    if any(word in name for word in _CLEANED_COPY_WORDS):
+        return False
+    if "secret" not in name:
+        return True
+    # ``get_secret("BUCKET_NAME")`` reads config that happens to live in the
+    # secret store.  A literal name that is not credential-like is not followed.
+    asked_for = _literal_key(node.args[0]) if node.args else None
+    return asked_for is None or is_credential_value_name(asked_for)
 
 
 def _resolved_locals(func: ast.AST) -> set[str]:
@@ -270,12 +324,6 @@ def _resolved_locals(func: ast.AST) -> set[str]:
         else:
             other |= names
     return resolved - other
-
-
-def _literal_key(node: ast.expr | None) -> str | None:
-    if isinstance(node, ast.Constant) and isinstance(node.value, str):
-        return node.value
-    return None
 
 
 def _access_chain(
@@ -326,8 +374,9 @@ def _reaches_result(
     """True when *node* becomes part of the returned value.
 
     Walks up from *node* to the ``return`` expression.  Containers, keyword
-    arguments, ``or`` defaults, f-strings and constructor calls carry the value along; a
-    comparison, a test, a loop, or a call to an ordinary function does not.
+    arguments, ``or`` defaults, f-strings and constructor calls carry the value
+    along; a comparison, a test, a loop, or a call to an ordinary function does not.
+    A CapWords callee is read as a constructor.
     """
     while node is not root:
         parent = parents[node]
@@ -338,6 +387,9 @@ def _reaches_result(
                 return False
         elif isinstance(parent, ast.IfExp):
             if node is parent.test:
+                return False
+        elif isinstance(parent, ast.BoolOp):
+            if not isinstance(parent.op, ast.Or):  # ``creds or {}`` carries it
                 return False
         elif not isinstance(parent, _CARRIER_NODES):
             return False
