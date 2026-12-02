@@ -7,8 +7,6 @@ from typing import Any
 
 import pytest
 
-from application_sdk.contracts.base import Input, Output
-
 # The shared gate-outcome capture, in scope for the whole directory the way a
 # consumer adopts it (docs/agents/testing.md).
 from application_sdk.testing import capture_preflight_outcomes  # noqa: F401
@@ -69,11 +67,3 @@ def gate_records(
         ]
 
     return _read
-
-
-class SimpleExecInput(Input, allow_unbounded_fields=True):
-    name: str = "World"
-
-
-class SimpleExecOutput(Output, allow_unbounded_fields=True):
-    greeting: str = ""

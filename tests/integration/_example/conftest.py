@@ -109,7 +109,3 @@ def skip_if_no_database():
 # 2. Update credential loading to match your connector
 # 3. Update skip conditions for your external dependencies
 # 4. Add any connector-specific fixtures you need
-#
-# The parent conftest.py (tests/integration/conftest.py) provides
-# shared fixtures like load_credentials_from_env() that are available
-# to all integration tests.
