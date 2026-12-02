@@ -914,7 +914,7 @@ class AppStateAccessor:
             The stored value, or None if not set.
 
         Raises:
-            RuntimeError: If called outside a @task method.
+            AppContextError: If called outside a @task method.
         """
         return self._app.get_app_state(key)
 
@@ -926,7 +926,7 @@ class AppStateAccessor:
             value: Value to store (any Python object).
 
         Raises:
-            RuntimeError: If called outside a @task method.
+            AppContextError: If called outside a @task method.
         """
         self._app.set_app_state(key, value)
 
