@@ -186,7 +186,7 @@ def test_stop_drains_the_queue_and_ends_the_thread() -> None:
     assert thread is not None
 
     stream.release.set()
-    assert writer.stop(timeout=5.0) is True
+    assert writer.stop(timeout_seconds=5.0) is True
 
     assert not thread.is_alive()
     assert stream.lines == ["first\n", "second\n"]
@@ -198,7 +198,7 @@ def test_put_after_stop_writes_on_the_calling_thread() -> None:
     stream = _GatedStream()
     stream.release.set()
     writer.put(stream, "queued\n")
-    assert writer.stop(timeout=5.0)
+    assert writer.stop(timeout_seconds=5.0)
     writer_thread = writer._thread
     write_threads: list[threading.Thread] = []
     original = stream.write
@@ -217,7 +217,7 @@ def test_put_after_stop_writes_on_the_calling_thread() -> None:
 
 def test_stop_without_a_writer_thread_returns_at_once() -> None:
     writer = ConsoleWriter()
-    assert writer.stop(timeout=0.0) is True
+    assert writer.stop(timeout_seconds=0.0) is True
     stream = _GatedStream()
     stream.release.set()
     writer.put(stream, "direct\n")
@@ -238,7 +238,7 @@ def test_stop_in_a_forked_child_stops_the_childs_writer() -> None:
     pid = os.fork()
     if pid == 0:  # pragma: no cover - runs in the child
         os.close(read_fd)
-        ok = writer.stop(timeout=1.0)
+        ok = writer.stop(timeout_seconds=1.0)
         child_stream = _GatedStream()
         child_stream.release.set()
         writer.put(child_stream, "late\n")
@@ -251,7 +251,7 @@ def test_stop_in_a_forked_child_stops_the_childs_writer() -> None:
     finally:
         os.close(read_fd)
         os.waitpid(pid, 0)
-    writer.stop(timeout=5.0)
+    writer.stop(timeout_seconds=5.0)
 
 
 def test_stop_times_out_while_stream_is_stalled() -> None:
@@ -260,7 +260,7 @@ def test_stop_times_out_while_stream_is_stalled() -> None:
     writer.put(stream, "stuck\n")
     assert stream.entered.wait(timeout=5.0)
 
-    assert writer.stop(timeout=0.05) is False
+    assert writer.stop(timeout_seconds=0.05) is False
 
     stream.release.set()
     assert writer._thread is not None

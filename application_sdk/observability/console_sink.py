@@ -161,12 +161,12 @@ class ConsoleWriter:
                 self._cond.wait(remaining)
         return True
 
-    def stop(self, timeout: float) -> bool:
-        """Drain the queue and end the writer thread, waiting up to *timeout* seconds.
+    def stop(self, timeout_seconds: float) -> bool:
+        """Drain the queue and end the writer thread, within *timeout_seconds*.
 
         Later records are written on the thread that logs them. Returns
         ``True`` when the thread ended, so nothing is left writing in the
-        background. Returns ``False`` when *timeout* passed first, for
+        background. Returns ``False`` when *timeout_seconds* passed first, for
         example on a stalled stream: the thread is then still inside a write,
         and nothing can end it. Never call this on an event loop's thread.
         """
@@ -181,7 +181,7 @@ class ConsoleWriter:
             self._cond.notify_all()
         if thread is None:
             return True
-        thread.join(timeout)
+        thread.join(timeout_seconds)
         return not thread.is_alive()
 
     def _run(self) -> None:
@@ -271,7 +271,7 @@ def flush_console_logs(
 
 
 def _stop_at_exit() -> None:
-    console_writer.stop(timeout=_EXIT_STOP_TIMEOUT_SECONDS)
+    console_writer.stop(timeout_seconds=_EXIT_STOP_TIMEOUT_SECONDS)
 
 
 # Interpreter exit freezes daemon threads where they stand. A writer frozen
