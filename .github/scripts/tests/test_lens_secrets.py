@@ -31,26 +31,13 @@ from _lens_support import (
 )
 from lens import __main__ as cli
 from lens import agent as agent_mod
-from lens import bundle as bundle_mod
 from lens import findings as findings_mod
-from lens import (
-    holistic,
-)
-from lens import llm as llm_mod
 from lens import report as report_mod
 from lens import review as review_mod
 from lens.agent import BundleResult
 from lens.config import Config, validate
-from lens.diff import (
-    parse_unified_diff,
-)
 from lens.findings import Finding, PRState
-from lens.index import build_index
-from lens.llm import (
-    Client,
-    Ledger,
-    Price,
-)
+from lens.identity import IDENTITY
 from lens.review import (
     SUMMARY_MARKER,
     RunResult,
@@ -58,11 +45,23 @@ from lens.review import (
     run,
 )
 from lens.rules import load_rules
-from lens.select import select_files
 from lens.tools import (
     Workspace,
     read_diff,
 )
+from reviewer_core import bundle as bundle_mod
+from reviewer_core import holistic
+from reviewer_core import llm as llm_mod
+from reviewer_core.diff import (
+    parse_unified_diff,
+)
+from reviewer_core.index import build_index
+from reviewer_core.llm import (
+    Client,
+    Ledger,
+    Price,
+)
+from reviewer_core.select import select_files
 
 # ---- no secret reaches any prompt (FND-5327) -----------------------------------------
 #
@@ -326,7 +325,7 @@ def test_a_finding_on_a_file_renamed_from_env_shows_no_base_copy(repo: Path):
 
 
 def test_model_visible_drops_secrets_and_excluded_files():
-    from lens.select import DEFAULT_EXCLUDE, model_visible  # noqa: PLC0415
+    from reviewer_core.select import DEFAULT_EXCLUDE, model_visible  # noqa: PLC0415
 
     files = parse_unified_diff(
         _diff_of(".env", None, _env(R1_TOKEN, R1_PASSWORD))
@@ -366,11 +365,15 @@ def test_the_round_diff_and_the_approach_input_never_render_a_secret(repo: Path)
     rec = SecretRecorder()
     client = _factory(rec)(Ledger(1.0))
     ws, _ = _ws(repo)
-    ac = holistic.check(client, ws, files, {"title": "t", "body": ""})
+    ac = holistic.check(
+        client, ws, files, {"title": "t", "body": ""}, review_mod.APPROACH
+    )
     assert ac.ran and rec.sent and rec.leaked() == []
     # A PR of nothing but the secret file has no approach check to run.
     rec.sent.clear()
-    holistic.check(client, ws, files[:1], {"title": "t", "body": ""})
+    holistic.check(
+        client, ws, files[:1], {"title": "t", "body": ""}, review_mod.APPROACH
+    )
     assert rec.sent == []
 
 
@@ -394,9 +397,12 @@ _DIFF_RENDERERS = {
 def test_every_diff_rendered_into_a_prompt_is_a_known_path():
     import ast  # noqa: PLC0415
 
-    pkg = Path(__file__).resolve().parents[1] / "lens"
+    # The reviewer's own modules, and the engine it shares (`reviewer_core`).
+    scripts = Path(__file__).resolve().parents[1]
     found: dict[str, set[str]] = {}
-    for src in sorted(pkg.glob("*.py")):
+    for src in sorted(
+        [*(scripts / "lens").glob("*.py"), *(scripts / "reviewer_core").glob("*.py")]
+    ):
         tree = ast.parse(src.read_text())
         for fn in ast.walk(tree):
             if not isinstance(fn, ast.FunctionDef | ast.AsyncFunctionDef):
@@ -423,6 +429,7 @@ def _changed(path: str, n: int = 1) -> str:
 def test_redact_masks_the_configured_key_whatever_its_shape():
     assert OPAQUE_KEY in llm_mod.redact(f"bad key {OPAQUE_KEY}")
     Client(
+        identity=IDENTITY,
         model="m",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -454,6 +461,7 @@ def test_a_rejected_key_echoed_by_the_gateway_is_not_published():
         return 401, json.dumps({"error": f"invalid key {OPAQUE_KEY} / sk-abc123XYZ"})
 
     c = Client(
+        identity=IDENTITY,
         model="gpt-6-luna",
         price=PRICE,
         ledger=Ledger(cap_usd=1),
@@ -471,6 +479,7 @@ def test_an_unreachable_gateway_error_is_redacted():
         raise OSError(f"proxy refused Bearer {OPAQUE_KEY}")
 
     c = Client(
+        identity=IDENTITY,
         model="gpt-6-luna",
         price=PRICE,
         ledger=Ledger(cap_usd=1),

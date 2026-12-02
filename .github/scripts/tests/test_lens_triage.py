@@ -31,22 +31,22 @@ from _lens_support import (
 )
 from lens import agent as agent_mod
 from lens import review as review_mod
-from lens.diff import (
-    anchor,
-    in_removed_lines,
-    parse_unified_diff,
-)
 from lens.findings import Finding
-from lens.index import build_index
 from lens.review import (
     run,
 )
 from lens.rules import RuleSet, load_rules
-from lens.select import select_files
 from lens.tools import (
     Workspace,
 )
-from lens.triage import ast_identical, triage
+from reviewer_core.diff import (
+    anchor,
+    in_removed_lines,
+    parse_unified_diff,
+)
+from reviewer_core.index import build_index
+from reviewer_core.select import select_files
+from reviewer_core.triage import ast_identical, triage
 
 # ---- triage: mechanical change never reaches the model ------------------------------------------------------
 

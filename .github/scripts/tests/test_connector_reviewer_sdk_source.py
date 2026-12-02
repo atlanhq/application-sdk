@@ -35,7 +35,6 @@ from connector_reviewer import sdk_source as sdk_source_mod
 from connector_reviewer import tools as tools_mod
 from connector_reviewer.config import load_config
 from connector_reviewer.github import GitHub
-from connector_reviewer.index import Index, build_index
 from connector_reviewer.review import (
     RunResult,
     run,
@@ -47,6 +46,7 @@ from connector_reviewer.tools import (
     read_file,
     search_code,
 )
+from reviewer_core.index import Index, build_index
 
 # ---- the SDK source at the version the app pins (FND-5331) ------------------------------------
 

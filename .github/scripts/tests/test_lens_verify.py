@@ -45,19 +45,11 @@ from _lens_support import (
 from lens import findings as findings_mod
 from lens import review as review_mod
 from lens.config import load_config
-from lens.diff import (
-    FileDiff,
-    parse_unified_diff,
-)
 from lens.event import (
     decide,
 )
 from lens.findings import Finding, PRState
-from lens.index import build_index
-from lens.llm import (
-    Client,
-    Ledger,
-)
+from lens.identity import IDENTITY
 from lens.review import (
     run,
     verdict_status,
@@ -65,6 +57,15 @@ from lens.review import (
 from lens.rules import load_rules
 from lens.tools import (
     Workspace,
+)
+from reviewer_core.diff import (
+    FileDiff,
+    parse_unified_diff,
+)
+from reviewer_core.index import build_index
+from reviewer_core.llm import (
+    Client,
+    Ledger,
 )
 
 # ---- verify sees the paths the PR removes ----------------------------------------
@@ -105,7 +106,13 @@ def test_verify_is_told_which_paths_no_longer_exist(repo: Path):
     script = Script(
         response([tool_call("verdicts", {"items": [{"id": f.id, "status": "fixed"}]})])
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     removed = review_mod.removed_paths(parse_unified_diff(RENAME_DIFF))
 
     assert review_mod._verify(client, ws, [f], "--- a.py", removed=removed).fixed == [
@@ -125,7 +132,13 @@ def test_verify_gets_no_removed_block_when_nothing_was_removed(repo: Path):
     ws, _ = _ws(repo)
     f = Finding("application_sdk/storage/fetch.py", 1, "low", "bug", "t", "b", "x")
     script = Script(response([tool_call("verdicts", {"items": []})]))
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
 
     review_mod._verify(client, ws, [f], "--- a.py")
 
@@ -264,7 +277,13 @@ def _removal_finding() -> Finding:
 def _verify_input(repo: Path, f: Finding, released: str) -> str:
     ws, _ = _ws(repo)
     script = Script(response([tool_call("verdicts", {"items": []})]))
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     review_mod._verify(client, ws, [f], "--- a.py", released=released)
     return script.requests[0]["messages"][1]["content"]
 
@@ -521,7 +540,13 @@ def test_run_survives_a_checkout_with_no_release(repo: Path):
 
 def _verify_user(ws: Workspace, f: Finding, verdicts: list[dict] | None = None):
     script = Script(response([tool_call("verdicts", {"items": verdicts or []})]))
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     got = review_mod._verify(client, ws, [f], "--- a.py")
     return script.requests[0]["messages"][1]["content"], got
 
@@ -688,7 +713,13 @@ def test_a_verify_cut_off_is_not_read_as_nothing_fixed(repo: Path):
     f = Finding("application_sdk/storage/fetch.py", 1, "low", "bug", "t", "b", "x")
     concern = ("A1", {"title": "skipped not refused", "why": "w"})
     script = Script(_cut_off_reply())
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
 
     got = review_mod._verify(client, ws, [f], "--- a.py", [concern])
 
@@ -704,7 +735,11 @@ def test_a_verdict_reply_at_the_cap_is_still_read(repo: Path):
         [tool_call("verdicts", {"items": [{"id": f.id, "status": "fixed"}]})], out=8000
     )
     client = Client(
-        model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=Script(reply)
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=Script(reply),
     )
 
     got = review_mod._verify(client, ws, [f], "--- a.py")
@@ -719,7 +754,13 @@ def test_verify_keeps_its_budget_unless_opted_in(repo: Path):
         response([tool_call("verdicts", {"items": []})]),
         response([tool_call("verdicts", {"items": []})]),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
 
     review_mod._verify(client, ws, [f], "--- a.py")
     review_mod._verify(client, ws, [f], "--- a.py", max_tokens=24000)
@@ -820,6 +861,7 @@ def test_a_responses_api_cut_off_is_read_from_its_incomplete_status(repo: Path):
     body = json.loads(text)
     body["status"] = "incomplete"
     client = Client(
+        identity=IDENTITY,
         model="gpt-6-luna",
         price=PRICE,
         ledger=Ledger(cap_usd=1),

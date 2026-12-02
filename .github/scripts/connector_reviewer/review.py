@@ -32,24 +32,11 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
 
-from . import (
-    advisory,
-    baseline,
-    exempt,
-    gate,
-    holistic,
-    prompts,
-    sdk_source,
-    skeptic,
-    trace,
-)
-from . import context as code_context
-from . import facts as code_facts
-from .agent import AgentLimits, BundleResult, review_bundle, suspect_paths
-from .baseline import PRAdditions
-from .bundle import Bundle, group
-from .config import Config
-from .diff import (
+from reviewer_core import baseline, holistic
+from reviewer_core import context as code_context
+from reviewer_core.baseline import PRAdditions
+from reviewer_core.bundle import Bundle, group
+from reviewer_core.diff import (
     FileDiff,
     Hunk,
     Line,
@@ -59,6 +46,24 @@ from .diff import (
     parse_unified_diff,
     snippet_in_text,
 )
+from reviewer_core.index import Index, Symbol, build_index, index_source
+from reviewer_core.llm import BudgetExhausted, Client, Ledger, LLMError
+from reviewer_core.select import (
+    DEFAULT_EXCLUDE,
+    DEFAULT_MAX_CHANGED_LINES,
+    LARGE_FILES_MAX_CHANGED_LINES,
+    excluded,
+    model_visible,
+    select_files,
+)
+from reviewer_core.tooling import Lookups, parse_args, secret_diff, secret_path
+from reviewer_core.triage import Triage, triage
+from reviewer_core.typed import EMPTY, objects
+
+from . import advisory, exempt, gate, prompts, sdk_source, skeptic
+from . import facts as code_facts
+from .agent import AgentLimits, BundleResult, review_bundle, suspect_paths
+from .config import Config
 from .event import plain
 from .findings import (
     BLOCKING,
@@ -73,20 +78,26 @@ from .findings import (
     unique_ids,
 )
 from .github import GitHub, GitHubError, bot_login
-from .index import Index, Symbol, build_index, index_source
-from .llm import BudgetExhausted, Client, Ledger, LLMError
+from .identity import IDENTITY, LAYOUT, trace
 from .principles import PrincipleSet
-from .select import (
-    DEFAULT_EXCLUDE,
-    DEFAULT_MAX_CHANGED_LINES,
-    LARGE_FILES_MAX_CHANGED_LINES,
-    excluded,
-    model_visible,
-    select_files,
+from .tools import TOOL_SCHEMAS, SdkSource, Workspace, run_tool
+
+# What connector-reviewer brings to the shared approach check
+# (`reviewer_core.holistic`): the connector app profile, and a connector app's
+# contracts, which are not a public Python API.
+APPROACH = holistic.Approach(
+    identity=IDENTITY,
+    system=holistic.system_prompt(
+        profile=prompts.CONNECTOR_PROFILE,
+        contract=(
+            "a contract (the Pkl contract, a workflow's or task's inputs and outputs,\n"
+            "       persisted state)"
+        ),
+        public_api=False,
+    ),
+    lookups=Lookups(TOOL_SCHEMAS, run_tool),
+    layout=LAYOUT,
 )
-from .tools import SdkSource, Workspace, parse_args, secret_diff, secret_path
-from .triage import Triage, triage
-from .typed import EMPTY, objects
 
 SUMMARY_MARKER = "<!-- connector-reviewer-summary -->"
 # The share of a round's budget held for the approach check, which runs on a
@@ -577,7 +588,7 @@ def _approach(
 ) -> tuple[holistic.ApproachCheck, int]:
     """The approach check, run in its own thread; returns it and its wall time (ms)."""
     t0 = time.monotonic()
-    ac = holistic.check(client, ws, files, pr_meta, exclude=exclude)
+    ac = holistic.check(client, ws, files, pr_meta, APPROACH, exclude=exclude)
     return ac, int((time.monotonic() - t0) * 1000)
 
 
@@ -2592,11 +2603,11 @@ def plan_bundles(files: list, cfg: Config, res: RunResult) -> list[Bundle]:
     whatever the cap cuts is tests and other files before any app code. Each
     skipped file is named in the summary, with the lines left unread when only
     part of it was cut."""
-    bundles = group(files)
+    bundles = group(files, LAYOUT)
     if len(bundles) > cfg.max_bundles:
         total = sum(b.diff_tokens() for b in bundles)
         bigger = min(max(total // cfg.max_bundles + 1, 9000), MAX_REPACK_DIFF_TOKENS)
-        bundles = group(files, max_diff_tokens=bigger, max_files=12)
+        bundles = group(files, LAYOUT, max_diff_tokens=bigger, max_files=12)
         if len(bundles) > cfg.max_bundles:
             diffs = cast("list[FileDiff]", files)
             shipped = [f for f in diffs if risk_rank(f.path) < _TESTS_RANK]
@@ -2604,7 +2615,7 @@ def plan_bundles(files: list, cfg: Config, res: RunResult) -> list[Bundle]:
             bundles = [
                 b
                 for pool in (shipped, rest)
-                for b in group(pool, max_diff_tokens=bigger, max_files=12)
+                for b in group(pool, LAYOUT, max_diff_tokens=bigger, max_files=12)
             ]
     # The pools never share a bundle, so this keeps every shipped bundle first.
     bundles.sort(key=_risk)

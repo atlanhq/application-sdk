@@ -28,20 +28,11 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from typing import Any, cast
 
-from . import context, prompts, trace
-from .baseline import PRAdditions
-from .bundle import Bundle
-from .diff import anchor, in_removed_lines, locate_in_text, snippet_lines
-from .facts import Facts
-from .findings import (
-    BLOCKING,
-    HARMS,
-    OUTCOME_FLOOR,
-    TEST_GAP,
-    Finding,
-    unique_ids,
-)
-from .llm import (
+from reviewer_core import context
+from reviewer_core.baseline import PRAdditions
+from reviewer_core.bundle import Bundle
+from reviewer_core.diff import anchor, in_removed_lines, locate_in_text, snippet_lines
+from reviewer_core.llm import (
     BudgetExhausted,
     Client,
     Completion,
@@ -52,9 +43,22 @@ from .llm import (
     estimate_tokens,
     prompt_view,
 )
+from reviewer_core.tooling import parse_args
+from reviewer_core.typed import EMPTY, objects
+
+from . import prompts
+from .facts import Facts
+from .findings import (
+    BLOCKING,
+    HARMS,
+    OUTCOME_FLOOR,
+    TEST_GAP,
+    Finding,
+    unique_ids,
+)
+from .identity import LAYOUT, trace
 from .principles import PrincipleSet
-from .tools import SDK_PREFIX, TOOL_SCHEMAS, Workspace, parse_args, run_tool
-from .typed import EMPTY, objects
+from .tools import SDK_PREFIX, TOOL_SCHEMAS, Workspace, run_tool
 
 # The whole description of a normal PR: a declared behaviour change is often past
 # the first paragraphs. It sits in the cached prefix, so each turn pays for it once.
@@ -342,7 +346,10 @@ def build_context(
     # Callers (followed through thin wrappers), ranked tests, each changed
     # function in full, and repo code the change or the PR names.
     ctx_block = context.build(
-        ws, bundle.files, f"{pr_meta.get('title') or ''}\n{pr_meta.get('body') or ''}"
+        ws,
+        bundle.files,
+        f"{pr_meta.get('title') or ''}\n{pr_meta.get('body') or ''}",
+        LAYOUT,
     )
     if ctx_block:
         parts.append(ctx_block)

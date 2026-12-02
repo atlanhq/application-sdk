@@ -32,12 +32,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import advisory, baseline, holistic, prompts, surface, trace
-from .agent import AgentLimits, BundleResult, review_bundle, suspect_paths
-from .baseline import PRAdditions
-from .bundle import Bundle, group
-from .config import Config
-from .diff import (
+from reviewer_core import baseline, holistic
+from reviewer_core.baseline import PRAdditions
+from reviewer_core.bundle import Bundle, group
+from reviewer_core.diff import (
     FileDiff,
     Hunk,
     Line,
@@ -47,6 +45,21 @@ from .diff import (
     parse_unified_diff,
     snippet_in_text,
 )
+from reviewer_core.index import Index, Symbol, build_index, index_source
+from reviewer_core.llm import BudgetExhausted, Client, Ledger, LLMError
+from reviewer_core.select import (
+    DEFAULT_MAX_CHANGED_LINES,
+    LARGE_FILES_MAX_CHANGED_LINES,
+    excluded,
+    model_visible,
+    select_files,
+)
+from reviewer_core.tooling import Lookups, parse_args, secret_diff, secret_path
+from reviewer_core.triage import Triage, triage
+
+from . import advisory, prompts, surface
+from .agent import AgentLimits, BundleResult, review_bundle, suspect_paths
+from .config import DEFAULT_EXCLUDE, Config
 from .findings import (
     BLOCKING,
     BODY_KEEP,
@@ -59,19 +72,19 @@ from .findings import (
     quote_stored,
 )
 from .github import GitHub, bot_login
-from .index import Index, Symbol, build_index, index_source
-from .llm import BudgetExhausted, Client, Ledger, LLMError
+from .identity import IDENTITY, LAYOUT, trace
 from .rules import RuleSet
-from .select import (
-    DEFAULT_EXCLUDE,
-    DEFAULT_MAX_CHANGED_LINES,
-    LARGE_FILES_MAX_CHANGED_LINES,
-    excluded,
-    model_visible,
-    select_files,
+from .tools import TOOL_SCHEMAS, Workspace, run_tool
+
+# What lens brings to the shared approach check (`reviewer_core.holistic`).
+APPROACH = holistic.Approach(
+    identity=IDENTITY,
+    system=holistic.system_prompt(
+        profile="", contract="a public contract", public_api=True
+    ),
+    lookups=Lookups(TOOL_SCHEMAS, run_tool),
+    layout=LAYOUT,
 )
-from .tools import Workspace, parse_args, secret_diff, secret_path
-from .triage import Triage, triage
 
 SUMMARY_MARKER = "<!-- lens-summary -->"
 COMMENT_LIMIT = 64_000  # GitHub's cap is 65,536 characters; keep a margin
@@ -736,10 +749,18 @@ def run(
             )
         for path, why in sel.skipped:
             trace.line(f"skipped   {path}: {why}")
+        withheld = res.triage.withheld()
         for reason, paths in res.triage.mechanical.items():
-            trace.line(
-                f"mechanical ({reason}): {', '.join(paths[:10])}{' …' if len(paths) > 10 else ''}"
-            )
+            whole = withheld.get(reason, [])
+            part = [p for p in paths if p not in whole]
+            for label, ps in (
+                ("mechanical, not sent", whole),
+                ("mechanical hunks set aside, the rest reviewed", part),
+            ):
+                if ps:
+                    trace.line(
+                        f"{label} ({reason}): {', '.join(ps[:10])}{' …' if len(ps) > 10 else ''}"
+                    )
         for dup, rep_path in res.triage.duplicate_of.items():
             trace.line(f"duplicate {dup}: same change as {rep_path} (reviewed once)")
         if res.triage.renames:
@@ -921,6 +942,7 @@ def run(
                 ws,
                 full_files if incremental else sel.reviewed,
                 pr_meta,
+                APPROACH,
                 exclude=exclude_patterns(cfg),
             )
             if ac.ran:
@@ -2050,11 +2072,11 @@ def plan_bundles(files: list, cfg: Config, res: RunResult) -> list[Bundle]:  # n
     the lowest-risk bundles set aside, and each skipped file is named in the
     summary. Ordering by risk means that whatever a short budget cuts is the
     least important code, never the credentials path."""
-    bundles = group(files)
+    bundles = group(files, LAYOUT)
     if len(bundles) > cfg.max_bundles:
         total = sum(b.diff_tokens() for b in bundles)
         bigger = min(max(total // cfg.max_bundles + 1, 9000), MAX_REPACK_DIFF_TOKENS)
-        bundles = group(files, max_diff_tokens=bigger, max_files=12)
+        bundles = group(files, LAYOUT, max_diff_tokens=bigger, max_files=12)
     bundles.sort(key=_risk)
     # A file over the token cap is reviewed in parts (`bundle._parts`), and its
     # parts can fall on both sides of the cap: named once, as not reviewed.
@@ -2911,7 +2933,9 @@ def render_summary(res: RunResult) -> str:
     lines.extend(_resolved_section(st))
     lines.extend(_history_section(st))
     t = res.triage
-    mech_files = {p for ps in t.mechanical.values() for p in ps} | set(t.duplicate_of)
+    # Only files with nothing left to review: a file whose mechanical hunk was
+    # set aside and whose real change was reviewed was sent (FND-5316).
+    mech_files = {p for ps in t.withheld().values() for p in ps} | set(t.duplicate_of)
     if mech_files:
         lines.append(
             f"\n<details><summary>{len(mech_files)} file(s) with mechanical changes — "

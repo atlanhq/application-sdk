@@ -40,13 +40,13 @@ from _connector_reviewer_support import (
 )
 from connector_reviewer import gate as gate_mod
 from connector_reviewer import review as review_mod
-from connector_reviewer.diff import (
-    parse_unified_diff,
-)
 from connector_reviewer.findings import Finding, PRState
 from connector_reviewer.review import (
     RunResult,
     run,
+)
+from reviewer_core.diff import (
+    parse_unified_diff,
 )
 
 GATE_H2 = "b" * 40
