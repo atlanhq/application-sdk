@@ -386,6 +386,130 @@ def test_redaction_is_idempotent(text: str) -> None:
     assert redact_secrets(once) == once
 
 
+def _listed_secret_names() -> list[str]:
+    """Every literal name the name-keyed redaction passes match on."""
+    import re
+
+    from application_sdk.errors.base import (
+        _SECRET_HEADER_LINE_RE,
+        _SECRET_HEADER_NAMES,
+        _SECRET_NAMES,
+    )
+
+    names = re.findall(r"[a-z_-]{3,}", _SECRET_NAMES + _SECRET_HEADER_NAMES)
+    header_lines = re.search(
+        r"\(\?:(proxy-authorization[a-z|-]*)\)", _SECRET_HEADER_LINE_RE.pattern
+    )
+    assert header_lines is not None
+    names += header_lines.group(1).split("|")
+    return [n for n in names if n != "a-z"]
+
+
+def test_every_secret_name_contains_a_prefilter_needle() -> None:
+    """``redact_secrets`` skips the name-keyed passes when no needle is in the
+    text, so a listed name without a needle would silently stop being masked."""
+    from application_sdk.errors.base import _SECRET_NAME_NEEDLES
+
+    names = _listed_secret_names()
+    assert len(names) > 30
+    missing = [n for n in names if not any(x in n for x in _SECRET_NAME_NEEDLES)]
+    assert missing == []
+
+
+def _redact_every_pass(text: str) -> str:
+    """``redact_secrets`` with no prefilter: every pass runs on every text."""
+    from application_sdk.errors import base
+
+    text = base._ANSI_ESCAPE_RE.sub("", text)
+    text = base._URL_USERINFO_RE.sub(base._sub_userinfo, text)
+    text = base._URL_QUERY_FRAGMENT_RE.sub(base._sub_query_fragment, text)
+    text = base._QUOTED_SECRET_RE.sub(r"\1***\3", text)
+    text = base._SECRET_HEADER_LINE_RE.sub(r"\1***", text)
+    text = base._BEARER_TOKEN_RE.sub(r"\1***", text)
+    return base._SECRET_PARAM_RE.sub(r"\1***", text)
+
+
+def _clean_traceback(size: int = 4096) -> str:
+    """A traceback with no secret name, ``://`` or ``Bearer`` in it.
+
+    Built from fixed frames rather than a raised exception, so the checkout path
+    (which could hold a needle such as ``auth``) cannot change what it contains.
+    """
+    frame = (
+        '  File "/app/connector/extract/tables.py", line {n}, in fetch_rows\n'
+        "    rows = await self._client.run(query, timeout=self._timeout)\n"
+        "           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^\n"
+    )
+    body = "Traceback (most recent call last):\n"
+    n = 0
+    while len(body) < size:
+        n += 1
+        body += frame.format(n=n)
+    return (body + "ValueError: connection refused while reading table orders")[:size]
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "",
+        "plain message, nothing to mask",
+        "Authorization: Bearer FAKEJWT",
+        "PROXY-AUTHORIZATION: FAKERAW",
+        "Set-Cookie: a=FAKEA; b=FAKEB",
+        "{'X-Api-Key': 'FAKEKEY'}",
+        "PASSWORD='FAKE PW' and Pwd=FAKEPWD",
+        "SecretAccessKey=FAKESAK; AccountKey=FAKEAK",
+        "conn failed: Sig=FAKESIG&SAS_TOKEN=FAKESAS",
+        "bearer FAKEJWT",
+        "BEARER token is invalid",
+        "HTTPS://u:FAKEP@h/p?owner=FAKEO#frag",
+        "abfss://container@account.dfs.core.windows.net/p",
+        "\x1b[31mhttps://u:FAKEP@h\x1b[0m password=FAKEPW",
+        # Non-ASCII: under re.IGNORECASE these case-fold onto ASCII letters
+        # that str.lower() does not produce, so the prefilter must not skip.
+        "pa\u017f\u017fword=FAKEPW",
+        "API_\u212aEY=FAKEKEY",
+        "Cook\u0131e: a=FAKEA",
+        "caf\u00e9 Bearer FAKEJWT",
+    ],
+)
+def test_prefiltered_redaction_matches_every_pass(text: str) -> None:
+    """Skipping passes is an optimisation only: the output is what running
+    every pass gives."""
+    from application_sdk.errors import redact_secrets
+
+    assert redact_secrets(text) == _redact_every_pass(text)
+
+
+def test_prefiltered_redaction_matches_every_pass_on_a_traceback() -> None:
+    from application_sdk.errors import redact_secrets
+
+    text = _clean_traceback()
+    assert redact_secrets(text) == _redact_every_pass(text) == text
+
+
+def test_secret_free_traceback_redacts_in_under_a_tenth_of_every_pass() -> None:
+    """A 4 KB traceback with no secret name, ``://`` or ``Bearer`` in it skips
+    every regex pass. Measured as a ratio in one process (best of several runs)
+    so machine speed cancels out; today it is about 4%."""
+    import time
+
+    from application_sdk.errors import redact_secrets
+
+    text = _clean_traceback()
+
+    def best(fn) -> float:  # type: ignore[no-untyped-def]
+        runs = []
+        for _ in range(7):
+            start = time.perf_counter()
+            for _ in range(20):
+                fn(text)
+            runs.append(time.perf_counter() - start)
+        return min(runs)
+
+    assert best(redact_secrets) < 0.1 * best(_redact_every_pass)
+
+
 # Credential key names the object-store clients use (obstore's S3 / Azure / GCS
 # config, boto, minio, Azure SDKs). Each is suffix-matched, so a prefixed form
 # of a listed name is covered by that name.

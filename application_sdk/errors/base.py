@@ -227,6 +227,31 @@ _QUERY_SEPARATOR_RE = re.compile(r"([&;])")
 # colour code ending in ``m`` glued to ``https://`` defeats the scheme-boundary
 # lookbehind, and a code inside a URL would end the match early.
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+# Substrings, one of which every name in :data:`_SECRET_NAMES`,
+# :data:`_SECRET_HEADER_NAMES` and the :data:`_SECRET_HEADER_LINE_RE` header list
+# contains (``test_every_secret_name_contains_a_prefilter_needle`` checks). A
+# name added to any of those lists must contain one of these, or the passes that
+# key on it are skipped for text that holds only that name.
+_SECRET_NAME_NEEDLES = (
+    "token",
+    "auth",
+    "sig",
+    "pass",
+    "pwd",
+    "secret",
+    "credential",
+    "cookie",
+    "api_key",
+    "apikey",
+    "api-key",
+    "private_key",
+    "access_key",
+    "accesskey",
+    "account_key",
+    "accountkey",
+    "sas_key",
+    "encryption_key",
+)
 
 
 # Query params whose value is kept. An allowlist, so an unknown name is redacted
@@ -315,12 +340,29 @@ def redact_secrets(text: str) -> str:
     """
     if "\x1b" in text:
         text = _ANSI_ESCAPE_RE.sub("", text)
-    text = _URL_USERINFO_RE.sub(_sub_userinfo, text)
-    text = _URL_QUERY_FRAGMENT_RE.sub(_sub_query_fragment, text)
-    text = _QUOTED_SECRET_RE.sub(r"\1***\3", text)
-    text = _SECRET_HEADER_LINE_RE.sub(r"\1***", text)
-    text = _BEARER_TOKEN_RE.sub(r"\1***", text)
-    text = _SECRET_PARAM_RE.sub(r"\1***", text)
+    if "://" in text:
+        text = _URL_USERINFO_RE.sub(_sub_userinfo, text)
+        text = _URL_QUERY_FRAGMENT_RE.sub(_sub_query_fragment, text)
+    # The remaining passes are case-insensitive and key on a literal name, so a
+    # substring scan of the lowered text says whether each can match at all —
+    # about 100x cheaper than the ~80 ns per character a pass costs even when
+    # nothing matches, and most log text (a secret-free traceback) holds no
+    # secret name. Non-ASCII text runs every pass: under ``re.IGNORECASE``
+    # ``ſ``, ``K``, ``ı`` and ``İ`` match ``s``, ``k`` and ``i``, which
+    # ``str.lower()`` does not reproduce, so skipping would change the output.
+    if text.isascii():
+        lowered = text.lower()
+        has_name = any(needle in lowered for needle in _SECRET_NAME_NEEDLES)
+        has_bearer = "bearer" in lowered
+    else:
+        has_name = has_bearer = True
+    if has_name:
+        text = _QUOTED_SECRET_RE.sub(r"\1***\3", text)
+        text = _SECRET_HEADER_LINE_RE.sub(r"\1***", text)
+    if has_bearer:
+        text = _BEARER_TOKEN_RE.sub(r"\1***", text)
+    if has_name:
+        text = _SECRET_PARAM_RE.sub(r"\1***", text)
     return text
 
 
