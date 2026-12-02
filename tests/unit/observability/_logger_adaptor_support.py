@@ -9,7 +9,7 @@ which an imported fixture would make a redefinition.
 """
 
 from collections.abc import Generator
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from unittest import mock
 
 import pytest
@@ -19,25 +19,46 @@ from application_sdk.observability.logger_adaptor import AtlanLoggerAdapter
 
 
 @contextmanager
-def create_logger_adapter() -> Generator[AtlanLoggerAdapter, None, None]:
+def create_logger_adapter(
+    *, store_sink: bool = False
+) -> Generator[AtlanLoggerAdapter, None, None]:
     """Create a logger adapter instance with mocked environment.
 
     This context manager ensures proper setup and cleanup of the logger adapter
     for each test example.
+
+    Args:
+        store_sink: Register the object-store log sink (``_log_sink``) after
+            the console sinks, as production does, without starting its
+            periodic flush, so records stay in the adapter's buffer. When
+            false the ambient ``ENABLE_OBSERVABILITY_STORE_SINK`` decides.
 
     Yields:
         AtlanLoggerAdapter: A configured logger adapter instance.
     """
     # Reset initialization flag to allow fresh sink setup for each test
     AtlanLoggerAdapter._reset_for_testing()
-    with mock.patch.dict(
-        "os.environ",
-        {
-            "LOG_LEVEL": "INFO",
-            "ENABLE_OTLP_LOGS": "false",
-            "OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4317",
-        },
-    ):
+    with ExitStack() as stack:
+        if store_sink:
+            stack.enter_context(
+                mock.patch(
+                    "application_sdk.observability.logger_adaptor.ENABLE_OBSERVABILITY_STORE_SINK",
+                    True,
+                )
+            )
+            stack.enter_context(
+                mock.patch.object(AtlanLoggerAdapter, "_ensure_periodic_flush")
+            )
+        stack.enter_context(
+            mock.patch.dict(
+                "os.environ",
+                {
+                    "LOG_LEVEL": "INFO",
+                    "ENABLE_OTLP_LOGS": "false",
+                    "OTEL_EXPORTER_OTLP_ENDPOINT": "http://localhost:4317",
+                },
+            )
+        )
         try:
             yield AtlanLoggerAdapter("test_logger")
         finally:
