@@ -13,7 +13,9 @@ Stages per bundle (cache-friendly):
   "what did you miss?" appended to the same conversation, half the turn
   budget, stops as soon as it adds nothing.
 
-Bounds, all in code: `max_empty_turns` turns without a tool call end a loop;
+Bounds, all in code: `max_empty_turns` turns without a tool call end a loop
+(a loop that ends with no answer gets one retry of the final turn, and if that
+is empty too the bundle is `unanswered` and the review incomplete);
 the conversation may not pass `context_limit_tokens` (the final turn is
 forced instead of compressing); every call is pre-priced against the PR's $
 ledger (llm.Client) — the real ceiling, whatever the turn budget says.
@@ -34,6 +36,7 @@ from .findings import BLOCKING, Finding
 from .llm import (
     BudgetExhausted,
     Client,
+    Completion,
     ContentRejected,
     FatalRequestError,
     LLMError,
@@ -103,6 +106,12 @@ class BundleResult:
     sources: list[dict[str, Any]] = field(default_factory=list)
     # Set when the model provider refused a request (stop == "refused").
     refusal: dict[str, Any] = field(default_factory=dict)
+    # A loop that ended with no answer got one more final turn (`_retry_final`).
+    retried: bool = False
+    # The bundle ended with no answer at all (`no_answer`), the retry included:
+    # its 0 findings mean no model read it to a conclusion, not that it is
+    # clean, so review.run makes the review incomplete and retries its files.
+    unanswered: bool = False
     # The turn on which the final turn was forced by the context ceiling (its
     # number, 1-based), or 0. Before `SHALLOW_BEFORE_TURN` the bundle had read
     # little past its own diff (`shallow`): its findings are not a full review.
@@ -114,6 +123,16 @@ class BundleResult:
         `SHALLOW_BEFORE_TURN` (FND-5316: a live bundle hit it at turn 3 of 24,
         and the summary called the review complete)."""
         return 0 < self.ceiling_turn < SHALLOW_BEFORE_TURN
+
+
+def no_answer(res: BundleResult) -> bool:
+    """Whether a bundle's loop ended without an answer: on empty turns or a
+    forced final turn, with no code_comment call at any turn and no task_done
+    (task_done alone is an answer: "nothing found"). A failed bundle (budget,
+    error, refusal) is not this: its stop already makes the review incomplete."""
+    return res.stop in ("empty_turns", "final_round") and not res.tool_calls.get(
+        "code_comment"
+    )
 
 
 # ---- prompt manifest -----------------------------------------------------------
@@ -445,6 +464,10 @@ def review_bundle(
                 budget_usd,
             )
             res.second_pass_added = len(raw_comments) - before
+        if no_answer(res):
+            _retry_final(
+                client, ws, bundle, messages, raw_comments, res, limits, budget_usd
+            )
     except BudgetExhausted as e:
         res.stop, res.error = "budget", str(e)
     except ContentRejected as e:
@@ -460,6 +483,7 @@ def review_bundle(
     except LLMError as e:
         res.stop, res.error = "llm_error", str(e)
 
+    res.unanswered = no_answer(res)
     raw = raw_comments[: limits.max_comments]
     placed = [f for f in (place(ws, bundle, c) for c in raw) if f]
     trace.line(
@@ -548,14 +572,7 @@ def _loop(
             estimate_tokens(json.dumps(prompt_view(messages)))
             > limits.context_limit_tokens
         )
-        # This bundle's share of the budget: once spent, it must wrap up (a clean
-        # final turn), not run until the shared cap refuses someone else's call.
-        spent = sum(
-            v
-            for k, v in client.ledger.by_stage.items()
-            if k.endswith(f":{bundle.label}")
-        )
-        broke = budget_usd is not None and spent >= budget_usd * 0.85
+        broke = _share_spent(client, bundle, budget_usd)
         if (turns >= turn_budget or over or broke) and not final:
             final = True
             why = (
@@ -599,51 +616,136 @@ def _loop(
             continue
         empty = 0
         messages.append(assistant_turn(comp))  # carries reasoning items across turns
-        done = False
-        for tc in comp.tool_calls:
-            fn = tc.get("function") or {}
-            name = fn.get("name") or ""
-            args = parse_args(fn.get("arguments") or "")
-            res.tool_calls[name] = res.tool_calls.get(name, 0) + 1
-            if name == "code_comment":
-                items = args.get("comments") or []
-                raw_comments.extend(c for c in items if isinstance(c, dict))
-                reply = "Successfully commented."
-            elif name == "task_done":
-                done = True
-                reply = "OK"
-            elif final:
-                reply = "Unavailable on the final turn: call code_comment or task_done."
-            else:
-                reply = run_tool(ws, name, args)
-            trace.line(
-                f"[{bundle.label}]   → {name}({trace.args_summary(name, args)})"
-                + (
-                    f" ← {len(reply)} chars"
-                    if name not in ("code_comment", "task_done")
-                    else ""
-                )
-            )
-            messages.append(
-                {"role": "tool", "tool_call_id": tc.get("id") or name, "content": reply}
-            )
-            if name not in ("code_comment", "task_done"):
-                res.sources.append(
-                    {
-                        "after_turn": res.turns,
-                        "kind": "tool",
-                        "tool": name,
-                        "args": trace.args_summary(name, args),
-                        "chars": len(reply),
-                        "files": prompt_locations(reply),
-                    }
-                )
+        done = _answer(ws, bundle, comp, messages, raw_comments, res, final=final)
         if done:
             res.stop = "done"
             return
         if final:
             res.stop = "final_round"
             return
+
+
+def _answer(
+    ws: Workspace,
+    bundle: Bundle,
+    comp: Completion,
+    messages: list[dict[str, Any]],
+    raw_comments: list[dict[str, Any]],
+    res: BundleResult,
+    *,
+    final: bool,
+) -> bool:
+    """Run one assistant turn's tool calls and append their replies. On the
+    final turn only code_comment and task_done do anything. Returns whether
+    task_done was called."""
+    done = False
+    for tc in comp.tool_calls:
+        fn = tc.get("function") or {}
+        name = fn.get("name") or ""
+        args = parse_args(fn.get("arguments") or "")
+        res.tool_calls[name] = res.tool_calls.get(name, 0) + 1
+        if name == "code_comment":
+            items = args.get("comments") or []
+            raw_comments.extend(c for c in items if isinstance(c, dict))
+            reply = "Successfully commented."
+        elif name == "task_done":
+            done = True
+            reply = "OK"
+        elif final:
+            reply = "Unavailable on the final turn: call code_comment or task_done."
+        else:
+            reply = run_tool(ws, name, args)
+        trace.line(
+            f"[{bundle.label}]   → {name}({trace.args_summary(name, args)})"
+            + (
+                f" ← {len(reply)} chars"
+                if name not in ("code_comment", "task_done")
+                else ""
+            )
+        )
+        messages.append(
+            {"role": "tool", "tool_call_id": tc.get("id") or name, "content": reply}
+        )
+        if name not in ("code_comment", "task_done"):
+            res.sources.append(
+                {
+                    "after_turn": res.turns,
+                    "kind": "tool",
+                    "tool": name,
+                    "args": trace.args_summary(name, args),
+                    "chars": len(reply),
+                    "files": prompt_locations(reply),
+                }
+            )
+    return done
+
+
+def _share_spent(client: Client, bundle: Bundle, budget_usd: float | None) -> bool:
+    """Whether this bundle has spent its share of the budget. Once it has, it
+    must wrap up (a clean final turn), not run until the shared cap refuses
+    someone else's call."""
+    spent = sum(
+        v for k, v in client.ledger.by_stage.items() if k.endswith(f":{bundle.label}")
+    )
+    return budget_usd is not None and spent >= budget_usd * 0.85
+
+
+def _retry_final(
+    client: Client,
+    ws: Workspace,
+    bundle: Bundle,
+    messages: list[dict[str, Any]],
+    raw_comments: list[dict[str, Any]],
+    res: BundleResult,
+    limits: AgentLimits,
+    budget_usd: float | None = None,
+) -> None:
+    """One more final turn for a bundle whose loop ended without an answer
+    (`no_answer`): a message that asks for the answer, not more analysis, with
+    a tool call required. Ported from connector-reviewer, where the cause seen
+    in replays is a turn whose whole output budget went to reasoning; a
+    degraded gateway returning empty completions, or a model answering in
+    prose, ends the same way. Leaves `stop` as it is when the retry is empty
+    too, or cannot be made (a refused reservation or a failed call): the
+    bundle then ends `unanswered`. Not made once the bundle has spent its
+    share of the budget (`_share_spent`): a full-size retry there could take
+    the run-wide headroom a sibling bundle's next call needs, and leaving
+    this bundle `unanswered` already keeps it from being approved."""
+    if _share_spent(client, bundle, budget_usd):
+        trace.line(
+            f"[{bundle.label}] bundle ended without an answer; no retry: "
+            "it has spent its share of the budget"
+        )
+        return
+    res.retried = True
+    trace.line(
+        f"[{bundle.label}] bundle ended without an answer: one retry of the final turn"
+    )
+    messages.append({"role": "user", "content": prompts.RETRY_FINAL})
+    try:
+        comp = client.complete(
+            f"review:{bundle.label}",
+            messages,
+            max_tokens=limits.review_max_tokens,
+            tools=TOOL_SCHEMAS,
+            tool_choice="required",
+            cache_key="lens-review",
+        )
+    except (BudgetExhausted, LLMError) as e:
+        trace.line(f"[{bundle.label}]   retry not made: {trace.short(str(e), 140)}")
+        return
+    res.turns += 1
+    u = comp.usage or {}
+    trace.line(
+        f"[{bundle.label}] retry turn: {len(comp.tool_calls)} tool call(s), "
+        f"reasoning={u.get('reasoning_tokens', 0)} out={u.get('completion_tokens', 0)} ${comp.cost:.5f}"
+    )
+    if not comp.tool_calls:
+        trace.line(f"[{bundle.label}]   no tool call on the retry either")
+        return
+    messages.append(assistant_turn(comp))
+    done = _answer(ws, bundle, comp, messages, raw_comments, res, final=True)
+    res.stop = "done" if done else "final_round"
 
 
 def _reflect(
