@@ -615,7 +615,7 @@ class NdjsonValidator:
                 try:
                     record = orjson.loads(raw)
                 except orjson.JSONDecodeError as exc:
-                    report.failures.append(
+                    report.add_failure(
                         ArtifactValidationFailure(
                             kind="undecodable",
                             file=file_path,
@@ -626,7 +626,7 @@ class NdjsonValidator:
                     continue
 
                 if not isinstance(record, dict):
-                    report.failures.append(
+                    report.add_failure(
                         ArtifactValidationFailure(
                             # ``actual`` is left unset on purpose: the shared
                             # renderer pairs it with ``expected`` as "declared X,
@@ -644,9 +644,9 @@ class NdjsonValidator:
                     )
                     continue
 
-                before = len(report.failures)
+                before = report.failure_count
                 self._check_record(record, checks, file_path, line_no, report)
-                if len(report.failures) == before:
+                if report.failure_count == before:
                     report.passed += 1
         except OSError as exc:
             # The artifact turned out not to be readable after all. That is an
@@ -718,7 +718,7 @@ class NdjsonValidator:
 
         A record can break on several fields at once, which is why this appends
         rather than returning at the first problem: the report's ``failed`` counts
-        records and ``len(failures)`` counts problems, and collapsing them would
+        records and ``failure_count`` counts problems, and collapsing them would
         lose which fields to go and fix.
         """
         for check in checks:
@@ -730,7 +730,7 @@ class NdjsonValidator:
             value = _resolve(record, check.parts)
             if value is _MISSING:
                 if check.required:
-                    report.failures.append(
+                    report.add_failure(
                         ArtifactValidationFailure(
                             kind="missing",
                             field=check.path,
@@ -747,7 +747,7 @@ class NdjsonValidator:
             # A JSON null satisfies every declared type — see the class docstring.
             if value is None or check.checker is None or check.checker(value):
                 continue
-            report.failures.append(
+            report.add_failure(
                 ArtifactValidationFailure(
                     kind="type_mismatch",
                     field=check.path,
@@ -775,14 +775,14 @@ class NdjsonValidator:
         At most one failure per declaration per record, naming the first offending
         element. A record whose 10k-element array is uniformly wrong is one defect
         to go and fix, and emitting 10k rows of it would bury every other field in
-        the report while making ``len(failures)`` mean something different here than
+        the report while making the failure count mean something different here than
         it does on every other path.
         """
         fan = _resolve_fan_out(record, check.steps, required=check.required)
 
         if fan.failure == _FAN_NOT_A_LIST:
             trace = _trace_fan_out(record, check.steps, required=check.required)
-            report.failures.append(
+            report.add_failure(
                 ArtifactValidationFailure(
                     kind="type_mismatch",
                     field=check.path,
@@ -799,7 +799,7 @@ class NdjsonValidator:
 
         if fan.failure == _FAN_MISSING:
             trace = _trace_fan_out(record, check.steps, required=check.required)
-            report.failures.append(
+            report.add_failure(
                 ArtifactValidationFailure(
                     kind="missing",
                     field=check.path,
@@ -824,7 +824,7 @@ class NdjsonValidator:
                 continue
             trace = _trace_fan_out(record, check.steps, required=check.required)
             where = trace.labels[index] if index < len(trace.labels) else check.path
-            report.failures.append(
+            report.add_failure(
                 ArtifactValidationFailure(
                     kind="type_mismatch",
                     field=check.path,
