@@ -19,6 +19,7 @@ import subprocess
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
+import _baseline_gate
 import check_pyright_baseline as cpb
 import check_uv_lock
 import pytest
@@ -89,7 +90,10 @@ def _drive_pyright(
         )
 
     # The base carries no baseline file: the commit is readable, the file absent.
-    assert cpb.read_base_baseline(base, BASELINE_REL, git) is None
+    assert (
+        _baseline_gate.read_base_baseline(base, BASELINE_REL, cpb.parse_baseline, git)
+        is None
+    )
     return ran
 
 
@@ -197,8 +201,8 @@ def test_pyright_unknown_depth_fetches_nothing_and_fails_closed(
             ["git", *cmd], cwd=clone, capture_output=True, text=True, check=False
         )
 
-    with pytest.raises(cpb.BaseRevisionError, match="shallow"):
-        cpb.read_base_baseline(base, BASELINE_REL, git)
+    with pytest.raises(_baseline_gate.BaseRevisionError, match="shallow"):
+        _baseline_gate.read_base_baseline(base, BASELINE_REL, cpb.parse_baseline, git)
     assert _fetches(ran) == []
 
 
