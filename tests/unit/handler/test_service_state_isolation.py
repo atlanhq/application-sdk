@@ -9,7 +9,8 @@ check that each one's routes read only its own.
 
 from __future__ import annotations
 
-from unittest.mock import AsyncMock, patch
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import orjson
 from fastapi.testclient import TestClient
@@ -83,6 +84,21 @@ class TestTwoServicesInOneProcess:
         assert len(store_a.list().collect()) == 1
         assert store_b.list().collect() == []
 
+    def test_an_upload_lands_only_in_its_own_store(self) -> None:
+        store_a, store_b = MemoryStore(), MemoryStore()
+        app_a = create_app_handler_service(
+            _TestHandler(), app_name="svc-a", storage=store_a
+        )
+        create_app_handler_service(_TestHandler(), app_name="svc-b", storage=store_b)
+
+        response = TestClient(app_a).post(
+            "/workflows/v1/file", files={"file": ("a.csv", b"x,y\n")}
+        )
+
+        assert response.status_code == 200, response.text
+        assert store_a.list().collect() != []
+        assert store_b.list().collect() == []
+
     async def test_each_service_builds_its_own_temporal_client(self) -> None:
         app_a = create_app_handler_service(
             _TestHandler(),
@@ -113,3 +129,39 @@ class TestTwoServicesInOneProcess:
             ("temporal-a:7233", "ns-a"),
             ("temporal-b:7233", "ns-b"),
         ]
+
+
+class TestServiceShutdown:
+    def test_shutdown_stops_the_token_refresher_and_drops_the_client(self) -> None:
+        """A service that stops while the process runs on must not leave its
+        Temporal auth refresher running: its lifespan shuts the manager down."""
+        app = create_app_handler_service(
+            _TestHandler(), app_name="svc", temporal_host="temporal:7233"
+        )
+        state = _service_state(app)
+        auth_manager = MagicMock()
+        auth_manager.shutdown = AsyncMock()
+        connection = SimpleNamespace(client=object(), auth_manager=auth_manager)
+
+        with (
+            patch(
+                "application_sdk.execution._temporal.auth.connect_temporal_with_auth",
+                new=AsyncMock(return_value=connection),
+            ),
+            TestClient(app) as client,
+        ):
+            client.portal.call(_get_temporal_client, state)
+            assert state.auth_manager is auth_manager
+            auth_manager.shutdown.assert_not_awaited()
+
+        auth_manager.shutdown.assert_awaited_once()
+        assert state.temporal_client is None
+        assert state.auth_manager is None
+
+    def test_shutdown_without_a_client_is_a_no_op(self) -> None:
+        app = create_app_handler_service(_TestHandler(), app_name="svc")
+
+        with TestClient(app) as client:
+            assert client.get("/health").status_code == 200
+
+        assert _service_state(app).temporal_client is None

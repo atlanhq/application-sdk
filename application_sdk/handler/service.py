@@ -34,7 +34,8 @@ import inspect
 import json
 import os
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -444,6 +445,17 @@ class _HandlerServiceState:
 
 #: The ``app.state`` attribute holding the service's :class:`_HandlerServiceState`.
 _SERVICE_STATE_ATTR = "handler_service"
+
+
+async def _close_service_state(state: _HandlerServiceState) -> None:
+    """Release what *state* built lazily: stop its token-refresh task and drop
+    its Temporal client, so a service that stops while the process runs on
+    leaves no task behind. A later workflow route connects again."""
+    auth_manager = state.auth_manager
+    state.auth_manager = None
+    state.temporal_client = None
+    if auth_manager is not None:
+        await auth_manager.shutdown()
 
 
 def _service_state(app: FastAPI) -> _HandlerServiceState:
@@ -1328,11 +1340,8 @@ def create_app_handler_service(
     # FastAPIInstrumentor below; FastAPI's native middleware defers to it.
     fastapi_telemetry: TelemetryConfig = {"auto_configure": False}
 
+    mcp_lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None
     if ENABLE_MCP and app_name:
-        from contextlib import (  # noqa: PLC0415 — cold path: lifespan setup, only when MCP enabled
-            asynccontextmanager,
-        )
-
         try:
             from application_sdk.server.mcp import (  # noqa: PLC0415 — cold path: only when ENABLE_MCP set
                 MCPServer,
@@ -1363,27 +1372,36 @@ def create_app_handler_service(
         _mcp_server = MCPServer(application_name=app_name)
 
         @asynccontextmanager
-        async def _mcp_lifespan(fastapi_app: FastAPI):
+        async def _mcp_lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
             await _mcp_server.register_tools_from_registry(app_name)
             mcp_http = _mcp_server.server.http_app()
             async with mcp_http.lifespan(mcp_http):
                 fastapi_app.mount("", mcp_http)
                 yield
 
-        app = FastAPI(
-            title=title,
-            description=description,
-            version=version,
-            lifespan=_mcp_lifespan,
-            telemetry=fastapi_telemetry,
-        )
-    else:
-        app = FastAPI(
-            title=title,
-            description=description,
-            version=version,
-            telemetry=fastapi_telemetry,
-        )
+        mcp_lifespan = _mcp_lifespan
+
+    @asynccontextmanager
+    async def _lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
+        # The service owns its Temporal client and token-refresh task, so it
+        # stops them when it stops: a process that serves several apps, or
+        # removes one, must not keep a refresher running per removed service.
+        try:
+            if mcp_lifespan is None:
+                yield
+            else:
+                async with mcp_lifespan(fastapi_app):
+                    yield
+        finally:
+            await _close_service_state(state)
+
+    app = FastAPI(
+        title=title,
+        description=description,
+        version=version,
+        lifespan=_lifespan,
+        telemetry=fastapi_telemetry,
+    )
 
     from opentelemetry.instrumentation.fastapi import (  # noqa: PLC0415 — cold path: FastAPI instrumentor wired at app creation
         FastAPIInstrumentor,
