@@ -157,8 +157,9 @@ class LineageReason:
     description: ClassVar[str] = ""
     customer_message: ClassVar[str | None] = None
     funnel: ClassVar[str | None] = None
-    """Overrides the category's funnel bucket with a ``FunnelBucket`` (see ``_funnel.py``);
-    ``""`` means no bucket."""
+    """Overrides the category's funnel bucket with a ``FunnelBucket`` code (see
+    ``_funnel.py``); ``""`` means no bucket. Provisional: the codes are private
+    until the funnel stages are calibrated (ADR-0024)."""
 
     def __new__(cls, *args: object, **kwargs: object) -> LineageReason:
         raise TypeError(
