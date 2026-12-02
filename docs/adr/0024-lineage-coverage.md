@@ -323,6 +323,11 @@ internal run every `VALID` asset was relationship lineage, and every cross-sourc
   `attributes`, or a guid) or carries a lookup ref. The same holds for a `ColumnProcess`. The row
   carries the count as `concreteInputCount`.
 * A relationship with no Process is not lineage (see "Lineage kinds").
+* A Process an app writes from a container to its children because the customer asked for it (the
+  first app's include-workbook-lineage setting: workbook to worksheet) counts as lineage, like any
+  other Process. The customer chose to see it in the graph. A child whose own lineage failed then
+  reads `VALID`; the failure stays on the row (`failedAttempts`), and the run row records the
+  setting so a reader can tell such runs apart.
 * A `PENDING` asset that has lineage besides its refs says so on its row (`otherLineage`), so a
   settler working from rows can apply the same rule as `settle`: when every ref misses it is
   `INVALID`, not `MISSING`, and when every ref was not expected to resolve it is `VALID`, not
@@ -366,13 +371,6 @@ internal run every `VALID` asset was relationship lineage, and every cross-sourc
 4. A whole phase failing (Power BI's report-definition step catches one exception for all of it)
    used to surface as `UNINSTRUMENTED_PATH`. Each asset in it can now carry `EDGE_BUILD_FAILED`.
    Is a run-level flag also needed?
-5. A Process that only restates hierarchy. An app setting can make an app write a Process from a
-   container to its children (the first app writes workbook to worksheet when a setting is on). A
-   child whose own lineage failed then reads `VALID`, because it has a Process; the failure stays
-   on the row (`failedAttempts`) but not in the verdict. Not changed here. Proposed: when an
-   asset's only inputs are its own container and a failure was recorded for it, the verdict is
-   `INVALID` with the recorded reason. That needs the input types on the row, and has not been
-   run on real data (the test tenant has the setting off).
 
 ## Not in this spike
 
