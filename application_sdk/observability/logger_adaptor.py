@@ -1744,7 +1744,7 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
                 # the console before the caller continues. Async callers skip
                 # this: the writer thread drains the queue without help, and
                 # waiting would stall the loop, which is what FND-4075 removed.
-                flush_console_logs(_CONSOLE_FLUSH_TIMEOUT_SECONDS)
+                flush_console_logs(timeout_seconds=_CONSOLE_FLUSH_TIMEOUT_SECONDS)
         except Exception:
             self_failure_logger.warning("Error during sync flush", exc_info=True)
 
@@ -1959,14 +1959,16 @@ _otlp_flusher: threading.Thread | None = None
 _otlp_flusher_lock = threading.Lock()
 
 
-def flush_otlp_logs(timeout_millis: int = 5000) -> None:
+def flush_otlp_logs(
+    timeout_millis: int | None = None, *, timeout_seconds: float = 5.0
+) -> None:
     """Force-flush any buffered OTLP log records (CNCT-107).
 
     Drains the BatchLogRecordProcessor queue so records emitted in the last
     ``OTEL_BATCH_DELAY_MS`` window reach the collector. Safe to call from
     shutdown paths; a no-op when OTLP export is disabled.
 
-    Returns within ``timeout_millis``. ``BatchProcessor.force_flush`` ignores
+    Returns within ``timeout_seconds``. ``BatchProcessor.force_flush`` ignores
     its timeout (opentelemetry-python#4568) and exports until the queue is
     empty, which against a dead collector costs one exporter timeout per
     batch. The flush runs on a daemon thread and is abandoned at the bound;
@@ -1977,7 +1979,24 @@ def flush_otlp_logs(timeout_millis: int = 5000) -> None:
     new one only if it finished; otherwise the running flush is already
     draining the queue, and this call returns at the bound without adding a
     thread.
+
+    Args:
+        timeout_millis: Deprecated: pass ``timeout_seconds``. The bound in
+            milliseconds; when passed, it is used in place of
+            ``timeout_seconds``. A positional value is read as this parameter,
+            so ``flush_otlp_logs(5)`` still waits 5 ms until it is removed.
+        timeout_seconds: The bound, in seconds, like ``flush_console_logs``.
     """
+    if timeout_millis is not None:
+        _deprecation.warn_deprecated(
+            "flush_otlp_logs(timeout_millis=...)",
+            "flush_otlp_logs(timeout_seconds=...)",
+            "4.0.0",
+            note="timeout_seconds is in seconds, timeout_millis was in milliseconds",
+        )
+        timeout_seconds = timeout_millis / 1000
+    # The OTel SDK's force_flush takes milliseconds.
+    force_flush_millis = int(timeout_seconds * 1000)
     providers = [
         adapter.logger_provider
         for adapter in list(_logger_instances.values())
@@ -1989,7 +2008,7 @@ def flush_otlp_logs(timeout_millis: int = 5000) -> None:
     def _flush() -> None:
         for provider in providers:
             try:
-                provider.force_flush(timeout_millis=timeout_millis)
+                provider.force_flush(timeout_millis=force_flush_millis)
             except Exception:  # noqa: S110, BLE001 — teardown-only; losing the tail beats crashing shutdown; best-effort shutdown drain; a failed flush must never break shutdown
                 pass
 
@@ -2008,7 +2027,7 @@ def flush_otlp_logs(timeout_millis: int = 5000) -> None:
             current.start()
             return current, True
 
-    deadline = time.monotonic() + timeout_millis / 1000
+    deadline = time.monotonic() + timeout_seconds
     flusher, started = _current_or_new()
     flusher.join(max(0.0, deadline - time.monotonic()))
     if started or flusher.is_alive():
