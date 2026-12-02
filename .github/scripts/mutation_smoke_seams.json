@@ -188,6 +188,26 @@
       "why": "The HTTP start route must stamp the correlation memo, or the run cannot be joined to its request"
     },
     {
+      "id": "handler-body-declared-length",
+      "file": "application_sdk/handler/object_routes.py",
+      "old": "                if declared is not None and declared > limit:\n",
+      "new": "                if False:\n",
+      "tests": [
+        "tests/unit/handler/test_request_body_limit.py"
+      ],
+      "why": "FND-5670: a declared Content-Length over the route's cap must be refused before the body is read (FND-5214)"
+    },
+    {
+      "id": "handler-body-streamed-limit",
+      "file": "application_sdk/handler/object_routes.py",
+      "old": "                if received > limit:\n",
+      "new": "                if received > limit * 2:\n",
+      "tests": [
+        "tests/unit/handler/test_request_body_limit.py"
+      ],
+      "why": "FND-5670: a streamed body must be refused at limit + 1 byte, not some multiple of the cap (FND-5214)"
+    },
+    {
       "id": "backend-start-retry-policy",
       "file": "application_sdk/execution/_temporal/backend.py",
       "old": "retry_policy=_to_temporal_retry_policy(retry_policy),\n            memo=",
