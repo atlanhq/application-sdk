@@ -100,18 +100,49 @@ def _spill_then_hang(path, source, **kwargs):
 
 def _spill_then_finish(path, source, **kwargs):
     # A scan whose caller is cancelled mid-run: it opens and closes its stores
-    # as a real referential pass does, a few seconds after the parent stopped
-    # waiting, and returns normally.
+    # as a real referential pass does, after the parent stopped waiting, and
+    # returns normally. It holds its stores until the test writes the release
+    # file (after the cancel), so the test decides when the scan finishes
+    # rather than racing a fixed sleep. The deadline only stops a broken test
+    # from leaving the child running for good.
     from application_sdk.common.spillable_dict import SpillableDict
     from application_sdk.validation import ArtifactValidationReport
 
     stores = [SpillableDict(), SpillableDict()]
     ready = Path(path).parent / "spill_dirs.json"
     ready.write_text(json.dumps([store._temp_dir for store in stores]))
-    time.sleep(3)
+    release = Path(path).parent / "release"
+    deadline = time.monotonic() + 60
+    while not release.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
     for store in stores:
         store.close()
     return ArtifactValidationReport.absent(reason="test")
+
+
+def _warm_child(path, source, **kwargs):
+    # A throwaway scan that leaves a pool child warm: the spawn, the SDK import
+    # and rocksdict's load are paid here, so a timed call after it reaches its
+    # body in well under a second.
+    from application_sdk.common.spillable_dict import SpillableDict
+    from application_sdk.validation import ArtifactValidationReport
+
+    SpillableDict().close()
+    return ArtifactValidationReport.absent(reason="warm-up")
+
+
+async def _warm_isolation_pool(base: Path) -> None:
+    """Leave the validation pool with a warm, idle child.
+
+    The next call reuses it: a spawn pool starts a new child only when none is
+    idle, and an idle pool is kept for FAULT_ISOLATION_IDLE_SECONDS (30 s).
+    """
+    with (
+        patch.object(base_module, "logger") as logger,
+        patch("application_sdk.validation.validate_artifact", _warm_child),
+    ):
+        await _warn_on_invalid_transformed_assets(str(base), APP)
+    assert "produced no counts" in logger.warning.call_args.args[0]
 
 
 def _absent_report(path, source, **kwargs):
@@ -556,14 +587,15 @@ class TestWarnOnInvalidTransformedAssets:
         data = tmp_path / "data"
         _valid_hierarchy(data)
         scratch = tmp_path / "sdk-tmp"
-        with patch.object(base_module, "logger") as logger:
+        with patch("application_sdk.constants.TEMPORARY_PATH", str(scratch)):
+            # The timeout below must outlast the child opening both stores. A
+            # cold spawn can take seconds, so a timeout sized for it would be
+            # waited out in full on every run; warm the child first instead.
+            await _warm_isolation_pool(data)
             with (
+                patch.object(base_module, "logger") as logger,
                 patch("application_sdk.validation.validate_artifact", _spill_then_hang),
-                patch("application_sdk.constants.TEMPORARY_PATH", str(scratch)),
-                # Long enough for a cold spawn to open both stores first.
-                patch(
-                    "application_sdk.constants.VALIDATE_ASSETS_TIMEOUT_SECONDS", 10.0
-                ),
+                patch("application_sdk.constants.VALIDATE_ASSETS_TIMEOUT_SECONDS", 1.5),
             ):
                 await _warn_on_invalid_transformed_assets(str(data), APP)
             assert "timed out" in logger.warning.call_args.args[0]
@@ -601,6 +633,10 @@ class TestWarnOnInvalidTransformedAssets:
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
+        # The child is still holding its stores, so the dir is still there:
+        # the cancelled parent removed nothing. Now let the scan finish.
+        assert list(scratch.glob("atlan_validation_spill_*"))
+        (data / "release").write_text("")
         deadline = time.monotonic() + 30
         while list(scratch.glob("atlan_validation_spill_*")):
             assert time.monotonic() < deadline, "cancelled scan left its spill dir"
