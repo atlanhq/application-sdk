@@ -151,6 +151,46 @@ class TestBaseWorktree:
                 pytest.fail("the body must not run")
 
 
+class TestRunRuff:
+    """A ruff that cannot run must fail closed, never read as an empty report."""
+
+    def test_returns_the_report(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        seen: list[list[str]] = []
+
+        def run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+            seen.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "[]", "")
+
+        monkeypatch.setattr(bg.subprocess, "run", run)
+        assert bg.run_ruff(Path("."), ["--select=X", "src"]) == "[]"
+        assert {"--isolated", "--ignore-noqa", "--exit-zero"} <= set(seen[0])
+        assert seen[0][-2:] == ["--select=X", "src"]
+
+    @pytest.mark.parametrize(
+        "error",
+        [OSError("no ruff"), subprocess.TimeoutExpired(["ruff"], bg.RUFF_TIMEOUT_S)],
+    )
+    def test_ruff_that_cannot_run_raises(
+        self, monkeypatch: pytest.MonkeyPatch, error: Exception
+    ) -> None:
+        def run(*_a: object, **_k: object) -> subprocess.CompletedProcess[str]:
+            raise error
+
+        monkeypatch.setattr(bg.subprocess, "run", run)
+        with pytest.raises(bg.RuffRunError, match="could not run ruff"):
+            bg.run_ruff(Path("."), [])
+
+    def test_non_zero_exit_raises_even_with_an_empty_report(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        def run(cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
+            return subprocess.CompletedProcess(cmd, 2, "[]", "bad flag")
+
+        monkeypatch.setattr(bg.subprocess, "run", run)
+        with pytest.raises(bg.RuffRunError, match="ruff exited 2: bad flag"):
+            bg.run_ruff(Path("."), [])
+
+
 class TestRuffFindings:
     def test_entries(self) -> None:
         assert bg.ruff_findings('[{"code": "X"}]') == [{"code": "X"}]
