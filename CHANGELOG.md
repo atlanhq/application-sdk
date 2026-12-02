@@ -2,6 +2,71 @@
 
 Releases from earlier major versions are archived in [docs/changelog/](https://github.com/atlanhq/application-sdk/tree/main/docs/changelog), one file per major.
 
+## v3.62.0 (December 02, 2026)
+
+Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.61.0...v3.62.0
+
+### Features
+
+- take the flush_otlp_logs and flush_console_logs bounds in seconds as timeout_seconds [FND-5639] (#5342) (by @cmgrote in [9454f21](https://github.com/atlanhq/application-sdk/commit/9454f21))
+
+### Bug Fixes
+
+- an SDR secret-store access denial is the customer's config failure, not a retryable outage (#5279) (by @connectivity-ai[bot] in [03b46f4](https://github.com/atlanhq/application-sdk/commit/03b46f4))
+- run the result decode check before FileReferences are uploaded [FND-5629] (#5285) (by @cmgrote in [f2056ca](https://github.com/atlanhq/application-sdk/commit/f2056ca))
+- write a float NaN or Infinity in raw JSONL as text, not null [FND-5627] (#5284) (by @cmgrote in [2ba8e17](https://github.com/atlanhq/application-sdk/commit/2ba8e17))
+- refuse a sync @entrypoint and a duplicate entry-point name at class definition [FND-5626] (#5282) (by @cmgrote in [a1c6b92](https://github.com/atlanhq/application-sdk/commit/a1c6b92))
+- one dot-segment rule for every caller-supplied path field [FND-5630] (#5290) (by @cmgrote in [e64a276](https://github.com/atlanhq/application-sdk/commit/e64a276))
+- keep NaN and Infinity in nested models across Temporal [FND-5628] (#5283) (by @cmgrote in [b60173a](https://github.com/atlanhq/application-sdk/commit/b60173a))
+- keep argo-artifacts/ current-state out of cleanup_storage [FND-5625] (#5294) (by @cmgrote in [81407a9](https://github.com/atlanhq/application-sdk/commit/81407a9))
+- download an uploaded file into a run-owned private dir that retries resume in and cleanup removes [FND-5624] (#5295) (by @cmgrote in [9a6262d](https://github.com/atlanhq/application-sdk/commit/9a6262d))
+- run the app's preflight gate and one workflow attempt in the integration kit [FND-5677] (#5287) (by @cmgrote in [d8bd74e](https://github.com/atlanhq/application-sdk/commit/d8bd74e))
+- keep at most 25 sample failures in an artifact validation report and count the rest by kind [FND-5657] (#5312) (by @cmgrote in [669b217](https://github.com/atlanhq/application-sdk/commit/669b217))
+- restore the DAPR_* env vars and remove the generated components dir when daprd fails to spawn [FND-5663] (#5314) (by @cmgrote in [d406cdb](https://github.com/atlanhq/application-sdk/commit/d406cdb))
+- hand logger.error() flushes from worker threads to the observability loop, coalesced, instead of a blocking upload per call [FND-5656] (#5313) (by @cmgrote in [8267318](https://github.com/atlanhq/application-sdk/commit/8267318))
+- read the credential_files base from TEMPORARY_PATH at call time so the test redirect moves it [FND-5654] (#5321) (by @cmgrote in [c5036e6](https://github.com/atlanhq/application-sdk/commit/c5036e6))
+- stop counting the console format's display strings as dropped log fields [FND-5658] (#5326) (by @cmgrote in [65290aa](https://github.com/atlanhq/application-sdk/commit/65290aa))
+- read ATLAN_MAX_NO_PROGRESS_SECONDS through one parser, so the watchdog and the storage lock-wait cap agree on 1200.0, 0 and negative values [FND-5642] (#5327) (by @cmgrote in [cc5682c](https://github.com/atlanhq/application-sdk/commit/cc5682c))
+- keep config, stores and the Temporal client per handler service, so a second service no longer rewires the first [FND-5652] (#5322) (by @cmgrote in [e97821d](https://github.com/atlanhq/application-sdk/commit/e97821d))
+- mask a secret name the same way in log lines, the failure envelope and input summaries [FND-5641] (#5331) (by @cmgrote in [15b261d](https://github.com/atlanhq/application-sdk/commit/15b261d))
+- name the raised AppError leaf in Raises sections that still promised a builtin [FND-5636] (#5340) (by @cmgrote in [6255973](https://github.com/atlanhq/application-sdk/commit/6255973))
+- FND-5759 resolve an unmatched configmap id through the requested entrypoint (#5336) (by @sachi-atlan in [1c06f0a](https://github.com/atlanhq/application-sdk/commit/1c06f0a))
+
+### Performance
+
+- raise the log and metrics batch size defaults to 2000 so the flush interval decides at normal volume [FND-5660] (#5311) (by @cmgrote in [830be06](https://github.com/atlanhq/application-sdk/commit/830be06))
+- skip the redaction passes that cannot match, so a secret-free traceback is redacted in about 4% of the time [FND-5659] (#5323) (by @cmgrote in [ee2279f](https://github.com/atlanhq/application-sdk/commit/ee2279f))
+
+### Refactoring
+
+- import the storage task helpers at module scope and patch them where _app_tasks uses them [FND-5655] (#5332) (by @cmgrote in [c5857b6](https://github.com/atlanhq/application-sdk/commit/c5857b6))
+
+### Chores
+
+- lock file maintenance (#5274) (by @renovate[bot] in [45d4c0d](https://github.com/atlanhq/application-sdk/commit/45d4c0d))
+- update linear/linear-release-action action to v0.18.3 (#5292) (by @renovate[bot] in [969e891](https://github.com/atlanhq/application-sdk/commit/969e891))
+- update sigstore/cosign-installer action to v4.1.4 (#5297) (by @renovate[bot] in [862d302](https://github.com/atlanhq/application-sdk/commit/862d302))
+- update dependency astral-sh/uv to v0.13.10 (#5300) (by @renovate[bot] in [e174e59](https://github.com/atlanhq/application-sdk/commit/e174e59))
+- make audit-consumers reuse peer clones next to application-sdk, falling back to /tmp clones [FND-5702] (#5303) (by @cmgrote in [0aa4101](https://github.com/atlanhq/application-sdk/commit/0aa4101))
+- hold every test root to the 1,500-line and wall-clock guards, and split the two reviewer test modules by area [FND-5651] (#5302) (by @cmgrote in [ade41bc](https://github.com/atlanhq/application-sdk/commit/ade41bc))
+- kill the four correlation-ID propagation mutations in the log interceptor [FND-5672] (#5310) (by @cmgrote in [3d5049f](https://github.com/atlanhq/application-sdk/commit/3d5049f))
+- fail when the direct event-ingress client drops TLS verification or the lock retry interval is hard-coded [FND-5673] (#5309) (by @cmgrote in [9534f38](https://github.com/atlanhq/application-sdk/commit/9534f38))
+- pin SqlApp's connection qualified name and source tag prefix [FND-5674] (#5307) (by @cmgrote in [eecc0b6](https://github.com/atlanhq/application-sdk/commit/eecc0b6))
+- pin the request-body cap at its edge so a doubled limit or a dropped Content-Length check fails [FND-5670] (#5306) (by @cmgrote in [e09ac48](https://github.com/atlanhq/application-sdk/commit/e09ac48))
+- run_codemods collects files when the app sits under a dot-directory [FND-5662] (#5315) (by @cmgrote in [3d3ec23](https://github.com/atlanhq/application-sdk/commit/3d3ec23))
+- pin vault-outage propagation, agent typed section, Dapr client close and secret-store lookups as must-kill mutations [FND-5671] (#5308) (by @cmgrote in [90f363d](https://github.com/atlanhq/application-sdk/commit/90f363d))
+- warm the isolation child before the killed-scan timeout and release the cancelled scan on a file, not a 3 s sleep [FND-5665] (#5316) (by @cmgrote in [dca28bc](https://github.com/atlanhq/application-sdk/commit/dca28bc))
+- delete fixtures and support helpers nothing uses, and fail on new ones [FND-5667] (#5317) (by @cmgrote in [357d6c6](https://github.com/atlanhq/application-sdk/commit/357d6c6))
+- preload pyatlan.client.aio so a Pytester test that runs first cannot purge the open_lineage models [FND-5669] (#5324) (by @cmgrote in [149b911](https://github.com/atlanhq/application-sdk/commit/149b911))
+- declare category, audience and retryability on multi-parent AppError leaves instead of inheriting them from base order [FND-5653] (#5320) (by @cmgrote in [552aaed](https://github.com/atlanhq/application-sdk/commit/552aaed))
+- lock file maintenance (#5293) (by @renovate[bot] in [115506a](https://github.com/atlanhq/application-sdk/commit/115506a))
+- keep anchored or tagged quoted YAML values whole when the resync gate strips comments [FND-5644] (#5328) (by @cmgrote in [2d36ad4](https://github.com/atlanhq/application-sdk/commit/2d36ad4))
+- allowlist CVE-2026-107494, CVE-2026-124709 (HIGH 30d SLA) (#5337) (by @atlan-app-fleet[bot] in [bbc6e36](https://github.com/atlanhq/application-sdk/commit/bbc6e36))
+- stop the sizing sink fixture's periodic flush before a test patches _flush_buffer [FND-5747] (#5339) (by @cmgrote in [2c6e1dc](https://github.com/atlanhq/application-sdk/commit/2c6e1dc))
+- check the restart wait against its deadline, not a float difference [FND-5748] (#5338) (by @cmgrote in [572f295](https://github.com/atlanhq/application-sdk/commit/572f295))
+- lock file maintenance (#5330) (by @renovate[bot] in [b2a8acf](https://github.com/atlanhq/application-sdk/commit/b2a8acf))
+
+
 ## v3.61.0 (December 01, 2026)
 
 Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.60.0...v3.61.0
