@@ -1,6 +1,7 @@
 """The restart marker and the bounded wait it gates."""
 
 import asyncio
+import time
 
 import pytest
 
@@ -187,10 +188,13 @@ async def test_a_restart_waits_out_the_budget_then_proceeds(
 ):
     rm.check_and_update_the_marker()
     monkeypatch.setattr(rm, "DIRTY_RESTART_IDLE_MAX_SECONDS", 1)
-    loop = asyncio.get_running_loop()
-    started = loop.time()
+    # Compare against the wait's own deadline sum (start + budget), never a
+    # difference: on a millisecond clock (Windows, CPython <= 3.12) both reads
+    # can share a tick and ``256.328 - 255.328`` is ``0.9999999999999716``.
+    # This start is read no later than the wait's, so the bound holds exactly.
+    started = time.monotonic()
     await asyncio.wait_for(rm.wait_if_pod_restarted(asyncio.Event()), timeout=_HANG)
-    assert loop.time() - started >= 1, "returned before the budget was spent"
+    assert time.monotonic() >= started + 1, "returned before the budget was spent"
 
 
 async def test_the_wait_holds_until_something_ends_it(
@@ -293,16 +297,16 @@ def advice(monkeypatch, tmp_path):
 
 
 async def test_a_replacement_on_its_way_holds_the_worker_back(
-    marker_dir, monkeypatch, advice, prompt_polling
+    marker_dir, monkeypatch, advice, idle
 ):
     advice["body"] = {"wait": True, "reason": "eviction-scheduled", "waitSeconds": 1}
     monkeypatch.setattr(rm, "DIRTY_RESTART_IDLE_MAX_SECONDS", 300)
     rm.check_and_update_the_marker()
 
-    loop = asyncio.get_running_loop()
-    started = loop.time()
     await asyncio.wait_for(rm.wait_if_pod_restarted(asyncio.Event()), timeout=_HANG)
-    assert loop.time() - started >= 1, "a scheduled eviction must be waited for"
+    assert idle == [1], (
+        f"a scheduled eviction must be waited for, for the endpoint's 1s: {idle}"
+    )
 
 
 async def test_the_ask_names_this_pod_and_nothing_else(
