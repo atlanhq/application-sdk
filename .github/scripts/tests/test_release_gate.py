@@ -38,7 +38,13 @@ from conformance.bootstrap.render import (
     RETIRED_FILES,
     render,
 )
-from connector_reviewer.exempt import DOCS, VERSION_BUMP, Exemption
+from connector_reviewer.exempt import (
+    DOCS,
+    VERSION_BUMP,
+    ExemptConfig,
+    Exemption,
+    classify,
+)
 from connector_reviewer.findings import Finding, PRState
 from connector_reviewer.github import STATUS_CONTEXT, bot_login
 from connector_reviewer.review import SUMMARY_MARKER
@@ -447,6 +453,42 @@ def test_a_version_bump_needs_gate_check_but_no_review() -> None:
     assert any("/gate-check" in line for line in blocked.failed)
     # The review duty passed: it is not reported as a second failure.
     assert not any(line.startswith("Connector review") for line in blocked.failed)
+
+
+def _classified(**pr: Any) -> rg.ReviewFacts:
+    """The facts the gate reads when the reviewer's real classifier is asked."""
+    return rg.review_facts(
+        rows=[],
+        reviewer_login=APP,
+        load_state=lambda: None,
+        classify=lambda: classify(**pr, cfg=ExemptConfig()),
+    )
+
+
+def test_a_hand_made_bump_version_branch_with_code_needs_a_review() -> None:
+    """FND-5648: the branch name alone was an exemption, so a hotfix pushed on a
+    `bump-version-*` branch passed the review duty unreviewed."""
+    facts = _classified(
+        author="some-dev",
+        head_ref="bump-version-hotfix",
+        commit_authors=["some-dev"],
+        paths=["app/handler.py", "app/clients/sql.py"],
+    )
+    assert facts.exemption is None
+    outcome = _decide("bump-version-hotfix", "success", facts)
+    assert not outcome.passes
+    assert f"Connector review: {rg.REVIEW_MISSING}" in outcome.failed
+
+
+def test_the_release_bump_still_needs_no_review() -> None:
+    facts = _classified(
+        author=APP,
+        head_ref=BUMP,
+        commit_authors=["atlan-ci"],
+        paths=["pyproject.toml", "uv.lock", "CHANGELOG.md"],
+    )
+    assert facts.exemption is not None and facts.exemption[0] == VERSION_BUMP
+    assert _decide(BUMP, "success", facts).passes
 
 
 def test_an_ordinary_pr_has_only_the_review_duty() -> None:
