@@ -10,7 +10,7 @@ The files are read with the reviewer's own loader
 loads. The format checks also read the raw text, and hold the shipped files to
 a tighter shape than the loader accepts, so a loader that accepted too much
 would not make them pass. The loader's own behaviour is tested in
-``test_connector_reviewer.py``.
+``test_connector_reviewer_principle_sets.py``.
 """
 
 from __future__ import annotations

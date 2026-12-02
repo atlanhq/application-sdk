@@ -33,7 +33,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
 
       - name: Install dependencies
         shell: bash
@@ -267,7 +267,7 @@ jobs:
         # each successful sync, which is what makes a failed sync self-healing
         # (see the soft-fail note above). Leaving base_ref pinned here would
         # defeat that and re-attach the same issues to every later release.
-        uses: linear/linear-release-action@dd4fc407f860b9460d2cf0b3fb1edd8985cf443f # v0.18.2
+        uses: linear/linear-release-action@cfd42077dccdc0c26a38589934e2aa11046f57b7 # v0.18.3
         with:
           access_key: ${{ secrets.LINEAR_ACCESS_KEY }}
           version: ${{ steps.meta.outputs.version }}

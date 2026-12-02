@@ -7,8 +7,9 @@ looking.
 
 A change made only of deletions is reviewed like any other: removing a guard,
 a cleanup, a check or a retry bound is a change, and the removed lines are it.
-So is a file deleted outright, except a deleted test file and a deleted file
-too large to read, which stay skipped as they were before.
+So is a file deleted outright, except a deleted test file, which stays skipped.
+A deleted file too large to read is skipped and counts as unread source
+(`review.unread_skips`), as any file too large to read does.
 """
 
 from __future__ import annotations
@@ -37,6 +38,14 @@ DEFAULT_EXCLUDE = (
     "docs/agents/sdk-capabilities.md",
     ".worktrees/**",
 )
+
+
+# Past this many changed lines (added + deleted) a file is not line-reviewed.
+DEFAULT_MAX_CHANGED_LINES = 1500
+# The ceiling `/lens large-files` raises it to, for one run only: such a file is
+# reviewed in parts (`bundle._parts`) under the PR's $ cap. Bounded on purpose;
+# a file past it stays unread and needs a person.
+LARGE_FILES_MAX_CHANGED_LINES = 6000
 
 
 @dataclass
@@ -75,7 +84,7 @@ def select_files(
     files: list[FileDiff],
     *,
     exclude: tuple[str, ...] | list[str] = DEFAULT_EXCLUDE,
-    max_changed_lines_per_file: int = 1500,
+    max_changed_lines_per_file: int = DEFAULT_MAX_CHANGED_LINES,
 ) -> Selection:
     reviewed: list[FileDiff] = []
     skipped: list[tuple[str, str]] = []
@@ -96,6 +105,8 @@ def select_files(
         elif gone and context._is_test(fd.path):
             skipped.append((fd.path, "deletion only"))
         elif fd.additions + fd.deletions > max_changed_lines_per_file:
+            # A file deleted whole says so: both reasons mark unread source
+            # (`review.unread_skips`), and the summary names which it was.
             skipped.append(
                 (fd.path, f"deleted, {fd.deletions} lines: too large to line-review")
                 if gone

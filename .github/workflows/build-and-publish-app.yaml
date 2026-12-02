@@ -451,7 +451,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
 
       # Before `uv sync`: a dependency that builds a native extension (hive's
       # pykerberos needs libkrb5-dev) cannot install without its headers, and
@@ -594,7 +594,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
 
       # ── 1. v3 shape ─────────────────────────────────────────────────────────
       # check_migration is stdlib only, so it runs on the runner's python3
@@ -1264,7 +1264,7 @@ jobs:
 
       - name: Install Cosign
         if: needs.prepare.outputs.enable_sdr == 'true'
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4

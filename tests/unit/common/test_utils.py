@@ -661,27 +661,50 @@ _KEY = "workflow_file_upload/abc123.csv"
 _DOWNLOAD = "application_sdk.storage.ops.download_file_chunked"
 
 
+@pytest.fixture
+def _private_base(tmp_path, monkeypatch) -> Path:
+    """Point the base of the private per-call directories at tmp_path."""
+    from application_sdk.credentials import utils as credential_utils
+
+    monkeypatch.setattr(credential_utils, "_DEFAULT_CREDENTIAL_FILE_DIR", str(tmp_path))
+    return tmp_path
+
+
+def _assert_private_upload_path(result: str, base: Path, name: str = "abc123.csv"):
+    """*result* is ``<base>/<a new dir of its own>/<name>``."""
+    path = Path(result)
+    assert path.name == name
+    assert path.parent.parent == base
+    assert path.parent != base
+
+
 class TestDownloadFileFromUploadResponse:
     """download_file_from_upload_response accepts every shape the upload route yields."""
 
+    @pytest.fixture(autouse=True)
+    def _isolated_private_base(self, _private_base) -> None:
+        """No test here writes under the real TEMPORARY_PATH."""
+
     @patch(_DOWNLOAD)
-    async def test_download_with_dict_input(self, mock_download) -> None:
+    async def test_download_with_dict_input(self, mock_download, _private_base) -> None:
         result = await download_file_from_upload_response({"key": _KEY, "id": "abc"})
 
         mock_download.assert_called_once()
         assert mock_download.call_args[1]["key"] == _KEY
-        assert result.endswith(_KEY)
+        _assert_private_upload_path(result, _private_base)
 
     @patch(_DOWNLOAD)
-    async def test_download_with_string_input(self, mock_download) -> None:
+    async def test_download_with_string_input(
+        self, mock_download, _private_base
+    ) -> None:
         result = await download_file_from_upload_response(json.dumps({"key": _KEY}))
 
         assert mock_download.call_args[1]["key"] == _KEY
-        assert result.endswith(_KEY)
+        _assert_private_upload_path(result, _private_base)
 
     @patch(_DOWNLOAD)
     async def test_download_with_handler_file_upload_response(
-        self, mock_download
+        self, mock_download, _private_base
     ) -> None:
         """The handler's own return type was rejected with ResponseTypeError (FND-4692)."""
         response = FileUploadResponse(
@@ -691,7 +714,7 @@ class TestDownloadFileFromUploadResponse:
         result = await download_file_from_upload_response(response)
 
         assert mock_download.call_args[1]["key"] == _KEY
-        assert result.endswith(_KEY)
+        _assert_private_upload_path(result, _private_base)
 
     @patch(_DOWNLOAD)
     async def test_download_with_handler_response_parsed_from_wire(
@@ -796,3 +819,256 @@ class TestDownloadFileFromUploadResponse:
         ):
             reexported = common_utils.FileUploadResponse
         assert reexported is v2_models.FileUploadResponse
+
+
+class TestDownloadFileFromUploadResponseRunLifecycle:
+    """FND-5624: the file is the run's, not a shared fixed path under TEMPORARY_PATH."""
+
+    @pytest.fixture(autouse=True)
+    def _forget_tracked_runs(self):
+        """No test's registered directories leak into the next one's run."""
+        from application_sdk.execution._temporal import run_scope
+
+        yield
+        with run_scope._credential_dirs_lock:
+            run_scope._credential_dirs_by_run.clear()
+            run_scope._on_removed.clear()
+
+    @patch(_DOWNLOAD)
+    async def test_a_failed_download_leaves_nothing_behind(
+        self, mock_download, _private_base
+    ) -> None:
+        mock_download.side_effect = RuntimeError("store unreachable")
+        with pytest.raises(RuntimeError, match="store unreachable"):
+            await download_file_from_upload_response({"key": _KEY})
+        assert os.listdir(_private_base) == []
+
+    @pytest.mark.parametrize(
+        ("key", "name"),
+        [
+            ("workflow_file_upload/../../etc/passwd", "passwd"),
+            ("workflow_file_upload/..", "upload"),
+            ("workflow_file_upload/", "upload"),
+            ("abc123", "abc123"),
+        ],
+    )
+    @patch(_DOWNLOAD)
+    async def test_the_file_never_lands_outside_its_private_dir(
+        self, mock_download, key, name, _private_base
+    ) -> None:
+        """Before, the key was joined onto TEMPORARY_PATH as a path."""
+        result = await download_file_from_upload_response({"key": key})
+        _assert_private_upload_path(result, _private_base, name)
+
+    async def test_two_runs_get_distinct_paths_each_removed_by_its_runs_cleanup(
+        self, _private_base
+    ) -> None:
+        import obstore
+        from obstore.store import MemoryStore
+
+        from application_sdk.execution._temporal import run_scope
+        from application_sdk.infrastructure.context import (
+            InfrastructureContext,
+            set_infrastructure,
+        )
+
+        store = MemoryStore()
+        obstore.put(store, _KEY, b"a,b\n1,2\n")
+        set_infrastructure(InfrastructureContext(storage=store))  # type: ignore[arg-type]
+        run_a = ("example-workflow", "run-a")
+        run_b = ("example-workflow", "run-b")
+
+        with patch.object(run_scope, "_current_run_key", return_value=run_a):
+            path_a = await download_file_from_upload_response({"key": _KEY})
+        with patch.object(run_scope, "_current_run_key", return_value=run_b):
+            path_b = await download_file_from_upload_response({"key": _KEY})
+
+        assert path_a != path_b
+        for path in (path_a, path_b):
+            _assert_private_upload_path(path, _private_base)
+            assert open(path, "rb").read() == b"a,b\n1,2\n"
+            if os.name == "posix":
+                assert os.stat(path).st_mode & 0o777 == 0o600
+                assert os.stat(os.path.dirname(path)).st_mode & 0o777 == 0o700
+
+        assert await run_scope._remove_run_credential_dirs(run_a) == {
+            os.path.dirname(path_a): True
+        }
+        assert not os.path.lexists(path_a)
+        assert os.path.exists(path_b)
+
+        assert await run_scope._remove_run_credential_dirs(run_b) == {
+            os.path.dirname(path_b): True
+        }
+        assert not os.path.lexists(path_b)
+
+    async def test_every_attempt_of_a_run_gets_the_same_path_and_resumes(
+        self, _private_base
+    ) -> None:
+        """A failed attempt leaves its part file for the retry to resume."""
+        from application_sdk.common._listing import PARTIAL_DIRNAME
+        from application_sdk.execution._temporal import run_scope
+
+        seen_parts: list[bool] = []
+
+        async def interrupted_then_complete(*, key: str, local_path: str) -> None:
+            part = Path(local_path).parent / PARTIAL_DIRNAME / "abc123.csv.part"
+            seen_parts.append(part.exists())
+            if not seen_parts[1:]:
+                part.parent.mkdir()
+                part.write_bytes(b"first chunk")
+                raise RuntimeError("connection reset")
+            Path(local_path).write_bytes(b"whole file")
+
+        run = ("example-workflow", "run-a")
+        with (
+            patch.object(run_scope, "_current_run_key", return_value=run),
+            patch(_DOWNLOAD, side_effect=interrupted_then_complete) as mock_download,
+        ):
+            with pytest.raises(RuntimeError, match="connection reset"):
+                await download_file_from_upload_response({"key": _KEY})
+            path = await download_file_from_upload_response({"key": _KEY})
+
+        assert seen_parts == [False, True]
+        first, second = (c.kwargs["local_path"] for c in mock_download.call_args_list)
+        assert first == second == path
+        _assert_private_upload_path(path, _private_base)
+        if os.name == "posix":
+            assert os.stat(os.path.dirname(path)).st_mode & 0o777 == 0o700
+
+        assert await run_scope._remove_run_credential_dirs(run) == {
+            os.path.dirname(path): True
+        }
+        assert not os.path.lexists(os.path.dirname(path))
+
+    @pytest.mark.skipif(
+        os.name != "posix", reason="symlinks need privileges on Windows"
+    )
+    async def test_a_planted_symlink_at_the_run_dir_is_refused(
+        self, _private_base, tmp_path_factory
+    ) -> None:
+        from application_sdk.execution._temporal import run_scope
+
+        run = ("example-workflow", "run-a")
+        with patch.object(run_scope, "_current_run_key", return_value=run):
+            with patch(_DOWNLOAD):
+                path = await download_file_from_upload_response({"key": _KEY})
+        upload_dir = os.path.dirname(path)
+        await run_scope._remove_run_credential_dirs(run)
+        os.symlink(tmp_path_factory.mktemp("elsewhere"), upload_dir)
+
+        with patch.object(run_scope, "_current_run_key", return_value=run):
+            with patch(_DOWNLOAD) as mock_download:
+                with pytest.raises(PermissionError):
+                    await download_file_from_upload_response({"key": _KEY})
+        mock_download.assert_not_called()
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX ownership and modes")
+    async def test_a_base_others_can_write_to_is_tightened(
+        self, _private_base, monkeypatch
+    ) -> None:
+        """Another user who could write to the base could swap the
+        predictable directory for a symlink (lens F-0d008e)."""
+        from application_sdk.credentials import utils as credential_utils
+        from application_sdk.execution._temporal import run_scope
+
+        base = _private_base / "shared"
+        base.mkdir()
+        os.chmod(base, 0o777)
+        monkeypatch.setattr(credential_utils, "_DEFAULT_CREDENTIAL_FILE_DIR", str(base))
+
+        run = ("example-workflow", "run-a")
+        with patch.object(run_scope, "_current_run_key", return_value=run):
+            with patch(_DOWNLOAD):
+                await download_file_from_upload_response({"key": _KEY})
+        assert os.stat(base).st_mode & 0o777 == 0o755
+        await run_scope._remove_run_credential_dirs(run)
+
+    @pytest.mark.skipif(
+        os.name != "posix", reason="symlinks need privileges on Windows"
+    )
+    async def test_a_symlinked_base_is_used_by_its_real_path(
+        self, _private_base, monkeypatch, tmp_path_factory
+    ) -> None:
+        """Later operations use the resolved base, so swapping the symlink
+        after the check cannot redirect the download."""
+        from application_sdk.credentials import utils as credential_utils
+        from application_sdk.execution._temporal import run_scope
+
+        target = tmp_path_factory.mktemp("real-base")
+        link = _private_base / "linked"
+        os.symlink(target, link)
+        monkeypatch.setattr(credential_utils, "_DEFAULT_CREDENTIAL_FILE_DIR", str(link))
+
+        run = ("example-workflow", "run-a")
+        with patch.object(run_scope, "_current_run_key", return_value=run):
+            with patch(_DOWNLOAD):
+                path = await download_file_from_upload_response({"key": _KEY})
+        assert Path(path).parent.parent == Path(os.path.realpath(target))
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX ownership and modes")
+    async def test_an_ancestor_others_can_rename_in_falls_back_to_a_per_call_dir(
+        self, _private_base, monkeypatch
+    ) -> None:
+        """A world-writable, non-sticky ancestor lets another user swap the
+        base (lens F-d5db52): warn once, and download into a private per-call
+        directory under the system temp dir instead of refusing."""
+        import tempfile
+
+        from application_sdk.credentials import utils as credential_utils
+        from application_sdk.execution._temporal import run_scope
+
+        shared = _private_base / "shared"
+        shared.mkdir()
+        os.chmod(shared, 0o777)
+        monkeypatch.setattr(
+            credential_utils, "_DEFAULT_CREDENTIAL_FILE_DIR", str(shared / "base")
+        )
+        system_tmp = _private_base / "system-tmp"
+        system_tmp.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(system_tmp))
+
+        run = ("example-workflow", "run-a")
+        with (
+            patch.object(run_scope, "_current_run_key", return_value=run),
+            patch.object(credential_utils.logger, "warning") as warning,
+            patch(_DOWNLOAD),
+        ):
+            first = await download_file_from_upload_response({"key": _KEY})
+            second = await download_file_from_upload_response({"key": _KEY})
+
+        assert first != second
+        for path in (first, second):
+            _assert_private_upload_path(path, system_tmp)
+            assert os.stat(os.path.dirname(path)).st_mode & 0o777 == 0o700
+        assert warning.call_count == 1
+        assert os.listdir(shared / "base") == []
+
+    async def test_the_dir_is_tracked_before_it_is_made(self, _private_base) -> None:
+        """A cancellation while the directory is being made cannot strand it
+        outside the run's cleanup (lens F-12df3f)."""
+        import asyncio
+
+        from application_sdk.credentials import utils as credential_utils
+        from application_sdk.execution._temporal import run_scope
+
+        run = ("example-workflow", "run-a")
+
+        def made_then_cancelled(path: str) -> None:
+            os.mkdir(path, 0o700)
+            raise asyncio.CancelledError
+
+        with (
+            patch.object(run_scope, "_current_run_key", return_value=run),
+            patch.object(credential_utils, "_make_run_upload_dir", made_then_cancelled),
+            patch(_DOWNLOAD) as mock_download,
+        ):
+            with pytest.raises(asyncio.CancelledError):
+                await download_file_from_upload_response({"key": _KEY})
+        mock_download.assert_not_called()
+        [upload_dir] = os.listdir(_private_base)
+
+        assert await run_scope._remove_run_credential_dirs(run) == {
+            str(_private_base / upload_dir): True
+        }
+        assert os.listdir(_private_base) == []

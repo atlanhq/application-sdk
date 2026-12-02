@@ -242,7 +242,7 @@ def initial_sources(
             {
                 "after_turn": 0,
                 "kind": "diff",
-                "chars": len(fd.render(max_lines=600)),
+                "chars": len(bundle.render(fd)),
                 "files": {
                     fd.path: [
                         f"{h.new_start}-{h.new_start + max(h.new_len, 1) - 1}"
@@ -366,8 +366,7 @@ def build_context(
         )
 
     files = "\n".join(
-        f'<file path="{fd.path}">\n{fd.render(max_lines=600)}\n</file>'
-        for fd in bundle.files
+        f'<file path="{fd.path}">\n{bundle.render(fd)}\n</file>' for fd in bundle.files
     )
     parts.append(f"<review_files>\n{files}\n</review_files>")
     return "\n\n".join(parts)
@@ -1180,8 +1179,7 @@ def _reflect(
         for i, f in enumerate(found)
     ]
     files = "\n".join(
-        f'<file path="{fd.path}">\n{fd.render(max_lines=600)}\n</file>'
-        for fd in bundle.files
+        f'<file path="{fd.path}">\n{bundle.render(fd)}\n</file>' for fd in bundle.files
     )
     messages = [
         {"role": "system", "content": prompts.REFLECT_SYSTEM},

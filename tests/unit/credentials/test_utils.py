@@ -412,6 +412,16 @@ class TestResolveCredentialFile:
         )
         assert result is None
 
+    @pytest.mark.parametrize(
+        "key", ["C:\\foo", "C:/foo", "C:foo", "\\foo", "\\\\server\\share\\foo"]
+    )
+    async def test_objectstore_prefix_rejects_drive_and_rooted_keys(self, key):
+        """normalize_key drops a drive or a root and would read another object."""
+        with pytest.raises(CredentialParseError):
+            await resolve_credential_file(
+                f"objectstore://{key}", "keytab.keytab", raise_on_error=True
+            )
+
     async def test_objectstore_prefix_rejects_path_traversal(self, tmp_path):
         """Path traversal segments (..) are rejected."""
         result = await resolve_credential_file(

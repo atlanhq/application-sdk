@@ -19,7 +19,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 75 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 60 |
-| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 242 |
+| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 244 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
@@ -28,7 +28,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 86 |
 | `application_sdk.execution` | Task/workflow execution — retry, heartbeat, sandbox, AppWorker, Temporal client | 69 |
 | `application_sdk.handler` | HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service factory | 127 |
-| `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 55 |
+| `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 57 |
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
 | `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 155 |
@@ -1869,9 +1869,9 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 #### `download_file_from_upload_response`
 
 - **Import:** `from application_sdk.common.utils import download_file_from_upload_response`
-- **Signature:** `download_file_from_upload_response(response: dict | str | BaseModel) -> str`
+- **Signature:** `download_file_from_upload_response(response: dict | str | BaseModel)`
 - **Summary:** Download a file that was uploaded via the /file endpoint.
-- **Defined in:** `application_sdk/common/utils.py`
+- **Defined in:** `application_sdk/credentials/utils.py`
 
 #### `download_marker_from_s3`
 
@@ -2119,6 +2119,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Summary:** Within the block, interrupt *conn*'s query if this ``run_in_thread`` call is abandoned.
 - **Defined in:** `application_sdk/common/incremental/storage/duckdb_utils.py`
 
+#### `is_sdr_worker`
+
+- **Import:** `from application_sdk.common.atomic import is_sdr_worker`
+- **Signature:** `is_sdr_worker() -> bool`
+- **Summary:** Whether this worker is a Self-Deployed Runtime agent: the secret store,
+- **Defined in:** `application_sdk/common/atomic.py`
+
 #### `iter_scope_table_qns`
 
 - **Import:** `from application_sdk.common.incremental.state.table_scope import iter_scope_table_qns`
@@ -2228,6 +2235,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `process_marker_timestamp(marker: str, prepone_enabled: bool = False, prepone_hours: float = 0)`
 - **Summary:** Process and optionally prepone a marker timestamp.
 - **Defined in:** `application_sdk/common/incremental/marker.py`
+
+#### `raw_record_bytes`
+
+- **Import:** `from application_sdk.common.asset_serialization import raw_record_bytes`
+- **Signature:** `raw_record_bytes(record: dict[str, Any]) -> bytes`
+- **Summary:** Encode one source record as a raw-JSONL line, newline included.
+- **Defined in:** `application_sdk/common/asset_serialization.py`
 
 #### `read_sql_files`
 
@@ -6272,7 +6286,7 @@ Task/workflow execution — retry, heartbeat, sandbox, AppWorker, Temporal clien
 
 - **Import:** `from application_sdk.execution import create_data_converter`
 - **Signature:** `create_data_converter(additional_converters: list[EncodingPayloadConverter] | None = None)`
-- **Summary:** Return the SDK's Temporal data converter: the official ``pydantic_data_converter``.
+- **Summary:** Return the SDK's Temporal data converter.
 - **Defined in:** `application_sdk/execution/_temporal/converter.py`
 
 #### `create_data_converter_for_app`
@@ -7588,6 +7602,14 @@ Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, Capaci
 - **Summary:** Publishing to a pub/sub topic failed.
 - **Defined in:** `application_sdk/infrastructure/pubsub.py`
 
+#### `SdrSecretStoreAccessDeniedError`
+
+- **Import:** `from application_sdk.infrastructure import SdrSecretStoreAccessDeniedError`
+- **Also importable from:** `application_sdk.infrastructure.secrets`
+- **Signature:** `class SdrSecretStoreAccessDeniedError(message: str, *, secret_name: str | None = None, retryable: bool = False)`
+- **Summary:** A :class:`SecretStoreAccessDeniedError` raised on a Self-Deployed
+- **Defined in:** `application_sdk/infrastructure/secrets.py`
+
 #### `SecretNotFoundError`
 
 - **Import:** `from application_sdk.infrastructure import SecretNotFoundError`
@@ -7602,6 +7624,14 @@ Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, Capaci
 - **Also importable from:** `application_sdk.infrastructure.secrets`
 - **Signature:** `class SecretStore`
 - **Summary:** Protocol for secrets management.
+- **Defined in:** `application_sdk/infrastructure/secrets.py`
+
+#### `SecretStoreAccessDeniedError`
+
+- **Import:** `from application_sdk.infrastructure import SecretStoreAccessDeniedError`
+- **Also importable from:** `application_sdk.infrastructure.secrets`
+- **Signature:** `class SecretStoreAccessDeniedError`
+- **Summary:** The secret store answered with a permission denial for this identity
 - **Defined in:** `application_sdk/infrastructure/secrets.py`
 
 #### `SecretStoreError`
@@ -10385,7 +10415,7 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Also importable from:** `application_sdk.storage.ops`
 - **Signature:** `normalize_key(key: str)`
 - **Summary:** Normalise a local or object-store path into a clean object-store key.
-- **Defined in:** `application_sdk/storage/ops.py`
+- **Defined in:** `application_sdk/_storage_keys.py`
 
 #### `path_gen`
 

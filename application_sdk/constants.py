@@ -424,9 +424,16 @@ CLEANUP_BASE_PATHS = [
 TRACKED_FILE_REFS_KEY = "_tracked_file_refs"
 
 # Object-store prefixes that must never be deleted by cleanup_storage.
-# These store cross-run persistent state (connection configs, incremental markers, etc.)
+# These store cross-run persistent state (connection configs, incremental markers,
+# each connection's published current state under argo-artifacts/<qn>/current-state)
 # and platform-owned objects an app may read but never owns (the connection cache).
-PROTECTED_STORAGE_PREFIXES = ("persistent-artifacts/", "connection-cache/")
+# The root of every SDK ``*_PREFIX_TEMPLATE`` outside the run tree (``artifacts/``)
+# must be here; tests/unit/handler/test_object_routes_host.py fails when one is missing.
+PROTECTED_STORAGE_PREFIXES = (
+    "persistent-artifacts/",
+    "connection-cache/",
+    "argo-artifacts/",
+)
 
 # State Store Constants
 #: Path template for state store files.
