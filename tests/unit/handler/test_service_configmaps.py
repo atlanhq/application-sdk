@@ -799,6 +799,83 @@ class TestConfigMapEndpoints:
             svc_module.CONTRACT_GENERATED_DIR = original
 
 
+class TestConfigMapRequestedEntrypoint:
+    """FND-5759: an unmatched id resolves through ``?entrypoint=`` first.
+
+    Heracles forwards the card's own entry point on the pod path. A bundle
+    card whose id differs from its form id (governance: GM name
+    ``governance studio packages``) used to get the default entry point's form.
+    """
+
+    @pytest.fixture
+    def client(self, tmp_path: Path):
+        from application_sdk.app.base import App
+        from application_sdk.app.entrypoint import entrypoint
+        from application_sdk.handler import service as svc_module
+
+        class _BundleApp(App):
+            @entrypoint
+            async def miner(self, input: _AlphaInput) -> _AlphaOutput:
+                return _AlphaOutput()
+
+            @entrypoint(default=True)
+            async def crawler(self, input: _RoutingInput) -> _RoutingOutput:
+                return _RoutingOutput()
+
+        for ep in ("crawler", "miner"):
+            ep_dir = tmp_path / ep
+            ep_dir.mkdir()
+            (ep_dir / "manifest.json").write_text(json.dumps({"dag": {}}))
+            (ep_dir / f"snowflake-{ep}.json").write_text(
+                json.dumps({"config": {"key": f"from-{ep}-form"}})
+            )
+
+        original = svc_module.CONTRACT_GENERATED_DIR
+        svc_module.CONTRACT_GENERATED_DIR = tmp_path
+        try:
+            svc = create_app_handler_service(
+                _TestHandler(), app_name="snowflake", app_class=_BundleApp
+            )
+            yield TestClient(svc, raise_server_exceptions=False)
+        finally:
+            svc_module.CONTRACT_GENERATED_DIR = original
+
+    @staticmethod
+    def _served(response) -> tuple[str, str]:
+        data = response.json()["data"]
+        return data["metadata"]["name"], json.loads(data["data"]["config"])["key"]
+
+    def test_serves_the_requested_entrypoint_form(self, client: TestClient) -> None:
+        response = client.get(
+            "/workflows/v1/configmap/snowflake app-miner?entrypoint=miner"
+        )
+        assert response.status_code == 200
+        assert self._served(response) == ("snowflake-miner", "from-miner-form")
+
+    def test_undeclared_entrypoint_keeps_the_default_fallback(
+        self, client: TestClient
+    ) -> None:
+        response = client.get(
+            "/workflows/v1/configmap/atlan-snowflake?entrypoint=nonexistent"
+        )
+        assert response.status_code == 200
+        assert self._served(response) == ("atlan-snowflake", "from-crawler-form")
+
+    def test_no_entrypoint_keeps_the_default_fallback(self, client: TestClient) -> None:
+        response = client.get("/workflows/v1/configmap/atlan-snowflake")
+        assert response.status_code == 200
+        assert self._served(response) == ("atlan-snowflake", "from-crawler-form")
+
+    def test_exact_stem_wins_over_the_requested_entrypoint(
+        self, client: TestClient
+    ) -> None:
+        response = client.get(
+            "/workflows/v1/configmap/snowflake-crawler?entrypoint=miner"
+        )
+        assert response.status_code == 200
+        assert self._served(response) == ("snowflake-crawler", "from-crawler-form")
+
+
 # ---------------------------------------------------------------------------
 # Configmaps deduplication tests
 # ---------------------------------------------------------------------------

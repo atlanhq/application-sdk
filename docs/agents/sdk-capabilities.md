@@ -8340,14 +8340,14 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `flush_console_logs`
 
 - **Import:** `from application_sdk.observability.console_sink import flush_console_logs`
-- **Signature:** `flush_console_logs(timeout: float = 5.0) -> bool`
-- **Summary:** Wait up to *timeout* seconds for queued console records to be written.
+- **Signature:** `flush_console_logs(timeout: float | None = None, *, timeout_seconds: float = 5.0) -> bool`
+- **Summary:** Wait up to *timeout_seconds* for queued console records to be written.
 - **Defined in:** `application_sdk/observability/console_sink.py`
 
 #### `flush_otlp_logs`
 
 - **Import:** `from application_sdk.observability.logger_adaptor import flush_otlp_logs`
-- **Signature:** `flush_otlp_logs(timeout_millis: int = 5000) -> None`
+- **Signature:** `flush_otlp_logs(timeout_millis: int | None = None, *, timeout_seconds: float = 5.0) -> None`
 - **Summary:** Force-flush any buffered OTLP log records (CNCT-107).
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
 

@@ -709,7 +709,9 @@ def route_mismatch(entrypoint: Entrypoint, card: Card) -> str | None:
     the only entry point there is. For a bundle the same fallback would serve
     the default entry point's form for *every* card, and the equality check is
     the only thing standing between that and a user opening one entry point's
-    page to find another's form — so a bundle still fails on any mismatch.
+    page to find another's form — so a bundle still fails on any mismatch,
+    unless the pod proves it resolved the card's entry point instead
+    (:func:`_resolves_by_entrypoint`, FND-5759).
 
     A tolerated mismatch is not waved through: :func:`verify` still fetches
     ``configmaps/<card.id>`` and still requires the served schema to carry this
@@ -742,6 +744,27 @@ def route_mismatch(entrypoint: Entrypoint, card: Card) -> str | None:
             "the entrypoint is the known one (FND-1659) — is the cause."
         )
     return None
+
+
+def _resolves_by_entrypoint(entrypoint: Entrypoint, card: Card) -> bool:
+    """Whether a bundle card's id mismatch can be answered by its entry point.
+
+    Heracles forwards the card's ``entrypoint`` to the pod, and an SDK that
+    honours it serves that entry point's form under its real id (FND-5759).
+    :func:`_check_route` still requires the pod to prove it.
+
+    The probe sends no ``?entrypoint=`` of its own, on purpose: the setup page
+    sends only the card id, and Heracles fills the entry point in from the
+    card's marketplace record. Sending it here would pass even when that
+    lookup is broken, which is the path a user's page actually takes.
+    """
+    return (
+        not entrypoint.is_sole
+        and bool(card.id)
+        and bool(entrypoint.config_id)
+        and card.id != entrypoint.config_id
+        and card.entrypoint == entrypoint.name
+    )
 
 
 def _names(names: Sequence[str]) -> str:
@@ -1449,10 +1472,19 @@ def _check_route(
     can run it repeatedly without duplicating the assertion.
     """
     mismatch = route_mismatch(entrypoint, card)
-    if mismatch is not None:
+    by_entrypoint = mismatch is not None and _resolves_by_entrypoint(entrypoint, card)
+    if mismatch is not None and not by_entrypoint:
         return mismatch, None
 
     status, body = routes.configmap(card.id)
+    served_name = (body.get("metadata") or {}).get("name")
+    if by_entrypoint and (status != 200 or served_name != entrypoint.config_id):
+        return (
+            f"{mismatch} Heracles forwards ?entrypoint={card.entrypoint!r} to "
+            f"the pod, which answered {status} with metadata.name "
+            f"{served_name!r}, not {entrypoint.config_id!r}, so it did not "
+            "resolve the card's entrypoint (FND-5759)."
+        ), None
     if status != 200:
         return (
             f"Entrypoint {entrypoint.name!r}: GET "
@@ -1691,15 +1723,20 @@ def verify(
             failures.append(failure or f"Entrypoint {label!r}: no form served.")
             continue
 
-        via = (
-            ""
-            if card.id == entrypoint.config_id
-            else (
+        if card.id == entrypoint.config_id:
+            via = ""
+        elif entrypoint.is_sole:
+            via = (
                 f" (card id {card.id!r} differs from the generated config id "
                 f"{entrypoint.config_id!r}; this app has one contract, so the "
                 "app-id fallback resolved it to that one form)"
             )
-        )
+        else:
+            via = (
+                f" (card id {card.id!r} differs from the generated config id "
+                f"{entrypoint.config_id!r}; the app pod resolved the card's "
+                "entrypoint to this form)"
+            )
         report.append(
             f"{label}: /workflows/setup/{card.id} resolves{via}; all "
             f"{len(entrypoint.declared)} declared inputs are served AND drawn, "

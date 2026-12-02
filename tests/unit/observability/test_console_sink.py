@@ -4,6 +4,7 @@ import asyncio
 import os
 import sys
 import threading
+import warnings
 from collections import deque
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
@@ -68,7 +69,7 @@ def _unread_pipe() -> Generator[tuple[Callable[[], None], TextIO], None, None]:
         yield start_draining, stream
     finally:
         start_draining()
-        flush_console_logs(5.0)
+        flush_console_logs(timeout_seconds=5.0)
         stream.close()
 
 
@@ -307,3 +308,30 @@ def test_a_put_reentered_while_the_writer_thread_is_built_starts_one_thread() ->
     assert writer._thread is started[0]
     assert writer.flush(5.0)
     assert sorted(stream.lines) == ["first line\n", "logged from a finalizer\n"]
+
+
+def test_flush_console_logs_timeout_is_deprecated_and_still_seconds() -> None:
+    """``timeout`` (keyword or positional) keeps working for one release and warns."""
+    with mock.patch(
+        "application_sdk.observability.console_sink.console_writer"
+    ) as writer:
+        writer.flush.return_value = True
+        with pytest.warns(
+            DeprecationWarning, match=r"flush_console_logs\(timeout=.*4\.0\.0"
+        ):
+            assert flush_console_logs(timeout=1.5)
+        with pytest.warns(DeprecationWarning, match=r"timeout_seconds"):
+            assert flush_console_logs(0.25)
+    assert writer.flush.call_args_list == [mock.call(1.5), mock.call(0.25)]
+
+
+def test_flush_console_logs_timeout_seconds_does_not_warn() -> None:
+    with mock.patch(
+        "application_sdk.observability.console_sink.console_writer"
+    ) as writer:
+        writer.flush.return_value = True
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            assert flush_console_logs(timeout_seconds=0.5)
+            assert flush_console_logs()
+    assert writer.flush.call_args_list == [mock.call(0.5), mock.call(5.0)]

@@ -688,8 +688,8 @@ async def persist_file_reference(
 
     Raises:
         StorageError: If ``ref.local_path`` is ``None`` or the upload fails.
-        ValueError: If ``ref.tier`` is ``RETAINED`` and *output_path* is not
-            provided.
+        StorageConfigError: If a pinned directory ``storage_path`` falls
+            outside the run prefix under *output_path*.
     """
     from application_sdk.constants import (  # noqa: PLC0415 — circular: storage modules are imported transitively across the SDK
         MAX_CONCURRENT_STORAGE_TRANSFERS,
