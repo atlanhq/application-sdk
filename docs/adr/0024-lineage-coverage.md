@@ -292,8 +292,12 @@ Lineage is a Process. Every row says which kind its lineage is (`lineageKind`):
 
 | Kind | What it is | Example |
 |---|---|---|
-| `RELATIONSHIP` | Every input is an asset of the output's own connection | a datasource feeding a worksheet |
-| `CROSS_SOURCE` | At least one input is outside the connection: a lookup ref, or an asset named under another connection | a warehouse table feeding a datasource |
+| `RELATIONSHIP` | The inputs that link the asset are assets of the output's own connection (a ref that can never resolve, such as a file, does not link it) | a datasource feeding a worksheet |
+| `CROSS_SOURCE` | At least one input is outside the connection: a resolvable lookup ref, or an asset named under another connection | a warehouse table feeding a datasource |
+
+The comparison is by connection, not by source type: a Process between two connections of the
+same tool is `CROSS_SOURCE`. `crossSourceInputCount` counts concrete inputs only; refs are in
+`refCount`.
 
 A relationship between two entities with no Process (a worksheet's workbook, a table's schema) is
 hierarchy. It is not lineage and is not read. An earlier version let a spec count such an
@@ -326,7 +330,8 @@ internal run every `VALID` asset was relationship lineage, and every cross-sourc
 * `PENDING` has no gap category. Nothing has failed until the lookup reports, so a query on a gap
   never counts an asset that is only waiting.
 * Once settled, the app's own partial-failure reason is always in `appReasonCode`, whether or not
-  the lookup's outcome took the reason slot.
+  the lookup's outcome took the reason slot. Nothing settles rows yet (`settle` is private), so the
+  key is null until the lookup reports.
 * A recorder call with an unusable reason is skipped and counted, and the run is `DEGRADED`. Any
   other recorder error still stops recording for the rest of the run.
 * A ref the lookup matched to several candidates is lineage, not a gap: the asset is `VALID` and the

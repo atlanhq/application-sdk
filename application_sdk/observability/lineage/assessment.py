@@ -50,10 +50,12 @@ class Assessment:
     reason: type[LineageReason] | None = None
     basis: str = "default"
     #: The app's own partial-failure reason, kept when the lookup's outcome
-    #: takes the ``reason`` slot.
+    #: takes the ``reason`` slot. Provisional: only the private settle step
+    #: sets it (ADR-0024).
     app_reason: type[LineageReason] | None = None
     #: Refs the lookup matched to more than one asset and picked one for. The
     #: pick is kept as lineage; this count is the flag that it was a pick.
+    #: Provisional: only the private settle step sets it (ADR-0024).
     ambiguous_refs: int = 0
     #: A PENDING asset that has lineage besides its refs (an input naming an
     #: asset outright). If every ref then misses, lineage is partial, not
