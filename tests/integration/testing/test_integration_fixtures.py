@@ -375,14 +375,23 @@ def _clean_env() -> dict[str, str]:
     and ``tests/integration/conftest.py`` sets the ``APPLICATION_SDK_ENABLE_*``
     ones autouse for every integration test, this file included. Inheriting
     either would mask a conftest that never sets them, or let a child assertion
-    pass on the parent's value instead of the kit's own default. Pinned by
+    pass on the parent's value instead of the kit's own default. That includes
+    ``ATLAN_HANDLER_MODULE``: ``integration_handler`` honours it before
+    discovery, so a parent pointing it at a connector's handler would make a
+    child suite import that handler instead of the one its own App module
+    declares. Pinned by
     :func:`test_clean_env_drops_the_vars_the_conftest_must_own`, because a strip
     nothing asserts on is a strip that can be deleted with this suite green.
     """
     return {
         k: v
         for k, v in os.environ.items()
-        if k not in {"ATLAN_APPLICATION_NAME", "ATLAN_DEPLOYMENT_NAME"}
+        if k
+        not in {
+            "ATLAN_APPLICATION_NAME",
+            "ATLAN_DEPLOYMENT_NAME",
+            "ATLAN_HANDLER_MODULE",
+        }
         and not k.startswith("APPLICATION_SDK_ENABLE_")
     }
 
@@ -406,10 +415,12 @@ def test_clean_env_drops_the_vars_the_conftest_must_own(
     monkeypatch.setenv("ATLAN_APPLICATION_NAME", "parent")
     monkeypatch.setenv("ATLAN_DEPLOYMENT_NAME", "parent")
     monkeypatch.setenv("APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR", "false")
+    monkeypatch.setenv("ATLAN_HANDLER_MODULE", "some_connector.handler:ParentHandler")
     leaked = sorted(
         k
         for k in _clean_env()
-        if k in {"ATLAN_APPLICATION_NAME", "ATLAN_DEPLOYMENT_NAME"}
+        if k
+        in {"ATLAN_APPLICATION_NAME", "ATLAN_DEPLOYMENT_NAME", "ATLAN_HANDLER_MODULE"}
         or k.startswith("APPLICATION_SDK_ENABLE_")
     )
     assert leaked == [], f"_clean_env forwarded to the child: {leaked}"
