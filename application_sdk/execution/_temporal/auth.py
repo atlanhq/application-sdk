@@ -114,7 +114,7 @@ class TemporalAuthManager:
             The access_token string for Temporal client auth.
 
         Raises:
-            RuntimeError: If token acquisition fails.
+            TemporalAuthTokenAcquireError: If token acquisition fails.
         """
         token_url = self._resolve_token_url()
 

@@ -85,7 +85,7 @@ class Procedure(assets.Procedure):
                 - entity_class (Type): The Procedure class type
 
         Raises:
-            ValueError: If any required fields are missing or None.
+            TransformProcedureError: If any required fields are missing or None.
         """
         try:
             assert obj.get("procedure_name") is not None, (
@@ -166,7 +166,7 @@ class Database(assets.Database):
             assets.Database: The created Database entity.
 
         Raises:
-            ValueError: If required fields are missing or invalid.
+            TransformDatabaseError: If required fields are missing or invalid.
         """
         try:
             assert obj.get("database_name") is not None and isinstance(
@@ -218,7 +218,7 @@ class Schema(assets.Schema):
             assets.Schema: The created Schema entity.
 
         Raises:
-            ValueError: If required fields are missing or invalid.
+            TransformSchemaError: If required fields are missing or invalid.
         """
         try:
             assert obj.get("schema_name") is not None and isinstance(
@@ -289,7 +289,7 @@ class Table(assets.Table):
                 The created Table entity.
 
         Raises:
-            ValueError: If required fields are missing or invalid.
+            TransformTableError: If required fields are missing or invalid.
         """
         try:
             # Needed? Sequences don't have a table_name, table_schema
@@ -523,7 +523,7 @@ class Column(assets.Column):
             assets.Column: The created Column entity.
 
         Raises:
-            ValueError: If required fields are missing or invalid.
+            TransformColumnError: If required fields are missing or invalid.
         """
         try:
             assert obj.get("column_name") is not None, "Column name cannot be None"
@@ -865,7 +865,7 @@ class Function(assets.Function):
             assets.Function: The created Function entity.
 
         Raises:
-            ValueError: If required fields are missing or invalid.
+            TransformFunctionError: If required fields are missing or invalid.
         """
         try:
             assert "function_name" in obj and obj["function_name"] is not None, (
@@ -1102,7 +1102,7 @@ class TagAttachment(assets.TagAttachment):
             assets.TagAttachment: The created TagAttachment entity.
 
         Raises:
-            ValueError: If required fields are missing or invalid.
+            TransformTagAttachmentError: If required fields are missing or invalid.
         """
         try:
             assert "tag_name" in obj and obj["tag_name"] is not None, (

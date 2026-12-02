@@ -1373,7 +1373,7 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
             dict[str, Any]: Standardized dictionary representation of the log record.
 
         Raises:
-            ValueError: If the record format is not supported.
+            UnsupportedLogRecordError: If the record format is not supported.
         """
         # Handle loguru message format
         if hasattr(record, "record"):
