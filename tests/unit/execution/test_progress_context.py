@@ -502,3 +502,43 @@ class TestActivityBinding:
         assert seen["alpha"] is not seen["beta"]
         assert seen["alpha"].last_label == "alpha"
         assert seen["beta"].last_label == "beta"
+
+
+class TestAllowanceAgreesWithTheLockWaitCap:
+    """The watchdog and the storage lock-wait cap read one allowance (FND-5642).
+
+    The lock-wait cadence is capped at a quarter of ``ATLAN_MAX_NO_PROGRESS_SECONDS``
+    so a queued waiter marks progress well inside the watchdog's allowance. That
+    only holds if both resolve the variable to the same number: the watchdog,
+    ``constants``' import-time cap, and the API host's ``storage._settings`` copy.
+    """
+
+    @pytest.mark.parametrize(
+        ("raw", "allowance"), [("1200.0", 1200.0), ("0", 900.0), ("-60", 900.0)]
+    )
+    def test_every_reader_resolves_the_same_allowance(
+        self, monkeypatch: pytest.MonkeyPatch, raw: str, allowance: float
+    ) -> None:
+        import sys
+        import warnings
+
+        from application_sdk.constants import _load_storage_lock_wait_progress_seconds
+        from application_sdk.execution.progress import _load_max_no_progress_seconds
+        from application_sdk.storage._settings import lock_wait_progress_seconds
+
+        monkeypatch.setenv("ATLAN_MAX_NO_PROGRESS_SECONDS", raw)
+        # Far above any cap, so each lock-wait reader returns allowance / 4.
+        monkeypatch.setenv("ATLAN_STORAGE_LOCK_WAIT_PROGRESS_SECONDS", "100000")
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", RuntimeWarning)
+            watchdog = _load_max_no_progress_seconds()
+            from_constants = _load_storage_lock_wait_progress_seconds()
+            # Without ``constants`` loaded, ``storage._settings`` reads the
+            # environment itself, as it does on the API host.
+            monkeypatch.delitem(sys.modules, "application_sdk.constants")
+            from_settings = lock_wait_progress_seconds()
+
+        assert watchdog == allowance
+        assert from_constants * 4.0 == watchdog
+        assert from_settings * 4.0 == watchdog

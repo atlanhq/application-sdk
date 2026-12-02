@@ -317,7 +317,43 @@ def env_duration(key: str, default: str, *, report: Reporter | None = None) -> s
     return default
 
 
+#: The stall watchdog's no-progress allowance when ``ATLAN_MAX_NO_PROGRESS_SECONDS``
+#: is unset or unusable. Equal to
+#: :data:`application_sdk._runtime.progress.DEFAULT_MAX_NO_PROGRESS_SECONDS`
+#: (pinned by ``tests/unit/common/test_env.py``): ``_env`` is standard library
+#: only, so it cannot import that constant.
+DEFAULT_MAX_NO_PROGRESS_SECONDS = 900.0
+
+
+def max_no_progress_seconds(*, report: Reporter | None = None) -> float:
+    """``ATLAN_MAX_NO_PROGRESS_SECONDS``: the fleet-wide no-progress allowance, in seconds.
+
+    The one reader for the variable. The stall watchdog's allowance and the
+    storage lock-wait cadence (capped at a quarter of it) both resolve it here,
+    so a value one of them accepts is the value the other uses.
+
+    A float, so ``1200.0`` is 1200. Unset or empty is
+    :data:`DEFAULT_MAX_NO_PROGRESS_SECONDS`. A value that is not a finite
+    number, or is zero or negative, warns and is the default too: zero would
+    make every attempt stall on its first tick, which in an enforcing app turns
+    one typo into a fleet-wide kill switch. ``ATLAN_PROGRESS_WATCHDOG=off`` is
+    how to disable the watchdog.
+    """
+    key = "ATLAN_MAX_NO_PROGRESS_SECONDS"
+    value = env_float(key, DEFAULT_MAX_NO_PROGRESS_SECONDS, report=report)
+    if value > 0:
+        return value
+    _reject(
+        f"{key}={value:g} is not positive; using the default "
+        f"{DEFAULT_MAX_NO_PROGRESS_SECONDS:g}. Set ATLAN_PROGRESS_WATCHDOG=off "
+        "to disable the watchdog",
+        report,
+    )
+    return DEFAULT_MAX_NO_PROGRESS_SECONDS
+
+
 __all__ = [
+    "DEFAULT_MAX_NO_PROGRESS_SECONDS",
     "FALSE_VALUES",
     "LOCAL_DEPLOYMENT_NAME",
     "Reporter",
@@ -331,6 +367,7 @@ __all__ = [
     "env_int",
     "env_str",
     "is_duration",
+    "max_no_progress_seconds",
     "pod_name",
 ]
 

@@ -87,6 +87,62 @@ class TestEnvFloat:
             assert _env.env_float(KEY, 30.0, minimum=0.0) == 30.0
 
 
+class TestMaxNoProgressSeconds:
+    """``ATLAN_MAX_NO_PROGRESS_SECONDS``: one parser for the watchdog and the lock-wait cap."""
+
+    ALLOWANCE = "ATLAN_MAX_NO_PROGRESS_SECONDS"
+
+    def test_default_matches_the_runtime_constant(self) -> None:
+        from application_sdk._runtime.progress import DEFAULT_MAX_NO_PROGRESS_SECONDS
+
+        assert _env.DEFAULT_MAX_NO_PROGRESS_SECONDS == DEFAULT_MAX_NO_PROGRESS_SECONDS
+
+    @pytest.mark.parametrize("raw", [None, "", "  "])
+    def test_unset_or_empty_is_the_default_without_a_report(
+        self, monkeypatch: pytest.MonkeyPatch, raw: str | None
+    ) -> None:
+        monkeypatch.delenv(self.ALLOWANCE, raising=False)
+        if raw is not None:
+            monkeypatch.setenv(self.ALLOWANCE, raw)
+        reports: list[str] = []
+        assert _env.max_no_progress_seconds(report=reports.append) == 900.0
+        assert reports == []
+
+    @pytest.mark.parametrize(
+        ("raw", "expected"), [("1200", 1200.0), ("1200.0", 1200.0), ("0.5", 0.5)]
+    )
+    def test_a_positive_number_is_taken_as_a_float(
+        self, monkeypatch: pytest.MonkeyPatch, raw: str, expected: float
+    ) -> None:
+        monkeypatch.setenv(self.ALLOWANCE, raw)
+        assert _env.max_no_progress_seconds() == expected
+
+    @pytest.mark.parametrize("raw", ["0", "-60", "-0.5"])
+    def test_zero_or_negative_reports_and_is_the_default(
+        self, monkeypatch: pytest.MonkeyPatch, raw: str
+    ) -> None:
+        monkeypatch.setenv(self.ALLOWANCE, raw)
+        reports: list[str] = []
+        assert _env.max_no_progress_seconds(report=reports.append) == 900.0
+        assert len(reports) == 1
+        assert "not positive" in reports[0]
+        assert "ATLAN_PROGRESS_WATCHDOG=off" in reports[0]
+
+    @pytest.mark.parametrize("raw", ["fifteen minutes", "nan", "inf"])
+    def test_a_non_number_reports_once_and_is_the_default(
+        self, monkeypatch: pytest.MonkeyPatch, raw: str
+    ) -> None:
+        monkeypatch.setenv(self.ALLOWANCE, raw)
+        reports: list[str] = []
+        assert _env.max_no_progress_seconds(report=reports.append) == 900.0
+        assert len(reports) == 1
+
+    def test_without_a_reporter_it_warns(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv(self.ALLOWANCE, "-60")
+        with pytest.warns(RuntimeWarning, match="not positive"):
+            assert _env.max_no_progress_seconds() == 900.0
+
+
 class TestEnvBool:
     @pytest.mark.parametrize("raw", ["true", "TRUE", " 1 ", "yes", "Yes", "on"])
     def test_true_words(self, monkeypatch: pytest.MonkeyPatch, raw: str) -> None:
