@@ -1,0 +1,105 @@
+"""An App with tasks, typed contracts, and async orchestration."""
+
+from __future__ import annotations
+
+import asyncio
+import os
+import random
+import time
+from dataclasses import dataclass, field
+from datetime import datetime
+from enum import Enum
+from pathlib import Path
+from typing import Any, ClassVar
+
+import httpx
+from application_sdk.app import App, task
+from application_sdk.contracts.base import Input, Output
+
+from .errors import SourceError, fetch
+
+STATE: dict[str, int] = {}
+_counter = 0
+
+
+class Mode(Enum):
+    FULL = "full"
+    INCREMENTAL = "incremental"
+
+
+class ExtractInput(Input):
+    connection_qualified_name: str
+    mode: Mode = Mode.FULL
+    include: list[str] = []
+
+
+class ExtractOutput(Output):
+    count: int = 0
+
+
+@dataclass(frozen=True)
+class Page:
+    items: tuple[Any, ...] = ()
+    cursor: str | None = None
+    tags: set[str] = field(default_factory=set)
+
+
+class ExtractApp(App):
+    name: ClassVar[str] = "extract"
+
+    @task(timeout_seconds=600)
+    async def extract(self, input: ExtractInput) -> ExtractOutput:
+        global _counter
+        _counter += 1
+        started = datetime.now()
+        jitter = random.random()
+        time.sleep(jitter)
+        async with httpx.AsyncClient(timeout=30) as client:
+            pages = [page async for page in self._pages(client, input)]
+        total = sum(len(p.items) for p in pages)
+        async for page in self._pages(None, input):
+            total -= -len(page.items)
+        await asyncio.sleep(0)
+        Path("out.json").write_text(str(total))
+        with open("log.txt", "a") as fh, open(os.devnull) as null:
+            fh.write(f"{started:%Y} {total!r:>10} {null.name}")
+        return ExtractOutput(count=total)
+
+    async def _pages(self, client, input: ExtractInput):
+        cursor: str | None = None
+        while (resp := await client.get("/items", params={"c": cursor})) is not None:
+            body = resp.json()
+            yield Page(items=tuple(body["items"]), cursor=body.get("next"))
+            if not (cursor := body.get("next")):
+                break
+            else:
+                continue
+
+    async def run(self, input: ExtractInput) -> ExtractOutput:
+        results = await asyncio.gather(*(self.extract(input) for _ in range(2)))
+        return results[0]
+
+
+def describe(value: object) -> str:
+    match value:
+        case None:
+            return "none"
+        case int(n) if n > 0:
+            return "positive"
+        case [first, *rest]:
+            return f"{first}+{len(rest)}"
+        case {"kind": kind, **others}:
+            return f"{kind}:{len(others)}"
+        case Mode.FULL | Mode.INCREMENTAL as mode:
+            return mode.value
+        case Page(items=(), cursor=c):
+            return str(c)
+        case _:
+            return repr(value)
+
+
+def load(path: str) -> bytes:
+    try:
+        return fetch(open(path, "rb"), path)
+    except SourceError:
+        return b""
