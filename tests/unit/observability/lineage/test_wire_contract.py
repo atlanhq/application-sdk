@@ -33,10 +33,13 @@ from application_sdk.observability.lineage.run import (
 from application_sdk.observability.logger_adaptor import LINEAGE_COVERAGE_KEYS
 
 ALWAYS = {
+    "ambiguousRefCount",
     "appReasonCode",
     "assetKey",
     "assetType",
     "columnRefCount",
+    "concreteInputCount",
+    "crossSourceInputCount",
     "customerMessage",
     "expectedBasis",
     "fieldsPending",
@@ -46,7 +49,9 @@ ALWAYS = {
     "gapCategory",
     "hasLineage",
     "inputCount",
+    "lineageKind",
     "name",
+    "otherLineage",
     "processCount",
     "processQualifiedName",
     "qualifiedName",
@@ -138,7 +143,7 @@ def test_file_names_and_ledger_version():
         "lineage-coverage.json",
     )
     # Bump with any change to ALWAYS, WHEN_RECORDED or what a key means.
-    assert LEDGER_VERSION == 8
+    assert LEDGER_VERSION == 9
 
 
 def test_asset_row_keys(tmp_path):
@@ -161,6 +166,49 @@ def test_outcome_event_keys(tmp_path):
     # Every key but app_name (already known to the log pipeline) is allowed
     # through to OTLP, or the event reaches ClickHouse without it.
     assert OUTCOME - {"app_name"} == set(LINEAGE_COVERAGE_KEYS)
+
+
+def test_summary_keys(tmp_path):
+    summary, _, _ = _run(tmp_path)
+    assert set(summary) == {
+        "appName",
+        "ledgerVersion",
+        "coverageStatus",
+        "recorderError",
+        "recorderSkippedCalls",
+        "refineErrors",
+        "warnings",
+        "run",
+        "totals",
+        "verdicts",
+        "byType",
+        "byKind",
+        "gaps",
+        "categories",
+        "read",
+        "outcome",
+    }
+    assert set(summary["totals"]) == {
+        "assets",
+        "withLineage",
+        "refs",
+        "resolvableRefs",
+        "coverageRate",
+        "coverageRateByKind",
+    }
+    # The kinds a row's lineageKind can hold; "UNKNOWN" is the summary's key
+    # for a row with none.
+    assert {k.value for k in lineage.LineageKind} == {"RELATIONSHIP", "CROSS_SOURCE"}
+    assert set(summary["read"]) == {
+        "files",
+        "entities",
+        "processes",
+        "columnProcesses",
+        "unreadableLines",
+        "recordsWithoutIdentity",
+        "processOutputsWithoutAnAsset",
+        "processOutputsWithoutAnEntity",
+    }
 
 
 def test_status_values(tmp_path):

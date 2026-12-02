@@ -43,6 +43,9 @@ def coverage_outcome_fields(
     summary = {
         "gap": {gap.value: n for gap, n in sorted(counts.gaps.items())},
         "category": dict(sorted(counts.categories.items())),
+        # Verdicts per lineage kind (relationship, cross-source): the one rate
+        # above mixes both, and it is usually cross-source that is missing.
+        "kind": counts.by_kind,
     }
     return {
         "app_name": app_name,

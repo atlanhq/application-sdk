@@ -50,6 +50,7 @@ def test_counts_and_summary():
     assert summary == {
         "gap": {"PROCESSING": 1},
         "category": {"PARSER_FAILURE": 1},
+        "kind": {"UNKNOWN": {"MISSING": 1, "PENDING": 1, "VALID": 1}},
     }
 
 

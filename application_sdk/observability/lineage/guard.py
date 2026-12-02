@@ -27,8 +27,11 @@ R = TypeVar("R")
 
 __all__ = ["CoverageGuard", "guarded", "stop_recording"]
 
-# A guard with no recorder has nowhere to remember that it warned.
-_ownerless_warned = False
+# A guard with no recorder has nowhere to remember that it warned, so the
+# exception types already warned about are kept here: one warning per type per
+# process, and a new kind of error is never silent.
+_ownerless_warned: set[str] = set()
+_OWNERLESS_MAX = 32
 
 
 def stop_recording(owner: object | None, exc: BaseException) -> None:
@@ -39,10 +42,13 @@ def stop_recording(owner: object | None, exc: BaseException) -> None:
     """
     # The guard itself must not raise.
     with contextlib.suppress(Exception):
-        global _ownerless_warned
         if owner is None:
-            first = not _ownerless_warned
-            _ownerless_warned = True
+            name = type(exc).__name__
+            first = (
+                name not in _ownerless_warned
+                and len(_ownerless_warned) < _OWNERLESS_MAX
+            )
+            _ownerless_warned.add(name)
         else:
             first = getattr(owner, "error", None) is None
         if owner is not None:

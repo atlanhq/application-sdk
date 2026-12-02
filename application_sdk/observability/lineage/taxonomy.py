@@ -11,7 +11,7 @@ Modelled on the AppErrors hierarchy (ADR-0013). The SDK owns the closed sets:
 A reason is a class, not a string. The SDK ships two levels:
 
 * a **generic reason** per :class:`ReasonCategory` (``ParserFailure``,
-  ``CacheMiss``, ...), and
+  ``LookupMiss``, ...), and
 * **sub-reasons**: connector-agnostic refinements of one
   (``CustomSqlParserFailure``, ``UpstreamNotInAtlan``, ...).
 
@@ -46,7 +46,7 @@ __all__ = [
     "BiReferenceUnresolved",
     "BiUpstreamExcludedByFilter",
     "BiUpstreamNotExtracted",
-    "CacheMiss",
+    "LookupMiss",
     "ColumnProcessNullQualifiedName",
     "ConnectorLimitation",
     "CustomSqlEmptyQuery",
@@ -73,7 +73,6 @@ __all__ = [
     "TemplatedSqlUnresolved",
     "UninstrumentedPath",
     "UnsupportedSourceFeature",
-    "UpstreamAmbiguous",
     "UpstreamIdentityTooSparse",
     "UpstreamNotInAtlan",
     "UpstreamTableNameMissing",
@@ -86,16 +85,16 @@ _CODE_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
 
 class ReasonCategory(StrEnum):
-    """Why lineage is missing. Frozen at twelve, as in application-sdk#2204.
+    """Why lineage is missing. Frozen at twelve.
 
     Each member is a metric-label value, so growing the set is a reviewed SDK
-    change. ``CACHE_MISS`` predates the asset lookup: under ARS it means the
-    lookup found no (or no single) match for a ref.
+    change. ``LOOKUP_MISS`` is the asset lookup finding no match for a ref
+    (application-sdk#2204 called it ``CACHE_MISS``, from before the lookup).
     """
 
     PARSER_FAILURE = "PARSER_FAILURE"
     ASSET_NOT_FOUND = "ASSET_NOT_FOUND"
-    CACHE_MISS = "CACHE_MISS"
+    LOOKUP_MISS = "LOOKUP_MISS"
     UNSUPPORTED_SOURCE_FEATURE = "UNSUPPORTED_SOURCE_FEATURE"
     MISSING_METADATA = "MISSING_METADATA"
     NO_UPSTREAM_DATA = "NO_UPSTREAM_DATA"
@@ -158,7 +157,7 @@ class LineageReason:
     description: ClassVar[str] = ""
     customer_message: ClassVar[str | None] = None
     funnel: ClassVar[str | None] = None
-    """Overrides the category's lineage-funnel bucket (see ``funnel.py``);
+    """Overrides the category's funnel bucket with a ``FunnelBucket`` (see ``_funnel.py``);
     ``""`` means no bucket."""
 
     def __new__(cls, *args: object, **kwargs: object) -> LineageReason:
@@ -203,9 +202,9 @@ class AssetNotFound(LineageReason):
     description = "An asset the source referenced is not in this extract"
 
 
-class CacheMiss(LineageReason):
-    code = "CACHE_MISS"
-    category = ReasonCategory.CACHE_MISS
+class LookupMiss(LineageReason):
+    code = "LOOKUP_MISS"
+    category = ReasonCategory.LOOKUP_MISS
     gap = GapCategory.ASSET_RESOLUTION
     description = "The asset lookup found no single match for a ref"
 
@@ -339,7 +338,7 @@ class GenericConnectionType(UnsupportedSourceFeature):
     description = "The upstream is a generic ODBC/JDBC connection; dialect unknown"
 
 
-class UpstreamNotInAtlan(CacheMiss):
+class UpstreamNotInAtlan(LookupMiss):
     code = "UPSTREAM_NOT_IN_ATLAN"
     description = "The asset lookup matched no asset for the ref"
     customer_message = (
@@ -348,12 +347,7 @@ class UpstreamNotInAtlan(CacheMiss):
     )
 
 
-class UpstreamAmbiguous(CacheMiss):
-    code = "UPSTREAM_AMBIGUOUS"
-    description = "The asset lookup matched more than one asset and picked one"
-
-
-class UpstreamTypeNotRequested(CacheMiss):
+class UpstreamTypeNotRequested(LookupMiss):
     code = "UPSTREAM_TYPE_NOT_REQUESTED"
     gap = GapCategory.PROCESSING
     description = (
@@ -451,7 +445,7 @@ class EdgeBuildFailed(ProcessMappingFailure):
 SDK_REASONS: tuple[type[LineageReason], ...] = (
     ParserFailure,
     AssetNotFound,
-    CacheMiss,
+    LookupMiss,
     UnsupportedSourceFeature,
     MissingMetadata,
     NoUpstreamData,
@@ -472,7 +466,6 @@ SDK_REASONS: tuple[type[LineageReason], ...] = (
     NonSqlSource,
     GenericConnectionType,
     UpstreamNotInAtlan,
-    UpstreamAmbiguous,
     UpstreamTypeNotRequested,
     BiDefinitionUnavailable,
     BiUpstreamNotExtracted,

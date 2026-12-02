@@ -11,15 +11,13 @@ from application_sdk.observability.lineage import (
     GapCategory,
     LineageStatus,
     NonSqlSource,
-    RefOutcome,
     UninstrumentedPath,
-    UpstreamAmbiguous,
     UpstreamIdentityTooSparse,
     UpstreamNotInAtlan,
     Verdict,
     assess,
-    settle,
 )
+from application_sdk.observability.lineage._lookup import RefOutcome, settle
 
 M, X, A = RefOutcome.MATCHED, RefOutcome.MISSED, RefOutcome.AMBIGUOUS
 
@@ -36,7 +34,7 @@ def test_missing_takes_the_reason_gap():
     assert result.gap is GapCategory.PROCESSING
     row = result.to_row()
     assert row["reasonCode"] == "CUSTOM_SQL_PARSER_FAILURE"
-    assert row["funnelBucket"] == "Parse error"
+    assert row["funnelBucket"] == "PARSE_ERROR"
 
 
 def test_row_has_no_funnel_bucket_when_nothing_failed():
@@ -77,8 +75,8 @@ def test_pending_is_not_a_gap_yet():
         ([M, M], Verdict.VALID, None),
         ([X, X], Verdict.MISSING, UpstreamNotInAtlan),
         ([M, X], Verdict.INVALID, UpstreamNotInAtlan),
-        ([M, A], Verdict.INVALID, UpstreamAmbiguous),
-        ([A], Verdict.INVALID, UpstreamAmbiguous),
+        ([M, A], Verdict.VALID, None),
+        ([A], Verdict.VALID, None),
     ],
 )
 def test_settle(outcomes, verdict, reason):
@@ -142,3 +140,68 @@ def test_settle_keeps_the_apps_reason_when_the_lookup_takes_the_slot():
         "UPSTREAM_IDENTITY_TOO_SPARSE",
     )
     assert assess(LineageStatus.HAS_LINEAGE).to_row()["appReasonCode"] is None
+
+
+def test_an_ambiguous_pick_is_lineage_with_a_count():
+    # The lookup picked one of several candidates: the edge exists, so the asset
+    # is VALID and the count says how many refs were a pick.
+    result = settle(assess(LineageStatus.PENDING), [M, A, A])
+    assert (result.verdict, result.reason, result.ambiguous_refs) == (
+        Verdict.VALID,
+        None,
+        2,
+    )
+    assert result.to_row()["ambiguousRefCount"] == 2
+    assert CoverageCounts().coverage_rate is None
+    counts = CoverageCounts()
+    counts.add(result)
+    assert counts.coverage_rate == 1.0
+
+
+def test_a_miss_still_decides_when_other_refs_were_picks():
+    result = settle(assess(LineageStatus.PENDING), [A, X])
+    assert (result.verdict, result.reason, result.ambiguous_refs) == (
+        Verdict.INVALID,
+        UpstreamNotInAtlan,
+        1,
+    )
+    assert settle(assess(LineageStatus.PENDING), [X, X]).ambiguous_refs == 0
+    assert assess(LineageStatus.HAS_LINEAGE).to_row()["ambiguousRefCount"] == 0
+
+
+def test_an_apps_partial_failure_still_decides_when_refs_were_picks():
+    pending = assess(LineageStatus.PENDING, UpstreamIdentityTooSparse)
+    result = settle(pending, [M, A])
+    assert (result.verdict, result.reason, result.ambiguous_refs) == (
+        Verdict.INVALID,
+        UpstreamIdentityTooSparse,
+        1,
+    )
+
+
+def test_the_apps_reason_is_always_in_its_own_slot_once_settled():
+    pending = assess(LineageStatus.PENDING, UpstreamIdentityTooSparse)
+    for outcomes in ([M, M], [X, X], [M, X], [M, A]):
+        row = settle(pending, outcomes).to_row()
+        assert row["appReasonCode"] == "UPSTREAM_IDENTITY_TOO_SPARSE", outcomes
+
+
+def test_refs_that_expected_nothing_leave_other_lineage_as_it_is():
+    from dataclasses import replace
+
+    N = RefOutcome.NOT_EXPECTED
+    alone = settle(assess(LineageStatus.PENDING), [N, N])
+    assert alone.verdict is Verdict.VALID_NONE
+    linked = replace(assess(LineageStatus.PENDING), other_lineage=True)
+    assert settle(linked, [N]).verdict is Verdict.VALID
+    partial = replace(
+        assess(LineageStatus.PENDING, UpstreamIdentityTooSparse), other_lineage=True
+    )
+    settled = settle(partial, [N])
+    assert (settled.verdict, settled.reason, settled.app_reason) == (
+        Verdict.INVALID,
+        UpstreamIdentityTooSparse,
+        UpstreamIdentityTooSparse,
+    )
+    kept = settle(assess(LineageStatus.PENDING, UpstreamIdentityTooSparse), [N])
+    assert kept.to_row()["appReasonCode"] == "UPSTREAM_IDENTITY_TOO_SPARSE"

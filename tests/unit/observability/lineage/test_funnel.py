@@ -1,22 +1,14 @@
 from __future__ import annotations
 
-from application_sdk.observability.lineage import (
-    Assessment,
-    RefOutcome,
-    Verdict,
-    settle,
+from application_sdk.observability.lineage import Assessment, Verdict
+from application_sdk.observability.lineage._funnel import (
+    _BY_CATEGORY as FUNNEL_BY_CATEGORY,
 )
-from application_sdk.observability.lineage.funnel import (
-    EXPECTATION_MISMATCH,
-    FUNNEL_BY_CATEGORY,
-    LOOKUP_ALL_SOURCES,
-    NOT_EXTRACTED,
-    PARSE_ERROR,
-    PARTIAL_PARSE,
-    PROCESS_NOT_CREATED,
-    SOURCE_SPECIFIC,
+from application_sdk.observability.lineage._funnel import (
+    FunnelBucket,
     funnel_bucket,
 )
+from application_sdk.observability.lineage._lookup import RefOutcome, settle
 from application_sdk.observability.lineage.taxonomy import (
     BiDefinitionUnavailable,
     BiReferenceAmbiguous,
@@ -46,21 +38,21 @@ def test_no_bucket_while_valid_or_pending():
 def test_expected_none_is_an_expectation_bucket():
     assert (
         funnel_bucket(Assessment(Verdict.VALID_NONE, NonSqlSource))
-        == EXPECTATION_MISMATCH
+        == FunnelBucket.EXPECTATION_MISMATCH
     )
 
 
 def test_parser_failure_maps_to_parse_error():
     assert (
         funnel_bucket(Assessment(Verdict.MISSING, CustomSqlParserFailure))
-        == PARSE_ERROR
+        == FunnelBucket.PARSE_ERROR
     )
 
 
 def test_lookup_miss_buckets_only_when_nothing_resolved():
     assert (
         funnel_bucket(Assessment(Verdict.MISSING, UpstreamNotInAtlan))
-        == LOOKUP_ALL_SOURCES
+        == FunnelBucket.LOOKUP_ALL_SOURCES
     )
     assert funnel_bucket(Assessment(Verdict.INVALID, UpstreamNotInAtlan)) is None
 
@@ -68,11 +60,11 @@ def test_lookup_miss_buckets_only_when_nothing_resolved():
 def test_reason_can_override_its_category_bucket():
     class SomeQueriesNotParsed(CustomSqlParserFailure):
         code = "TEST_SOME_QUERIES_NOT_PARSED"
-        funnel = PARTIAL_PARSE
+        funnel = FunnelBucket.PARTIAL_PARSE
 
     assert (
         funnel_bucket(Assessment(Verdict.INVALID, SomeQueriesNotParsed))
-        == PARTIAL_PARSE
+        == FunnelBucket.PARTIAL_PARSE
     )
 
 
@@ -92,15 +84,15 @@ def test_bi_internal_sub_reasons():
     assert BiReferenceUnresolved.gap is GapCategory.PROCESSING
     assert (
         funnel_bucket(Assessment(Verdict.MISSING, BiUpstreamNotExtracted))
-        == NOT_EXTRACTED
+        == FunnelBucket.NOT_EXTRACTED
     )
     assert (
         funnel_bucket(Assessment(Verdict.MISSING, EdgeBuildFailed))
-        == PROCESS_NOT_CREATED
+        == FunnelBucket.PROCESS_NOT_CREATED
     )
     assert (
         funnel_bucket(Assessment(Verdict.MISSING, TemplatedSqlUnresolved))
-        == SOURCE_SPECIFIC
+        == FunnelBucket.SOURCE_SPECIFIC
     )
 
 
@@ -142,3 +134,36 @@ def test_a_plain_miss_outranks_a_type_filtered_one():
     pending = Assessment(Verdict.PENDING)
     settled = settle(pending, [RefOutcome.MISSED, RefOutcome.TYPE_NOT_REQUESTED])
     assert (settled.verdict, settled.reason) == (Verdict.MISSING, UpstreamNotInAtlan)
+
+
+def test_bucket_values_are_stable_codes_not_label_text():
+    # The values are written to rows in tenants' stores. The label a team shows
+    # for a code can change; the code can't.
+    assert {bucket.value for bucket in FunnelBucket} == {
+        "PARSE_ERROR",
+        "PARTIAL_PARSE",
+        "NOT_EXTRACTED",
+        "LOOKUP_ALL_SOURCES",
+        "SOURCE_SPECIFIC",
+        "PROCESS_NOT_CREATED",
+        "EXPECTATION_MISMATCH",
+        "NOT_PUBLISHED",
+    }
+    row = Assessment(Verdict.MISSING, CustomSqlParserFailure).to_row()
+    assert row["funnelBucket"] == "PARSE_ERROR"
+
+
+def test_an_override_that_is_not_a_bucket_code_is_ignored():
+    class LabelText(CustomSqlParserFailure):
+        code = "TEST_LABEL_TEXT_OVERRIDE"
+        funnel = "Parse error but in words"
+
+    class Code(CustomSqlParserFailure):
+        code = "TEST_CODE_OVERRIDE"
+        funnel = "PARTIAL_PARSE"
+
+    assert (
+        funnel_bucket(Assessment(Verdict.MISSING, LabelText))
+        == FunnelBucket.PARSE_ERROR
+    )
+    assert funnel_bucket(Assessment(Verdict.MISSING, Code)) == "PARTIAL_PARSE"
