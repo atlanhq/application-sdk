@@ -74,6 +74,7 @@ jobs:
       - name: Verify every cited application_sdk path, module and symbol exists
         working-directory: packages/conformance
         run: |
+          set -euo pipefail
           uv run --frozen python -m conformance.tools.verify_canonical_references \
             --sdk-root "$GITHUB_WORKSPACE" --sdk-only
 
@@ -114,6 +115,7 @@ jobs:
       - name: Verify every cited path, line span and symbol exists
         working-directory: packages/conformance
         run: |
+          set -euo pipefail
           uv run --frozen python -m conformance.tools.verify_canonical_references \
             --sdk-root "$GITHUB_WORKSPACE" \
             --app "atlan-openapi-app=$GITHUB_WORKSPACE/.refs/atlan-openapi-app" \
