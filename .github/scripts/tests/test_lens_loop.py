@@ -729,3 +729,97 @@ def test_a_dismissal_keeps_the_location_links(repo: Path):
     )
     body = gh.comments[0]["body"]
     assert "https://github.com/o/r/blob/h1/application_sdk/storage/fetch.py#L4" in body
+
+
+# ---- a round in which the model never answered is not approved (FND-5646) ----------------------------------------
+
+
+def test_a_loop_with_no_answer_gets_one_retry_that_asks_for_the_answer(repo: Path):
+    ws, bundle = _ws(repo)
+    script = Script(
+        response(content="looks fine"),
+        response(content="still fine"),
+        response([tool_call("task_done", {"state": "DONE"})]),
+    )
+    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    res = agent_mod.review_bundle(
+        client, ws, bundle, RuleSet([], {}), {}, [], agent_mod.AgentLimits(plan=0)
+    )
+    assert (res.stop, res.turns, res.retried, res.unanswered) == (
+        "done",
+        3,
+        True,
+        False,
+    )
+    retry = script.requests[-1]
+    assert retry["tool_choice"] == "required"
+    assert retry["tools"] == script.requests[0]["tools"]  # the cached prefix is kept
+    assert "ended without an answer" in json.dumps(retry)
+
+
+def test_task_done_alone_is_an_answer_and_is_not_retried(repo: Path):
+    ws, bundle = _ws(repo)
+    script = Script(response([tool_call("task_done", {"state": "DONE"})]))
+    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    res = agent_mod.review_bundle(
+        client, ws, bundle, RuleSet([], {}), {}, [], agent_mod.AgentLimits(plan=0)
+    )
+    assert (res.stop, res.turns, res.retried, res.unanswered) == (
+        "done",
+        1,
+        False,
+        False,
+    )
+
+
+def test_a_text_only_model_reports_error_and_withdraws_the_approval(repo: Path):
+    """The FND-5646 probe: a model that replies in prose every turn never reads
+    the change. Before, the bundle ended `empty_turns` with nothing incomplete,
+    the status went green and the code-owner approval was posted. Now the
+    review is incomplete, the status is error, and the approval an earlier
+    round posted is withdrawn."""
+    gh = fake_github()
+    first = run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=RuleSet([], {}),
+        client_factory=_factory(Script(response([tool_call("task_done", {})]))),
+    )
+    assert approve_mod.decision_for(first)["action"] == "approve"
+    _round_two_elsewhere(gh)
+    prose = Script(*[response(content="looks fine to me")] * 10)
+    res = run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=RuleSet([], {}),
+        client_factory=_factory(prose),
+    )
+    assert [(b.stop, b.retried, b.unanswered) for b in res.bundles] == [
+        ("empty_turns", True, True)
+    ]
+    assert any("got no real review" in note for note in res.incomplete)
+    assert gh.statuses[-1]["state"] == "error"
+    assert approve_mod.decision_for(res) == {"action": "withdraw", "head": "h1"}
+    # Nothing was read, so h2 is not recorded as reviewed: the next `/lens` redoes it.
+    assert state_of(res).reviewed_head == "h1"
+
+
+def test_a_text_only_first_round_reports_error_and_posts_no_approval(repo: Path):
+    gh = fake_github()
+    prose = Script(*[response(content="looks fine to me")] * 10)
+    res = run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=RuleSet([], {}),
+        client_factory=_factory(prose),
+    )
+    assert gh.statuses[-1]["state"] == "error"
+    assert "got no real review" in gh.comments[-1]["body"]
+    assert approve_mod.decision_for(res)["action"] != "approve"
+    assert state_of(res).reviewed_head == ""
