@@ -972,6 +972,23 @@ class TestLogWorkflowInboundInterceptor:
 
         assert interceptor._correlation_id == "header-corr-id"
 
+    async def test_reads_correlation_id_from_legacy_header(self, interceptor):
+        # Callers that predate ``x-correlation-id`` still send the bare
+        # ``correlation_id`` header; a child workflow started by one must
+        # inherit that ID, not fall through to its own run_id.
+        headers = {"correlation_id": _encode_header("legacy-corr-id")}
+
+        with patch(
+            "application_sdk.execution._temporal.interceptors.log.workflow"
+        ) as mock_wf:
+            mock_wf.unsafe.is_replaying.return_value = False
+            mock_wf.info.return_value = WorkflowInfo()
+            mock_wf.now.return_value = _NOW
+            mock_wf.memo.return_value = {}
+            await interceptor.execute_workflow(ExecuteInput(headers=headers))
+
+        assert interceptor._correlation_id == "legacy-corr-id"
+
 
 # ---------------------------------------------------------------------------
 # TestLogWorkflowOutboundInject
@@ -1007,6 +1024,35 @@ class TestLogWorkflowOutboundInject:
 
         assert "other-header" in result
         assert "x-correlation-id" in result
+
+    @staticmethod
+    def _forwarded_correlation_id(forwarded) -> str:
+        return default_converter().payload_converter.from_payload(
+            forwarded.headers["x-correlation-id"], type_hint=str
+        )
+
+    def test_start_activity_forwards_correlation_header(self):
+        # The header must reach the next interceptor on the real call path,
+        # not only come out of ``_inject``: the activity reads it to join its
+        # logs to the workflow's run.
+        outbound = self._make_outbound("wf-corr-id")
+        existing = _encode_header("other-value")
+
+        outbound.start_activity(ExecuteInput(headers={"other-header": existing}))
+
+        forwarded = outbound.next.start_activity.call_args.args[0]
+        assert self._forwarded_correlation_id(forwarded) == "wf-corr-id"
+        assert forwarded.headers["other-header"] == existing
+
+    def test_start_child_workflow_forwards_correlation_header(self):
+        outbound = self._make_outbound("wf-corr-id")
+        existing = _encode_header("other-value")
+
+        outbound.start_child_workflow(ExecuteInput(headers={"other-header": existing}))
+
+        forwarded = outbound.next.start_child_workflow.call_args.args[0]
+        assert self._forwarded_correlation_id(forwarded) == "wf-corr-id"
+        assert forwarded.headers["other-header"] == existing
 
 
 # ---------------------------------------------------------------------------
