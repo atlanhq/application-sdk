@@ -340,6 +340,9 @@ def test_redacts_keyword_repr_entries(text: str, expected: str) -> None:
         "security_token",
         "bearer_token",
         "encryption_key",
+        "auth_header",
+        "oauth_token",
+        "github_token",
         "sig",
         "token",
         "auth",
@@ -359,7 +362,9 @@ def test_every_secret_name_passes_the_first_letter_gate(name: str) -> None:
     from application_sdk.errors import redact_secrets
     from application_sdk.errors.base import _SECRET_HEADER_NAMES, _SECRET_NAMES
 
-    listed = re.findall(r"[a-z_-]{3,}", _SECRET_NAMES + _SECRET_HEADER_NAMES)
+    listed = re.findall(
+        r"[a-z_-]{3,}", _strip_lookbehinds(_SECRET_NAMES + _SECRET_HEADER_NAMES)
+    )
     assert name.lower() in listed or any(name.lower().endswith(n) for n in listed)
     assert redact_secrets(f"{{'{name}': 'FAKEV'}}") == f"{{'{name}': '***'}}"
 
@@ -386,6 +391,14 @@ def test_redaction_is_idempotent(text: str) -> None:
     assert redact_secrets(once) == once
 
 
+def _strip_lookbehinds(pattern: str) -> str:
+    """``pattern`` without its ``(?<!…)`` groups, which hold the cursor prefixes
+    exempted from ``token`` (``next_``, ``page_``), not secret names."""
+    import re
+
+    return re.sub(r"\(\?<![^)]*\)", "", pattern)
+
+
 def _listed_secret_names() -> list[str]:
     """Every literal name the name-keyed redaction passes match on."""
     import re
@@ -396,7 +409,9 @@ def _listed_secret_names() -> list[str]:
         _SECRET_NAMES,
     )
 
-    names = re.findall(r"[a-z_-]{3,}", _SECRET_NAMES + _SECRET_HEADER_NAMES)
+    names = re.findall(
+        r"[a-z_-]{3,}", _strip_lookbehinds(_SECRET_NAMES + _SECRET_HEADER_NAMES)
+    )
     header_lines = re.search(
         r"\(\?:(proxy-authorization[a-z|-]*)\)", _SECRET_HEADER_LINE_RE.pattern
     )
@@ -590,6 +605,37 @@ def test_object_store_identifiers_and_cursors_survive(diagnostic: str) -> None:
     from application_sdk.errors import redact_secrets
 
     assert redact_secrets(diagnostic) == diagnostic
+
+
+@pytest.mark.parametrize("name", ["credentials", "secrets", "passwords", "api_keys"])
+def test_redacts_a_plural_secret_name(name: str) -> None:
+    """A key holding several secrets is as secret as one holding one."""
+    from application_sdk.errors import redact_secrets
+
+    assert redact_secrets(f"{{'{name}': 'FAKEV'}}") == f"{{'{name}': '***'}}"
+    assert redact_secrets(f"{name}=FAKEV") == f"{name}=***"
+
+
+def test_redacts_a_plural_header_name_as_a_quoted_key() -> None:
+    from application_sdk.errors import redact_secrets
+
+    assert redact_secrets("{'Cookies': 'FAKEV'}") == "{'Cookies': '***'}"
+
+
+def test_redacts_a_token_suffix_but_keeps_cursors() -> None:
+    """``*_token`` is a credential unless a pagination prefix names a cursor:
+    the exemption is an allowlist, so an unknown ``*_token`` fails closed."""
+    from application_sdk.errors import redact_secrets
+
+    assert (
+        redact_secrets("oauth_token=FAKE1 github_token=FAKE2 api_token=FAKE3")
+        == "oauth_token=*** github_token=*** api_token=***"
+    )
+    cursors = (
+        "sync_token=s1 delta_token=d1 skip_token=k1 resume_token=r1 "
+        "pagination_token=p1 nextToken=n1 max_tokens=4096"
+    )
+    assert redact_secrets(cursors) == cursors
 
 
 def test_quoted_pass_keeps_pagination_cursors() -> None:

@@ -213,12 +213,16 @@ producer-side logs free of tenant identifiers and avoids leaking them through
 stack traces.
 
 **Secret redaction at envelope construction.** `FailureDetails._no_secret_keys`
-is a Pydantic field-validator that rejects evidence keys matching an exact
-denylist (`auth_header`, `authorization`, `cookie`, `token`, `password`,
-`secret`, `api_key`, `private_key`) or a suffix denylist (`_secret`,
-`_password`, `_token`). The suffix list catches compound names like
-`client_secret` and `db_password` without blocking generic names like
-`object_key` or `cache_key`. This is **the single layer where sensitivity
+is a Pydantic field-validator that rejects every evidence key
+`errors.base.is_secret_name` matches: a key that is, or ends in, one of the
+credential names `redact_secrets` masks (`password`, `passwd`, `secret_key`,
+`account_key`, `apikey`, `authorization`, `cookie`, `*_token` other than
+pagination cursors, and the rest, plurals included). Suffix matching catches
+compound names like `client_secret` and `db_password` without blocking
+generic names like `object_key` or `cache_key`, and identifiers ending in `id`
+(`access_key_id`) pass. The same predicate masks nested evidence values and
+drops fields from `Input._log_summary`, so a name masked in a log line is
+never carried readable in the envelope (FND-5641). This is **the single layer where sensitivity
 is decided** — domain classes promote their context as dataclass fields
 without duplicating the policy.
 
@@ -456,9 +460,11 @@ Rejected. `credential_name`, `key`, `secret_name` are references, not secrets.
 Sensitivity is decided at one layer — `FailureDetails._no_secret_keys` — not
 by leaving fields outside the dataclass system.
 
-**Exact-match-only secret-key denylist.** Extended with suffix matching
-(`_secret`, `_password`, `_token`) so `client_secret` and `db_password` are
-caught without false-positives on `object_key` or `cache_key`.
+**Exact-match-only secret-key denylist.** Replaced by suffix matching so
+`client_secret` and `db_password` are caught without false-positives on
+`object_key` or `cache_key`. **A separate list for evidence keys.** Replaced
+by `is_secret_name`, the rule `redact_secrets` uses: the separate list drifted
+and let `secret_key`, `account_key`, `apikey` and `passwd` through.
 
 **Keep `AppContextError` inheriting from `RuntimeError`.** Rejected as a
 deliberate breaking change; asserted in
