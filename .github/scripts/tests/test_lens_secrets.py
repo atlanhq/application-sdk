@@ -347,6 +347,32 @@ def test_model_visible_drops_secrets_and_excluded_files():
     ]
 
 
+def test_lens_excludes_its_capability_manifest_and_binary_images():
+    """lens's exclude list is the shared one plus its own generated manifest
+    (FND-5640): neither the manifest nor an image reaches the model, from the
+    line review's selection or the approach check's `model_visible`."""
+    from lens.config import DEFAULT_EXCLUDE  # noqa: PLC0415
+    from reviewer_core.select import model_visible  # noqa: PLC0415
+
+    generated = [
+        "docs/agents/sdk-capabilities.md",
+        "docs/img/a.png",
+        "docs/img/b.jpeg",
+        "docs/img/c.gif",
+        "docs/img/d.ico",
+        "docs/img/e.webp",
+        "docs/img/f.svg",
+    ]
+    files = parse_unified_diff(
+        "".join(_diff_of(p, "a\n", "b\n") for p in generated) + SRC_V2_DIFF
+    )
+    kept = ["application_sdk/storage/fetch.py"]
+    assert [fd.path for fd in model_visible(files, DEFAULT_EXCLUDE)] == kept
+    sel = review_mod.select_files(files, exclude=DEFAULT_EXCLUDE)
+    assert [fd.path for fd in sel.reviewed] == kept
+    assert sorted(p for p, _ in sel.skipped) == sorted(generated)
+
+
 def test_a_later_rounds_change_to_a_file_renamed_from_env_is_still_a_secret():
     """The round's range shows the renamed file as an ordinary change."""
     pr = parse_unified_diff(_diff_of(SETTINGS, "A=1\n", "A=2\n", old_path=".env"))

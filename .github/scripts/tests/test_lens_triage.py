@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -107,6 +108,52 @@ def test_a_file_mixing_real_and_mechanical_hunks_keeps_only_the_real_ones():
     )
     [fd] = triage(parse_unified_diff(diff), {}, {}).reviewed
     assert len(fd.hunks) == 1 and "a / b" in fd.render()
+
+
+def test_a_file_with_a_reviewed_rest_is_not_called_withheld(
+    repo: Path, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+):
+    """FND-5640, ported from connector-reviewer (FND-5316): triage notes a
+    reason per HUNK, so a file whose import hunk was set aside and whose real
+    change was reviewed is in `mechanical` but was sent. The summary's box
+    ("not sent to the model"), the run report and the scope trace count only
+    `Triage.withheld()`, the files with nothing left to review."""
+    from lens import report as report_mod  # noqa: PLC0415
+
+    mixed = (
+        "diff --git a/application_sdk/mixed.py b/application_sdk/mixed.py\n"
+        "--- a/application_sdk/mixed.py\n+++ b/application_sdk/mixed.py\n"
+        "@@ -1,1 +1,1 @@\n-import os\n+import os, sys\n"
+        "@@ -10,1 +10,1 @@\n-    return a\n+    return a / b\n"
+    )
+    imports = _file_diff(
+        "application_sdk/imports.py", ["import os"], ["import os, sys"]
+    )
+    gh = fake_github()
+    gh.diffs[("b0", "h1")] = mixed + imports
+    script = Script()
+    res = run(
+        gh=gh,
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=load_rules(repo / ".github" / "lens"),
+        client_factory=_factory(script),
+    )
+    # The mixed file's real hunk is sent to the model.
+    assert any("return a / b" in json.dumps(r) for r in script.requests)
+    assert res.triage.withheld() == {"imports only": ["application_sdk/imports.py"]}
+    assert res.triage.summary_lines() == ["imports only: 1 file(s)"]
+    body = gh.comments[0]["body"]
+    assert "<details><summary>1 file(s) with mechanical changes" in body
+    rep = report_mod.write(res, 1, str(tmp_path / "run.json"), None)
+    assert rep["triage"]["mechanical"] == {"imports only": 1}
+    log = capsys.readouterr().err
+    assert "mechanical, not sent (imports only): application_sdk/imports.py" in log
+    assert (
+        "mechanical hunks set aside; substantive diff remains (imports only): "
+        "application_sdk/mixed.py"
+    ) in log
 
 
 def test_a_library_name_swapped_across_files_is_line_reviewed_not_a_rename():

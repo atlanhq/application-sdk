@@ -1070,7 +1070,7 @@ def run(
             part = [p for p in paths if p not in whole]
             for label, ps in (
                 ("mechanical, not sent", whole),
-                ("mechanical hunks set aside, the rest reviewed", part),
+                ("mechanical hunks set aside; substantive diff remains", part),
             ):
                 if ps:
                     trace.line(
