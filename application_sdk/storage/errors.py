@@ -17,7 +17,7 @@ from application_sdk import _deprecation
 from application_sdk.errors import _legacy_codes
 from application_sdk.errors._legacy_codes import ErrorCode
 from application_sdk.errors.base import AppError, _LegacyErrorCodeMixin
-from application_sdk.errors.categories import Audience
+from application_sdk.errors.categories import Audience, FailureCategory
 from application_sdk.errors.leaves import (
     SDR_DISK_FULL_ACTION,
     AppPermissionDeniedError,
@@ -300,6 +300,7 @@ class StorageNotFoundError(NotFoundError, StorageError):
     """
 
     code: ClassVar[str] = "NOT_FOUND_STORAGE"
+    category: ClassVar[FailureCategory] = FailureCategory.NOT_FOUND
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.USER
     _CATEGORICAL_BASE: ClassVar[type[AppError]] = NotFoundError
@@ -338,6 +339,7 @@ class StoragePermissionError(AppPermissionDeniedError, StorageError):
     """
 
     code: ClassVar[str] = "PERMISSION_STORAGE"
+    category: ClassVar[FailureCategory] = FailureCategory.PERMISSION
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.USER
     _CATEGORICAL_BASE: ClassVar[type[AppError]] = AppPermissionDeniedError
@@ -381,6 +383,7 @@ class StorageAuthError(AuthError, StoragePermissionError):
     """
 
     code: ClassVar[str] = "AUTH_STORAGE"
+    category: ClassVar[FailureCategory] = FailureCategory.AUTH
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.USER
     _CATEGORICAL_BASE: ClassVar[type[AppError]] = AuthError
@@ -419,6 +422,7 @@ class StorageConfigError(InvalidInputError, StorageError):
     """
 
     code: ClassVar[str] = "INVALID_INPUT_STORAGE_CONFIG"
+    category: ClassVar[FailureCategory] = FailureCategory.INVALID_INPUT
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.USER
     _CATEGORICAL_BASE: ClassVar[type[AppError]] = InvalidInputError
@@ -587,6 +591,7 @@ class StorageEmptyUploadError(DataIntegrityError, StorageError):
     """
 
     code: ClassVar[str] = "DATA_INTEGRITY_STORAGE_EMPTY_UPLOAD"
+    category: ClassVar[FailureCategory] = FailureCategory.DATA_INTEGRITY
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.APP_OWNER
     _STR_FIELDS: ClassVar[tuple[tuple[str, str], ...]] = (("local_path", "local_path"),)
@@ -641,6 +646,7 @@ class StorageIntegrityError(DataIntegrityError, StorageError):
     """
 
     code: ClassVar[str] = "DATA_INTEGRITY_STORAGE_TRANSFER"
+    category: ClassVar[FailureCategory] = FailureCategory.DATA_INTEGRITY
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.APP_OWNER
     _STR_FIELDS: ClassVar[tuple[tuple[str, str], ...]] = (
@@ -753,6 +759,7 @@ class StorageHandoffIncompleteError(DataIntegrityError, StorageError):
     """
 
     code: ClassVar[str] = "DATA_INTEGRITY_STORAGE_HANDOFF_INCOMPLETE"
+    category: ClassVar[FailureCategory] = FailureCategory.DATA_INTEGRITY
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.APP_OWNER
     _STR_FIELDS: ClassVar[tuple[tuple[str, str], ...]] = (
@@ -817,6 +824,7 @@ class UnplaceableDeclaredFileError(InvalidInputError, StorageError):
     """
 
     code: ClassVar[str] = "INVALID_INPUT_UNPLACEABLE_DECLARED_FILE"
+    category: ClassVar[FailureCategory] = FailureCategory.INVALID_INPUT
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.APP_OWNER
     # The message already names the path; ``key`` repeats it.
@@ -864,6 +872,7 @@ class StorageDiskFullError(DiskFullError, StorageError):
     # prescription requires: consumers that classify a full disk by this code
     # (alerting, RCA tooling) must match both classes.
     code: ClassVar[str] = "RESOURCE_EXHAUSTED_DISK_FULL"
+    category: ClassVar[FailureCategory] = FailureCategory.RESOURCE_EXHAUSTED
 
     def __init__(
         self,
@@ -932,6 +941,7 @@ class SdrStorageDiskFullError(SdrDiskFullError, StorageDiskFullError):
 
     # Restated from DiskFullError: one code for every disk-full variant.
     code: ClassVar[str] = "RESOURCE_EXHAUSTED_DISK_FULL"
+    audience: ClassVar[Audience] = Audience.USER
 
     # Declared here as well as on SdrDiskFullError: the two bases inherit the
     # field from different classes, so the subclass says which one holds.

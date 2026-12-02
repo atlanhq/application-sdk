@@ -18,7 +18,7 @@ from application_sdk.errors.base import AppError, _LegacyErrorCodeMixin
 
 # Re-exported: importable from here before FND-4917 moved __str__ to the mixin.
 from application_sdk.errors.base import sanitize_cause_repr as sanitize_cause_repr
-from application_sdk.errors.categories import Audience
+from application_sdk.errors.categories import Audience, FailureCategory
 from application_sdk.errors.leaves import AuthError, InvalidInputError, NotFoundError
 
 __all__ = [
@@ -113,6 +113,7 @@ class CredentialNotFoundError(NotFoundError, CredentialError):
     """
 
     code: ClassVar[str] = "NOT_FOUND_CREDENTIAL"
+    category: ClassVar[FailureCategory] = FailureCategory.NOT_FOUND
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.USER
 
@@ -132,6 +133,7 @@ class CredentialParseError(InvalidInputError, CredentialError):
     """
 
     code: ClassVar[str] = "INVALID_INPUT_CREDENTIAL_PARSE"
+    category: ClassVar[FailureCategory] = FailureCategory.INVALID_INPUT
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.USER
     _CATEGORICAL_BASE: ClassVar[type[AppError]] = InvalidInputError
@@ -162,6 +164,7 @@ class CredentialValidationError(InvalidInputError, CredentialError):
     """
 
     code: ClassVar[str] = "INVALID_INPUT_CREDENTIAL_VALIDATION"
+    category: ClassVar[FailureCategory] = FailureCategory.INVALID_INPUT
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.USER
     _CATEGORICAL_BASE: ClassVar[type[AppError]] = InvalidInputError
