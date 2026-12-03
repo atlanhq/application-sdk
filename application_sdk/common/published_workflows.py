@@ -8,58 +8,297 @@ exist, so an app that needs a single workflow per connection asks it.
 
 from __future__ import annotations
 
-import itertools
-from typing import Any
+from dataclasses import dataclass
+from typing import ClassVar
 
 import httpx
 
-from application_sdk.common._env import env_str
-from application_sdk.errors import DependencyUnavailableError
-
-__all__ = ["other_published_workflows"]
-
-_AE_API_BASE_URL_ENV = "ATLAN_AE_API_BASE_URL"
-_DEFAULT_AE_API_BASE_URL = (
-    "http://automation-engine.automation-engine-app.svc.cluster.local:8000/api"
+from application_sdk import constants
+from application_sdk.common.backoff import Backoff, retry_async
+from application_sdk.errors.categories import Audience
+from application_sdk.errors.leaves import (
+    DependencyUnavailableError,
+    InternalError,
+    InvalidInputError,
 )
+from application_sdk.observability.logger_adaptor import get_logger
+
+__all__ = [
+    "OtherPublishedWorkflows",
+    "WorkflowListContractError",
+    "WorkflowListInputError",
+    "WorkflowListUnavailableError",
+    "other_published_workflows",
+]
+
+logger = get_logger(__name__)
+
+#: Bound on one page request.
+_PAGE_TIMEOUT_SECONDS = 30.0
+#: Retries of one page on a transport failure, a 5xx or a 429. A failed page is
+#: retried in place, so one blip late in a long walk does not restart it.
+_PAGE_BACKOFF = Backoff(base=1.0, factor=2.0, cap=8.0, max_attempts=4)
+#: Backstop on the walk. Every page must add a workflow the walk has not seen,
+#: so only an engine minting new records without end could reach it: 20
+#: records a page makes this 100,000 workflows, about 50 times the largest
+#: tenant measured.
+_MAX_PAGES = 5_000
 
 
-def _connection_qn(node: dict[str, Any]) -> object:
-    args = ((node.get("inputs") or {}).get("args")) or {}
-    return (((args.get("connection") or {}).get("attributes")) or {}).get(
-        "qualifiedName"
-    )
+@dataclass(kw_only=True)
+class WorkflowListInputError(InvalidInputError):
+    """The caller passed an empty connection, app name or slug to exclude.
+
+    The walk refuses rather than answering: what a missing connection means is
+    the caller's decision, and an empty value would match nothing and read as
+    "no other workflows".
+    """
+
+    code: ClassVar[str] = "INVALID_INPUT_AE_WORKFLOW_LIST"
+    audience: ClassVar[Audience] = Audience.APP_OWNER
+    message: str = "Invalid argument to other_published_workflows"
+
+
+@dataclass(kw_only=True)
+class WorkflowListUnavailableError(DependencyUnavailableError):
+    """The automation engine did not serve a page, after retries."""
+
+    code: ClassVar[str] = "DEPENDENCY_UNAVAILABLE_AE_WORKFLOW_LIST"
+    message: str = "Could not read the tenant's workflow list"
+    service: str | None = "automation-engine"
+
+
+@dataclass(kw_only=True)
+class WorkflowListContractError(InternalError):
+    """The automation engine answered, but not in a form the walk can trust.
+
+    A 4xx other than 429, a body that is not the expected shape, a matching
+    workflow with no slug, or a list that stops paging. Retrying gets the same
+    answer, so this is not retryable. The engine is the platform's, so the
+    platform owns it.
+    """
+
+    code: ClassVar[str] = "INTERNAL_AE_WORKFLOW_LIST_CONTRACT"
+    audience: ClassVar[Audience] = Audience.PLATFORM
+    message: str = "The tenant's workflow list broke its contract"
+    component: str | None = "automation-engine"
+
+
+@dataclass(frozen=True, slots=True)
+class OtherPublishedWorkflows:
+    """What one walk of the workflow list found.
+
+    Attributes:
+        slugs: Slugs of the matching published workflows, in list order, with
+            ``exclude_slug`` left out.
+        exclude_slug: The slug the caller excluded, or ``None``.
+        complete: ``True`` when the walk read the whole list, so ``slugs`` is
+            every match. ``False`` when it stopped as soon as it had found
+            enough to decide, so ``slugs`` names the first matches only.
+        pages_read: Pages of the list the walk read.
+        workflows_seen: Distinct workflows on those pages.
+    """
+
+    slugs: tuple[str, ...]
+    exclude_slug: str | None
+    complete: bool
+    pages_read: int
+    workflows_seen: int
+
+    @property
+    def has_overlap(self) -> bool:
+        """``True`` when another published workflow shares the connection.
+
+        With ``exclude_slug``, one match is another workflow. Without it, the
+        caller's own workflow may be one of the matches, so it takes two.
+        """
+        return len(self.slugs) >= _enough(self.exclude_slug)
+
+
+def _enough(exclude_slug: str | None) -> int:
+    """Matches that decide the answer: see ``has_overlap``."""
+    return 1 if exclude_slug is not None else 2
+
+
+def _get(obj: object, key: str) -> object:
+    return obj.get(key) if isinstance(obj, dict) else None
+
+
+def _slug(record: object) -> str | None:
+    slug = _get(record, "slug")
+    return slug if isinstance(slug, str) and slug else None
 
 
 def _matches(record: object, qn: str, ae_app_name: str) -> bool:
-    if not isinstance(record, dict) or record.get("status") != "PUBLISHED":
+    if _get(record, "status") != "PUBLISHED":
         return False
-    dag = record.get("dag")
+    dag = _get(record, "dag")
     if not isinstance(dag, dict):
         return False
-    return any(
-        isinstance(node, dict)
-        and node.get("app_name") == ae_app_name
-        and _connection_qn(node) == qn
-        for node in dag.values()
+    for node in dag.values():
+        if _get(node, "app_name") != ae_app_name:
+            continue
+        connection = _get(_get(_get(node, "inputs"), "args"), "connection")
+        if _get(_get(connection, "attributes"), "qualifiedName") == qn:
+            return True
+    return False
+
+
+def _is_transient(exc: Exception) -> bool:
+    """A failure a retry of the same request can fix."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        status = exc.response.status_code
+        return status == 429 or status >= 500
+    # A URL with an unsupported scheme is a misconfigured endpoint, not a blip.
+    return isinstance(exc, httpx.TransportError) and not isinstance(
+        exc, httpx.UnsupportedProtocol
     )
 
 
-def _matching_slugs(
-    records: list[Any], qn: str, ae_app_name: str, exclude_slug: str | None
+async def _get_page(http: httpx.AsyncClient, url: str, page: int) -> httpx.Response:
+    async def call() -> httpx.Response:
+        resp = await http.get(url, params={"page": page})
+        resp.raise_for_status()
+        return resp
+
+    def log_retry(attempt: int, exc: Exception, delay: float) -> None:
+        logger.warning(
+            "Workflow list page %d failed (%s, attempt %d); retrying in %.1fs",
+            page,
+            type(exc).__name__,
+            attempt,
+            delay,
+        )
+
+    try:
+        return await retry_async(
+            call, backoff=_PAGE_BACKOFF, retry_if=_is_transient, on_retry=log_retry
+        )
+    except httpx.HTTPError as exc:
+        if _is_transient(exc):
+            raise WorkflowListUnavailableError(
+                message=f"Workflow list page {page} failed after retries: {exc}",
+                target=url,
+                cause=exc,
+            ) from exc
+        raise WorkflowListContractError(
+            message=f"Workflow list page {page} was refused: {exc}",
+            invariant="the workflow list answers 200, 429 or 5xx",
+            cause=exc,
+        ) from exc
+
+
+def _parse_page(resp: httpx.Response, page: int) -> tuple[list[object], bool]:
+    """Return the page's records and its ``has_more`` flag."""
+    try:
+        body: object = resp.json()
+    except ValueError as exc:
+        raise WorkflowListContractError(
+            message=f"Workflow list page {page} is not JSON",
+            invariant="the workflow list is JSON",
+            cause=exc,
+        ) from exc
+    records = _get(body, "data")
+    if not isinstance(records, list):
+        raise WorkflowListContractError(
+            message=f"Workflow list page {page} has no data list",
+            invariant="the workflow list body has a data list",
+        )
+    if not records:
+        return [], False
+    has_more = _get(_get(body, "pagination_info"), "has_more")
+    # A missing or null flag is not "no more pages": stopping on it would
+    # report a partial list as complete.
+    if not isinstance(has_more, bool):
+        raise WorkflowListContractError(
+            message=f"Workflow list page {page} has no boolean has_more flag",
+            invariant="every non-empty page has a boolean pagination_info.has_more",
+        )
+    return list(records), has_more
+
+
+def _check_inputs(
+    connection_qualified_name: str, ae_app_name: str, exclude_slug: str | None
+) -> None:
+    for field, empty in (
+        ("connection_qualified_name", not connection_qualified_name),
+        ("ae_app_name", not ae_app_name),
+        ("exclude_slug", exclude_slug == ""),
+    ):
+        if empty:
+            raise WorkflowListInputError(
+                message=f"other_published_workflows needs a non-empty {field}",
+                field=field,
+                constraint="non-empty",
+            )
+
+
+def _scan_page(
+    records: list[object],
+    page: int,
+    seen: set[str],
+    qn: str,
+    ae_app_name: str,
+    exclude_slug: str | None,
 ) -> list[str]:
-    slugs = []
+    """Return the page's new matches, adding its workflows to ``seen``."""
+    found: list[str] = []
+    progressed = False
     for record in records:
+        slug = _slug(record)
+        if slug is not None:
+            # Served again because the list shifted while it was read.
+            if slug in seen:
+                continue
+            seen.add(slug)
+            progressed = True
         if not _matches(record, qn, ae_app_name):
             continue
-        slug = record.get("slug")
-        # A matching record that cannot be named must not be skipped: it is
-        # still a workflow on the connection.
-        if not isinstance(slug, str) or not slug:
-            raise ValueError("a matching workflow has no slug")
+        # A match that cannot be named is still a workflow on the connection:
+        # it must not be skipped.
+        if slug is None:
+            raise WorkflowListContractError(
+                message=f"Workflow list page {page} has a matching workflow with no slug",
+                invariant="every workflow has a slug",
+            )
         if slug != exclude_slug:
-            slugs.append(slug)
-    return slugs
+            found.append(slug)
+    # Without this, an engine that ignores `page`, or cycles between pages, is
+    # walked without end.
+    if not progressed:
+        raise WorkflowListContractError(
+            message=(
+                f"Workflow list page {page} served no workflow not already "
+                "seen: the engine is not paging"
+            ),
+            invariant="each page of the workflow list adds new workflows",
+        )
+    return found
+
+
+async def _walk(
+    http: httpx.AsyncClient, qn: str, ae_app_name: str, exclude_slug: str | None
+) -> OtherPublishedWorkflows:
+    url = constants.AE_WORKFLOWS_ENDPOINT
+    seen: set[str] = set()
+    found: list[str] = []
+    for page in range(_MAX_PAGES):
+        records, has_more = _parse_page(await _get_page(http, url, page), page)
+        if records:
+            found += _scan_page(records, page, seen, qn, ae_app_name, exclude_slug)
+        complete = not records or not has_more
+        if complete or len(found) >= _enough(exclude_slug):
+            return OtherPublishedWorkflows(
+                slugs=tuple(found),
+                exclude_slug=exclude_slug,
+                complete=complete,
+                pages_read=page + 1,
+                workflows_seen=len(seen),
+            )
+    raise WorkflowListContractError(
+        message=f"Workflow list did not end within {_MAX_PAGES} pages",
+        invariant=f"the workflow list ends within {_MAX_PAGES} pages",
+    )
 
 
 async def other_published_workflows(
@@ -68,64 +307,32 @@ async def other_published_workflows(
     *,
     exclude_slug: str | None = None,
     client: httpx.AsyncClient | None = None,
-) -> list[str]:
-    """Return slugs of published workflows of ``ae_app_name`` on the connection.
+) -> OtherPublishedWorkflows:
+    """Find published workflows of ``ae_app_name`` on the connection.
 
     ``ae_app_name`` is the automation engine's name for the app, which can
     differ from the SDK app name. ``exclude_slug`` leaves the caller's own
-    workflow out. The walk stops once it has found enough to decide: one match
-    when ``exclude_slug`` is given, two otherwise, so the list may be partial.
+    workflow out. The walk stops as soon as it has found enough to decide (see
+    :attr:`OtherPublishedWorkflows.has_overlap`), and the result names the
+    matches it found and says whether it read the whole list.
+
+    The automation engine ignores every filter and serves 20 records a page,
+    so the walk reads the list from page 0. A failed page is retried in place.
+    A workflow served again on a later page, because the list shifted while
+    it was read, is counted once. A page with no workflow the walk has not
+    already seen means the engine is not paging, and fails the walk.
 
     Raises:
-        DependencyUnavailableError: the list could not be read in full. A
-            failed lookup is never reported as "no other workflows".
+        WorkflowListInputError: an argument is empty. No request is made.
+        WorkflowListUnavailableError: a page could not be read after retries.
+            Retryable.
+        WorkflowListContractError: the engine refused the request or served a
+            list the walk cannot trust. Not retryable.
     """
-    if not connection_qualified_name:
-        return []
-    url = (
-        env_str(_AE_API_BASE_URL_ENV, _DEFAULT_AE_API_BASE_URL).rstrip("/")
-        + "/v1/workflows"
-    )
-    limit = 1 if exclude_slug is not None else 2
-    found: list[str] = []
-    http = client or httpx.AsyncClient(timeout=30.0)
+    _check_inputs(connection_qualified_name, ae_app_name, exclude_slug)
+    http = client or httpx.AsyncClient(timeout=_PAGE_TIMEOUT_SECONDS)
     try:
-        previous: tuple[Any, ...] = ()
-        # The AE list ignores every filter and serves 20 records a page, so the
-        # only way to find a connection's workflows is to walk all of them.
-        for page in itertools.count():
-            resp = await http.get(url, params={"page": page})
-            resp.raise_for_status()
-            body = resp.json()
-            records = body["data"]
-            if not isinstance(records, list):
-                raise ValueError("workflow list has no data list")
-            if not records:
-                break
-            # An engine that ignores `page` serves the same records forever;
-            # fail instead of walking without end.
-            current = tuple(r.get("slug") for r in records if isinstance(r, dict))
-            if current == previous:
-                raise ValueError(f"workflow list repeated page {page - 1}")
-            previous = current
-            found += _matching_slugs(
-                records, connection_qualified_name, ae_app_name, exclude_slug
-            )
-            has_more = body["pagination_info"]["has_more"]
-            # A missing or null flag is not "no more pages"; stopping on it
-            # would return a partial list as if it were complete.
-            if not isinstance(has_more, bool):
-                raise ValueError("workflow list has no has_more flag")
-            if len(found) >= limit or not has_more:
-                break
-    except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
-        raise DependencyUnavailableError(
-            message=f"Could not list the tenant's workflows: {exc}",
-            service="automation-engine",
-            target=url,
-            cause=exc,
-        ) from exc
+        return await _walk(http, connection_qualified_name, ae_app_name, exclude_slug)
     finally:
         if client is None:
             await http.aclose()
-    return found

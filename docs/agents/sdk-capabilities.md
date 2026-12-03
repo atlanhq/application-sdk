@@ -19,7 +19,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 75 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 60 |
-| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 245 |
+| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 249 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
@@ -1485,6 +1485,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Summary:** Orchestrator error codes.
 - **Defined in:** `application_sdk/common/error_codes.py`
 
+#### `OtherPublishedWorkflows`
+
+- **Import:** `from application_sdk.common.published_workflows import OtherPublishedWorkflows`
+- **Signature:** `class OtherPublishedWorkflows(slugs: tuple[str, ...)`
+- **Summary:** What one walk of the workflow list found.
+- **Defined in:** `application_sdk/common/published_workflows.py`
+
 #### `PathEmptyError`
 
 - **Import:** `from application_sdk.common.errors import PathEmptyError`
@@ -1618,6 +1625,27 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `class WorkflowError`
 - **Summary:** Workflow error codes.
 - **Defined in:** `application_sdk/common/error_codes.py`
+
+#### `WorkflowListContractError`
+
+- **Import:** `from application_sdk.common.published_workflows import WorkflowListContractError`
+- **Signature:** `class WorkflowListContractError(*, ...)`
+- **Summary:** The automation engine answered, but not in a form the walk can trust.
+- **Defined in:** `application_sdk/common/published_workflows.py`
+
+#### `WorkflowListInputError`
+
+- **Import:** `from application_sdk.common.published_workflows import WorkflowListInputError`
+- **Signature:** `class WorkflowListInputError(*, ...)`
+- **Summary:** The caller passed an empty connection, app name or slug to exclude.
+- **Defined in:** `application_sdk/common/published_workflows.py`
+
+#### `WorkflowListUnavailableError`
+
+- **Import:** `from application_sdk.common.published_workflows import WorkflowListUnavailableError`
+- **Signature:** `class WorkflowListUnavailableError(*, ...)`
+- **Summary:** The automation engine did not serve a page, after retries.
+- **Defined in:** `application_sdk/common/published_workflows.py`
 
 #### `WorkflowMetadata`
 
@@ -2194,7 +2222,7 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 
 - **Import:** `from application_sdk.common.published_workflows import other_published_workflows`
 - **Signature:** `other_published_workflows(connection_qualified_name: str, *, ...)`
-- **Summary:** Return slugs of published workflows of ``ae_app_name`` on the connection.
+- **Summary:** Find published workflows of ``ae_app_name`` on the connection.
 - **Defined in:** `application_sdk/common/published_workflows.py`
 
 #### `parse_filter_input`
