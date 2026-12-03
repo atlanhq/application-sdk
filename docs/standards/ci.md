@@ -713,9 +713,10 @@ and jobs with week-over-week deltas to the run summary and to Kryptonite
 billed minutes, or any one workflow with at least 300 billed minutes this
 week, grew more than 25%, it lists that as a regression in the summary and
 the dashboard and annotates the run with a warning. A workflow that is new
-this week counts as growth. There is no alert and the run stays green: the
-rule fires most weeks, so the dashboard is where to read the trend. The run
-fails only when the scan fails.
+this week counts as growth. There is no alert, and a regression does not
+fail the run: the rule fires most weeks, so the dashboard is where to read
+the trend. The run can still fail when the scan, the artifact upload or the
+Kryptonite publish fails.
 
 A cost change you expect, such as a new required job, will still show as a
 regression once. Say so in the PR so whoever reads the dashboard can match
