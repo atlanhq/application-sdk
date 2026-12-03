@@ -137,8 +137,8 @@ template grows a job with its own steps that it cannot parse.
 
 ## Running the script tests
 
-The `CI script tests` workflow (`.github/workflows/scripts-tests.yaml`) runs
-`pytest .github/scripts/tests` on every PR:
+The `CI script tests` workflow (`.github/workflows/scripts-tests.yaml`), called
+by `SDK Gate`, runs `pytest .github/scripts/tests` on every PR:
 
 ```bash
 uv run --frozen --extra workflows python -m pytest .github/scripts/tests -q
@@ -166,12 +166,11 @@ cross-file guards that read YAML outside `.github/scripts/` — the mask-before-
 call-site check below is one — and any `paths:` list would have to enumerate every
 file they inspect, so it would silently stop firing on exactly the edits those
 guards exist to catch. Don't add one; a sub-minute suite is cheaper than that
-failure mode. Because it concludes on every PR, both of its jobs are required
-checks on the `main` ruleset (`pytest .github/scripts/tests` and
-`pyright .github/scripts`), without the always-concluding-gate wrapper that
-path-filtered required checks need (see `sdk-gate.yaml` for that pattern).
-Renaming either job renames the required context: update the ruleset in the
-same change, or every PR waits on a check that never reports.
+failure mode. `sdk-gate.yaml` calls the workflow on every PR and merge-queue
+entry, independent of its path-based change detection, and the required
+`SDK Gate` check fails when either job (`pytest .github/scripts/tests` or
+`pyright .github/scripts`) fails (FND-5739). Neither job is a ruleset context of
+its own, so renaming one needs no ruleset change.
 
 One guard here reads SDK source rather than YAML: `test_mutation_smoke.py`
 checks that every entry in `.github/scripts/mutation_smoke_seams.json` still

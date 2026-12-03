@@ -58,7 +58,7 @@ If you are not a member of the Atlan organisation, every commit in your PR must 
 Signed-off-by: Jane Doe <jane@example.com>
 ```
 
-By adding it, you certify the [Developer Certificate of Origin](https://developercertificate.org/): that you wrote the change, or otherwise have the right to submit it under this project's licence. `DCO sign-off` is a required check on `main`: it fails, and the PR cannot merge, when one of your commits in it has no sign-off whose email matches the commit's author email.
+By adding it, you certify the [Developer Certificate of Origin](https://developercertificate.org/): that you wrote the change, or otherwise have the right to submit it under this project's licence. The `DCO sign-off` check runs inside the required `SDK Gate` check. It fails, and so the PR cannot merge, when one of your commits in it has no sign-off whose email matches the commit's author email.
 
 What the check does not look at:
 

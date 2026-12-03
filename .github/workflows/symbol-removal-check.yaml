@@ -29,51 +29,32 @@
 # .github/scripts/check_symbol_removals.py per docs/standards/ci.md; the run:
 # block below is one straight-line call.
 #
-# A REQUIRED CHECK. The `main` ruleset (id 16702782) lists the context
-# `Symbol Removal Check` alongside Pre-commit Checks, Capability Manifest Drift,
-# Validate PR title, SDK Gate, Connector Tests Gate and Guard release-owned
-# files. It ran advisory from 2026-09-19; FND-4653 documented it as required
-# but changed only the docs, and FND-5739 added it to the ruleset. Until then a
-# red run did not stop a merge. That is the failure mode the gate was written
-# to close: 3.36.1, 3.36.2 and 3.36.3 all shipped within 28 h of 3.36.0 to put
-# back names #3685 removed. .github/scripts/tests/test_required_contexts.py
-# holds the checked-in list of required contexts.
+# BLOCKING, through SDK Gate. sdk-gate.yaml calls this workflow on every PR and
+# merge-queue entry, and its required `SDK Gate` check fails when this job
+# fails (FND-5739). It ran advisory from 2026-09-19: FND-4653 documented it as
+# a required check but changed only the docs, so until FND-5739 a red run did
+# not stop a merge. That is the failure mode the gate was written to close:
+# 3.36.1, 3.36.2 and 3.36.3 all shipped within 28 h of 3.36.0 to put back names
+# #3685 removed.
 #
-# Because it is required, the two rules below are load-bearing. Both follow
-# from branch-protection semantics, and both were learned the hard way
-# elsewhere in this repo:
-#
-#   1. NO job-level `if`. GitHub does not treat a "skipped" job as "success" for
-#      a required status check, so a job-level skip leaves the check pending
-#      forever and blocks the merge. Release PRs are handled INSIDE the job.
-#   2. `labeled`/`unlabeled` are NOT in the trigger types. On bot PRs the
-#      auto-approve workflow labels within milliseconds of the push, firing two
-#      events for one SHA; cancel-in-progress then leaves a CANCELLED check run,
-#      and branch protection counts every run for the name. Labels have no
-#      bearing on the surface, so there is nothing to gain by re-running.
+# Release PRs are handled INSIDE the job, per step, so the job always concludes
+# with a real verdict rather than a skip.
 
 name: Symbol Removal Check
 
 on:
-  pull_request:
-    branches: [main]
-    types: [opened, synchronize, reopened]
-  merge_group:
-
-concurrency:
-  group: symbol-removal-check-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
+  # Only through sdk-gate.yaml (pull_request to main and merge_group), whose
+  # concurrency group cancels a superseded PR run. The `github` context (PR
+  # title, body, head ref and SHA) is the caller's.
+  workflow_call:
 
 permissions:
   contents: read
 
 jobs:
   surface-diff:
-    # Job name deliberately identical to the workflow name. The required-check
-    # context the ruleset matches is the JOB name, not the workflow's. Renaming
-    # this job leaves the ruleset's `Symbol Removal Check` context matching no
-    # check run, which blocks every PR indefinitely. Change it only together
-    # with the ruleset. One string, one meaning.
+    # Shows as "Symbol Removal Check / Symbol Removal Check" under SDK Gate.
+    # No ruleset matches it by name: SDK Gate reads this call's result.
     name: Symbol Removal Check
     runs-on: ubuntu-latest
     timeout-minutes: 10

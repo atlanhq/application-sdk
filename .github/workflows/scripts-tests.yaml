@@ -23,16 +23,13 @@ name: CI script tests
 # the change it was written to catch. The suite is a sub-minute pytest run, so
 # running it unconditionally is cheaper than getting that list wrong.
 #
-# Both jobs conclude on every PR and every merge-queue entry (no path filter),
-# so both are required checks on the `main` ruleset without the
-# always-concluding-gate wrapper that path-filtered ones need (see
-# sdk-gate.yaml). Required contexts (FND-4245, FND-5739):
-#   * "pytest .github/scripts/tests"
-#   * "pyright .github/scripts"
-# `merge_group` is load-bearing: `main` merges through a merge queue, and a
-# required context that never reports on a queue entry holds the queue until
-# its check timeout. .github/scripts/tests/test_required_contexts.py holds every
-# required context to both triggers.
+# Called by sdk-gate.yaml (FND-5739), on every PR and every merge-queue entry,
+# with no path filter. The gate's required `SDK Gate` check fails when either
+# job fails, so the suite blocks a merge without its own ruleset context. It
+# was a standalone `pull_request` workflow until then, and nothing required it
+# (FND-4245 meant to). Its check runs are named
+# "CI script tests / pytest .github/scripts/tests" and
+# "CI script tests / pyright .github/scripts".
 #
 # The pyright job exists because [tool.pyright] excludes .github/**, so the
 # pre-commit pyright hook never sees these scripts. It holds pyright's findings
@@ -41,15 +38,12 @@ name: CI script tests
 # (unlocked slack). See docs/standards/ci.md.
 
 on:
-  pull_request:
-  merge_group:
+  # Only through sdk-gate.yaml, whose concurrency group cancels a superseded
+  # PR run. The `github` context (event, head_ref, base SHAs) is the caller's.
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: scripts-tests-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   pytest:
