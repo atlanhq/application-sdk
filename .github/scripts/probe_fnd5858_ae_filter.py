@@ -111,7 +111,12 @@ async def main() -> None:
     base = f"https://{host}"
     _mask(host)
     _mask(base)
-    token = mint_oauth_token(base, entry["client_id"], entry["client_secret"])
+    try:
+        token = mint_oauth_token(base, entry["client_id"], entry["client_secret"])
+        print("[auth] oauth_token=minted", flush=True)
+    except Exception as exc:  # class and status only
+        print(f"[auth] oauth_token=failed {type(exc).__name__} status={getattr(exc, 'status', '?')}; using api_key", flush=True)
+        token = entry["api_key"]
     _mask(token)
 
     url = f"{base}/automation/api/v1/workflows"
@@ -121,6 +126,8 @@ async def main() -> None:
     async with httpx.AsyncClient(
         timeout=60.0, headers={"Authorization": f"Bearer {token}"}
     ) as http:
+        probe = await http.get(url, params={"page": "0"})
+        print(f"[auth] list_status={probe.status_code} server={probe.headers.get('server')}", flush=True)
         default, d_sizes, d_secs = await _read_all(http, url, {})
         _summary("unfiltered default", default, d_sizes, d_secs)
         unfiltered, u_sizes, u_secs = await _read_all(
