@@ -1,49 +1,45 @@
 #!/usr/bin/env python3
-"""Fetch open + recently-merged Renovate PRs across the fleet via GraphQL search.
+"""Fetch open Renovate PRs across the fleet via GraphQL search.
 
 Replaces the O(repos x 2) `gh pr list` REST loop in renovate-dashboard.yaml with a
 constant-ish number of paginated GraphQL search queries (one search covers every repo
 in scope at once), so the workflow's GitHub API call count no longer scales with fleet
 size. Output is written in the exact per-repo JSON file layout that
-`conformance renovate-scan --input/--merged` already expects — see
-packages/conformance/conformance/renovate/scan.py `_parse_pr` / `_auto_merge_stats` for
-the consuming schema this script must match.
+`conformance renovate-scan --input` already expects — see
+packages/conformance/conformance/renovate/scan.py `_parse_pr` for the consuming schema
+this script must match.
+
+Open PRs only. It also walked 30 days of merged PRs, about 6,600 results and most
+of each run, for the auto-merged/human-merged counts on the k.atlan.dev page. That
+page has no readers left (connector-pulse reads GitHub itself), and nothing the
+workflow still does reads merged PRs, so the walk was removed with it (FND-5745).
 
 One follow-up query per PR is issued after the search, and only for PRs that are red
 with a uv.lock-only diff: it reads that lock so the classifier can distinguish a stale
 bounded-lock refusal from an ordinary broken build (FND-782). See fetch_lock_texts.
 
-Merged PRs from days that are over do not change, so with --merged-cache-dir each
-closed day is fetched once and read back from the cache after that. See
-fetch_merged_prs.
-
 Environment:
     GH_TOKEN   bearer token (GitHub App installation token or PAT) for api.github.com
 
 Usage:
-    renovate_fleet_scan.py --org atlanhq --since 2026-06-06 \\
-        --open-dir /tmp/renovate-input/open --merged-dir /tmp/renovate-input/merged \\
-        --known-repos-file /tmp/repos.json
+    renovate_fleet_scan.py --org atlanhq \\
+        --open-dir /tmp/renovate-input/open --known-repos-file /tmp/repos.json
 
-    renovate_fleet_scan.py --org atlanhq --repo atlanhq/atlan-mysql-app --since 2026-06-06 \\
-        --open-dir /tmp/renovate-input/open --merged-dir /tmp/renovate-input/merged \\
-        --known-repos-file /tmp/repos.json
+    renovate_fleet_scan.py --org atlanhq --repo atlanhq/atlan-mysql-app \\
+        --open-dir /tmp/renovate-input/open --known-repos-file /tmp/repos.json
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import http.client
 import json
 import os
-import re
 import sys
 import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
-from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 
 GRAPHQL_URL = "https://api.github.com/graphql"
@@ -72,25 +68,8 @@ GRAPHQL_URL = "https://api.github.com/graphql"
 SEARCH_RESULT_CAP = 1000
 
 OPEN_PAGE_SIZE = 25
-# The merged-PR field set carries no files and no statusCheckRollup, and was
-# measured OK at 100/50/25 — it does not need the cut.
-MERGED_PAGE_SIZE = 100
-# Width of one merged-search date window (see fetch_merged_prs). Page size is a
-# cost knob; this is a CAP knob — it bounds how many results ONE query can match,
-# which pagination cannot help with. First sized at 7 days on 2026-09-17 (~320
-# merges in any 7). Re-sized 2026-10-02 after the fleet outgrew it: the guard
-# fired on every hourly run from 2026-09-28 (1871 merges in 09-16..09-22), which
-# also skipped the auto-merge re-arm step that reads this scan. Measured over
-# 09-02..10-02 the peak was 1986 in any 7 days, 884 in any 2, 471 in any 1 —
-# so only a single day keeps release fan-out days under half the cap.
-MERGED_WINDOW_DAYS = 1
 # Back-compat alias for callers/tests that predate the split.
 PAGE_SIZE = OPEN_PAGE_SIZE
-# Merged windows ending this many days before `until` or later are always
-# fetched, never read from the cache. A merge lands in the search index a little
-# after it happens, the runner's date and GitHub's can disagree around midnight,
-# and a review can be posted just after a merge. Two days covers all three.
-MERGED_CACHE_REFETCH_DAYS = 2
 # Safety backstop, not a real ceiling: 50 pages x 100 = 5000 PRs in one search window,
 # far beyond any realistic fleet. Trips only if a query is unexpectedly unbounded.
 MAX_PAGES = 50
@@ -232,19 +211,6 @@ commits(last: 1) {
         }
       }
     }
-  }
-}
-"""
-
-_MERGED_PR_FIELDS = """
-url
-repository { nameWithOwner }
-mergedBy { __typename login }
-reviews(first: 50) {
-  nodes {
-    state
-    body
-    author { login }
   }
 }
 """
@@ -514,8 +480,9 @@ def fetch_prs_by_author(
 
     ``fetch_all_prs`` still raises if any individual slice is truncated. That
     duly fired on 2026-09-17 — `app/atlan-app-fleet is:merged merged:>=<30d ago>`
-    matched 1366 — so the merged search now takes the next narrowing on top of
-    this one, by date range: see fetch_merged_prs.
+    matched 1366, and the merged search was then cut by date window too. The
+    merged search was removed in FND-5745; the open search still needs only
+    this slicing.
     """
     seen: set[str] = set()
     out: list[dict] = []
@@ -528,164 +495,6 @@ def fetch_prs_by_author(
             if url is not None:
                 seen.add(url)
             out.append(node)
-    return out
-
-
-def merged_date_windows(
-    since: str, until: str | None = None, window_days: int = MERGED_WINDOW_DAYS
-) -> list[str]:
-    """Split [since, until] into non-overlapping `merged:A..B` search filters.
-
-    GitHub's `merged:A..B` is INCLUSIVE at both ends, so each window starts the
-    day after the previous one ends. Windows are emitted oldest first; the last
-    one ends on `until` (default: today, UTC-ish — the runner's clock, matching
-    how the workflow computes --since).
-
-    A `since` later than `until` yields a single window covering the one day, so
-    a clock skew of a few hours cannot produce an empty scan.
-    """
-    return [
-        _merged_filter(start, stop)
-        for start, stop in _merged_date_spans(since, until, window_days)
-    ]
-
-
-def _merged_filter(start: date, stop: date) -> str:
-    return f"is:merged merged:{start.isoformat()}..{stop.isoformat()}"
-
-
-def _resolve_until(until: str | None) -> date:
-    return date.fromisoformat(until) if until else datetime.now(UTC).date()
-
-
-def _merged_date_spans(
-    since: str, until: str | None, window_days: int
-) -> list[tuple[date, date]]:
-    """The (start, stop) dates behind merged_date_windows, both inclusive."""
-    start = date.fromisoformat(since)
-    end = _resolve_until(until)
-    if end < start:
-        end = start
-    step = timedelta(days=max(1, window_days))
-    spans: list[tuple[date, date]] = []
-    cursor = start
-    while cursor <= end:
-        stop = min(cursor + step - timedelta(days=1), end)
-        spans.append((cursor, stop))
-        cursor = stop + timedelta(days=1)
-    return spans
-
-
-def _merged_cache_name(scope: str, fields: str, start: date, stop: date) -> str:
-    """One cache file per scope, field set and window.
-
-    The field set is hashed into the name so that changing _MERGED_PR_FIELDS
-    makes every old entry a miss. A cached node then always has the shape the
-    current query returns, with no version number to remember to bump.
-    """
-    digest = hashlib.sha256(fields.encode()).hexdigest()[:12]
-    safe_scope = re.sub(r"[^A-Za-z0-9._-]", "_", scope)
-    return f"{safe_scope}_{digest}_{start.isoformat()}_{stop.isoformat()}.json"
-
-
-def _read_merged_cache(path: Path) -> list[dict] | None:
-    """The nodes cached at ``path``, or None to fetch them again."""
-    if not path.exists():
-        return None
-    try:
-        nodes = json.loads(path.read_text())
-    except (OSError, ValueError) as exc:
-        print(
-            f"::warning::ignoring unreadable merged-PR cache {path.name}: {exc}",
-            file=sys.stderr,
-        )
-        return None
-    if not isinstance(nodes, list):
-        print(
-            f"::warning::ignoring merged-PR cache {path.name}: not a JSON list",
-            file=sys.stderr,
-        )
-        return None
-    return nodes
-
-
-def fetch_merged_prs(
-    token: str,
-    scope: str,
-    since: str,
-    fields: str,
-    post: PostFn = _post_graphql,
-    page_size: int | None = None,
-    window_days: int = MERGED_WINDOW_DAYS,
-    until: str | None = None,
-    cache_dir: Path | None = None,
-) -> list[dict]:
-    """Merged PRs over [since, today], queried one date window at a time.
-
-    The author slicing in fetch_prs_by_author stopped being enough on
-    2026-09-17: `app/atlan-app-fleet is:merged` over the dashboard's 30-day
-    window matched 1366 results against the API's 1000-result cap, and every
-    scheduled full-fleet run had been dying on the truncation guard since. The
-    fleet merges more than a thousand dependency PRs a month now, so the window
-    itself has to be cut, and `merged:A..B` is the only qualifier that cuts a
-    merged search without changing WHICH PRs it covers.
-
-    Deliberately NOT adaptive (no halve-on-truncation retry): the per-slice cap
-    guard in fetch_all_prs stays the loud failure it was designed to be, and a
-    single week outgrowing 1000 merges per author is a fact worth a human
-    reading, not silently absorbing. The knob to turn then is
-    --merged-window-days.
-
-    Deduplicated by URL like the author slicing, for the same reason: windows
-    are disjoint by construction, and a slicing bug that double-counted would
-    inflate every merged-PR number on the dashboard instead of failing.
-
-    ``cache_dir`` (FND-5745). Re-reading 30 days of merges took most of each
-    run: about 6,600 PRs and 120 search calls. Search time grows with the number
-    of results, not the fields asked for, so the only saving is to not ask
-    again. A window that ended at least MERGED_CACHE_REFETCH_DAYS before
-    ``until`` is read from ``cache_dir`` when present and written to it when
-    fetched. Newer windows are always fetched and never cached. The directory
-    is pruned to the current windows, so it never grows past the 30-day range.
-    An unreadable entry is fetched again, never trusted.
-    """
-    end = _resolve_until(until)
-    cache_before = end - timedelta(days=MERGED_CACHE_REFETCH_DAYS)
-    if cache_dir is not None:
-        cache_dir.mkdir(parents=True, exist_ok=True)
-    keep: set[str] = set()
-    hits = 0
-    seen: set[str] = set()
-    out: list[dict] = []
-    for start, stop in _merged_date_spans(since, until, window_days):
-        cache_path: Path | None = None
-        nodes: list[dict] | None = None
-        if cache_dir is not None and stop <= cache_before:
-            cache_path = cache_dir / _merged_cache_name(scope, fields, start, stop)
-            keep.add(cache_path.name)
-            nodes = _read_merged_cache(cache_path)
-            hits += nodes is not None
-        if nodes is None:
-            nodes = fetch_prs_by_author(
-                token, scope, _merged_filter(start, stop), fields, post, page_size
-            )
-            if cache_path is not None:
-                cache_path.write_text(json.dumps(nodes))
-        for node in nodes:
-            url = node.get("url")
-            if url is not None and url in seen:
-                continue
-            if url is not None:
-                seen.add(url)
-            out.append(node)
-    if cache_dir is not None:
-        for stale in cache_dir.glob("*.json"):
-            if stale.name not in keep:
-                stale.unlink()
-        print(
-            f"Merged-PR windows read from cache: {hits} of {len(keep)} cacheable",
-            file=sys.stderr,
-        )
     return out
 
 
@@ -859,27 +668,6 @@ def normalize_open_pr(pr: dict, repo_modes: dict | None = None) -> dict:
     }
 
 
-def normalize_merged_pr(pr: dict) -> dict:
-    """Map a GraphQL PullRequest node to the subset of `gh pr list --json ...` fields
-    `conformance.renovate.scan._auto_merge_stats` actually reads (`mergedBy` and
-    `reviews`). `mergedBy` keeps the `gh pr list --json mergedBy` shape's `is_bot`."""
-    merged_by = pr.get("mergedBy") or {}
-    return {
-        "mergedBy": {
-            "login": merged_by.get("login"),
-            "is_bot": merged_by.get("__typename") == "Bot",
-        },
-        "reviews": [
-            {
-                "state": r.get("state"),
-                "body": r.get("body"),
-                "author": {"login": (r.get("author") or {}).get("login")},
-            }
-            for r in (pr.get("reviews") or {}).get("nodes") or []
-        ],
-    }
-
-
 def group_by_repo(
     prs: list[dict], normalize: Callable[[dict], dict]
 ) -> dict[str, list[dict]]:
@@ -932,33 +720,17 @@ def write_repo_files(
 
 def run(
     scope: str,
-    since: str,
     open_dir: Path,
-    merged_dir: Path,
     known_repos: list[str] | None,
     token: str,
     post: PostFn = _post_graphql,
     repo_modes: dict[str, str] | None = None,
-    merged_window_days: int = MERGED_WINDOW_DAYS,
-    merged_cache_dir: Path | None = None,
-) -> tuple[dict[str, list[dict]], dict[str, list[dict]]]:
+) -> dict[str, list[dict]]:
     # Sliced per author and paged at a size the API can actually serve — see
     # fetch_prs_by_author for the 1000-result cap and OPEN_PAGE_SIZE for the
-    # query-cost measurements behind each number. The open search needs only that
-    # slicing (615 + 388 on 2026-09-17); the merged one is additionally cut by
-    # date window, which is what stopped the scheduled runs failing.
+    # query-cost measurements behind each number (615 + 388 on 2026-09-17).
     open_nodes = fetch_prs_by_author(
         token, scope, "is:open", _OPEN_PR_FIELDS, post, OPEN_PAGE_SIZE
-    )
-    merged_nodes = fetch_merged_prs(
-        token,
-        scope,
-        since,
-        _MERGED_PR_FIELDS,
-        post,
-        MERGED_PAGE_SIZE,
-        merged_window_days,
-        cache_dir=merged_cache_dir,
     )
 
     # Second pass, deliberately narrow: only the red uv.lock-only PRs, and only
@@ -973,12 +745,8 @@ def run(
     open_grouped = group_by_repo(
         open_nodes, lambda pr: normalize_open_pr(pr, repo_modes)
     )
-    merged_grouped = group_by_repo(merged_nodes, normalize_merged_pr)
-
     write_repo_files(open_grouped, open_dir, known_repos)
-    write_repo_files(merged_grouped, merged_dir, known_repos)
-
-    return open_grouped, merged_grouped
+    return open_grouped
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -997,13 +765,7 @@ def main(argv: list[str] | None = None) -> int:
             "--org whenever this is empty/unset."
         ),
     )
-    parser.add_argument(
-        "--since",
-        required=True,
-        help="merged:>=YYYY-MM-DD lower bound for the merged-PR window",
-    )
     parser.add_argument("--open-dir", required=True, type=Path)
-    parser.add_argument("--merged-dir", required=True, type=Path)
     parser.add_argument(
         "--known-repos-file",
         type=Path,
@@ -1014,28 +776,6 @@ def main(argv: list[str] | None = None) -> int:
             "PRs), and repos outside the list are dropped even if the search "
             "found PRs for them. Omit the flag entirely to write whatever the "
             "search found; a file holding [] writes nothing."
-        ),
-    )
-    parser.add_argument(
-        "--merged-window-days",
-        type=int,
-        default=MERGED_WINDOW_DAYS,
-        help=(
-            "width in days of one merged-search date window (default: "
-            f"{MERGED_WINDOW_DAYS}). Lower it if the truncation guard fires on a "
-            "single window — that means one author now merges more than the "
-            "search API's 1000-result cap inside this many days."
-        ),
-    )
-    parser.add_argument(
-        "--merged-cache-dir",
-        type=Path,
-        default=None,
-        help=(
-            "directory that keeps fetched merged-PR windows between runs. "
-            f"Windows ending {MERGED_CACHE_REFETCH_DAYS}+ days before today are "
-            "read from it when present; anything in it outside the current "
-            "windows is deleted. Omit to fetch every window."
         ),
     )
     parser.add_argument(
@@ -1065,26 +805,17 @@ def main(argv: list[str] | None = None) -> int:
     if args.known_repos_file and args.known_repos_file.exists():
         known_repos = json.loads(args.known_repos_file.read_text())
 
-    open_grouped, merged_grouped = run(
+    open_grouped = run(
         scope=resolve_scope(args.org, args.repo),
-        since=args.since,
         open_dir=args.open_dir,
-        merged_dir=args.merged_dir,
         known_repos=known_repos,
         token=token,
         repo_modes=repo_modes,
-        merged_window_days=args.merged_window_days,
-        merged_cache_dir=args.merged_cache_dir,
     )
 
     open_count = sum(len(v) for v in open_grouped.values())
-    merged_count = sum(len(v) for v in merged_grouped.values())
     print(
         f"Open Renovate PRs: {open_count} across {len(open_grouped)} repos",
-        file=sys.stderr,
-    )
-    print(
-        f"Merged Renovate PRs (since {args.since}): {merged_count} across {len(merged_grouped)} repos",
         file=sys.stderr,
     )
     return 0

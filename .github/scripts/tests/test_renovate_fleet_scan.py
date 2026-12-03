@@ -6,13 +6,10 @@ import email.message
 import inspect
 import io
 import json
-import re
-from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
 import renovate_fleet_scan as rfs
-from _frozen_clock import freeze_clock
 
 # ---------------------------------------------------------------------------
 # Scope resolution + query building
@@ -325,55 +322,6 @@ def test_normalize_open_pr_defaults_for_missing_optional_fields():
         assert out[key] is not None
 
 
-def test_normalize_merged_pr_maps_reviews():
-    pr = {
-        "reviews": {
-            "nodes": [
-                {
-                    "state": "APPROVED",
-                    "body": "**Renovate auto-approval:** ...",
-                    "author": {"login": "atlan-ci"},
-                },
-            ]
-        }
-    }
-    out = rfs.normalize_merged_pr(pr)
-    assert out == {
-        "mergedBy": {"login": None, "is_bot": False},
-        "reviews": [
-            {
-                "state": "APPROVED",
-                "body": "**Renovate auto-approval:** ...",
-                "author": {"login": "atlan-ci"},
-            },
-        ],
-    }
-
-
-def test_normalize_merged_pr_marks_a_bot_merger():
-    pr = {
-        "mergedBy": {"__typename": "Bot", "login": "atlan-app-fleet"},
-        "reviews": {"nodes": []},
-    }
-    assert rfs.normalize_merged_pr(pr)["mergedBy"] == {
-        "login": "atlan-app-fleet",
-        "is_bot": True,
-    }
-    person = {"mergedBy": {"__typename": "User", "login": "someone"}}
-    assert rfs.normalize_merged_pr(person)["mergedBy"]["is_bot"] is False
-
-
-def test_normalize_merged_pr_handles_missing_author():
-    pr = {"reviews": {"nodes": [{"state": "COMMENTED", "body": None}]}}
-    out = rfs.normalize_merged_pr(pr)
-    assert out["reviews"][0]["author"] == {"login": None}
-
-
-# ---------------------------------------------------------------------------
-# Grouping + file writing
-# ---------------------------------------------------------------------------
-
-
 def test_group_by_repo():
     prs = [
         {"repository": {"nameWithOwner": "atlanhq/a"}, "number": 1},
@@ -435,7 +383,7 @@ def test_main_passes_none_when_the_known_repos_file_is_absent(
 
     def fake_run(**kwargs):
         seen["known_repos"] = kwargs["known_repos"]
-        return {}, {}
+        return {}
 
     monkeypatch.setattr(rfs, "run", lambda **kw: fake_run(**kw))
     monkeypatch.setenv("GH_TOKEN", "t")
@@ -443,12 +391,8 @@ def test_main_passes_none_when_the_known_repos_file_is_absent(
     argv = [
         "--org",
         "atlanhq",
-        "--since",
-        "2026-01-01",
         "--open-dir",
         str(tmp_path / "open"),
-        "--merged-dir",
-        str(tmp_path / "merged"),
         "--known-repos-file",
         str(tmp_path / "does-not-exist.json"),
     ]
@@ -497,32 +441,21 @@ def test_a_collapsed_discovery_yields_a_near_empty_dashboard(tmp_path: Path):
 # ---------------------------------------------------------------------------
 
 
-def test_run_writes_open_and_merged_files(tmp_path: Path):
+def test_run_writes_open_files(tmp_path: Path):
     open_dir = tmp_path / "open"
-    merged_dir = tmp_path / "merged"
+    queries: list[str] = []
 
     def fake_post(token, payload):
-        query = payload["query"]
-        if "is:open" in query:
-            return _page(
-                [
-                    {
-                        "number": 1,
-                        "url": "https://x/1",
-                        "title": "t",
-                        "createdAt": "2026-06-01T00:00:00Z",
-                        "updatedAt": "2026-06-01T00:00:00Z",
-                        "repository": {"nameWithOwner": "atlanhq/a"},
-                    }
-                ],
-                has_next=False,
-            )
+        queries.append(payload["query"])
         return _page(
             [
                 {
-                    "url": "https://x/2",
+                    "number": 1,
+                    "url": "https://x/1",
+                    "title": "t",
+                    "createdAt": "2026-06-01T00:00:00Z",
+                    "updatedAt": "2026-06-01T00:00:00Z",
                     "repository": {"nameWithOwner": "atlanhq/a"},
-                    "reviews": {"nodes": []},
                 }
             ],
             has_next=False,
@@ -530,9 +463,7 @@ def test_run_writes_open_and_merged_files(tmp_path: Path):
 
     rfs.run(
         scope="org:atlanhq",
-        since="2026-06-01",
         open_dir=open_dir,
-        merged_dir=merged_dir,
         known_repos=["atlanhq/a", "atlanhq/b"],
         token="tok",
         post=fake_post,
@@ -540,10 +471,10 @@ def test_run_writes_open_and_merged_files(tmp_path: Path):
 
     assert json.loads((open_dir / "atlanhq_a.json").read_text())[0]["number"] == 1
     assert json.loads((open_dir / "atlanhq_b.json").read_text()) == []
-    assert json.loads((merged_dir / "atlanhq_a.json").read_text()) == [
-        {"mergedBy": {"login": None, "is_bot": False}, "reviews": []}
-    ]
-    assert json.loads((merged_dir / "atlanhq_b.json").read_text()) == []
+    # One open search per author and nothing else: the 30-day merged walk that
+    # was most of each run is gone with the page it fed (FND-5745).
+    assert len(queries) == len(rfs.RENOVATE_PR_AUTHORS)
+    assert all("is:open" in q and "is:merged" not in q for q in queries)
 
 
 # ---------------------------------------------------------------------------
@@ -1347,7 +1278,6 @@ def test_the_scan_entrypoint_uses_the_sliced_fetch_with_measured_page_sizes():
     assert "fetch_prs_by_author" in source
     assert "fetch_all_prs(" not in source, "run must not use the unsliced fetch"
     assert "OPEN_PAGE_SIZE" in source
-    assert "MERGED_PAGE_SIZE" in source
 
 
 def test_main_delegates_to_run():
@@ -1397,30 +1327,25 @@ def test_run_stamps_modes_onto_the_written_open_pr_files(tmp_path: Path):
     # End to end through run(): the map has to reach the per-repo files, which is
     # the only path the dashboard actually reads.
     open_dir = tmp_path / "open"
-    merged_dir = tmp_path / "merged"
 
     def fake_post(token, payload):
-        if "is:open" in payload["query"]:
-            return _page(
-                [
-                    {
-                        "number": 1,
-                        "url": "https://x/1",
-                        "title": "t",
-                        "createdAt": "2026-06-01T00:00:00Z",
-                        "updatedAt": "2026-06-01T00:00:00Z",
-                        "repository": {"nameWithOwner": "atlanhq/a"},
-                    }
-                ],
-                has_next=False,
-            )
-        return _page([], has_next=False)
+        return _page(
+            [
+                {
+                    "number": 1,
+                    "url": "https://x/1",
+                    "title": "t",
+                    "createdAt": "2026-06-01T00:00:00Z",
+                    "updatedAt": "2026-06-01T00:00:00Z",
+                    "repository": {"nameWithOwner": "atlanhq/a"},
+                }
+            ],
+            has_next=False,
+        )
 
     rfs.run(
         scope="org:atlanhq",
-        since="2026-06-01",
         open_dir=open_dir,
-        merged_dir=merged_dir,
         known_repos=["atlanhq/a"],
         token="tok",
         post=fake_post,
@@ -1429,197 +1354,6 @@ def test_run_stamps_modes_onto_the_written_open_pr_files(tmp_path: Path):
 
     written = json.loads((open_dir / "atlanhq_a.json").read_text())
     assert [pr["repoAutomergeMode"] for pr in written] == ["auto"]
-
-
-# ---------------------------------------------------------------------------
-# Merged-search date windows
-# ---------------------------------------------------------------------------
-#
-# Author slicing alone stopped fitting under the search API's 1000-result cap on
-# 2026-09-17: `app/atlan-app-fleet is:merged` over the dashboard's 30-day window
-# matched 1366, and every scheduled full-fleet run died on the truncation guard.
-
-
-def test_merged_date_windows_tile_the_range_without_overlap():
-    windows = rfs.merged_date_windows("2026-09-01", "2026-09-21", window_days=7)
-    assert windows == [
-        "is:merged merged:2026-09-01..2026-09-07",
-        "is:merged merged:2026-09-08..2026-09-14",
-        "is:merged merged:2026-09-15..2026-09-21",
-    ]
-
-
-def test_merged_date_windows_are_inclusive_at_both_ends():
-    # GitHub's merged:A..B includes both endpoints, so consecutive windows must
-    # start the day AFTER the previous one ends. A shared boundary date would
-    # double-count every PR merged on it.
-    windows = rfs.merged_date_windows("2026-09-01", "2026-09-14", window_days=7)
-    ends = [w.split("..")[1] for w in windows]
-    starts = [w.split(":")[-1].split("..")[0] for w in windows]
-    assert ends[0] == "2026-09-07" and starts[1] == "2026-09-08"
-
-
-def test_merged_date_windows_truncates_the_last_window_at_until():
-    # The tail must not query into the future: a window ending after `until`
-    # would quietly widen the reported period.
-    windows = rfs.merged_date_windows("2026-09-01", "2026-09-10", window_days=7)
-    assert windows[-1] == "is:merged merged:2026-09-08..2026-09-10"
-
-
-def test_merged_date_windows_covers_a_single_day():
-    windows = rfs.merged_date_windows("2026-09-10", "2026-09-10", window_days=7)
-    assert windows == ["is:merged merged:2026-09-10..2026-09-10"]
-
-
-def test_merged_date_windows_never_returns_empty_on_clock_skew():
-    # `since` computed on a machine a few hours ahead of the one evaluating
-    # `until` must still scan a day, not nothing.
-    windows = rfs.merged_date_windows("2026-09-11", "2026-09-10", window_days=7)
-    assert windows == ["is:merged merged:2026-09-11..2026-09-11"]
-
-
-def test_merged_date_windows_defaults_until_to_today(monkeypatch: pytest.MonkeyPatch):
-    # Frozen, so "today" is one reading of the clock, not two across midnight.
-    freeze_clock(monkeypatch, rfs, datetime(2026, 9, 10, 12, 0, tzinfo=UTC))
-    windows = rfs.merged_date_windows("2026-01-01", None, window_days=365_000)
-    assert windows[-1] == "is:merged merged:2026-01-01..2026-09-10"
-
-
-def test_fetch_merged_prs_defaults_to_one_query_per_day():
-    # Every other test passes window_days explicitly, so none of them would
-    # notice the default widening back to a span that blew the cap: the fleet
-    # peaked at 884 merges in 2 days (2026-09-21..22), 471 in one.
-    queries = []
-
-    def fake_post(token, payload):
-        queries.append(payload["query"])
-        return _page([], has_next=False)
-
-    rfs.fetch_merged_prs(
-        "tok", "org:atlanhq", "2026-09-21", "number", post=fake_post, until="2026-09-22"
-    )
-    assert sum("merged:2026-09-21..2026-09-21" in q for q in queries) == 2
-    assert sum("merged:2026-09-22..2026-09-22" in q for q in queries) == 2
-    assert len(queries) == 4
-
-
-def test_fetch_merged_prs_queries_each_window_once_per_author():
-    queries = []
-
-    def fake_post(token, payload):
-        queries.append(payload["query"])
-        return _page([], has_next=False)
-
-    rfs.fetch_merged_prs(
-        "tok",
-        "org:atlanhq",
-        "2026-09-01",
-        "number",
-        post=fake_post,
-        window_days=7,
-        until="2026-09-14",
-    )
-    # 2 windows x 2 Renovate authors.
-    assert len(queries) == 4
-    assert sum("merged:2026-09-01..2026-09-07" in q for q in queries) == 2
-    assert sum("merged:2026-09-08..2026-09-14" in q for q in queries) == 2
-    # The open-ended form is what blew the cap; it must not survive anywhere.
-    assert not any("merged:>=" in q for q in queries)
-
-
-def test_fetch_merged_prs_unions_the_windows():
-    def fake_post(token, payload):
-        query = payload["query"]
-        if "2026-09-01..2026-09-07" in query and "app/renovate" in query:
-            return _page([{"url": "https://x/1"}], has_next=False)
-        if "2026-09-08..2026-09-14" in query and "app/renovate" in query:
-            return _page([{"url": "https://x/2"}], has_next=False)
-        return _page([], has_next=False)
-
-    out = rfs.fetch_merged_prs(
-        "tok",
-        "org:atlanhq",
-        "2026-09-01",
-        "number",
-        post=fake_post,
-        window_days=7,
-        until="2026-09-14",
-    )
-    assert [pr["url"] for pr in out] == ["https://x/1", "https://x/2"]
-
-
-def test_fetch_merged_prs_dedupes_a_pr_seen_in_two_windows():
-    # Windows are disjoint by construction, so this can only happen via a
-    # slicing bug — which must not silently inflate every merged-PR number.
-    def fake_post(token, payload):
-        return _page([{"url": "https://x/dup"}], has_next=False)
-
-    out = rfs.fetch_merged_prs(
-        "tok",
-        "org:atlanhq",
-        "2026-09-01",
-        "number",
-        post=fake_post,
-        window_days=7,
-        until="2026-09-14",
-    )
-    assert [pr["url"] for pr in out] == ["https://x/dup"]
-
-
-def test_fetch_merged_prs_still_raises_when_ONE_window_is_truncated():
-    # The cap guard stays loud rather than being absorbed by an adaptive retry:
-    # one author merging >1000 PRs inside a single window is a fact a human
-    # should read, and --merged-window-days is the knob.
-    capped = [{"url": f"u{n}"} for n in range(rfs.SEARCH_RESULT_CAP)]
-
-    def fake_post(token, payload):
-        return _page(capped, has_next=False, issue_count=1366)
-
-    try:
-        rfs.fetch_merged_prs(
-            "tok",
-            "org:atlanhq",
-            "2026-09-01",
-            "number",
-            post=fake_post,
-            window_days=7,
-            until="2026-09-14",
-        )
-        assert False, "expected RuntimeError"
-    except RuntimeError as exc:
-        assert "1366" in str(exc)
-
-
-def test_run_uses_windowed_merged_queries(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-):
-    # The live regression, end to end: before windowing, run() issued
-    # `is:merged merged:>=<since>` once per author and the 30-day fleet volume
-    # tripped the cap guard, failing every scheduled dashboard run.
-    # Frozen: `since` and run()'s default `until` would otherwise be two clock
-    # readings, and a midnight between them adds a 32nd window.
-    at = freeze_clock(monkeypatch, rfs, datetime(2026, 9, 10, 12, 0, tzinfo=UTC))
-    queries = []
-
-    def fake_post(token, payload):
-        queries.append(payload["query"])
-        return _page([], has_next=False)
-
-    rfs.run(
-        scope="org:atlanhq",
-        since=(at.date() - timedelta(days=30)).isoformat(),
-        open_dir=tmp_path / "open",
-        merged_dir=tmp_path / "merged",
-        known_repos=[],
-        token="tok",
-        post=fake_post,
-    )
-
-    merged_queries = [q for q in queries if "is:merged" in q]
-    assert not any("merged:>=" in q for q in merged_queries)
-    # today-30..today inclusive is 31 days; at the 1-day default that is 31
-    # windows, x2 authors.
-    assert len(merged_queries) == 62
 
 
 # ---------------------------------------------------------------------------
@@ -1637,146 +1371,3 @@ def test_open_pr_fields_do_not_request_review_decision() -> None:
 def test_open_pr_fields_still_request_files() -> None:
     # The classifier's NON_DEP_FILES and lock-refusal rules need every file.
     assert "files(first: 100)" in rfs._OPEN_PR_FIELDS
-
-
-# ---------------------------------------------------------------------------
-# Merged-window cache (FND-5745)
-# ---------------------------------------------------------------------------
-
-
-def _window_post(calls: list[str]):
-    """Fake transport: one PR per window and author, named after both."""
-
-    def fake_post(token: str, payload: dict[str, str]):
-        query = payload["query"]
-        calls.append(query)
-        match = re.search(r"merged:(\d{4}-\d\d-\d\d\.\.\d{4}-\d\d-\d\d)", query)
-        assert match is not None
-        window = match[1]
-        author = "fleet" if "atlan-app-fleet" in query else "mend"
-        return _page([{"url": f"{window}/{author}"}], has_next=False)
-
-    return fake_post
-
-
-def _fetch_with_cache(
-    cache_dir: Path | None,
-    calls: list[str],
-    until: str = "2026-09-10",
-    since: str = "2026-09-01",
-    scope: str = "org:atlanhq",
-    fields: str = "url",
-) -> list[dict[str, str]]:
-    return rfs.fetch_merged_prs(
-        "tok",
-        scope,
-        since,
-        fields,
-        post=_window_post(calls),
-        until=until,
-        cache_dir=cache_dir,
-    )
-
-
-def test_merged_cache_second_run_fetches_only_the_recent_windows(
-    tmp_path: Path,
-) -> None:
-    first_calls: list[str] = []
-    first = _fetch_with_cache(tmp_path, first_calls)
-    assert len(first_calls) == 20  # 10 days x 2 authors
-
-    second_calls: list[str] = []
-    second = _fetch_with_cache(tmp_path, second_calls)
-
-    # Only the last MERGED_CACHE_REFETCH_DAYS windows (09-09, 09-10) go out.
-    fetched = sorted({q.split("merged:")[1][:22] for q in second_calls})
-    assert fetched == ["2026-09-09..2026-09-09", "2026-09-10..2026-09-10"]
-    assert len(second_calls) == 2 * rfs.MERGED_CACHE_REFETCH_DAYS
-    # And the answer is the same PR set, in the same order.
-    assert [n["url"] for n in second] == [n["url"] for n in first]
-
-
-def test_merged_cache_never_stores_a_recent_window(tmp_path: Path) -> None:
-    _fetch_with_cache(tmp_path, [])
-    names = sorted(p.name for p in tmp_path.glob("*.json"))
-    assert len(names) == 8  # 09-01..09-08
-    # Plain file names: no ':' from the "org:" scope prefix.
-    assert all(re.fullmatch(r"[A-Za-z0-9._-]+", n) for n in names)
-    assert not any("2026-09-09" in n or "2026-09-10" in n for n in names)
-
-
-def test_merged_cache_is_pruned_to_the_current_range(tmp_path: Path) -> None:
-    _fetch_with_cache(tmp_path, [])
-    # A day later the range slides by one: 09-01 drops out, 09-09 becomes cacheable.
-    _fetch_with_cache(tmp_path, [], until="2026-09-11", since="2026-09-02")
-    names = sorted(p.name for p in tmp_path.glob("*.json"))
-    assert len(names) == 8  # 09-02..09-09
-    assert not any("2026-09-01" in n for n in names)
-    assert any("2026-09-09_2026-09-09" in n for n in names)
-
-
-def test_merged_cache_misses_when_the_field_set_changes(tmp_path: Path) -> None:
-    _fetch_with_cache(tmp_path, [])
-    calls: list[str] = []
-    _fetch_with_cache(tmp_path, calls, fields="url mergedBy { login }")
-    assert len(calls) == 20
-    # The old field set's entries are pruned, not left to accumulate.
-    assert len(list(tmp_path.glob("*.json"))) == 8
-
-
-def test_merged_cache_is_keyed_by_scope(tmp_path: Path) -> None:
-    _fetch_with_cache(tmp_path, [])
-    calls: list[str] = []
-    _fetch_with_cache(tmp_path, calls, scope="repo:atlanhq/atlan-mysql-app")
-    assert len(calls) == 20
-
-
-def test_an_unreadable_cache_entry_is_fetched_again(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
-) -> None:
-    _fetch_with_cache(tmp_path, [])
-    victim = sorted(tmp_path.glob("*.json"))[0]
-    victim.write_text("{not json")
-    calls: list[str] = []
-    out = _fetch_with_cache(tmp_path, calls)
-    assert len(calls) == 2 * (rfs.MERGED_CACHE_REFETCH_DAYS + 1)
-    assert "2026-09-01..2026-09-01/fleet" in [n["url"] for n in out]
-    assert "unreadable merged-PR cache" in capsys.readouterr().err
-    assert json.loads(victim.read_text())  # rewritten with the fresh answer
-
-
-def test_a_cache_entry_that_is_not_a_list_is_fetched_again(tmp_path: Path) -> None:
-    _fetch_with_cache(tmp_path, [])
-    sorted(tmp_path.glob("*.json"))[0].write_text('{"nodes": []}')
-    calls: list[str] = []
-    _fetch_with_cache(tmp_path, calls)
-    assert len(calls) == 2 * (rfs.MERGED_CACHE_REFETCH_DAYS + 1)
-
-
-def test_no_cache_dir_fetches_every_window(tmp_path: Path) -> None:
-    calls: list[str] = []
-    _fetch_with_cache(None, calls)
-    _fetch_with_cache(None, calls)
-    assert len(calls) == 40
-
-
-def test_main_threads_the_cache_dir_into_run(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    seen: dict[str, object] = {}
-    monkeypatch.setenv("GH_TOKEN", "tok")
-    monkeypatch.setattr(rfs, "run", lambda **kw: seen.update(kw) or ({}, {}))
-    argv = [
-        "--org",
-        "atlanhq",
-        "--since",
-        "2026-09-01",
-        "--open-dir",
-        str(tmp_path / "o"),
-        "--merged-dir",
-        str(tmp_path / "m"),
-        "--merged-cache-dir",
-        str(tmp_path / "cache"),
-    ]
-    assert rfs.main(argv) == 0
-    assert seen["merged_cache_dir"] == tmp_path / "cache"
