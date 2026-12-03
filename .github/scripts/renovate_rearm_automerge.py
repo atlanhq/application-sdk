@@ -3,7 +3,7 @@
 
 Reads what the Renovate dashboard scanner already produced, and acts on one
 classification: ``automerge_not_armed``. ``renovate-dashboard.yaml`` runs this
-hourly, right after the scanner has written ``repos/<slug>.json``.
+every four hours, right after the scanner has written ``repos/<slug>.json``.
 
 Why this exists
 ---------------
@@ -71,10 +71,10 @@ NOT_ARMED = "automerge_not_armed"
 MAX_EJECTIONS = 3
 
 # Re-arms attempted per run. Each costs two GraphQL calls against the fleet
-# App's hourly budget, the same budget the Renovate sweep needs. A normal hour
+# App's hourly budget, the same budget the Renovate sweep needs. A normal run
 # has zero to a handful of candidates; a release fan-out that ejected the fleet
-# can have dozens, and those drain over the next few hourly runs (see
-# select_batch for why they drain rather than repeat).
+# can have dozens, and those drain over the next few runs (see select_batch for
+# why they drain rather than repeat).
 DEFAULT_MAX_REARMS = 25
 
 _PR_STATE_QUERY = """
@@ -234,8 +234,17 @@ def select_batch(found: list[Candidate], cap: int, run_index: int) -> list[Candi
     early in the sorted list would take every slot every hour and nothing after
     them would ever be reached. Moving the window by ``cap`` each run reaches
     every candidate within ``ceil(len(found) / cap)`` runs, with no state to
-    keep between runs. ``run_index`` is the hour, so consecutive hourly runs get
-    consecutive windows.
+    keep between runs, provided ``run_index`` goes up by one per run.
+
+    ``run_index`` is the schedule period: the epoch time divided by
+    ``--period-hours``, which the workflow sets to its cron interval
+    (FND-5745). The epoch hour steps by four on a four-hourly cron, and a run
+    counter such as ``github.run_number`` also counts single-repo dispatches, so
+    it can step by two. Either step pins the window whenever the step times
+    ``cap`` is a multiple of ``len(found)`` (50 or 100 candidates at cap 25). The period
+    moves once per scheduled pass, whatever else runs in between. A manual
+    full-fleet dispatch in the same period repeats that period's window, which
+    costs one batch and skips nothing.
     """
     if cap <= 0 or not found:
         return []
@@ -319,10 +328,28 @@ def rearm(
     return Result(candidate, Outcome.ARMED, method)
 
 
+def _positive_int(value: str) -> int:
+    number = int(value)
+    if number <= 0:
+        raise argparse.ArgumentTypeError(f"must be 1 or more, got {number}")
+    return number
+
+
+def schedule_period(now: float, period_hours: int) -> int:
+    """Which ``period_hours``-long slice of epoch time ``now`` falls in.
+
+    Epoch time starts at midnight UTC, so any period that divides 24 lines up
+    with a ``*/N`` cron: a run at :20 and one delayed by hours both land in the
+    same slice, and the next scheduled run lands in the next one.
+    """
+    return int(now // (period_hours * 3600))
+
+
 def main(
     argv: list[str] | None = None,
     post: PostFn = _post_graphql,
     run_index: int | None = None,
+    clock: Callable[[], float] = time.time,
 ) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -341,6 +368,15 @@ def main(
     parser.add_argument(
         "--dry-run", action="store_true", help="report what would be armed"
     )
+    parser.add_argument(
+        "--period-hours",
+        type=_positive_int,
+        default=1,
+        help=(
+            "the workflow's cron interval in hours. The per-run window moves "
+            "once per period of this length (see select_batch). Default 1."
+        ),
+    )
     args = parser.parse_args(argv)
 
     token = os.environ.get("GH_TOKEN", "")
@@ -350,7 +386,7 @@ def main(
 
     found = candidates(args.out_dir)
     if run_index is None:
-        run_index = int(time.time() // 3600)
+        run_index = schedule_period(clock(), args.period_hours)
     todo = select_batch(found, args.max_rearms, run_index)
     print(f"not-armed PRs: {len(found)}, handling {len(todo)}")
     if len(found) > len(todo):

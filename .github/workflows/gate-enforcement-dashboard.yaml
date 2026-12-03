@@ -17,9 +17,10 @@
 # branch protection IS admin-gated and a 403 there is recorded as unreadable
 # rather than assumed absent.
 #
-# Mirrors renovate-dashboard.yaml for the discovery + S3 deployment pattern, and
-# emits the same repos/<slug>.json + fleet.json + history_*.jsonl layout, so the
-# three fleet artifacts share one serialization convention.
+# Follows the discovery + S3 deployment pattern renovate-dashboard.yaml used
+# until FND-5745, and emits the same repos/<slug>.json + fleet.json +
+# history_*.jsonl layout, so the fleet artifacts share one serialization
+# convention.
 #
 # Two modes:
 #   Full-fleet (schedule / workflow_dispatch without repo input):

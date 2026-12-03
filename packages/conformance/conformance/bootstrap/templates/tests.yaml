@@ -75,13 +75,6 @@ on:
         required: false
         default: ""
         type: string
-      agent_name_override:
-        description: |
-          Override agent-name for the e2e job (default ci-<run_id>).
-          Useful when re-running against a worker that is already up.
-        required: false
-        default: ""
-        type: string
       run_e2e:
         description: "Set to 'true' to trigger the e2e job (cross-repo dispatch from application-sdk). Defaults to off."
         required: false
@@ -230,7 +223,6 @@ jobs:
       # `tests` job above (FND-3947).
       skip-on-bump-pr: true
       base-image-ref: ${{ inputs.base_image_ref }}
-      agent-name-override: ${{ inputs.agent_name_override }}
       # Cross-CSP e2e matrix (FND-6): every e2e suite runs once per cloud
       # provider, against that cloud's tenant. Forwarded empty on every
       # non-dispatch event, which the SDK reads as "use the current default

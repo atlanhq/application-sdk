@@ -111,7 +111,7 @@
 # No dashboard dispatch. This workflow used to trigger a single-repo
 # renovate-dashboard.yaml run after every gate evaluation; at four workflow_run
 # completions per Renovate push that was ~770 runs an hour against the fleet
-# App's shared budget. The dashboard now refreshes on its own hourly cron —
+# App's shared budget. The dashboard now refreshes on its own 4-hourly cron —
 # see the header of renovate-dashboard.yaml.
 
 name: "Renovate auto-approve (reusable)"
