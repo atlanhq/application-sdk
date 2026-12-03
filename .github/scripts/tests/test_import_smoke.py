@@ -223,3 +223,31 @@ def test_commands_from_without_dist_is_rejected() -> None:
         import_smoke.main(
             ["--python", sys.executable, "--package", "x", "--commands-from", "y:z"]
         )
+
+
+def test_failure_reports_the_whole_stdout_and_stderr() -> None:
+    """A native abort's thread dump is long, and the late writer can be its
+    first thread, so the report keeps every line of both streams (FND-5722)."""
+    code = (
+        "import sys\n"
+        "print('last stdout line')\n"
+        "sys.stderr.write('first stderr line\\n')\n"
+        "for i in range(40):\n"
+        "    sys.stderr.write(f'stack line {i}\\n')\n"
+        "sys.exit(134)\n"
+    )
+    failure = import_smoke._run("mod", [sys.executable, "-I", "-c", code])
+    assert failure is not None
+    assert failure.output.startswith("exit 134\n")
+    assert "first stderr line" in failure.output
+    assert "stack line 0\n" in failure.output
+    assert "stack line 39" in failure.output
+    assert "--- stdout ---\nlast stdout line" in failure.output
+
+
+def test_failure_without_output_reports_the_exit_code() -> None:
+    failure = import_smoke._run(
+        "mod", [sys.executable, "-I", "-c", "raise SystemExit(3)"]
+    )
+    assert failure is not None
+    assert failure.output == "exit 3"

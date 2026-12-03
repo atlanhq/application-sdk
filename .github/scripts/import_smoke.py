@@ -133,8 +133,18 @@ def list_commands(python: str, commands_from: str) -> list[str]:
     ]
 
 
-def _tail(output: str, limit: int = 15) -> str:
-    return "\n".join(output.strip().splitlines()[-limit:])
+def _report(returncode: int, stdout: str, stderr: str) -> str:
+    """The child's exit code and its whole stdout and stderr.
+
+    Whole, not a tail: a native abort (``Fatal Python error``, exit 134)
+    prints every thread's stack after the error line, and the thread that
+    caused it can be anywhere in that dump (FND-5722).
+    """
+    parts = [f"exit {returncode}"]
+    for name, text in (("stderr", stderr), ("stdout", stdout)):
+        if text.strip():
+            parts.append(f"--- {name} ---\n{text.rstrip()}")
+    return "\n".join(parts)
 
 
 def _run(target: str, argv: list[str], cwd: Path | None = None) -> Failure | None:
@@ -145,7 +155,7 @@ def _run(target: str, argv: list[str], cwd: Path | None = None) -> Failure | Non
     except subprocess.TimeoutExpired:
         return Failure(target, f"timed out after {TIMEOUT_S}s")
     if result.returncode != 0:
-        return Failure(target, _tail(result.stderr) or f"exit {result.returncode}")
+        return Failure(target, _report(result.returncode, result.stdout, result.stderr))
     return None
 
 
