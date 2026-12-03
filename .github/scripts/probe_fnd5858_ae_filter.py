@@ -38,6 +38,29 @@ def _entry() -> dict[str, str]:
     return {k: str(v) for k, v in entry.items()}
 
 
+class _ReMintAuth(httpx.Auth):
+    """Bearer auth that mints a fresh token on a 401 (tokens last minutes)."""
+
+    def __init__(self, base: str, client_id: str, client_secret: str) -> None:
+        self._args = (base, client_id, client_secret)
+        self.mints = 0
+        self._token = self._mint()
+
+    def _mint(self) -> str:
+        token = mint_oauth_token(*self._args)
+        _mask(token)
+        self.mints += 1
+        return token
+
+    def auth_flow(self, request):
+        request.headers["Authorization"] = f"Bearer {self._token}"
+        response = yield request
+        if response.status_code == 401:
+            self._token = self._mint()
+            request.headers["Authorization"] = f"Bearer {self._token}"
+            yield request
+
+
 async def _read_all(
     http: httpx.AsyncClient, url: str, params: dict[str, str]
 ) -> tuple[list[dict], list[int], float]:
@@ -111,25 +134,30 @@ async def main() -> None:
     base = f"https://{host}"
     _mask(host)
     _mask(base)
-    try:
-        token = mint_oauth_token(base, entry["client_id"], entry["client_secret"])
-        print("[auth] oauth_token=minted", flush=True)
-    except Exception as exc:  # class and status only
-        print(f"[auth] oauth_token=failed {type(exc).__name__} status={getattr(exc, 'status', '?')}; using api_key", flush=True)
-        token = entry["api_key"]
-    _mask(token)
+    auth = _ReMintAuth(base, entry["client_id"], entry["client_secret"])
 
     url = f"{base}/automation/api/v1/workflows"
     from application_sdk import constants
 
     constants.AE_WORKFLOWS_ENDPOINT = url
     async with httpx.AsyncClient(
-        timeout=60.0, headers={"Authorization": f"Bearer {token}"}
+        timeout=60.0, auth=auth
     ) as http:
-        probe = await http.get(url, params={"page": "0"})
-        print(f"[auth] list_status={probe.status_code} server={probe.headers.get('server')}", flush=True)
-        default, d_sizes, d_secs = await _read_all(http, url, {})
-        _summary("unfiltered default", default, d_sizes, d_secs)
+        for label, params in (
+            ("default page 0", {"page": "0"}),
+            ("page_size=100 page 0", {"page": "0", "page_size": "100"}),
+            ("filtered page 0", {"page": "0", "page_size": "100", "is_published": "true", "include_system": "true"}),
+        ):
+            t = time.monotonic()
+            resp = await http.get(url, params=params)
+            resp.raise_for_status()
+            body = resp.json()
+            info = body.get("pagination_info") or {}
+            print(
+                f"[{label}] records={len(body.get('data') or [])} total={info.get('total')} "
+                f"has_more={info.get('has_more')} keys={sorted(info)} secs={time.monotonic() - t:.2f}",
+                flush=True,
+            )
         unfiltered, u_sizes, u_secs = await _read_all(
             http, url, {"include_system": "true", "page_size": "100"}
         )
@@ -164,6 +192,7 @@ async def main() -> None:
         await _timed_walk("walk no-such-app full", http, qn, _NO_SUCH_APP, None)
         await _timed_walk("walk self excluded", http, qn, app, slug)
         await _timed_walk("walk unpublished self", http, qn, app, _NO_SUCH_SLUG)
+    print(f"[auth] token_mints={auth.mints}", flush=True)
 
 
 if __name__ == "__main__":
