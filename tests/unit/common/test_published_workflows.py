@@ -150,6 +150,39 @@ async def test_only_the_callers_own_workflow_is_no_overlap():
     assert result.slugs == ()
     assert result.complete
     assert not result.has_overlap
+    assert result.self_matched
+
+
+async def test_the_callers_own_workflow_absent_from_the_list_is_not_self_matched():
+    result = await _walk([_page([_workflow("wf-x", app="other")])], exclude_slug="self")
+    assert not result.has_overlap
+    assert not result.self_matched
+
+
+async def test_a_record_shape_the_walk_cannot_read_leaves_self_unmatched():
+    # The engine renames app_name: nothing matches, the caller's own workflow
+    # included, so "no overlap" comes with self_matched=False for the caller
+    # to refuse.
+    drifted = _workflow("self")
+    drifted["dag"]["extract"]["appName"] = drifted["dag"]["extract"].pop("app_name")
+    result = await _walk([_page([drifted])], exclude_slug="self")
+    assert result.complete
+    assert not result.has_overlap
+    assert not result.self_matched
+
+
+async def test_self_matched_is_false_without_an_exclude_slug():
+    assert not (await _walk([_page([_workflow("wf-a")])])).self_matched
+
+
+async def test_a_self_match_shifted_onto_a_later_page_is_counted_once():
+    pages = [
+        _page(_filler(2) + [_workflow("self")], has_more=True),
+        _page([_workflow("self")] + _filler(2, prefix="y")),
+    ]
+    result = await _walk(pages, exclude_slug="self")
+    assert result.self_matched
+    assert result.slugs == ()
 
 
 async def test_without_exclude_one_match_is_not_an_overlap_but_two_are():

@@ -95,6 +95,13 @@ class OtherPublishedWorkflows:
         slugs: Slugs of the matching published workflows, in list order, with
             ``exclude_slug`` left out.
         exclude_slug: The slug the caller excluded, or ``None``.
+        self_matched: ``True`` when the walk matched the ``exclude_slug``
+            workflow itself: published, this app, this connection. Only the
+            caller knows whether its workflow is published, so the walk
+            reports this and does not act on it. When the caller's workflow is
+            published and the answer is complete, ``False`` means the walk
+            cannot recognise this app's workflows (the engine's record shape
+            changed) and its "no overlap" cannot be trusted.
         complete: ``True`` when the walk read the whole list, so ``slugs`` is
             every match. ``False`` when it stopped as soon as it had found
             enough to decide, so ``slugs`` names the first matches only.
@@ -106,6 +113,7 @@ class OtherPublishedWorkflows:
 
     slugs: tuple[str, ...]
     exclude_slug: str | None
+    self_matched: bool
     complete: bool
     pages_read: int
     workflows_seen: int
@@ -275,9 +283,11 @@ def _scan_page(
     seen: set[str],
     qn: str,
     ae_app_name: str,
-    exclude_slug: str | None,
 ) -> list[str]:
-    """Return the page's new matches, adding its workflows to ``seen``."""
+    """Return the page's new matches, the caller's own included.
+
+    Adds the page's workflows to ``seen``.
+    """
     found: list[str] = []
     progressed = False
     for record in records:
@@ -297,8 +307,7 @@ def _scan_page(
                 message=f"Workflow list page {page} has a matching workflow with no slug",
                 invariant="every workflow has a slug",
             )
-        if slug != exclude_slug:
-            found.append(slug)
+        found.append(slug)
     # Without this, an engine that ignores `page`, or cycles between pages, is
     # walked without end.
     if not progressed:
@@ -317,6 +326,7 @@ class _Pass:
     """One read of the list, from page 0 to its end or to an overlap."""
 
     found: tuple[str, ...]
+    self_matched: bool
     complete: bool
     #: Every page's slugs as served, in order: two reads of an unchanged list
     #: serve the same sequence.
@@ -330,15 +340,20 @@ async def _read_list(
     url = constants.AE_WORKFLOWS_ENDPOINT
     seen: set[str] = set()
     found: list[str] = []
+    self_matched = False
     pages: list[tuple[str | None, ...]] = []
     for page in range(_MAX_PAGES):
         records, has_more = _parse_page(await _get_page(http, url, page), page)
         pages.append(tuple(_slug(record) for record in records))
         if records:
-            found += _scan_page(records, page, seen, qn, ae_app_name, exclude_slug)
+            for slug in _scan_page(records, page, seen, qn, ae_app_name):
+                if slug == exclude_slug:
+                    self_matched = True
+                else:
+                    found.append(slug)
         complete = not records or not has_more
         if complete or len(found) >= _enough(exclude_slug):
-            return _Pass(tuple(found), complete, tuple(pages), len(seen))
+            return _Pass(tuple(found), self_matched, complete, tuple(pages), len(seen))
     raise WorkflowListContractError(
         message=f"Workflow list did not end within {_MAX_PAGES} pages",
         invariant=f"the workflow list ends within {_MAX_PAGES} pages",
@@ -368,6 +383,7 @@ async def _walk(
             return OtherPublishedWorkflows(
                 slugs=read.found,
                 exclude_slug=exclude_slug,
+                self_matched=read.self_matched,
                 complete=read.complete,
                 pages_read=pages_read,
                 workflows_seen=read.workflows_seen,
@@ -408,6 +424,10 @@ async def other_published_workflows(
     another. An overlap is reported from the read that found it; any other
     answer is reported only once two reads in a row served the same pages, so
     a "no overlap" answer costs two reads of the list.
+
+    The walk has no overall deadline: each page has its own timeout and
+    retries, but the number of pages is the tenant's. Bound the call yourself
+    (``asyncio.wait_for``) when it runs inside a time budget.
 
     Raises:
         WorkflowListInputError: an argument is empty. No request is made.
