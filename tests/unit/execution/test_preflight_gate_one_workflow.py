@@ -151,13 +151,18 @@ class TestAnotherWorkflowBlocks:
         assert result.status is PreflightStatus.READY
         handler.preflight_check.assert_awaited_once()
 
-    async def test_without_a_slug_a_single_match_is_another_workflow(self) -> None:
+    async def test_without_a_slug_one_match_is_ourselves(self) -> None:
         handler = _handler()
-        walk = mock.AsyncMock(return_value=[_OTHER])
-        with _run(walk), pytest.raises(ApplicationError):
+        walk = mock.AsyncMock(return_value=[_OWN])
+        with _run(walk):
             await _gate(handler, PreflightGateMode.SOFT)(_input(slug=""))
         walk.assert_awaited_once_with(_QN, "example-miner", exclude_slug=None)
-        handler.preflight_check.assert_not_called()
+        handler.preflight_check.assert_awaited_once()
+
+    async def test_without_a_slug_two_matches_block(self) -> None:
+        walk = mock.AsyncMock(return_value=[_OWN, _OTHER])
+        with _run(walk), pytest.raises(ApplicationError):
+            await _gate(_handler(), PreflightGateMode.SOFT)(_input(slug=""))
 
 
 class TestTheCheckIsSkipped:
