@@ -93,7 +93,10 @@ async def test_published_workflow_of_the_app_on_the_connection_matches():
     result = await _walk([_page([_workflow("wf-a")])])
     assert result.slugs == ("wf-a",)
     assert result.complete
-    assert result.pages_read == 1
+    # One match without exclude_slug is not an overlap, so a second read
+    # confirms the list did not change.
+    assert result.passes == 2
+    assert result.pages_read == 2
     assert result.workflows_seen == 1
 
 
@@ -167,6 +170,7 @@ async def test_the_walk_stops_at_the_first_other_when_excluding():
         )
     assert result.slugs == ("wf-a",)
     assert not result.complete
+    assert result.passes == 1
     assert result.pages_read == 2
     assert requested == [0, 1]
 
@@ -378,4 +382,98 @@ async def test_the_endpoint_is_read_whole_from_configuration(monkeypatch):
         return httpx.Response(200, json=_page([]))
 
     await _walk_handler(handler)
-    assert urls == [httpx.URL("http://stub/any/route")]
+    assert set(urls) == {httpx.URL("http://stub/any/route")}
+
+
+# --- a list that changes while it is read -------------------------------------
+
+
+def _live_list(workflows, *, page_size=3, on_request=None):
+    """A handler paging a mutable list by offset, as the engine does.
+
+    ``on_request(page, workflows)`` runs before each page is served, so a test
+    can change the list between requests.
+    """
+    requests = {"n": 0}
+
+    def handler(request):
+        page = int(request.url.params["page"])
+        requests["n"] += 1
+        if on_request is not None:
+            on_request(requests["n"], workflows)
+        start = page * page_size
+        records = workflows[start : start + page_size]
+        return httpx.Response(
+            200, json=_page(records, has_more=start + page_size < len(workflows))
+        )
+
+    return handler
+
+
+async def test_a_deletion_that_hides_a_match_is_caught_by_the_second_read():
+    # Page size 3: [n0 n1 n2 | wf-a n3]. n0 is deleted after page 0 is read,
+    # so wf-a moves back onto page 0 and the first read never sees it.
+    workflows = _filler(3, "n") + [_workflow("wf-a"), _workflow("n3", app="other")]
+
+    def delete_after_first_page(request_number, wfs):
+        if request_number == 2:
+            del wfs[0]
+
+    result = await _walk_handler(
+        _live_list(workflows, on_request=delete_after_first_page),
+        exclude_slug="self",
+    )
+    assert result.slugs == ("wf-a",)
+    assert result.has_overlap
+    assert result.passes == 2
+
+
+async def test_no_overlap_is_reported_only_once_two_reads_agree():
+    workflows = _filler(4) + [_workflow("self")]
+    result = await _walk_handler(_live_list(workflows), exclude_slug="self")
+    assert not result.has_overlap
+    assert result.complete
+    assert result.passes == 2
+    assert result.pages_read == 4
+
+
+async def test_a_list_changing_during_every_read_raises_a_retryable_error():
+    workflows = _filler(4)
+
+    def insert_every_request(request_number, wfs):
+        wfs.insert(0, _workflow(f"new{request_number}", app="other"))
+
+    with pytest.raises(WorkflowListUnavailableError) as exc:
+        await _walk_handler(
+            _live_list(workflows, on_request=insert_every_request),
+            exclude_slug="self",
+        )
+    assert "changed during each of 3 reads" in str(exc.value)
+    assert exc.value.effective_retryable
+
+
+# --- secrets in the endpoint ---------------------------------------------------
+
+_SECRET_ENDPOINT = (
+    "http://user:s3cret@ae.example:8000/api/tok-abc123/v1/workflows?token=q9z#frag"
+)
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [(503, WorkflowListUnavailableError), (404, WorkflowListContractError)],
+)
+async def test_a_failure_names_the_endpoint_without_its_secrets(
+    monkeypatch, status, error
+):
+    monkeypatch.setattr(constants, "AE_WORKFLOWS_ENDPOINT", _SECRET_ENDPOINT)
+    with pytest.raises(error) as exc:
+        await _walk_handler(lambda _r: httpx.Response(status))
+    details = exc.value.to_failure_details()
+    rendered = f"{exc.value} {details.message} {details.evidence}"
+    for secret in ("user", "s3cret", "tok-abc123", "q9z", "frag"):
+        assert secret not in rendered
+    assert "http://ae.example:8000" in details.message
+    if error is WorkflowListUnavailableError:
+        assert details.evidence["target"] == "http://ae.example:8000"
+        assert details.evidence["network_error"] == f"HTTP {status}"

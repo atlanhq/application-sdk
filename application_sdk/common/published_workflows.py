@@ -43,6 +43,9 @@ _PAGE_BACKOFF = Backoff(base=1.0, factor=2.0, cap=8.0, max_attempts=4)
 #: records a page makes this 100,000 workflows, about 50 times the largest
 #: tenant measured.
 _MAX_PAGES = 5_000
+#: Reads of the list before a walk that keeps seeing it change gives up. An
+#: answer short of an overlap needs two reads that agree.
+_MAX_PASSES = 3
 
 
 @dataclass(kw_only=True)
@@ -86,7 +89,7 @@ class WorkflowListContractError(InternalError):
 
 @dataclass(frozen=True, slots=True)
 class OtherPublishedWorkflows:
-    """What one walk of the workflow list found.
+    """What the walk of the workflow list found.
 
     Attributes:
         slugs: Slugs of the matching published workflows, in list order, with
@@ -95,8 +98,10 @@ class OtherPublishedWorkflows:
         complete: ``True`` when the walk read the whole list, so ``slugs`` is
             every match. ``False`` when it stopped as soon as it had found
             enough to decide, so ``slugs`` names the first matches only.
-        pages_read: Pages of the list the walk read.
-        workflows_seen: Distinct workflows on those pages.
+        pages_read: Pages read, over every pass.
+        workflows_seen: Distinct workflows on the last pass's pages.
+        passes: Reads of the list. An overlap is decided by one; no overlap
+            needs two reads that served the same pages.
     """
 
     slugs: tuple[str, ...]
@@ -104,6 +109,7 @@ class OtherPublishedWorkflows:
     complete: bool
     pages_read: int
     workflows_seen: int
+    passes: int
 
     @property
     def has_overlap(self) -> bool:
@@ -175,17 +181,44 @@ async def _get_page(http: httpx.AsyncClient, url: str, page: int) -> httpx.Respo
             call, backoff=_PAGE_BACKOFF, retry_if=_is_transient, on_retry=log_retry
         )
     except httpx.HTTPError as exc:
+        # Never ``str(exc)``: httpx puts the full request URL in it.
+        failure = _failure(exc)
+        endpoint = _endpoint(url)
         if _is_transient(exc):
             raise WorkflowListUnavailableError(
-                message=f"Workflow list page {page} failed after retries: {exc}",
-                target=url,
+                message=f"Workflow list page {page} at {endpoint} failed after retries: {failure}",
+                target=endpoint,
+                network_error=failure,
                 cause=exc,
             ) from exc
         raise WorkflowListContractError(
-            message=f"Workflow list page {page} was refused: {exc}",
+            message=f"Workflow list page {page} at {endpoint} was refused: {failure}",
             invariant="the workflow list answers 200, 429 or 5xx",
             cause=exc,
         ) from exc
+
+
+def _endpoint(url: str) -> str:
+    """The URL's scheme, host and port only, safe to put in an error.
+
+    The endpoint is configurable, so userinfo, query, fragment or a path
+    segment may carry a credential, and an error's evidence is not redacted.
+    Same rule as ``clients/base.py``'s ``_endpoint``.
+    """
+    try:
+        parsed = httpx.URL(url)
+    except httpx.InvalidURL:
+        return "<invalid url>"
+    if not parsed.host:
+        return "<invalid url>"
+    return str(httpx.URL(scheme=parsed.scheme, host=parsed.host, port=parsed.port))
+
+
+def _failure(exc: httpx.HTTPError) -> str:
+    """The failure's kind and status, without the URL httpx embeds in it."""
+    if isinstance(exc, httpx.HTTPStatusError):
+        return f"HTTP {exc.response.status_code}"
+    return type(exc).__name__
 
 
 def _parse_page(resp: httpx.Response, page: int) -> tuple[list[object], bool]:
@@ -276,28 +309,74 @@ def _scan_page(
     return found
 
 
-async def _walk(
+@dataclass(frozen=True, slots=True)
+class _Pass:
+    """One read of the list, from page 0 to its end or to an overlap."""
+
+    found: tuple[str, ...]
+    complete: bool
+    #: Every page's slugs as served, in order: two reads of an unchanged list
+    #: serve the same sequence.
+    pages: tuple[tuple[str | None, ...], ...]
+    workflows_seen: int
+
+
+async def _read_list(
     http: httpx.AsyncClient, qn: str, ae_app_name: str, exclude_slug: str | None
-) -> OtherPublishedWorkflows:
+) -> _Pass:
     url = constants.AE_WORKFLOWS_ENDPOINT
     seen: set[str] = set()
     found: list[str] = []
+    pages: list[tuple[str | None, ...]] = []
     for page in range(_MAX_PAGES):
         records, has_more = _parse_page(await _get_page(http, url, page), page)
+        pages.append(tuple(_slug(record) for record in records))
         if records:
             found += _scan_page(records, page, seen, qn, ae_app_name, exclude_slug)
         complete = not records or not has_more
         if complete or len(found) >= _enough(exclude_slug):
-            return OtherPublishedWorkflows(
-                slugs=tuple(found),
-                exclude_slug=exclude_slug,
-                complete=complete,
-                pages_read=page + 1,
-                workflows_seen=len(seen),
-            )
+            return _Pass(tuple(found), complete, tuple(pages), len(seen))
     raise WorkflowListContractError(
         message=f"Workflow list did not end within {_MAX_PAGES} pages",
         invariant=f"the workflow list ends within {_MAX_PAGES} pages",
+    )
+
+
+async def _walk(
+    http: httpx.AsyncClient, qn: str, ae_app_name: str, exclude_slug: str | None
+) -> OtherPublishedWorkflows:
+    """Read the list until an overlap is found or two reads agree.
+
+    A match the walk found is a workflow that existed when its page was read,
+    so an overlap needs no second read. An answer short of one does: pages are
+    numbered offsets, so a workflow deleted from an earlier page while the list
+    is read moves the next record back onto a page already read, and the walk
+    never sees it. Any such change between two reads makes them serve
+    different pages, so two reads that serve the same pages saw an unchanged
+    list, and their answer is complete.
+    """
+    previous: _Pass | None = None
+    pages_read = 0
+    for passes in range(1, _MAX_PASSES + 1):
+        read = await _read_list(http, qn, ae_app_name, exclude_slug)
+        pages_read += len(read.pages)
+        overlap = len(read.found) >= _enough(exclude_slug)
+        if overlap or (previous is not None and read.pages == previous.pages):
+            return OtherPublishedWorkflows(
+                slugs=read.found,
+                exclude_slug=exclude_slug,
+                complete=read.complete,
+                pages_read=pages_read,
+                workflows_seen=read.workflows_seen,
+                passes=passes,
+            )
+        previous = read
+    raise WorkflowListUnavailableError(
+        message=(
+            f"The tenant's workflow list changed during each of {_MAX_PASSES} "
+            "reads, so no read can be trusted to have seen every workflow"
+        ),
+        target=_endpoint(constants.AE_WORKFLOWS_ENDPOINT),
     )
 
 
@@ -322,10 +401,15 @@ async def other_published_workflows(
     it was read, is counted once. A page with no workflow the walk has not
     already seen means the engine is not paging, and fails the walk.
 
+    Pages are numbered offsets, so a workflow deleted mid-read can hide
+    another. An overlap is reported from the read that found it; any other
+    answer is reported only once two reads in a row served the same pages, so
+    a "no overlap" answer costs two reads of the list.
+
     Raises:
         WorkflowListInputError: an argument is empty. No request is made.
-        WorkflowListUnavailableError: a page could not be read after retries.
-            Retryable.
+        WorkflowListUnavailableError: a page could not be read after retries,
+            or the list changed during every read. Retryable.
         WorkflowListContractError: the engine refused the request or served a
             list the walk cannot trust. Not retryable.
     """

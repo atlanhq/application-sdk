@@ -1489,7 +1489,7 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 
 - **Import:** `from application_sdk.common.published_workflows import OtherPublishedWorkflows`
 - **Signature:** `class OtherPublishedWorkflows(slugs: tuple[str, ...)`
-- **Summary:** What one walk of the workflow list found.
+- **Summary:** What the walk of the workflow list found.
 - **Defined in:** `application_sdk/common/published_workflows.py`
 
 #### `PathEmptyError`
