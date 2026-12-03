@@ -87,6 +87,8 @@ Bytes already in memory go through `upload_bytes(key, data)`, the one byte-put p
 |---|---|
 | Bytes in memory → one key | `upload_bytes(key, data)` |
 | A JSON value → one key | `put_json(key, obj)`: a plain PUT, with no post-write size check and no sidecar |
+| One small key → bytes in memory | `get_bytes(key)`: `None` on a miss. Small objects only: an object over `max_bytes` (8 MiB by default) raises `StorageObjectTooLargeError` before its body is read. A file goes through `download_file` |
+| One JSON key → a JSON value | `get_json(key)`, the reader for `put_json`, with the same cap: `None` on a miss, and for a stored `null` (use `get_bytes` to tell them apart) |
 | A local file → one key | `upload_file(key, local_path=...)` |
 | One key → a local file | `download_file(key, local_path=...)`; `download_file_chunked` for GB-class objects |
 | A directory, from a `@task` or `run()` | `App.upload` / `App.download` (adds validation and `FileReference` tagging) |
@@ -94,7 +96,7 @@ Bytes already in memory go through `upload_bytes(key, data)`, the one byte-put p
 | A state directory mirrored as-is (RocksDB, DuckDB, a parquet dataset) | `upload_prefix` / `download_prefix` (no local markers, no manifest) |
 | A customer's own bucket | `CloudStore` |
 
-Every row except `put_json` ends in the same primitives: `upload_file` / `upload_bytes` for writes and `download_file` / `download_file_chunked` for reads, so transfer integrity is the same whichever of those you call. `put_json` writes small configs with a plain PUT and skips both the readback and the sidecar; use `upload_bytes(key, orjson.dumps(obj))` when a JSON object needs them. `put_json` takes only JSON values — dicts with `str` keys, lists, strings, 64-bit ints, finite floats, booleans and `None` — plus tuples, written as arrays, and `StrEnum` / `IntEnum` members, written as their value. It raises `NonJsonValueError` before writing anything else, rather than storing a `datetime` as a string or `NaN` as `null`. The state store's `save` and pub/sub `publish` apply the same rule. The same table is in the `application_sdk.storage` module docstring.
+Every row except `put_json`, `get_bytes` and `get_json` ends in the same primitives: `upload_file` / `upload_bytes` for writes and `download_file` / `download_file_chunked` for reads, so transfer integrity is the same whichever of those you call. `put_json` writes small configs with a plain PUT and skips both the readback and the sidecar; use `upload_bytes(key, orjson.dumps(obj))` when a JSON object needs them. `get_bytes` and `get_json` read a small object into memory with a plain GET and do not check its `.sha256` sidecar, even when `upload_bytes` wrote one; use `download_file` when a read must be verified. `put_json` takes only JSON values — dicts with `str` keys, lists, strings, 64-bit ints, finite floats, booleans and `None` — plus tuples, written as arrays, and `StrEnum` / `IntEnum` members, written as their value. It raises `NonJsonValueError` before writing anything else, rather than storing a `datetime` as a string or `NaN` as `null`. The state store's `save` and pub/sub `publish` apply the same rule. The same table is in the `application_sdk.storage` module docstring.
 
 ### Additional operations
 
@@ -167,8 +169,8 @@ operations, FileReference hand-offs) reserves the buffer bytes it will hold
 before it holds them, `CloudStore`'s file and prefix transfers included.
 `upload_bytes` (and so `CloudStore.upload_bytes()`) streams through the same
 writer and reserves its part buffers too; the payload itself is the caller's
-memory. Whole-object reads and small writes are outside it: `put_json` and
-`CloudStore.get_bytes()` hold each object in memory without reserving. A transfer that does not
+memory. Whole-object reads and small writes are outside it: `put_json`,
+`get_bytes`, `get_json` and `CloudStore.get_bytes()` hold each object in memory without reserving. A transfer that does not
 fit waits, and keeps marking progress while it waits, so the stall watchdog
 does not kill it. A single transfer larger than the whole budget runs on its
 own. The budget defaults to a quarter of the container memory limit; set
