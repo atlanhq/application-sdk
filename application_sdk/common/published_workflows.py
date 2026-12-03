@@ -181,21 +181,24 @@ async def _get_page(http: httpx.AsyncClient, url: str, page: int) -> httpx.Respo
             call, backoff=_PAGE_BACKOFF, retry_if=_is_transient, on_retry=log_retry
         )
     except httpx.HTTPError as exc:
-        # Never ``str(exc)``: httpx puts the full request URL in it.
         failure = _failure(exc)
-        endpoint = _endpoint(url)
-        if _is_transient(exc):
-            raise WorkflowListUnavailableError(
-                message=f"Workflow list page {page} at {endpoint} failed after retries: {failure}",
-                target=endpoint,
-                network_error=failure,
-                cause=exc,
-            ) from exc
-        raise WorkflowListContractError(
-            message=f"Workflow list page {page} at {endpoint} was refused: {failure}",
-            invariant="the workflow list answers 200, 429 or 5xx",
-            cause=exc,
-        ) from exc
+        transient = _is_transient(exc)
+    # Raised outside the ``except``, with no ``cause``: the httpx error's text
+    # holds the full request URL, which may carry a credential in a path
+    # segment that no redaction recognises. As ``cause`` it would reach the
+    # envelope's ``cause_repr``; raised inside the block it would still ride
+    # along as ``__context__``, which the worker's failure renderer walks.
+    endpoint = _endpoint(url)
+    if transient:
+        raise WorkflowListUnavailableError(
+            message=f"Workflow list page {page} at {endpoint} failed after retries: {failure}",
+            target=endpoint,
+            network_error=failure,
+        )
+    raise WorkflowListContractError(
+        message=f"Workflow list page {page} at {endpoint} was refused: {failure}",
+        invariant="the workflow list answers 200, 429 or 5xx",
+    )
 
 
 def _endpoint(url: str) -> str:

@@ -1,5 +1,7 @@
 """The walk over the tenant's workflow list that finds other published workflows of an app on a connection."""
 
+import traceback
+
 import httpx
 import pytest
 
@@ -473,9 +475,20 @@ async def test_a_failure_names_the_endpoint_without_its_secrets(
     with pytest.raises(error) as exc:
         await _walk_handler(lambda _r: httpx.Response(status))
     details = exc.value.to_failure_details()
-    rendered = f"{exc.value} {details.message} {details.evidence}"
+    # Everything a consumer can render: the envelope, and the exception with
+    # its whole cause/context chain as a traceback shows it.
+    rendered = " ".join(
+        [
+            str(exc.value),
+            details.model_dump_json(),
+            *traceback.format_exception(exc.value),
+        ]
+    )
     for secret in ("user", "s3cret", "tok-abc123", "q9z", "frag"):
         assert secret not in rendered
+    assert details.cause_repr is None
+    assert exc.value.__cause__ is None
+    assert exc.value.__context__ is None
     assert details.message == (
         f"Workflow list page 0 at http://ae.example:8000 {outcome}: HTTP {status}"
     )
