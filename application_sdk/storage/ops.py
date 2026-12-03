@@ -20,7 +20,9 @@ Public helpers (small payloads)
 * ``upload_bytes(key, data)`` — the byte-put primitive: write bytes with the
   same integrity checks and ``.sha256`` sidecar as ``upload_file``
 * ``put_json(key, obj)`` — serialise to JSON and write (configs, metadata)
-* ``_get_bytes(key)``    — read bytes (sidecars, metadata, JSON configs)
+* ``get_bytes(key)``     — read bytes, ``None`` on a miss (sidecars, markers)
+* ``get_json(key)``      — read and parse JSON, ``None`` on a miss; the
+  reader for ``put_json``
 
 Internal helpers
 ----------------
@@ -136,8 +138,10 @@ __all__ = [
     "download_file_chunked",
     "exists",
     "GATEWAY_INVALID_CLIENT_CODE",
+    "get_bytes",
     "get_file_meta",
     "get_file_size",
+    "get_json",
     "normalize_key",
     "put_json",
     "upload_bytes",
@@ -728,19 +732,24 @@ async def get_file_meta(
         ) from exc
 
 
-async def _get_bytes(
+async def get_bytes(
     key: str,
-    store: BoundStore | ObjectStore | None = None,
     *,
+    store: BoundStore | ObjectStore | None = None,
     normalize: bool = True,
 ) -> bytes | None:
-    """Fetch the bytes stored at *key*, or ``None`` if the key does not exist.
+    """Return the bytes stored at *key*, or ``None`` if the key does not exist.
 
-    **Internal use only** — intended for small payloads (sidecars, metadata,
-    JSON configs).  For large files use :func:`download_file` instead.
+    The reader for :func:`upload_bytes`, for small payloads such as markers,
+    sidecars and configs: the whole object is held in memory. For large
+    objects use :func:`download_file` (or :func:`download_file_chunked`)
+    instead. Unlike a download, the read does not check a ``.sha256``
+    sidecar.
 
-    When *store* is omitted the store is resolved from the current
-    infrastructure context (see :func:`_resolve_store`).
+    A miss returns ``None``, as :func:`get_file_size` and
+    :func:`get_file_meta` do; every other failure raises. On S3, GCS and
+    Azure a missing bucket or container answers with the same 404 as a
+    missing object, so it also reads as ``None``.
 
     Args:
         key: Object key / path.  Normalised by default (see :func:`normalize_key`).
@@ -775,6 +784,57 @@ async def _get_bytes(
         raise _storage_error_for(
             exc, key, f"Failed to get key '{key}'", resolved
         ) from exc
+
+
+async def _get_bytes(
+    key: str,
+    store: BoundStore | ObjectStore | None = None,
+    *,
+    normalize: bool = True,
+) -> bytes | None:
+    """Internal alias of :func:`get_bytes` that still takes *store* positionally.
+
+    The SDK's own call sites (and the tests that patch them) go through this
+    name. App code should call :func:`get_bytes`.
+    """
+    return await get_bytes(key, store=store, normalize=normalize)
+
+
+async def get_json(
+    key: str,
+    *,
+    store: BoundStore | ObjectStore | None = None,
+    normalize: bool = True,
+) -> JsonValue | None:
+    """Read the JSON value stored at *key*, or ``None`` if the key does not exist.
+
+    The reader for :func:`put_json`: one GET through :func:`get_bytes`, then
+    a JSON parse. For small payloads only; the whole object is held in memory.
+
+    A stored JSON ``null`` also returns ``None``. When a caller must tell a
+    written ``null`` from a missing key, read with :func:`get_bytes`: a miss
+    is ``None`` and a stored ``null`` is ``b"null"``.
+
+    Args:
+        key: Object key / path.  Normalised by default (see :func:`normalize_key`).
+        store: An obstore-compatible store instance, or ``None`` to use the
+            store from the current infrastructure context.
+        normalize: When ``True`` (default), normalise *key* before use.
+
+    Returns:
+        The parsed JSON value, or ``None`` if the key was not found.
+
+    Raises:
+        orjson.JSONDecodeError: If the object is not valid JSON (a
+            ``ValueError`` subclass).
+        StorageError: For non-404 errors (permission denied, I/O error, etc.).
+        ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
+    """
+    raw = await get_bytes(key, store=store, normalize=normalize)
+    if raw is None:
+        return None
+    value: JsonValue = orjson.loads(raw)
+    return value
 
 
 async def _get_bytes_confirmed(

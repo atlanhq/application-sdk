@@ -87,6 +87,8 @@ Bytes already in memory go through `upload_bytes(key, data)`, the one byte-put p
 |---|---|
 | Bytes in memory → one key | `upload_bytes(key, data)` |
 | A JSON value → one key | `put_json(key, obj)`: a plain PUT, with no post-write size check and no sidecar |
+| One small key → bytes in memory | `get_bytes(key)`: `None` on a miss |
+| One JSON key → a JSON value | `get_json(key)`, the reader for `put_json`: `None` on a miss, and for a stored `null` (use `get_bytes` to tell them apart) |
 | A local file → one key | `upload_file(key, local_path=...)` |
 | One key → a local file | `download_file(key, local_path=...)`; `download_file_chunked` for GB-class objects |
 | A directory, from a `@task` or `run()` | `App.upload` / `App.download` (adds validation and `FileReference` tagging) |
@@ -167,8 +169,8 @@ operations, FileReference hand-offs) reserves the buffer bytes it will hold
 before it holds them, `CloudStore`'s file and prefix transfers included.
 `upload_bytes` (and so `CloudStore.upload_bytes()`) streams through the same
 writer and reserves its part buffers too; the payload itself is the caller's
-memory. Whole-object reads and small writes are outside it: `put_json` and
-`CloudStore.get_bytes()` hold each object in memory without reserving. A transfer that does not
+memory. Whole-object reads and small writes are outside it: `put_json`,
+`get_bytes`, `get_json` and `CloudStore.get_bytes()` hold each object in memory without reserving. A transfer that does not
 fit waits, and keeps marking progress while it waits, so the stall watchdog
 does not kill it. A single transfer larger than the whole budget runs on its
 own. The budget defaults to a quarter of the container memory limit; set

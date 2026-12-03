@@ -35,7 +35,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
-| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 144 |
+| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 146 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
 | `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 518 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
@@ -10347,6 +10347,14 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Summary:** Find local files at the specified local path, optionally filtering by file names.
 - **Defined in:** `application_sdk/storage/formats/utils.py`
 
+#### `get_bytes`
+
+- **Import:** `from application_sdk.storage import get_bytes`
+- **Also importable from:** `application_sdk.storage.ops`
+- **Signature:** `get_bytes(key: str, *, store: BoundStore | ObjectStore | None = None, normalize: bool = True)`
+- **Summary:** Return the bytes stored at *key*, or ``None`` if the key does not exist.
+- **Defined in:** `application_sdk/storage/ops.py`
+
 #### `get_file_meta`
 
 - **Import:** `from application_sdk.storage import get_file_meta`
@@ -10360,6 +10368,14 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Import:** `from application_sdk.storage.ops import get_file_size`
 - **Signature:** `get_file_size(key: str, store: BoundStore | ObjectStore | None = None, *, normalize: bool = True) -> int | None`
 - **Summary:** Return the byte size of *key* via a HEAD request, or ``None`` if not found.
+- **Defined in:** `application_sdk/storage/ops.py`
+
+#### `get_json`
+
+- **Import:** `from application_sdk.storage import get_json`
+- **Also importable from:** `application_sdk.storage.ops`
+- **Signature:** `get_json(key: str, *, store: BoundStore | ObjectStore | None = None, normalize: bool = True)`
+- **Summary:** Read the JSON value stored at *key*, or ``None`` if the key does not exist.
 - **Defined in:** `application_sdk/storage/ops.py`
 
 #### `has_refs_to_materialize`
