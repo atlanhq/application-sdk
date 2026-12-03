@@ -51,6 +51,7 @@ from application_sdk.common._listing import (
 )
 from application_sdk.common.atomic import atomic_write
 from application_sdk.observability.logger_adaptor import get_logger
+from application_sdk.storage import _settings
 from application_sdk.storage._concurrency import _run_bounded, _run_drained
 from application_sdk.storage._positional import keyword_only_after
 from application_sdk.storage.errors import StorageConfigError
@@ -523,7 +524,7 @@ async def download_prefix(
     suffix: str = "",
     normalize: bool = True,
     strip_prefix: bool = False,
-    max_concurrency: int = 4,
+    max_concurrency: int | None = None,
     sync: bool = False,
 ) -> list[str]:
     """Download all objects under *prefix* to a local directory.
@@ -576,7 +577,8 @@ async def download_prefix(
         strip_prefix: When ``True``, drop *prefix* from each key so only the
             tree below it is written under *local_dir*.  Defaults to ``False``
             (full store path preserved).
-        max_concurrency: Maximum parallel downloads (default 4).
+        max_concurrency: Maximum parallel downloads. ``None`` (default) reads
+            ``ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS`` at call time.
         sync: When ``True``, skip objects already current locally and delete
             local files the listing does not name (see above).  Defaults to
             ``False``.
@@ -591,6 +593,8 @@ async def download_prefix(
         StorageIntegrityError: If an object does not match its sidecar digest.
         ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
     """
+    if max_concurrency is None:
+        max_concurrency = _settings.max_concurrent_storage_transfers()
     objects = await list_data_objects(prefix, store=store, normalize=normalize)
     if suffix:
         lsuffix = suffix.lower()
@@ -905,7 +909,7 @@ async def upload_prefix(
     *,
     normalize: bool = True,
     retain_local_copy: bool = True,
-    max_concurrency: int = 4,
+    max_concurrency: int | None = None,
     prune: bool = False,
 ) -> list[str]:
     """Upload all files under *local_dir* to the store under *prefix*.
@@ -938,7 +942,8 @@ async def upload_prefix(
         store: Target store, or ``None`` to use the infrastructure store.
         normalize: When ``True`` (default), normalise *prefix* before use.
         retain_local_copy: When ``True`` (default), keep local files.
-        max_concurrency: Maximum parallel uploads (default 4).
+        max_concurrency: Maximum parallel uploads. ``None`` (default) reads
+            ``ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS`` at call time.
         prune: When ``True``, delete keys under *prefix* not uploaded by this
             call.  Defaults to ``False``.
 
@@ -951,6 +956,8 @@ async def upload_prefix(
         StorageError: If an upload, or with *prune* the listing or a delete,
             fails.
     """
+    if max_concurrency is None:
+        max_concurrency = _settings.max_concurrent_storage_transfers()
     local = Path(local_dir)
     if normalize and prefix:
         prefix = normalize_key(prefix)

@@ -82,6 +82,7 @@ from application_sdk._obstore_config import (
     endpoint_is_aws,
 )
 from application_sdk.common.logger import lazy_logger
+from application_sdk.storage import _settings
 from application_sdk.storage._classify import (  # noqa: F401 — _DENIED_* importable from here in past releases
     _DENIED_ERROR_STATUS,
     _DENIED_STATUSES,
@@ -305,7 +306,7 @@ class CloudStore:
         *,
         prefix: str = "",
         suffix_filter: set[str] | None = None,
-        max_concurrency: int = 4,
+        max_concurrency: int | None = None,
     ) -> list[Path]:
         """Download file(s) from the cloud store to a local directory.
 
@@ -321,7 +322,8 @@ class CloudStore:
                 case-insensitive and use ``endswith`` — handles multi-part
                 extensions (e.g. ``".tar.gz"``) correctly.  Ignored in
                 single-file mode.
-            max_concurrency: Maximum parallel downloads (default 4).
+            max_concurrency: Maximum parallel downloads. ``None`` (default)
+                reads ``ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS`` at call time.
 
         Returns:
             List of local file paths that were downloaded.
@@ -343,6 +345,8 @@ class CloudStore:
         if key:
             return await self._download_single(key, output)
 
+        if max_concurrency is None:
+            max_concurrency = _settings.max_concurrent_storage_transfers()
         return await self._download_prefix(
             prefix, output, suffix_filter, max_concurrency
         )
@@ -709,7 +713,7 @@ class CloudStore:
         local_dir: str | Path,
         prefix: str = "",
         *,
-        max_concurrency: int = 4,
+        max_concurrency: int | None = None,
     ) -> list[str]:
         """Upload all files in a local directory to the cloud store.
 
@@ -722,7 +726,8 @@ class CloudStore:
         Args:
             local_dir: Local directory to upload from.
             prefix: Destination key prefix.
-            max_concurrency: Maximum parallel uploads (default 4).
+            max_concurrency: Maximum parallel uploads. ``None`` (default)
+                reads ``ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS`` at call time.
 
         Returns:
             List of uploaded object keys.
@@ -734,6 +739,8 @@ class CloudStore:
                 finished stay. The set written is partial: retry the whole
                 directory.
         """
+        if max_concurrency is None:
+            max_concurrency = _settings.max_concurrent_storage_transfers()
         await self._ensure_region()
 
         async def _upload_one(key: str, path: Path) -> int:

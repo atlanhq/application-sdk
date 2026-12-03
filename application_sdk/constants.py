@@ -729,7 +729,9 @@ PROMETHEUS_PUSHGATEWAY_SHUTDOWN_DELETE_DELAY_SECONDS = env_float(
 # REMOVED: MAX_CONCURRENT_ACTIVITIES — unused, see ExecutionSettings.max_concurrent_activities
 
 #: Maximum concurrent object-store transfers (uploads / downloads)
-MAX_CONCURRENT_STORAGE_TRANSFERS = env_int("ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS", 4)
+MAX_CONCURRENT_STORAGE_TRANSFERS = env_int(
+    "ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS", 4, minimum=1
+)
 
 # FileReference chunked-download configuration
 #: File size threshold above which downloads use parallel range GETs (default 32 MiB)
@@ -737,9 +739,11 @@ FILE_REF_CHUNKED_THRESHOLD_BYTES = env_int(
     "ATLAN_FILE_REF_CHUNKED_THRESHOLD_BYTES", 32 * 1024 * 1024
 )
 #: Size of each range-GET chunk in a chunked download (default 16 MiB)
-FILE_REF_CHUNK_SIZE_BYTES = env_int("ATLAN_FILE_REF_CHUNK_SIZE_BYTES", 16 * 1024 * 1024)
+FILE_REF_CHUNK_SIZE_BYTES = env_int(
+    "ATLAN_FILE_REF_CHUNK_SIZE_BYTES", 16 * 1024 * 1024, minimum=1
+)
 #: Maximum concurrent range-GET chunks per file (default 4)
-FILE_REF_CHUNK_CONCURRENCY = env_int("ATLAN_FILE_REF_CHUNK_CONCURRENCY", 4)
+FILE_REF_CHUNK_CONCURRENCY = env_int("ATLAN_FILE_REF_CHUNK_CONCURRENCY", 4, minimum=1)
 
 #: Interval (seconds) between in-progress heartbeat logs during a long upload or
 #: download. A GB-class transfer at slow egress can run for minutes; without a
