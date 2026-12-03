@@ -78,18 +78,22 @@ jobs:
       # relaxes a blocking finding to advisory, because that routes the change to
       # a major bump in release-version-bump.yaml instead of riding out on a
       # patch the way #3685 did.
-      #
-      # A merge-queue entry has no pull_request payload. Its head commit is the
-      # squash commit that lands on main: the PR title (plus " (#N)") with a
-      # blank body, and the script reads only that first line, exactly as
-      # release.py does. Without this fallback a declared `feat!:` removal
-      # passed on the PR and failed in the queue, which SDK Gate now blocks on.
       - name: Collect the commit text
-        if: ${{ !startsWith(github.event.pull_request.head.ref, 'bump-version') }}
+        if: ${{ github.event_name == 'pull_request' && !startsWith(github.event.pull_request.head.ref, 'bump-version') }}
         env:
-          PR_TITLE: ${{ github.event.pull_request.title || github.event.merge_group.head_commit.message }}
+          PR_TITLE: ${{ github.event.pull_request.title }}
           PR_BODY: ${{ github.event.pull_request.body }}
         run: printf '%s\n\n%s\n' "$PR_TITLE" "$PR_BODY" > "$RUNNER_TEMP/subject.txt"
+
+      # A merge-queue entry has no pull_request payload. The commit it checks
+      # out (github.sha) is the squash commit that lands on main, unchanged: the
+      # PR title plus " (#N)", with a blank body. The script reads only that
+      # first line, exactly as release.py does on main. Read it from git, not
+      # from the event payload, so a declared `feat!:` removal that passed on
+      # the PR also passes in the queue (SDK Gate blocks on this check).
+      - name: Collect the queued commit's subject
+        if: ${{ github.event_name == 'merge_group' }}
+        run: git log -1 --format=%B HEAD > "$RUNNER_TEMP/subject.txt"
 
       - name: Compare surface against the last release
         if: ${{ !startsWith(github.event.pull_request.head.ref, 'bump-version') }}

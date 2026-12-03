@@ -36,7 +36,9 @@ names the check, and it is checked.
 
 from __future__ import annotations
 
+import os
 import re
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from typing import cast
@@ -351,14 +353,80 @@ def test_claimed_contexts(text: str, expected: set[str]) -> None:
     assert claimed_contexts(text, {"Alpha", "Beta Job"}) == expected
 
 
-def test_symbol_removal_check_reads_the_squash_subject_in_the_queue() -> None:
-    """A merge-queue entry has no pull_request payload. Without the fallback, a
-    declared `feat!:` removal passed on the PR and failed in the queue, which
-    SDK Gate blocks on (lens F-ad44bb)."""
+def _surface_steps() -> list[Doc]:
     called = job(load_workflow("symbol-removal-check.yaml"), "surface-diff")
-    collect = step_named(called, "Collect the commit text")
-    title = str(cast("Doc", collect.get("env") or {}).get("PR_TITLE"))
-    assert title == (
-        "${{ github.event.pull_request.title"
-        " || github.event.merge_group.head_commit.message }}"
-    ), title
+    return [cast("Doc", st) for st in called.get("steps") or []]
+
+
+def _event_ctx(event: str, head_ref: str = "feat/x") -> dict[str, object]:
+    pr = {"head": {"ref": head_ref}} if event == "pull_request" else {}
+    return {"github": {"event_name": event, "event": {"pull_request": pr}}}
+
+
+@pytest.mark.parametrize("event", ["pull_request", "merge_group"])
+def test_symbol_removal_check_collects_a_subject_on_every_event(event: str) -> None:
+    """Whenever the comparison runs, exactly one step must write subject.txt."""
+    steps = _surface_steps()
+    ctx = _event_ctx(event)
+    compare = step_named(
+        job(load_workflow("symbol-removal-check.yaml"), "surface-diff"),
+        "Compare surface against the last release",
+    )
+    assert evaluate(str(compare["if"]), ctx)
+    writers = [
+        st.get("name")
+        for st in steps
+        if "subject.txt" in str(st.get("run", ""))
+        and "--commit-subject-file" not in str(st.get("run", ""))
+        and evaluate(str(st.get("if", "true")), ctx)
+    ]
+    assert len(writers) == 1, f"{event}: subject writers {writers}"
+
+
+@pytest.mark.parametrize(
+    ("message", "declared"),
+    [
+        # What a queued squash commit looks like: PR title + " (#N)", no body.
+        ("feat(storage)!: drop the legacy reader (#123)\n", True),
+        ("fix(storage): tidy the reader (#124)\n", False),
+    ],
+)
+def test_symbol_removal_check_reads_the_squash_subject_in_the_queue(
+    tmp_path: Path, message: str, declared: bool
+) -> None:
+    """lens F-ea4c66: the merge_group payload carries no PR title, so the queue
+    step reads the checked-out commit, which is the squash commit that lands on
+    main. Runs the step's own command against a real commit, then the gate's own
+    parser over what it wrote."""
+    from check_symbol_removals import declares_break  # noqa: PLC0415 - heavy
+
+    ctx = _event_ctx("merge_group")
+    (queue_step,) = [
+        st
+        for st in _surface_steps()
+        if "subject.txt" in str(st.get("run", ""))
+        and "--commit-subject-file" not in str(st.get("run", ""))
+        and evaluate(str(st.get("if", "true")), ctx)
+    ]
+    repo = tmp_path / "repo"
+    runner_temp = tmp_path / "runner"
+    repo.mkdir()
+    runner_temp.mkdir()
+    env = {
+        **os.environ,
+        "GIT_AUTHOR_NAME": "t",
+        "GIT_AUTHOR_EMAIL": "t@example.invalid",
+        "GIT_COMMITTER_NAME": "t",
+        "GIT_COMMITTER_EMAIL": "t@example.invalid",
+        "RUNNER_TEMP": str(runner_temp),
+    }
+    git = ["git", "-c", "commit.gpgsign=false", "-C", str(repo)]
+    subprocess.run([*git, "init", "-q"], check=True, env=env)
+    subprocess.run(
+        [*git, "commit", "-q", "--allow-empty", "-m", message], check=True, env=env
+    )
+    subprocess.run(
+        ["bash", "-c", str(queue_step["run"])], cwd=repo, check=True, env=env
+    )
+    subject = (runner_temp / "subject.txt").read_text(encoding="utf-8")
+    assert declares_break(subject) is declared, subject
