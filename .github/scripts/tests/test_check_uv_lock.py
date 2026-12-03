@@ -283,7 +283,11 @@ def test_sdk_gate_detection_fails_on_an_unresolvable_lock() -> None:
     ]
     assert setup_uv and setup_uv[0] < check_at
     assert "continue-on-error" not in check
-    areas = [name for name, job in jobs.items() if name not in ("changes", "gate")]
+    # The PR-wide checks (FND-5739) run whatever changed, so they do not wait
+    # on detection; the gate still fails closed when detection fails.
+    # test_required_contexts.py holds them to that.
+    pr_wide = ("symbol-removal-check", "scripts-tests", "dco")
+    areas = [name for name in jobs if name not in ("changes", "gate", *pr_wide)]
     assert areas
     for name in areas:
         needs = jobs[name]["needs"]
