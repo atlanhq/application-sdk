@@ -383,7 +383,7 @@ class EventGatewayRejectedError(DependencyUnavailableError):
     verdict on the app.
     """
 
-    code: ClassVar[str] = "DEPENDENCY_EVENT_GATEWAY_REJECTED"
+    code: ClassVar[str] = "DEPENDENCY_UNAVAILABLE_EVENT_GATEWAY_REJECTED"
     component: str | None = "e2e_harness_event_started"
     #: The gateway's HTTP status, or ``None`` when the request never got an answer.
     status_code: int | None = None

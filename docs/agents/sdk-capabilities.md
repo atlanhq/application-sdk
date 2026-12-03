@@ -37,7 +37,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 144 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
-| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 518 |
+| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 520 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
 | `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 96 |
@@ -11425,6 +11425,14 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Summary:** What a non-unique join key on either side does to the comparison.
 - **Defined in:** `application_sdk/testing/golden.py`
 
+#### `EventStartedE2ETest`
+
+- **Import:** `from application_sdk.testing.e2e import EventStartedE2ETest`
+- **Also importable from:** `application_sdk.testing.e2e.event_started`
+- **Signature:** `class EventStartedE2ETest`
+- **Summary:** Pytest base for a suite whose run a real event starts.
+- **Defined in:** `application_sdk/testing/e2e/event_started.py`
+
 #### `EvidenceBundle`
 
 - **Import:** `from application_sdk.testing.harness.evidence import EvidenceBundle`
@@ -13722,6 +13730,14 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Signature:** `temporary_path(tmp_path_factory: pytest.TempPathFactory, integration_options: KitOptions) -> Iterator[Path]`
 - **Summary:** Point ``constants.TEMPORARY_PATH`` at a session temp dir, and yield it.
 - **Defined in:** `application_sdk/testing/integration/fixtures.py`
+
+#### `trigger_workflow_slug`
+
+- **Import:** `from application_sdk.testing.e2e import trigger_workflow_slug`
+- **Also importable from:** `application_sdk.testing.e2e.event_started`
+- **Signature:** `trigger_workflow_slug(app_name: str, entrypoint: str)`
+- **Summary:** The AE workflow slug Local Marketplace gives an app entrypoint's triggers.
+- **Defined in:** `application_sdk/testing/e2e/event_started.py`
 
 #### `validate_asset`
 

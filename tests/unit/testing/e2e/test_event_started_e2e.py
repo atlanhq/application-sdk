@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 import httpx
@@ -58,7 +58,7 @@ class _EventSuite(EventStartedE2ETest):
         self.sent_at: list[datetime] = []
 
     async def send_event(self) -> None:
-        self.sent_at.append(datetime.now(timezone.utc))
+        self.sent_at.append(datetime.now(UTC))
 
 
 class _SystemEventSuite(_EventSuite, SystemAppE2ETest):
@@ -186,7 +186,7 @@ async def test_submit_sends_then_adopts_the_run_created_since() -> None:
     fake = _FakeAE(run_lookup=RunLookup(run_id="run-from-event", conclusive=True))
     harness._ae = fake  # type: ignore[assignment]
 
-    before = datetime.now(timezone.utc)
+    before = datetime.now(UTC)
     run_id = await harness._submit({"envelope": "unused"}, slug=_SLUG)
 
     assert run_id == "run-from-event"

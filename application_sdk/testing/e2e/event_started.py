@@ -84,7 +84,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, ClassVar
 
 import httpx
@@ -369,7 +369,7 @@ class EventStartedE2ETest(BaseE2ETest):
                 ``adopted_run_is_own`` is True.
         """
         del payload
-        since = datetime.now(timezone.utc)
+        since = datetime.now(UTC)
         logger.info(
             "Sending the event for %s; then waiting up to %ds for a run of %s",
             type(self).__name__,
@@ -462,6 +462,7 @@ class EventStartedE2ETest(BaseE2ETest):
                 "%s.assert_event_effect is the verdict",
                 run_id,
                 type(self).__name__,
+                exc_info=True,
             )
             return stalled.result
 
