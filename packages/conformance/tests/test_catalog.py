@@ -514,6 +514,8 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
     # consumer-facing replacement; the SDK composes its own run scratch dir.
     # P068: a SqlApp.run() replacement that never verifies — only consumer apps
     # subclass SqlApp, and the version gate reads a consumed SDK version.
+    # P070: a small-object read written to a local file — the SDK's own
+    # storage modules define these readers and are not the consumer of them.
     assert app_scoped == {
         "B001",
         "B007",
@@ -542,6 +544,7 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
         "P066",
         "P067",
         "P068",
+        "P070",
         "C002",
         "D001",
         "D002",
@@ -864,6 +867,9 @@ def test_catalog_p_series_present() -> None:
     neither super().run() nor finalize_extraction (FND-4686).
     P069 is ImportInWorkflow — an import inside a workflow-context method, run
     under Temporal's deadlock timer, whose interrupt can freeze the worker.
+    P070 is SmallObjectReadWrittenToFile — a get_bytes / get_json /
+    CloudStore.get_bytes result written to a local file instead of
+    download_file (FND-5865).
     A stray or renumbered P-id would slip past a subset check while
     breaking fleet-wide ``# conformance: ignore[Pxxx]`` suppressions.
     """
@@ -930,6 +936,7 @@ def test_catalog_p_series_present() -> None:
         "P067",
         "P068",
         "P069",
+        "P070",
     }
     missing = expected - p_ids
     assert not missing, f"Missing P-series rules: {missing}"

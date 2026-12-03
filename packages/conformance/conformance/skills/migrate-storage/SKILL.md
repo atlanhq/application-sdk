@@ -7,8 +7,9 @@ description: >
   files outward with App.upload / App.upload_refs. Clears the storage-seam
   rules P008 (transfer inside a @task), P009 (hand-built object stores),
   P010 (SDK-managed FileReference fields set by hand), P011 (bytes on a
-  contract), P012 (a path string on a contract) and P044 (upload_prefix /
-  download_prefix), and performs the structural storage migrations other
+  contract), P012 (a path string on a contract), P044 (upload_prefix /
+  download_prefix) and P070 (a get_bytes / get_json result written to a
+  local file), and performs the structural storage migrations other
   skills route here: ParquetFileReader, ParquetFileWriter, JsonFileWriter,
   upload_to_atlan and private storage helpers such as _download_files. The
   done-bar is delivery parity: the object-store keys the app publishes for
@@ -43,14 +44,14 @@ outputs:
   - contract_schema.lock.json entries marked deprecated for entrypoint fields being retired; updated tests
 ---
 
-# Migrate to the storage seam (P008, P009, P010, P011, P012, P044)
+# Migrate to the storage seam (P008, P009, P010, P011, P012, P044, P070)
 
 ## Conformance rules this skill clears
 
-P008, P009, P010, P011, P012, P044. These rules name this skill as their
+P008, P009, P010, P011, P012, P044, P070. These rules name this skill as their
 `remediation_reference`, and `/remediate` hands their findings here. When the
 skill is done, run
-`atlan-application-sdk-conformance detect --rule P008,P009,P010,P011,P012,P044`
+`atlan-application-sdk-conformance detect --rule P008,P009,P010,P011,P012,P044,P070`
 and confirm none of these rule ids is still reported. Storage sites routed
 here by `migrate-deprecated-symbols` are B001 / B008 findings; re-check those
 with `atlan-application-sdk-conformance detect --rule B001,B008`.
@@ -80,6 +81,7 @@ with `atlan-application-sdk-conformance detect --rule B001,B008`.
 | P011 | a `bytes` / `bytearray` / `memoryview` field on a direct `Input` / `Output` subclass | the field is a FileReference |
 | P012 | a `str` field on a direct `Input` / `Output` subclass whose name or description reads as a path (`output_path`, `*_dir`, `*_file`, "path to …") | the field is a FileReference, or it is a store key renamed to `*_prefix` / `*_key` |
 | P044 | `upload_prefix` / `download_prefix` from `application_sdk.storage` | FileReference fields between tasks, or `App.upload` / `upload_refs` hoisted to `run()` |
+| P070 | the result of `get_bytes` / `get_json` (`application_sdk.storage`, `.ops`, or `ops._get_bytes`) or `CloudStore.get_bytes` written to a local file: `write_bytes`, `write` on a binary-write handle, `json.dump` | `download_file(key, local_path=...)` (or `download_file_chunked`); `CloudStore.download(key=..., output_dir=...)` for a customer bucket |
 
 `detect` does not scan `tests/`; test code that builds contracts or calls
 these helpers changes with the app and is part of the inventory. Suppression
@@ -219,7 +221,7 @@ the app's own tenant store: `CloudStore(self.context.storage, provider="tenant")
    `curl -s https://pypi.org/pypi/atlan-application-sdk/json | jq -r '.releases | to_entries[] | select((.value | length) > 0 and (.value[0].yanked | not)) | "\(.key) \(.value[0].upload_time)"'`
    (yanked releases are skipped).
 3. Record the baseline outside the repo:
-   `atlan-application-sdk-conformance detect --rule P008,P009,P010,P011,P012,P044,B001,B008 --exit-zero --output "$TMPDIR/before.sarif"`,
+   `atlan-application-sdk-conformance detect --rule P008,P009,P010,P011,P012,P044,P070,B001,B008 --exit-zero --output "$TMPDIR/before.sarif"`,
    and the tests: `UV_FROZEN=1 uv sync --all-groups --all-extras` once (frozen,
    so the lock file is not rewritten), then
    `uv run --no-sync pytest tests/unit tests/integration` (a plain `uv run`
@@ -506,10 +508,17 @@ stops here.
    one.
 5. Stores and fields: `self.context.*`, `CloudStore`,
    `FileReference.from_local`; the agreed ignores and renames.
+6. Downloads through memory (P070): replace the read-then-write with
+   `download_file(key, local_path=...)` (`download_file_chunked` for
+   GB-class objects), which streams to disk and checks the `.sha256`
+   sidecar; for a `CloudStore`, `store.download(key=..., output_dir=...)`.
+   If the file is a task-to-task hand-off, it is a FileReference instead
+   (step 1). Keep `get_bytes` / `get_json` where the code uses the value in
+   memory (a marker, a config).
 
 ## Step 3 — Prove it
 
-1. `atlan-application-sdk-conformance detect --rule P008,P009,P010,P011,P012,P044 --exit-zero --output <file>`
+1. `atlan-application-sdk-conformance detect --rule P008,P009,P010,P011,P012,P044,P070 --exit-zero --output <file>`
    and `--rule B001,B008` — nothing left from this skill's inventory except
    the agreed ignores and the owner-decision sites.
 2. The tests pass, with the Step 0.3 command, and no failure that was
