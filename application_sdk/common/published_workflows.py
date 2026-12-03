@@ -45,6 +45,23 @@ def _matches(record: object, qn: str, ae_app_name: str) -> bool:
     )
 
 
+def _matching_slugs(
+    records: list[Any], qn: str, ae_app_name: str, exclude_slug: str | None
+) -> list[str]:
+    slugs = []
+    for record in records:
+        if not _matches(record, qn, ae_app_name):
+            continue
+        slug = record.get("slug")
+        # A matching record that cannot be named must not be skipped: it is
+        # still a workflow on the connection.
+        if not isinstance(slug, str) or not slug:
+            raise ValueError("a matching workflow has no slug")
+        if slug != exclude_slug:
+            slugs.append(slug)
+    return slugs
+
+
 async def other_published_workflows(
     connection_qualified_name: str,
     ae_app_name: str,
@@ -91,13 +108,15 @@ async def other_published_workflows(
             if current == previous:
                 raise ValueError(f"workflow list repeated page {page - 1}")
             previous = current
-            found += [
-                r["slug"]
-                for r in records
-                if _matches(r, connection_qualified_name, ae_app_name)
-                and r.get("slug") != exclude_slug
-            ]
-            if len(found) >= limit or not body["pagination_info"]["has_more"]:
+            found += _matching_slugs(
+                records, connection_qualified_name, ae_app_name, exclude_slug
+            )
+            has_more = body["pagination_info"]["has_more"]
+            # A missing or null flag is not "no more pages"; stopping on it
+            # would return a partial list as if it were complete.
+            if not isinstance(has_more, bool):
+                raise ValueError("workflow list has no has_more flag")
+            if len(found) >= limit or not has_more:
                 break
     except (httpx.HTTPError, ValueError, KeyError, TypeError, AttributeError) as exc:
         raise DependencyUnavailableError(
