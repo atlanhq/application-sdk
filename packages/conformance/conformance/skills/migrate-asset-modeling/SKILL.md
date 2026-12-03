@@ -66,14 +66,14 @@ outputs:
    and golden data show; only evidence of another format (a recorded
    fixture, a spec, a bug report) makes a creator's rejection of it matter.
    Two cases differ:
-   - a **blank** (an empty string or `None` at the site, nothing else) already
-     published a broken identity (`{conn}//{schema}`, `…/None`), so it gets
-     an app guard (FND-3887), never a fallback string. The guard exists to
-     keep a broken identity out of the catalog and to keep the one record
-     that was not published where a person can review it. So it concerns
-     only a blank in that record's own identity, and only one that can
-     really arrive (follow it to its producer); anything else is not its
-     job. The guard skips the
+   - a **blank** (an empty string or `None` at the site, nothing else) that
+     the record itself supplies to its own identity already published a
+     broken identity (`{conn}//{schema}`, `…/None`), so it gets an app
+     guard (FND-3887), never a fallback string. The guard exists to keep a
+     broken identity out of the catalog and to keep the one record that was
+     not published where a person can review it. So it concerns only such a
+     blank, and only one that can really arrive (follow it to its
+     producer); anything else is not its job. The guard skips the
      record, and a skip that only logs is lost after the run: it awaits
      `skip_record(record, SkipReason.BLANK_IDENTITY, record_id=...,
      entity_type=...)` and then skips that record, so the record and its
@@ -90,10 +90,10 @@ outputs:
      site is a gap, and the existing string stays;
    - a **valid** value the creator rejects in every form published a
      correct asset: it must never be lost quietly. With evidence that the
-     source sends it, the site is a gap. Without evidence, say what a raise does in this app: if
-     the app catches it per record, the asset would vanish, so the site is a
-     gap; only where the raise fails the run visibly does the creator fix go
-     ahead.
+     source sends it, the site is a gap. Without evidence, say what a raise
+     does in this app: if the app catches it per record, the asset would
+     vanish, so the site is a gap; only where the raise fails the run
+     visibly does the creator fix go ahead.
 
    Existing test inputs are evidence of what the source sends. Never change
    them to make a creator accept a record: that hides the output change
@@ -212,9 +212,10 @@ End state per site, from the rule's `full_description`:
 - a creator gives the same string: read it from a memoized
   `X.creator(...).qualified_name` helper; when only the id is known, pass it
   as `name` too and never emit that asset;
-- the same, but the creator raises on a blank input (pyatlan does, on
-  purpose): the awaited, per-record `skip_record` guard principle 4
-  describes, never a fallback string; list each guard in the PR;
+- the same, but the creator raises on a blank the record itself supplies
+  to its own identity (pyatlan does, on purpose): the awaited, per-record
+  `skip_record` guard principle 4 describes, with the scope it gives,
+  never a fallback string; list each guard in the PR;
 - a Process, ColumnProcess or BIProcess `{connection_qn}/{suffix}`:
   `generate_qualified_name(..., process_id=<suffix>)`;
 - the string never reaches a `qualifiedName` field or a reference (follow
@@ -316,7 +317,8 @@ Sites that share a mapper or an identity move in one unit.
    compare `(parent, child)` pairs instead.
 4. Output: every entity's values equal before and after, including where
    relationships sit and the shape of each reference, except the changes
-   principle 2 allows and volatile `lastSync*` values. Recorded fixtures
+   principle 2 allows and a `lastSync*` value that also differs between
+   two runs of the old code. Recorded fixtures
    rarely contain the cases in the envelope facts above: add one entity with
    a reference set to `None`, one with `meanings`, and one with each
    reference the app drops, and compare those too.
@@ -415,7 +417,7 @@ sites planned with that `fix_shape` for a person.
 
 ```decided-defaults
 {"rule": "P028", "fix_shape": "creator-string", "decision": "Read the string from a memoized helper returning X.creator(...).qualified_name; when only the id is known pass it as name too and never emit that asset.", "why": "Reference shape: atlan-metabase-app app/qualified_names.py collection_qn; atlan-mysql-app app/mysql.py _database_qn.", "interface": false}
-{"rule": "P028", "fix_shape": "creator-blank-guard", "decision": "Use the creator. Guard an empty string or None input (nothing else) in the task's per-record loop, never with a fallback string: await application_sdk.outputs.skip_record(record, SkipReason.BLANK_IDENTITY, record_id=..., entity_type=...) (async; un-awaited it records nothing) and skip that record; a log line alone is not a guard. Where only a synchronous mapper sees the blank and the loop cannot without restructuring it, hold the site. List each guard in the PR. Where the asset is valid without the value, use the creator's optional parents as the source record carries them; if the installed creator then raises or returns another string, the site is a gap. Never change existing test inputs to make a creator accept a record.", "why": "FND-3887: blanks get an app guard. FND-4881 and ADR 0022: a skipped record and its reason are captured for review after the run. Chris's review of #4811: skip the record, but through skip_record, not a log line.", "pr_note": true, "interface": false}
+{"rule": "P028", "fix_shape": "creator-blank-guard", "decision": "Use the creator. Guard a blank (an empty string or None, nothing else) that the record itself supplies to its own identity and that can really arrive (principle 4), in the task's per-record loop, never with a fallback string: await application_sdk.outputs.skip_record(record, SkipReason.BLANK_IDENTITY, record_id=..., entity_type=...) (async; un-awaited it records nothing) and skip that record; a log line alone is not a guard. Where only a synchronous mapper sees the blank and the loop cannot without restructuring it, hold the site. List each guard in the PR. Where the asset is valid without the value, use the creator's optional parents as the source record carries them; if the installed creator then raises or returns another string, the site is a gap. Never change existing test inputs to make a creator accept a record.", "why": "FND-3887: blanks get an app guard. FND-4881 and ADR 0022: a skipped record and its reason are captured for review after the run. Chris's review of #4811: skip the record, but through skip_record, not a log line.", "pr_note": true, "interface": false}
 {"rule": "P028", "fix_shape": "process-id", "decision": "generate_qualified_name(name=..., connection_qualified_name=..., inputs=[None], outputs=[None], process_id=<everything after the connection qualifiedName>) for Process, ColumnProcess and BIProcess.", "why": "Returns {connection_qualified_name}/{process_id}, the same string by construction. Reference shape: atlan-metabase-app app/qualified_names.py process_qn.", "interface": false}
 {"rule": "P028", "fix_shape": "not-identity-ignore", "decision": "# conformance: ignore[P028] <kind>, not a qualifiedName on the line above, where kind is match prefix, object-store key or message text; only after following every reader of the value. Never for a string stored in any attribute of a published entity, or compared with or used to look up qualifiedNames: that string is an identity and is migrated or a gap.", "why": "The rule's terminal state allows an ignore only for a string that is not an asset qualifiedName. In a held-out lane run, a field holding another asset's qualifiedName was ignored as a lookup key.", "suppress": true, "reason": "not a qualifiedName", "interface": false}
 {"rule": "P028", "fix_shape": "gap", "decision": "Leave the f-string in one helper per name shape, unsuppressed; do not change the string. State which gap reason applies and its proof: the creator check on the installed pyatlan (\"creator\" in vars(X)), both strings for one real input, the creator argument the source record lacks, or the rejected value with its source and the error. Without the proof, hold the site instead.", "why": "No creator can produce this identity for a value the source is shown to send; changing the string changes asset identity and suppressing hides the gap. A gap claim is a checkable fact: in one lane run an editor claimed four types had no creator when all four had one."}
