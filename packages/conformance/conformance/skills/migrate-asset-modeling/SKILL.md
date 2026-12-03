@@ -58,9 +58,22 @@ outputs:
    no check has the format the repo's fixtures, tests and golden data show;
    only evidence of another format (a recorded fixture, a spec, a bug report)
    makes a creator's rejection of it matter. Two cases differ:
-   - a **blank** (an empty string or `None` at the site, nothing else) already
-     published a broken identity (`{conn}//{schema}`, `…/None`), so it gets
-     an app guard (FND-3887), never a fallback string. The guard skips the
+   - a **blank** (an empty string or `None` at the site, nothing else) in a
+     segment of the record's own qualifiedName, where its producer can send
+     one, already published a broken identity (`{conn}//{schema}`,
+     `…/None`), so it gets an app guard (FND-3887), never a fallback string.
+     No other blank gets this guard: the skipped-records file must hold the
+     record that was not published and nothing else (ADR 0022). A creator
+     argument that is not part of the qualifiedName (two values of it give
+     one string) never decides whether a record is published: a helper that
+     reads only the string passes a constant, and an emitted asset passes a
+     placeholder where the record's value is blank, then sets the record's
+     value after the creator (`atlan-mysql-app` `map_procedure`). A blank in
+     the identity of an asset the record only refers to leaves that
+     reference unset and the record published (`atlan-metabase-app`
+     `map_dashboard`); that asset's own site guards it. The connection
+     qualifiedName is a run input, the same for every record, never a
+     per-record check. The guard skips the
      record, and a skip that only logs is lost after the run: it awaits
      `skip_record(record, SkipReason.BLANK_IDENTITY, record_id=...,
      entity_type=...)` and then skips that record, so the record and its
@@ -103,10 +116,16 @@ without breaking 1 and 2, and how to prove it.
   `"creator" in vars(X)` (Process, ColumnProcess, BIProcess:
   `"generate_qualified_name" in vars(X)`). An inherited creator is not this
   type's creator. A type without its own creator can be built directly.
-- Creators enforce segment counts (`Database` needs a 3-segment connection
-  qualifiedName, `Schema` 4, `Table`/`View`/`Procedure` 5); some need
-  `connection_qualified_name=` to accept a non-standard depth. For a chain of
-  creators, every id in the chain goes in as a `name`.
+- A creator given only its parent's qualifiedName finds the connection by
+  counting segments (`Schema` needs a 4-segment database qualifiedName,
+  `Table`/`View`/`Procedure` a 5-segment schema one, `Column` a 6-segment
+  table one), so a `/` in a parent's name raises where the f-string gave a
+  string. Pass `connection_qualified_name=` to every creator that takes it
+  (`inspect.signature(X.creator)`): the parent is then accepted at any depth
+  and the string is the same (pyatlan creator docstrings). The parent names
+  the creator derives are right only at the standard depth: on an emitted
+  asset, pass them from the source record too. For a chain of creators,
+  every id in the chain goes in as a `name`.
 - `Process.generate_qualified_name(..., process_id=X)` returns
   `{connection_qn}/X`; `process_id=None` falls back to a hash, a different
   identity. `Process.creator` raises on an empty `inputs` or `outputs` list.
@@ -137,10 +156,19 @@ without breaking 1 and 2, and how to prove it.
   usual `{typeName, uniqueAttributes}` reference.
 - A key the model cannot hold goes on the decoded `entity_bytes` output
   (`atlan-metabase-app` `serialize_entity`).
-- Call `resolve_last_sync_details()` (`application_sdk.common.last_sync`)
-  once per transform activity, outside the per-record loop, and pass it as
-  `last_sync=`; pass `connection_name=` unless the mapper stamps it.
-  `entity_bytes` returns bytes: the sink must accept bytes.
+- `entity_bytes(last_sync=...)` overwrites the `lastSync*` values already on
+  the asset; `last_sync=None` (the default) leaves them. A bare
+  `resolve_last_sync_details()` (`application_sdk.common.last_sync`) takes
+  the run from the correlation id and the workflow name from the topmost
+  workflow id; an app's own stamp can hold other values. Those values are
+  published output (principle 2): an app that stamps them keeps its values,
+  by leaving its stamp and passing no `last_sync=` (`atlan-metabase-app`
+  `serialize_entity`) or by passing them as the resolver's `run=`,
+  `workflow_name=` and `run_at_ms=` overrides, and every entity type of one
+  run takes them from one place. An app that stamps none calls the resolver
+  once per transform activity, outside the per-record loop. Pass
+  `connection_name=` unless the mapper stamps it. `entity_bytes` returns
+  bytes: the sink must accept bytes.
 - `skip_record` (`application_sdk.outputs`, SDK 3.56.0) is a coroutine:
   `await` it from inside a `@task`'s per-record loop (ADR 0022); a call
   without `await` records nothing, and the SDK has no synchronous form. It
@@ -185,9 +213,10 @@ End state per site, from the rule's `full_description`:
 - a creator gives the same string: read it from a memoized
   `X.creator(...).qualified_name` helper; when only the id is known, pass it
   as `name` too and never emit that asset;
-- the same, but the creator raises on a blank input (pyatlan does, on
-  purpose): the awaited, per-record `skip_record` guard principle 4
-  describes, never a fallback string; list each guard in the PR;
+- the same, but the creator raises on a blank in a segment of the record's
+  own qualifiedName (pyatlan does, on purpose): the awaited, per-record
+  `skip_record` guard principle 4 describes, never a fallback string; list
+  each guard in the PR. Any other blank is not this guard (principle 4);
 - a Process, ColumnProcess or BIProcess `{connection_qn}/{suffix}`:
   `generate_qualified_name(..., process_id=<suffix>)`;
 - the string never reaches a `qualifiedName` field or a reference (follow
@@ -289,7 +318,9 @@ Sites that share a mapper or an identity move in one unit.
    compare `(parent, child)` pairs instead.
 4. Output: every entity's values equal before and after, including where
    relationships sit and the shape of each reference, except the changes
-   principle 2 allows and volatile `lastSync*` values. Recorded fixtures
+   principle 2 allows and the per-run value of `lastSyncRunAt`. A
+   `lastSync*` key that appears, disappears or takes its value from another
+   place is an output change. Recorded fixtures
    rarely contain the cases in the envelope facts above: add one entity with
    a reference set to `None`, one with `meanings`, and one with each
    reference the app drops, and compare those too.
@@ -319,6 +350,20 @@ String from a creator, memoized (`atlan-mysql-app` `app/mysql.py`):
 @lru_cache(maxsize=4096)
 def _database_qn(name: str, connection_qn: str) -> str:
     qn = Database.creator(name=name, connection_qualified_name=connection_qn).qualified_name
+    assert isinstance(qn, str)
+    return qn
+```
+
+Child of a parent qualifiedName (pyatlan `Schema.creator`):
+
+```python
+@lru_cache(maxsize=4096)
+def _schema_qn(name: str, database_qn: str, connection_qn: str) -> str:
+    qn = Schema.creator(
+        name=name,
+        database_qualified_name=database_qn,
+        connection_qualified_name=connection_qn,
+    ).qualified_name
     assert isinstance(qn, str)
     return qn
 ```
@@ -387,9 +432,9 @@ Owner answers read by remediation tooling. A row with `block` holds the
 sites planned with that `fix_shape` for a person.
 
 ```decided-defaults
-{"rule": "P028", "fix_shape": "creator-string", "decision": "Read the string from a memoized helper returning X.creator(...).qualified_name; when only the id is known pass it as name too and never emit that asset.", "why": "Reference shape: atlan-metabase-app app/qualified_names.py collection_qn; atlan-mysql-app app/mysql.py _database_qn.", "interface": false}
-{"rule": "P028", "fix_shape": "creator-blank-guard", "decision": "Use the creator. Guard an empty string or None input (nothing else) in the task's per-record loop, never with a fallback string: await application_sdk.outputs.skip_record(record, SkipReason.BLANK_IDENTITY, record_id=..., entity_type=...) (async; un-awaited it records nothing) and skip that record; a log line alone is not a guard. Where only a synchronous mapper sees the blank and the loop cannot without restructuring it, hold the site. List each guard in the PR. Where the asset is valid without the value, use the creator's optional parents as the source record carries them; if the installed creator then raises or returns another string, the site is a gap. Never change existing test inputs to make a creator accept a record.", "why": "FND-3887: blanks get an app guard. FND-4881 and ADR 0022: a skipped record and its reason are captured for review after the run. Chris's review of #4811: skip the record, but through skip_record, not a log line.", "pr_note": true, "interface": false}
-{"rule": "P028", "fix_shape": "process-id", "decision": "generate_qualified_name(name=..., connection_qualified_name=..., inputs=[None], outputs=[None], process_id=<everything after the connection qualifiedName>) for Process, ColumnProcess and BIProcess. A blank name or connection qualifiedName raises; guard it as for creator-blank-guard.", "why": "Returns {connection_qualified_name}/{process_id}, the same string by construction. Reference shape: atlan-metabase-app app/qualified_names.py process_qn.", "interface": false}
+{"rule": "P028", "fix_shape": "creator-string", "decision": "Read the string from a memoized helper returning X.creator(...).qualified_name; when only the id is known pass it as name too and never emit that asset. Pass connection_qualified_name= to every creator that takes it, so a / in a parent's name gives the same string and no raise. A required creator argument that is not part of the qualifiedName (two values of it give one string) gets a constant in the helper: never record data, never a guard.", "why": "Reference shape: atlan-metabase-app app/qualified_names.py collection_qn; atlan-mysql-app app/mysql.py _database_qn. pyatlan creator docstrings (Schema, Table, View, Column): without connection_qualified_name the parent qualifiedName must have the standard segment count; with it, parents of any depth are accepted. atlan-metabase-app app/qualified_names.py: name is required and non-blank but plays no part in the qualifiedName, so the id is passed.", "interface": false}
+{"rule": "P028", "fix_shape": "creator-blank-guard", "decision": "Use the creator. Guard an empty string or None (nothing else) in a segment of the record's own qualifiedName, where its producer can send one, in the task's per-record loop, never with a fallback string: await application_sdk.outputs.skip_record(record, SkipReason.BLANK_IDENTITY, record_id=..., entity_type=...) (async; un-awaited it records nothing) and skip that record; a log line alone is not a guard. Never call skip_record for another record, for a creator argument that is not part of the qualifiedName, for a value its producer cannot send blank, or for the connection qualifiedName (a run input, not record data). A blank in the identity of an asset the record only refers to: leave that reference unset, publish the record, and list it in the PR. Where only a synchronous mapper sees the blank and the loop cannot without restructuring it, hold the site. List each guard in the PR. Where the asset is valid without the value, use the creator's optional parents as the source record carries them; if the installed creator then raises or returns another string, the site is a gap. Never change existing test inputs to make a creator accept a record.", "why": "FND-3887: blanks get an app guard. FND-4881 and ADR 0022: a skipped record and its reason are captured for review after the run. Chris's review of #4811: skip the record, but through skip_record, not a log line. ADR 0022: the skipped-records file keeps the record that was actually skipped, so a skip for a record that is still published is wrong. Reference shape for an unset reference: atlan-metabase-app app/asset_mapper.py map_dashboard.", "pr_note": true, "interface": false}
+{"rule": "P028", "fix_shape": "process-id", "decision": "generate_qualified_name(name=..., connection_qualified_name=..., inputs=[None], outputs=[None], process_id=<everything after the connection qualifiedName>) for Process, ColumnProcess and BIProcess. A blank name or connection qualifiedName raises. name is not part of the string: pass a value that cannot be blank (the id, as in the reference shape), never a guard on it. A blank in a part of process_id that its producer can send is guarded as for creator-blank-guard.", "why": "Returns {connection_qualified_name}/{process_id}, the same string by construction, whatever name is. Reference shape: atlan-metabase-app app/qualified_names.py process_qn.", "interface": false}
 {"rule": "P028", "fix_shape": "not-identity-ignore", "decision": "# conformance: ignore[P028] <kind>, not a qualifiedName on the line above, where kind is match prefix, object-store key or message text; only after following every reader of the value. Never for a string stored in any attribute of a published entity, or compared with or used to look up qualifiedNames: that string is an identity and is migrated or a gap.", "why": "The rule's terminal state allows an ignore only for a string that is not an asset qualifiedName. In a held-out lane run, a field holding another asset's qualifiedName was ignored as a lookup key.", "suppress": true, "reason": "not a qualifiedName", "interface": false}
 {"rule": "P028", "fix_shape": "gap", "decision": "Leave the f-string in one helper per name shape, unsuppressed; do not change the string. State which gap reason applies and its proof: the creator check on the installed pyatlan (\"creator\" in vars(X)), both strings for one real input, the creator argument the source record lacks, or the rejected value with its source and the error. Without the proof, hold the site instead.", "why": "No creator can produce this identity for a value the source is shown to send; changing the string changes asset identity and suppressing hides the gap. A gap claim is a checkable fact: in one lane run an editor claimed four types had no creator when all four had one."}
 {"rule": "P028", "match": "\\bhash\\(", "block": "The qualifiedName is built from Python's builtin hash(), which changes between interpreter processes, so the identity is not stable today. Any stable replacement changes asset identity.", "brief": "Pick the stable id that replaces hash() and accept the one-time identity change; until then the site stays open."}
@@ -398,7 +443,7 @@ sites planned with that `fix_shape` for a person.
 {"rule": "P028", "fix_shape": "^creator-blank-guard$", "block": "The app's lock resolves pyatlan below the version that carries the creators these sites need.", "brief": "Raise pyatlan to a version with these creators (a dependency update), then apply the creator fix.", "requires": {"package": "pyatlan", "min": "11.7.0"}}
 {"rule": "P028", "fix_shape": "^creator-blank-guard$", "block": "The app's lock resolves an atlan-application-sdk below the version that carries skip_record, which the blank guard needs.", "brief": "Raise atlan-application-sdk to a version with skip_record (a dependency update), then apply the blank guard.", "requires": {"package": "atlan-application-sdk", "min": "3.56.0"}}
 {"rule": "P028", "fix_shape": "^hold$", "block": "Held: this site's identity or published output cannot be proven unchanged, or its payload is not publish output. The planner's reason for this site says what is missing.", "brief": "Add what the planner's reason names as missing, or answer its question, then re-run the unit."}
-{"rule": "P052", "fix_shape": "released-envelope", "decision": "Write the entity with entity_bytes and the envelope that matches what the app publishes today; delete only the code that rebuilds that envelope by hand; keep every other change the app makes, applied to the decoded entity_bytes output.", "why": "entity_bytes is the seam for central fixes; the envelope choice keeps the published output unchanged except the documented stamps.", "pr_note": true}
+{"rule": "P052", "fix_shape": "released-envelope", "decision": "Write the entity with entity_bytes and the envelope that matches what the app publishes today; delete only the code that rebuilds that envelope by hand; keep every other change the app makes, applied to the decoded entity_bytes output. Where the app already stamps lastSync values, keep them: pass no last_sync=, or pass the app's values as resolve_last_sync_details(run=..., workflow_name=..., run_at_ms=...) overrides, the same for every entity type of the run.", "why": "entity_bytes is the seam for central fixes; the envelope choice keeps the published output unchanged except the documented stamps. The P052 rule text: pass connection_name / last_sync unless the mapper already stamps them. entity_bytes docstring: last_sync=None is for a caller that has already stamped the asset; a passed last_sync replaces the asset's values. Reference shape: atlan-metabase-app app/asset_mapper.py serialize_entity.", "pr_note": true}
 {"rule": "P052", "fix_shape": "^hold$", "block": "Held: this site's identity or published output cannot be proven unchanged, or its payload is not publish output. The planner's reason for this site says what is missing.", "brief": "Add what the planner's reason names as missing, or answer its question, then re-run the unit."}
 {"rule": "P058", "fix_shape": "pyatlan-asset", "decision": "Build each publish entity as a pyatlan_v9 asset (the type's creator where it has one) and write it with entity_bytes so the published output is unchanged except the documented stamps.", "why": "A model checks the keys and a creator owns the identity; outside entity_bytes the entity misses status ACTIVE.", "pr_note": true}
 {"rule": "P058", "fix_shape": "pyatlan-gap", "decision": "Only for a publish entity whose literal type name pyatlan_v9 does not model (hasattr(pyatlan_v9.model.assets, \"<Type>\") is False on the installed pyatlan): keep the dict, unsuppressed, with top-level \"status\": \"ACTIVE\" on every non-delete upsert; never add an ignore. Name the type and the creator inputs the source record carries. Never for a type held in a variable or a payload that is not publish output: hold those.", "why": "The rule's terminal state allows no P058 ignore: an unmodeled type is fixed in pyatlan (type and creator), released, and adopted by raising the app's pyatlan; an ignore would hide the gap from the fleet."}
