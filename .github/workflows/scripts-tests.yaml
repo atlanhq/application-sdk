@@ -16,6 +16,12 @@ name: CI script tests
 #     — see docs/standards/ci.md).
 #   * test_composite_action_invokes_this_script_at_a_real_path resolves the
 #     script paths inside .github/actions/*/action.yaml.
+#   * test_module_size.py holds every test root (tests/unit, .github/scripts/tests,
+#     packages/conformance/tests) to the module line limit. It lives here, not
+#     in tests/unit, so a PR touching only one root still runs it (FND-5877).
+#     The module-size job runs it with no bump-version skip;
+#     test_this_guard_runs_on_every_pr fails if this workflow gains a filter
+#     or that job gains an `if:`.
 #
 # A filter would have to enumerate every file those guards inspect and stay in
 # sync with every call site added later — which is precisely the bookkeeping the
@@ -86,6 +92,26 @@ jobs:
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: uv run --frozen python .github/scripts/check_complexity_baseline.py --base-sha "$BASE_SHA"
+
+  # The module-size guard, again, with no bump-version skip (FND-5877). The
+  # pytest job above runs it too, but skips bump-version branches, and nothing
+  # stops such a branch from touching a test root. This job costs one runner
+  # and a sub-second test, so every PR runs the guard.
+  # test_module_size.py::test_this_guard_runs_on_every_pr fails if this job
+  # gains an `if:`.
+  module-size:
+    name: test module size
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"
+
+      - name: Check test module sizes
+        run: uv run --frozen --extra workflows python -m pytest .github/scripts/tests/test_module_size.py -q
 
   pyright:
     name: pyright .github/scripts

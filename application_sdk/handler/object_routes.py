@@ -932,7 +932,7 @@ class HostObjectStore:
         except ModuleNotFoundError as exc:
             raise _without_storage(exc) from exc
         await put_json(
-            key, body, BoundStore(self._store, _JSON_ATTRIBUTES), normalize=False
+            key, body, store=BoundStore(self._store, _JSON_ATTRIBUTES), normalize=False
         )
 
     async def put_file(self, key: str, local_path: str) -> None:
@@ -957,7 +957,12 @@ class HostObjectStore:
         # The host's own normalisation (separators and outer slashes), as
         # before; not the worker's staging-path rewrite, so the key a direct
         # caller stores is the key it reads back.
-        await upload_file(_normalize_key(key), local_path, self._store, normalize=False)
+        await upload_file(
+            _normalize_key(key),
+            local_path=local_path,
+            store=self._store,
+            normalize=False,
+        )
 
 
 #: The attributes the host writes a config with.

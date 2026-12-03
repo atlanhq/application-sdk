@@ -314,7 +314,7 @@ async def seed_assets(
         # what a seed writes, and a seed that started writing a second file
         # would break here rather than silently drift from it.
         (key,) = seed_object_keys(root=prefixes.root)
-        await upload_file(key, str(written.path), store)
+        await upload_file(key, local_path=str(written.path), store=store)
 
     logger.info(
         "harness seed: uploaded %d record(s) for %s to %s",

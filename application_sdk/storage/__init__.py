@@ -10,12 +10,16 @@ Public API:
     set_fetched_binding_secrets(name, secrets)         → publish startup-fetched secrets for sync callers
     SecretMap / BindingSecretRefs                      → public shapes for the above
     normalize_key(key)                                 → str  (path normalisation)
-    upload_file(key, local_path)      → str  (streaming upload, returns sha256)
+    upload_file(key, local_path=...)  → str  (streaming upload, returns sha256)
     upload_bytes(key, data)           → str  (the byte-put primitive, returns sha256)
-    download_file(key, local_path)    → str | None  (streaming download)
-    download_file_chunked(key, local_path) → str | None  (parallel range GETs for
+    download_file(key, local_path=...) → str | None  (streaming download)
+    download_file_chunked(key, local_path=...) → str | None  (parallel range GETs for
         large files; resumable + version-pinned — prefer for GB-class objects)
     get_file_meta(key, store=None)    → (size, e_tag) | None  (single HEAD)
+    get_bytes(key, store=None)        → bytes | None  (small objects only: refuses
+        over max_bytes, 8 MiB by default; None on a miss)
+    get_json(key, store=None)         → JSON value | None  (reads what put_json wrote;
+        same cap)
     delete(key, store=None)           → bool
     exists(key, store=None)           → bool
     delete_prefix(prefix, store=None) → int  (returns count deleted)
@@ -34,12 +38,14 @@ truncated artifact reach a parser. See ``application_sdk.storage.integrity``.
 
 Which entry point to use
 ------------------------
-Pick by what you hold and where it goes. Every row except ``put_json`` ends
-in the same primitives — ``upload_file`` / ``upload_bytes`` for writes,
-``download_file`` / ``download_file_chunked`` for reads — so integrity
-(FND-306) is the same whichever of those you call. ``put_json`` is the
-exception: a plain PUT for small configs, with no post-write size check and
-no ``.sha256`` sidecar.
+Pick by what you hold and where it goes. Every row except ``put_json``,
+``get_bytes`` and ``get_json`` ends in the same primitives — ``upload_file`` /
+``upload_bytes`` for writes, ``download_file`` / ``download_file_chunked`` for
+reads — so integrity (FND-306) is the same whichever of those you call.
+``put_json`` is a plain PUT for small configs, with no post-write size check
+and no ``.sha256`` sidecar. ``get_bytes`` and ``get_json`` are a plain GET
+into memory that does not check the ``.sha256`` sidecar, even one
+``upload_bytes`` wrote; use ``download_file`` when a read must be verified.
 
 =====================================  ============================================
 You have / want                        Use
@@ -47,8 +53,12 @@ You have / want                        Use
 Bytes in memory → one key              ``upload_bytes(key, data)``
 A JSON value → one key                 ``put_json(key, obj)`` (no readback,
                                        no sidecar)
-A local file → one key                 ``upload_file(key, local_path)``
-One key → a local file                 ``download_file(key, local_path)``
+One small key → bytes in memory        ``get_bytes(key)`` (``None`` on a miss;
+                                       refuses over 8 MiB: not for files)
+One JSON key → a JSON value            ``get_json(key)`` (same; reads what
+                                       ``put_json`` wrote)
+A local file → one key                 ``upload_file(key, local_path=...)``
+One key → a local file                 ``download_file(key, local_path=...)``
 One GB-class key → a local file        ``download_file_chunked(key, local_path)``
 A directory, from a ``@task``          ``App.upload`` / ``App.download`` (adds
                                        validation and ``FileReference`` tagging)
@@ -62,6 +72,16 @@ A customer's own bucket                ``CloudStore`` (its ``upload`` /
 =====================================  ============================================
 
 ``upload_file_from_bytes`` is a deprecated alias of ``upload_bytes``.
+
+Arguments: one positional, the rest by keyword
+----------------------------------------------
+A call names one thing positionally: the key or prefix it acts on (the local
+source for ``upload_prefix`` and ``CloudStore.upload``). The other endpoint and
+``store`` are keyword arguments; a payload stays positional beside its key
+(``upload_bytes(key, data)``, ``put_json(key, obj)``). A key and a local path
+are both ``str``, so a positional swap type-checks and can upload the wrong
+file. Passing a later parameter positionally still works and emits a
+``DeprecationWarning``; those parameters become keyword-only in v4.0.0.
 
 When ``store`` is omitted all I/O functions resolve the store from the current
 infrastructure context (set via ``set_infrastructure()`` in ``main.py``).
@@ -95,6 +115,7 @@ from application_sdk.storage.errors import (
     StorageGatewayNoRouteError,
     StorageIntegrityError,
     StorageNotFoundError,
+    StorageObjectTooLargeError,
     StoragePermissionError,
 )
 from application_sdk.storage.factory import create_local_store, create_memory_store
@@ -104,7 +125,9 @@ from application_sdk.storage.ops import (
     download_file,
     download_file_chunked,
     exists,
+    get_bytes,
     get_file_meta,
+    get_json,
     normalize_key,
     put_json,
     upload_bytes,
@@ -230,6 +253,8 @@ __all__ = [
     "delete_prefix",
     "exists",
     "get_file_meta",
+    "get_bytes",
+    "get_json",
     "list_keys",
     "list_keys_with_meta",
     "list_data_keys",
@@ -245,6 +270,7 @@ __all__ = [
     "StorageDiskFullError",
     "StorageIntegrityError",
     "StorageNotFoundError",
+    "StorageObjectTooLargeError",
     "StoragePermissionError",
     "StorageAuthError",
     "StorageBucketRelocationError",

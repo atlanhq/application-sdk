@@ -97,11 +97,11 @@ class TestConcurrentMaterialize:
 
         calls = 0
 
-        async def slow_download(key, out_path, st, **kw):
+        async def slow_download(key, *, local_path, store, **kw):
             nonlocal calls
             calls += 1
             await asyncio.sleep(0.05)
-            Path(out_path).write_bytes(content)
+            Path(local_path).write_bytes(content)
             return digest
 
         with patch("application_sdk.storage.ops.download_file", new=slow_download):
@@ -646,14 +646,15 @@ class TestMaterializeFileReference:
         )
 
         real_get_file_meta = ops.get_file_meta
+        target = store
         calls: list[str] = []
 
-        async def _counting_get_file_meta(key, store_=None, *args, **kwargs):
+        async def _counting_get_file_meta(key, *, store=None, **kwargs):
             # The patch is process-wide: a transfer an earlier test on this
             # worker left running HEADs through it too. Count this store only.
-            if store_ is store:
+            if store is target:
                 calls.append(key)
-            return await real_get_file_meta(key, store_, *args, **kwargs)
+            return await real_get_file_meta(key, store=store, **kwargs)
 
         with patch.object(ops, "get_file_meta", _counting_get_file_meta):
             result = await materialize_file_reference(store, ref)

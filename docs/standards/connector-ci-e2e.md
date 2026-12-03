@@ -87,8 +87,8 @@ routing, polling, grading and teardown are unchanged.
   - The node reads nothing unless the app's pod has
     `ATLAN_STORE_ASSERT_ENABLED=true`. `e2e_tenant_app.py install` sets it for
     the leased tenant through `deploy.env_overrides`, so it applies only when
-    the run installs the app itself (`install-app-to-tenant`, the default) or
-    you use the E2E Tenant Install workflow. Otherwise the test fails with
+    the run installs the app itself (`install-app-to-tenant`, the default).
+    Otherwise the test fails with
     `StoreAssertDisabledError`, never as a pass.
   - If the DAG spans several task queues, override `store_assert_task_queue()`.
 
@@ -536,8 +536,7 @@ There is no way to derive it client-side — Heracles reads it from the
 `atlan-defaults` ConfigMap key `instance`, and deliberately not from the JWT,
 whose Keycloak realm is `default` for every tenant. So an entry without it cannot
 use the install path, and neither can the single-tenant fallback (which has no
-entry to add the field to); the `E2E Tenant Install` workflow's `tenant_id` input
-covers one-off runs in both cases.
+entry to add the field to).
 
 ### A failed install restores the previous version
 
@@ -631,8 +630,7 @@ Three fields differ from a release, each on purpose:
 `test_prepare_tenant_wiring.py::test_install_step_passes_every_release_field`
 fails when a `PublishRequest` field is neither passed by the install step nor
 listed there with its reason, so a new release field cannot silently go missing
-from the e2e registration. The manual `E2E Tenant Install` workflow is a one-off
-operator tool that takes its fields as dispatch inputs, and is not held to it.
+from the e2e registration.
 
 ### When the FAILED verdict is about somebody else's pod
 

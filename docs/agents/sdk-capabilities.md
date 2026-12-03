@@ -19,7 +19,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 75 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 60 |
-| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 244 |
+| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 249 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
@@ -35,7 +35,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
-| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 144 |
+| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 147 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
 | `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 518 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
@@ -1485,6 +1485,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Summary:** Orchestrator error codes.
 - **Defined in:** `application_sdk/common/error_codes.py`
 
+#### `OtherPublishedWorkflows`
+
+- **Import:** `from application_sdk.common.published_workflows import OtherPublishedWorkflows`
+- **Signature:** `class OtherPublishedWorkflows(slugs: tuple[str, ...)`
+- **Summary:** What the walk of the workflow list found.
+- **Defined in:** `application_sdk/common/published_workflows.py`
+
 #### `PathEmptyError`
 
 - **Import:** `from application_sdk.common.errors import PathEmptyError`
@@ -1618,6 +1625,27 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `class WorkflowError`
 - **Summary:** Workflow error codes.
 - **Defined in:** `application_sdk/common/error_codes.py`
+
+#### `WorkflowListContractError`
+
+- **Import:** `from application_sdk.common.published_workflows import WorkflowListContractError`
+- **Signature:** `class WorkflowListContractError(*, ...)`
+- **Summary:** The automation engine answered, but not in a form the walk can trust.
+- **Defined in:** `application_sdk/common/published_workflows.py`
+
+#### `WorkflowListInputError`
+
+- **Import:** `from application_sdk.common.published_workflows import WorkflowListInputError`
+- **Signature:** `class WorkflowListInputError(*, ...)`
+- **Summary:** The caller passed an empty connection, app name or slug to exclude.
+- **Defined in:** `application_sdk/common/published_workflows.py`
+
+#### `WorkflowListUnavailableError`
+
+- **Import:** `from application_sdk.common.published_workflows import WorkflowListUnavailableError`
+- **Signature:** `class WorkflowListUnavailableError(*, ...)`
+- **Summary:** The automation engine did not serve a page, after retries.
+- **Defined in:** `application_sdk/common/published_workflows.py`
 
 #### `WorkflowMetadata`
 
@@ -2189,6 +2217,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `orjson_default(obj: Any) -> Any`
 - **Summary:** Fallback serialiser for orjson — covers types it doesn't handle natively.
 - **Defined in:** `application_sdk/common/asset_serialization.py`
+
+#### `other_published_workflows`
+
+- **Import:** `from application_sdk.common.published_workflows import other_published_workflows`
+- **Signature:** `other_published_workflows(connection_qualified_name: str, *, ...)`
+- **Summary:** Find published workflows of ``ae_app_name`` on the connection.
+- **Defined in:** `application_sdk/common/published_workflows.py`
 
 #### `parse_filter_input`
 
@@ -10025,6 +10060,14 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Summary:** Object or key not found in the store.
 - **Defined in:** `application_sdk/storage/errors.py`
 
+#### `StorageObjectTooLargeError`
+
+- **Import:** `from application_sdk.storage import StorageObjectTooLargeError`
+- **Also importable from:** `application_sdk.storage.errors`
+- **Signature:** `class StorageObjectTooLargeError(message: str, ...)`
+- **Summary:** An in-memory read met an object larger than its ``max_bytes`` cap.
+- **Defined in:** `application_sdk/storage/errors.py`
+
 #### `StoragePermissionError`
 
 - **Import:** `from application_sdk.storage import StoragePermissionError`
@@ -10312,6 +10355,14 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Summary:** Find local files at the specified local path, optionally filtering by file names.
 - **Defined in:** `application_sdk/storage/formats/utils.py`
 
+#### `get_bytes`
+
+- **Import:** `from application_sdk.storage import get_bytes`
+- **Also importable from:** `application_sdk.storage.ops`
+- **Signature:** `get_bytes(key: str, *, ...)`
+- **Summary:** Read a small object (8 MiB cap) into memory; for files use download_file.
+- **Defined in:** `application_sdk/storage/ops.py`
+
 #### `get_file_meta`
 
 - **Import:** `from application_sdk.storage import get_file_meta`
@@ -10325,6 +10376,14 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Import:** `from application_sdk.storage.ops import get_file_size`
 - **Signature:** `get_file_size(key: str, store: BoundStore | ObjectStore | None = None, *, normalize: bool = True) -> int | None`
 - **Summary:** Return the byte size of *key* via a HEAD request, or ``None`` if not found.
+- **Defined in:** `application_sdk/storage/ops.py`
+
+#### `get_json`
+
+- **Import:** `from application_sdk.storage import get_json`
+- **Also importable from:** `application_sdk.storage.ops`
+- **Signature:** `get_json(key: str, *, ...)`
+- **Summary:** Read a small JSON object (8 MiB cap) written by put_json; ``None`` on a miss.
 - **Defined in:** `application_sdk/storage/ops.py`
 
 #### `has_refs_to_materialize`

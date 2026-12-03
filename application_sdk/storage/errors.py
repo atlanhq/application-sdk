@@ -49,6 +49,7 @@ __all__ = [
     "StorageHandoffIncompleteError",
     "StorageIntegrityError",
     "StorageNotFoundError",
+    "StorageObjectTooLargeError",
     "StoragePermissionError",
     "UnplaceableDeclaredFileError",
     "UnsafeUploadPathError",
@@ -614,6 +615,65 @@ class StorageEmptyUploadError(DataIntegrityError, StorageError):
         DataIntegrityError.__init__(self, message=message, cause=cause)
         self.local_path = local_path
         _init_storage_evidence(self, error_code=error_code)
+
+
+@dataclass(kw_only=True)
+class StorageObjectTooLargeError(InvalidInputError, StorageError):
+    """An in-memory read met an object larger than its ``max_bytes`` cap.
+
+    Raised by :func:`~application_sdk.storage.ops.get_bytes` and
+    :func:`~application_sdk.storage.ops.get_json` before the body is read,
+    so the object is never held in memory. Those readers are for small
+    objects (markers, configs, sidecars); a file belongs on
+    ``download_file`` / ``download_file_chunked``, which stream to disk under
+    the transfer memory budget.
+
+    The caller's code chose the reader, so it routes to ``APP_OWNER`` and is
+    not retried: the same object fails the same way every time. Categorical
+    parent is ``InvalidInputError``; domain parent is ``StorageError`` so
+    ``except StorageError:`` catch blocks still fire.
+
+    Attributes:
+        key: Object-store key that was read.
+        size: The object's size in bytes, as the store reported it.
+        max_bytes: The cap the call ran with.
+    """
+
+    code: ClassVar[str] = "INVALID_INPUT_STORAGE_OBJECT_TOO_LARGE"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
+    category: ClassVar[FailureCategory] = FailureCategory.INVALID_INPUT
+    default_retryable: ClassVar[bool] = False
+    audience: ClassVar[Audience] = Audience.APP_OWNER
+    _STR_FIELDS: ClassVar[tuple[tuple[str, str], ...]] = (
+        ("size", "size"),
+        ("max_bytes", "max_bytes"),
+    )
+
+    constraint: str | None = "max_bytes"
+    size: int | None = None
+    max_bytes: int | None = None
+
+    def __init__(
+        self,
+        message: str,
+        *,
+        key: str | None = None,
+        size: int | None = None,
+        max_bytes: int | None = None,
+        cause: Exception | None = None,
+        error_code: ErrorCode | None = None,
+    ) -> None:
+        InvalidInputError.__init__(
+            self,
+            message=message,
+            cause=cause,
+            field="max_bytes",
+            constraint="max_bytes",
+            value_summary=None if size is None else f"{size} bytes",
+        )
+        self.size = size
+        self.max_bytes = max_bytes
+        _init_storage_evidence(self, key=key, error_code=error_code)
 
 
 @dataclass(kw_only=True)

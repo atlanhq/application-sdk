@@ -65,6 +65,7 @@ from application_sdk.storage._local_marker import (
     read_local_marker,
     trusted_digest,
 )
+from application_sdk.storage._positional import keyword_only_after
 from application_sdk.storage.reference import _write_local_sidecar
 
 if TYPE_CHECKING:
@@ -346,12 +347,12 @@ async def _discard_persisted(
     async def _discard(path: str, manifest_path: str | None) -> None:
         try:
             if path.endswith("/"):
-                await delete_prefix(path, store, normalize=False)
+                await delete_prefix(path, store=store, normalize=False)
             else:
-                await delete(path, store, normalize=False)
-                await delete(f"{path}.sha256", store, normalize=False)
+                await delete(path, store=store, normalize=False)
+                await delete(f"{path}.sha256", store=store, normalize=False)
             if manifest_path is not None:
-                await delete(manifest_path, store, normalize=False)
+                await delete(manifest_path, store=store, normalize=False)
         except Exception:
             logger.warning(
                 "Could not delete FileReference '%s', uploaded before a "
@@ -632,6 +633,7 @@ async def persist_file_refs(
 async def persist_file_refs(
     store: ObjectStore, data: object, output_path: str | None = None
 ) -> object: ...
+@keyword_only_after("data")
 async def persist_file_refs(
     store: ObjectStore, data: object, output_path: str | None = None
 ) -> object:

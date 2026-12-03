@@ -5,7 +5,7 @@
 
 # Prescription Rules (P-series)
 
-**60 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P059; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_name_alignment` (P025), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
+**61 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_name_alignment` (P025), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -83,6 +83,7 @@ reassigned.
 | [P067](#p067) | `TempDirOutsideRunScratch` | `warn` | `app` | `workflow-sandbox` | — | 0.61.0 |
 | [P068](#p068) | `SqlAppRunOverrideUnverified` | `warn` | `app` | `orchestration-seam` | — | 0.62.0 |
 | [P069](#p069) | `ImportInWorkflow` | `warn` | `both` | `determinism` | — | 0.63.0 |
+| [P070](#p070) | `SmallObjectReadWrittenToFile` | `warn` | `app` | `storage-seam` | — | 0.65.0 |
 
 ---
 
@@ -3672,5 +3673,55 @@ deadlock timer.
 
 Land as `WARN`.  Suppress a reviewed exception with `# conformance: ignore[P069]
 <reason>` on the import (which waives it for every caller) or on the call site.
+
+---
+
+## P070 — `SmallObjectReadWrittenToFile` {#p070}
+
+**Tier:** `warn` · **Scope:** `app` · **Category:** `storage-seam` · **Autofixable:** — · **Since:** 0.65.0
+
+> Result of get_bytes/get_json/CloudStore.get_bytes written straight to a local file instead of download_file
+
+**Rationale:** get_bytes/get_json (application_sdk.storage) and CloudStore.get_bytes read a whole
+object into memory. They are for small objects such as markers and configs: they sit
+outside the transfer memory budget and do not check the .sha256 sidecar. Writing what
+they return straight into a local file is a file download done through memory. It works
+on a small file in tests and fails once the object grows past the small-object cap
+(StorageObjectTooLargeError, 8 MiB by default), in production. Below the cap it still
+skips the integrity check that download_file performs, so the pattern is wrong at any
+size (FND-5865).
+
+### What correct looks like
+
+- **Compliant example:** atlan-openapi-app app/connector.py — `download_cloud_spec` builds a
+  `CloudStore.from_credentials(...)` and fetches the spec with `store.download(key=...,
+  output_dir=...)`, which streams it to disk. It never reads the object into memory to
+  write it back out.
+- **Migrate with:** the `migrate-storage` skill (`skills-dir`)
+
+App code reads an object into memory with `get_bytes` / `get_json` (from
+`application_sdk.storage` or `application_sdk.storage.ops`, or the private
+`ops._get_bytes`) or `CloudStore.get_bytes`, and writes the result into a local file:
+
+* `<path>.write_bytes(<result>)` (`pathlib.Path` or `anyio.Path`);
+* `<f>.write(<result>)` on a file opened for binary write by `open`, `io.open`,
+  `<path>.open`, `aiofiles.open` or `anyio.open_file`;
+* `json.dump(<get_json result>, <f>)` where `<f>` is a file opened for writing by one of
+  the same openers.
+
+The result is followed one assignment hop inside the same function (`data = await
+get_bytes(key)` … `path.write_bytes(data)`), and only while every binding of that name
+in the function is such a read. Parsing the result (`json.loads(await get_bytes(key))`)
+or using the value `get_json` returns is not flagged: that is what the small-object
+readers are for.
+
+Download the file instead. `download_file(key, local_path=...)` (or
+`download_file_chunked` for GB-class objects) streams to disk, honours the transfer
+memory budget and checks the `.sha256` sidecar. For a customer bucket,
+`CloudStore.download(key=..., output_dir=...)` streams the same way.
+
+The size of the object is not guessed: the runtime cap already covers size, and this
+rule targets the pattern. Land as `WARN`; suppress a genuine small payload that must be
+materialised as-is with an inline `# conformance: ignore[P070] <reason>`.
 
 ---

@@ -357,7 +357,7 @@ async def persist_activity_fetch_failures(sink: FetchFailureSink) -> None:
         path, part_name = _part_location()
         await run_in_thread(_write_lines, path, snapshot.lines)
         key = f"{build_output_path()}/{FETCH_FAILURES_PARTS_DIR}/{part_name}"
-        await upload_file(key, path)
+        await upload_file(key, local_path=path)
     # conformance: ignore[E004] fail-open by design (FND-5294): logged at ERROR and counted in fetch-failures-unpersisted
     except Exception:
         # conformance: ignore[L022] the persist failed and these failures are lost from the run's file; fail-open keeps the run going (FND-5294)
