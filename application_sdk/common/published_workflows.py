@@ -54,8 +54,8 @@ _QUERY = {
 }
 #: Backstop on the walk. Every page must add a workflow the walk has not seen,
 #: so only an engine minting new records without end could reach it: 100
-#: records a page makes this 100,000 workflows, about 50 times the largest
-#: tenant measured.
+#: records a page makes this 100,000 workflows, about 7 times the largest
+#: tenant measured (14,140 published workflows).
 _MAX_PAGES = 1_000
 #: Reads of the list before a walk that keeps seeing it change gives up. An
 #: answer short of an overlap needs two reads that agree.
@@ -113,7 +113,9 @@ class OtherPublishedWorkflows:
         self_seen: ``True`` when the ``exclude_slug`` workflow is on the list,
             which holds published workflows only: the caller's workflow has a
             published version. ``False`` on a complete answer means it has
-            none, such as a test run of a version never published.
+            none, such as a test run of a version never published. Defaults
+            to ``True`` when not given, which fails closed: an unmatched
+            caller then reads as shape drift.
         self_matched: ``True`` when the walk matched the ``exclude_slug``
             workflow itself: published, this app, this connection. When
             ``self_seen`` is ``True`` and the answer is complete, ``False``
@@ -132,12 +134,15 @@ class OtherPublishedWorkflows:
 
     slugs: tuple[str, ...]
     exclude_slug: str | None
-    self_seen: bool
     self_matched: bool
     complete: bool
     pages_read: int
     workflows_seen: int
     passes: int
+    # Last, with a default, so a result built with the earlier fields still
+    # constructs. True keeps that result's meaning: "not self_matched" stays
+    # shape drift, the reading that blocks. The walk always sets it.
+    self_seen: bool = True
 
     @property
     def has_overlap(self) -> bool:

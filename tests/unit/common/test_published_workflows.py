@@ -204,6 +204,21 @@ async def test_self_seen_and_matched_are_false_without_an_exclude_slug():
     assert not result.self_matched
 
 
+def test_a_result_built_without_self_seen_still_constructs_and_fails_closed():
+    # A result built with only the earlier fields keeps its earlier meaning:
+    # an unmatched caller reads as shape drift, the reading that blocks.
+    result = OtherPublishedWorkflows(
+        slugs=(),
+        exclude_slug="self",
+        self_matched=False,
+        complete=True,
+        pages_read=1,
+        workflows_seen=1,
+        passes=2,
+    )
+    assert result.self_seen
+
+
 async def test_a_self_match_shifted_onto_a_later_page_is_counted_once():
     pages = [
         _page(_filler(2) + [_workflow("self")], has_more=True),
