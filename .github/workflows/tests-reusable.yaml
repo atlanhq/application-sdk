@@ -252,7 +252,7 @@ on:
         required: false
         type: string
         default: ""
-        description: Override agent-name for the e2e job (default ci-<run_id>).
+        description: "Deprecated, ignored (FND-5743): nothing has read it since 2026-07-14; the e2e job always uses agent-name ci-<run_id>. Still declared so a caller that passes it keeps validating (a reusable rejects an undeclared input at startup). The bootstrap template no longer forwards it."
       distinct-id:
         required: false
         type: string
@@ -1125,7 +1125,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "::error::the tenant-install path is on (the default since FND-128) but E2E_TENANT_MATRIX_JSON is not available to this repository, so no tenant ID can be resolved and a release cannot be scoped to any tenant. GM matches allowed_tenants EXACTLY against the tenant's vcluster instance name (e.g. 'markeznp37') — not its hostname — and the legacy single-tenant fallback (SDR_TEST_TENANT) has no matrix entry to carry that value, so there is nothing to fall back to. Either share E2E_TENANT_MATRIX_JSON with this repository, with a 'tenant_id' field on each cloud's entry (see docs/standards/connector-ci-e2e.md), or set 'install-app-to-tenant: false' in this repo's tests.yaml and use the E2E Tenant Install workflow, whose tenant_id input covers the one-off case. Failing at discovery rather than at prepare-tenant so this costs seconds instead of two image builds."
+          echo "::error::the tenant-install path is on (the default since FND-128) but E2E_TENANT_MATRIX_JSON is not available to this repository, so no tenant ID can be resolved and a release cannot be scoped to any tenant. GM matches allowed_tenants EXACTLY against the tenant's vcluster instance name (e.g. 'markeznp37') — not its hostname — and the legacy single-tenant fallback (SDR_TEST_TENANT) has no matrix entry to carry that value, so there is nothing to fall back to. Either share E2E_TENANT_MATRIX_JSON with this repository, with a 'tenant_id' field on each cloud's entry (see docs/standards/connector-ci-e2e.md), or set 'install-app-to-tenant: false' in this repo's tests.yaml. Failing at discovery rather than at prepare-tenant so this costs seconds instead of two image builds."
           exit 1
 
       # ── Claim the commit's e2e verdict (FND-3650) ─────────────────────────

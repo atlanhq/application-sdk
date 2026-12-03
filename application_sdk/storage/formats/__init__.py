@@ -973,7 +973,9 @@ class Writer(ABC):
         """
         retain_local = getattr(self, "retain_local_copy", False)
         await _upload_file(
-            self._published_path(file_name), file_name, retain_local_copy=retain_local
+            self._published_path(file_name),
+            local_path=file_name,
+            retain_local_copy=retain_local,
         )
         self.current_buffer_size_bytes = 0
 

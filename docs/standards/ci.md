@@ -709,14 +709,18 @@ reusable change by its fleet total, not by the single run you watched.
 fleet repos with `actions_minutes_report.py` over the last two complete weeks
 and compares them in `actions_cost_weekly.py`. It publishes the top workflows
 and jobs with week-over-week deltas to the run summary and to Kryptonite
-(`actions-cost-dashboard/`, history keyed by week). It posts to Slack
-(`SLACK_ACTIONS_COST_WEBHOOK`) when the sample's total billed minutes, or any
-one workflow with at least 300 billed minutes this week, grew more than 25%.
-A workflow that is new this week counts as growth. If there is a regression
-and the alert cannot be delivered, the run fails.
+(`actions-cost-dashboard/`, history keyed by week). When the sample's total
+billed minutes, or any one workflow with at least 300 billed minutes this
+week, grew more than 25%, it lists that as a regression in the summary and
+the dashboard and annotates the run with a warning. A workflow that is new
+this week counts as growth. There is no alert, and a regression does not
+fail the run: the rule fires most weeks, so the dashboard is where to read
+the trend. The run can still fail when the scan, the artifact upload or the
+Kryptonite publish fails.
 
-A cost change you expect, such as a new required job, will still alert once.
-Say so in the PR so whoever reads the alert can match it to the change.
+A cost change you expect, such as a new required job, will still show as a
+regression once. Say so in the PR so whoever reads the dashboard can match
+it to the change.
 
 ### Handing a hotspot to the repo that owns it
 
@@ -1864,10 +1868,10 @@ committer `sign-bot-commits` sets, or add a lane with a different author, add
 the new email to `gitIgnoredAuthors` in the same change.
 
 A lane can stall in other ways too. `renovate_stale_lock_alarm.py` runs last in
-`renovate-dashboard.yaml` and fails the hourly run when a lock-maintenance PR in
+`renovate-dashboard.yaml` and fails the scheduled run when a lock-maintenance PR in
 this repo is 7 or more days old, whatever the cause. Stale lock PRs in other
 repos are listed and warned on but never fail the run, because their repos own
-them and an hourly job that is always red stops being read. A run with no scan
+them and a scheduled job that is always red stops being read. A run with no scan
 report for this repo also fails, so a scan that dropped it does not pass for a
 healthy lane.
 

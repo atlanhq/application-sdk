@@ -943,7 +943,7 @@ async def _config_load_from_objectstore(
     safe_tmp = os.path.join(tmp_dir, "config.json")
 
     try:
-        await download_file(key, safe_tmp, storage)
+        await download_file(key, local_path=safe_tmp, store=storage)
         return orjson.loads(Path(safe_tmp).read_bytes())
     except (StorageNotFoundError, FileNotFoundError):
         # A missing key is the ordinary 404. Any other failure propagates: the
@@ -966,7 +966,7 @@ async def _config_save_to_objectstore(
     from application_sdk.storage.ops import put_json  # noqa: PLC0415
 
     key = _config_objectstore_key(config_id, config_type)
-    await put_json(key, body, storage)
+    await put_json(key, body, store=storage)
     return True
 
 
@@ -1071,7 +1071,7 @@ def _worker_object_routes_source(state: _HandlerServiceState) -> ObjectRoutesSou
             upload_file as _upload_file,
         )
 
-        await _upload_file(key, local_path, state.storage)
+        await _upload_file(key, local_path=local_path, store=state.storage)
 
     return ObjectRoutesSource(
         configured=lambda: state.storage is not None,

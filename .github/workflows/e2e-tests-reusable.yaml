@@ -1218,7 +1218,7 @@ jobs:
         env:
           CLOUD: ${{ matrix.cloud || 'default' }}
         run: |
-          echo "::error::no tenant ID resolved for cloud '${CLOUD}', so a release cannot be scoped to this tenant. GM matches allowed_tenants EXACTLY against the tenant's vcluster instance name (e.g. 'markeznp37') — not its hostname — so there is nothing to fall back to. Add a 'tenant_id' field to this cloud's entry in E2E_TENANT_MATRIX_JSON, alongside 'tenant', 'client_id', 'client_secret' and 'api_key' (see docs/standards/connector-ci-e2e.md). On the legacy single-tenant fallback path there is no matrix entry to add it to: either share the tenant-matrix secret with this repo, or leave install-app-to-tenant off and use the E2E Tenant Install workflow, whose tenant_id input covers the one-off case."
+          echo "::error::no tenant ID resolved for cloud '${CLOUD}', so a release cannot be scoped to this tenant. GM matches allowed_tenants EXACTLY against the tenant's vcluster instance name (e.g. 'markeznp37') — not its hostname — so there is nothing to fall back to. Add a 'tenant_id' field to this cloud's entry in E2E_TENANT_MATRIX_JSON, alongside 'tenant', 'client_id', 'client_secret' and 'api_key' (see docs/standards/connector-ci-e2e.md). On the legacy single-tenant fallback path there is no matrix entry to add it to: share the tenant-matrix secret with this repo, or leave install-app-to-tenant off."
           exit 1
 
       # ── common-app-server, for a hosted api app (FND-5377) ─────────────────
@@ -1326,9 +1326,6 @@ jobs:
       #     not merely unsafe, it is broken — the newline ends the command.
       #   * `entrypoints` is JSON, so it carries the quotes that would terminate
       #     whichever quoting style wrapped it.
-      #
-      # Same finding sdk-review raised against e2e-tenant-install.yaml; applied
-      # here at the point of writing rather than waiting to be told twice.
       #
       # --app-id is deliberately omitted: the script reads app_id from atlan.yaml
       # in the working directory (and validates the result either way), so the id

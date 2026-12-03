@@ -473,6 +473,7 @@ exclude = [
     "application_sdk/storage/_ops_listing.py",
     "application_sdk/storage/_ops_seam.py",
     "application_sdk/storage/_ops_stream.py",
+    "application_sdk/storage/_positional.py",
     "application_sdk/storage/_settings.py",
     "application_sdk/storage/_telemetry.py",
     "application_sdk/storage/chunked.py",
@@ -862,7 +863,6 @@ ignore = ["UP042"]
 ".github/scripts/tests/test_renovate_artifact_gate.py" = ["RUF100"]
 ".github/scripts/tests/test_renovate_auto_approve_fanin.py" = ["RUF100"]
 ".github/scripts/tests/test_renovate_concurrency.py" = ["RUF100"]
-".github/scripts/tests/test_renovate_dashboard_stage.py" = ["RUF100"]
 ".github/scripts/tests/test_renovate_fleet_scan.py" = ["RUF100"]
 ".github/scripts/tests/test_renovate_reap_refused_locks.py" = ["RUF100"]
 ".github/scripts/tests/test_renovate_rearm_automerge.py" = ["RUF100"]

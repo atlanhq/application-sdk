@@ -59,17 +59,25 @@ from application_sdk.storage import upload_file, download_file
 # Upload a local file to object storage (returns the SHA-256 hex digest of the uploaded file)
 digest = await upload_file(
     "artifacts/my-app/output.json",  # key: destination object-store path
-    "/tmp/output.json",              # local_path: source local file
+    local_path="/tmp/output.json",   # source local file
 )
 
 # Download from object storage to a local file
 await download_file(
     "artifacts/my-app/output.json",  # key: source object-store path
-    "/tmp/output.json",              # local_path: destination local file
+    local_path="/tmp/output.json",   # destination local file
 )
 ```
 
 `key` is the object-store path. Leading slashes and `./local/tmp/...` workflow prefixes are stripped automatically by `normalize_key`. `local_path` is the local filesystem path.
+
+### One positional argument; the rest by keyword
+
+A storage call names one thing positionally: the key or prefix it acts on (for `upload_prefix`, `CloudStore.upload` and `CloudStore.upload_dir`, the local source). The other endpoint and `store` are keyword arguments. A payload stays positional beside its key: `upload_bytes(key, data)` and `put_json(key, obj)`.
+
+A key and a local path are both `str`, and a key also accepts a `./local/tmp/...` path, so `upload_file(local_path, key)` type-checks and, when both are real local paths, uploads the wrong file without an error. Naming the second endpoint makes that swap impossible to write.
+
+Passing a later parameter positionally (`upload_file(key, local_path)`, `exists(key, store)`, `CloudStore.upload(local_path, key)`, `CloudStore.upload_dir(local_dir, prefix)`) still works and emits a `DeprecationWarning` that names the parameters to pass by keyword. In v4.0.0 those parameters become keyword-only.
 
 Bytes already in memory go through `upload_bytes(key, data)`, the one byte-put primitive. It runs on the same streaming transport as `upload_file` (part size, transfer budget, progress marks, telemetry), with the same post-write size check and `.sha256` sidecar, without staging the bytes on disk. A small payload is still a single PUT. `upload_file_from_bytes` is a deprecated alias for it, to be removed in v4.0.0.
 
@@ -79,8 +87,8 @@ Bytes already in memory go through `upload_bytes(key, data)`, the one byte-put p
 |---|---|
 | Bytes in memory → one key | `upload_bytes(key, data)` |
 | A JSON value → one key | `put_json(key, obj)`: a plain PUT, with no post-write size check and no sidecar |
-| A local file → one key | `upload_file(key, local_path)` |
-| One key → a local file | `download_file(key, local_path)`; `download_file_chunked` for GB-class objects |
+| A local file → one key | `upload_file(key, local_path=...)` |
+| One key → a local file | `download_file(key, local_path=...)`; `download_file_chunked` for GB-class objects |
 | A directory, from a `@task` or `run()` | `App.upload` / `App.download` (adds validation and `FileReference` tagging) |
 | A `FileReference`, outside `App` | `transfer.upload` / `transfer.download` |
 | A state directory mirrored as-is (RocksDB, DuckDB, a parquet dataset) | `upload_prefix` / `download_prefix` (no local markers, no manifest) |
@@ -115,11 +123,11 @@ from application_sdk.storage import download_prefix
 
 # Default: the full store path is preserved under local_dir.
 # key "artifacts/run/transformed/table/a.json" → "<out>/artifacts/run/transformed/table/a.json"
-await download_prefix("artifacts/run/transformed", "<out>")
+await download_prefix("artifacts/run/transformed", local_dir="<out>")
 
 # strip_prefix=True: only the tree *under* the prefix lands in local_dir.
 # key "artifacts/run/transformed/table/a.json" → "<out>/table/a.json"
-await download_prefix("artifacts/run/transformed", "<out>", strip_prefix=True)
+await download_prefix("artifacts/run/transformed", local_dir="<out>", strip_prefix=True)
 ```
 
 Use `strip_prefix=True` whenever `local_dir` already names the same directory as
@@ -170,10 +178,10 @@ Both prefix transfers can mirror instead of adding:
 
 ```python
 # local tree == listing: current files are skipped, unlisted files deleted
-await download_prefix("artifacts/run/state", "<out>", strip_prefix=True, sync=True)
+await download_prefix("artifacts/run/state", local_dir="<out>", strip_prefix=True, sync=True)
 
 # prefix == local tree: keys this call did not upload are deleted
-await upload_prefix("<out>", "artifacts/run/state", prune=True)
+await upload_prefix("<out>", prefix="artifacts/run/state", prune=True)
 ```
 
 `sync=True` skips an object when the listing's size and etag match what it was

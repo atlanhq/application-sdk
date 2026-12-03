@@ -51,7 +51,9 @@ from application_sdk.common._listing import (
 )
 from application_sdk.common.atomic import atomic_write
 from application_sdk.observability.logger_adaptor import get_logger
+from application_sdk.storage import _settings
 from application_sdk.storage._concurrency import _run_bounded, _run_drained
+from application_sdk.storage._positional import keyword_only_after
 from application_sdk.storage.errors import StorageConfigError
 
 # Sidecar naming is owned by ``storage.integrity`` — the module that also reads
@@ -123,6 +125,7 @@ def _sorted_items(
     )
 
 
+@keyword_only_after("prefix")
 async def list_keys(
     prefix: str = "",
     store: BoundStore | ObjectStore | None = None,
@@ -188,6 +191,7 @@ async def list_keys(
         ) from exc
 
 
+@keyword_only_after("prefix")
 async def list_keys_with_meta(
     prefix: str = "",
     store: BoundStore | ObjectStore | None = None,
@@ -241,6 +245,7 @@ class DataObject:
     has_sidecar: bool
 
 
+@keyword_only_after("prefix")
 async def list_data_objects(
     prefix: str = "",
     store: BoundStore | ObjectStore | None = None,
@@ -256,7 +261,7 @@ async def list_data_objects(
     Returns:
         Sorted list of :class:`DataObject` for data objects only.
     """
-    items = await list_keys_with_meta(prefix, store, normalize=normalize)
+    items = await list_keys_with_meta(prefix, store=store, normalize=normalize)
     return await run_in_thread(_pair_sidecars, items)
 
 
@@ -275,6 +280,7 @@ def _pair_sidecars(items: list[tuple[str, int, str | None]]) -> list[DataObject]
     ]
 
 
+@keyword_only_after("prefix")
 async def list_data_keys(
     prefix: str = "",
     store: BoundStore | ObjectStore | None = None,
@@ -304,11 +310,12 @@ async def list_data_keys(
     """
     return [
         k
-        for k in await list_keys(prefix, store, normalize=normalize)
+        for k in await list_keys(prefix, store=store, normalize=normalize)
         if not is_sidecar_key(k)
     ]
 
 
+@keyword_only_after("prefix")
 async def list_data_keys_with_meta(
     prefix: str = "",
     store: BoundStore | ObjectStore | None = None,
@@ -329,10 +336,11 @@ async def list_data_keys_with_meta(
     """
     return [
         (obj.key, obj.size, obj.etag)
-        for obj in await list_data_objects(prefix, store, normalize=normalize)
+        for obj in await list_data_objects(prefix, store=store, normalize=normalize)
     ]
 
 
+@keyword_only_after("prefix")
 async def delete_prefix(
     prefix: str,
     store: ObjectStore | None = None,
@@ -479,7 +487,8 @@ async def _delete_paths_individually(
             sibling delete outlives the raised error (see :func:`_run_bounded`).
     """
     deleted = await _run_bounded(
-        [_delete_object(p, store, normalize=False) for p in paths], max_concurrency
+        [_delete_object(p, store=store, normalize=False) for p in paths],
+        max_concurrency,
     )
     return sum(deleted)
 
@@ -506,6 +515,7 @@ def _local_relative_key(key: str, strip: str) -> str:
     return relative or PurePosixPath(key).name
 
 
+@keyword_only_after("prefix")
 async def download_prefix(
     prefix: str,
     local_dir: str | Path,
@@ -514,7 +524,7 @@ async def download_prefix(
     suffix: str = "",
     normalize: bool = True,
     strip_prefix: bool = False,
-    max_concurrency: int = 4,
+    max_concurrency: int | None = None,
     sync: bool = False,
 ) -> list[str]:
     """Download all objects under *prefix* to a local directory.
@@ -567,7 +577,8 @@ async def download_prefix(
         strip_prefix: When ``True``, drop *prefix* from each key so only the
             tree below it is written under *local_dir*.  Defaults to ``False``
             (full store path preserved).
-        max_concurrency: Maximum parallel downloads (default 4).
+        max_concurrency: Maximum parallel downloads. ``None`` (default) reads
+            ``ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS`` at call time.
         sync: When ``True``, skip objects already current locally and delete
             local files the listing does not name (see above).  Defaults to
             ``False``.
@@ -582,7 +593,9 @@ async def download_prefix(
         StorageIntegrityError: If an object does not match its sidecar digest.
         ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
     """
-    objects = await list_data_objects(prefix, store, normalize=normalize)
+    if max_concurrency is None:
+        max_concurrency = _settings.max_concurrent_storage_transfers()
+    objects = await list_data_objects(prefix, store=store, normalize=normalize)
     if suffix:
         lsuffix = suffix.lower()
         objects = [o for o in objects if o.key.lower().endswith(lsuffix)]
@@ -672,8 +685,8 @@ async def _download_listed(
         # most the one GET that actually reads the digest.
         await download_file_chunked(
             obj.key,
-            dest,
-            store,
+            local_path=dest,
+            store=store,
             normalize=False,
             file_size=obj.size,
             etag=obj.etag,
@@ -888,6 +901,7 @@ def _prune_unlisted(root: Path, keep: set[str], suffix: str) -> None:
             os.unlink(path)
 
 
+@keyword_only_after("local_dir")
 async def upload_prefix(
     local_dir: str | Path,
     prefix: str,
@@ -895,7 +909,7 @@ async def upload_prefix(
     *,
     normalize: bool = True,
     retain_local_copy: bool = True,
-    max_concurrency: int = 4,
+    max_concurrency: int | None = None,
     prune: bool = False,
 ) -> list[str]:
     """Upload all files under *local_dir* to the store under *prefix*.
@@ -928,7 +942,8 @@ async def upload_prefix(
         store: Target store, or ``None`` to use the infrastructure store.
         normalize: When ``True`` (default), normalise *prefix* before use.
         retain_local_copy: When ``True`` (default), keep local files.
-        max_concurrency: Maximum parallel uploads (default 4).
+        max_concurrency: Maximum parallel uploads. ``None`` (default) reads
+            ``ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS`` at call time.
         prune: When ``True``, delete keys under *prefix* not uploaded by this
             call.  Defaults to ``False``.
 
@@ -941,6 +956,8 @@ async def upload_prefix(
         StorageError: If an upload, or with *prune* the listing or a delete,
             fails.
     """
+    if max_concurrency is None:
+        max_concurrency = _settings.max_concurrent_storage_transfers()
     local = Path(local_dir)
     if normalize and prefix:
         prefix = normalize_key(prefix)
@@ -952,7 +969,11 @@ async def upload_prefix(
 
     async def _upload_one(key: str, path: Path) -> object:
         return await upload_file(
-            key, path, store, normalize=False, retain_local_copy=retain_local_copy
+            key,
+            local_path=path,
+            store=store,
+            normalize=False,
+            retain_local_copy=retain_local_copy,
         )
 
     uploaded = await _upload_tree(
@@ -964,7 +985,7 @@ async def upload_prefix(
         # Slash-terminated so the listing cannot bleed into a sibling prefix
         # ("out" must not match "out_backup/...").
         existing = await list_keys(
-            prefix.rstrip("/") + "/", store, normalize=False, include_markers=True
+            prefix.rstrip("/") + "/", store=store, normalize=False, include_markers=True
         )
         stale = [k for k in existing if k not in keep]
         if stale:
@@ -1035,10 +1056,15 @@ async def _upload_tree(
     )
 
 
+# keyword_only_after goes outside @deprecated: its warning counts exactly one
+# wrapper frame (its own), and stacklevel=2 makes @deprecated's warning skip it.
+# Either other arrangement points one of the two warnings into a wrapper.
+@keyword_only_after("content")
 @deprecated(
     "application_sdk.storage.batch.upload_file_from_bytes is deprecated; use "
     "application_sdk.storage.upload_bytes, which writes the bytes directly "
-    "instead of staging them through a temp file — will be removed in v4.0.0."
+    "instead of staging them through a temp file — will be removed in v4.0.0.",
+    stacklevel=2,
 )
 async def upload_file_from_bytes(
     key: str,
@@ -1062,7 +1088,7 @@ async def upload_file_from_bytes(
     Returns:
         Hex-encoded SHA-256 digest of the uploaded content.
     """
-    sha256 = await upload_bytes(key, content, store, normalize=normalize)
+    sha256 = await upload_bytes(key, content, store=store, normalize=normalize)
     # compute_hash defaults to True, so upload_bytes always returns the digest.
     assert sha256 is not None
     return sha256
