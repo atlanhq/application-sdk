@@ -10445,14 +10445,6 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Summary:** List data object keys under *prefix*, excluding SHA-256 sidecars.
 - **Defined in:** `application_sdk/storage/batch.py`
 
-#### `list_data_keys_with_meta`
-
-- **Import:** `from application_sdk.storage import list_data_keys_with_meta`
-- **Also importable from:** `application_sdk.storage.batch`
-- **Signature:** `list_data_keys_with_meta(prefix: str = '', store: BoundStore | ObjectStore | None = None, *, normalize: bool = True)`
-- **Summary:** Like :func:`list_data_keys`, but return a :class:`ListedObject` per key.
-- **Defined in:** `application_sdk/storage/batch.py`
-
 #### `list_data_objects`
 
 - **Import:** `from application_sdk.storage import list_data_objects`
@@ -10624,6 +10616,15 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Signature:** `write_digest_sidecar(store: BoundStore | ObjectStore | None, key: str, digest: str) -> None`
 - **Summary:** Write ``{key}.sha256`` so a downstream reader can verify *key*.
 - **Defined in:** `application_sdk/storage/integrity.py`
+
+#### `list_data_keys_with_meta` (deprecated)
+
+- **Deprecated:** application_sdk.storage.list_data_keys_with_meta is deprecated; use application_sdk.storage.list_data_objects, which returns a DataObject (key, size, etag, has_sidecar) per data object — will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.storage import list_data_keys_with_meta`
+- **Also importable from:** `application_sdk.storage.batch`
+- **Signature:** `list_data_keys_with_meta(prefix: str = '', store: BoundStore | ObjectStore | None = None, *, normalize: bool = True)`
+- **Summary:** Like :func:`list_data_keys`, but return a :class:`ListedObject` per key.
+- **Defined in:** `application_sdk/storage/batch.py`
 
 #### `upload_file_from_bytes` (deprecated)
 
