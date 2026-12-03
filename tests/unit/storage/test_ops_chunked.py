@@ -978,9 +978,9 @@ class TestDownloadPrefixChunking:
         real = batch_mod.download_file_chunked
         calls: list[dict] = []
 
-        async def spying(key, dest, st=None, **kw):
+        async def spying(key, **kw):
             calls.append({"key": key, **kw})
-            return await real(key, dest, st, **kw)
+            return await real(key, **kw)
 
         with patch("application_sdk.storage.batch.download_file_chunked", new=spying):
             await download_prefix("pre2/", tmp_path, store, normalize=False)

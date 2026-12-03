@@ -110,8 +110,8 @@ async def download_file(
     """
     return await _download_file(
         key,
-        local_path,
-        store,
+        local_path=local_path,
+        store=store,
         compute_hash=compute_hash,
         min_chunk_size=min_chunk_size,
         normalize=normalize,

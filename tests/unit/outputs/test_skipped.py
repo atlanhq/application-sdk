@@ -221,7 +221,7 @@ class TestPersistActivitySkips:
 
         up.assert_awaited_once_with(
             "artifacts/apps/a/workflows/wf/run/skipped-records/parts/activity-1.ndjson",
-            sink.path,
+            local_path=sink.path,
         )
         assert sink.path.exists()
 
@@ -447,7 +447,7 @@ class TestRetriedActivity:
 
         assert first.path != second.path
         up.assert_awaited_once_with(
-            "artifacts/run/skipped-records/parts/7.ndjson", second.path
+            "artifacts/run/skipped-records/parts/7.ndjson", local_path=second.path
         )
         assert [line["record_id"] for line in _lines(second.path)] == ["b"]
 
