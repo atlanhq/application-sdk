@@ -57,7 +57,11 @@ from application_sdk.infrastructure.credential_vault import (
 from application_sdk.infrastructure.secrets import SecretNotFoundError
 
 with workflow.unsafe.imports_passed_through():
-    from application_sdk.common.published_workflows import other_published_workflows
+    from application_sdk.common.published_workflows import (
+        OtherPublishedWorkflows,
+        WorkflowListContractError,
+        other_published_workflows,
+    )
     from application_sdk.constants import (
         APP_ID,
         APPLICATION_VERSION,
@@ -1443,6 +1447,53 @@ def _unidentifiable_connection(snapshot: dict[str, Any]) -> PreflightOutput | No
 ONE_WORKFLOW_CHECK_NAME = "one_workflow_per_connection"
 
 
+def _duplicate_workflow_error(
+    others: OtherPublishedWorkflows, slug: str | None, ae_app_name: str
+) -> AppError | None:
+    """Why the walk's answer blocks the run, or ``None`` when it may proceed.
+
+    The engine stamps the slug on every run it dispatches, so a run without one
+    (local or manual) is no published workflow and any match is another one.
+    The walk reads the whole list unless it finds two, so ``slugs`` holds every
+    match short of that.
+    """
+    if others.has_overlap if slug else others.slugs:
+        return PreconditionError(
+            message=(
+                "Another workflow of this app is published on this connection "
+                f"({', '.join(others.slugs)}). They share the connection's saved "
+                "state and corrupt it when they run together. Keep one and delete "
+                "the others."
+            ),
+            resource="workflow",
+        )
+    if not others.complete:
+        # The walk stops early only on an overlap, so a partial list with none
+        # is an answer this gate cannot read as "no others".
+        return WorkflowListContractError(
+            message=(
+                "The workflow list was not read to the end, so the check for "
+                "another workflow cannot be trusted"
+            ),
+            invariant="a no-overlap answer reads the whole list",
+        )
+    if slug and not others.self_matched:
+        # The engine dispatched this run, so its own workflow is published. A
+        # complete walk that did not match it cannot recognise this app's
+        # workflows (the engine's record shape changed, or the app name is
+        # wrong), and its "no overlap" would let every duplicate through.
+        return WorkflowListContractError(
+            message=(
+                "The automation engine's workflow list does not show this run's "
+                f"own workflow ({slug}) as a published workflow of {ae_app_name} "
+                "on this connection, so the check for another one cannot be "
+                "trusted"
+            ),
+            invariant="a dispatched run's own workflow is on the workflow list",
+        )
+    return None
+
+
 def _one_workflow_block(error: AppError) -> PreflightOutput:
     """The block verdict for ``App.one_workflow_per_connection``.
 
@@ -2439,14 +2490,20 @@ def build_preflight_gate_activity(
                 )
                 return
             error: AppError
+            slug = input.workflow_slug or None
             try:
                 # Half the budget at most: a walk that outlives the activity's
-                # start-to-close ends the frame, which soft mode fails open.
+                # start-to-close ends the frame, which soft mode fails open. The
+                # walk has no deadline of its own, so this is its only bound. A
+                # "no overlap" answer costs two reads of the list (about 36s on
+                # a 2,112-workflow tenant), which the default 150s budget's 75s
+                # covers with a third read to spare; an app that lowers the
+                # budget much below that blocks large tenants on a failed look.
                 others = await asyncio.wait_for(
                     other_published_workflows(
                         qualified_name,
                         ae_app_name,
-                        exclude_slug=input.workflow_slug or None,
+                        exclude_slug=slug,
                     ),
                     timeout=budget / 2,
                 )
@@ -2462,21 +2519,15 @@ def build_preflight_gate_activity(
                     service="automation_engine",
                     cause=e,
                 )
+            except WorkflowListContractError as e:
+                # The engine answered in a form the walk cannot trust. Retrying
+                # gets the same answer, so block now, on any attempt.
+                error = e
             else:
-                # The engine stamps the slug on every run it dispatches, so a run
-                # without one (local or manual) is no published workflow and any
-                # match is another one.
-                if not others:
+                found = _duplicate_workflow_error(others, slug, ae_app_name)
+                if found is None:
                     return
-                error = PreconditionError(
-                    message=(
-                        "Another workflow of this app is published on this "
-                        f"connection ({', '.join(sorted(others))}). They share the "
-                        "connection's saved state and corrupt it when they run "
-                        "together. Keep one and delete the others."
-                    ),
-                    resource="workflow",
-                )
+                error = found
             verdict = _one_workflow_block(error)
             block_error = _build_block_error(verdict, app_name, _current_attempt())
             _emit_outcome(

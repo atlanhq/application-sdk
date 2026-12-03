@@ -15,6 +15,11 @@ from unittest import mock
 import pytest
 
 from application_sdk.app.base import App
+from application_sdk.common.published_workflows import (
+    OtherPublishedWorkflows,
+    WorkflowListContractError,
+    WorkflowListUnavailableError,
+)
 from application_sdk.errors.leaves import DependencyUnavailableError
 from application_sdk.execution._temporal import preflight_gate as _gate_module
 from application_sdk.execution._temporal.preflight_gate import (
@@ -41,6 +46,24 @@ _QN = "default/example/1700000000"
 _MAPPING = {"miner": "example-miner"}
 _OWN = "example-miner-own"
 _OTHER = "example-miner-other"
+
+
+def _found(
+    *slugs: str,
+    exclude: str | None = _OWN,
+    self_matched: bool = True,
+    complete: bool = True,
+) -> OtherPublishedWorkflows:
+    """A real walk result: ``slugs`` are the matches other than ``exclude``."""
+    return OtherPublishedWorkflows(
+        slugs=slugs,
+        exclude_slug=exclude,
+        self_matched=self_matched if exclude is not None else False,
+        complete=complete,
+        pages_read=2,
+        workflows_seen=20,
+        passes=1 if not complete else 2,
+    )
 
 
 @pytest.fixture(params=[PreflightGateMode.HARD, PreflightGateMode.SOFT])
@@ -129,7 +152,7 @@ class TestAnotherWorkflowBlocks:
         capture_preflight_outcomes: PreflightOutcomeCapture,
     ) -> None:
         handler = _handler()
-        walk = mock.AsyncMock(return_value=[_OTHER])
+        walk = mock.AsyncMock(return_value=_found(_OTHER, complete=False))
         with _run(walk), pytest.raises(ApplicationError) as exc_info:
             await _gate(handler, mode)(_input())
 
@@ -146,14 +169,14 @@ class TestAnotherWorkflowBlocks:
         self, mode: PreflightGateMode
     ) -> None:
         handler = _handler()
-        with _run(mock.AsyncMock(return_value=[])):
+        with _run(mock.AsyncMock(return_value=_found())):
             result = await _gate(handler, mode)(_input())
         assert result.status is PreflightStatus.READY
         handler.preflight_check.assert_awaited_once()
 
     async def test_without_a_slug_one_match_blocks(self) -> None:
         handler = _handler()
-        walk = mock.AsyncMock(return_value=[_OWN])
+        walk = mock.AsyncMock(return_value=_found(_OWN, exclude=None))
         with _run(walk), pytest.raises(ApplicationError) as exc_info:
             await _gate(handler, PreflightGateMode.SOFT)(_input(slug=""))
 
@@ -163,7 +186,9 @@ class TestAnotherWorkflowBlocks:
         handler.preflight_check.assert_not_called()
 
     async def test_without_a_slug_two_matches_block(self) -> None:
-        walk = mock.AsyncMock(return_value=[_OWN, _OTHER])
+        walk = mock.AsyncMock(
+            return_value=_found(_OWN, _OTHER, exclude=None, complete=False)
+        )
         with _run(walk), pytest.raises(ApplicationError):
             await _gate(_handler(), PreflightGateMode.SOFT)(_input(slug=""))
 
@@ -187,7 +212,7 @@ class TestTheCheckIsSkipped:
         mode: PreflightGateMode,
     ) -> None:
         handler = _handler()
-        walk = mock.AsyncMock(return_value=[_OTHER])
+        walk = mock.AsyncMock(return_value=_found(_OTHER))
         with _run(walk, infra=infra):
             result = await _gate(handler, mode, mapping)(gate_input)
         assert result.status is PreflightStatus.READY
@@ -195,7 +220,7 @@ class TestTheCheckIsSkipped:
         handler.preflight_check.assert_awaited_once()
 
     async def test_default_argument_is_off(self) -> None:
-        walk = mock.AsyncMock(return_value=[_OTHER])
+        walk = mock.AsyncMock(return_value=_found(_OTHER))
         gate = build_preflight_gate_activity(
             _handler(), app_name="myapp", budget_seconds=5
         )
@@ -230,9 +255,9 @@ class TestAFailedLookDoesNotFailOpen:
     async def test_a_walk_that_outlives_its_share_of_the_budget_is_a_failed_look(
         self,
     ) -> None:
-        async def _hang(*_: Any, **__: Any) -> list[str]:
+        async def _hang(*_: Any, **__: Any) -> OtherPublishedWorkflows:
             await asyncio.sleep(60)
-            return []
+            return _found()
 
         # A 1s budget caps the walk at 0.5s; without the cap this sleeps a minute.
         gate = build_preflight_gate_activity(
@@ -248,6 +273,73 @@ class TestAFailedLookDoesNotFailOpen:
             pytest.raises(ApplicationError) as exc_info,
         ):
             await gate(_input())
+        assert exc_info.value.type == PREFLIGHT_FAILED_ERROR_TYPE
+
+
+class TestTheWalkResultIsReadNotTruthTested:
+    async def test_a_lone_match_without_a_slug_names_it(self) -> None:
+        # A run with no slug blocks on one match, though has_overlap needs two.
+        with _run(mock.AsyncMock(return_value=_found(_OWN, exclude=None))):
+            with pytest.raises(ApplicationError) as exc_info:
+                await _gate(_handler(), PreflightGateMode.SOFT)(_input(slug=""))
+        assert f"({_OWN})" in exc_info.value.message
+
+    async def test_no_match_without_a_slug_proceeds(self) -> None:
+        # No self match to expect: a local or manual run's workflow is unpublished.
+        handler = _handler()
+        with _run(mock.AsyncMock(return_value=_found(exclude=None))):
+            result = await _gate(handler, PreflightGateMode.SOFT)(_input(slug=""))
+        assert result.status is PreflightStatus.READY
+        handler.preflight_check.assert_awaited_once()
+
+
+class TestAnUntrustworthyListBlocks:
+    async def test_contract_error_blocks_on_the_first_attempt(
+        self,
+        mode: PreflightGateMode,
+        capture_preflight_outcomes: PreflightOutcomeCapture,
+    ) -> None:
+        walk = mock.AsyncMock(
+            side_effect=WorkflowListContractError(message="page 0 was refused")
+        )
+        handler = _handler()
+        with _run(walk, attempt=1), pytest.raises(ApplicationError) as exc_info:
+            await _gate(handler, mode)(_input())
+        assert exc_info.value.type == PREFLIGHT_FAILED_ERROR_TYPE
+        assert exc_info.value.non_retryable
+        row = capture_preflight_outcomes.one
+        assert row["outcome"] == "blocked"
+        assert row["reason"] == WorkflowListContractError.code
+        handler.preflight_check.assert_not_called()
+
+    async def test_unavailable_list_retries_before_the_final_attempt(self) -> None:
+        walk = mock.AsyncMock(side_effect=WorkflowListUnavailableError(message="5xx"))
+        with _run(walk, attempt=1), pytest.raises(ApplicationError) as exc_info:
+            await _gate(_handler(), PreflightGateMode.SOFT)(_input())
+        assert exc_info.value.type != PREFLIGHT_FAILED_ERROR_TYPE
+        assert not exc_info.value.non_retryable
+
+    async def test_a_walk_that_misses_our_own_workflow_blocks(
+        self,
+        mode: PreflightGateMode,
+        capture_preflight_outcomes: PreflightOutcomeCapture,
+    ) -> None:
+        # The engine dispatched this run, so its workflow is published; a
+        # complete walk that did not match it cannot see this app's workflows.
+        handler = _handler()
+        walk = mock.AsyncMock(return_value=_found(self_matched=False))
+        with _run(walk), pytest.raises(ApplicationError) as exc_info:
+            await _gate(handler, mode)(_input())
+        assert exc_info.value.type == PREFLIGHT_FAILED_ERROR_TYPE
+        assert _OWN in exc_info.value.message
+        row = capture_preflight_outcomes.one
+        assert row["reason"] == WorkflowListContractError.code
+        handler.preflight_check.assert_not_called()
+
+    async def test_a_partial_list_without_an_overlap_blocks(self) -> None:
+        walk = mock.AsyncMock(return_value=_found(complete=False))
+        with _run(walk), pytest.raises(ApplicationError) as exc_info:
+            await _gate(_handler(), PreflightGateMode.SOFT)(_input())
         assert exc_info.value.type == PREFLIGHT_FAILED_ERROR_TYPE
 
 
