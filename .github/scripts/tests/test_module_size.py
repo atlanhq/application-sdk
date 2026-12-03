@@ -109,10 +109,13 @@ def test_every_baselined_module_is_still_over_the_limit(path: str) -> None:
 
 
 def test_this_guard_runs_on_every_pr() -> None:
-    """The workflow that runs this suite triggers on every PR, unfiltered.
+    """An unconditional job runs this module on every PR, unfiltered.
 
-    A path filter on it would bring back the gap this module was moved here to
-    close: a PR touching only one test root would skip the guard for it.
+    A path filter on the workflow would bring back the gap this module was
+    moved here to close: a PR touching only one test root would skip the guard
+    for it. A job-level ``if:`` would do the same for the PRs it skips, which
+    is why the guard has its own job: the suite's ``pytest`` job skips
+    ``bump-version`` branches, and nothing stops one from touching a test root.
     """
     workflow = yaml.safe_load(
         (_REPO / ".github/workflows/scripts-tests.yaml").read_text(encoding="utf-8")
@@ -124,9 +127,17 @@ def test_this_guard_runs_on_every_pr() -> None:
     assert not {"paths", "paths-ignore", "branches", "branches-ignore"} & set(
         pr_trigger
     ), pr_trigger
-    runs = [
-        step.get("run", "")
-        for job in workflow["jobs"].values()
-        for step in job["steps"]
+    this_module = Path(__file__).relative_to(_REPO).as_posix()
+    unconditional = [
+        name
+        for name, job in workflow["jobs"].items()
+        if "if" not in job
+        and any(
+            "if" not in step and f"pytest {this_module}" in step.get("run", "")
+            for step in job["steps"]
+        )
     ]
-    assert any("pytest .github/scripts/tests" in run for run in runs), runs
+    assert unconditional, (
+        f"no job in scripts-tests.yaml runs `pytest {this_module}` without an "
+        "`if:` on the job or the step, so some PRs would skip the guard"
+    )
