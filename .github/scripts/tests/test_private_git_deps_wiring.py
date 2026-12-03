@@ -476,3 +476,21 @@ def test_api_member_installs_through_git_auth_after_the_mirror() -> None:
     assert re.search(
         r"git_auth\.py run -- \\\n\s*uv pip install", member[install]["run"]
     ), "the member's install must run through git_auth.py"
+
+
+# ── Image build: the SDK repin's re-lock clones the private deps on the host ──
+
+
+def test_build_image_relocks_through_git_auth_after_the_mirror() -> None:
+    """With an SDK ref, build-app-image runs `uv lock` on the runner, which has
+    no ssh key: a git+ssh pin failed with `Permission denied (publickey)`."""
+    build = steps(load_workflow(ACTIONS / "build-app-image" / "action.yaml"))
+    names = [s.get("name") for s in build]
+    mirror = build[names.index("Mirror private git dependencies (pre-build)")]
+    repin = build[names.index("Pin application-sdk to dispatched ref (pre-build)")]
+    assert names.index(mirror["name"]) < names.index(repin["name"])
+    assert _mirrors(mirror)
+    assert mirror["env"]["GIT_TOKEN"] == "${{ inputs.git-token }}"
+    assert mirror["if"] == "inputs.application-sdk-ref != '' && inputs.git-token != ''"
+    assert re.search(r"git_auth\.py\" run -- uv lock$", repin["run"].strip())
+    assert "GIT_TOKEN" not in (repin.get("env") or {})
