@@ -494,3 +494,5 @@ def test_build_image_relocks_through_git_auth_after_the_mirror() -> None:
     assert mirror["if"] == "inputs.application-sdk-ref != '' && inputs.git-token != ''"
     assert re.search(r"git_auth\.py\" run -- uv lock$", repin["run"].strip())
     assert "GIT_TOKEN" not in (repin.get("env") or {})
+    # The clone must not fetch LFS objects (a 30 MB jar failed the build).
+    assert repin["env"]["GIT_LFS_SKIP_SMUDGE"] == "1"
