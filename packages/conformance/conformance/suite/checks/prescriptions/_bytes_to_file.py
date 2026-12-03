@@ -22,7 +22,9 @@ Sources
   ``ops.get_bytes``, ``application_sdk.storage.get_bytes``) all resolve.
 * ``<store>.get_bytes(...)`` where ``<store>`` is a ``CloudStore``: a local name
   every binding of which is a ``CloudStore(...)`` / ``CloudStore.<factory>(...)``
-  call, or a parameter annotated ``CloudStore``.
+  call, or a parameter annotated ``CloudStore``. The annotation is resolved
+  in the scope that defines the function, so a different class an enclosing
+  scope binds to the name ``CloudStore`` does not count.
 
 Names are resolved the way Python resolves them (:func:`scoped_calls`), so a
 function's own parameter or helper that happens to be called ``get_bytes`` is
@@ -36,8 +38,14 @@ Sinks
   ``open``, ``io.open``, ``<path>.open``, ``aiofiles.open`` or
   ``anyio.open_file``, bound through ``with`` / ``async with`` or an
   assignment, or chained directly (``open(p, "wb").write(...)``).
-* ``json.dump(<get_json result>, <f>)`` — re-serialising a JSON object into a
-  file is the same copy through memory.
+* ``json.dump(<get_json result>, <f>)`` where ``<f>`` is a file opened for
+  writing by one of the same openers — re-serialising a JSON object into a
+  file is the same copy through memory. A dump into anything else (an
+  ``io.StringIO``, a handle of unknown origin) is not a local file write.
+
+An ``or`` passes any operand through, so ``await get_bytes(k) or b""`` is the
+read; an ``and`` passes through only its last operand, so
+``await get_bytes(k) and b"fixed"`` is not.
 
 Flow
 ----
@@ -64,6 +72,7 @@ from conformance.suite.checks._ast_common import (
     NameResolver,
     _IgnoreDirective,
     make_finding,
+    scope_bindings,
     scoped_calls,
 )
 from conformance.suite.schema.findings import Finding
@@ -155,15 +164,76 @@ def _match_call(call: ast.Call, resolve: NameResolver) -> tuple[str, str] | None
     return None
 
 
-def _cloud_store_names(tree: ast.AST) -> set[str]:
-    """Names this file binds to ``CloudStore`` by import, for annotations."""
-    names: set[str] = set()
-    for node in ast.walk(tree):
-        if isinstance(node, ast.ImportFrom) and node.level == 0:
-            for alias in node.names:
-                if f"{node.module}.{alias.name}" in _CLOUD_STORE_PATHS:
-                    names.add(alias.asname or alias.name)
-    return names
+def _annotation_exprs(ann: ast.expr) -> Iterator[ast.expr]:
+    """The name and attribute nodes of *ann*, parsing a quoted annotation."""
+    if isinstance(ann, ast.Constant) and isinstance(ann.value, str):
+        try:
+            ann = ast.parse(ann.value, mode="eval").body
+        except SyntaxError:
+            return
+    for node in ast.walk(ann):
+        if isinstance(node, (ast.Name, ast.Attribute)):
+            yield node
+
+
+class _CloudStoreParams(ast.NodeVisitor):
+    """Parameters annotated with the SDK's ``CloudStore``, resolved by scope.
+
+    A parameter annotation is evaluated in the scope that *defines* the
+    function (a method's in its class body), so each function's annotations
+    are resolved before its own scope is pushed. A ``CloudStore`` name that an
+    enclosing function rebinds (another import, a local class) is that other
+    thing, not the SDK store. Mirrors :func:`scoped_calls`'s resolution.
+    """
+
+    def __init__(self) -> None:
+        self._stack: list[tuple[dict[str, str], bool]] = []
+        #: ``(id(function), parameter name)`` of every SDK-typed parameter.
+        self.hits: set[tuple[int, str]] = set()
+
+    def _resolve(self, name: str) -> str | None:
+        innermost = True
+        for bindings, is_class in reversed(self._stack):
+            if is_class and not innermost:
+                continue
+            if name in bindings:
+                return bindings[name]
+            innermost = False
+        return None
+
+    def _check_params(self, func: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        a = func.args
+        for arg in (*a.posonlyargs, *a.args, *a.kwonlyargs):
+            if arg.annotation is None:
+                continue
+            if any(
+                _qualified(node, self._resolve) in _CLOUD_STORE_PATHS
+                for node in _annotation_exprs(arg.annotation)
+            ):
+                self.hits.add((id(func), arg.arg))
+
+    def _visit_scope(
+        self,
+        node: ast.Module | ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef,
+    ) -> None:
+        if isinstance(node, _FUNC_DEFS):
+            self._check_params(node)
+        self._stack.append(
+            (scope_bindings(node, _classify_import), isinstance(node, ast.ClassDef))
+        )
+        self.generic_visit(node)
+        self._stack.pop()
+
+    visit_Module = _visit_scope
+    visit_FunctionDef = _visit_scope
+    visit_AsyncFunctionDef = _visit_scope
+    visit_ClassDef = _visit_scope
+
+
+def _cloud_store_params(tree: ast.AST) -> set[tuple[int, str]]:
+    finder = _CloudStoreParams()
+    finder.visit(tree)
+    return finder.hits
 
 
 # ── scope walking ────────────────────────────────────────────────────────────
@@ -252,26 +322,6 @@ def _binding_values(scope: ast.AST) -> dict[str, list[ast.expr | None]]:
     return values
 
 
-def _annotated_cloud_store(scope: ast.AST, cloud_names: set[str]) -> set[str]:
-    """Parameters of *scope* annotated ``CloudStore`` (bare, ``| None`` or quoted)."""
-    if not isinstance(scope, _FUNC_DEFS) or not cloud_names:
-        return set()
-    a = scope.args
-    hits: set[str] = set()
-    for arg in (*a.posonlyargs, *a.args, *a.kwonlyargs):
-        ann = arg.annotation
-        if ann is None:
-            continue
-        if isinstance(ann, ast.Constant) and isinstance(ann.value, str):
-            try:
-                ann = ast.parse(ann.value, mode="eval").body
-            except SyntaxError:
-                continue
-        if any(isinstance(n, ast.Name) and n.id in cloud_names for n in ast.walk(ann)):
-            hits.add(arg.arg)
-    return hits
-
-
 # ── the check ────────────────────────────────────────────────────────────────
 
 
@@ -283,12 +333,12 @@ class _Scope:
         scope: ast.AST,
         readers: dict[int, str],
         cloud_ctors: set[int],
-        cloud_names: set[str],
+        cloud_params: set[tuple[int, str]],
     ) -> None:
         self._readers = readers
         self._cloud_ctors = cloud_ctors
         self._values = _binding_values(scope)
-        self._cloud_params = _annotated_cloud_store(scope, cloud_names)
+        self._cloud_params = {name for fid, name in cloud_params if fid == id(scope)}
 
     def _single_kind(
         self, name: str, classify: Callable[[ast.expr], str | None]
@@ -323,12 +373,7 @@ class _Scope:
         """The reader family when *expr* is itself an in-memory read."""
         expr = _unwrap(expr)
         if isinstance(expr, ast.BoolOp):
-            # ``await get_bytes(k) or b""`` — the read is still what is written.
-            for value in expr.values:
-                family = self._read_family(value)
-                if family is not None:
-                    return family
-            return None
+            return self._bool_op_family(expr)
         if not isinstance(expr, ast.Call):
             return None
         family = self._readers.get(id(expr))
@@ -343,6 +388,22 @@ class _Scope:
             return "CloudStore.get_bytes"
         return None
 
+    def _bool_op_family(self, expr: ast.BoolOp) -> str | None:
+        """The reader family when a read can be the value *expr* evaluates to.
+
+        ``or`` evaluates to whichever operand is first truthy, so any operand
+        can be the result: ``await get_bytes(k) or b""`` writes the read.
+        ``and`` evaluates to its last operand unless an earlier one is falsy,
+        so only a read in the last position is written: in
+        ``await get_bytes(k) and b"fixed"`` a non-empty read is discarded.
+        """
+        operands = expr.values if isinstance(expr.op, ast.Or) else expr.values[-1:]
+        for value in operands:
+            family = self._read_family(value)
+            if family is not None:
+                return family
+        return None
+
     def source_family(self, expr: ast.expr) -> str | None:
         """The reader family when *expr* is a read or one hop from one."""
         family = self._read_family(expr)
@@ -355,18 +416,21 @@ class _Scope:
 
     # sinks ---------------------------------------------------------------
 
-    def is_binary_write_handle(self, expr: ast.expr) -> bool:
-        """True when *expr* is a file opened for binary write."""
+    def is_write_handle(self, expr: ast.expr, *, binary: bool) -> bool:
+        """True when *expr* is a local file opened for writing.
+
+        With *binary*, the mode must also be binary (``wb``, ``ab``, ``xb``).
+        """
         expr = _unwrap(expr)
         if isinstance(expr, ast.Call):
-            return _opens_for_binary_write(expr)
+            return _opens_for_write(expr, binary=binary)
         if isinstance(expr, ast.Name):
             return (
                 self._single_kind(
                     expr.id,
-                    lambda v: "bw" if self.is_binary_write_handle(v) else None,
+                    lambda v: "w" if self.is_write_handle(v, binary=binary) else None,
                 )
-                == "bw"
+                == "w"
             )
         return False
 
@@ -389,8 +453,8 @@ def _mode_arg(call: ast.Call, position: int) -> ast.expr | None:
     return call.args[position] if len(call.args) > position else None
 
 
-def _opens_for_binary_write(call: ast.Call) -> bool:
-    """True when *call* opens a file with a literal binary-write mode."""
+def _opens_for_write(call: ast.Call, *, binary: bool) -> bool:
+    """True when *call* opens a local file with a literal write mode."""
     func = call.func
     name = _dotted(func)
     if name in _PATH_FIRST_OPENERS:
@@ -402,7 +466,9 @@ def _opens_for_binary_write(call: ast.Call) -> bool:
         return False
     if not (isinstance(mode, ast.Constant) and isinstance(mode.value, str)):
         return False
-    return "b" in mode.value and any(c in mode.value for c in "wax")
+    if binary and "b" not in mode.value:
+        return False
+    return any(c in mode.value for c in "wax")
 
 
 def _sink_payload(call: ast.Call, scope: _Scope) -> tuple[ast.expr, str] | None:
@@ -415,11 +481,30 @@ def _sink_payload(call: ast.Call, scope: _Scope) -> tuple[ast.expr, str] | None:
     if (
         func.attr == "write"
         and len(call.args) == 1
-        and scope.is_binary_write_handle(func.value)
+        and scope.is_write_handle(func.value, binary=True)
     ):
         return call.args[0], "a file opened for binary write"
-    if func.attr == "dump" and _dotted(func.value) == "json" and len(call.args) >= 2:
-        return call.args[0], "json.dump()"
+    if func.attr == "dump" and _dotted(func.value) == "json":
+        # Only a dump into a local file: ``json.dump(v, io.StringIO())`` or a
+        # handle of unknown origin writes nothing to disk that we can see.
+        obj = _call_arg(call, 0, "obj")
+        fp = _call_arg(call, 1, "fp")
+        if (
+            obj is not None
+            and fp is not None
+            and scope.is_write_handle(fp, binary=False)
+        ):
+            return obj, "json.dump()"
+    return None
+
+
+def _call_arg(call: ast.Call, position: int, keyword: str) -> ast.expr | None:
+    """The argument *call* passes at *position* or as *keyword*."""
+    if len(call.args) > position:
+        return call.args[position]
+    for kw in call.keywords:
+        if kw.arg == keyword:
+            return kw.value
     return None
 
 
@@ -443,13 +528,13 @@ def check_p070(
             readers[id(call)] = family
         else:
             cloud_ctors.add(id(call))
-    cloud_names = _cloud_store_names(tree)
-    if not readers and not cloud_ctors and not cloud_names:
+    cloud_params = _cloud_store_params(tree)
+    if not readers and not cloud_ctors and not cloud_params:
         return []
 
     findings: list[Finding] = []
     for scope_node in _scopes(tree):
-        scope = _Scope(scope_node, readers, cloud_ctors, cloud_names)
+        scope = _Scope(scope_node, readers, cloud_ctors, cloud_params)
         for node in _own_nodes(scope_node):
             if not isinstance(node, ast.Call):
                 continue

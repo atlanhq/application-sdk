@@ -710,11 +710,16 @@ around `finding.line` before drafting any proposal.
   objects; they hold the whole object in memory, outside the transfer budget,
   and skip the `.sha256` sidecar check.  Draft a replacement of the read and
   the write with one `await download_file(key, local_path=<the same path>)`
-  (`download_file_chunked` for GB-class objects); for a `CloudStore`, use
-  `await store.download(key=..., output_dir=<its directory>)` and read the
-  returned path.  Keep the original's handling of a missing key: `get_bytes`
-  returns `None` on a miss, while `download_file` raises
-  `StorageNotFoundError`, so a `None` check becomes a typed `except`.  If the
+  (`download_file_chunked` for GB-class objects).  For a `CloudStore`, use
+  `await store.download(key=..., output_dir=<its directory>)`: it returns a
+  `list[Path]`, one entry for a single key, named after the key's last
+  segment, so take `paths[0]` (and move it if the original wrote to a
+  different file name) before using it as a path.  Keep the original's
+  handling of a missing key.  The module-level `get_bytes` / `get_json`
+  return `None` on a miss while `download_file` raises
+  `StorageNotFoundError`, so a `None` check there becomes a typed `except`.
+  `CloudStore.get_bytes` already raises `StorageNotFoundError` on a miss, so
+  existing handling of that error around it carries over unchanged.  If the
   written file only feeds another task in the run, say it is a hand-off and
   propose a `FileReference` instead (same pattern as P011/P012).  Propose
   `# conformance: ignore[P070] <reason>` only for a small payload that must

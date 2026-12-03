@@ -511,7 +511,8 @@ stops here.
 6. Downloads through memory (P070): replace the read-then-write with
    `download_file(key, local_path=...)` (`download_file_chunked` for
    GB-class objects), which streams to disk and checks the `.sha256`
-   sidecar; for a `CloudStore`, `store.download(key=..., output_dir=...)`.
+   sidecar; for a `CloudStore`, `store.download(key=..., output_dir=...)`,
+   which returns a `list[Path]`: take its single entry.
    If the file is a task-to-task hand-off, it is a FileReference instead
    (step 1). Keep `get_bytes` / `get_json` where the code uses the value in
    memory (a marker, a config).

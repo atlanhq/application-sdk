@@ -3706,7 +3706,8 @@ App code reads an object into memory with `get_bytes` / `get_json` (from
 * `<path>.write_bytes(<result>)` (`pathlib.Path` or `anyio.Path`);
 * `<f>.write(<result>)` on a file opened for binary write by `open`, `io.open`,
   `<path>.open`, `aiofiles.open` or `anyio.open_file`;
-* `json.dump(<get_json result>, <f>)`.
+* `json.dump(<get_json result>, <f>)` where `<f>` is a file opened for writing by one of
+  the same openers.
 
 The result is followed one assignment hop inside the same function (`data = await
 get_bytes(key)` … `path.write_bytes(data)`), and only while every binding of that name

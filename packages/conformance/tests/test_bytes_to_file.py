@@ -136,6 +136,44 @@ def _ids(src: str) -> list[str]:
             id="get-json-json-dump",
         ),
         pytest.param(
+            "import json\n"
+            "from application_sdk.storage import get_json\n"
+            "\n"
+            "async def go(key, p):\n"
+            "    with open(p, 'a') as f:\n"
+            "        json.dump(fp=f, obj=await get_json(key))\n",
+            id="get-json-json-dump-fp-keyword",
+        ),
+        pytest.param(
+            "from application_sdk.storage import get_bytes\n"
+            "\n"
+            "async def go(key, p, cached):\n"
+            "    p.write_bytes(cached or await get_bytes(key))\n",
+            id="or-read-in-last-position",
+        ),
+        pytest.param(
+            "from application_sdk.storage import get_bytes\n"
+            "\n"
+            "async def go(key, p, ok):\n"
+            "    p.write_bytes(ok and await get_bytes(key))\n",
+            id="and-read-in-last-position",
+        ),
+        pytest.param(
+            "from application_sdk import storage\n"
+            "\n"
+            "async def go(store: storage.CloudStore, key, p):\n"
+            "    p.write_bytes(await store.get_bytes(key))\n",
+            id="cloudstore-attribute-annotation",
+        ),
+        pytest.param(
+            "from application_sdk.storage import CloudStore\n"
+            "\n"
+            "class Fetcher:\n"
+            "    async def go(self, store: CloudStore, key, p):\n"
+            "        p.write_bytes(await store.get_bytes(key))\n",
+            id="cloudstore-method-annotation",
+        ),
+        pytest.param(
             "from application_sdk.storage import get_bytes as fetch\n"
             "\n"
             "async def go(key, p):\n"
@@ -349,6 +387,53 @@ def test_cloudstore_message_names_cloudstore_download() -> None:
             "\n"
             "    inner(b'')\n",
             id="nested-scope-not-followed",
+        ),
+        pytest.param(
+            "from application_sdk.storage import get_bytes\n"
+            "\n"
+            "async def go(key, p):\n"
+            "    p.write_bytes(await get_bytes(key) and b'fixed')\n",
+            id="and-discards-the-read",
+        ),
+        pytest.param(
+            "import io\n"
+            "import json\n"
+            "from application_sdk.storage import get_json\n"
+            "\n"
+            "async def go(key):\n"
+            "    json.dump(await get_json(key), io.StringIO())\n",
+            id="json-dump-to-string-buffer",
+        ),
+        pytest.param(
+            "import json\n"
+            "from application_sdk.storage import get_json\n"
+            "\n"
+            "async def go(key, sink):\n"
+            "    json.dump(await get_json(key), sink)\n",
+            id="json-dump-to-unknown-handle",
+        ),
+        pytest.param(
+            "from application_sdk.storage import CloudStore\n"
+            "\n"
+            "def outer():\n"
+            "    from other_lib import CloudStore\n"
+            "\n"
+            "    async def helper(store: CloudStore, key, p):\n"
+            "        p.write_bytes(await store.get_bytes(key))\n"
+            "\n"
+            "    return helper\n",
+            id="cloudstore-annotation-shadowed-in-enclosing-scope",
+        ),
+        pytest.param(
+            "from application_sdk.storage import CloudStore\n"
+            "\n"
+            "class CloudStore:\n"
+            "    async def get_bytes(self, key):\n"
+            "        return b''\n"
+            "\n"
+            "async def go(store: CloudStore, key, p):\n"
+            "    p.write_bytes(await store.get_bytes(key))\n",
+            id="cloudstore-name-rebound-at-module",
         ),
     ],
 )
