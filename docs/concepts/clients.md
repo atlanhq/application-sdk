@@ -5,7 +5,7 @@ This module provides the necessary abstractions (clients) for interacting with v
 ## Core Concepts
 
 1.  **`ClientInterface` (`application_sdk.clients`)**:
-    *   **Purpose:** An abstract base class defining the minimal contract for all clients. It requires implementing an `async def load()` method for connection/setup and provides an optional `async def close()` for cleanup.
+    *   **Purpose:** An abstract base class defining the minimal contract for all clients. It requires implementing `async def load(self, credentials: dict[str, Any] | None = None)` for connection/setup and provides an optional `async def close()` for cleanup. Pass `credentials` alone; an override takes it as its first parameter and, when it is `None`, falls back to the credentials given to the constructor. `AzureClient` takes exactly this. Until v4.0.0, `BaseSQLClient` and `AsyncBaseSQLClient` still require `credentials`, and `BaseClient.load` is still declared `load(self, **kwargs)`, so a `BaseClient` override reads `kwargs.get("credentials")` (the examples below). The signature also carries `*args` and `**kwargs`, which are deprecated and will be removed in v4.0.0; they only keep existing overrides written as `load(self, **kwargs)` type-compatible.
     *   **Lifecycle:** Every client is an async context manager. `async with MyClient() as client:` calls `close()` when the block exits, including on an exception. `__aenter__` does not call `load()`, so call it inside the block with credentials. A subclass that overrides `close()` must call `super().close()`.
     *   **Extensibility:** Any class interacting with an external service should ideally inherit from this interface.
 
@@ -171,7 +171,8 @@ from application_sdk.clients import BaseClient
 class MyApiClient(BaseClient):
     async def load(self, **kwargs: Any) -> None:
         """Initialize the client with credentials and set up HTTP headers."""
-        credentials = kwargs.get("credentials", {})
+        # Called as load(credentials=...); else use the constructor's credentials.
+        credentials = kwargs.get("credentials") or self.credentials
 
         # Set up authentication headers
         self.http_headers = {
@@ -220,8 +221,9 @@ For applications requiring advanced retry logic (e.g., status code-based retries
 ```python
 class MyApiClient(BaseClient):
     async def load(self, **kwargs: Any) -> None:
+        credentials = kwargs.get("credentials") or self.credentials
         # Set up headers
-        self.http_headers = {"Authorization": f"Bearer {kwargs.get('token')}"}
+        self.http_headers = {"Authorization": f"Bearer {credentials.get('token')}"}
 
         # Install httpx-retries: pip install httpx-retries
         import httpx
