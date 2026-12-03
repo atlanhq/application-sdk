@@ -1049,12 +1049,16 @@ async def _upload_tree(
     )
 
 
+# keyword_only_after goes outside @deprecated: its warning counts exactly one
+# wrapper frame (its own), and stacklevel=2 makes @deprecated's warning skip it.
+# Either other arrangement points one of the two warnings into a wrapper.
+@keyword_only_after("content")
 @deprecated(
     "application_sdk.storage.batch.upload_file_from_bytes is deprecated; use "
     "application_sdk.storage.upload_bytes, which writes the bytes directly "
-    "instead of staging them through a temp file — will be removed in v4.0.0."
+    "instead of staging them through a temp file — will be removed in v4.0.0.",
+    stacklevel=2,
 )
-@keyword_only_after("content")
 async def upload_file_from_bytes(
     key: str,
     content: bytes,

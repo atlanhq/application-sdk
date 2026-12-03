@@ -73,11 +73,11 @@ await download_file(
 
 ### One positional argument; the rest by keyword
 
-A storage call names one thing positionally: the key or prefix it acts on (for `CloudStore.upload` and `upload_prefix`, the local source). The other endpoint and `store` are keyword arguments. A payload stays positional beside its key: `upload_bytes(key, data)` and `put_json(key, obj)`.
+A storage call names one thing positionally: the key or prefix it acts on (for `upload_prefix`, `CloudStore.upload` and `CloudStore.upload_dir`, the local source). The other endpoint and `store` are keyword arguments. A payload stays positional beside its key: `upload_bytes(key, data)` and `put_json(key, obj)`.
 
 A key and a local path are both `str`, and a key also accepts a `./local/tmp/...` path, so `upload_file(local_path, key)` type-checks and, when both are real local paths, uploads the wrong file without an error. Naming the second endpoint makes that swap impossible to write.
 
-Passing a later parameter positionally (`upload_file(key, local_path)`, `exists(key, store)`, `CloudStore.upload(local_path, key)`) still works and emits a `DeprecationWarning` that names the parameters to pass by keyword. In v4.0.0 those parameters become keyword-only.
+Passing a later parameter positionally (`upload_file(key, local_path)`, `exists(key, store)`, `CloudStore.upload(local_path, key)`, `CloudStore.upload_dir(local_dir, prefix)`) still works and emits a `DeprecationWarning` that names the parameters to pass by keyword. In v4.0.0 those parameters become keyword-only.
 
 Bytes already in memory go through `upload_bytes(key, data)`, the one byte-put primitive. It runs on the same streaming transport as `upload_file` (part size, transfer budget, progress marks, telemetry), with the same post-write size check and `.sha256` sidecar, without staging the bytes on disk. A small payload is still a single PUT. `upload_file_from_bytes` is a deprecated alias for it, to be removed in v4.0.0.
 

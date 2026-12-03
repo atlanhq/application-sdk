@@ -21,11 +21,10 @@ keyword-only in the signature itself.
 
 from __future__ import annotations
 
-import asyncio
 import functools
 import inspect
-from collections.abc import Callable
-from typing import ParamSpec, TypeVar
+from collections.abc import Awaitable, Callable
+from typing import ParamSpec, TypeVar, cast
 
 from application_sdk import _deprecation
 
@@ -37,20 +36,11 @@ R = TypeVar("R")
 POSITIONAL_LIMIT_ATTR = "__storage_positional_limit__"
 
 
-def _mark_coroutine_function(fn: Callable[..., object]) -> None:
-    """Make *fn*, which returns a coroutine, report as a coroutine function.
-
-    ``unittest.mock`` (``autospec``, ``AsyncMock`` detection) and callers that
-    branch on ``iscoroutinefunction`` must keep seeing the decorated function
-    as async.
-    """
-    mark = getattr(inspect, "markcoroutinefunction", None)  # Python 3.12+
-    if mark is not None:
-        mark(fn)
-        return
-    # Python 3.11: asyncio.iscoroutinefunction, which unittest.mock uses there,
-    # honours this marker; inspect.iscoroutinefunction has no marker before 3.12.
-    vars(fn)["_is_coroutine"] = vars(asyncio.coroutines)["_is_coroutine"]
+#: ``inspect.markcoroutinefunction``, Python 3.12+. Without it, a plain function
+#: that returns a coroutine cannot make ``inspect.iscoroutinefunction`` true.
+_MARK_COROUTINE_FUNCTION: Callable[[Callable[..., object]], object] | None = getattr(
+    inspect, "markcoroutinefunction", None
+)
 
 
 def keyword_only_after(
@@ -83,17 +73,41 @@ def keyword_only_after(
                 stacklevel=3,
             )
 
-        # A plain wrapper, also for a coroutine function: it warns when the
-        # caller makes the call, so the warning names the caller's line even
-        # when the coroutine is awaited later inside a task group.
-        @functools.wraps(fn)
-        def wrapper(*args: P.args, **kwargs: P.kwargs) -> R:
-            if len(args) > limit:
-                warn(len(args))
-            return fn(*args, **kwargs)
+        # Unwrapped: an inner wrapper such as ``@deprecated`` is a plain
+        # function on Python 3.11 even around a coroutine function.
+        is_async = inspect.iscoroutinefunction(inspect.unwrap(fn))
+        wrapper: Callable[P, R]
+        if is_async and _MARK_COROUTINE_FUNCTION is None:
+            # Python 3.11: only a real coroutine function keeps
+            # ``inspect.iscoroutinefunction`` true, so the check runs when the
+            # coroutine starts. A direct ``await`` still warns at the caller's
+            # line; a coroutine awaited later in a task group warns at asyncio's.
+            awaitable_fn = cast("Callable[P, Awaitable[object]]", fn)
 
-        if inspect.iscoroutinefunction(fn):
-            _mark_coroutine_function(wrapper)
+            @functools.wraps(fn)
+            async def awaited(*args: P.args, **kwargs: P.kwargs) -> object:
+                if len(args) > limit:
+                    warn(len(args))
+                return await awaitable_fn(*args, **kwargs)
+
+            wrapper = cast("Callable[P, R]", awaited)
+        else:
+            # A plain wrapper, also for a coroutine function on 3.12+: it warns
+            # when the caller makes the call, so the warning names the caller's
+            # line even when the coroutine is awaited later in a task group.
+            @functools.wraps(fn)
+            def called(*args: P.args, **kwargs: P.kwargs) -> R:
+                if len(args) > limit:
+                    warn(len(args))
+                return fn(*args, **kwargs)
+
+            if is_async and _MARK_COROUTINE_FUNCTION is not None:
+                # ``unittest.mock`` (``autospec``, ``AsyncMock`` detection) and
+                # callers that branch on ``iscoroutinefunction`` must keep
+                # seeing the decorated function as async.
+                _MARK_COROUTINE_FUNCTION(called)
+            wrapper = called
+
         setattr(wrapper, POSITIONAL_LIMIT_ATTR, limit)
         return wrapper
 

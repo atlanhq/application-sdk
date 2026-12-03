@@ -9,7 +9,9 @@ always a keyword. Until v4.0.0 the old positional calls still work and emit a
 
 from __future__ import annotations
 
+import importlib
 import inspect
+import pkgutil
 import re
 import warnings
 from collections.abc import Callable, Iterator
@@ -19,7 +21,7 @@ import pytest
 from obstore.store import MemoryStore
 
 import application_sdk.storage as storage
-from application_sdk.storage import file_ref_sync, integrity
+from application_sdk.storage import batch, file_ref_sync, integrity
 from application_sdk.storage._positional import POSITIONAL_LIMIT_ATTR
 from application_sdk.storage.cloud import CloudStore
 from application_sdk.storage.ops import download_file, upload_file
@@ -124,6 +126,15 @@ class TestPositionalCallsStillWork:
         assert "4.0.0" in str(caught[0].message)
         assert await storage.exists("k/a.txt", store=store)
 
+    async def test_payload_stays_positional_without_warning(
+        self, store: MemoryStore
+    ) -> None:
+        with warnings.catch_warnings():
+            warnings.simplefilter("error", DeprecationWarning)
+            await storage.upload_bytes("k/x", b"x", store=store)
+            await storage.put_json("k/j.json", {"a": 1}, store=store)
+        assert await storage.exists("k/j.json", store=store)
+
     async def test_positional_store_warns(self, store: MemoryStore) -> None:
         await storage.upload_bytes("k/x", b"x", store=store)
         with pytest.warns(DeprecationWarning, match=r"exists\(\) with store"):
@@ -138,3 +149,56 @@ class TestPositionalCallsStillWork:
         with pytest.warns(DeprecationWarning, match=r"CloudStore.upload\(\) with key"):
             assert await cloud.upload(local, "k/a.txt") == 5
         assert await cloud.get_bytes("k/a.txt") == b"hello"
+
+    async def test_deprecated_alias_warns_at_the_caller(
+        self, store: MemoryStore
+    ) -> None:
+        """Both warnings name the caller's line, not a wrapper's.
+
+        ``upload_file_from_bytes`` also carries ``@deprecated``: an extra wrapper
+        frame that a fixed stack level must not count twice.
+        """
+        with pytest.warns(DeprecationWarning) as caught:
+            await batch.upload_file_from_bytes("k/b", b"b", store)
+        messages = [str(w.message) for w in caught]
+        assert any("store passed positionally" in m for m in messages), messages
+        assert any("upload_bytes" in m for m in messages), messages
+        assert {w.filename for w in caught} == {__file__}
+
+
+def _decorated() -> list[tuple[str, Callable[..., object]]]:
+    candidates = [*_public_callables(), *_STORE_FIRST.items()]
+    return [(n, f) for n, f in candidates if hasattr(f, POSITIONAL_LIMIT_ATTR)]
+
+
+def _decorated_in_storage_modules() -> set[str]:
+    found: set[str] = set()
+    for info in pkgutil.walk_packages(storage.__path__, "application_sdk.storage."):
+        module = importlib.import_module(info.name)
+        for obj in vars(module).values():
+            members = vars(obj).values() if inspect.isclass(obj) else [obj]
+            found.update(
+                m.__qualname__ for m in members if hasattr(m, POSITIONAL_LIMIT_ATTR)
+            )
+    return found
+
+
+def test_every_decorated_function_is_scanned() -> None:
+    """Guard the guard: the async check below sees every decorated function."""
+    scanned = {fn.__qualname__ for _, fn in _decorated()}
+    assert scanned == _decorated_in_storage_modules()
+
+
+@pytest.mark.parametrize(
+    ("name", "fn"), _decorated(), ids=lambda v: v if isinstance(v, str) else ""
+)
+def test_decorated_async_function_stays_a_coroutine_function(
+    name: str, fn: Callable[..., object]
+) -> None:
+    """``inspect.iscoroutinefunction`` sees through the decorator, on 3.11 too.
+
+    Callers branch on it to decide whether to await, so the decorator must not
+    turn a public async API into a function that looks synchronous.
+    """
+    assert inspect.iscoroutinefunction(inspect.unwrap(fn)), name
+    assert inspect.iscoroutinefunction(fn), name
