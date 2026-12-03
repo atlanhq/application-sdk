@@ -26,20 +26,46 @@ permissions:
   security-events: write
   actions: read  # required to download artifacts from the triggering run
 
-# Uploads land in the order their Conformance runs completed, which is push
-# order: conformance.yaml cancels a superseded run, so runs complete oldest
-# first. Without a group, an older upload still running could finish after a
-# newer one and leave stale SARIF. Not cancel-in-progress: a newer upload waits
-# for the one in flight rather than cutting it off part-way through its
-# categories. A queued upload that has not started is replaced by a newer one,
-# which supersedes it.
+# Two parts keep an older commit's SARIF from replacing a newer one's:
+#   - this group runs one upload at a time. Not cancel-in-progress: a newer
+#     upload waits for the one in flight rather than cutting it off part-way
+#     through its categories.
+#   - the `current` job skips the upload unless the run's commit is still the
+#     branch tip. A group does not order its runs, so an older upload that
+#     joins late could otherwise run after a newer one. The check runs inside
+#     the group, so no other upload can land between it and the upload.
 concurrency:
   group: conformance-upload-sarif
   cancel-in-progress: false
 
 jobs:
-  upload:
+  current:
     if: github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    outputs:
+      current: ${{ steps.check.outputs.current }}
+    steps:
+      - name: "Check out the branch-tip check"
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: .github/scripts/sarif_upload_is_current.py
+          sparse-checkout-cone-mode: false
+
+      - name: "Check the run's commit is still the branch tip"
+        id: check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: python3 .github/scripts/sarif_upload_is_current.py
+
+  upload:
+    needs: current
+    if: needs.current.outputs.current == 'true'
     uses: ./.github/workflows/conformance-upload-sarif-reusable.yaml
     with:
       workflow_run_id: ${{ github.event.workflow_run.id }}
