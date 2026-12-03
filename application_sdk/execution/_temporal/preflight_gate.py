@@ -2463,12 +2463,9 @@ def build_preflight_gate_activity(
                     cause=e,
                 )
             else:
-                # Without our own slug the walk cannot leave our workflow out, so
-                # one match may be this run's own workflow. Blocking on it would
-                # stop every opted-in run on an engine that does not stamp the
-                # slug; two or more is a duplicate whoever this run is.
-                if not input.workflow_slug:
-                    others = others if len(others) > 1 else []
+                # The engine stamps the slug on every run it dispatches, so a run
+                # without one (local or manual) is no published workflow and any
+                # match is another one.
                 if not others:
                     return
                 error = PreconditionError(
