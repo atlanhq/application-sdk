@@ -27,31 +27,13 @@ from _lens_support import (
     state_of,
     tool_call,
 )
-from lens import bundle as bundle_mod
-from lens import context as lens_context
 from lens import findings as findings_mod
-from lens import (
-    holistic,
-)
-from lens import llm as llm_mod
 from lens import review as review_mod
 from lens.agent import BundleResult
-from lens.bundle import group
 from lens.config import Config
-from lens.diff import (
-    FileDiff,
-    parse_unified_diff,
-    snippet_in_text,
-)
 from lens.findings import Finding, PRState
 from lens.github import GitHub
-from lens.index import build_index
-from lens.llm import (
-    BudgetExhausted,
-    Client,
-    Ledger,
-    LLMError,
-)
+from lens.identity import IDENTITY, LAYOUT
 from lens.review import (
     RunResult,
     plan_bundles,
@@ -59,11 +41,26 @@ from lens.review import (
     run,
 )
 from lens.rules import load_rules
-from lens.tools import (
-    Workspace,
-    parse_args,
+from lens.tools import Workspace
+from reviewer_core import bundle as bundle_mod
+from reviewer_core import context as lens_context
+from reviewer_core import holistic
+from reviewer_core import llm as llm_mod
+from reviewer_core.bundle import group
+from reviewer_core.diff import (
+    FileDiff,
+    parse_unified_diff,
+    snippet_in_text,
 )
-from lens.triage import triage
+from reviewer_core.index import build_index
+from reviewer_core.llm import (
+    BudgetExhausted,
+    Client,
+    Ledger,
+    LLMError,
+)
+from reviewer_core.tooling import parse_args
+from reviewer_core.triage import triage
 
 # ---- FND-5323: defects lens found in its own code (fixed here, ported to connector-reviewer) ----
 
@@ -78,7 +75,13 @@ def test_the_reservation_covers_a_prompt_as_dense_as_one_token_per_byte(content:
     reservation must cover a prompt the tokenizer splits into one token per
     byte, or the booked cost can pass what was reserved."""
     msgs = [{"role": "user", "content": content}]
-    c = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=Script())
+    c = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=Script(),
+    )
     sent = len(json.dumps(llm_mod.prompt_view(msgs)).encode())
     densest = (sent * PRICE.prompt_ceiling + 100 * PRICE.output_per_mtok) / 1e6
     assert c.worst_case_cost(msgs, None, 100) >= densest
@@ -96,7 +99,14 @@ def test_an_attempt_that_may_have_been_billed_is_booked_before_the_retry():
         (0, {"Retry-After": "0"}, "transport: the stream ended"),
         response(),
     )
-    c = Client(model="m", price=PRICE, ledger=led, transport=sent, max_retries=2)
+    c = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=led,
+        transport=sent,
+        max_retries=2,
+    )
     msgs = [{"role": "user", "content": "hi"}]
     worst = c.worst_case_cost(msgs, None, 10)
     c.complete("review:x", msgs, max_tokens=10)
@@ -109,18 +119,31 @@ def test_an_attempt_that_may_have_been_billed_is_booked_before_the_retry():
 def test_a_rate_limit_is_not_booked_as_spend():
     led = Ledger(cap_usd=1)
     sent = Script((429, {"Retry-After": "0"}, "rate limited"), response())
-    c = Client(model="m", price=PRICE, ledger=led, transport=sent)
+    c = Client(identity=IDENTITY, model="m", price=PRICE, ledger=led, transport=sent)
     c.complete("review:x", [{"role": "user", "content": "hi"}], max_tokens=10)
     assert led.spent_usd == pytest.approx(0.002) and led.reserved_usd == 0
 
 
 def test_no_retry_when_the_cap_cannot_cover_a_second_billable_attempt():
     msgs = [{"role": "user", "content": "hi"}]
-    probe = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=Script())
+    probe = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=Script(),
+    )
     worst = probe.worst_case_cost(msgs, None, 10)
     led = Ledger(cap_usd=worst * 1.5)
     sent = Script((503, {"Retry-After": "0"}, "down"), response())
-    c = Client(model="m", price=PRICE, ledger=led, transport=sent, max_retries=2)
+    c = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=led,
+        transport=sent,
+        max_retries=2,
+    )
     with pytest.raises(BudgetExhausted, match="may have been billed"):
         c.complete("review:x", msgs, max_tokens=10)
     assert len(sent.requests) == 1
@@ -159,7 +182,7 @@ def test_a_file_over_the_bundle_token_cap_is_split_at_hunk_boundaries():
     )
     cap = 1000
     assert bundle_mod.estimate_tokens(files[0].render()) > cap
-    bundles = group(files, max_diff_tokens=cap)
+    bundles = group(files, LAYOUT, max_diff_tokens=cap)
     assert all(b.diff_tokens() <= cap for b in bundles)
     parts = [f for b in bundles for f in b.files if f.path.endswith("big.py")]
     assert len(parts) > 1
@@ -175,7 +198,7 @@ def test_a_single_hunk_over_the_cap_goes_alone_and_is_never_cut():
         _hunks_diff("application_sdk/storage/big.py", [200])
         + _hunks_diff("application_sdk/storage/small.py", [3])
     )
-    bundles = group(files, max_diff_tokens=1000)
+    bundles = group(files, LAYOUT, max_diff_tokens=1000)
     [alone] = [b for b in bundles if "application_sdk/storage/big.py" in b.paths]
     assert alone.paths == ["application_sdk/storage/big.py"]
     assert alone.files[0].additions == 200
@@ -260,9 +283,15 @@ def test_approach_lookups_are_capped_per_call_not_per_turn(repo: Path):
         return two  # never volunteers a verdict
 
     client = Client(
-        model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=transport
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=transport,
     )
-    ac = holistic.check(client, ws, parse_unified_diff(DIFF), {}, max_lookups=2)
+    ac = holistic.check(
+        client, ws, parse_unified_diff(DIFF), {}, review_mod.APPROACH, max_lookups=2
+    )
     assert ac.lookups == 2 and not ac.ran
     assert len(calls) == 2
     assert "call approach_verdict now" in calls[-1]["messages"][-1]["content"]
@@ -802,7 +831,14 @@ def test_a_malformed_200_settles_its_hold_and_is_retried():
         (200, {"Retry-After": "0"}, '{"choices": [{"message": '),
         response(),
     )
-    c = Client(model="m", price=PRICE, ledger=led, transport=sent, max_retries=2)
+    c = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=led,
+        transport=sent,
+        max_retries=2,
+    )
     msgs = [{"role": "user", "content": "hi"}]
     worst = c.worst_case_cost(msgs, None, 10)
     c.complete("review:x", msgs, max_tokens=10)
@@ -815,7 +851,14 @@ def test_a_malformed_200_settles_its_hold_and_is_retried():
 def test_a_malformed_200_with_no_retry_left_is_settled_not_released(text: str):
     led = Ledger(cap_usd=1)
     sent = Script((200, {}, text))
-    c = Client(model="m", price=PRICE, ledger=led, transport=sent, max_retries=0)
+    c = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=led,
+        transport=sent,
+        max_retries=0,
+    )
     msgs = [{"role": "user", "content": "hi"}]
     worst = c.worst_case_cost(msgs, None, 10)
     with pytest.raises(LLMError, match="malformed HTTP 200 response"):

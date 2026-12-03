@@ -1,12 +1,39 @@
 # connector-reviewer is a fork of lens
 
 connector-reviewer (`.github/scripts/connector_reviewer/`) reviews pull requests in
-the connector app repos (`atlanhq/atlan-*-app`). It is a separate copy of lens
-(`.github/scripts/lens/`), the reviewer of application-sdk itself. The two do not
-share code, so a fix to lens does not reach this copy until someone ports it.
+the connector app repos (`atlanhq/atlan-*-app`). It began as a copy of lens
+(`.github/scripts/lens/`), the reviewer of application-sdk itself.
 
-This file lists every intentional difference from lens, so that a later lens fix
-can be ported knowingly. Update it in the same change as any new difference.
+## The shared engine (FND-5640)
+
+Both reviewers run one engine, `.github/scripts/reviewer_core/`: diff parsing
+(`diff`), the index (`index`), the base-side additions (`baseline`), triage
+(`triage`), file selection (`select`), bundling (`bundle`), the context builders
+(`context`), the approach check (`holistic`), the model client with its spend cap
+and secret redaction (`llm`), the job-log trace (`trace`), the typed JSON helpers
+(`typed`), and the parts of the tools both share (`tooling`: the secret paths,
+`parse_args`, and the `Workspace` and `Lookups` shapes). A fix there reaches both
+reviewers; nothing in it needs porting.
+
+What differs is passed in, never held as module state (both reviewers' tests run in
+one process):
+
+| What | Passed as | lens | connector-reviewer |
+|---|---|---|---|
+| Log, trace and comment prefix; User-Agent; prompt-cache key prefix; gateway key variable | `identity.Identity`, held in each reviewer's `identity.py` (`IDENTITY`, and its `trace`) | `lens`, `LENS_GATEWAY_KEY` | `connector-reviewer`, `CONNECTOR_REVIEWER_GATEWAY_KEY` |
+| Where the reviewed repo keeps its source (bundle clusters) and whether it is a public Python API | `bundle.Layout` (`LAYOUT` in `identity.py`) | `application_sdk/`, public: `context.public_api` flags a changed public symbol, and the approach check gets `<public_api>` | `app/` (and a `tests/app/` tier), `contract/` one cluster, root build files one cluster; no public API |
+| The approach check's prompt, lookups, names and layout | `holistic.Approach` (`review.APPROACH`), its prompt from `holistic.system_prompt` | no profile, "a public contract", the `<public_api>` rule | `prompts.CONNECTOR_PROFILE`, the Pkl and workflow contracts, no `<public_api>` rule |
+| Files never reviewed | `select.DEFAULT_EXCLUDE`, plus the reviewer's own | adds `docs/agents/sdk-capabilities.md` (`lens.config.DEFAULT_EXCLUDE`) | the shared list |
+
+The engine is connector-reviewer's copy of each module at the move, so it carries
+the typing below and `Triage.withheld` (FND-5316), which lens now reads too. `lock.py`
+stays in each reviewer: it imports that reviewer's own `github.py` transport.
+
+This file lists every intentional difference from lens outside the engine, so that a
+later lens fix to one of those modules can be ported knowingly. Update it in the same
+change as any new difference. `tests/test_reviewer_core_shared.py` fails when a
+`lens/` module and its `connector_reviewer/` namesake are 0.9 similar or more: such a
+module belongs in the engine.
 
 ## Fork point
 
@@ -146,7 +173,7 @@ baseline entries lens has do not carry over. So the copy is pyright-clean where 
 is not, and `.github/scripts/pyright_baseline.json` is unchanged. None of this
 changes behaviour, with the two exceptions noted:
 
-- `typed.py` is new: `EMPTY`, a read-only typed empty mapping, and `objects()`, the
+- `typed.py` (now `reviewer_core/typed.py`) is new: `EMPTY`, a read-only typed empty mapping, and `objects()`, the
   JSON objects of an untrusted list (nothing for a value that is not a list, so a
   scalar where the model should send a list cannot raise). `(x.get("user") or {}).get("login")` in lens is
   `(x.get("user") or EMPTY).get("login")` here (`agent.py`, `event.py`, `github.py`,
@@ -639,30 +666,27 @@ names no pull-request ref and installs nothing).
 Where a lens fix lands in this copy. "Names" means only the renames in the table
 above; "typing" means only the annotations described under Typing.
 
+`baseline`, `diff`, `index`, `triage`, `trace`, `select`, `bundle`, `llm`, `holistic`,
+`context` and `typed` are not here: they are the shared engine (`reviewer_core`, above),
+and a fix to them lands once.
+
 | Module | Against lens at the fork point |
 |---|---|
-| `baseline.py`, `diff.py`, `index.py` | Identical, byte for byte. A lens patch applies as it is. |
 | `lock.py` | Names. |
 | `report.py` | Names; bundle time, forced final turn and dropped uncited findings; the incomplete list from `incomplete_reasons`; the skeptic counts and checks (FND-5332); triage counts only withheld files, the `untraced_dropped` reasons, and a contested check marked "→ medium" (FND-5316); a bundle's `retried` and `unanswered`, and a malformed check marked "→ medium" too (`skeptic.CHANGES`) (FND-5316, third replay); a dropped check marked "→ dropped" (fourth replay). |
 | `findings.py` | Names; `PRState.waiver`, `exempt`, `unread`, `facts`; `Finding.contested`; `unique_ids` and the `salt` of `Finding.fingerprint`, `Finding.chain` (not stored), and `HARMS`, `OUTCOME_FLOOR` and `TEST_GAP` (FND-5316); the `rejection` harm, in `OUTCOME_FLOOR` (third replay); `Finding.retry` (not stored) (fourth replay). |
-| `triage.py` | Typing (one annotation); `Triage.withheld`, and `summary_lines` reads it (FND-5316). |
-| `tools.py` | Two description strings (`compatibility`, `search_code`), the comment's optional `principle` field, and `task_done`'s optional `regression` and `history`; the comment's optional `severity_case` and `severity_basis` (FND-5316); `SdkSource`, `Workspace.sdk` and the `sdk:` prefix in `read_file`, `search_code` and `find_symbol`, with the path checks factored into `_safe_rel` and `_read_inside` (FND-5331); `Workspace.sdk_pins` and `SdkSource.package` (FND-5316); the comment's required `causal_chain` (with `harm` and `normal_path`), `low` in `severity_case`, and a line in `SdkSource.prompt_block` that a step may cite an `sdk:` path (FND-5316); the chain's `outcome` and `harm` descriptions ask for the observable outcome at the consumer (third replay). |
-| `trace.py` | Names, typing. |
-| `select.py` | `DEFAULT_EXCLUDE`, and `excluded` (the pattern match, public for `review.changed_tests`). |
+| `tools.py` | The secret paths and `parse_args` are in the engine (`reviewer_core.tooling`), shared. Two description strings (`compatibility`, `search_code`), the comment's optional `principle` field, and `task_done`'s optional `regression` and `history`; the comment's optional `severity_case` and `severity_basis` (FND-5316); `SdkSource`, `Workspace.sdk` and the `sdk:` prefix in `read_file`, `search_code` and `find_symbol`, with the path checks factored into `_safe_rel` and `_read_inside` (FND-5331); `Workspace.sdk_pins` and `SdkSource.package` (FND-5316); the comment's required `causal_chain` (with `harm` and `normal_path`), `low` in `severity_case`, and a line in `SdkSource.prompt_block` that a step may cite an `sdk:` path (FND-5316); the chain's `outcome` and `harm` descriptions ask for the observable outcome at the consumer (third replay). |
 | `config.py` | Docstring, `raw_hash`, typing; the `[access]`, `[exempt]`, `[facts]` and `[skeptic]` tables. |
-| `bundle.py` | `_module_key` and the module docstring. |
-| `llm.py` | Names (the gateway key variable, the User-Agent, log text), typing. |
 | `github.py` | Names, typing, four methods removed with the approval step; `can_push`, `safe_body`, `status_of`, `pr_commit_messages`, `recent_commits`, `commit_patches` and `raw_file_at` (FND-5316) added; `set_status` records each verdict in the job's temp directory (`record_verdict`, `recorded_verdicts`), which `finalize` trusts over a lagging combined status (FND-5316). |
 | `event.py` | Rewritten around who may ask (FND-5310); the command grammar is lens's plus `waive`. The unknown-word check is the same in both, under each copy's own names: `REVIEW_USAGE` and `REVIEW_OPTIONS` here, `LENS_USAGE` and `LENS_OPTIONS` in lens. Two differences (FND-5314): here the subcommand (`dismiss`, `recheck`, `waive`) is read from the first line only, so a note on a later line that starts with one of those words still reviews (ids and reason may continue below a first line that names the subcommand), where lens reads the comment's second word wherever it is; and `force` counts in either order with `verify-budget`, where lens forces only when `force` comes first. |
-| `holistic.py` | The prompt's opening and one concern; no `<public_api>` block; typing. |
-| `context.py` | No `_public` / `public_api`; `build` returns a string. |
 | `advisory.py` | Rewritten as the empty extension point; holds `glob_match`, without lens's fnmatch fallback for a glob with no slash, and matched by walking the set of glob steps a path can be at instead of by a regex, so a repo-written principle glob such as `a*a*…a*z` costs at most len(path) * len(glob) steps and cannot backtrack exponentially (FND-5316). The semantics are lens's regex translation, checked against it on random globs and paths. |
 | `agent.py` | Names; principles where lens has rules; no released-surface block; typing; `cite`, the test-file cap, the per-bundle time limit (FND-5313); the facts blocks and the `task_done` answers (FND-5312); the `<sdk_source>` block (FND-5331) and the `<other_sdk_packages>` block (FND-5316); `grade_by_principle` (FND-5316); `unique_ids` before grading, and `locate_step`, `trace_chain`, `render_chain`, `traced` and `BundleResult.untraced`, and `principle_case` and `bound_by_outcome` (FND-5316); `_short_line_at` in `trace_chain`, the loop's tool calls factored into `_answer`, `_retry_final` with `review_bundle(retry_empty=…)`, `BundleResult.retried` and `unanswered`, and `AgentLimits.final_retry_max_tokens` (third replay); `BundleResult.retry_span` and the `Finding.retry` mark (fourth replay). |
 | `prompts.py` | The review prompt's opening, "Repository layout", "Principles" (with the Severity-line grading of FND-5316) and "Facts" sections; the causal-chain bullets of "Evidence", and the two-way principle grading and the outcome floor and cap in "Principles" and "Severity" (FND-5316); the observable-outcome bullet of "Evidence", the case judged at that outcome in "Principles", rejection in the floor, and `RETRY_FINAL` (third replay); the removals; typing. |
 | `review.py` | Names; the removals; `run`'s `gate_fact`, `RunResult.gate` and `resolved_gate`, `_model_findings`, the gate rows in `_principle`, `_details` and `_FIXED_BY`, and recheck refusing a gate finding (FND-5325); `RunResult.gate_covered` and `_gate_cover`, holding a file a gate finding covers out of the line review and the approach check (FND-5325); `RISKY_PREFIXES` as tiers; principles where lens has rules; typing; exempt and waive; the verdict rules and the approach check alongside the line review (FND-5313); `compute_facts` and the Regression and History lines (FND-5312), with `_whole_files` joining a file reviewed in parts back into one diff before its facts are computed; the skeptic pass, `SKEPTIC_SHARE` and the contested mark (FND-5332); `run`'s `sdk` and `sdk_note` (FND-5331); `run`'s `sdk_dir` and `sdk_head`, opening the SDK source against the reviewed head's lock, and `sdk_pins_block`, and `plan_bundles` packing the shipped code apart from tests past the cap, with `_cap_skips` naming the lines left unread (FND-5316); `unique_ids` across bundles before `merge_new`, and the mechanical box and scope trace from `Triage.withheld`, and the contested note's wording (FND-5316); the line review in two phases (`split_code_bundles`), `no_review_note`, `base_ref_output` and `base_checkout_note` (third replay); `skeptic_base` and `_drop_by_skeptic` (fourth replay). |
 | `__main__.py` | Names; no `approve` sub-command; the config directory default; `--principles-dir`; the `finalize` sub-command, and the crash handler calls it; the `sdk-ref` sub-command and `--sdk-source` (FND-5331), `sdk-ref` reading the pull request head's lock and writing that head, and `--sdk-head` (FND-5316); the `base-ref` sub-command and `--principles-root` (third replay); the `gate-ref`, `gate-base` and `gate-fact` sub-commands and `--gate-fact` (FND-5325); step outputs written through the repository's shared `.github/scripts/_gha.py` (`set_outputs`), which both reviewer checkouts of the workflow include. |
 | `__init__.py` | Docstring. |
-| `principles.py`, `typed.py`, `exempt.py`, `finalize.py`, `facts.py`, `skeptic.py`, `sdk_source.py`, `gate.py` | New here. |
+| `identity.py` | Each reviewer's own: its `Identity`, `trace` and `Layout`. |
+| `principles.py`, `exempt.py`, `finalize.py`, `facts.py`, `skeptic.py`, `sdk_source.py`, `gate.py` | New here. |
 | `gate_render.py` | New here, and not part of the engine: run only by the gate job's venv, it imports the conformance package (FND-5325). |
 | `approve.py`, `surface.py`, `rules.py` | Not here. |
 

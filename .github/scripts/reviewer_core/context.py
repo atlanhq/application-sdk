@@ -9,11 +9,12 @@ deterministically and within a token budget:
 - ``changed_functions``   the whole changed function, changed lines marked;
 - ``referenced_patterns`` repo symbols the change or the PR text names;
 - ``call_sites``          real call sites, followed through thin wrappers;
-- ``ranked_tests``        the tests most likely to matter, in order.
+- ``ranked_tests``        the tests most likely to matter, in order;
+- ``public_api``          which changed behaviour is public, and its reach.
 
-lens has a sixth, ``public_api``, which flags a changed symbol under
-``application_sdk/`` as public API. A connector app has no public Python API,
-so this fork has no such flag.
+``public_api`` applies only where the reviewed repo's source root is a public
+Python API (`Layout.public`: application-sdk's ``application_sdk/``). A
+connector app has none, so connector-reviewer never flags one.
 
 Nothing here calls a model; it reads the index and the PR-head text only.
 """
@@ -23,9 +24,10 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from .bundle import Layout
 from .diff import FileDiff
 from .index import Symbol
-from .tools import Workspace
+from .tooling import Workspace
 
 FN_MAX_LINES = 150  # per changed function
 BUNDLE_MAX_FN_LINES = 450  # all changed functions in one bundle
@@ -426,10 +428,45 @@ def ranked_tests(ws: Workspace, fd: FileDiff, names: list[str]) -> list[str]:
     return sorted(set(found), key=rank)[:TESTS_MAX]
 
 
+# ---- 6. public API ------------------------------------------------------------------
+
+
+def _public(s: Symbol, root: str) -> bool:
+    if not s.path.startswith(root):
+        return False
+    module_private = any(
+        part.startswith("_") and part != "__init__.py" for part in s.path.split("/")
+    )
+    return not module_private and not any(
+        p.startswith("_") for p in s.qualname.split(":")[-1].split(".")
+    )
+
+
+def public_api(s: Symbol, reach: Reach, layout: Layout) -> str:
+    """One line when a changed symbol is part of the public API, directly or
+    through the public wrappers it is reached by — so the approach check must
+    weigh the blast radius, and must say what it could not see. Empty where the
+    repo has no public Python API (`Layout.public`)."""
+    if not layout.public:
+        return ""
+    root = layout.source_root + "/"
+    if _public(s, root):
+        exposed = s.qualname.split(":")[-1]
+    else:
+        wrappers = [w for w in reach.via if not w.startswith("_")]
+        if not wrappers or s.path.startswith("tests/") or not s.path.startswith(root):
+            return ""
+        exposed = "/".join(wrappers) + f" (via {s.name})"
+    return (
+        f"PUBLIC API behaviour change: {exposed} — call sites in this repo: {reach.count()}. "
+        "Consumers in other repositories were NOT checked."
+    )
+
+
 # ---- the <context> block --------------------------------------------------------------
 
 
-def build(ws: Workspace, files: list[FileDiff], pr_text: str) -> str:
+def build(ws: Workspace, files: list[FileDiff], pr_text: str, layout: Layout) -> str:
     """The context block for a bundle."""
     out: list[str] = []
     for fd in files:
@@ -450,6 +487,9 @@ def build(ws: Workspace, files: list[FileDiff], pr_text: str) -> str:
             )
             for path, n, code in reach.sites:
                 out.append(f"    {path}:{n}  {code}")
+            line = public_api(s, reach, layout)
+            if line:
+                out.append(f"  ⚠ {line}")
     others = [p for p in ws.diffs if p not in {f.path for f in files}]
     if others:
         out.append(

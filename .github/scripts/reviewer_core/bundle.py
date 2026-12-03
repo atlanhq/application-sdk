@@ -5,9 +5,12 @@ and never varies between runs:
 
 - A PR that fits one bundle's budget (`max_files`, `max_diff_tokens`) is one
   bundle: the whole change in one context, the cheapest possible review.
-- Otherwise files cluster by their module directory — a test file joins the
-  cluster of the source it tests (`tests/unit/x/test_y.py` ↔ `x/y.py`) — and
-  clusters are packed into as few bundles as the limits allow.
+- Otherwise files cluster by their module directory in the reviewed repo's
+  layout (`Layout`) — a test file joins the cluster of the source it tests
+  (`tests/unit/x/test_y.py` ↔ `application_sdk/x/y.py` for lens, `app/x/y.py`
+  for a connector app); in a connector app the contract is one cluster, and so
+  are the root build files — and clusters are packed into as few bundles as
+  the limits allow.
 - No bundle passes `max_files` or `max_diff_tokens`, so no single sub-review
   can blow its context. A file whose diff alone is over `max_diff_tokens` is
   split at hunk boundaries into parts that fit, each a bundle file of its own
@@ -61,27 +64,56 @@ class Bundle:
         return sum(estimate_tokens(f.render()) for f in self.files)
 
 
-def _module_key(path: str) -> str:
+@dataclass(frozen=True)
+class Layout:
+    """Where a reviewed repo keeps its source, so a file can be clustered with
+    the files of its module."""
+
+    # The package directory a module path is taken under: `application_sdk`
+    # (lens) or `app` (a connector app).
+    source_root: str
+    # Directories of tests/ that name a tier or mirror the source root, not a module.
+    test_tiers: tuple[str, ...] = ("unit", "integration", "e2e", "functional")
+    # A directory reviewed as one cluster (a connector app's Pkl `contract`).
+    one_cluster: tuple[str, ...] = ()
+    # Root build files (`Dockerfile*`, `pyproject.toml`) cluster together.
+    build_cluster: bool = False
+    # The source root is a public Python API that other repositories import, so
+    # a changed public symbol under it is flagged (`context.public_api`).
+    public: bool = False
+
+
+_BUILD_KEY = "build"
+
+
+def _module_key(path: str, layout: Layout) -> str:
+    """The cluster a file belongs to, in the reviewed repo's layout."""
     p = PurePosixPath(path)
     parts = list(p.parts)
     if parts and parts[0] == "tests":
-        # tests/unit/storage/test_batch.py -> storage ; tests/test_x.py -> tests
-        rest = [
-            x
-            for x in parts[1:-1]
-            if x not in ("unit", "integration", "e2e", "functional")
-        ]
+        # tests/unit/extract/test_tables.py -> extract ; tests/unit/test_main.py -> main
+        rest = [x for x in parts[1:-1] if x not in layout.test_tiers]
         stem = p.stem.removeprefix("test_")
         return "/".join(rest) or stem
-    if parts and parts[0] == "application_sdk":
+    if parts and parts[0] == layout.source_root:
+        # app/extract/tables.py -> extract ; app/main.py -> main
         return "/".join(parts[1:-1]) or p.stem
+    if parts and parts[0] in layout.one_cluster:
+        return parts[0]
     if len(parts) >= 3 and parts[0] == ".github":
         return "/".join(parts[:2])
+    if (
+        layout.build_cluster
+        and len(parts) == 1
+        and (p.name.startswith("Dockerfile") or p.name == "pyproject.toml")
+    ):
+        return _BUILD_KEY
     return "/".join(parts[:-1]) or p.stem
 
 
 def group(
     files: list[FileDiff],
+    layout: Layout,
     *,
     max_files: int = 8,
     max_diff_tokens: int = 9000,
@@ -107,7 +139,7 @@ def group(
 
     by_key: dict[str, Bundle] = {}
     for f in (part for fd in files for part in _parts(fd, max_diff_tokens)):
-        key = _module_key(f.path)
+        key = _module_key(f.path, layout)
         by_key.setdefault(key, Bundle(key)).files.append(f)
 
     clusters: list[Bundle] = []

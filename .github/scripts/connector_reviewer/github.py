@@ -14,7 +14,7 @@ import urllib.parse
 import urllib.request
 from typing import Any, cast
 
-from .typed import EMPTY, objects
+from reviewer_core.typed import EMPTY, objects
 
 API = "https://api.github.com"
 STATUS_CONTEXT = "connector-reviewer"

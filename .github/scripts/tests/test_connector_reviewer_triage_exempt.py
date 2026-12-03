@@ -44,25 +44,25 @@ from connector_reviewer import exempt as exempt_mod
 from connector_reviewer import report as report_mod
 from connector_reviewer import review as review_mod
 from connector_reviewer.config import load_config
-from connector_reviewer.diff import (
-    anchor,
-    in_removed_lines,
-    parse_unified_diff,
-)
 from connector_reviewer.findings import Finding
 from connector_reviewer.github import GitHub, GitHubError
-from connector_reviewer.index import build_index
 from connector_reviewer.principles import (
     PrincipleSet,
 )
 from connector_reviewer.review import (
     run,
 )
-from connector_reviewer.select import select_files
 from connector_reviewer.tools import (
     Workspace,
 )
-from connector_reviewer.triage import ast_identical, triage
+from reviewer_core.diff import (
+    anchor,
+    in_removed_lines,
+    parse_unified_diff,
+)
+from reviewer_core.index import build_index
+from reviewer_core.select import select_files
+from reviewer_core.triage import ast_identical, triage
 
 # ---- triage: mechanical change never reaches the model ------------------------------------------------------
 

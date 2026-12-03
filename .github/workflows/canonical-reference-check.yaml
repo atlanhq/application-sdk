@@ -12,6 +12,12 @@ name: Canonical reference check
 # required check: a red run means a reference app moved and the citing rule's
 # `canonical_reference` needs re-pointing, not that the PR is wrong.
 #
+# A PR that changes application_sdk/ runs only the claims about this repo
+# (`--sdk-only`, no app checkout): a cited SDK symbol it deletes or renames
+# fails here, where the PR can re-point the rule, instead of turning the
+# nightly red after merge (FND-5721). App drift stays a nightly concern, so an
+# SDK PR never goes red because a reference app moved.
+#
 # All three apps are public, so the default token reads them; checkout keeps
 # no credentials, and the job has read-only contents permission.
 
@@ -23,13 +29,60 @@ on:
       - packages/conformance/conformance/suite/rules/**
       - packages/conformance/conformance/tools/verify_canonical_references.py
       - .github/workflows/canonical-reference-check.yaml
+      - application_sdk/**
+      - contract-toolkit/**
 
 permissions:
   contents: read
 
 jobs:
+  # On a PR, whether it touches what the full check reads (a rule, the
+  # verifier, this file) or only the SDK, which the SDK-only job covers.
+  changes:
+    name: Detect changes
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      pull-requests: read
+    outputs:
+      references: ${{ steps.filter.outputs.references }}
+    steps:
+      - uses: dorny/paths-filter@ceb8a2b8f2d89434be7ff52d3de7ec3738c5cc9d # v4
+        id: filter
+        with:
+          filters: |
+            references:
+              - 'packages/conformance/conformance/suite/rules/**'
+              - 'packages/conformance/conformance/tools/verify_canonical_references.py'
+              - '.github/workflows/canonical-reference-check.yaml'
+
+  verify-sdk:
+    name: Verify canonical references (SDK claims)
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          version: "0.13.10"
+
+      - name: Verify every cited application_sdk path, module and symbol exists
+        working-directory: packages/conformance
+        run: |
+          set -euo pipefail
+          uv run --frozen python -m conformance.tools.verify_canonical_references \
+            --sdk-root "$GITHUB_WORKSPACE" --sdk-only
+
   verify:
     name: Verify canonical references
+    needs: changes
+    # `changes` is skipped off a PR; !cancelled() keeps that from skipping this.
+    if: ${{ !cancelled() && (github.event_name != 'pull_request' || needs.changes.outputs.references == 'true') }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -62,6 +115,7 @@ jobs:
       - name: Verify every cited path, line span and symbol exists
         working-directory: packages/conformance
         run: |
+          set -euo pipefail
           uv run --frozen python -m conformance.tools.verify_canonical_references \
             --sdk-root "$GITHUB_WORKSPACE" \
             --app "atlan-openapi-app=$GITHUB_WORKSPACE/.refs/atlan-openapi-app" \

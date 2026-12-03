@@ -279,7 +279,6 @@ PERMISSIONS: dict[Key, dict[str, str]] = {
         "checks": "write",
         "contents": "read",
     },
-    ("trivy-container.yaml", "build", "app-token"): {"contents": "read"},
     ("update-fleet-dashboards.yaml", "fleet-dashboards", "app-token"): {
         "actions": "read",
         "contents": "read",
