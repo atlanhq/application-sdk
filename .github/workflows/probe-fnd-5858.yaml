@@ -1,0 +1,26 @@
+# Throwaway probe for FND-5858. Never merged; the PR carrying it is closed.
+name: Probe FND-5858 AE filter
+
+on:
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        cloud: [aws, azure, gcp]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Probe
+        env:
+          E2E_TENANT_MATRIX_JSON: ${{ secrets.E2E_TENANT_MATRIX_JSON }}
+          E2E_CLOUD: ${{ matrix.cloud }}
+        run: uv run --frozen --no-dev python .github/scripts/probe_fnd5858_ae_filter.py
