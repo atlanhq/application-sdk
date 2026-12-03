@@ -1222,6 +1222,33 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
     :attr:`preflight_gate_mode` decides that one. Assign it without an
     annotation (``preflight_warmup_mode = PreflightGateMode.HARD``)."""
 
+    one_workflow_per_connection: ClassVar[Mapping[str, str]] = types.MappingProxyType(
+        {}
+    )
+    """Entrypoints that refuse a second published workflow on one connection.
+
+    Maps an entrypoint name to the automation engine's name for this app
+    (``{"miner": "databricks-miner"}``); the two names can differ. Empty
+    (default) is off: no check and no call to the engine.
+
+    Why: two published workflows of the same app on one connection share that
+    connection's saved state (for example a miner's current-state file) and
+    corrupt it when they save at the same time. For a listed entrypoint the
+    preflight gate lists the connection's other published workflows of the app
+    and blocks the run if there is one, **in every** :attr:`preflight_gate_mode`
+    (it guards data, not source readiness). If the engine cannot be read, the
+    gate retries and blocks on its final attempt rather than failing open.
+
+    Per entrypoint, not per app, so a run whose stages are separate gated
+    entrypoints walks the engine's workflow list once. Skipped on a
+    self-deployed runtime, where the engine is unreachable, and for a run that
+    names no connection.
+
+    The setup dialog's check is not covered: its input carries neither a slug
+    nor a connection name. An app that wants a dialog row calls
+    :func:`application_sdk.common.published_workflows.other_published_workflows`
+    from its handler."""
+
     preflight_verify_storage: ClassVar[bool] = False
     """Also verify the run's artifact object store(s) in the preflight gate.
 

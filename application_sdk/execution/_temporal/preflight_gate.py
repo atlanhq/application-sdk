@@ -38,7 +38,7 @@ from __future__ import annotations
 import asyncio
 import time
 import warnings
-from collections.abc import Awaitable, Callable, Iterable, Iterator
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
@@ -57,6 +57,7 @@ from application_sdk.infrastructure.credential_vault import (
 from application_sdk.infrastructure.secrets import SecretNotFoundError
 
 with workflow.unsafe.imports_passed_through():
+    from application_sdk.common.published_workflows import other_published_workflows
     from application_sdk.constants import (
         APP_ID,
         APPLICATION_VERSION,
@@ -1439,6 +1440,32 @@ def _unidentifiable_connection(snapshot: dict[str, Any]) -> PreflightOutput | No
     )
 
 
+ONE_WORKFLOW_CHECK_NAME = "one_workflow_per_connection"
+
+
+def _one_workflow_block(error: AppError) -> PreflightOutput:
+    """The block verdict for ``App.one_workflow_per_connection``.
+
+    Carries either the duplicate finding (:class:`PreconditionError`) or the
+    failure to look (:class:`DependencyUnavailableError`) as the one failed
+    check, the same shape :func:`_unidentifiable_connection` returns.
+    """
+    details = error.to_failure_details()
+    return PreflightOutput(
+        status=PreflightStatus.NOT_READY,
+        checks=[
+            PreflightCheck(
+                name=ONE_WORKFLOW_CHECK_NAME,
+                passed=False,
+                message=details.message,
+                error=details,
+            )
+        ],
+        message=details.message,
+        error=details,
+    )
+
+
 def _build_block_error(
     result: PreflightOutput, app_name: str, attempt: int
 ) -> ApplicationError:
@@ -2128,6 +2155,7 @@ def build_preflight_gate_activity(
     budget_seconds: float = GATE_TIMEOUT_DEFAULT_SECONDS,
     attempts: int = GATE_ATTEMPTS_DEFAULT,
     verify_storage: bool = False,
+    one_workflow_per_connection: Mapping[str, str] | None = None,
     enforce: bool | None = None,
 ) -> Callable[..., Awaitable[Any]]:
     """Build the injected preflight-gate activity (``{app}:preflight``).
@@ -2142,6 +2170,13 @@ def build_preflight_gate_activity(
     ``verify_storage`` is the per-app opt-in (``App.preflight_verify_storage``)
     to also probe the run's artifact object store(s) after the handler's source
     verdict — see :func:`_append_storage_checks`.
+
+    ``one_workflow_per_connection`` is ``App.one_workflow_per_connection``: the
+    entrypoints that refuse a second published workflow of the same app on the
+    run's connection, mapped to the automation engine's name for the app. Unlike
+    ``mode`` it blocks in every posture, and a failed look at the engine blocks
+    on the final attempt instead of failing open: the check guards the
+    connection's saved state from corruption, not the source's readiness.
 
     Registered unconditionally by the worker (independent of the SDR opt-out)
     because the gate is mandatory. Binds the same per-invocation handler context
@@ -2374,6 +2409,88 @@ def build_preflight_gate_activity(
 
         started = time.monotonic()
         budget = _effective_budget(budget_seconds)
+
+        async def _refuse_duplicate_workflow() -> None:
+            """Block when another workflow of this app is published on the connection.
+
+            Only for an entrypoint the app opted in, on a run that names a
+            connection, off a self-deployed runtime (the automation engine is
+            unreachable there). Blocks in every mode, like an unidentifiable
+            connection. A failed look is retried and, on the final attempt,
+            blocks too rather than failing open: two workflows saving the same
+            state corrupt it, so "could not check" must not read as "no
+            duplicates".
+            """
+            ae_app_name = (one_workflow_per_connection or {}).get(
+                input.entrypoint or ""
+            )
+            if not ae_app_name:
+                return
+            qualified_name = raw_connection_qualified_name(input.extraction_snapshot)
+            if not qualified_name:
+                return
+            infra = get_infrastructure()
+            if infra is not None and not infra.single_store:
+                logger.debug(
+                    "one_workflow_per_connection skipped: self-deployed runtime "
+                    "app_name=%s entrypoint=%s",
+                    app_name,
+                    entry,
+                )
+                return
+            error: AppError
+            try:
+                # Half the budget at most: a walk that outlives the activity's
+                # start-to-close ends the frame, which soft mode fails open.
+                others = await asyncio.wait_for(
+                    other_published_workflows(
+                        qualified_name,
+                        ae_app_name,
+                        exclude_slug=input.workflow_slug or None,
+                    ),
+                    timeout=budget / 2,
+                )
+            except (DependencyUnavailableError, TimeoutError) as e:
+                if not _is_final_attempt(attempts):
+                    raise _plumbing_error(e, app_name, _current_attempt()) from e
+                error = DependencyUnavailableError(
+                    message=(
+                        "Could not check whether another workflow of this app is "
+                        "published on this connection, so the run cannot start "
+                        "safely. Try again."
+                    ),
+                    service="automation_engine",
+                    cause=e,
+                )
+            else:
+                # Without our own slug the walk cannot leave our workflow out,
+                # so one match is ourselves.
+                if not input.workflow_slug:
+                    others = others if len(others) > 1 else []
+                if not others:
+                    return
+                error = PreconditionError(
+                    message=(
+                        "Another workflow of this app is published on this "
+                        f"connection ({', '.join(sorted(others))}). They share the "
+                        "connection's saved state and corrupt it when they run "
+                        "together. Keep one and delete the others."
+                    ),
+                    resource="workflow",
+                )
+            verdict = _one_workflow_block(error)
+            block_error = _build_block_error(verdict, app_name, _current_attempt())
+            _emit_outcome(
+                PreflightRowOutcome.BLOCKED,
+                block_error.details[0].code,
+                verdict,
+                PreflightClassification.VERDICT,
+                primary=block_error.details[0],
+                audience=block_error.details[0].audience.value,
+                exc_info=block_error,
+            )
+            raise block_error
+
         # What the outcome row reports of tiers and the warmup, both decided by
         # the workflow. A run whose probe reported READY sends neither, so its
         # row is exactly the row it always was.
@@ -2429,6 +2546,8 @@ def build_preflight_gate_activity(
                     exc_info=block_error,
                 )
                 raise block_error
+
+            await _refuse_duplicate_workflow()
 
             # Resolve inside the activity (the workflow forwarded only references),
             # under the same deadline the handler gets: a hung vault must end at
