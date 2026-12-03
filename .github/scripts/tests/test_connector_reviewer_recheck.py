@@ -47,16 +47,9 @@ from connector_reviewer import event as event_mod
 from connector_reviewer import findings as findings_mod
 from connector_reviewer import review as review_mod
 from connector_reviewer.config import Config
-from connector_reviewer.diff import (
-    parse_unified_diff,
-)
 from connector_reviewer.findings import Finding, PRState
 from connector_reviewer.github import GitHub
-from connector_reviewer.index import build_index
-from connector_reviewer.llm import (
-    Client,
-    Ledger,
-)
+from connector_reviewer.identity import IDENTITY
 from connector_reviewer.review import (
     SUMMARY_MARKER,
     RunResult,
@@ -64,6 +57,14 @@ from connector_reviewer.review import (
 )
 from connector_reviewer.tools import (
     Workspace,
+)
+from reviewer_core.diff import (
+    parse_unified_diff,
+)
+from reviewer_core.index import build_index
+from reviewer_core.llm import (
+    Client,
+    Ledger,
 )
 
 # ---- /review recheck ----------------------------------------------------------------------
@@ -717,6 +718,7 @@ def _check_new(repo: Path, transport, findings: list[Finding], cap: float = 1.0)
     ws, _ = _ws(repo)
     res = RunResult("reviewed")
     client = Client(
+        identity=IDENTITY,
         model="m",
         price=PRICE,
         ledger=Ledger(cap_usd=cap),

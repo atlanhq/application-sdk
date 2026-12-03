@@ -15,7 +15,8 @@ from __future__ import annotations
 
 import re
 
-from .diff import FileDiff
+from reviewer_core.diff import FileDiff
+
 from .rules import glob_match
 
 # Dockerfiles and dependency manifests/lockfiles (`docs/standards/build-security.md`).

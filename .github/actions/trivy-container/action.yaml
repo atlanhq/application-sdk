@@ -73,9 +73,10 @@ runs:
     # whose bundled Trivy reports no OS findings on the Chainguard base that
     # application-sdk's own Dockerfile builds from (FND-4904).
     #
-    # Inline rather than `uses:` that composite because this action also runs
-    # in connector repos (trivy-container.yaml), where `./.github/actions/...`
-    # names the connector's tree. test_trivy_image_scan.py holds the
+    # Inline rather than `uses:` that composite because this action used to
+    # run in connector repos too (the retired trivy-container.yaml reusable),
+    # where `./.github/actions/...` names the connector's tree. It now runs only
+    # in this repo's pull_request.yaml. test_trivy_image_scan.py holds the
     # setup-trivy SHA and the version below to trivy-image-scan's.
     - name: Install Trivy CLI
       uses: aquasecurity/setup-trivy@81e514348e19b6112ce2a7e3ecbafe19c1e1f567 # v0.3.1
@@ -100,8 +101,8 @@ runs:
         restore-keys: trivy-db-${{ runner.os }}-
 
     # skip-files applies to the JSON report too, not only to the SARIF copy as
-    # it used to: trivy-container.yaml gates on this report, so a skipped path
-    # that still gated was the opposite of what the input says.
+    # it used to, so the table, the SARIF and the fail step below all leave out
+    # the same paths.
     - name: Run Trivy scan (JSON)
       id: scan
       shell: bash

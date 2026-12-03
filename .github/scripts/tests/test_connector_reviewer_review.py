@@ -40,14 +40,8 @@ from connector_reviewer import event as event_mod
 from connector_reviewer import findings as findings_mod
 from connector_reviewer import review as review_mod
 from connector_reviewer.config import Config
-from connector_reviewer.diff import (
-    parse_unified_diff,
-)
 from connector_reviewer.findings import Finding, PRState, merge_new
-from connector_reviewer.llm import (
-    Client,
-    Ledger,
-)
+from connector_reviewer.identity import IDENTITY
 from connector_reviewer.principles import (
     PrincipleSet,
 )
@@ -58,6 +52,13 @@ from connector_reviewer.review import (
     render_summary,
     run,
     verdict_status,
+)
+from reviewer_core.diff import (
+    parse_unified_diff,
+)
+from reviewer_core.llm import (
+    Client,
+    Ledger,
 )
 
 # ---- findings & state ------------------------------------------------------------------------------
@@ -585,7 +586,13 @@ def test_nits_are_capped_in_code_and_higher_levels_are_all_kept(repo: Path):
         ),
         response([tool_call("approve_all_comments", {})]),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client, ws, bundle, PrincipleSet(), {}, [], agent_mod.AgentLimits(max_nits=3)
     )

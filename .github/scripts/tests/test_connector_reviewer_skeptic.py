@@ -34,11 +34,7 @@ from connector_reviewer import prompts as prompts_mod
 from connector_reviewer import report as report_mod
 from connector_reviewer import review as review_mod
 from connector_reviewer.config import load_config, validate
-from connector_reviewer.diff import (
-    parse_unified_diff,
-)
 from connector_reviewer.findings import Finding, PRState
-from connector_reviewer.index import build_index
 from connector_reviewer.review import (
     RunResult,
     run,
@@ -47,6 +43,10 @@ from connector_reviewer.tools import (
     COMMENT_ITEM,
     Workspace,
 )
+from reviewer_core.diff import (
+    parse_unified_diff,
+)
+from reviewer_core.index import build_index
 
 # ---- the skeptic pass on new blocking findings (FND-5332) -------------------------------------------
 

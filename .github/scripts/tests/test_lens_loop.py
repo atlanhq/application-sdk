@@ -26,22 +26,11 @@ from _lens_support import (
 )
 from lens import agent as agent_mod
 from lens import approve as approve_mod
-from lens import context as lens_context
 from lens import review as review_mod
-from lens import select as select_mod
-from lens.bundle import group
 from lens.config import load_config
-from lens.diff import (
-    parse_unified_diff,
-)
 from lens.findings import Finding, PRState
 from lens.github import GitHub
-from lens.holistic import build_input
-from lens.index import build_index
-from lens.llm import (
-    Client,
-    Ledger,
-)
+from lens.identity import IDENTITY, LAYOUT
 from lens.review import (
     SUMMARY_MARKER,
     RunResult,
@@ -51,6 +40,18 @@ from lens.review import (
 from lens.rules import RuleSet, load_rules
 from lens.tools import (
     Workspace,
+)
+from reviewer_core import context as lens_context
+from reviewer_core import select as select_mod
+from reviewer_core.bundle import group
+from reviewer_core.diff import (
+    parse_unified_diff,
+)
+from reviewer_core.holistic import build_input
+from reviewer_core.index import build_index
+from reviewer_core.llm import (
+    Client,
+    Ledger,
 )
 
 # ---- context: what the reviewer is shown (the #3987 audit) ---------------------------------------------------
@@ -137,7 +138,7 @@ def test_the_whole_changed_function_is_shown_with_changed_lines_marked(
     logger_repo: Path,
 ):
     ws, files = _logger_ws(logger_repo)
-    block, _ = lens_context.build(ws, files, "")
+    block = lens_context.build(ws, files, "", LAYOUT)
     fn = block.split("<changed_functions>", 1)[1]
     # The leftover same-pattern line (unchanged, outside the hunk) is now in view...
     assert 'self._backend().debug("probe failed", exc_info=True)' in fn
@@ -149,16 +150,15 @@ def test_calls_are_followed_through_thin_wrappers_and_flag_the_public_api(
     logger_repo: Path,
 ):
     ws, files = _logger_ws(logger_repo)
-    block, api = lens_context.build(ws, files, "")
+    block = lens_context.build(ws, files, "", LAYOUT)
     assert "via info/error" in block
     assert (
         'application_sdk/storage/user.py:4  log.info("uploading {name}", name="x")'
         in block
     )
-    assert api and api[0].startswith(
-        "PUBLIC API behaviour change: info/error (via _log)"
-    )
-    assert "Consumers in other repositories were NOT checked" in api[0]
+    [api] = [ln for ln in block.splitlines() if "PUBLIC API" in ln]
+    assert api.startswith("  ⚠ PUBLIC API behaviour change: info/error (via _log)")
+    assert "Consumers in other repositories were NOT checked" in api
 
 
 def test_tests_are_ranked_unit_before_integration(logger_repo: Path):
@@ -172,8 +172,8 @@ def test_tests_are_ranked_unit_before_integration(logger_repo: Path):
 
 def test_code_the_pr_says_it_follows_is_included(logger_repo: Path):
     ws, files = _logger_ws(logger_repo)
-    block, _ = lens_context.build(
-        ws, files, "This matches the existing PatternAdapter behaviour."
+    block = lens_context.build(
+        ws, files, "This matches the existing PatternAdapter behaviour.", LAYOUT
     )
     assert (
         '<pattern name="PatternAdapter" path="application_sdk/app/adaptor.py"' in block
@@ -185,7 +185,7 @@ def test_an_incomplete_fix_on_unchanged_code_is_a_capped_low_suggestion(
     logger_repo: Path,
 ):
     ws, files = _logger_ws(logger_repo)
-    bundle = group(files)[0]
+    bundle = group(files, LAYOUT)[0]
     leftover = {
         "path": "application_sdk/app/safelog.py",
         "existing_code": '            self._backend().debug("probe failed", exc_info=True)',
@@ -235,7 +235,9 @@ def test_test_only_findings_are_capped_at_low_unless_security():
 
 def test_the_approach_check_is_told_about_public_api_changes(logger_repo: Path):
     ws, files = _logger_ws(logger_repo)
-    text = build_input(ws, files, {"title": "t", "body": "b"}, max_input_tokens=6000)
+    text = build_input(
+        ws, files, {"title": "t", "body": "b"}, max_input_tokens=6000, layout=LAYOUT
+    )
     assert "<public_api>" in text and "info/error (via _log)" in text
 
 
@@ -547,7 +549,13 @@ def test_verify_checks_every_open_finding_in_batches(repo: Path):
             [tool_call("verdicts", {"items": [{"id": fs[24].id, "status": "fixed"}]})]
         ),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     fixed = review_mod._verify(client, ws, fs, "--- a.py\n@@ -1 +1 @@").fixed
     assert fixed == [fs[0].id, fs[24].id]
     assert len(script.requests) == 2  # 20 + 5
@@ -741,7 +749,13 @@ def test_a_loop_with_no_answer_gets_one_retry_that_asks_for_the_answer(repo: Pat
         response(content="still fine"),
         response([tool_call("task_done", {"state": "DONE"})]),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client, ws, bundle, RuleSet([], {}), {}, [], agent_mod.AgentLimits(plan=0)
     )
@@ -760,7 +774,13 @@ def test_a_loop_with_no_answer_gets_one_retry_that_asks_for_the_answer(repo: Pat
 def test_task_done_alone_is_an_answer_and_is_not_retried(repo: Path):
     ws, bundle = _ws(repo)
     script = Script(response([tool_call("task_done", {"state": "DONE"})]))
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client, ws, bundle, RuleSet([], {}), {}, [], agent_mod.AgentLimits(plan=0)
     )
@@ -834,7 +854,13 @@ def test_an_unanswered_bundle_within_its_share_is_retried(repo: Path):
         response(content="still fine"),
         response([tool_call("task_done", {"state": "DONE"})]),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client,
         ws,
@@ -850,7 +876,7 @@ def test_an_unanswered_bundle_within_its_share_is_retried(repo: Path):
 
 def test_the_no_review_note_says_why_no_retry_was_made():
     b = agent_mod.BundleResult("change", unanswered=True)
-    bundles = group([])
+    bundles = group([], LAYOUT)
     assert "budget share was spent" in review_mod.no_review_note(b, bundles, "/lens")
     b.retried = True
     assert "nor one retry" in review_mod.no_review_note(b, bundles, "/lens")

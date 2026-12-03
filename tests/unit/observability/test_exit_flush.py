@@ -98,6 +98,51 @@ def test_logging_one_liner_exits_cleanly(tmp_path: Path) -> None:
     _assert_clean_exit(output)
 
 
+_LATE_LINES = 300
+
+# The handler is registered before console_sink is imported, and atexit runs
+# handlers last-in first-out, so it runs after the console writer's own exit
+# handler: every record it logs arrives after that handler returned. Each
+# write sleeps 1 ms before it reaches stdout, so writing them all takes far
+# longer than the interpreter takes to finalize once the handler returns.
+_LATE_WRITER = f"""\
+import atexit, sys, threading, time
+
+class SlowStdout:
+    def write(self, text):
+        time.sleep(0.001)
+        return sys.stdout.write(text)
+
+    def flush(self):
+        sys.stdout.flush()
+
+def late_logger():
+    def emit():
+        for i in range({_LATE_LINES}):
+            sink(f"late {{i}}\\n")
+    thread = threading.Thread(target=emit)
+    thread.start()
+    thread.join()
+
+atexit.register(late_logger)
+from application_sdk.observability.console_sink import console_writer
+sink = console_writer.sink(SlowStdout())
+sink("early\\n")
+"""
+
+
+def test_console_records_logged_from_a_thread_during_atexit(tmp_path: Path) -> None:
+    """A record queued after the console writer's exit handler used to be
+    written by the daemon writer while the interpreter finalized. Frozen
+    inside ``stdout.write``, it held the stream's lock, and the final flush
+    aborted the process: ``Fatal Python error: _enter_buffered_busy``, exit
+    134, or else the lines were lost (FND-5722)."""
+    output = _run(_LATE_WRITER, tmp_path, {})
+    _assert_clean_exit(output)
+    late = [line for line in output.splitlines() if line.startswith("late ")]
+    assert len(late) == _LATE_LINES
+
+
 def test_final_batch_reaches_the_store(tmp_path: Path) -> None:
     """With a sink and a resolvable store, the last batch is uploaded at exit.
 

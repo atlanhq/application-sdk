@@ -74,7 +74,7 @@ From `.github/scripts/vuln_triage/classify.py`:
 
 ## Gate behaviour
 
-The Trivy gate in `.github/workflows/trivy-container.yaml` sparse-checks out `.security/` from `atlanhq/application-sdk@main` at runtime, so all connector repos always use the latest centralized allowlist without any local changes required.
+The Trivy gate in `.github/workflows/build-and-scan.yaml` sparse-checks out `.security/` from `atlanhq/application-sdk@main` at runtime, so all connector repos always use the latest centralized allowlist without any local changes required.
 
 | Finding state | Gate outcome |
 |---|---|

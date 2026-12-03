@@ -41,14 +41,8 @@ from connector_reviewer import findings as findings_mod
 from connector_reviewer import prompts as prompts_mod
 from connector_reviewer import review as review_mod
 from connector_reviewer.advisory import glob_match
-from connector_reviewer.diff import (
-    parse_unified_diff,
-)
 from connector_reviewer.findings import Finding, PRState
-from connector_reviewer.llm import (
-    Client,
-    Ledger,
-)
+from connector_reviewer.identity import IDENTITY
 from connector_reviewer.principles import (
     Principle,
     PrinciplesError,
@@ -64,6 +58,13 @@ from connector_reviewer.review import (
 )
 from connector_reviewer.tools import (
     COMMENT_ITEM,
+)
+from reviewer_core.diff import (
+    parse_unified_diff,
+)
+from reviewer_core.llm import (
+    Client,
+    Ledger,
 )
 
 # ---- principles ---------------------------------------------------------------------------
@@ -1269,7 +1270,13 @@ def test_the_line_review_drops_uncited_findings_before_the_fact_check(repo: Path
         ),
         response([tool_call("approve_all_comments", {})]),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client, ws, bundle, principles_of(repo), {}, [], agent_mod.AgentLimits()
     )

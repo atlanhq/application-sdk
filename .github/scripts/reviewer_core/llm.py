@@ -1,4 +1,4 @@
-"""The one way connector-reviewer talks to a model: Atlan Model Gateway's OpenAI-compatible
+"""The one way a reviewer talks to a model: Atlan Model Gateway's OpenAI-compatible
 `/v1/responses` (or `/v1/chat/completions`), with the spend cap enforced here in code.
 
 Every call is priced BEFORE it is sent (prompt upper bound × input price +
@@ -28,6 +28,7 @@ import urllib.request
 from dataclasses import dataclass, field
 from typing import Any, cast
 
+from .identity import Identity
 from .typed import EMPTY
 
 
@@ -40,14 +41,14 @@ class BudgetExhausted(LLMError):
 
 
 class FatalRequestError(LLMError):
-    """connector-reviewer sent something the gateway will always refuse (bad key, alias,
+    """The reviewer sent something the gateway will always refuse (bad key, alias,
     request shape or size). The whole run stops; nothing is retried."""
 
 
 class ContentRejected(FatalRequestError):
     """The model provider refused THIS request's content (gateway reason
     `provider_rejected`). Deterministic: the same prompt is refused again, so it
-    is never retried. But it is about this prompt, not connector-reviewer's request shape, so
+    is never retried. But it is about this prompt, not the reviewer's request shape, so
     unlike its parent it does not stop the run: the other bundles still review.
 
     Carries what is safe to report about the refused request (its size and the
@@ -100,9 +101,8 @@ def redact(text: str) -> str:
 
 # Cloudflare in front of the gateway bans known script signatures, Python's
 # default "Python-urllib/3.x" among them (error 1010, seen on the first live
-# runs: every call 403'd while curl from a laptop worked). Every request connector-reviewer
-# makes to the gateway carries this instead.
-USER_AGENT = "connector-reviewer/1.0 (+https://github.com/atlanhq/application-sdk)"
+# runs: every call 403'd while curl from a laptop worked). Every request a reviewer
+# makes to the gateway carries its own `Identity.user_agent` instead.
 
 
 def prompt_view(messages: list[dict[str, Any]]) -> list[dict[str, Any]]:
@@ -443,6 +443,7 @@ class Client:
     def __init__(
         self,
         *,
+        identity: Identity,
         model: str,
         price: Price,
         ledger: Ledger,
@@ -457,13 +458,14 @@ class Client:
         transport: Any = None,
         meta_transport: Any = None,
     ) -> None:
+        self.identity = identity
         self.model = model
         self.price = price
         self.ledger = ledger
         self.base_url = (
             base_url or os.environ.get("MODEL_GATEWAY_BASE_URL") or ""
         ).rstrip("/")
-        self.api_key = api_key or os.environ.get("CONNECTOR_REVIEWER_GATEWAY_KEY") or ""
+        self.api_key = api_key or os.environ.get(identity.gateway_key_env) or ""
         register_secret(self.api_key)
         self.timeout_s = timeout_s
         self.max_retries = max_retries
@@ -528,7 +530,8 @@ class Client:
     def _root(self) -> str:
         if not self.base_url or not self.api_key:
             raise LLMError(
-                "Model Gateway is not configured: set MODEL_GATEWAY_BASE_URL and CONNECTOR_REVIEWER_GATEWAY_KEY."
+                "Model Gateway is not configured: set MODEL_GATEWAY_BASE_URL and "
+                f"{self.identity.gateway_key_env}."
             )
         return self.base_url.removesuffix("/v1")
 
@@ -540,7 +543,7 @@ class Client:
             headers={
                 "Content-Type": "application/json",
                 "Authorization": f"Bearer {self.api_key}",
-                "User-Agent": USER_AGENT,
+                "User-Agent": self.identity.user_agent,
             },
             method="POST",
         )
@@ -579,7 +582,7 @@ class Client:
             url,
             headers={
                 "Authorization": f"Bearer {self.api_key}",
-                "User-Agent": USER_AGENT,
+                "User-Agent": self.identity.user_agent,
             },
         )
         try:
@@ -616,7 +619,7 @@ class Client:
         Uses only the gateway's metadata endpoints — no completion, no tokens.
         A check the gateway cannot answer (route missing, no permission) is
         skipped rather than failed: preflight exists to avoid wasted requests,
-        not to add a new way for connector-reviewer to break.
+        not to add a new way for a review to break.
 
         Only a 401 means the key itself is bad. A 403 on a METADATA route means
         this key may not call that route (keys can be scoped to the
@@ -943,7 +946,7 @@ class Client:
                 self.log(event)
             except Exception:  # noqa: BLE001 - a logging sink must never break a review
                 print(
-                    "connector-reviewer: (a call-log line could not be written)",
+                    f"{self.identity.name}: (a call-log line could not be written)",
                     file=sys.stderr,
                 )
 
@@ -1126,7 +1129,7 @@ class Client:
                 self.stop_reason = f"{stage}: HTTP {status}"
                 self._trip()
                 raise FatalRequestError(
-                    f"{stage}: {last} — stopping the run (a request connector-reviewer got wrong; retrying cannot help)"
+                    f"{stage}: {last} — stopping the run (a request {self.identity.name} got wrong; retrying cannot help)"
                 )
             retryable = status == 0 or status == 429 or status >= 500
             # A cut stream, a timeout or a 5xx can come after the provider has
