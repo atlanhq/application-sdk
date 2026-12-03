@@ -44,7 +44,8 @@ An entrypoint with an `events {}` block is never submitted in production:
 Automation Engine starts a run of it when a matching event arrives. A submitted
 suite runs the entrypoint's code but not the trigger, so a wrong topic or filter
 rule passes. `EventStartedE2ETest` does the upstream action instead and adopts
-the run it causes; polling, Atlas reads, grading and teardown are unchanged.
+the run it causes. It reuses the base lifecycle, with the event-specific grading
+and teardown described below.
 
 - Declare `connector_short_name`, `trigger_entrypoint` and `required_dag_nodes`,
   and override `async def send_event()` with the real action: `post_event(path,
