@@ -2463,10 +2463,8 @@ def build_preflight_gate_activity(
                     cause=e,
                 )
             else:
-                # Without our own slug the walk cannot leave our workflow out,
-                # so one match is ourselves.
-                if not input.workflow_slug:
-                    others = others if len(others) > 1 else []
+                # A run with no slug was not dispatched by the engine, so it is
+                # no published workflow and every match is another one.
                 if not others:
                     return
                 error = PreconditionError(

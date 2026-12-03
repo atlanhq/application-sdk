@@ -7,6 +7,7 @@ one connection's state corrupt it.
 
 from __future__ import annotations
 
+import asyncio
 from datetime import timedelta
 from typing import Any
 from unittest import mock
@@ -150,18 +151,13 @@ class TestAnotherWorkflowBlocks:
         assert result.status is PreflightStatus.READY
         handler.preflight_check.assert_awaited_once()
 
-    async def test_without_a_slug_one_match_is_ourselves(self) -> None:
+    async def test_without_a_slug_a_single_match_is_another_workflow(self) -> None:
         handler = _handler()
-        walk = mock.AsyncMock(return_value=[_OWN])
-        with _run(walk):
+        walk = mock.AsyncMock(return_value=[_OTHER])
+        with _run(walk), pytest.raises(ApplicationError):
             await _gate(handler, PreflightGateMode.SOFT)(_input(slug=""))
         walk.assert_awaited_once_with(_QN, "example-miner", exclude_slug=None)
-        handler.preflight_check.assert_awaited_once()
-
-    async def test_without_a_slug_two_matches_block(self) -> None:
-        walk = mock.AsyncMock(return_value=[_OWN, _OTHER])
-        with _run(walk), pytest.raises(ApplicationError):
-            await _gate(_handler(), PreflightGateMode.SOFT)(_input(slug=""))
+        handler.preflight_check.assert_not_called()
 
 
 class TestTheCheckIsSkipped:
@@ -227,13 +223,23 @@ class TestAFailedLookDoesNotFailOpen:
         self,
     ) -> None:
         async def _hang(*_: Any, **__: Any) -> list[str]:
-            raise TimeoutError
+            await asyncio.sleep(60)
+            return []
 
+        # A 1s budget caps the walk at 0.5s; without the cap this sleeps a minute.
+        gate = build_preflight_gate_activity(
+            _handler(),
+            app_name="myapp",
+            mode=PreflightGateMode.SOFT,
+            budget_seconds=1,
+            attempts=2,
+            one_workflow_per_connection=_MAPPING,
+        )
         with (
-            _run(mock.AsyncMock(side_effect=_hang)),
+            _run(mock.AsyncMock(side_effect=_hang), attempt=2),
             pytest.raises(ApplicationError) as exc_info,
         ):
-            await _gate(_handler(), PreflightGateMode.SOFT)(_input())
+            await gate(_input())
         assert exc_info.value.type == PREFLIGHT_FAILED_ERROR_TYPE
 
 
