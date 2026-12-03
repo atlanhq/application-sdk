@@ -19,7 +19,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 75 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 60 |
-| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 244 |
+| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 245 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
@@ -2189,6 +2189,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `orjson_default(obj: Any) -> Any`
 - **Summary:** Fallback serialiser for orjson — covers types it doesn't handle natively.
 - **Defined in:** `application_sdk/common/asset_serialization.py`
+
+#### `other_published_workflows`
+
+- **Import:** `from application_sdk.common.published_workflows import other_published_workflows`
+- **Signature:** `other_published_workflows(connection_qualified_name: str, *, ...)`
+- **Summary:** Return slugs of published workflows of ``ae_app_name`` on the connection.
+- **Defined in:** `application_sdk/common/published_workflows.py`
 
 #### `parse_filter_input`
 

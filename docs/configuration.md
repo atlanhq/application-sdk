@@ -55,6 +55,14 @@ Two sources, baked first. `build-and-publish-app.yaml` writes `app/atlan_build.j
 
 ---
 
+## Automation engine
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `ATLAN_AE_API_BASE_URL` | `http://automation-engine.automation-engine-app.svc.cluster.local:8000/api` | Base URL of the tenant's automation engine API, read by `other_published_workflows` to list the tenant's workflows. `/v1/workflows` is appended. Override to point at a stub off-cluster. |
+
+---
+
 ## Preflight results store
 
 Where the injected preflight gate appends its verdict. The route is served by another
