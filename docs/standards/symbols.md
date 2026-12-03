@@ -41,12 +41,19 @@ at the last stable `v*` tag.
 > required status checks, on pull requests and in the merge queue. A PR that
 > removes an un-deprecated public name cannot merge until it restores the name
 > as a deprecated alias or declares the break (see
-> [Deliberate breaks](#deliberate-breaks)). It ran advisory from 2026-09-19
-> until FND-4653 made it required.
+> [Deliberate breaks](#deliberate-breaks)). It ran advisory from 2026-09-19.
+> FND-4653 documented it as required but changed only the docs, so a red run
+> still did not stop a merge; FND-5739 added the context to the ruleset.
 >
 > The ruleset matches the **job** name, which the workflow keeps identical to
 > its own name. Renaming the job without updating the ruleset leaves a required
 > context that matches no check run, and that blocks every PR.
+>
+> `REQUIRED_CONTEXTS` in `.github/scripts/tests/test_required_contexts.py` is
+> the checked-in copy of the ruleset's required contexts. That test fails when
+> a doc calls a check required that is not on the list, and when a listed
+> context does not run on both `pull_request` and `merge_group`. Change the
+> list whenever the ruleset changes.
 
 Note what the rule does *not* say. It does not say "do not remove things" — the
 SDK has to be able to shed surface. It says removal is a **two-step** operation

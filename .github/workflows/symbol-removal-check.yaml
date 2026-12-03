@@ -32,10 +32,12 @@
 # A REQUIRED CHECK. The `main` ruleset (id 16702782) lists the context
 # `Symbol Removal Check` alongside Pre-commit Checks, Capability Manifest Drift,
 # Validate PR title, SDK Gate, Connector Tests Gate and Guard release-owned
-# files (FND-4653). It ran advisory from 2026-09-19, and in that window a red
-# run did not stop a merge. That is the failure mode the gate was written to
-# close: 3.36.1, 3.36.2 and 3.36.3 all shipped within 28 h of 3.36.0 to put
-# back names #3685 removed.
+# files. It ran advisory from 2026-09-19; FND-4653 documented it as required
+# but changed only the docs, and FND-5739 added it to the ruleset. Until then a
+# red run did not stop a merge. That is the failure mode the gate was written
+# to close: 3.36.1, 3.36.2 and 3.36.3 all shipped within 28 h of 3.36.0 to put
+# back names #3685 removed. .github/scripts/tests/test_required_contexts.py
+# holds the checked-in list of required contexts.
 #
 # Because it is required, the two rules below are load-bearing. Both follow
 # from branch-protection semantics, and both were learned the hard way

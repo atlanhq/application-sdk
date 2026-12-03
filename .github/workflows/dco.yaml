@@ -19,7 +19,9 @@ name: DCO
 # visible `.github/workflows` change for the reviewer, and a fork's runs wait
 # for a maintainer to approve them first.
 #
-# Runs on every PR (no path filter) so it can be a required check. The exempt
+# Runs on every PR and merge-queue entry (no path filter) because it is a
+# required check on the `main` ruleset (FND-5739; listed in
+# .github/scripts/tests/test_required_contexts.py). The exempt
 # authors and `merge_group` pass in a step that needs no checkout. The
 # association list must equal EXEMPT_ASSOCIATIONS in the script (a test holds
 # them equal). On `merge_group` it passes without re-checking: the queue only

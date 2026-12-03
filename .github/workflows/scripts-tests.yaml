@@ -23,11 +23,16 @@ name: CI script tests
 # the change it was written to catch. The suite is a sub-minute pytest run, so
 # running it unconditionally is cheaper than getting that list wrong.
 #
-# Both jobs conclude on every PR (no path filter), so both can be required
-# checks on the `main` ruleset without the always-concluding-gate wrapper that
-# path-filtered ones need (see sdk-gate.yaml). Required contexts (FND-4245):
+# Both jobs conclude on every PR and every merge-queue entry (no path filter),
+# so both are required checks on the `main` ruleset without the
+# always-concluding-gate wrapper that path-filtered ones need (see
+# sdk-gate.yaml). Required contexts (FND-4245, FND-5739):
 #   * "pytest .github/scripts/tests"
 #   * "pyright .github/scripts"
+# `merge_group` is load-bearing: `main` merges through a merge queue, and a
+# required context that never reports on a queue entry holds the queue until
+# its check timeout. .github/scripts/tests/test_required_contexts.py holds every
+# required context to both triggers.
 #
 # The pyright job exists because [tool.pyright] excludes .github/**, so the
 # pre-commit pyright hook never sees these scripts. It holds pyright's findings
@@ -37,6 +42,7 @@ name: CI script tests
 
 on:
   pull_request:
+  merge_group:
 
 permissions:
   contents: read
@@ -76,7 +82,7 @@ jobs:
       # --base-sha also fails a PR that raises the baseline to fit a new one.
       - name: Check ANN401 against the base revision's baseline
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: uv run --frozen python .github/scripts/check_ann401_baseline.py --base-sha "$BASE_SHA"
 
       # Over-limit functions (C901 / PLR0915) in application_sdk are named in a
@@ -84,7 +90,7 @@ jobs:
       # adds a function to the baseline instead of splitting it.
       - name: Check function size against the base revision's baseline
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: uv run --frozen python .github/scripts/check_complexity_baseline.py --base-sha "$BASE_SHA"
 
   pyright:
@@ -109,5 +115,5 @@ jobs:
       # cannot add a finding and raise the baseline to match in one change.
       - name: Check pyright findings against the baseline
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: uv run --frozen --extra workflows python .github/scripts/check_pyright_baseline.py --base-sha "$BASE_SHA"
