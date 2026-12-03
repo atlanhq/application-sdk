@@ -19,6 +19,21 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - name: Resolve e2e tenant for this cloud
+        env:
+          E2E_TENANT_MATRIX_JSON: ${{ secrets.E2E_TENANT_MATRIX_JSON }}
+          E2E_CLOUD: ${{ matrix.cloud }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/resolve_e2e_tenant.py --matrix-json "$E2E_TENANT_MATRIX_JSON" --cloud "$E2E_CLOUD" --mask-only
+          python3 .github/scripts/resolve_e2e_tenant.py --matrix-json "$E2E_TENANT_MATRIX_JSON" --cloud "$E2E_CLOUD" >> "$GITHUB_ENV"
+      # The e2e tenants admit only VPN egress IPs (FND-5584).
+      - name: Connect to Twingate
+        timeout-minutes: 8
+        uses: ./.github/actions/twingate-connect
+        with:
+          service-key: ${{ secrets.TWINGATE_SHARED_KEY }}
+          mothership-url: ${{ env.ATLAN_BASE_URL }}
       - name: Probe
         env:
           E2E_TENANT_MATRIX_JSON: ${{ secrets.E2E_TENANT_MATRIX_JSON }}
