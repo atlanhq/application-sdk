@@ -1038,8 +1038,8 @@ class TestDiskFullDuringDownload:
             coros = [
                 download_file(
                     f"k{i}",
-                    tmp_path / f"f{i}.bin",
-                    MagicMock(),
+                    local_path=tmp_path / f"f{i}.bin",
+                    store=MagicMock(),
                     normalize=False,
                     verify=False,
                 )
