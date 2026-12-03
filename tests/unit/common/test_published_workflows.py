@@ -146,6 +146,18 @@ async def test_an_engine_serving_the_same_page_twice_raises():
             await other_published_workflows(CONN, APP, client=client)
 
 
+@pytest.mark.parametrize("slug", [None, ""])
+async def test_a_matching_record_without_a_slug_raises(slug):
+    with pytest.raises(DependencyUnavailableError):
+        await _walk([_page([_workflow(slug)])])
+
+
+@pytest.mark.parametrize("has_more", [None, "yes"])
+async def test_a_page_without_a_boolean_has_more_raises(has_more):
+    with pytest.raises(DependencyUnavailableError):
+        await _walk([_page([_workflow("wf-a")], has_more=has_more)])
+
+
 async def test_an_empty_connection_makes_no_request():
     def refuse(_request):
         raise AssertionError("no request expected")
