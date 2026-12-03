@@ -344,3 +344,35 @@ class TestStopAndStatus:
         http.get("/workflows/v1/status/wf/run-1")
 
         assert get_client.await_count == 2
+
+
+class TestStartMemo:
+    """The start route writes the run's correlation ID into the Temporal memo.
+
+    The inbound interceptor reads the memo to join the run's logs to the
+    request that started it; a start without it is uncorrelatable.
+    """
+
+    async def test_start_stamps_the_correlation_memo(self) -> None:
+        handle = MagicMock(id="wf-1", result_run_id="run-1")
+        client = MagicMock()
+        client.start_workflow = AsyncMock(return_value=handle)
+        source = WorkflowRoutesSource(
+            app_name="routes-test",
+            workflow_config=_config(),
+            temporal_client=AsyncMock(return_value=client),
+            normalize=lambda body: body,
+        )
+        parsed = workflow_routes._StartRequest(
+            ep=None,
+            workflow_name=_TYPE,
+            input_data=SimpleNamespace(correlation_id="corr-123"),
+            explicit_workflow_id=None,
+        )
+
+        response = await workflow_routes._dispatch_start(source, client, parsed, "wf-1")
+
+        assert response.status_code == 200
+        assert client.start_workflow.await_args.kwargs["memo"] == {
+            "correlation_id": "corr-123"
+        }
