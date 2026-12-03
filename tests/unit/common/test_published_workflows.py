@@ -31,7 +31,11 @@ def _page(records, has_more=False):
 
 
 def _serve(pages, requested=None):
-    """A client serving ``pages[N]`` for ``?page=N``, recording each page asked for."""
+    """A client serving page ``N`` for ``?page=N``, recording each page asked for.
+
+    ``pages`` is a list (index = page number) or a ``{page: body}`` mapping.
+    """
+    pages = dict(enumerate(pages)) if isinstance(pages, list) else pages
 
     def handler(request: httpx.Request) -> httpx.Response:
         page = int(request.url.params["page"])
