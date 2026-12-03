@@ -112,8 +112,16 @@ async def test_the_app_on_another_connection_is_not_a_match():
     assert (await _walk([_page([_workflow("wf-a", conn=OTHER_CONN)])])).slugs == ()
 
 
-async def test_an_unpublished_workflow_is_not_a_match():
-    assert (await _walk([_page([_workflow("wf-a", status="DRAFT")])])).slugs == ()
+@pytest.mark.parametrize("status", ["DRAFT", None, "published"])
+async def test_a_record_the_published_filter_should_have_dropped_fails_closed(status):
+    # An engine that ignores is_published serves each workflow's latest
+    # version: a draft that hides the published version behind it. Reading
+    # that list would miss duplicates, so it is refused.
+    page = _page([_workflow("wf-x", app="other"), _workflow("wf-a", status=status)])
+    with pytest.raises(WorkflowListContractError) as exc:
+        await _walk([page])
+    assert "is_published" in str(exc.value)
+    assert not exc.value.effective_retryable
 
 
 async def test_a_match_on_a_later_node_of_the_dag_is_found():
@@ -153,26 +161,62 @@ async def test_only_the_callers_own_workflow_is_no_overlap():
     assert result.self_matched
 
 
-async def test_the_callers_own_workflow_absent_from_the_list_is_not_self_matched():
+async def test_the_callers_own_workflow_matched_is_seen_and_matched():
+    result = await _walk([_page([_workflow("self")])], exclude_slug="self")
+    assert result.self_seen
+    assert result.self_matched
+
+
+async def test_a_caller_with_no_published_version_is_neither_seen_nor_matched():
+    # A test run of a version never published: the slug is not on the
+    # published list at all, which the caller can tell from shape drift.
     result = await _walk([_page([_workflow("wf-x", app="other")])], exclude_slug="self")
+    assert result.complete
     assert not result.has_overlap
+    assert not result.self_seen
     assert not result.self_matched
 
 
-async def test_a_record_shape_the_walk_cannot_read_leaves_self_unmatched():
-    # The engine renames app_name: nothing matches, the caller's own workflow
-    # included, so "no overlap" comes with self_matched=False for the caller
-    # to refuse.
+async def test_a_record_shape_the_walk_cannot_read_is_seen_but_not_matched():
+    # The engine renames app_name: the caller's own published workflow is on
+    # the list but matches nothing, so "no overlap" comes with self_seen=True
+    # and self_matched=False for the caller to refuse.
     drifted = _workflow("self")
     drifted["dag"]["extract"]["appName"] = drifted["dag"]["extract"].pop("app_name")
     result = await _walk([_page([drifted])], exclude_slug="self")
     assert result.complete
     assert not result.has_overlap
+    assert result.self_seen
     assert not result.self_matched
 
 
-async def test_self_matched_is_false_without_an_exclude_slug():
-    assert not (await _walk([_page([_workflow("wf-a")])])).self_matched
+async def test_the_callers_workflow_on_another_connection_is_seen_but_not_matched():
+    result = await _walk(
+        [_page([_workflow("self", conn=OTHER_CONN)])], exclude_slug="self"
+    )
+    assert result.self_seen
+    assert not result.self_matched
+
+
+async def test_self_seen_and_matched_are_false_without_an_exclude_slug():
+    result = await _walk([_page([_workflow("wf-a")])])
+    assert not result.self_seen
+    assert not result.self_matched
+
+
+def test_a_result_built_without_self_seen_still_constructs_and_fails_closed():
+    # A result built with only the earlier fields keeps its earlier meaning:
+    # an unmatched caller reads as shape drift, the reading that blocks.
+    result = OtherPublishedWorkflows(
+        slugs=(),
+        exclude_slug="self",
+        self_matched=False,
+        complete=True,
+        pages_read=1,
+        workflows_seen=1,
+        passes=2,
+    )
+    assert result.self_seen
 
 
 async def test_a_self_match_shifted_onto_a_later_page_is_counted_once():
@@ -413,11 +457,27 @@ async def test_the_endpoint_is_read_whole_from_configuration(monkeypatch):
     urls = []
 
     def handler(request):
-        urls.append(request.url.copy_remove_param("page"))
+        urls.append(request.url.copy_with(query=None))
         return httpx.Response(200, json=_page([]))
 
     await _walk_handler(handler)
     assert set(urls) == {httpx.URL("http://stub/any/route")}
+
+
+async def test_the_walk_asks_for_published_workflows_system_ones_included_100_a_page():
+    params = []
+
+    def handler(request):
+        params.append(dict(request.url.params))
+        return httpx.Response(200, json=_page([]))
+
+    await _walk_handler(handler)
+    assert params[0] == {
+        "is_published": "true",
+        "include_system": "true",
+        "page_size": "100",
+        "page": "0",
+    }
 
 
 # --- a list that changes while it is read -------------------------------------
