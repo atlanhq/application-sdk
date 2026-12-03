@@ -201,3 +201,53 @@ def test_the_parameter_defaults_to_none(name: str) -> None:
     params = inspect.signature(fn).parameters
     defaults = {p: params[p].default for p in _SETTING_PARAMS & params.keys()}
     assert defaults and all(d is None for d in defaults.values()), defaults
+
+
+@pytest.mark.parametrize(
+    ("env", "reader", "default"),
+    [
+        (
+            "ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS",
+            "max_concurrent_storage_transfers",
+            4,
+        ),
+        (
+            "ATLAN_FILE_REF_CHUNK_SIZE_BYTES",
+            "file_ref_chunk_size_bytes",
+            16 * 1024 * 1024,
+        ),
+        ("ATLAN_FILE_REF_CHUNK_CONCURRENCY", "file_ref_chunk_concurrency", 4),
+    ],
+)
+@pytest.mark.parametrize("value", ["0", "-1"])
+def test_a_non_positive_setting_keeps_the_default(
+    env: str, reader: str, default: int, value: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """``0`` would hang a chunked download on ``Semaphore(0)`` or raise in
+    ``range(0, size, 0)``; the reader warns and keeps the default instead.
+    ``constants`` is hidden so the reader takes its own env path, as on the
+    API host; ``test_api_distribution`` pins that ``constants`` agrees."""
+    import sys
+
+    from application_sdk.storage import _settings
+
+    monkeypatch.delitem(sys.modules, "application_sdk.constants")
+    monkeypatch.setenv(env, value)
+    assert getattr(_settings, reader)() == default
+
+
+@pytest.mark.parametrize(
+    "kwargs", [{"chunk_size_bytes": 0}, {"max_concurrent_chunks": 0}]
+)
+async def test_download_file_chunked_rejects_a_non_positive_argument(
+    kwargs: dict[str, int], monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    from application_sdk.storage.errors import StorageConfigError
+
+    seen: dict[str, Any] = {}
+    monkeypatch.setattr(chunked, "_download_chunked_locked", _spy(seen))
+    with pytest.raises(StorageConfigError):
+        await chunked.download_file_chunked(
+            "k", local_path=tmp_path / "out", store=MemoryStore(), **kwargs
+        )
+    assert seen == {}

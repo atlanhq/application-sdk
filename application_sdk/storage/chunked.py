@@ -663,9 +663,15 @@ async def download_file_chunked(
         StorageIntegrityError: If the completed file does not match the digest
             its producer recorded.
         ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
+        StorageConfigError: If *chunk_size_bytes* or *max_concurrent_chunks*
+            is passed below ``1``: a zero chunk size cannot split the object
+            and a zero chunk limit would wait forever.
     """
     from application_sdk.storage import (  # noqa: PLC0415 — circular: ops imports this module at top level
         _settings,
+    )
+    from application_sdk.storage.errors import (  # noqa: PLC0415 — matches the local imports above
+        StorageConfigError,
     )
     from application_sdk.storage.ops import (  # noqa: PLC0415 — circular: ops re-exports download_file_chunked for back-compat
         _resolve_store,
@@ -676,6 +682,15 @@ async def download_file_chunked(
         chunk_size_bytes = _settings.file_ref_chunk_size_bytes()
     if max_concurrent_chunks is None:
         max_concurrent_chunks = _settings.file_ref_chunk_concurrency()
+    # The settings readers already refuse a value below 1; an explicit argument
+    # is checked here, before it reaches ``range(0, size, 0)`` or a
+    # ``Semaphore(0)`` that never releases.
+    if chunk_size_bytes < 1 or max_concurrent_chunks < 1:
+        raise StorageConfigError(
+            "download_file_chunked() needs chunk_size_bytes >= 1 and "
+            f"max_concurrent_chunks >= 1, got {chunk_size_bytes} and "
+            f"{max_concurrent_chunks}."
+        )
 
     resolved = _resolve_store(store)
     if normalize:
