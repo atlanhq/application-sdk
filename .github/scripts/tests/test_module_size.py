@@ -17,6 +17,15 @@ When you shrink a listed file, lower its count to the new length.
 
 Every ``.py`` file counts, not only ``test_*.py``: a support module or a
 ``conftest.py`` that absorbs a split is held to the same limit.
+
+The guard lives here, in the CI script tests, and not in ``tests/unit``,
+because it reads every test root and must run whichever one a PR touches
+(FND-5877). ``sdk-gate.yaml`` runs ``tests/unit`` only when its ``sdk`` filter
+matches, and a change under ``packages/conformance/tests`` or
+``.github/scripts/tests`` does not match it. A conformance-only PR grew a
+baselined file that way, merged without the guard running, and broke it for
+every later SDK PR. ``scripts-tests.yaml`` has no path filter, so this suite
+runs on every PR; ``test_this_guard_runs_on_every_pr`` holds it to that.
 """
 
 from __future__ import annotations
@@ -25,8 +34,9 @@ import functools
 from pathlib import Path
 
 import pytest
+import yaml
 
-_REPO = Path(__file__).resolve().parents[2]
+_REPO = Path(__file__).resolve().parents[3]
 _ROOTS = ("tests/unit", ".github/scripts/tests", "packages/conformance/tests")
 _MAX_LINES = 1500
 
@@ -44,7 +54,6 @@ _BASELINE: dict[str, int] = {
     "packages/conformance/tests/test_bootstrap.py": 3634,
     "packages/conformance/tests/test_bootstrap_connector_reviewer.py": 1758,
     "packages/conformance/tests/test_bootstrap_extract.py": 1751,
-    "packages/conformance/tests/test_catalog.py": 1904,
     "packages/conformance/tests/test_contract_compat.py": 3179,
     "packages/conformance/tests/test_dependency_conformance.py": 4314,
     "packages/conformance/tests/test_deprecation.py": 2672,
@@ -97,3 +106,27 @@ def test_every_baselined_module_is_still_over_the_limit(path: str) -> None:
         f"{path} is {'gone' if lines is None else f'{lines} lines'}; "
         "remove it from _BASELINE"
     )
+
+
+def test_this_guard_runs_on_every_pr() -> None:
+    """The workflow that runs this suite triggers on every PR, unfiltered.
+
+    A path filter on it would bring back the gap this module was moved here to
+    close: a PR touching only one test root would skip the guard for it.
+    """
+    workflow = yaml.safe_load(
+        (_REPO / ".github/workflows/scripts-tests.yaml").read_text(encoding="utf-8")
+    )
+    # PyYAML reads the bare key `on` as the boolean True.
+    triggers = workflow[True]
+    assert "pull_request" in triggers, triggers
+    pr_trigger = triggers["pull_request"] or {}
+    assert not {"paths", "paths-ignore", "branches", "branches-ignore"} & set(
+        pr_trigger
+    ), pr_trigger
+    runs = [
+        step.get("run", "")
+        for job in workflow["jobs"].values()
+        for step in job["steps"]
+    ]
+    assert any("pytest .github/scripts/tests" in run for run in runs), runs

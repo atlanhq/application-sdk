@@ -16,6 +16,10 @@ name: CI script tests
 #     — see docs/standards/ci.md).
 #   * test_composite_action_invokes_this_script_at_a_real_path resolves the
 #     script paths inside .github/actions/*/action.yaml.
+#   * test_module_size.py holds every test root (tests/unit, .github/scripts/tests,
+#     packages/conformance/tests) to the module line limit. It lives here, not
+#     in tests/unit, so a PR touching only one root still runs it (FND-5877);
+#     test_this_guard_runs_on_every_pr fails if this workflow gains a filter.
 #
 # A filter would have to enumerate every file those guards inspect and stay in
 # sync with every call site added later — which is precisely the bookkeeping the
