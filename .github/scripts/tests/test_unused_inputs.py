@@ -28,7 +28,11 @@ def _mapping(value: object) -> dict[str, object]:
 
 def _declared_inputs(path: Path) -> dict[str, object]:
     """The ``workflow_call`` inputs of a workflow, or the inputs of an action."""
-    doc = load_workflow(path)
+    return _inputs_of(load_workflow(path))
+
+
+def _inputs_of(doc: dict[str, object]) -> dict[str, object]:
+    """The declared inputs mapping inside *doc* itself (not a copy)."""
     if "runs" in doc:
         return _mapping(doc.get("inputs"))
     if not any(key in doc for key in ("on", True)):
@@ -44,14 +48,57 @@ def _files() -> list[Path]:
     )
 
 
+def _strings(node: object) -> list[str]:
+    """Every string value in a parsed YAML node, depth first."""
+    if isinstance(node, str):
+        return [node]
+    if isinstance(node, dict):
+        return [
+            s for v in cast("dict[object, object]", node).values() for s in _strings(v)
+        ]
+    if isinstance(node, list):
+        return [s for v in cast("list[object]", node) for s in _strings(v)]
+    return []
+
+
+def _read_sites(path: Path) -> str:
+    """The values in *path* that can read an input, joined.
+
+    Taken from the parsed YAML, so comments never count as a read. The declared
+    inputs contribute only their defaults (one input's default may read
+    another); their descriptions are prose, not expressions.
+    """
+    doc = load_workflow(path)
+    declared = _inputs_of(doc)
+    found: list[str] = []
+
+    def walk(node: object) -> None:
+        if node is declared:
+            for spec in declared.values():
+                found.extend(_strings(_mapping(spec).get("default")))
+            return
+        if isinstance(node, dict):
+            for value in cast("dict[object, object]", node).values():
+                walk(value)
+        elif isinstance(node, list):
+            for value in cast("list[object]", node):
+                walk(value)
+        elif isinstance(node, str):
+            found.append(node)
+
+    walk(doc)
+    return "\n".join(found)
+
+
 def unread_inputs(path: Path) -> list[str]:
     """Inputs of *path* that nothing reads and no description calls deprecated.
 
-    A read is ``inputs.<name>`` or ``inputs['<name>']`` anywhere in the file,
+    A read is ``inputs.<name>`` or ``inputs['<name>']`` in any YAML value,
     including another input's default; ``toJSON(inputs)`` reads them all.
+    Comments and input descriptions never count.
     """
-    text = path.read_text(encoding="utf-8")
-    if "toJSON(inputs)" in text:
+    text = _read_sites(path)
+    if re.search(r"toJSON\(\s*inputs\s*\)", text):
         return []
     unread: list[str] = []
     for name, spec in _declared_inputs(path).items():
@@ -110,3 +157,34 @@ def test_a_longer_name_is_not_a_read(tmp_path: Path) -> None:
         encoding="utf-8",
     )
     assert unread_inputs(action) == ["cache"]
+
+
+def test_comments_and_descriptions_are_not_reads(tmp_path: Path) -> None:
+    """Only YAML values that can run an expression count: a comment naming
+    ``toJSON(inputs)`` or ``inputs.cache``, or a description that does, is prose.
+    """
+    action = tmp_path / "action.yaml"
+    action.write_text(
+        "# toJSON(inputs) was used here before; so was inputs.cache\n"
+        "inputs:\n"
+        "  cache:\n    description: forwarded as inputs.cache once\n"
+        "  used:\n    description: read below\n"
+        "runs:\n  using: composite\n  steps:\n"
+        "    - run: echo ${{ inputs.used }}  # not inputs.cache\n"
+        "      shell: bash\n",
+        encoding="utf-8",
+    )
+    assert unread_inputs(action) == ["cache"]
+
+
+def test_a_default_and_an_if_are_reads(tmp_path: Path) -> None:
+    action = tmp_path / "action.yaml"
+    action.write_text(
+        "inputs:\n"
+        "  a:\n    description: x\n"
+        "  b:\n    description: y\n    default: ${{ inputs.a }}\n"
+        "runs:\n  using: composite\n  steps:\n"
+        "    - if: inputs.b != ''\n      run: echo\n      shell: bash\n",
+        encoding="utf-8",
+    )
+    assert unread_inputs(action) == []

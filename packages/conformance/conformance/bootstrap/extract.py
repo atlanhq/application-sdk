@@ -234,11 +234,19 @@ RETIRED_TESTS_JOB_CONDITIONS = (
 # no longer reads: the ``agent_name_override`` dispatch input and its
 # ``agent-name-override`` passthrough. tests-reusable.yaml has ignored that input
 # since 2026-07-14, so dropping either key changes nothing a run does, whatever
-# its value (FND-5743). Unlike the value-conditioned drops below, these are
-# dropped by name: there is no value a repo could have set that still mattered.
-# Without the carve-out, ``unpreserved_declarations`` would read both as dropped
-# per-repo keys and refuse every repo's resync.
+# its value (FND-5743). Without the carve-out, ``unpreserved_declarations`` would
+# read both as dropped per-repo keys and refuse every repo's resync.
+#
+# Location-conditioned, not name-wide: a key is dropped only when it appears
+# nowhere but at its old canonical place (the dispatch input block, and the
+# passthrough of exactly ``${{ inputs.agent_name_override }}``). A custom job or
+# step key spelled the same still reaches the refusal.
 RETIRED_TESTS_YAML_KEYS = ("agent_name_override", "agent-name-override")
+_RETIRED_DISPATCH_INPUT_RE = re.compile(r"^ {6}agent_name_override:[ \t]*$")
+_RETIRED_PASSTHROUGH_RE = re.compile(
+    r"^ {6}agent-name-override:[ \t]*\$\{\{[ \t]*inputs\.agent_name_override[ \t]*\}\}"
+    r"[ \t]*(?:#.*)?$"
+)
 
 # A single-token value: no whitespace, no quote, no ``#``. The shape every
 # path/name/ref-valued input below is checked against before it is read back,
@@ -945,7 +953,8 @@ def unpreserved_tests_yaml_declarations(existing: str, rerendered: str) -> list[
     ``enable-e2e: true`` is the third, on the same terms — see
     ``redundant_enable_e2e``.
 
-    ``RETIRED_TESTS_YAML_KEYS`` are dropped by name: they name an input the
+    ``RETIRED_TESTS_YAML_KEYS`` are dropped when ``retired_tests_yaml_keys``
+    finds them only at their old canonical places: they name an input the
     reusable ignores, so no value of theirs changes a run.
 
     ``secrets`` is added in the other direction, because for that key alone a
@@ -965,10 +974,43 @@ def unpreserved_tests_yaml_declarations(existing: str, rerendered: str) -> list[
         dropped = [key for key in dropped if key != "enable-e2e"]
     if retired_tests_job_condition(existing):
         dropped = [key for key in dropped if key != "if"]
-    dropped = [key for key in dropped if key not in RETIRED_TESTS_YAML_KEYS]
+    retired = retired_tests_yaml_keys(existing)
+    dropped = [key for key in dropped if key not in retired]
     if unpreservable_secrets_form(existing) and "secrets" not in dropped:
         dropped.append("secrets")
     return dropped
+
+
+def retired_tests_yaml_keys(text: str) -> frozenset[str]:
+    """The ``RETIRED_TESTS_YAML_KEYS`` *text* declares only at their old
+    canonical places.
+
+    Strips the ``agent_name_override`` dispatch input block (the key at the
+    dispatch-input indent and every deeper line under it) and the exact
+    canonical passthrough line, then reads the keys that remain. A retired key
+    still declared anywhere else, such as a custom job with that id, is not
+    returned, so the refusal keeps it.
+    """
+    kept: list[str] = []
+    block_open = False
+    for line in text.splitlines():
+        if block_open:
+            if not line.strip() or line.startswith(" " * 7):
+                continue
+            block_open = False
+        if _RETIRED_DISPATCH_INPUT_RE.match(line):
+            block_open = True
+            continue
+        if _RETIRED_PASSTHROUGH_RE.match(line):
+            continue
+        kept.append(line)
+    remaining = set(declared_keys("\n".join(kept)))
+    present = set(declared_keys(text))
+    return frozenset(
+        key
+        for key in RETIRED_TESTS_YAML_KEYS
+        if key in present and key not in remaining
+    )
 
 
 # Enough to name the whole of a realistic per-repo customisation (an explicit
