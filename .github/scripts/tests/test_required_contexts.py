@@ -42,6 +42,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+from _gha_expr import evaluate
 from _workflows import (
     REPO_ROOT,
     WORKFLOWS,
@@ -216,11 +217,29 @@ def test_docs_call_only_blocking_checks_required() -> None:
 
 def test_sdk_gate_reads_every_result_it_waits_on() -> None:
     """A job in ``gate.needs`` whose result no step reads never fails the gate."""
-    evaluate = step_named(_gate_job(), "Evaluate composed areas")
-    env_block = cast("Doc", evaluate.get("env") or {})
-    env = " ".join(str(v) for v in env_block.values())
-    unread = [n for n in _gate_needs() if f"needs.{n}.result" not in env]
-    assert not unread, f"SDK Gate waits on {unread} but never reads their result"
+    step = step_named(_gate_job(), "Evaluate composed areas")
+    env_block = cast("Doc", step.get("env") or {})
+    script = str(step.get("run", ""))
+    unread: list[str] = []
+    for need in _gate_needs():
+        variables = [
+            str(k) for k, v in env_block.items() if f"needs.{need}.result" in str(v)
+        ]
+        # `changes` must be exactly success (fail closed); every other result
+        # goes through `check`, which passes only success or skipped. Reading
+        # the result into env is not enough: the evaluator must consume it.
+        if need == "changes":
+            consumed = any(f'"${v}" != "success"' in script for v in variables)
+        else:
+            consumed = any(
+                re.search(rf'^\s*check\s+"[^"]+"\s+"\${v}"\s*$', script, re.MULTILINE)
+                for v in variables
+            )
+        if not consumed:
+            unread.append(need)
+    assert not unread, (
+        f"SDK Gate waits on {unread} but its evaluator never fails on their result"
+    )
 
 
 @pytest.mark.parametrize(("job_id", "called"), sorted(SDK_GATE_PR_WIDE.items()))
@@ -240,6 +259,34 @@ def test_sdk_gate_runs_the_pr_wide_checks_on_every_pr(job_id: str, called: str) 
     assert events == ["workflow_call"], f"{called} triggers on {events}"
 
 
+def _job_runs(entry: Doc, event: str) -> bool:
+    """Whether a job's `if:` admits an ordinary, non-bump change on ``event``.
+
+    Upstream jobs are taken to have succeeded and opted in; what is left is
+    whether the condition singles out an event.
+    """
+    condition = entry.get("if")
+    if condition is None:
+        return True
+    needs = entry.get("needs") or []
+    upstream = [needs] if isinstance(needs, str) else [str(n) for n in needs]
+    contexts: dict[str, object] = {
+        "github": {
+            "event_name": event,
+            "head_ref": "feat/x" if event == "pull_request" else "",
+            "event": {},
+        },
+        "needs": {
+            n: {
+                "result": "success",
+                "outputs": {"opted_in": "true", "requested": "false"},
+            }
+            for n in upstream
+        },
+    }
+    return evaluate(str(condition), contexts)
+
+
 @pytest.mark.parametrize("context", sorted(REQUIRED_CONTEXTS))
 def test_required_context_reports_on_pull_requests_and_the_queue(context: str) -> None:
     """A required context must conclude on every PR and every queue entry."""
@@ -257,10 +304,21 @@ def test_required_context_reports_on_pull_requests_and_the_queue(context: str) -
             if isinstance(events.get(e), dict)
             and ({"paths", "paths-ignore"} & set(events[e]))
         ]
-        if not missing and not filtered:
+        # A job-level `if:` that is false on one event skips the job there, and
+        # a skip passes a required check: the context would be unenforced on
+        # that event while its trigger looks fine.
+        skipped_on = [
+            event
+            for job_id, entry in jobs.items()
+            if _job_name(entry) == context
+            for event in ("pull_request", "merge_group")
+            if not _job_runs(cast("Doc", entry), event)
+        ]
+        if not missing and not filtered and not skipped_on:
             return
         reasons.append(
-            f"{path.name}: missing triggers {missing}, path-filtered {filtered}"
+            f"{path.name}: missing triggers {missing}, path-filtered {filtered}, "
+            f"job `if:` false on {skipped_on}"
         )
     pytest.fail(
         f"No workflow runs a job named {context!r} on both pull_request and "
@@ -291,3 +349,16 @@ def test_required_context_reports_on_pull_requests_and_the_queue(context: str) -
 )
 def test_claimed_contexts(text: str, expected: set[str]) -> None:
     assert claimed_contexts(text, {"Alpha", "Beta Job"}) == expected
+
+
+def test_symbol_removal_check_reads_the_squash_subject_in_the_queue() -> None:
+    """A merge-queue entry has no pull_request payload. Without the fallback, a
+    declared `feat!:` removal passed on the PR and failed in the queue, which
+    SDK Gate blocks on (lens F-ad44bb)."""
+    called = job(load_workflow("symbol-removal-check.yaml"), "surface-diff")
+    collect = step_named(called, "Collect the commit text")
+    title = str(cast("Doc", collect.get("env") or {}).get("PR_TITLE"))
+    assert title == (
+        "${{ github.event.pull_request.title"
+        " || github.event.merge_group.head_commit.message }}"
+    ), title

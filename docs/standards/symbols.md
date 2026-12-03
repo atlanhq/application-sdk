@@ -427,6 +427,12 @@ patch, `!` / `BREAKING CHANGE` → major). #3685's subject was a plain
 with no changelog breaking note. A declared break relaxes the surface gate's
 blocking findings to advisory.
 
+Put the `!` in the **PR title**. This repo squash-merges with the title as the
+commit subject and a blank body, so the gate reads only the title's first line:
+on the PR, and in the merge queue, where it reads the squash commit's subject
+(the title plus ` (#N)`). A `BREAKING CHANGE:` trailer in the PR body alone does
+not declare the break.
+
 Declaring a break is a real decision with a real cost — a major bump gates every
 consumer's upgrade. Prefer the alias.
 
