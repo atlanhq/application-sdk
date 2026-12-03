@@ -1477,19 +1477,20 @@ def _duplicate_workflow_error(
             ),
             invariant="a no-overlap answer reads the whole list",
         )
-    if slug and not others.self_matched:
-        # The engine dispatched this run, so its own workflow is published. A
-        # complete walk that did not match it cannot recognise this app's
-        # workflows (the engine's record shape changed, or the app name is
-        # wrong), and its "no overlap" would let every duplicate through.
+    if slug and others.self_seen and not others.self_matched:
+        # This run's workflow is published, so a complete walk should match it.
+        # One that does not cannot recognise this app's workflows (the engine's
+        # record shape changed, or the app name or connection is wrong), and
+        # its "no overlap" would let every duplicate through. A workflow with
+        # no published version (a test run of a draft) is not on the list, so
+        # only a real match blocks it, as for a run without a slug.
         return WorkflowListContractError(
             message=(
-                "The automation engine's workflow list does not show this run's "
-                f"own workflow ({slug}) as a published workflow of {ae_app_name} "
-                "on this connection, so the check for another one cannot be "
-                "trusted"
+                f"The automation engine lists this run's own workflow ({slug}) "
+                f"as published but not as a workflow of {ae_app_name} on this "
+                "connection, so the check for another one cannot be trusted"
             ),
-            invariant="a dispatched run's own workflow is on the workflow list",
+            invariant="a published workflow's own run matches it on the list",
         )
     return None
 
@@ -2495,10 +2496,9 @@ def build_preflight_gate_activity(
                 # Half the budget at most: a walk that outlives the activity's
                 # start-to-close ends the frame, which soft mode fails open. The
                 # walk has no deadline of its own, so this is its only bound. A
-                # "no overlap" answer costs two reads of the list (about 36s on
-                # a 2,112-workflow tenant), which the default 150s budget's 75s
-                # covers with a third read to spare; an app that lowers the
-                # budget much below that blocks large tenants on a failed look.
+                # "no overlap" answer costs two full reads of the list; an app
+                # that lowers the budget far below the 150s default can block
+                # large tenants on a timed-out look.
                 others = await asyncio.wait_for(
                     other_published_workflows(
                         qualified_name,
