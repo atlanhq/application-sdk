@@ -12,6 +12,7 @@ from pathlib import Path
 
 import pytest
 import renovate_rearm_automerge as rearm
+from _workflows import job, load_workflow, step_named, triggers
 
 try:  # Vocabulary pin: the literal must match the classifier's enum value.
     from conformance.renovate.models import BlockingReason as _BlockingReason
@@ -387,37 +388,68 @@ def test_not_armed_literal_matches_the_classifier() -> None:
     assert rearm.NOT_ARMED == _BlockingReason.AUTOMERGE_NOT_ARMED.value
 
 
-def test_a_four_hour_step_in_run_index_would_pin_the_window() -> None:
-    """Why the workflow passes github.run_number, not the epoch hour (FND-5745).
+def test_a_step_of_more_than_one_would_pin_the_window() -> None:
+    """Why run_index is the schedule period (FND-5745).
 
-    On a four-hourly cron the epoch hour steps by four. With 50 candidates at
-    cap 25 every such run starts at the same offset, so half the fleet's
-    not-armed PRs would never be reached.
+    With 50 candidates at cap 25, a window that moves by more than one per
+    scheduled run keeps starting at the same offset. The epoch hour steps by
+    four on a four-hourly cron. github.run_number steps by two when one
+    single-repo dispatch lands between two scheduled runs.
     """
     found = _cands(50)
-    hour = 493_000  # any epoch hour; only the step matters
-    starts = {rearm.select_batch(found, 25, hour + 4 * k)[0].number for k in range(4)}
-    assert starts == {0}
-    by_run_number = {rearm.select_batch(found, 25, k)[0].number for k in range(2)}
-    assert by_run_number == {0, 25}
+    for step in (2, 4):
+        starts = {
+            rearm.select_batch(found, 25, 7 + step * k)[0].number for k in range(4)
+        }
+        assert len(starts) == 1, step
+    by_period = {rearm.select_batch(found, 25, k)[0].number for k in range(2)}
+    assert by_period == {0, 25}
 
 
-def test_run_index_flag_moves_the_window(
+_FOUR_HOURS = 4 * 3600
+# 2026-12-02 00:20 UTC, the first scheduled run of that day.
+_RUN_AT = 1_796_169_600.0 + 20 * 60
+
+
+def test_consecutive_scheduled_runs_are_consecutive_periods() -> None:
+    first = rearm.schedule_period(_RUN_AT, 4)
+    assert rearm.schedule_period(_RUN_AT + _FOUR_HOURS, 4) == first + 1
+    # A run GitHub starts hours late is still in its own period, as is any
+    # dispatch in between.
+    assert rearm.schedule_period(_RUN_AT + 3 * 3600, 4) == first
+
+
+def _handled(tmp_path: Path, at: float) -> list[int]:
+    gh = FakeGitHub()
+    argv = ["--out-dir", str(tmp_path), "--max-rearms", "2", "--period-hours", "4"]
+    assert rearm.main(argv, post=gh, clock=lambda: at) == 0
+    return sorted(
+        c["variables"]["number"]
+        for c in gh.calls
+        if "enablePullRequestAutoMerge" not in c["query"]
+    )
+
+
+def test_period_hours_moves_the_window_once_per_period(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     monkeypatch.setenv("GH_TOKEN", "t")
     _write_repo_report(tmp_path, "app-one", [_pr(n) for n in range(1, 5)])
-    handled: list[list[int]] = []
-    for run in ("0", "1"):
-        gh = FakeGitHub()
-        argv = ["--out-dir", str(tmp_path), "--max-rearms", "2", "--run-index", run]
-        assert rearm.main(argv, post=gh) == 0
-        handled.append(
-            sorted(
-                c["variables"]["number"]
-                for c in gh.calls
-                if "enablePullRequestAutoMerge" not in c["query"]
-            )
-        )
-    assert handled[0] != handled[1]
-    assert sorted(handled[0] + handled[1]) == [1, 2, 3, 4]
+    first = _handled(tmp_path, _RUN_AT)
+    # Any number of runs inside one period hand out the same window, so a
+    # single-repo dispatch in between cannot shift the next scheduled run.
+    assert _handled(tmp_path, _RUN_AT + 3600) == first
+    second = _handled(tmp_path, _RUN_AT + _FOUR_HOURS)
+    assert sorted(first + second) == [1, 2, 3, 4]
+
+
+def test_the_workflow_period_matches_its_cron() -> None:
+    workflow = load_workflow("renovate-dashboard.yaml")
+    crons = [entry["cron"] for entry in triggers(workflow)["schedule"]]
+    assert crons == ["20 */4 * * *"]
+    step = step_named(
+        job(workflow, "renovate-dashboard"),
+        "Re-arm auto-merge on green PRs that lost it",
+    )
+    assert "--period-hours 4" in step["run"]
+    assert "run_number" not in json.dumps(step.get("env", {}))

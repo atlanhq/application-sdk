@@ -201,14 +201,14 @@ jobs:
       - name: Re-arm auto-merge on green PRs that lost it
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          RUN_NUMBER: ${{ github.run_number }}
         run: |
           set -euo pipefail
-          # run_number, not the clock: the batch window has to move by one
-          # each run, and the epoch hour steps by four on this cron.
+          # --period-hours is the cron interval above: the batch window moves
+          # once per scheduled pass. Not github.run_number, which single-repo
+          # dispatches also advance. A test pins the two together.
           python3 .github/scripts/renovate_rearm_automerge.py \
             --out-dir /tmp/renovate-output \
-            --run-index "$RUN_NUMBER"
+            --period-hours 4
 
       # After the re-arm, because this step can fail the job.
       #
