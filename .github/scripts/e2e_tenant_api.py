@@ -170,9 +170,8 @@ def validate_tenant_id(tenant_id: str) -> str:
             "the E2E_TENANT_MATRIX_JSON secret, which the e2e tenant resolver "
             "exports as E2E_TENANT_ID. Add it there (alongside `tenant`, "
             "`client_id`, `client_secret`, `api_key`) to enable the install path. "
-            "The E2E Tenant Install workflow also takes a `tenant_id` input for a "
-            "one-off run, and that is the only option on the single-tenant "
-            "fallback path, which carries no matrix entry to add the field to."
+            "The single-tenant fallback path carries no matrix entry to add the "
+            "field to, so it cannot use the install path."
         )
     if "://" in value or value.endswith(_ATLAN_HOST_SUFFIXES):
         raise TenantApiError(
