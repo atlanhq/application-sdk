@@ -29,13 +29,14 @@ name: CI script tests
 # the change it was written to catch. The suite is a sub-minute pytest run, so
 # running it unconditionally is cheaper than getting that list wrong.
 #
-# Called by sdk-gate.yaml (FND-5739), on every PR and every merge-queue entry,
-# with no path filter. The gate's required `SDK Gate` check fails when either
-# job fails, so the suite blocks a merge without its own ruleset context. It
+# Called by sdk-gate.yaml (FND-5739), on every PR to main and every merge-queue
+# entry, with no path filter. The gate's required `SDK Gate` check fails when any of
+# its jobs fails, so the suite blocks a merge without its own ruleset context. It
 # was a standalone `pull_request` workflow until then, and nothing required it
 # (FND-4245 meant to). Its check runs are named
-# "CI script tests / pytest .github/scripts/tests" and
-# "CI script tests / pyright .github/scripts".
+# "CI script tests / pytest .github/scripts/tests",
+# "CI script tests / pyright .github/scripts" and
+# "CI script tests / test module size".
 #
 # The pyright job exists because [tool.pyright] excludes .github/**, so the
 # pre-commit pyright hook never sees these scripts. It holds pyright's findings

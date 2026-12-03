@@ -120,13 +120,25 @@ def test_this_guard_runs_on_every_pr() -> None:
     workflow = yaml.safe_load(
         (_REPO / ".github/workflows/scripts-tests.yaml").read_text(encoding="utf-8")
     )
-    # PyYAML reads the bare key `on` as the boolean True.
-    triggers = workflow[True]
-    assert "pull_request" in triggers, triggers
+    # Since FND-5739 SDK Gate calls this workflow on every PR to main and every
+    # merge-queue entry; it has no trigger of its own. PyYAML reads the bare
+    # key `on` as the boolean True.
+    assert list(workflow[True]) == ["workflow_call"], workflow[True]
+    gate = yaml.safe_load(
+        (_REPO / ".github/workflows/sdk-gate.yaml").read_text(encoding="utf-8")
+    )
+    triggers = gate[True]
+    assert "pull_request" in triggers and "merge_group" in triggers, triggers
+    # `branches: [main]` is the gate's own scope (only a PR to main can merge
+    # there, and the queue re-runs it); a path filter would bring the gap back.
     pr_trigger = triggers["pull_request"] or {}
-    assert not {"paths", "paths-ignore", "branches", "branches-ignore"} & set(
-        pr_trigger
-    ), pr_trigger
+    assert not {"paths", "paths-ignore"} & set(pr_trigger), pr_trigger
+    caller = gate["jobs"]["scripts-tests"]
+    assert caller["uses"] == "./.github/workflows/scripts-tests.yaml"
+    # Not tied to the gate's path-based change detection; skipped only on a v*
+    # tag push, which is not a PR.
+    assert "needs" not in caller, caller
+    assert caller.get("if") == "github.event_name != 'push'", caller.get("if")
     this_module = Path(__file__).relative_to(_REPO).as_posix()
     unconditional = [
         name
