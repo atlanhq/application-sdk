@@ -2640,6 +2640,15 @@
     {
       "kind": "function",
       "marker_via": "decorator",
+      "message": "application_sdk.storage.list_data_keys_with_meta is deprecated; use application_sdk.storage.list_data_objects, which returns a DataObject (key, size, etag, has_sidecar) per data object \u2014 will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.storage.batch",
+      "removal_version": "4.0.0",
+      "symbol": "list_data_keys_with_meta"
+    },
+    {
+      "kind": "function",
+      "marker_via": "decorator",
       "message": "application_sdk.storage.batch.upload_file_from_bytes is deprecated; use application_sdk.storage.upload_bytes, which writes the bytes directly instead of staging them through a temp file \u2014 will be removed in v4.0.0.",
       "migration_target": true,
       "module": "application_sdk.storage.batch",
