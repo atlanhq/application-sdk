@@ -38,7 +38,7 @@ import stat
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, NamedTuple
 
 import obstore
 
@@ -93,6 +93,7 @@ __all__ = [
     "list_data_objects",
     "list_keys",
     "list_keys_with_meta",
+    "ListedObject",
     "upload_file",
     "upload_file_from_bytes",
     "upload_prefix",
@@ -115,13 +116,31 @@ def _sorted_keys(items: list[tuple[str, int, str | None]], suffix: str) -> list[
     )
 
 
+class ListedObject(NamedTuple):
+    """One object from a listing: its key, size and etag.
+
+    What :func:`list_keys_with_meta` returns per object. Read the fields by
+    name (``obj.key``, ``obj.size``, ``obj.etag``); the names match
+    :class:`DataObject` and :class:`~application_sdk.storage.ops.FileMeta`. It
+    is a ``NamedTuple`` so code written against the old ``(key, size, e_tag)``
+    tuple — ``for key, size, etag in ...`` — keeps working.
+    """
+
+    key: str
+    size: int
+    #: ``None`` on stores that don't report one.
+    etag: str | None
+
+
 def _sorted_items(
     items: list[tuple[str, int, str | None]], suffix: str
-) -> list[tuple[str, int, str | None]]:
+) -> list[ListedObject]:
     """Sort listed ``(key, size, etag)`` items, filtered by *suffix* as above."""
     lsuffix = suffix.lower()
     return sorted(
-        item for item in items if not lsuffix or item[0].lower().endswith(lsuffix)
+        ListedObject(*item)
+        for item in items
+        if not lsuffix or item[0].lower().endswith(lsuffix)
     )
 
 
@@ -198,14 +217,16 @@ async def list_keys_with_meta(
     *,
     suffix: str = "",
     normalize: bool = True,
-) -> list[tuple[str, int, str | None]]:
-    """Like :func:`list_keys`, but return ``(key, size_bytes, e_tag)`` tuples.
+) -> list[ListedObject]:
+    """Like :func:`list_keys`, but return a :class:`ListedObject` per key.
 
     The listing already carries each object's size and etag, so callers that
     need to decide *per file* whether to chunk a download (large object) or
     stream it (small object) — and to version-pin the chunked range GETs —
     can do so without a follow-up HEAD per key (BLDX-1513 / BLDX-1523).
-    ``e_tag`` may be ``None`` on stores that don't provide one.
+    ``etag`` may be ``None`` on stores that don't provide one. Use
+    :func:`list_data_objects` instead to drop the ``.sha256`` sidecars and
+    learn which data objects have one.
     Directory-marker filtering, suffix filtering, and sort order match
     :func:`list_keys`.
 
@@ -265,9 +286,14 @@ async def list_data_objects(
     return await run_in_thread(_pair_sidecars, items)
 
 
-def _pair_sidecars(items: list[tuple[str, int, str | None]]) -> list[DataObject]:
-    """Build a :class:`DataObject` per data key, flagging its sidecar's presence."""
-    all_keys = {k for k, _, _ in items}
+def _pair_sidecars(items: list[ListedObject]) -> list[DataObject]:
+    """Build a :class:`DataObject` per data key, flagging its sidecar's presence.
+
+    Unpacks positionally rather than by field name: tests (in the SDK and in
+    apps) patch ``list_keys_with_meta`` to return plain ``(key, size, etag)``
+    tuples, which the ``ListedObject`` NamedTuple kept valid.
+    """
+    all_keys = {key for key, _, _ in items}
     return [
         DataObject(
             key=key,
@@ -315,27 +341,31 @@ async def list_data_keys(
     ]
 
 
+# keyword_only_after goes outside @deprecated; see upload_file_from_bytes.
 @keyword_only_after("prefix")
+@deprecated(
+    "application_sdk.storage.list_data_keys_with_meta is deprecated; use "
+    "application_sdk.storage.list_data_objects, which returns a DataObject "
+    "(key, size, etag, has_sidecar) per data object — will be removed in v4.0.0.",
+    stacklevel=2,
+)
 async def list_data_keys_with_meta(
     prefix: str = "",
     store: BoundStore | ObjectStore | None = None,
     *,
     normalize: bool = True,
-) -> list[tuple[str, int, str | None]]:
-    """Like :func:`list_data_keys`, but return ``(key, size_bytes, e_tag)`` tuples.
+) -> list[ListedObject]:
+    """Like :func:`list_data_keys`, but return a :class:`ListedObject` per key.
 
-    Drops SHA-256 sidecars from :func:`list_keys_with_meta` so download /
-    materialize paths that need per-object size + etag (to chunk large objects
-    without a per-file HEAD) share the same sidecar-exclusion rule.
-
-    Like :func:`list_data_keys`, this intentionally does not expose a ``suffix``
-    filter; sidecar exclusion is the only narrowing.
+    .. deprecated:: 3.63
+        Use :func:`list_data_objects`, which carries the same ``key``,
+        ``size`` and ``etag`` plus ``has_sidecar``. Will be removed in v4.0.0.
 
     Returns:
-        Sorted list of ``(key, size_bytes, e_tag)`` for data objects only.
+        Sorted list of :class:`ListedObject` for data objects only.
     """
     return [
-        (obj.key, obj.size, obj.etag)
+        ListedObject(obj.key, obj.size, obj.etag)
         for obj in await list_data_objects(prefix, store=store, normalize=normalize)
     ]
 

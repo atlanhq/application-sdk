@@ -46,7 +46,7 @@ import hashlib
 import logging
 import time
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, NamedTuple, TypeVar
 
 import obstore
 import orjson
@@ -138,6 +138,7 @@ __all__ = [
     "download_file",
     "download_file_chunked",
     "exists",
+    "FileMeta",
     "GATEWAY_INVALID_CLIENT_CODE",
     "get_bytes",
     "get_file_meta",
@@ -153,6 +154,21 @@ __all__ = [
 logger = get_logger(__name__)
 
 _T = TypeVar("_T")
+
+
+class FileMeta(NamedTuple):
+    """Size and etag of one object, as :func:`get_file_meta` returns them.
+
+    Read the fields by name (``meta.size``, ``meta.etag``). It is a
+    ``NamedTuple`` so code written against the old ``(size, e_tag)`` tuple —
+    ``size, etag = meta`` or ``meta[0]`` — keeps working. The field names match
+    :class:`~application_sdk.storage.batch.ListedObject` and
+    :class:`~application_sdk.storage.batch.DataObject`, which add the key.
+    """
+
+    size: int
+    #: ``None`` on stores that don't report one.
+    etag: str | None
 
 
 class BoundStore:
@@ -696,7 +712,7 @@ async def get_file_size(
         ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
     """
     meta = await get_file_meta(key, store=store, normalize=normalize)
-    return None if meta is None else meta[0]
+    return None if meta is None else meta.size
 
 
 @keyword_only_after("key")
@@ -705,8 +721,8 @@ async def get_file_meta(
     store: BoundStore | ObjectStore | None = None,
     *,
     normalize: bool = True,
-) -> tuple[int, str | None] | None:
-    """Return ``(size_bytes, e_tag)`` for *key*, or ``None`` if not found.
+) -> FileMeta | None:
+    """Return the :class:`FileMeta` (``size``, ``etag``) of *key*, or ``None`` if not found.
 
     Same single HEAD request as :func:`get_file_size`, but also surfaces the
     object's etag so callers can version-pin subsequent range GETs
@@ -723,7 +739,7 @@ async def get_file_meta(
         meta = await _past_gateway_no_route(
             "head", key, lambda: obstore.head_async(resolved, key)
         )
-        return int(meta["size"]), meta.get("e_tag")
+        return FileMeta(size=int(meta["size"]), etag=meta.get("e_tag"))
     # conformance: ignore[E004] not-found returns None as documented API contract; other exceptions re-raised via StorageError chain
     except Exception as exc:
         if _is_not_found(exc):
@@ -1220,7 +1236,7 @@ async def _get_file_meta_confirmed(
     *,
     normalize: bool = True,
     listing_cache: dict[str, dict[str, tuple[int, str | None]]] | None = None,
-) -> tuple[int, str | None] | None:
+) -> FileMeta | None:
     """Like :func:`get_file_meta`, but confirm a miss with a listing.
 
     For callers where a miss is the exception and acting on a false one is
@@ -1264,7 +1280,8 @@ async def _get_file_meta_confirmed(
     meta = await get_file_meta(key, store=resolved, normalize=False)
     if meta is not None:
         return meta
-    return await _confirm_head_miss(resolved, key, listing_cache)
+    found = await _confirm_head_miss(resolved, key, listing_cache)
+    return None if found is None else FileMeta(*found)
 
 
 async def _exists_confirmed(

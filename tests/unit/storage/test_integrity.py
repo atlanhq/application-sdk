@@ -160,13 +160,14 @@ class TestListDataObjects:
         assert await batch.list_data_objects("nothing/", store, normalize=False) == []
 
     async def test_agrees_with_list_data_keys_with_meta(self, store, tmp_path) -> None:
-        """The older tuple helper is expressed in terms of this one; if they
+        """The deprecated helper is expressed in terms of this one; if they
         ever disagree, one of the two listing filters has drifted."""
         await _seed(store, tmp_path, "d/a.json", b'{"a": 1}')
         await _put("d/b.json", b'{"b": 2}', store, normalize=False)
 
         objects = await batch.list_data_objects("d/", store, normalize=False)
-        tuples = await batch.list_data_keys_with_meta("d/", store, normalize=False)
+        with pytest.warns(DeprecationWarning):
+            tuples = await batch.list_data_keys_with_meta("d/", store, normalize=False)
         assert [(o.key, o.size, o.etag) for o in objects] == tuples
 
 

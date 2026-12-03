@@ -75,7 +75,7 @@ if TYPE_CHECKING:
     from obstore.store import ObjectStore
 
     from application_sdk.storage.batch import DataObject
-    from application_sdk.storage.ops import BoundStore
+    from application_sdk.storage.ops import BoundStore, FileMeta
 
 from application_sdk.contracts.types import StorageTier
 from application_sdk.errors._legacy_codes import STORAGE_HANDOFF_INCOMPLETE
@@ -1234,7 +1234,7 @@ async def _materialize_single_file(
     ref: FileReference,
     local_dir: str | None,
     *,
-    remote_meta: tuple[int, str | None] | None = None,
+    remote_meta: FileMeta | None = None,
     reuse: _Reuse = _Reuse.VERIFIED,
 ) -> tuple[FileReference, int]:
     """Materialise one durable single-file ref (see ``materialize_file_reference``).
@@ -1247,7 +1247,7 @@ async def _materialize_single_file(
     duplicate download.
 
     Args:
-        remote_meta: The ``(size, etag)`` HEAD on ``ref.storage_path`` that the
+        remote_meta: The :class:`FileMeta` HEAD on ``ref.storage_path`` that the
             dispatcher already made to route here, handed down so the same
             round trip is not made twice. ``None`` means "not supplied" and the
             HEAD is made below — the dispatcher never passes ``None``, because
