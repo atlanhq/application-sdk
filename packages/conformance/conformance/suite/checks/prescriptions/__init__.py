@@ -66,6 +66,9 @@ Currently implemented:
 * ``P068`` SqlAppRunOverrideUnverified — a ``run()`` on an ``SqlApp`` subclass
   that awaits neither ``super().run()`` nor ``finalize_extraction``.
   Cross-file; silent below the SDK release that ships ``finalize_extraction``.
+* ``P070`` SmallObjectReadWrittenToFile — the result of ``get_bytes`` /
+  ``get_json`` / ``CloudStore.get_bytes`` written straight into a local file
+  (a download done through memory).  Per-file.
 
 Inline suppression
 ------------------
@@ -97,6 +100,7 @@ from conformance.suite.checks._ast_common import (
 from conformance.suite.schema.findings import Finding
 
 from ._app_state_seam import check_p027
+from ._bytes_to_file import check_p070
 from ._category_override import (
     _CANONICAL_ERROR_CLASSES,
     CategoryOverrideChecker,
@@ -136,7 +140,7 @@ __all__ = ["SERIES", "discover", "main", "scan_all", "scan_path", "scan_text"]
 def scan_text(text: str, file: str) -> list[Finding]:
     """Scan a single Python source *text* for per-file findings.
 
-    Runs P001, P002, P008–P012, P015, P026, P028, P044, P052, P055 and P058 — every rule that needs only
+    Runs P001, P002, P008–P012, P015, P026, P028, P044, P052, P055, P058 and P070 — every rule that needs only
     a single file's AST.  P003, P013, P014 and P027 need cross-file context; use
     :func:`scan_all` for full-suite runs.  Kept for symmetry with the per-file
     ``scan_path`` runner contract.
@@ -171,6 +175,7 @@ def scan_text(text: str, file: str) -> list[Finding]:
     findings_p052 = check_p052(tree, file, directives)
     findings_p055 = check_p055(tree, file, directives)
     findings_p058 = check_p058(tree, file, directives)
+    findings_p070 = check_p070(tree, file, directives)
 
     return (
         p001._findings
@@ -187,6 +192,7 @@ def scan_text(text: str, file: str) -> list[Finding]:
         + findings_p052
         + findings_p055
         + findings_p058
+        + findings_p070
     )
 
 
@@ -197,7 +203,7 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
     """Multi-pass scan over *paths*, emitting all P-series findings.
 
     Pass 1 — parse every file once, run the per-file rules (P001, P002,
-    P008–P012, P015, P026, P028, P044, P052, P055, P058), collect every ``ClassDef`` into a name-keyed
+    P008–P012, P015, P026, P028, P044, P052, P055, P058, P070), collect every ``ClassDef`` into a name-keyed
     registry along with its base names and any literal ``code`` declaration.
     Store each parsed tree for the P013/P014 and P027 cross-file passes.
 
@@ -273,7 +279,7 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
         p002_checker.visit(tree)
         findings.extend(p002_checker._findings)
 
-        # P008–P012, P015, P026, P028, P044, P052, P055, P058 (per-file)
+        # P008–P012, P015, P026, P028, P044, P052, P055, P058, P070 (per-file)
         findings.extend(check_p008(tree, rel_str, directives))
         findings.extend(check_p009(tree, rel_str, directives))
         findings.extend(check_p010(tree, rel_str, directives))
@@ -286,6 +292,7 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
         findings.extend(check_p052(tree, rel_str, directives))
         findings.extend(check_p055(tree, rel_str, directives))
         findings.extend(check_p058(tree, rel_str, directives))
+        findings.extend(check_p070(tree, rel_str, directives))
 
         # Class registry for P003 and P013/P014 — de-alias base names so aliased
         # imports of leaf/base classes don't hide the real ancestry.
