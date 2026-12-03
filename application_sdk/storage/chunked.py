@@ -549,8 +549,8 @@ async def download_file_chunked(
     local_path: str | Path,
     store: BoundStore | ObjectStore | None = None,
     *,
-    chunk_size_bytes: int = 16 * 1024 * 1024,
-    max_concurrent_chunks: int = 4,
+    chunk_size_bytes: int | None = None,
+    max_concurrent_chunks: int | None = None,
     compute_hash: bool = False,
     normalize: bool = True,
     file_size: int | None = None,
@@ -613,9 +613,12 @@ async def download_file_chunked(
         key: Source object key.  Normalised by default.
         local_path: Destination path (created / overwritten).
         store: Source store, or ``None`` to use the infrastructure store.
-        chunk_size_bytes: Size of each range-GET chunk (default 16 MiB).
-        max_concurrent_chunks: Maximum number of in-flight chunk requests
-            (default 4).
+        chunk_size_bytes: Size of each range-GET chunk. ``None`` (default)
+            reads ``ATLAN_FILE_REF_CHUNK_SIZE_BYTES`` (16 MiB unset) at call
+            time.
+        max_concurrent_chunks: Maximum number of in-flight chunk requests.
+            ``None`` (default) reads ``ATLAN_FILE_REF_CHUNK_CONCURRENCY``
+            (4 unset) at call time.
         compute_hash: When ``True``, compute and return a SHA-256 digest over
             the completed file. Default ``False`` (matches
             :func:`~application_sdk.storage.ops.download_file`) — hashing
@@ -661,10 +664,18 @@ async def download_file_chunked(
             its producer recorded.
         ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
     """
+    from application_sdk.storage import (  # noqa: PLC0415 — circular: ops imports this module at top level
+        _settings,
+    )
     from application_sdk.storage.ops import (  # noqa: PLC0415 — circular: ops re-exports download_file_chunked for back-compat
         _resolve_store,
         normalize_key,
     )
+
+    if chunk_size_bytes is None:
+        chunk_size_bytes = _settings.file_ref_chunk_size_bytes()
+    if max_concurrent_chunks is None:
+        max_concurrent_chunks = _settings.file_ref_chunk_concurrency()
 
     resolved = _resolve_store(store)
     if normalize:

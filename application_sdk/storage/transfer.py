@@ -51,11 +51,11 @@ from application_sdk._storage_keys import (
     has_unsafe_segment,
     require_safe_relative_key,
 )
-from application_sdk.constants import MAX_CONCURRENT_STORAGE_TRANSFERS
 from application_sdk.contracts.types import FileReference, StorageTier
 from application_sdk.contracts.types_errors import RunPrefixRequiredError
 from application_sdk.errors import InternalError as _InternalError
 from application_sdk.observability.logger_adaptor import get_logger
+from application_sdk.storage import _settings
 from application_sdk.storage._manifest import MANIFEST_SUFFIX
 
 # The batch key listers are imported at top level, unlike the other
@@ -504,7 +504,7 @@ async def upload(
     _app_prefix: str = "",
     _tier: StorageTier = StorageTier.RETAINED,
     _output_path: str = "",
-    max_concurrency: int = MAX_CONCURRENT_STORAGE_TRANSFERS,
+    max_concurrency: int | None = None,
 ) -> UploadOutput:
     """Upload a local file or directory to the object store.
 
@@ -579,8 +579,9 @@ async def upload(
             upload's manifest under the tier's ``file_refs`` namespace, as
             persist places its own. Without it a ``RETAINED`` directory upload
             writes no manifest, and its ref lists the prefix as before.
-        max_concurrency: Maximum parallel uploads for directory mode
-            (default :data:`~application_sdk.constants.MAX_CONCURRENT_STORAGE_TRANSFERS`).
+        max_concurrency: Maximum parallel uploads for directory mode.
+            ``None`` (default) reads ``ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS``
+            at call time.
 
     Returns:
         :class:`~application_sdk.contracts.storage.UploadOutput`
@@ -593,6 +594,8 @@ async def upload(
             *local_path* is a directory containing zero files
             (category=DATA_INTEGRITY, audience=APP_OWNER, retryable=False).
     """
+    if max_concurrency is None:
+        max_concurrency = _settings.max_concurrent_storage_transfers()
     from application_sdk.storage.ops import (  # noqa: PLC0415 — circular: storage/__init__.py loads sibling modules
         _resolve_store,
         normalize_key,
