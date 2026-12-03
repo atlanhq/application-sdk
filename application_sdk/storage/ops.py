@@ -20,9 +20,10 @@ Public helpers (small payloads)
 * ``upload_bytes(key, data)`` — the byte-put primitive: write bytes with the
   same integrity checks and ``.sha256`` sidecar as ``upload_file``
 * ``put_json(key, obj)`` — serialise to JSON and write (configs, metadata)
-* ``get_bytes(key)``     — read bytes, ``None`` on a miss (sidecars, markers)
-* ``get_json(key)``      — read and parse JSON, ``None`` on a miss; the
-  reader for ``put_json``
+* ``get_bytes(key)``     — read a small object into memory, ``None`` on a
+  miss; refuses anything over ``max_bytes`` (8 MiB by default)
+* ``get_json(key)``      — the same read, parsed as JSON; the reader for
+  ``put_json``
 
 Internal helpers
 ----------------
@@ -732,19 +733,81 @@ async def get_file_meta(
         ) from exc
 
 
+#: Default ``max_bytes`` of :func:`get_bytes` and :func:`get_json`. Those
+#: readers hold the whole object in memory, outside the transfer memory
+#: budget, so they refuse anything file-sized before reading its body.
+_SMALL_OBJECT_MAX_BYTES = 8 * 1024 * 1024
+
+
+async def _read_object(
+    key: str,
+    store: BoundStore | ObjectStore | None,
+    *,
+    normalize: bool,
+    max_bytes: int | None,
+) -> bytes | None:
+    """One GET into memory: ``None`` on a miss, refusing a body over *max_bytes*.
+
+    ``max_bytes=None`` reads any size; only the SDK's internal readers pass it.
+    """
+    resolved = _resolve_store(store)
+    if normalize:
+        key = normalize_key(key)
+    try:
+        result = await _past_gateway_no_route(
+            "get", key, lambda: obstore.get_async(resolved, key)
+        )
+        # The size comes from the response headers, so an oversized object is
+        # refused before its body is read: it is never held in memory.
+        size = int(result.meta["size"])
+        if max_bytes is None or size <= max_bytes:
+            # The body is read with the async accessor: GetResult.bytes()
+            # would block the event loop (and every heartbeat on it) for as
+            # long as a slow store takes to send the body. Only the request
+            # is retried.
+            raw = await result.bytes_async()
+            return bytes(raw)
+    # conformance: ignore[E004] not-found returns None as documented API contract; other exceptions re-raised via StorageError chain
+    except Exception as exc:
+        if _is_not_found(exc):
+            return None
+        raise _storage_error_for(
+            exc, key, f"Failed to get key '{key}'", resolved
+        ) from exc
+    from application_sdk.storage.errors import (  # noqa: PLC0415 — circular: storage/__init__.py loads sibling modules
+        StorageObjectTooLargeError,
+    )
+
+    raise StorageObjectTooLargeError(
+        f"Object '{key}' is {size} bytes, over the {max_bytes}-byte max_bytes "
+        "of get_bytes/get_json, which hold the whole object in memory and are "
+        "for small objects (markers, configs). Download a file with "
+        "download_file(key, local_path=...), or download_file_chunked for "
+        "GB-class objects. Pass a larger max_bytes only if this object must "
+        "be read into memory.",
+        key=key,
+        size=size,
+        max_bytes=max_bytes,
+    )
+
+
 async def get_bytes(
     key: str,
     *,
     store: BoundStore | ObjectStore | None = None,
     normalize: bool = True,
+    max_bytes: int = _SMALL_OBJECT_MAX_BYTES,
 ) -> bytes | None:
-    """Return the bytes stored at *key*, or ``None`` if the key does not exist.
+    """Read a small object (8 MiB cap) into memory; for files use download_file.
 
-    The reader for :func:`upload_bytes`, for small payloads such as markers,
-    sidecars and configs: the whole object is held in memory. For large
-    objects use :func:`download_file` (or :func:`download_file_chunked`)
-    instead. Unlike a download, the read does not check a ``.sha256``
-    sidecar.
+    Returns the bytes stored at *key*, or ``None`` if the key does not exist.
+    The reader for small payloads written with :func:`upload_bytes`, such as
+    markers, sidecars and configs. The whole object is held in memory,
+    outside the transfer memory budget, so an object over *max_bytes* is
+    refused before its body is read. To move a file, use
+    :func:`download_file` (or :func:`download_file_chunked` for GB-class
+    objects): they stream to disk and check the ``.sha256`` sidecar, which
+    this read does not.
 
     A miss returns ``None``, as :func:`get_file_size` and
     :func:`get_file_meta` do; every other failure raises. On S3, GCS and
@@ -757,33 +820,21 @@ async def get_bytes(
             store from the current infrastructure context.
         normalize: When ``True`` (default), normalise *key* before use.
             Pass ``False`` to use *key* exactly as supplied.
+        max_bytes: Largest object, in bytes, the call reads. Defaults to
+            8 MiB. Raise it only for an
+            object that must be in memory; a file belongs on
+            :func:`download_file`.
 
     Returns:
         Raw bytes, or ``None`` if the key was not found.
 
     Raises:
+        StorageObjectTooLargeError: If the object is larger than *max_bytes*;
+            raised before the body is read.
         StorageError: For non-404 errors (permission denied, I/O error, etc.).
         ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
     """
-    resolved = _resolve_store(store)
-    if normalize:
-        key = normalize_key(key)
-    try:
-        result = await _past_gateway_no_route(
-            "get", key, lambda: obstore.get_async(resolved, key)
-        )
-        # The body is read with the async accessor: GetResult.bytes() would
-        # block the event loop (and every heartbeat on it) for as long as a
-        # slow store takes to send the body. Only the request is retried.
-        raw = await result.bytes_async()
-        return bytes(raw)
-    # conformance: ignore[E004] not-found returns None as documented API contract; other exceptions re-raised via StorageError chain
-    except Exception as exc:
-        if _is_not_found(exc):
-            return None
-        raise _storage_error_for(
-            exc, key, f"Failed to get key '{key}'", resolved
-        ) from exc
+    return await _read_object(key, store, normalize=normalize, max_bytes=max_bytes)
 
 
 async def _get_bytes(
@@ -792,12 +843,18 @@ async def _get_bytes(
     *,
     normalize: bool = True,
 ) -> bytes | None:
-    """Internal alias of :func:`get_bytes` that still takes *store* positionally.
+    """Fetch the bytes stored at *key*, of any size, or ``None`` if the key does not exist.
 
-    The SDK's own call sites (and the tests that patch them) go through this
-    name. App code should call :func:`get_bytes`.
+    **Internal use only**: the SDK's own small reads (sidecars, manifests,
+    markers) and the tests that patch them go through this name. Unlike
+    :func:`get_bytes` it has no size cap and takes *store* positionally. App
+    code should call :func:`get_bytes`.
+
+    Raises:
+        StorageError: For non-404 errors (permission denied, I/O error, etc.).
+        ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
     """
-    return await get_bytes(key, store=store, normalize=normalize)
+    return await _read_object(key, store, normalize=normalize, max_bytes=None)
 
 
 async def get_json(
@@ -805,11 +862,13 @@ async def get_json(
     *,
     store: BoundStore | ObjectStore | None = None,
     normalize: bool = True,
+    max_bytes: int = _SMALL_OBJECT_MAX_BYTES,
 ) -> JsonValue | None:
-    """Read the JSON value stored at *key*, or ``None`` if the key does not exist.
+    """Read a small JSON object (8 MiB cap) written by put_json; ``None`` on a miss.
 
-    The reader for :func:`put_json`: one GET through :func:`get_bytes`, then
-    a JSON parse. For small payloads only; the whole object is held in memory.
+    One GET through :func:`get_bytes`, then a JSON parse. The whole object is
+    held in memory, so an object over *max_bytes* is refused before its body
+    is read.
 
     A stored JSON ``null`` also returns ``None``. When a caller must tell a
     written ``null`` from a missing key, read with :func:`get_bytes`: a miss
@@ -820,6 +879,8 @@ async def get_json(
         store: An obstore-compatible store instance, or ``None`` to use the
             store from the current infrastructure context.
         normalize: When ``True`` (default), normalise *key* before use.
+        max_bytes: Largest object, in bytes, the call reads. Defaults to
+            8 MiB.
 
     Returns:
         The parsed JSON value, or ``None`` if the key was not found.
@@ -827,10 +888,12 @@ async def get_json(
     Raises:
         orjson.JSONDecodeError: If the object is not valid JSON (a
             ``ValueError`` subclass).
+        StorageObjectTooLargeError: If the object is larger than *max_bytes*;
+            raised before the body is read.
         StorageError: For non-404 errors (permission denied, I/O error, etc.).
         ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
     """
-    raw = await get_bytes(key, store=store, normalize=normalize)
+    raw = await get_bytes(key, store=store, normalize=normalize, max_bytes=max_bytes)
     if raw is None:
         return None
     value: JsonValue = orjson.loads(raw)

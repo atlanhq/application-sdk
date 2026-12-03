@@ -35,7 +35,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
-| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 146 |
+| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 147 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
 | `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 518 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
@@ -10060,6 +10060,14 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Summary:** Object or key not found in the store.
 - **Defined in:** `application_sdk/storage/errors.py`
 
+#### `StorageObjectTooLargeError`
+
+- **Import:** `from application_sdk.storage import StorageObjectTooLargeError`
+- **Also importable from:** `application_sdk.storage.errors`
+- **Signature:** `class StorageObjectTooLargeError(message: str, ...)`
+- **Summary:** An in-memory read met an object larger than its ``max_bytes`` cap.
+- **Defined in:** `application_sdk/storage/errors.py`
+
 #### `StoragePermissionError`
 
 - **Import:** `from application_sdk.storage import StoragePermissionError`
@@ -10351,8 +10359,8 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 
 - **Import:** `from application_sdk.storage import get_bytes`
 - **Also importable from:** `application_sdk.storage.ops`
-- **Signature:** `get_bytes(key: str, *, store: BoundStore | ObjectStore | None = None, normalize: bool = True)`
-- **Summary:** Return the bytes stored at *key*, or ``None`` if the key does not exist.
+- **Signature:** `get_bytes(key: str, *, ...)`
+- **Summary:** Read a small object (8 MiB cap) into memory; for files use download_file.
 - **Defined in:** `application_sdk/storage/ops.py`
 
 #### `get_file_meta`
@@ -10374,8 +10382,8 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 
 - **Import:** `from application_sdk.storage import get_json`
 - **Also importable from:** `application_sdk.storage.ops`
-- **Signature:** `get_json(key: str, *, store: BoundStore | ObjectStore | None = None, normalize: bool = True)`
-- **Summary:** Read the JSON value stored at *key*, or ``None`` if the key does not exist.
+- **Signature:** `get_json(key: str, *, ...)`
+- **Summary:** Read a small JSON object (8 MiB cap) written by put_json; ``None`` on a miss.
 - **Defined in:** `application_sdk/storage/ops.py`
 
 #### `has_refs_to_materialize`

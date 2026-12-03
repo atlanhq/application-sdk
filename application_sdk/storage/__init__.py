@@ -16,8 +16,10 @@ Public API:
     download_file_chunked(key, local_path=...) → str | None  (parallel range GETs for
         large files; resumable + version-pinned — prefer for GB-class objects)
     get_file_meta(key, store=None)    → (size, e_tag) | None  (single HEAD)
-    get_bytes(key, store=None)        → bytes | None  (small-object GET; None on a miss)
-    get_json(key, store=None)         → JSON value | None  (reads what put_json wrote)
+    get_bytes(key, store=None)        → bytes | None  (small objects only: refuses
+        over max_bytes, 8 MiB by default; None on a miss)
+    get_json(key, store=None)         → JSON value | None  (reads what put_json wrote;
+        same cap)
     delete(key, store=None)           → bool
     exists(key, store=None)           → bool
     delete_prefix(prefix, store=None) → int  (returns count deleted)
@@ -49,8 +51,10 @@ You have / want                        Use
 Bytes in memory → one key              ``upload_bytes(key, data)``
 A JSON value → one key                 ``put_json(key, obj)`` (no readback,
                                        no sidecar)
-One small key → bytes in memory        ``get_bytes(key)`` (``None`` on a miss)
-One JSON key → a JSON value            ``get_json(key)`` (``None`` on a miss)
+One small key → bytes in memory        ``get_bytes(key)`` (``None`` on a miss;
+                                       refuses over 8 MiB: not for files)
+One JSON key → a JSON value            ``get_json(key)`` (same; reads what
+                                       ``put_json`` wrote)
 A local file → one key                 ``upload_file(key, local_path=...)``
 One key → a local file                 ``download_file(key, local_path=...)``
 One GB-class key → a local file        ``download_file_chunked(key, local_path)``
@@ -109,6 +113,7 @@ from application_sdk.storage.errors import (
     StorageGatewayNoRouteError,
     StorageIntegrityError,
     StorageNotFoundError,
+    StorageObjectTooLargeError,
     StoragePermissionError,
 )
 from application_sdk.storage.factory import create_local_store, create_memory_store
@@ -263,6 +268,7 @@ __all__ = [
     "StorageDiskFullError",
     "StorageIntegrityError",
     "StorageNotFoundError",
+    "StorageObjectTooLargeError",
     "StoragePermissionError",
     "StorageAuthError",
     "StorageBucketRelocationError",

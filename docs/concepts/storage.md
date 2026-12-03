@@ -87,8 +87,8 @@ Bytes already in memory go through `upload_bytes(key, data)`, the one byte-put p
 |---|---|
 | Bytes in memory → one key | `upload_bytes(key, data)` |
 | A JSON value → one key | `put_json(key, obj)`: a plain PUT, with no post-write size check and no sidecar |
-| One small key → bytes in memory | `get_bytes(key)`: `None` on a miss |
-| One JSON key → a JSON value | `get_json(key)`, the reader for `put_json`: `None` on a miss, and for a stored `null` (use `get_bytes` to tell them apart) |
+| One small key → bytes in memory | `get_bytes(key)`: `None` on a miss. Small objects only: an object over `max_bytes` (8 MiB by default) raises `StorageObjectTooLargeError` before its body is read. A file goes through `download_file` |
+| One JSON key → a JSON value | `get_json(key)`, the reader for `put_json`, with the same cap: `None` on a miss, and for a stored `null` (use `get_bytes` to tell them apart) |
 | A local file → one key | `upload_file(key, local_path=...)` |
 | One key → a local file | `download_file(key, local_path=...)`; `download_file_chunked` for GB-class objects |
 | A directory, from a `@task` or `run()` | `App.upload` / `App.download` (adds validation and `FileReference` tagging) |

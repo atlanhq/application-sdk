@@ -24,10 +24,15 @@ import orjson
 import pytest
 
 from application_sdk import constants
-from application_sdk.errors.leaves import NonJsonValueError
+from application_sdk.errors.categories import Audience, FailureCategory
+from application_sdk.errors.leaves import InvalidInputError, NonJsonValueError
 from application_sdk.storage import ops as ops_mod
 from application_sdk.storage.batch import download_prefix, list_keys
-from application_sdk.storage.errors import StorageError, StorageNotFoundError
+from application_sdk.storage.errors import (
+    StorageError,
+    StorageNotFoundError,
+    StorageObjectTooLargeError,
+)
 from application_sdk.storage.ops import (
     _get_bytes,
     _put,
@@ -138,6 +143,57 @@ class TestGetBytesAndGetJson:
                 await get_bytes("k", store=store)
             with pytest.raises(StorageError):
                 await get_json("k", store=store)
+
+    async def test_over_max_bytes_raises_before_reading_the_body(self) -> None:
+        """The cap is checked against the response's size header, so an
+        oversized object is never pulled into memory."""
+        result = MagicMock()
+        result.meta = {"size": 11}
+        result.bytes_async = AsyncMock(return_value=b"x" * 11)
+        with patch.object(obstore, "get_async", AsyncMock(return_value=result)):
+            with pytest.raises(StorageObjectTooLargeError) as excinfo:
+                await get_bytes("big.bin", store=MagicMock(), max_bytes=10)
+        result.bytes_async.assert_not_awaited()
+        err = excinfo.value
+        assert (err.key, err.size, err.max_bytes) == ("big.bin", 11, 10)
+        assert "download_file" in str(err)
+
+    async def test_at_max_bytes_reads(self, store) -> None:
+        await _put("exact.bin", b"x" * 10, store)
+        assert await get_bytes("exact.bin", store=store, max_bytes=10) == b"x" * 10
+        with pytest.raises(StorageObjectTooLargeError):
+            await get_bytes("exact.bin", store=store, max_bytes=9)
+
+    async def test_get_json_applies_max_bytes(self, store) -> None:
+        await put_json("cfg.json", {"k": "v" * 20}, store=store)
+        with pytest.raises(StorageObjectTooLargeError):
+            await get_json("cfg.json", store=store, max_bytes=8)
+        assert await get_json("cfg.json", store=store, max_bytes=1024) == {
+            "k": "v" * 20
+        }
+
+    async def test_default_cap_is_8_mib_and_private_reader_is_uncapped(
+        self, store
+    ) -> None:
+        cap = 8 * 1024 * 1024
+        await _put("at-cap.bin", b"\0" * cap, store)
+        await _put("over-cap.bin", b"\0" * (cap + 1), store)
+        assert len(await get_bytes("at-cap.bin", store=store) or b"") == cap
+        with pytest.raises(StorageObjectTooLargeError):
+            await get_bytes("over-cap.bin", store=store)
+        with pytest.raises(StorageObjectTooLargeError):
+            await get_json("over-cap.bin", store=store)
+        # The SDK's internal reader keeps reading any size.
+        assert len(await _get_bytes("over-cap.bin", store) or b"") == cap + 1
+
+    def test_too_large_error_routes_to_app_owner_not_retried(self) -> None:
+        err = StorageObjectTooLargeError("m", key="k", size=2, max_bytes=1)
+        assert isinstance(err, StorageError)
+        assert isinstance(err, InvalidInputError)
+        assert err.category is FailureCategory.INVALID_INPUT
+        assert err.audience is Audience.APP_OWNER
+        assert err.default_retryable is False
+        assert err.code == "INVALID_INPUT_STORAGE_OBJECT_TOO_LARGE"
 
     async def test_private_alias_still_reads(self, store) -> None:
         """Apps imported ``_get_bytes`` before the public reader existed."""
