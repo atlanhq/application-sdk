@@ -38,12 +38,14 @@ truncated artifact reach a parser. See ``application_sdk.storage.integrity``.
 
 Which entry point to use
 ------------------------
-Pick by what you hold and where it goes. Every row except ``put_json`` ends
-in the same primitives — ``upload_file`` / ``upload_bytes`` for writes,
-``download_file`` / ``download_file_chunked`` for reads — so integrity
-(FND-306) is the same whichever of those you call. ``put_json`` is the
-exception: a plain PUT for small configs, with no post-write size check and
-no ``.sha256`` sidecar.
+Pick by what you hold and where it goes. Every row except ``put_json``,
+``get_bytes`` and ``get_json`` ends in the same primitives — ``upload_file`` /
+``upload_bytes`` for writes, ``download_file`` / ``download_file_chunked`` for
+reads — so integrity (FND-306) is the same whichever of those you call.
+``put_json`` is a plain PUT for small configs, with no post-write size check
+and no ``.sha256`` sidecar. ``get_bytes`` and ``get_json`` are a plain GET
+into memory that does not check the ``.sha256`` sidecar, even one
+``upload_bytes`` wrote; use ``download_file`` when a read must be verified.
 
 =====================================  ============================================
 You have / want                        Use
