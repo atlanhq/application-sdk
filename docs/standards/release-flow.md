@@ -114,7 +114,9 @@ calls `conformance-reusable.yaml` on its bump PRs and leaves the input off too (
 
 *The SDK repo* cannot use caller skips: SDK Gate and Connector Tests Gate are inline required
 jobs, and a skipped inline job files `skipped`, which reads as a pass. So both gates run and
-**fail fast** on an un-opted bump PR, and every job they compose skips. Only the Admin role
+**fail fast** on an un-opted bump PR, and every area job they compose skips. SDK Gate's three
+PR-wide checks (Symbol Removal Check, CI script tests, DCO) are not tied to the opt-in: they
+still start, and each passes a bump PR without doing its work (FND-5739). Only the Admin role
 may comment `/gate-check` here (app repos accept Write, Maintain or Admin, plus a plain
 `/gate-check` on a `bump-version*` PR from the release train's own App,
 `atlan-connectivity-release-train`, matched on the App name GitHub attributes the comment to
