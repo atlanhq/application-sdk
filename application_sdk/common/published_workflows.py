@@ -54,8 +54,8 @@ _QUERY = {
 }
 #: Backstop on the walk. Every page must add a workflow the walk has not seen,
 #: so only an engine minting new records without end could reach it: 100
-#: records a page makes this 100,000 workflows, about 50 times the largest
-#: tenant measured.
+#: records a page makes this 100,000 workflows, about 7 times the largest
+#: tenant measured (14,140 published workflows).
 _MAX_PAGES = 1_000
 #: Reads of the list before a walk that keeps seeing it change gives up. An
 #: answer short of an overlap needs two reads that agree.
