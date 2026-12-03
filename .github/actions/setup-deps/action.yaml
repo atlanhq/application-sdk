@@ -21,10 +21,6 @@ inputs:
       and with no persisted credential there is nothing for a later
       `git lfs pull` to authenticate a private repo with.
     default: "true"
-  cache:
-    description: "Enable dependency caching"
-    required: false
-    default: "true"
   python-version:
     required: false
     description: |

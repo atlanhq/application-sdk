@@ -252,7 +252,7 @@ on:
         required: false
         type: string
         default: ""
-        description: Override agent-name for the e2e job (default ci-<run_id>).
+        description: "Deprecated, ignored (FND-5743): nothing has read it since 2026-07-14; the e2e job always uses agent-name ci-<run_id>. Still declared so a caller that passes it keeps validating (a reusable rejects an undeclared input at startup). The bootstrap template no longer forwards it."
       distinct-id:
         required: false
         type: string
