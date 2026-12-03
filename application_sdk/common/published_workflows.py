@@ -38,11 +38,25 @@ _PAGE_TIMEOUT_SECONDS = 30.0
 #: Retries of one page on a transport failure, a 5xx or a 429. A failed page is
 #: retried in place, so one blip late in a long walk does not restart it.
 _PAGE_BACKOFF = Backoff(base=1.0, factor=2.0, cap=8.0, max_attempts=4)
+#: Records a page, the route's maximum. The default (20) makes a 2,000-workflow
+#: tenant 100 requests a read instead of 20.
+_PAGE_SIZE = 100
+#: What the walk asks the engine for. ``is_published`` is applied before the
+#: engine collapses each workflow to its latest version, so a published
+#: workflow with a newer draft comes back as its latest published version:
+#: without it, the draft hides the workflow. ``include_system`` keeps
+#: SYSTEM-owned workflows, which the route hides by default; one on the
+#: connection is still a duplicate.
+_QUERY = {
+    "is_published": "true",
+    "include_system": "true",
+    "page_size": str(_PAGE_SIZE),
+}
 #: Backstop on the walk. Every page must add a workflow the walk has not seen,
-#: so only an engine minting new records without end could reach it: 20
+#: so only an engine minting new records without end could reach it: 100
 #: records a page makes this 100,000 workflows, about 50 times the largest
 #: tenant measured.
-_MAX_PAGES = 5_000
+_MAX_PAGES = 1_000
 #: Reads of the list before a walk that keeps seeing it change gives up. An
 #: answer short of an overlap needs two reads that agree.
 _MAX_PASSES = 3
@@ -75,7 +89,8 @@ class WorkflowListUnavailableError(DependencyUnavailableError):
 class WorkflowListContractError(InternalError):
     """The automation engine answered, but not in a form the walk can trust.
 
-    A 4xx other than 429, a body that is not the expected shape, a matching
+    A 4xx other than 429, a body that is not the expected shape, a record that
+    is not ``PUBLISHED`` (the engine ignored ``is_published``), a matching
     workflow with no slug, or a list that stops paging. Retrying gets the same
     answer, so this is not retryable. The engine is the platform's, so the
     platform owns it.
@@ -95,13 +110,17 @@ class OtherPublishedWorkflows:
         slugs: Slugs of the matching published workflows, in list order, with
             ``exclude_slug`` left out.
         exclude_slug: The slug the caller excluded, or ``None``.
+        self_seen: ``True`` when the ``exclude_slug`` workflow is on the list,
+            which holds published workflows only: the caller's workflow has a
+            published version. ``False`` on a complete answer means it has
+            none, such as a test run of a version never published.
         self_matched: ``True`` when the walk matched the ``exclude_slug``
-            workflow itself: published, this app, this connection. Only the
-            caller knows whether its workflow is published, so the walk
-            reports this and does not act on it. When the caller's workflow is
-            published and the answer is complete, ``False`` means the walk
-            cannot recognise this app's workflows (the engine's record shape
-            changed) and its "no overlap" cannot be trusted.
+            workflow itself: published, this app, this connection. When
+            ``self_seen`` is ``True`` and the answer is complete, ``False``
+            means the walk cannot recognise this app's workflows (the engine's
+            record shape changed, or ``ae_app_name`` or the connection is
+            wrong), so its "no overlap" cannot be trusted. The walk reports
+            both and acts on neither.
         complete: ``True`` when the walk read the whole list, so ``slugs`` is
             every match. ``False`` when it stopped as soon as it had found
             enough to decide, so ``slugs`` names the first matches only.
@@ -113,6 +132,7 @@ class OtherPublishedWorkflows:
 
     slugs: tuple[str, ...]
     exclude_slug: str | None
+    self_seen: bool
     self_matched: bool
     complete: bool
     pages_read: int
@@ -144,8 +164,6 @@ def _slug(record: object) -> str | None:
 
 
 def _matches(record: object, qn: str, ae_app_name: str) -> bool:
-    if _get(record, "status") != "PUBLISHED":
-        return False
     dag = _get(record, "dag")
     if not isinstance(dag, dict):
         return False
@@ -171,7 +189,7 @@ def _is_transient(exc: Exception) -> bool:
 
 async def _get_page(http: httpx.AsyncClient, url: str, page: int) -> httpx.Response:
     async def call() -> httpx.Response:
-        resp = await http.get(url, params={"page": page})
+        resp = await http.get(url, params={**_QUERY, "page": str(page)})
         resp.raise_for_status()
         return resp
 
@@ -277,6 +295,24 @@ def _check_inputs(
             )
 
 
+def _require_published(record: object, page: int) -> None:
+    """Fail on a record the ``is_published`` filter should have kept out.
+
+    An engine that ignores the filter serves each workflow's latest version, a
+    draft included, and a draft hides the published version behind it. Reading
+    that list would miss duplicates, so it is refused rather than read.
+    """
+    status = _get(record, "status")
+    if status != "PUBLISHED":
+        raise WorkflowListContractError(
+            message=(
+                f"Workflow list page {page} served a workflow with status "
+                f"{status!r} despite is_published=true"
+            ),
+            invariant="the workflow list honours is_published=true",
+        )
+
+
 def _scan_page(
     records: list[object],
     page: int,
@@ -291,6 +327,7 @@ def _scan_page(
     found: list[str] = []
     progressed = False
     for record in records:
+        _require_published(record, page)
         slug = _slug(record)
         if slug is not None:
             # Served again because the list shifted while it was read.
@@ -326,6 +363,7 @@ class _Pass:
     """One read of the list, from page 0 to its end or to an overlap."""
 
     found: tuple[str, ...]
+    self_seen: bool
     self_matched: bool
     complete: bool
     #: Every page's slugs as served, in order: two reads of an unchanged list
@@ -353,7 +391,14 @@ async def _read_list(
                     found.append(slug)
         complete = not records or not has_more
         if complete or len(found) >= _enough(exclude_slug):
-            return _Pass(tuple(found), self_matched, complete, tuple(pages), len(seen))
+            return _Pass(
+                found=tuple(found),
+                self_seen=exclude_slug in seen,
+                self_matched=self_matched,
+                complete=complete,
+                pages=tuple(pages),
+                workflows_seen=len(seen),
+            )
     raise WorkflowListContractError(
         message=f"Workflow list did not end within {_MAX_PAGES} pages",
         invariant=f"the workflow list ends within {_MAX_PAGES} pages",
@@ -383,6 +428,7 @@ async def _walk(
             return OtherPublishedWorkflows(
                 slugs=read.found,
                 exclude_slug=exclude_slug,
+                self_seen=read.self_seen,
                 self_matched=read.self_matched,
                 complete=read.complete,
                 pages_read=pages_read,
@@ -414,8 +460,15 @@ async def other_published_workflows(
     :attr:`OtherPublishedWorkflows.has_overlap`), and the result names the
     matches it found and says whether it read the whole list.
 
-    The automation engine ignores every filter and serves 20 records a page,
-    so the walk reads the list from page 0. A failed page is retried in place.
+    The walk asks the automation engine for published workflows only
+    (``is_published=true``), SYSTEM-owned ones included, 100 a page. The engine
+    collapses each workflow to its latest version, and editing a published
+    workflow makes a newer draft, so without the filter that draft would hide
+    the published version. A record that is not ``PUBLISHED`` means the engine
+    ignored the filter, and fails the walk rather than being misread. The
+    engine filters on nothing the walk matches on (app and connection live in
+    the DAG), so the walk reads the list from page 0 and matches each record
+    itself. A failed page is retried in place.
     A workflow served again on a later page, because the list shifted while
     it was read, is counted once. A page with no workflow the walk has not
     already seen means the engine is not paging, and fails the walk.
