@@ -460,11 +460,14 @@ _SECRET_ENDPOINT = (
 
 
 @pytest.mark.parametrize(
-    ("status", "error"),
-    [(503, WorkflowListUnavailableError), (404, WorkflowListContractError)],
+    ("status", "error", "outcome"),
+    [
+        (503, WorkflowListUnavailableError, "failed after retries"),
+        (404, WorkflowListContractError, "was refused"),
+    ],
 )
 async def test_a_failure_names_the_endpoint_without_its_secrets(
-    monkeypatch, status, error
+    monkeypatch, status, error, outcome
 ):
     monkeypatch.setattr(constants, "AE_WORKFLOWS_ENDPOINT", _SECRET_ENDPOINT)
     with pytest.raises(error) as exc:
@@ -473,7 +476,9 @@ async def test_a_failure_names_the_endpoint_without_its_secrets(
     rendered = f"{exc.value} {details.message} {details.evidence}"
     for secret in ("user", "s3cret", "tok-abc123", "q9z", "frag"):
         assert secret not in rendered
-    assert "http://ae.example:8000" in details.message
+    assert details.message == (
+        f"Workflow list page 0 at http://ae.example:8000 {outcome}: HTTP {status}"
+    )
     if error is WorkflowListUnavailableError:
         assert details.evidence["target"] == "http://ae.example:8000"
         assert details.evidence["network_error"] == f"HTTP {status}"
