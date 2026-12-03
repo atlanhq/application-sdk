@@ -347,6 +347,16 @@ PREFLIGHT_RESULTS_ENDPOINT = env_str(
 PREFLIGHT_RESULTS_TIMEOUT_SECONDS = env_float(
     "ATLAN_PREFLIGHT_RESULTS_TIMEOUT_SECONDS", 30.0
 )
+#: The tenant automation engine's workflow-list route, read by
+#: ``other_published_workflows``. The whole URL, path included, for the same
+#: reason as ``PREFLIGHT_RESULTS_ENDPOINT``: the route belongs to the automation
+#: engine, so the SDK must not compose it from a base address and a path of its
+#: own. Overridable so the SDK can point at a stub off-cluster.
+AE_WORKFLOWS_ENDPOINT = env_str(
+    "ATLAN_AE_WORKFLOWS_ENDPOINT",
+    "http://automation-engine.automation-engine-app.svc.cluster.local:8000"
+    "/api/v1/workflows",
+)
 #: Bound on a SQL client's ``load()``: building the connection string (an STS
 #: AssumeRole for IAM-role auth) plus the first connect. Also handed to drivers
 #: with no connect timeout of their own, so a hung connect frees its thread.
