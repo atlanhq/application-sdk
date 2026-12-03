@@ -41,26 +41,39 @@ outputs:
    one fix there reaches every app. Use a creator only where it gives the same
    string. A P028 finding the app cannot close yet is how the fleet finds a
    missing creator: never hide it.
-2. **Published output.** What the app publishes stays the same, value by
-   value (key order is not output), except the stamps `entity_bytes` adds by
-   design: `connectionName`, top-level `status: ACTIVE`, the placeholder guid
-   every creator sets removed (SDK 3.39.0). Those exist so every app gets
-   central fixes, such as a soft-deleted entity that comes back being
-   restored. Any other change, such as a record a guard no longer publishes,
-   is listed per site in the PR for a person to accept.
+2. **Published output.** Every value the app publishes today is output,
+   the run stamps (`lastSync*`) too. It stays the same, value by value (key
+   order is not output), except the stamps `entity_bytes` adds by design:
+   `connectionName`, top-level `status: ACTIVE`, the placeholder guid every
+   creator sets removed (SDK 3.39.0). Those exist so every app gets central
+   fixes, such as a soft-deleted entity that comes back being restored. Any
+   other change is listed per site in the PR for a person to accept: a
+   record a guard no longer publishes, or a value that appears, disappears
+   or comes from another place.
 3. **`entity_bytes` is the seam for publish output only.** A payload that
    something else reads (the Atlan API, another publish lane, another
    service) is not fixed by moving it onto this seam.
-4. **Inputs are judged by their source.** An input matters when a real
-   source can send it. Name where every input you test comes from; never
-   make one up. Follow a value back to its producer (a guard, a validated
-   type, the code that builds it). A value that comes from the source with
-   no check has the format the repo's fixtures, tests and golden data show;
-   only evidence of another format (a recorded fixture, a spec, a bug report)
-   makes a creator's rejection of it matter. Two cases differ:
+4. **The old code decides which inputs count.** Every input the old code
+   turned into a string still gives that string and does not start to fail,
+   whenever a form of the fix keeps it: a fix that accepts less than the old
+   code did changes identity or output (1, 2) for each input it drops, and
+   nobody chose that. What the source really sends decides only what happens
+   when no form of the fix keeps an input. For that question, an input
+   matters when a real source can send it. Name where every input you test
+   comes from; never make one up. Follow a value back to its producer (a
+   guard, a validated type, the code that builds it). A value that comes
+   from the source with no check has the format the repo's fixtures, tests
+   and golden data show; only evidence of another format (a recorded
+   fixture, a spec, a bug report) makes a creator's rejection of it matter.
+   Two cases differ:
    - a **blank** (an empty string or `None` at the site, nothing else) already
      published a broken identity (`{conn}//{schema}`, `…/None`), so it gets
-     an app guard (FND-3887), never a fallback string. The guard skips the
+     an app guard (FND-3887), never a fallback string. The guard exists to
+     keep a broken identity out of the catalog and to keep the one record
+     that was not published where a person can review it. So it concerns
+     only a blank in that record's own identity, and only one that can
+     really arrive (follow it to its producer); anything else is not its
+     job. The guard skips the
      record, and a skip that only logs is lost after the run: it awaits
      `skip_record(record, SkipReason.BLANK_IDENTITY, record_id=...,
      entity_type=...)` and then skips that record, so the record and its
@@ -75,9 +88,9 @@ outputs:
      schema), the creator must accept it; if the installed creator raises or
      returns another string, the identity would change (principle 1): the
      site is a gap, and the existing string stays;
-   - a **valid** value the creator rejects published a correct asset: it
-     must never be lost quietly. With evidence that the source sends it, the
-     site is a gap. Without evidence, say what a raise does in this app: if
+   - a **valid** value the creator rejects in every form published a
+     correct asset: it must never be lost quietly. With evidence that the
+     source sends it, the site is a gap. Without evidence, say what a raise does in this app: if
      the app catches it per record, the asset would vanish, so the site is a
      gap; only where the raise fails the run visibly does the creator fix go
      ahead.
@@ -389,7 +402,7 @@ sites planned with that `fix_shape` for a person.
 ```decided-defaults
 {"rule": "P028", "fix_shape": "creator-string", "decision": "Read the string from a memoized helper returning X.creator(...).qualified_name; when only the id is known pass it as name too and never emit that asset.", "why": "Reference shape: atlan-metabase-app app/qualified_names.py collection_qn; atlan-mysql-app app/mysql.py _database_qn.", "interface": false}
 {"rule": "P028", "fix_shape": "creator-blank-guard", "decision": "Use the creator. Guard an empty string or None input (nothing else) in the task's per-record loop, never with a fallback string: await application_sdk.outputs.skip_record(record, SkipReason.BLANK_IDENTITY, record_id=..., entity_type=...) (async; un-awaited it records nothing) and skip that record; a log line alone is not a guard. Where only a synchronous mapper sees the blank and the loop cannot without restructuring it, hold the site. List each guard in the PR. Where the asset is valid without the value, use the creator's optional parents as the source record carries them; if the installed creator then raises or returns another string, the site is a gap. Never change existing test inputs to make a creator accept a record.", "why": "FND-3887: blanks get an app guard. FND-4881 and ADR 0022: a skipped record and its reason are captured for review after the run. Chris's review of #4811: skip the record, but through skip_record, not a log line.", "pr_note": true, "interface": false}
-{"rule": "P028", "fix_shape": "process-id", "decision": "generate_qualified_name(name=..., connection_qualified_name=..., inputs=[None], outputs=[None], process_id=<everything after the connection qualifiedName>) for Process, ColumnProcess and BIProcess. A blank name or connection qualifiedName raises; guard it as for creator-blank-guard.", "why": "Returns {connection_qualified_name}/{process_id}, the same string by construction. Reference shape: atlan-metabase-app app/qualified_names.py process_qn.", "interface": false}
+{"rule": "P028", "fix_shape": "process-id", "decision": "generate_qualified_name(name=..., connection_qualified_name=..., inputs=[None], outputs=[None], process_id=<everything after the connection qualifiedName>) for Process, ColumnProcess and BIProcess.", "why": "Returns {connection_qualified_name}/{process_id}, the same string by construction. Reference shape: atlan-metabase-app app/qualified_names.py process_qn.", "interface": false}
 {"rule": "P028", "fix_shape": "not-identity-ignore", "decision": "# conformance: ignore[P028] <kind>, not a qualifiedName on the line above, where kind is match prefix, object-store key or message text; only after following every reader of the value. Never for a string stored in any attribute of a published entity, or compared with or used to look up qualifiedNames: that string is an identity and is migrated or a gap.", "why": "The rule's terminal state allows an ignore only for a string that is not an asset qualifiedName. In a held-out lane run, a field holding another asset's qualifiedName was ignored as a lookup key.", "suppress": true, "reason": "not a qualifiedName", "interface": false}
 {"rule": "P028", "fix_shape": "gap", "decision": "Leave the f-string in one helper per name shape, unsuppressed; do not change the string. State which gap reason applies and its proof: the creator check on the installed pyatlan (\"creator\" in vars(X)), both strings for one real input, the creator argument the source record lacks, or the rejected value with its source and the error. Without the proof, hold the site instead.", "why": "No creator can produce this identity for a value the source is shown to send; changing the string changes asset identity and suppressing hides the gap. A gap claim is a checkable fact: in one lane run an editor claimed four types had no creator when all four had one."}
 {"rule": "P028", "match": "\\bhash\\(", "block": "The qualifiedName is built from Python's builtin hash(), which changes between interpreter processes, so the identity is not stable today. Any stable replacement changes asset identity.", "brief": "Pick the stable id that replaces hash() and accept the one-time identity change; until then the site stays open."}
