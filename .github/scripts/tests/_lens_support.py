@@ -13,17 +13,9 @@ from pathlib import Path
 from typing import Any
 
 from lens import review as review_mod
-from lens.bundle import group
 from lens.config import Config
-from lens.diff import (
-    parse_unified_diff,
-)
 from lens.findings import PRState
-from lens.index import build_index
-from lens.llm import (
-    Client,
-    Price,
-)
+from lens.identity import IDENTITY, LAYOUT
 from lens.review import (
     SUMMARY_MARKER,
     RunResult,
@@ -32,6 +24,15 @@ from lens.review import (
 from lens.rules import load_rules
 from lens.tools import (
     Workspace,
+)
+from reviewer_core.bundle import group
+from reviewer_core.diff import (
+    parse_unified_diff,
+)
+from reviewer_core.index import build_index
+from reviewer_core.llm import (
+    Client,
+    Price,
 )
 
 PRICE = Price(1.0, 0.1, 4.0)
@@ -282,7 +283,7 @@ def _ws(repo: Path) -> tuple[Workspace, Any]:
         diffs={f.path: f for f in files},
         index=build_index(repo, overrides=head),
     )
-    return ws, group(files)[0]
+    return ws, group(files, LAYOUT)[0]
 
 
 def _review_script():
@@ -310,7 +311,11 @@ def _seed_summary(gh: Any):
 
 def _factory(script):
     return lambda ledger: Client(
-        model="gpt-6-luna", price=PRICE, ledger=ledger, transport=script
+        identity=IDENTITY,
+        model="gpt-6-luna",
+        price=PRICE,
+        ledger=ledger,
+        transport=script,
     )
 
 

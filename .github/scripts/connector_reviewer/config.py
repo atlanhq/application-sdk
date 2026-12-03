@@ -18,10 +18,11 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
+from reviewer_core.llm import Price
+
 from .agent import AgentLimits
 from .exempt import ExemptConfig
 from .facts import FactsConfig
-from .llm import Price
 from .skeptic import SkepticConfig
 
 TRUSTED_APPS = (

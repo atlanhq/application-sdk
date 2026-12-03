@@ -33,22 +33,12 @@ from _connector_reviewer_support import (
     tool_call,
 )
 from connector_reviewer import agent as agent_mod
-from connector_reviewer import context as reviewer_context
-from connector_reviewer import (
-    holistic,
-)
 from connector_reviewer import prompts as prompts_mod
 from connector_reviewer import report as report_mod
 from connector_reviewer import review as review_mod
 from connector_reviewer.config import load_config
-from connector_reviewer.diff import (
-    parse_unified_diff,
-)
 from connector_reviewer.findings import Finding, PRState
-from connector_reviewer.llm import (
-    Client,
-    Ledger,
-)
+from connector_reviewer.identity import IDENTITY
 from connector_reviewer.principles import (
     PrincipleSet,
 )
@@ -59,6 +49,15 @@ from connector_reviewer.review import (
 )
 from connector_reviewer.tools import (
     Workspace,
+)
+from reviewer_core import context as reviewer_context
+from reviewer_core import holistic
+from reviewer_core.diff import (
+    parse_unified_diff,
+)
+from reviewer_core.llm import (
+    Client,
+    Ledger,
 )
 
 # ---- approach check ----------------------------------------------------------------------------------------
@@ -151,9 +150,15 @@ def test_approach_lookups_are_capped_then_a_verdict_is_forced(repo: Path):
         return lookup  # never volunteers a verdict
 
     client = Client(
-        model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=transport
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=transport,
     )
-    ac = holistic.check(client, ws, parse_unified_diff(DIFF), {}, max_lookups=2)
+    ac = holistic.check(
+        client, ws, parse_unified_diff(DIFF), {}, review_mod.APPROACH, max_lookups=2
+    )
     assert len(calls) == 3 and ac.lookups == 2 and not ac.ran
     assert "call approach_verdict now" in calls[-1]["messages"][-1]["content"]
 
@@ -347,7 +352,13 @@ def test_verify_checks_every_open_finding_in_batches(repo: Path):
             [tool_call("verdicts", {"items": [{"id": fs[24].id, "status": "fixed"}]})]
         ),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     fixed = review_mod._verify(client, ws, fs, "--- a.py\n@@ -1 +1 @@").fixed
     assert fixed == [fs[0].id, fs[24].id]
     assert len(script.requests) == 2  # 20 + 5
@@ -529,7 +540,13 @@ def test_concerns_alone_still_get_rechecked(repo: Path):
     script = Script(
         response([tool_call("verdicts", {"items": [{"id": "A1", "status": "fixed"}]})])
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     st = PRState(approach=json.loads(json.dumps(_CONCERNS)))
     fixed = review_mod._verify(
         client, ws, [], "--- a.py", review_mod.open_concerns(st)
@@ -675,7 +692,13 @@ def test_a_bundle_past_its_time_limit_gives_its_final_answer(
 
     ws, bundle = _ws(repo)
     script = Script(slow, slow, slow)
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     lim = agent_mod.AgentLimits(bundle_time_limit_s=120)
     res = agent_mod.review_bundle(client, ws, bundle, PrincipleSet(), {}, [], lim)
     assert res.forced == "time limit" and res.stop == "final_round"
@@ -688,7 +711,13 @@ def test_a_bundle_past_its_time_limit_gives_its_final_answer(
     # 0 turns it off: the turn budget is then the only bound.
     now[0] = 0.0
     script = Script(slow, response([tool_call("task_done", {"state": "DONE"})]))
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     off = agent_mod.AgentLimits(bundle_time_limit_s=0)
     res = agent_mod.review_bundle(client, ws, bundle, PrincipleSet(), {}, [], off)
     assert res.forced == "" and res.stop == "done"
@@ -738,7 +767,13 @@ def test_a_code_bundle_whose_final_turn_comes_back_empty_gets_one_retry(repo: Pa
         ),
         response([tool_call("approve_all_comments", {})]),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     lim = _one_turn_limits()
     lim.final_retry_max_tokens = 30_000  # a raised budget is what the retry sends
     res = agent_mod.review_bundle(
@@ -776,7 +811,11 @@ def test_an_empty_retry_or_a_test_bundle_ends_unanswered(repo: Path):
             response(content="still reasoning"),
         )
         client = Client(
-            model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script
+            identity=IDENTITY,
+            model="m",
+            price=PRICE,
+            ledger=Ledger(cap_usd=1),
+            transport=script,
         )
         res = agent_mod.review_bundle(
             client,
@@ -822,7 +861,13 @@ def test_an_answer_is_a_code_comment_or_task_done_on_any_turn(
     ws, bundle = _ws(repo)
     replies = [response([tool_call("find_symbol", {"name": "fetch"})]), final]
     script = Script(*replies, *([retry] if retry else []))
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(
         client, ws, bundle, PrincipleSet(), {}, [], _one_turn_limits(), retry_empty=True
     )
@@ -862,7 +907,13 @@ def test_only_the_retry_turns_findings_are_marked(repo: Path):
         ),
         response([tool_call("approve_all_comments", {})]),
     )
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     lim = _one_turn_limits()
     lim.second_pass, lim.second_pass_min_lines = 1, 0
     res = agent_mod.review_bundle(
@@ -1017,7 +1068,13 @@ def test_a_bundle_the_context_ceiling_stops_before_turn_4_is_shallow(repo: Path)
     ws, bundle = _ws(repo)
     lim = agent_mod.AgentLimits(context_limit_tokens=10, plan=0)
     script = Script(response([tool_call("task_done", {"state": "DONE"})]))
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(client, ws, bundle, PrincipleSet(), {}, [], lim)
     assert (res.forced, res.ceiling_turn, res.shallow) == ("context ceiling", 1, True)
     # Forced at turn 4 or later, it read past its diff: not shallow.

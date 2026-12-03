@@ -83,8 +83,9 @@ from typing import Any
 # `.github/scripts` (on the path as the working directory of `python -m`, and
 # in both reviewer checkouts of connector-reviewer-reusable.yaml).
 import _gha
+from reviewer_core.llm import Client, register_secret
 
-from . import gate, report, trace
+from . import gate, report
 from .config import load_config, validate
 from .event import FORK_REFUSAL, addressed, decide, is_fork
 from .finalize import (
@@ -95,7 +96,7 @@ from .finalize import (
     progress_with_head,
 )
 from .github import GitHub, GitHubError
-from .llm import Client, register_secret
+from .identity import IDENTITY, trace
 from .lock import BUSY_NOTE, WORKFLOW_FILE, older_active_run
 from .principles import (
     PrinciplesError,
@@ -274,7 +275,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # First thing with a key in reach: an error raised before a client exists is
     # masked too.
-    register_secret(os.environ.get("CONNECTOR_REVIEWER_GATEWAY_KEY", ""))
+    register_secret(os.environ.get(IDENTITY.gateway_key_env, ""))
     root = Path(args.root).resolve()
     cfg_dir = Path(args.config_dir).resolve() if args.config_dir else SHIPPED_CONFIG_DIR
     cfg = load_config(cfg_dir)
@@ -366,6 +367,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def client_factory(ledger):
         client = Client(
+            identity=IDENTITY,
             model=cfg.model,
             price=cfg.price,
             ledger=ledger,

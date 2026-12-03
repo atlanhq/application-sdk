@@ -33,25 +33,26 @@ from lens import agent as agent_mod
 from lens import approve as approve_mod
 from lens import findings as findings_mod
 from lens import review as review_mod
-from lens import select as select_mod
-from lens.bundle import group
-from lens.diff import (
-    parse_unified_diff,
-)
 from lens.event import (
     LENS_USAGE,
     decide,
 )
 from lens.findings import PRState
 from lens.github import GitHub
-from lens.llm import (
-    Client,
-    Ledger,
-)
+from lens.identity import IDENTITY, LAYOUT
 from lens.review import (
     run,
 )
 from lens.rules import RuleSet, load_rules
+from reviewer_core import select as select_mod
+from reviewer_core.bundle import group
+from reviewer_core.diff import (
+    parse_unified_diff,
+)
+from reviewer_core.llm import (
+    Client,
+    Ledger,
+)
 
 # ---- a bundle the context ceiling stops early is a shallow review (FND-5316) ------------------
 
@@ -60,7 +61,13 @@ def test_a_bundle_the_context_ceiling_stops_before_turn_4_is_shallow(repo: Path)
     ws, bundle = _ws(repo)
     lim = agent_mod.AgentLimits(context_limit_tokens=10, plan=0)
     script = Script(response([tool_call("task_done", {"state": "DONE"})]))
-    client = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=script)
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
     res = agent_mod.review_bundle(client, ws, bundle, RuleSet([], {}), {}, [], lim)
     assert (res.ceiling_turn, res.shallow) == (1, True)
     assert not agent_mod.BundleResult("b", ceiling_turn=4).shallow
@@ -341,7 +348,7 @@ def test_a_long_file_gets_a_bundle_of_its_own_and_is_shown_whole():
         f"@@ -0,0 +1,1000 @@\n{long}"
     )
     files = parse_unified_diff(DIFF + diff)
-    bundles = group(files)
+    bundles = group(files, LAYOUT)
     assert [(b.label, b.paths, b.whole) for b in bundles] == [
         ("change", ["application_sdk/storage/fetch.py"], False),
         (f"whole/{BIG_PATH}", [BIG_PATH], True),

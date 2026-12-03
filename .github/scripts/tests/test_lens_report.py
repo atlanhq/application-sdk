@@ -30,18 +30,19 @@ from lens import findings as findings_mod
 from lens import review as review_mod
 from lens.findings import Finding, PRState
 from lens.github import GitHubError
-from lens.llm import (
-    BUDGET_PATH,
-    Client,
-    FatalRequestError,
-    Ledger,
-)
+from lens.identity import IDENTITY
 from lens.review import (
     RunResult,
     render_summary,
     run,
 )
 from lens.rules import RuleSet, load_rules
+from reviewer_core.llm import (
+    BUDGET_PATH,
+    Client,
+    FatalRequestError,
+    Ledger,
+)
 
 # ---- observability: the run report -------------------------------------------------------------------------
 
@@ -56,7 +57,11 @@ def test_every_request_is_recorded_with_counts_only_and_reported(
 
     def factory(ledger):
         c = Client(
-            model="gpt-6-luna", price=PRICE, ledger=ledger, transport=_review_script()
+            identity=IDENTITY,
+            model="gpt-6-luna",
+            price=PRICE,
+            ledger=ledger,
+            transport=_review_script(),
         )
         c.log = lambda e: logged.append(report.call_line(e))
         return c
@@ -120,7 +125,13 @@ def test_every_request_is_recorded_with_counts_only_and_reported(
 
 def test_a_failed_request_is_recorded_with_a_redacted_error():
     sent = Script((401, {}, '{"error": "bad key sk-secret123"}'))
-    c = Client(model="m", price=PRICE, ledger=Ledger(cap_usd=1), transport=sent)
+    c = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=sent,
+    )
     with pytest.raises(FatalRequestError):
         c.complete("review:x", [{"role": "user", "content": "hi"}], max_tokens=5)
     [call] = c.calls
@@ -268,7 +279,7 @@ def test_the_job_log_traces_every_phase_turn_and_tool_call(
 def test_the_trace_uses_collapsible_groups_in_actions(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
-    from lens import trace  # noqa: PLC0415 - module under test
+    from lens.identity import trace  # noqa: PLC0415 - module under test
 
     monkeypatch.setenv("GITHUB_ACTIONS", "true")
     with trace.group("x"):

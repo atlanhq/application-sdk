@@ -19,17 +19,9 @@ import pytest
 from connector_reviewer import event as event_mod
 from connector_reviewer import exempt as exempt_mod
 from connector_reviewer import review as review_mod
-from connector_reviewer.bundle import group
 from connector_reviewer.config import TRUSTED_APPS, Config
-from connector_reviewer.diff import (
-    parse_unified_diff,
-)
 from connector_reviewer.findings import PRState
-from connector_reviewer.index import build_index
-from connector_reviewer.llm import (
-    Client,
-    Price,
-)
+from connector_reviewer.identity import IDENTITY, LAYOUT
 from connector_reviewer.principles import (
     PrincipleSet,
     load_principles,
@@ -41,6 +33,15 @@ from connector_reviewer.review import (
 )
 from connector_reviewer.tools import (
     Workspace,
+)
+from reviewer_core.bundle import group
+from reviewer_core.diff import (
+    parse_unified_diff,
+)
+from reviewer_core.index import build_index
+from reviewer_core.llm import (
+    Client,
+    Price,
 )
 
 PRICE = Price(1.0, 0.1, 4.0)
@@ -549,7 +550,7 @@ def _ws(repo: Path) -> tuple[Workspace, Any]:
         diffs={f.path: f for f in files},
         index=build_index(repo, overrides=head),
     )
-    return ws, group(files)[0]
+    return ws, group(files, LAYOUT)[0]
 
 
 def _review_script():
@@ -577,7 +578,11 @@ def _seed_summary(gh: Any):
 
 def _factory(script):
     return lambda ledger: Client(
-        model="gpt-6-luna", price=PRICE, ledger=ledger, transport=script
+        identity=IDENTITY,
+        model="gpt-6-luna",
+        price=PRICE,
+        ledger=ledger,
+        transport=script,
     )
 
 

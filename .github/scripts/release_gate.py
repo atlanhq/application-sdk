@@ -613,7 +613,7 @@ def run_explain(args: argparse.Namespace) -> int:  # pragma: no cover - CLI glue
     head, head_ref = pr["head"]["sha"], pr["head"]["ref"]
     labels = [str(_table(x).get("name")) for x in _array(pr.get("labels"))]
     from connector_reviewer.advisory import changed_paths  # noqa: PLC0415
-    from connector_reviewer.diff import parse_unified_diff  # noqa: PLC0415
+    from reviewer_core.diff import parse_unified_diff  # noqa: PLC0415
 
     diff = gh.diff(pr["base"]["sha"], head)
     found = reviewer.exemption(

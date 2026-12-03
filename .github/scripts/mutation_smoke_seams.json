@@ -1,5 +1,5 @@
 {
-  "_comment": "Must-kill mutations for .github/scripts/mutation_smoke.py (FND-5484). Each entry replaces the exact text 'old' with 'new' in 'file' ('occurrences' times, default 1) and must make a test under 'tests' fail. See docs/standards/testing.md (Mutation smoke).",
+  "_comment": "Must-kill mutations for .github/scripts/mutation_smoke.py (FND-5484). Each entry replaces the exact text 'old' with 'new' in 'file' ('occurrences' times, default 1) and must make a test under 'tests' fail. 'tests' may hold globs; 'killed_by' lists the node IDs that kill it, and must stay under 'tests' (checked on every PR). See docs/standards/testing.md (Mutation smoke).",
   "pytest_args": [
     "-q",
     "-n",
@@ -17,9 +17,12 @@
       "old": "        api_key=api_key,\n        tls_enabled=settings.tls_enabled,",
       "new": "        api_key=None,\n        tls_enabled=settings.tls_enabled,",
       "tests": [
-        "tests/unit/test_main.py",
-        "tests/unit/test_main_binding_secrets.py",
+        "tests/unit/test_main*.py",
         "tests/unit/execution"
+      ],
+      "killed_by": [
+        "tests/unit/test_main_combined_mode.py::TestRunCombinedMode::test_client_built_from_config_and_token",
+        "tests/unit/test_main_worker_mode.py::TestRunWorkerMode::test_client_built_from_config_and_token"
       ],
       "why": "FND-5478: worker and combined Temporal client must get the acquired token, or auth-enabled tenants cannot poll"
     },
@@ -29,9 +32,12 @@
       "old": "        namespace=config.temporal_namespace,\n        data_converter=data_converter,\n        tls_enabled=config.tls_enabled,",
       "new": "        namespace=config.temporal_namespace,\n        data_converter=data_converter,\n        tls_enabled=False,",
       "tests": [
-        "tests/unit/test_main.py",
-        "tests/unit/test_main_binding_secrets.py",
+        "tests/unit/test_main*.py",
         "tests/unit/execution"
+      ],
+      "killed_by": [
+        "tests/unit/test_main_combined_mode.py::TestRunCombinedMode::test_client_built_from_config_and_token",
+        "tests/unit/test_main_worker_mode.py::TestRunWorkerMode::test_client_built_from_config_and_token"
       ],
       "why": "FND-5478: worker and combined Temporal client must keep TLS on when configured"
     },
@@ -41,9 +47,12 @@
       "old": "        tls_domain=config.tls_domain,\n        auth=TemporalAuthConfig(",
       "new": "        tls_domain=None,\n        auth=TemporalAuthConfig(",
       "tests": [
-        "tests/unit/test_main.py",
-        "tests/unit/test_main_binding_secrets.py",
+        "tests/unit/test_main*.py",
         "tests/unit/execution"
+      ],
+      "killed_by": [
+        "tests/unit/test_main_combined_mode.py::TestRunCombinedMode::test_client_built_from_config_and_token",
+        "tests/unit/test_main_worker_mode.py::TestRunWorkerMode::test_client_built_from_config_and_token"
       ],
       "why": "FND-5478: worker and combined Temporal client must pass the TLS server name"
     },
@@ -53,9 +62,12 @@
       "old": "        namespace=config.temporal_namespace,\n        data_converter=data_converter,\n        tls_enabled=config.tls_enabled,",
       "new": "        namespace='default',\n        data_converter=data_converter,\n        tls_enabled=config.tls_enabled,",
       "tests": [
-        "tests/unit/test_main.py",
-        "tests/unit/test_main_binding_secrets.py",
+        "tests/unit/test_main*.py",
         "tests/unit/execution"
+      ],
+      "killed_by": [
+        "tests/unit/test_main_combined_mode.py::TestRunCombinedMode::test_client_built_from_config_and_token",
+        "tests/unit/test_main_worker_mode.py::TestRunWorkerMode::test_client_built_from_config_and_token"
       ],
       "why": "FND-5478: a client on the wrong namespace polls nothing"
     },
@@ -65,9 +77,12 @@
       "old": "        namespace=config.temporal_namespace,\n        data_converter=data_converter,\n        tls_enabled=config.tls_enabled,",
       "new": "        namespace=config.temporal_namespace,\n        data_converter=None,\n        tls_enabled=config.tls_enabled,",
       "tests": [
-        "tests/unit/test_main.py",
-        "tests/unit/test_main_binding_secrets.py",
+        "tests/unit/test_main*.py",
         "tests/unit/execution"
+      ],
+      "killed_by": [
+        "tests/unit/test_main_combined_mode.py::TestRunCombinedMode::test_client_built_from_config_and_token",
+        "tests/unit/test_main_worker_mode.py::TestRunWorkerMode::test_client_built_from_config_and_token"
       ],
       "why": "FND-5478: without the SDK converter payloads fail to decode at the first activity"
     },
@@ -81,6 +96,12 @@
         "tests/unit/common",
         "tests/unit/clients"
       ],
+      "killed_by": [
+        "tests/unit/common/test_aws_utils.py::TestAWSUtils::test_generate_aws_rds_token_with_iam_role_success",
+        "tests/unit/common/test_aws_utils.py::TestAWSUtils::test_generate_aws_rds_token_with_iam_role_with_explicit_region",
+        "tests/unit/common/test_aws_utils.py::TestAWSUtils::test_generate_aws_rds_token_with_iam_user_success",
+        "tests/unit/common/test_aws_utils.py::TestAWSUtils::test_generate_aws_rds_token_with_iam_user_with_explicit_region"
+      ],
       "why": "FND-5479: an RDS token signed for the wrong host or user is rejected at login"
     },
     {
@@ -91,6 +112,10 @@
       "tests": [
         "tests/unit/common",
         "tests/unit/clients"
+      ],
+      "killed_by": [
+        "tests/unit/common/test_aws_utils.py::TestAWSUtils::test_generate_aws_rds_token_with_iam_user_success",
+        "tests/unit/common/test_aws_utils.py::TestAWSUtils::test_generate_aws_rds_token_with_iam_user_with_explicit_region"
       ],
       "why": "FND-5479: without the explicit keys the token is minted as the pod's role, not the configured IAM user"
     },
@@ -103,6 +128,9 @@
         "tests/unit/common",
         "tests/unit/clients"
       ],
+      "killed_by": [
+        "tests/unit/clients/test_sql_client.py::test_get_iam_user_token_happy_path"
+      ],
       "why": "FND-5479: the IAM-user token must be signed for the configured port"
     },
     {
@@ -113,6 +141,9 @@
       "tests": [
         "tests/unit/templates/test_sql_app.py"
       ],
+      "killed_by": [
+        "tests/unit/templates/test_sql_app.py::TestRunOutputPrefixes::test_run_returns_the_connection_qualified_name"
+      ],
       "why": "FND-5674: run() must return the connection qualified name every downstream asset qualified name hangs off"
     },
     {
@@ -122,6 +153,9 @@
       "new": "            source_tag_prefix=\"\",",
       "tests": [
         "tests/unit/templates/test_sql_app.py"
+      ],
+      "killed_by": [
+        "tests/unit/templates/test_sql_app.py::TestBuildTaskInput::test_carries_source_tag_prefix"
       ],
       "why": "FND-5674: build_task_input must carry the source tag prefix, or tag matching changes"
     },
@@ -135,6 +169,9 @@
         "tests/unit/execution",
         "tests/unit/test_main.py"
       ],
+      "killed_by": [
+        "tests/unit/app/test_base.py::TestCreateTaskActivityWrapper::test_wrapper_dispatches_heartbeat_timeout_and_summary"
+      ],
       "why": "FND-5480: without the heartbeat timeout a hung worker is noticed only after start-to-close"
     },
     {
@@ -146,6 +183,9 @@
         "tests/unit/app",
         "tests/unit/execution",
         "tests/unit/test_main.py"
+      ],
+      "killed_by": [
+        "tests/unit/app/test_base.py::TestCreateTaskActivityWrapper::test_wrapper_dispatches_heartbeat_timeout_and_summary"
       ],
       "why": "FND-5480: the task summary shown in the Temporal UI must reach the activity dispatch"
     },
@@ -159,6 +199,9 @@
         "tests/unit/app",
         "tests/unit/errors"
       ],
+      "killed_by": [
+        "tests/unit/execution/test_activities.py::TestEveryTranslatingBranchRedactsTheCauseChain::test_no_link_of_the_serialised_failure_carries_the_secret"
+      ],
       "why": "FND-5481: the stall branch must not chain the raw cause (credentials) into workflow history"
     },
     {
@@ -170,6 +213,9 @@
         "tests/unit/execution",
         "tests/unit/app",
         "tests/unit/errors"
+      ],
+      "killed_by": [
+        "tests/unit/execution/test_activities.py::TestEveryTranslatingBranchRedactsTheCauseChain::test_no_link_of_the_serialised_failure_carries_the_secret"
       ],
       "why": "FND-5481: the worker-eviction branch must not chain the raw cause into workflow history"
     },
@@ -183,6 +229,9 @@
         "tests/unit/app",
         "tests/unit/errors"
       ],
+      "killed_by": [
+        "tests/unit/execution/test_activities.py::TestEveryTranslatingBranchRedactsTheCauseChain::test_no_link_of_the_serialised_failure_carries_the_secret"
+      ],
       "why": "FND-5481: the escaped-RecordSkipped branch must not chain the raw cause into workflow history"
     },
     {
@@ -195,6 +244,9 @@
         "tests/unit/app",
         "tests/unit/errors"
       ],
+      "killed_by": [
+        "tests/unit/execution/test_activities.py::TestEveryTranslatingBranchRedactsTheCauseChain::test_no_link_of_the_serialised_failure_carries_the_secret"
+      ],
       "why": "FND-5481: the unwritable-OSError branch must not chain the raw cause into workflow history"
     },
     {
@@ -204,6 +256,9 @@
       "new": "return self.next.start_activity(input)",
       "tests": [
         "tests/unit/execution/_temporal/interceptors"
+      ],
+      "killed_by": [
+        "tests/unit/execution/_temporal/interceptors/test_log_interceptor.py::TestLogWorkflowOutboundInject::test_start_activity_forwards_correlation_header"
       ],
       "why": "FND-5672: a workflow's activities must receive the x-correlation-id header, or their logs stop joining the run"
     },
@@ -215,6 +270,9 @@
       "tests": [
         "tests/unit/execution/_temporal/interceptors"
       ],
+      "killed_by": [
+        "tests/unit/execution/_temporal/interceptors/test_log_interceptor.py::TestLogWorkflowOutboundInject::test_start_child_workflow_forwards_correlation_header"
+      ],
       "why": "FND-5672: a child workflow must receive the x-correlation-id header, or its logs stop joining the parent's run"
     },
     {
@@ -224,6 +282,9 @@
       "new": "# Priority 2: inherit from headers (child workflow path).\n        try:\n            for hdr_key in (_HEADER_CORRELATION_ID,):",
       "tests": [
         "tests/unit/execution/_temporal/interceptors"
+      ],
+      "killed_by": [
+        "tests/unit/execution/_temporal/interceptors/test_log_interceptor.py::TestLogWorkflowInboundInterceptor::test_reads_correlation_id_from_legacy_header"
       ],
       "why": "FND-5672: the workflow inbound must still accept the legacy correlation_id header from callers that send it"
     },
@@ -235,6 +296,9 @@
       "tests": [
         "tests/unit/execution/_temporal/interceptors"
       ],
+      "killed_by": [
+        "tests/unit/execution/_temporal/interceptors/test_log_interceptor_activity.py::TestLogActivityInboundInterceptor::test_reads_correlation_id_from_legacy_header"
+      ],
       "why": "FND-5672: the activity inbound must still accept the legacy correlation_id header from callers that send it"
     },
     {
@@ -244,6 +308,9 @@
       "new": "memo=None,",
       "tests": [
         "tests/unit/handler"
+      ],
+      "killed_by": [
+        "tests/unit/handler/test_workflow_routes.py::TestStartMemo::test_start_stamps_the_correlation_memo"
       ],
       "why": "The HTTP start route must stamp the correlation memo, or the run cannot be joined to its request"
     },
@@ -255,6 +322,9 @@
       "tests": [
         "tests/unit/handler/test_request_body_limit.py"
       ],
+      "killed_by": [
+        "tests/unit/handler/test_request_body_limit.py::test_a_declared_length_over_the_routes_cap_is_refused_unread"
+      ],
       "why": "FND-5670: a declared Content-Length over the route's cap must be refused before the body is read (FND-5214)"
     },
     {
@@ -264,6 +334,9 @@
       "new": "                if received > limit * 2:\n",
       "tests": [
         "tests/unit/handler/test_request_body_limit.py"
+      ],
+      "killed_by": [
+        "tests/unit/handler/test_request_body_limit.py::test_a_streamed_body_is_capped_at_exactly_the_limit"
       ],
       "why": "FND-5670: a streamed body must be refused at limit + 1 byte, not some multiple of the cap (FND-5214)"
     },
@@ -275,6 +348,9 @@
       "tests": [
         "tests/unit/execution"
       ],
+      "killed_by": [
+        "tests/unit/execution/test_backend_start.py::test_start_passes_the_callers_retry_policy"
+      ],
       "why": "TemporalBackend.start must pass the workflow retry policy the caller chose"
     },
     {
@@ -285,6 +361,9 @@
       "tests": [
         "tests/unit/execution/_temporal/interceptors/test_events.py"
       ],
+      "killed_by": [
+        "tests/unit/execution/_temporal/interceptors/test_events.py::TestDirectHttpFallback::test_non_delivery_error_posts_same_payload_headers_url_and_timeout"
+      ],
       "why": "FND-5673: the direct Event Ingress fallback carries an OAuth bearer token, so its client must verify TLS with the SDK SSL context"
     },
     {
@@ -294,6 +373,9 @@
       "new": "seconds=1",
       "tests": [
         "tests/unit/execution/test_lock_interceptor.py"
+      ],
+      "killed_by": [
+        "tests/unit/execution/test_lock_interceptor.py::TestStartActivityWithLock::test_acquire_execute_release_sequence"
       ],
       "why": "FND-5673: a lock waiter must retry acquire on the configured LOCK_RETRY_INTERVAL_SECONDS, not a hard-coded interval"
     },
@@ -307,6 +389,15 @@
         "tests/unit/execution",
         "tests/unit/test_main.py"
       ],
+      "killed_by": [
+        "tests/unit/app/test_base.py::TestCreateTaskActivityWrapper::test_wrapper_dispatches_heartbeat_timeout_and_summary",
+        "tests/unit/execution/test_retry_product_bound.py::TestWorkflowDispatch::test_a_ceiling_below_one_attempt_caps_the_dispatched_start_to_close",
+        "tests/unit/execution/test_retry_product_bound.py::TestWorkflowDispatch::test_a_declared_ceiling_reaches_the_dispatch",
+        "tests/unit/execution/test_retry_product_bound.py::TestWorkflowDispatch::test_bounding_at_the_retry_product_changes_nothing_about_one_attempt",
+        "tests/unit/execution/test_retry_product_bound.py::TestWorkflowDispatch::test_no_schedule_to_close_kwarg_without_a_declared_ceiling",
+        "tests/unit/execution/test_workflow_replay.py::test_a_committed_history_replays_whatever_the_worker_flags",
+        "tests/unit/execution/test_workflow_replay.py::test_a_history_written_before_pinning_replays_with_the_pod_s_flags"
+      ],
       "why": "Control: @task start-to-close timeout reaches the activity dispatch"
     },
     {
@@ -318,6 +409,15 @@
         "tests/unit/app",
         "tests/unit/execution",
         "tests/unit/test_main.py"
+      ],
+      "killed_by": [
+        "tests/unit/app/test_base.py::TestCreateTaskActivityWrapper::test_wrapper_passes_explicit_retry_policy_through",
+        "tests/unit/execution/test_store_transfer_retry.py::TestRetryInitialIntervalOnTheWrapperPath::test_declared_initial_interval_reaches_temporal",
+        "tests/unit/execution/test_store_transfer_retry.py::TestRetryInitialIntervalOnTheWrapperPath::test_default_initial_interval_is_one_second",
+        "tests/unit/execution/test_store_transfer_retry.py::TestRetryInitialIntervalOnTheWrapperPath::test_full_policy_reaches_temporal_field_for_field",
+        "tests/unit/execution/test_store_transfer_retry.py::TestRetryInitialIntervalOnTheWrapperPath::test_full_policy_still_wins_over_the_scalar",
+        "tests/unit/execution/test_store_transfer_retry.py::TestRetryInitialIntervalOnTheWrapperPath::test_scalar_declaration_builds_the_whole_policy",
+        "tests/unit/execution/test_store_transfer_retry.py::TestRetryInitialIntervalOnTheWrapperPath::test_wrap_instance_tasks_forwards_the_declaration"
       ],
       "why": "Control: @task retry policy reaches the activity dispatch"
     },
@@ -331,6 +431,11 @@
         "tests/unit/execution",
         "tests/unit/test_main.py"
       ],
+      "killed_by": [
+        "tests/unit/execution/test_retry_product_bound.py::TestWorkflowDispatch::test_a_ceiling_below_one_attempt_caps_the_dispatched_start_to_close",
+        "tests/unit/execution/test_retry_product_bound.py::TestWorkflowDispatch::test_a_declared_ceiling_reaches_the_dispatch",
+        "tests/unit/execution/test_retry_product_bound.py::TestWorkflowDispatch::test_bounding_at_the_retry_product_changes_nothing_about_one_attempt"
+      ],
       "why": "Control: a declared schedule-to-close ceiling reaches the activity dispatch"
     },
     {
@@ -342,6 +447,12 @@
         "tests/unit/app",
         "tests/unit/execution",
         "tests/unit/test_main.py"
+      ],
+      "killed_by": [
+        "tests/unit/app/test_task.py::TestTaskPool::test_pool_explicit_env_var_overrides_derived_queue",
+        "tests/unit/app/test_task.py::TestTaskPool::test_pool_hyphen_normalised_to_underscore_in_env_key",
+        "tests/unit/app/test_task.py::TestTaskPool::test_pool_queue_threaded_to_execute_activity",
+        "tests/unit/app/test_task.py::TestTaskPoolChartEnv::test_dispatch_path_routes_to_the_chart_queue"
       ],
       "why": "Control: a pool task is dispatched to its pool's task queue"
     },
@@ -355,6 +466,10 @@
         "tests/unit/app",
         "tests/unit/errors"
       ],
+      "killed_by": [
+        "tests/unit/execution/test_activities.py::TestEveryTranslatingBranchRedactsTheCauseChain::test_no_link_of_the_serialised_failure_carries_the_secret",
+        "tests/unit/execution/test_activities.py::TestFailureMessageIsRedactedAtTheActivityBoundary::test_no_link_of_the_serialised_failure_carries_the_secret"
+      ],
       "why": "Control: the AppError branch chains the redacted cause"
     },
     {
@@ -367,6 +482,11 @@
         "tests/unit/app",
         "tests/unit/errors"
       ],
+      "killed_by": [
+        "tests/unit/execution/test_activities.py::TestEveryTranslatingBranchRedactsTheCauseChain::test_no_link_of_the_serialised_failure_carries_the_secret",
+        "tests/unit/execution/test_activities.py::TestFailureMessageIsRedactedAtTheActivityBoundary::test_no_link_of_the_serialised_failure_carries_the_secret",
+        "tests/unit/execution/test_activities.py::TestRedactedCauseChain::test_mirrors_types_and_redacts_each_link"
+      ],
       "why": "Control: each mirrored cause link is redacted and capped"
     },
     {
@@ -376,6 +496,11 @@
       "new": "return v",
       "tests": [
         "tests/unit/errors"
+      ],
+      "killed_by": [
+        "tests/unit/errors/test_wire_contract.py::TestTheEnvelopeRedactsItsOwnFreeText::test_message_is_redacted_on_construction",
+        "tests/unit/errors/test_wire_contract.py::TestTheEnvelopeRedactsItsOwnFreeText::test_suggested_action_is_redacted_on_construction",
+        "tests/unit/errors/test_wire_contract.py::TestTheEnvelopeRedactsItsOwnFreeText::test_to_failure_details_reaches_the_envelope_redacted"
       ],
       "why": "Control: free-text envelope fields are redacted where the envelope is built"
     },
@@ -388,6 +513,16 @@
         "tests/unit/common",
         "tests/unit/clients"
       ],
+      "killed_by": [
+        "tests/unit/common/test_aws_utils.py::TestAWSUtils::test_generate_aws_rds_token_with_iam_role_bounds_sts_calls",
+        "tests/unit/common/test_aws_utils.py::TestAWSUtils::test_generate_aws_rds_token_with_iam_role_omits_external_id_when_blank",
+        "tests/unit/common/test_aws_utils.py::TestAWSUtils::test_generate_aws_rds_token_with_iam_role_passes_explicit_credentials",
+        "tests/unit/common/test_aws_utils.py::TestAWSUtils::test_generate_aws_rds_token_with_iam_role_passes_external_id_when_set",
+        "tests/unit/common/test_aws_utils.py::TestAWSUtils::test_generate_aws_rds_token_with_iam_role_passes_session_token",
+        "tests/unit/common/test_aws_utils.py::TestAWSUtils::test_generate_aws_rds_token_with_iam_role_strips_external_id",
+        "tests/unit/common/test_aws_utils.py::TestAWSUtils::test_generate_aws_rds_token_with_iam_role_success",
+        "tests/unit/common/test_aws_utils.py::TestAWSUtils::test_generate_aws_rds_token_with_iam_role_with_explicit_region"
+      ],
       "why": "Control: the role path builds the RDS client from the assumed-role credentials"
     },
     {
@@ -398,6 +533,10 @@
       "tests": [
         "tests/unit/common",
         "tests/unit/clients"
+      ],
+      "killed_by": [
+        "tests/unit/common/test_aws_utils.py::TestAWSUtils::test_generate_aws_rds_token_with_iam_role_success",
+        "tests/unit/common/test_aws_utils.py::TestAWSUtils::test_generate_aws_rds_token_with_iam_role_with_explicit_region"
       ],
       "why": "Control: the role path builds the RDS client in the resolved region"
     },
@@ -410,6 +549,9 @@
         "tests/unit/credentials",
         "tests/unit/infrastructure"
       ],
+      "killed_by": [
+        "tests/unit/credentials/test_resolver.py::TestGuidResolutionPath::test_bare_dependency_unavailable_propagates"
+      ],
       "why": "FND-5671: a vault outage must propagate as DependencyUnavailableError, not collapse into CredentialNotFoundError (the FND-4077 defect, on the GUID path)"
     },
     {
@@ -420,6 +562,9 @@
       "tests": [
         "tests/unit/credentials",
         "tests/unit/infrastructure"
+      ],
+      "killed_by": [
+        "tests/unit/credentials/test_resolver.py::TestAgentTypedSection::test_typed_section_is_parsed_not_flat_dict"
       ],
       "why": "FND-5671: an agent credential's typed section (e.g. data['basic']) is what the registry parses"
     },
@@ -432,6 +577,9 @@
         "tests/unit/credentials",
         "tests/unit/infrastructure"
       ],
+      "killed_by": [
+        "tests/unit/credentials/test_resolver.py::TestGuidResolutionPath::test_dapr_client_closed_on_success_and_failure"
+      ],
       "why": "FND-5671: the per-resolve Dapr client must be closed on success and failure, or it leaks on every GUID resolve"
     },
     {
@@ -442,6 +590,9 @@
       "tests": [
         "tests/unit/credentials",
         "tests/unit/infrastructure"
+      ],
+      "killed_by": [
+        "tests/unit/infrastructure/test_secrets.py::TestGetDeploymentSecretRaiseOnError::test_multi_key_document_without_the_key_is_not_found"
       ],
       "why": "FND-5671: a multi-key secret document must not return its first value as if it were the named secret"
     },
@@ -454,6 +605,9 @@
         "tests/unit/credentials",
         "tests/unit/infrastructure"
       ],
+      "killed_by": [
+        "tests/unit/infrastructure/test_secrets.py::TestEnvironmentSecretStore::test_list_names_with_prefix_excludes_unprefixed_vars"
+      ],
       "why": "FND-5671: a prefixed EnvironmentSecretStore must list only its own names, not every environment variable"
     },
     {
@@ -465,6 +619,9 @@
       "tests": [
         "tests/unit/execution"
       ],
+      "killed_by": [
+        "tests/unit/execution/test_backend.py::TestTemporalExecutorBackendExecute::test_execute_calls_client_execute_workflow"
+      ],
       "why": "Control: TemporalBackend dispatches workflows to its own task queue"
     },
     {
@@ -474,6 +631,20 @@
       "new": "    if True:\n        return\n    from application_sdk.storage.errors import StorageIntegrityError",
       "tests": [
         "tests/unit/storage"
+      ],
+      "killed_by": [
+        "tests/unit/storage/test_directory_manifest.py::TestMaterializeWithManifest::test_hash_check_holds_with_verification_switched_off",
+        "tests/unit/storage/test_directory_manifest.py::TestMaterializeWithManifest::test_zombie_overwrite_of_a_manifest_key_fails_the_hash_check",
+        "tests/unit/storage/test_integrity.py::TestAllPathsConverge::test_batch_download_prefix",
+        "tests/unit/storage/test_integrity.py::TestAllPathsConverge::test_transfer_download_prefix",
+        "tests/unit/storage/test_integrity.py::TestAllPathsConverge::test_transfer_download_single_file",
+        "tests/unit/storage/test_integrity.py::TestChunkedDownloadValidation::test_small_file_delegation_still_verifies",
+        "tests/unit/storage/test_integrity.py::TestChunkedDownloadValidation::test_truncated_object_raises_typed_error",
+        "tests/unit/storage/test_integrity.py::TestComparators::test_digest_mismatch_is_non_retryable_and_names_both_digests",
+        "tests/unit/storage/test_integrity.py::TestDownloadValidation::test_failure_is_byte_stable_across_fresh_downloads",
+        "tests/unit/storage/test_integrity.py::TestDownloadValidation::test_truncated_object_raises_typed_error",
+        "tests/unit/storage/test_integrity.py::TestDownloadValidation::test_zero_byte_object_is_caught",
+        "tests/unit/storage/test_reference.py::TestMaterializeFileReference::test_single_file_sha256_mismatch_after_download_raises"
       ],
       "why": "Control: a digest mismatch on transfer raises StorageIntegrityError"
     },
@@ -485,6 +656,12 @@
       "tests": [
         "tests/unit/storage"
       ],
+      "killed_by": [
+        "tests/unit/storage/test_cloud.py::TestCloudStoreOps::test_upload_detects_short_readback",
+        "tests/unit/storage/test_integrity.py::TestComparators::test_size_mismatch_is_a_retryable_dependency_error",
+        "tests/unit/storage/test_integrity.py::TestDownloadValidation::test_short_write_raises_a_retryable_error",
+        "tests/unit/storage/test_integrity.py::TestUploadValidation::test_short_object_readback_raises"
+      ],
       "why": "Control: a short transfer raises instead of passing as complete"
     },
     {
@@ -495,6 +672,15 @@
       "tests": [
         "tests/unit/storage"
       ],
+      "killed_by": [
+        "tests/unit/storage/test_file_ref_sync.py::TestGuardRefusesRootsUnderSensitiveAncestors::test_a_root_below_a_sensitive_directory_is_refused",
+        "tests/unit/storage/test_file_ref_sync.py::TestPersistRefusesSensitivePaths::test_a_credentials_directory_is_not_uploaded",
+        "tests/unit/storage/test_file_ref_sync.py::TestPersistRefusesSensitivePaths::test_an_env_file_is_not_uploaded",
+        "tests/unit/storage/test_transfer.py::TestUploadSensitivePathBlocking::test_aws_dir_blocked",
+        "tests/unit/storage/test_transfer.py::TestUploadSensitivePathBlocking::test_env_file_blocked",
+        "tests/unit/storage/test_transfer.py::TestUploadSensitivePathBlocking::test_env_local_file_blocked",
+        "tests/unit/storage/test_transfer.py::TestUploadSensitivePathBlocking::test_ssh_dir_blocked"
+      ],
       "why": "Control: uploads from credential directories and .env paths are refused"
     },
     {
@@ -504,6 +690,9 @@
       "new": "    if False:\n        raise UnsafeUploadPathError",
       "tests": [
         "tests/unit/storage"
+      ],
+      "killed_by": [
+        "tests/unit/storage/test_transfer.py::TestUploadSensitivePathBlocking::test_path_traversal_blocked"
       ],
       "why": "Control: an upload path with '..' is refused"
     }
