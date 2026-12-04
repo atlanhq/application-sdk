@@ -6,6 +6,7 @@ Other areas live beside it in ``test_logger_adaptor_*.py``.
 """
 
 import asyncio
+import gc
 import os
 import threading
 import time
@@ -829,6 +830,42 @@ class TestAsyncErrorFlushIsTracked:
         assert len(reports) == 1
         assert reports[0].exc_info is not None
         assert str(reports[0].exc_info[1]) == "store down"
+
+    async def test_error_flush_failure_untracked_before_flush_all_is_reported(
+        self, caplog
+    ):
+        """A failure whose task left ``_flush_tasks`` before ``flush_all``
+        looked is still reported exactly once, and never reaches asyncio's
+        "exception was never retrieved" handler.
+        """
+        loop = asyncio.get_running_loop()
+        unretrieved: list[dict[str, object]] = []
+        previous_handler = loop.get_exception_handler()
+        loop.set_exception_handler(lambda _loop, ctx: unretrieved.append(ctx))
+        try:
+            with _store_sink_adapters() as (owner, other):
+                with mock.patch.object(
+                    owner, "_flush_records", side_effect=RuntimeError("store down")
+                ):
+                    with caplog.at_level("WARNING"):
+                        other.error("failure line")
+                        # Let the flush fail and its done callback run.
+                        for _ in range(3):
+                            await asyncio.sleep(0)
+                        assert owner._flush_tasks == set()
+
+                        await AtlanObservability.flush_all()
+            gc.collect()
+        finally:
+            loop.set_exception_handler(previous_handler)
+
+        reports = [
+            r for r in caplog.records if r.message == "Observability batch flush failed"
+        ]
+        assert len(reports) == 1
+        assert reports[0].exc_info is not None
+        assert str(reports[0].exc_info[1]) == "store down"
+        assert unretrieved == []
 
 
 @contextmanager
