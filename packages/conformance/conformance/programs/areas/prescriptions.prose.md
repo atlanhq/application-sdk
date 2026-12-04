@@ -1091,14 +1091,19 @@ consumes what it returns, before drafting.  For the human reading the brief:
   lookup by partial information (a scan by type, status or GUID the detector
   could not tell apart), and name what it reads for in the reason.
 - **P072 JoeStarInternalImport** — the app imports a JoeStar module other than
-  `joestar` and `joestar.partials`.  JoeStar's interface does not grow to fit
-  a caller, so draft a change to the caller: the lookups an internal offers are
-  public on `Catalog` (`exact`, `children`, `Hit.name`); the connections a
+  `joestar` and `joestar.partials`.  Do not duplicate JoeStar's rules in the
+  caller.  Prefer the existing public interface: the lookups an internal offers
+  are public on `Catalog` (`exact`, `children`, `Hit.name`); the connections a
   catalog covers are the ones the app passed to `CatalogScope`; a column's
   order comes from the app's own source metadata, or its position in
-  `Catalog.children` (declared order).  If the caller cannot be changed, do not
-  invent a JoeStar symbol: propose `# conformance: ignore[P072] <reason>`
-  naming what the caller still needs.
+  `Catalog.children` (declared order).  When the caller would otherwise copy
+  JoeStar logic (e.g. the connector alias table), that logic belongs behind
+  JoeStar's public interface as a proper argument:
+  `joestar.partials.create_partial(..., connector="sybase")` stamps
+  `connectorName` `sap-ase` itself, so the app no longer imports
+  `joestar.profiles`.  Draft that change to JoeStar's interface, never a copy
+  of the internal in the app.  If neither is possible, propose
+  `# conformance: ignore[P072] <reason>` naming what the caller still needs.
 - **P073 ConnectionCacheReference** — the app names the connection cache's
   object-store location (`connection-cache/…`, `concache/…`, or an f-string
   interpolating a cache name), whether or not it reads the file.  The cache is being
