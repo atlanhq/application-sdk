@@ -1117,7 +1117,40 @@ class TestDaprCredentialVaultMissingConfigBlob:
         assert "No credential config found" in str(exc_info.value)
         # One read per ladder step, each answered at once: no cold-start retry.
         assert mock_client.invoke_binding.await_count == 4
-        assert [c.args[0] for c in sleep.await_args_list] == [2.0, 5.0, 10.0]
+        # Three re-reads, each within the SPREAD bounds of its step.
+        delays = [c.args[0] for c in sleep.await_args_list]
+        assert len(delays) == 3
+        for delay, step in zip(delays, (2.0, 5.0, 10.0), strict=True):
+            assert 0.5 * step <= delay <= 1.5 * step
+
+    async def test_missing_config_ladder_is_jittered_through_backoff(
+        self, deterministic_dapr_cold_start_deadline
+    ) -> None:
+        """Workers that all hit the same restarting gateway must not re-read in
+        lockstep at +2, +7 and +17 s: each delay is the step scaled by the
+        shared Backoff's SPREAD draw, not the literal step."""
+        mock_client = MagicMock()
+        mock_client.invoke_binding = AsyncMock(
+            side_effect=_binding_500("error invoking output binding: object not found")
+        )
+        # retry_async also draws a delay for the give-up attempt, which it
+        # never sleeps on; the fourth draw covers that.
+        draws = [0.6, 1.4, 0.9, 1.0]
+
+        with (
+            patch("application_sdk.constants.DEPLOYMENT_NAME", "production"),
+            _vault_sleep() as sleep,
+            patch("application_sdk.common.backoff.random") as fake_random,
+        ):
+            fake_random.uniform.side_effect = draws
+            vault = self._make_vault(mock_client)
+            with pytest.raises(CredentialConfigNotFoundError):
+                await vault.get_credentials("example-credential")
+
+        delays = [c.args[0] for c in sleep.await_args_list]
+        assert delays == pytest.approx([2.0 * 0.6, 5.0 * 1.4, 10.0 * 0.9])
+        assert delays != [2.0, 5.0, 10.0]
+        assert {c.args for c in fake_random.uniform.call_args_list} == {(0.5, 1.5)}
 
     async def test_missing_config_that_appears_within_the_ladder_resolves(
         self, deterministic_dapr_cold_start_deadline

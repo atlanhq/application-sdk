@@ -1,4 +1,4 @@
-"""P060 HandRolledRetryLadder — a loop with ``try``/``except`` and a sleep.
+"""P060 HandRolledRetryLadder — a loop that retries, with a sleep between tries.
 
 FND-4284 moved the SDK's hand-rolled retry ladders onto one helper,
 ``application_sdk.common.backoff`` (``Backoff`` + ``retry_async``), because the
@@ -9,11 +9,21 @@ Matching
 --------
 A sleep call is flagged when an enclosing ``for`` / ``while`` / ``async for``
 loop's **body** — at any depth, but not inside a nested ``def``, ``async def``,
-``lambda`` or ``class``, which run on their own schedule — also holds a ``try``
-statement with at least one ``except`` handler.  The two may sit anywhere in the
-loop: the sleep in the ``except`` block, after the ``try``, or in a nested
-``if``.  A loop's ``else:`` clause runs once, not per attempt, so it is not
-searched.
+``lambda`` or ``class``, which run on their own schedule — retries, in either
+of two shapes:
+
+* **Retry on an exception:** the body also holds a ``try`` statement with at
+  least one ``except`` handler.  The two may sit anywhere in the loop: the
+  sleep in the ``except`` block, after the ``try``, or in a nested ``if``.
+* **Retry on a value** (FND-5718): the body binds a name from a call result
+  (``x = f()``, ``x = await f()``, ``x: T = ...``, ``(x := f())``) and an
+  ``if`` tests that name, or tests an ``await`` directly, and the sleep comes
+  after that ``if``.  A loop that re-reads until ``response.data`` is not
+  ``None`` is a ladder as much as one that catches.  A test of a plain sync
+  call (``time.monotonic()``, ``os.path.exists(...)``) does not count by
+  itself: that is a deadline or a local predicate, not a call result.
+
+A loop's ``else:`` clause runs once, not per attempt, so it is not searched.
 
 A sleep call is ``asyncio.sleep(...)``, ``time.sleep(...)`` or
 ``anyio.sleep(...)`` — through an ``import asyncio as aio`` alias too — or a
@@ -29,7 +39,8 @@ Not flagged
 -----------
 * ``application_sdk/common/backoff.py`` — the one loop allowed to walk a ladder.
 * ``sleep(0)`` / ``sleep(0.0)`` — yield-to-the-event-loop, not a delay.
-* A loop with a sleep but no ``try``/``except`` — a plain poller or flush loop.
+* A loop with a sleep but neither a ``try``/``except`` nor a check on a call
+  result before the sleep — a plain periodic flush loop.
 * A ``try`` with only a ``finally`` — it retries nothing.
 
 Inline suppression
@@ -69,8 +80,8 @@ _LOOPS = (ast.For, ast.AsyncFor, ast.While)
 _SCOPES = (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)
 
 _MESSAGE = (
-    "Hand-rolled retry ladder: this sleep sits in a loop that also catches "
-    "exceptions. Use application_sdk.common.backoff.retry_async(call, "
+    "Hand-rolled retry ladder: this sleep sits in a loop that retries, either "
+    "catching exceptions or re-checking a call's result. Use application_sdk.common.backoff.retry_async(call, "
     "backoff=Backoff(...), retry_if=...) — or keep the loop and take the delay "
     "from Backoff.delay(retry) when it has its own control flow (a supervisor "
     "that resets its streak, a loop racing a shutdown event). Hand-rolled "
@@ -110,8 +121,48 @@ def _is_zero(node: ast.expr) -> bool:
     )
 
 
+def _pos(node: ast.AST) -> tuple[int, int]:
+    """Source position, for "the sleep comes after the check"."""
+    return (getattr(node, "lineno", 0), getattr(node, "col_offset", 0))
+
+
+def _is_call_result(value: ast.expr | None) -> bool:
+    """True for ``f(...)`` and ``await f(...)``."""
+    if isinstance(value, ast.Await):
+        value = value.value
+    return isinstance(value, ast.Call)
+
+
+def _value_checks(nodes: list[ast.AST]) -> list[ast.If]:
+    """The ``if`` statements in a loop body that test a call's result.
+
+    An ``if`` qualifies when its test reads a name the same loop body binds
+    from a call, or awaits something itself.  *nodes* is the loop's scope from
+    :meth:`_LadderChecker._loop_scope`, so a binding in a nested ``def`` is not
+    seen.
+    """
+    names: set[str] = set()
+    for n in nodes:
+        if isinstance(n, ast.Assign) and _is_call_result(n.value):
+            targets: list[ast.expr] = list(n.targets)
+        elif isinstance(n, (ast.AnnAssign, ast.NamedExpr)) and _is_call_result(n.value):
+            targets = [n.target]
+        else:
+            continue
+        for t in targets:
+            names.update(x.id for x in ast.walk(t) if isinstance(x, ast.Name))
+    out: list[ast.If] = []
+    for n in nodes:
+        if isinstance(n, ast.If) and any(
+            isinstance(x, ast.Await) or (isinstance(x, ast.Name) and x.id in names)
+            for x in ast.walk(n.test)
+        ):
+            out.append(n)
+    return out
+
+
 class _LadderChecker:
-    """Find sleep calls inside loops that also catch exceptions."""
+    """Find sleep calls inside loops that retry on an exception or a value."""
 
     def __init__(
         self,
@@ -170,10 +221,16 @@ class _LadderChecker:
             catches = any(
                 isinstance(n, (ast.Try, ast.TryStar)) and n.handlers for n in nodes
             )
-            if not catches:
+            checks = [] if catches else _value_checks(nodes)
+            if not catches and not checks:
                 continue
+            first_check = min((_pos(c) for c in checks), default=None)
             for n in nodes:
-                if self._is_sleep(n) and id(n) not in self._flagged:
+                if (
+                    self._is_sleep(n)
+                    and id(n) not in self._flagged
+                    and (first_check is None or _pos(n) > first_check)
+                ):
                     self._flagged.add(id(n))
                     self.findings.append(
                         make_finding(
@@ -215,7 +272,10 @@ def scan_path(path: Path, root: Path) -> list[Finding]:
 
 main = make_cli_main(
     scan_text,
-    description="P060: flag hand-rolled retry ladders (loop + try/except + sleep).",
+    description=(
+        "P060: flag hand-rolled retry ladders "
+        "(loop + try/except or a call-result check + sleep)."
+    ),
     discover=discover,
 )
 
