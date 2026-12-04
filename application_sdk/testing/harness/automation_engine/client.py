@@ -1354,9 +1354,12 @@ class AEClient:
         )
 
     async def list_workflow_slugs(
-        self, *, description: str, max_pages: int = _WORKFLOW_SCAN_MAX_PAGES
+        self,
+        *,
+        description: str | None = None,
+        max_pages: int = _WORKFLOW_SCAN_MAX_PAGES,
     ) -> list[str] | None:
-        """Slugs of the AE workflows whose ``description`` is exactly *description*.
+        """Slugs of the AE workflows, or those whose ``description`` is exactly *description*.
 
         Pages ``GET /automation/api/v1/workflows`` with ``include_system=true``,
         which a system-sourced workflow needs to be listed at all. A tenant-wide
@@ -1366,7 +1369,8 @@ class AEClient:
 
         Args:
             description: The description to match, for example the marker a
-                workflow's creator stamps on it.
+                workflow's creator stamps on it. ``None`` matches every
+                workflow.
             max_pages: Pages of 100 to read at most.
 
         Returns:
@@ -1398,7 +1402,7 @@ class AEClient:
                 row["slug"]
                 for row in rows
                 if isinstance(row, dict)
-                and row.get("description") == description
+                and (description is None or row.get("description") == description)
                 and isinstance(row.get("slug"), str)
             )
             pagination = body.get("pagination_info")

@@ -71,7 +71,10 @@ class FakeAE:
         listed: What ``probe_run_is_listed`` answers.
         run_lookup: What ``find_run_created_since`` answers.
         run_ids: What ``list_run_ids`` answers. Empty by default.
-        workflow_slugs: What ``list_workflow_slugs`` answers. Empty by default.
+        workflow_slugs: What ``list_workflow_slugs`` answers for a description.
+            Empty by default.
+        all_workflow_slugs: What ``list_workflow_slugs`` answers with no
+            description, i.e. every workflow. Empty by default.
         errors: Method name to the exception that method raises. The call is
             still recorded first, so a test can assert that it was attempted.
 
@@ -90,6 +93,7 @@ class FakeAE:
         run_lookup: RunLookup | None = None,
         run_ids: frozenset[str] | None = frozenset(),
         workflow_slugs: list[str] | None = None,
+        all_workflow_slugs: list[str] | None = None,
         errors: dict[str, BaseException] | None = None,
     ) -> None:
         self._polls: list[DAGRunResult | BaseException] = list(polls) or [
@@ -102,6 +106,9 @@ class FakeAE:
         self._run_ids = run_ids
         self._workflow_slugs: list[str] | None = (
             [] if workflow_slugs is None else workflow_slugs
+        )
+        self._all_workflow_slugs: list[str] | None = (
+            [] if all_workflow_slugs is None else all_workflow_slugs
         )
         self._errors = dict(errors or {})
         self._runs = 0
@@ -241,9 +248,11 @@ class FakeAE:
         return self._run_ids
 
     async def list_workflow_slugs(
-        self, *, description: str, max_pages: int = 10
+        self, *, description: str | None = None, max_pages: int = 10
     ) -> list[str] | None:
         self._record("list_workflow_slugs", locals())
+        if description is None:
+            return self._all_workflow_slugs
         return self._workflow_slugs
 
     async def probe_run_is_listed(self, slug: str, run_id: str) -> bool | None:

@@ -228,6 +228,50 @@ async def test_a_missing_trigger_with_no_near_match_reads_as_not_installed() -> 
     assert "not installed" in exc.value.message
 
 
+async def test_no_marked_workflow_does_not_read_as_not_installed() -> None:
+    # Nothing carries the reconciler's marker: the marker may be what drifted,
+    # so the message must not claim the app is missing.
+    harness = _EventSuite()
+    fake = _FakeAE(resolves=False, all_workflow_slugs=["unrelated-app-nightly"])
+    harness._ae = fake  # type: ignore[assignment]
+
+    with pytest.raises(EventTriggerNotInstalledError) as exc:
+        await harness._bootstrap_workflow()
+    assert "No AE workflow carries Local Marketplace's reconciler" in exc.value.message
+    assert "None of the 1 workflow(s) on the tenant" in exc.value.message
+    assert "not installed" not in exc.value.message
+    assert fake.args("list_workflow_slugs", "description") == [
+        _LM_RECONCILER_DESCRIPTION,
+        None,
+    ]
+
+
+async def test_no_marked_workflow_names_near_matches_among_all_workflows() -> None:
+    harness = _EventSuite()
+    harness._ae = _FakeAE(  # type: ignore[assignment]
+        resolves=False,
+        all_workflow_slugs=["example-event-sync-v2", "unrelated-app-nightly"],
+    )
+
+    with pytest.raises(EventTriggerNotInstalledError) as exc:
+        await harness._bootstrap_workflow()
+    assert "No AE workflow carries" in exc.value.message
+    assert "'example-event-sync-v2'" in exc.value.message
+    assert "unrelated-app-nightly" not in exc.value.message
+
+
+async def test_no_marked_workflow_and_an_unreadable_full_list() -> None:
+    harness = _EventSuite()
+    fake = _FakeAE(resolves=False)
+    fake._all_workflow_slugs = None
+    harness._ae = fake  # type: ignore[assignment]
+
+    with pytest.raises(EventTriggerNotInstalledError) as exc:
+        await harness._bootstrap_workflow()
+    assert "No AE workflow carries" in exc.value.message
+    assert "full workflow list could not be read" in exc.value.message
+
+
 async def test_a_missing_trigger_says_when_the_workflow_list_was_unreadable() -> None:
     harness = _EventSuite()
     fake = _FakeAE(resolves=False)

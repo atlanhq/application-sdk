@@ -395,7 +395,10 @@ class EventStartedE2ETest(BaseE2ETest):
         """Tell "the slug rule drifted" apart from "the app is not installed".
 
         Lists the workflows Local Marketplace's reconciler created on the
-        tenant and names those whose slug is close to *slug*.
+        tenant and names those whose slug is close to *slug*. When no workflow
+        carries the reconciler's marker, the marker itself may be what drifted,
+        so it searches every workflow instead and says that it could not tell
+        whether the app is installed.
         """
         managed = await self._ae.list_workflow_slugs(
             description=_LM_RECONCILER_DESCRIPTION
@@ -405,6 +408,8 @@ class EventStartedE2ETest(BaseE2ETest):
                 "AE's workflow list could not be read, so whether Local "
                 "Marketplace created this trigger under another slug is unknown."
             )
+        if not managed:
+            return await self._unmarked_near_match_hint(slug)
         near = difflib.get_close_matches(
             slug, managed, n=_NEAR_MATCH_LIMIT, cutoff=_NEAR_MATCH_CUTOFF
         )
@@ -421,6 +426,38 @@ class EventStartedE2ETest(BaseE2ETest):
             "on this tenant is close to it, so either the app is not installed, "
             "or its install did not reconcile triggers (the entrypoint must be "
             "listed in atlan.yaml and its manifest must carry triggers.events)."
+        )
+
+    async def _unmarked_near_match_hint(self, slug: str) -> str:
+        """The hint when no AE workflow carries Local Marketplace's marker.
+
+        Either Local Marketplace changed the description it stamps, or it has
+        reconciled no triggers on this tenant. Neither says whether the app is
+        installed, so the hint does not claim it, and it names near-matches
+        among all of AE's workflows instead.
+        """
+        marker_missing = (
+            "No AE workflow carries Local Marketplace's reconciler description "
+            f"{_LM_RECONCILER_DESCRIPTION!r}: either Local Marketplace changed "
+            "it (docs/standards/cross-repo-contracts.md), or it has reconciled "
+            "no triggers on this tenant. Whether the app is installed cannot be "
+            "told from that."
+        )
+        every = await self._ae.list_workflow_slugs()
+        if every is None:
+            return f"{marker_missing} AE's full workflow list could not be read."
+        near = difflib.get_close_matches(
+            slug, every, n=_NEAR_MATCH_LIMIT, cutoff=_NEAR_MATCH_CUTOFF
+        )
+        if near:
+            return (
+                f"{marker_missing} Near-matching workflow(s) on the tenant: "
+                f"{', '.join(repr(n) for n in near)}. If one is this "
+                "entrypoint's, pin ae_workflow_slug until the SDK catches up."
+            )
+        return (
+            f"{marker_missing} None of the {len(every)} workflow(s) on the "
+            "tenant is close to it either."
         )
 
     async def _submit(self, payload: dict[str, Any], *, slug: str) -> str:

@@ -760,6 +760,23 @@ class TestListWorkflowSlugs:
         # System-sourced workflows, which the reconciler creates, are hidden without it.
         assert all("include_system=true" in path for path in paths)
 
+    def test_no_description_lists_every_workflow(self):
+        client = _make_client()
+        page = (
+            200,
+            {
+                "data": [
+                    {"slug": "app-a", "description": self._MARKER},
+                    {"slug": "connector-x", "description": "something else"},
+                    {"slug": "no-description"},
+                ],
+                "pagination_info": {"has_more": False},
+            },
+        )
+        with patch.object(client._ae, "_request", return_value=page):
+            slugs = run_sync(client._ae.list_workflow_slugs())
+        assert slugs == ["app-a", "connector-x", "no-description"]
+
     def test_stops_at_max_pages(self):
         client = _make_client()
         page = (200, {"data": [], "pagination_info": {"has_more": True}})
