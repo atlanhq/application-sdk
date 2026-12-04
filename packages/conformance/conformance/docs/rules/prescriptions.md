@@ -3800,10 +3800,11 @@ SEQ_NULL`, `from joestar import snapshot`, `from joestar.profiles import
 CONNECTOR_ALIASES`, `import joestar.resolver`).  The public interface is
 `joestar.__all__` — `Catalog`, `CatalogBuilder`, `CatalogScope`, `fetch_snapshot`,
 `Hit`, `Miss`, `MissReason`, `Outcome`, `LookupCounts`, `ROUTINE_TYPES`, `fold` —
-imported from `joestar`, and the `joestar.partials` module.  If the app needs something
-only an internal has, ask for it on the public interface: a column's declared order is
-`Hit.order`, the catalog's connections `Catalog.connections()`, a placeholder's
-connector `joestar.partials.connector_name`.
+imported from `joestar`, and the `joestar.partials` module.  The interface does not grow
+to fit a caller: change the caller instead.  The lookups an internal offers are public
+on `Catalog` (`exact`, `children`, `Hit.name`); the connections a catalog covers are the
+ones the app scoped it to; a column's order comes from the app's own source metadata, or
+its position in `children`.
 
 JoeStar's own source (any file under a `joestar` directory) is not scanned.  Attribute
 access to an internal (`catalog.resolver`) cannot be seen statically and is not flagged.
