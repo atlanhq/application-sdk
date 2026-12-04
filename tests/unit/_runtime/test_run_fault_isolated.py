@@ -329,16 +329,15 @@ async def test_a_cancelled_caller_kills_its_running_child(timeout):
     with pytest.raises(asyncio.CancelledError):
         await call
 
-    started = time.monotonic()
-    # Well under the child's run time, well over a cold spawn: a surviving child
-    # would hold the slot for the full 30 s.
+    # The bound only decides how long a regression takes to fail: well under
+    # the child's 30 s, so a surviving child holding the slot times this out,
+    # and well over a cold spawn.
     assert (
         await asyncio.wait_for(
             run_fault_isolated(_echo, "next", max_workers=1), timeout=15
         )
         == "echo:next"
     )
-    assert time.monotonic() - started < 10
 
 
 async def test_a_cancelled_fresh_child_call_leaves_the_shared_pool_alone():
