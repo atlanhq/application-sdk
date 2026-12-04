@@ -49,7 +49,8 @@ _PUBLISH_CACHE = re.compile(
 )
 _CACHE_PATH = re.compile(r"(?:connection-cache|concache)/")
 _CACHE_ROOT = re.compile(r"^/?(?:connection-cache|concache)/?$")
-_CACHE_NAME = re.compile(r"connection-cache")
+# A variable or attribute naming the cache, e.g. `CONNECTION_CACHE_ROOT`, `self.concache_prefix`.
+_CACHE_IDENTIFIER = re.compile(r"conn(?:ection)?_?cache|concache", re.IGNORECASE)
 _GOLD_ASSETS = re.compile(r"\bgold\.assets\b", re.IGNORECASE)
 
 # pyiceberg row filters that look an asset up by a value, and the columns that name an asset.
@@ -281,18 +282,42 @@ _P073_MESSAGE = (
 )
 
 
+def _interpolates_cache(node: ast.expr) -> bool:
+    """Whether an f-string interpolates a name for the cache: `f"{CONNECTION_CACHE_ROOT}/{qn}.sqlite"`."""
+    if not isinstance(node, ast.JoinedStr):
+        return False
+    static = "".join(
+        part.value
+        for part in node.values
+        if isinstance(part, ast.Constant) and isinstance(part.value, str)
+    )
+    if "/" not in static and ".sqlite" not in static:
+        return False
+    for part in node.values:
+        if isinstance(part, ast.FormattedValue):
+            for inner in ast.walk(part.value):
+                name = (
+                    inner.id
+                    if isinstance(inner, ast.Name)
+                    else inner.attr
+                    if isinstance(inner, ast.Attribute)
+                    else ""
+                )
+                if _CACHE_IDENTIFIER.search(name):
+                    return True
+    return False
+
+
 def check_p073(
     tree: ast.AST, filename: str, directives: dict[int, _IgnoreDirective]
 ) -> list[Finding]:
     """Emit P073 once per string naming the connection cache's object-store location, read or not."""
-    strings = _strings(tree)
-    names_cache = any(_CACHE_NAME.search(text) for _, text in strings)
     findings: list[Finding] = []
-    for node, text in strings:
+    for node, text in _strings(tree):
         if (
             _CACHE_PATH.search(text)
             or _CACHE_ROOT.search(text)
-            or (names_cache and text.endswith(".sqlite"))
+            or _interpolates_cache(node)
         ):
             findings.append(
                 make_finding(

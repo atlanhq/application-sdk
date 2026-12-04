@@ -1100,8 +1100,8 @@ consumes what it returns, before drafting.  For the human reading the brief:
   invent a JoeStar symbol: propose `# conformance: ignore[P072] <reason>`
   naming what the caller still needs.
 - **P073 ConnectionCacheReference** — the app names the connection cache's
-  object-store location (`connection-cache/…`, `concache/…`, or a `.sqlite` key
-  built beside it), whether or not it reads the file.  The cache is being
+  object-store location (`connection-cache/…`, `concache/…`, or an f-string
+  interpolating a cache name), whether or not it reads the file.  The cache is being
   retired.  Draft: move connection identity (names, IDs) to the app's own
   configuration or workflow inputs, and asset resolution to JoeStar
   (`joestar.CatalogBuilder` / `Catalog`); delete the listing, key building or
