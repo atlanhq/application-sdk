@@ -45,6 +45,7 @@ from application_sdk.testing.harness.automation_engine.retry import (
 from application_sdk.testing.harness.automation_engine.retry import (
     rotate_submit_credential_name as _rotate_submit_credential_name,
 )
+from application_sdk.testing.harness.bridge import run_sync
 from tests.unit.testing.e2e._client_support import (
     _SLEEP,
     _drive,
@@ -516,6 +517,15 @@ class TestNewestRunSince:
         body = {"data": [{"guid": "older", "created_at": "2026-08-20T12:00:00Z"}]}
         assert _newest_run_since(body, self._FLOOR) is None
 
+    def test_an_excluded_run_is_skipped_for_the_next_one(self):
+        body = {
+            "data": [
+                {"guid": "listed-before", "created_at": "2026-08-20T14:00:00Z"},
+                {"guid": "ours", "created_at": "2026-08-20T13:30:00Z"},
+            ]
+        }
+        assert _newest_run_since(body, self._FLOOR, exclude={"listed-before"}) == "ours"
+
     def test_floor_is_inclusive(self):
         body = {"data": [{"guid": "exact", "created_at": "2026-08-20T13:00:00Z"}]}
         assert _newest_run_since(body, self._FLOOR) == "exact"
@@ -659,6 +669,108 @@ class TestFindRunCreatedSince:
                 "slug-x", self._SINCE, timeout_seconds=0
             )
         assert lookup == RunLookup(run_id=None, conclusive=True)
+
+    def test_zero_skew_rejects_a_run_created_before_since(self):
+        """A shared slug's caller passes 0: a run from before its action is not its own."""
+        client = _make_client()
+        earlier = self._SINCE - timedelta(seconds=1)
+        body = {"data": [{"guid": "r-earlier", "created_at": earlier.isoformat()}]}
+        with patch.object(client._ae, "_request", return_value=(200, body)):
+            lookup = run_sync(
+                client._ae.find_run_created_since(
+                    "slug-x", self._SINCE, timeout_seconds=0, clock_skew_seconds=0
+                )
+            )
+        assert lookup == RunLookup(run_id=None, conclusive=True)
+
+    def test_an_excluded_run_is_never_adopted(self):
+        client = _make_client()
+        later = self._SINCE + timedelta(seconds=30)
+        body = {"data": [{"guid": "r-listed", "created_at": later.isoformat()}]}
+        with patch.object(client._ae, "_request", return_value=(200, body)):
+            lookup = run_sync(
+                client._ae.find_run_created_since(
+                    "slug-x",
+                    self._SINCE,
+                    timeout_seconds=0,
+                    exclude_run_ids={"r-listed"},
+                )
+            )
+        assert lookup == RunLookup(run_id=None, conclusive=True)
+
+
+class TestListRunIds:
+    """The snapshot an event-started suite takes before its send."""
+
+    def test_answers_the_listed_ids(self):
+        client = _make_client()
+        body = {"data": [{"guid": "r-1"}, {"run_id": "r-0"}, {"guid": ""}, 7]}
+        with patch.object(client._ae, "_request", return_value=(200, body)) as mock_req:
+            assert run_sync(client._ae.list_run_ids("slug x")) == {"r-1", "r-0"}
+        _, path = mock_req.call_args[0]
+        assert path.startswith("/automation/api/v1/runs?workflow_slug=slug%20x")
+
+    def test_a_failed_read_answers_none(self):
+        client = _make_client()
+        with patch.object(
+            client._ae,
+            "_request",
+            side_effect=AtlanApiTimeoutError(message="blackholed"),
+        ):
+            assert run_sync(client._ae.list_run_ids("slug-x")) is None
+
+    def test_a_non_2xx_read_answers_none(self):
+        client = _make_client()
+        with patch.object(client._ae, "_request", return_value=(503, {"err": "down"})):
+            assert run_sync(client._ae.list_run_ids("slug-x")) is None
+
+
+class TestListWorkflowSlugs:
+    """The failure-path scan that names a drifted trigger slug."""
+
+    _MARKER = "Managed by the reconciler"
+
+    def test_pages_and_keeps_only_matching_descriptions(self):
+        client = _make_client()
+        pages = [
+            (
+                200,
+                {
+                    "data": [
+                        {"slug": "app-a", "description": self._MARKER},
+                        {"slug": "connector-x", "description": "something else"},
+                    ],
+                    "pagination_info": {"has_more": True},
+                },
+            ),
+            (
+                200,
+                {
+                    "data": [{"slug": "app-b", "description": self._MARKER}],
+                    "pagination_info": {"has_more": False},
+                },
+            ),
+        ]
+        with patch.object(client._ae, "_request", side_effect=pages) as mock_req:
+            slugs = run_sync(client._ae.list_workflow_slugs(description=self._MARKER))
+        assert slugs == ["app-a", "app-b"]
+        paths = [call.args[1] for call in mock_req.call_args_list]
+        assert paths[0].startswith("/automation/api/v1/workflows?page=0")
+        assert paths[1].startswith("/automation/api/v1/workflows?page=1")
+        # System-sourced workflows, which the reconciler creates, are hidden without it.
+        assert all("include_system=true" in path for path in paths)
+
+    def test_stops_at_max_pages(self):
+        client = _make_client()
+        page = (200, {"data": [], "pagination_info": {"has_more": True}})
+        with patch.object(client._ae, "_request", return_value=page) as mock_req:
+            run_sync(client._ae.list_workflow_slugs(description="x", max_pages=2))
+        assert mock_req.call_count == 2
+
+    def test_a_failed_page_answers_none(self):
+        client = _make_client()
+        with patch.object(client._ae, "_request", return_value=(500, {})):
+            assert run_sync(client._ae.list_workflow_slugs(description="x")) is None
 
 
 class TestProbeRunIsListed:
