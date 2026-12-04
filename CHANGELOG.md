@@ -2,6 +2,55 @@
 
 Releases from earlier major versions are archived in [docs/changelog/](https://github.com/atlanhq/application-sdk/tree/main/docs/changelog), one file per major.
 
+## v3.63.0 (December 04, 2026)
+
+Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.62.0...v3.63.0
+
+### Features
+
+- warn when a storage call passes a second endpoint or store positionally [FND-5632] (#5341) (by @cmgrote in [2cb2c3f](https://github.com/atlanhq/application-sdk/commit/2cb2c3f))
+- find other published workflows of an app on a connection (#5359) (by @connectivity-ai[bot] in [8cada59](https://github.com/atlanhq/application-sdk/commit/8cada59))
+- refuse a second published workflow of an app on one connection (#5360) (by @connectivity-ai[bot] in [026199f](https://github.com/atlanhq/application-sdk/commit/026199f))
+- add public get_bytes and get_json small-object readers [FND-5633] (#5370) (by @cmgrote in [d7f1f17](https://github.com/atlanhq/application-sdk/commit/d7f1f17))
+- one ObjectMeta record for every storage metadata result [FND-5634] (#5375) (by @cmgrote in [0f1e317](https://github.com/atlanhq/application-sdk/commit/0f1e317))
+- FND-5375 EventStartedE2ETest for runs an event starts (#5362) (by @hritika-atlan in [fa9e321](https://github.com/atlanhq/application-sdk/commit/fa9e321))
+
+### Bug Fixes
+
+- stop the console writer at exit so a late record can't abort the interpreter [FND-5722] (#5350) (by @cmgrote in [5be1071](https://github.com/atlanhq/application-sdk/commit/5be1071))
+- honour the transfer-concurrency and chunk settings in every public storage function [FND-5635] (#5366) (by @cmgrote in [357625c](https://github.com/atlanhq/application-sdk/commit/357625c))
+- read only published workflow versions in the AE walk [FND-5858] (#5368) (by @cmgrote in [73018ea](https://github.com/atlanhq/application-sdk/commit/73018ea))
+- classify Oracle no-listener connect errors as source unavailable (CONAT-9750) [mitigation] (#5381) (by @mothership-ai[bot] in [ac31e80](https://github.com/atlanhq/application-sdk/commit/ac31e80))
+- BaseClient follows a redirect only on the same host without an HTTPS downgrade and never turns a POST into a body-less GET [FND-5631] (#5379) (by @cmgrote in [442027b](https://github.com/atlanhq/application-sdk/commit/442027b))
+- skip the setup-route check for a sole contract with no card (#5383) (by @fardinkhan-atlan in [ace5be3](https://github.com/atlanhq/application-sdk/commit/ace5be3))
+- strip only the .sql extension in read_sql_files (#5382) (by @dharmareddy06 in [30eda90](https://github.com/atlanhq/application-sdk/commit/30eda90))
+- raise on duplicate query keys and match .sql in any case in read_sql_files (#5386) (by @cmgrote in [5c2ead3](https://github.com/atlanhq/application-sdk/commit/5c2ead3))
+
+### Refactoring
+
+- name credentials in ClientInterface.load and deprecate its catch-alls [FND-5637] (#5374) (by @cmgrote in [35b0ee2](https://github.com/atlanhq/application-sdk/commit/35b0ee2))
+
+### Chores
+
+- update nginx docker tag to v1.31.10 (#5344) (by @renovate[bot] in [9064407](https://github.com/atlanhq/application-sdk/commit/9064407))
+- remove 2 resolved allowlist entries (#5348) (by @atlan-app-fleet[bot] in [84fa650](https://github.com/atlanhq/application-sdk/commit/84fa650))
+- lock file maintenance (#5343) (by @renovate[bot] in [fc146bd](https://github.com/atlanhq/application-sdk/commit/fc146bd))
+- turn the nightly mutation smoke green and catch split-test drift on PRs [FND-5720] (#5354) (by @cmgrote in [9bafe05](https://github.com/atlanhq/application-sdk/commit/9bafe05))
+- lock file maintenance (#5357) (by @renovate[bot] in [d419eb4](https://github.com/atlanhq/application-sdk/commit/d419eb4))
+- delete the unrun e2e-tenant-install workflow and sdk_consumer_staleness_audit script [FND-5742] (#5352) (by @cmgrote in [48d4dae](https://github.com/atlanhq/application-sdk/commit/48d4dae))
+- lock file maintenance (#5363) (by @renovate[bot] in [7f577f2](https://github.com/atlanhq/application-sdk/commit/7f577f2))
+- clear 4 vulnerabilities (authlib) (#5371) (by @connectivity-ai[bot] in [7004a9d](https://github.com/atlanhq/application-sdk/commit/7004a9d))
+- lock file maintenance (#5367) (by @renovate[bot] in [09ff6ca](https://github.com/atlanhq/application-sdk/commit/09ff6ca))
+- split test_catalog.py and run the module-size guard on every PR [FND-5877] (#5376) (by @cmgrote in [25e04e3](https://github.com/atlanhq/application-sdk/commit/25e04e3))
+- lock file maintenance (#5373) (by @renovate[bot] in [0198c83](https://github.com/atlanhq/application-sdk/commit/0198c83))
+- lock file maintenance (#5377) (by @renovate[bot] in [14ebe46](https://github.com/atlanhq/application-sdk/commit/14ebe46))
+- fail the script-test session when a test leaves a process running, and fix the one that did [FND-5881] (#5380) (by @cmgrote in [053d3c3](https://github.com/atlanhq/application-sdk/commit/053d3c3))
+- end the run when an xdist worker crashes instead of hanging to the job timeout [FND-5898] (#5388) (by @cmgrote in [0d48337](https://github.com/atlanhq/application-sdk/commit/0d48337))
+- lock file maintenance (#5384) (by @renovate[bot] in [3f6aa93](https://github.com/atlanhq/application-sdk/commit/3f6aa93))
+- cap httpx and pyatlan only at the next major so the lock resolves [FND-5901] (#5389) (by @cmgrote in [593b3d5](https://github.com/atlanhq/application-sdk/commit/593b3d5))
+- lock file maintenance (#5390) (by @renovate[bot] in [da8abeb](https://github.com/atlanhq/application-sdk/commit/da8abeb))
+
+
 ## v3.62.0 (December 02, 2026)
 
 Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.61.0...v3.62.0
