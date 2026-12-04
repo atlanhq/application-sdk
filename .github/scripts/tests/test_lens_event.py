@@ -212,6 +212,26 @@ def test_the_client_reads_write_access_from_the_collaborator_permission_api():
     assert empty.can_push("writer") is False
 
 
+@pytest.mark.parametrize(
+    "reply",
+    [
+        '["unexpected"]',
+        '"push"',
+        '{"user": ["dev"]}',
+        '{"user": {"permissions": ["push"]}}',
+        '{"user": {"permissions": "admin"}}',
+    ],
+)
+def test_a_permission_reply_of_the_wrong_shape_is_a_refusal_never_a_crash(reply):
+    """Valid JSON that is not the documented object (lens F-259b35) refuses
+    with the could-not-confirm reply, as a failed lookup does."""
+    gh = GitHub("o/r", token="t", transport=lambda *a: (200, reply))
+    with pytest.raises(GitHubError):
+        gh.can_push("dev")
+    d = decide("issue_comment", _comment("/lens"), REPO, can_push=gh.can_push)
+    assert not d.run and d.reason == event_mod.ROLE_UNKNOWN and d.reply
+
+
 def test_the_cli_tells_a_refused_commenter_why_and_reviews_nothing(
     monkeypatch: pytest.MonkeyPatch, tmp_path: Path
 ):

@@ -12,6 +12,7 @@ import os
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
 from typing import Any, cast
 
 from reviewer_core.typed import EMPTY
@@ -139,12 +140,19 @@ class GitHub:
 
         `user.permissions.push` is true exactly for those roles and for a
         custom role built on Write; Read and Triage are false. A reply without
-        the field reads as no access. A failed call raises GitHubError and the
-        caller refuses: authorisation never fails open."""
+        the field reads as no access. A failed call, or a reply whose `user` or
+        `permissions` is not an object, raises GitHubError and the caller
+        refuses: authorisation never fails open."""
         q = urllib.parse.quote(login, safe="")
-        data = self._call("GET", f"/repos/{self.repo}/collaborators/{q}/permission")
-        perms = ((data or EMPTY).get("user") or EMPTY).get("permissions") or EMPTY
-        return perms.get("push") is True
+        path = f"/repos/{self.repo}/collaborators/{q}/permission"
+        node: object = self._call("GET", path) or EMPTY
+        for key in ("user", "permissions"):
+            if not isinstance(node, Mapping):
+                raise GitHubError(f"GET {path}: reply is not a permission object")
+            node = cast("Mapping[str, object]", node).get(key) or EMPTY
+        if not isinstance(node, Mapping):
+            raise GitHubError(f"GET {path}: reply is not a permission object")
+        return cast("Mapping[str, object]", node).get("push") is True
 
     def repo_visibility(self, owner_repo: str) -> str | None:
         """Another repository's `visibility` (public | private | internal) as the
