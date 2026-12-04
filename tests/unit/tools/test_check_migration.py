@@ -20,6 +20,7 @@ from tools.migrate_v3.check_migration import FAIL, WARN, check_directory, check_
 def _write(tmp_path: Path, filename: str, source: str) -> Path:
     """Write *source* to *tmp_path/filename* and return the Path."""
     p = tmp_path / filename
+    p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(source, encoding="utf-8")
     return p
 
@@ -701,3 +702,55 @@ def test_runs_without_the_sdk_installed(tmp_path: Path) -> None:
     assert "blocked" not in proc.stderr, proc.stderr
     assert proc.returncode == 1, proc.stdout + proc.stderr
     assert "no-deprecated-imports" in proc.stdout
+
+
+# ---------------------------------------------------------------------------
+# A synced virtualenv is not the app's code (FND-5729)
+# ---------------------------------------------------------------------------
+
+_CLEAN_V3_APP = (
+    "import asyncio\n"
+    "from application_sdk.app import App\n"
+    "from application_sdk.main import run_dev_combined\n\n"
+    "class MyApp(App):\n"
+    "    pass\n\n"
+    "asyncio.run(run_dev_combined(MyApp))\n"
+)
+_THIRD_PARTY = "from temporalio import workflow\n"
+
+
+class TestVirtualenvSkipped:
+    """certify runs ``uv sync`` in the app before this check, so a ``.venv``
+    full of third-party code sits under the scanned root."""
+
+    @pytest.mark.parametrize(
+        "venv_dir", [".venv", "venv", ".venv-py311", "node_modules"]
+    )
+    def test_clean_app_with_venv_exits_zero(
+        self, tmp_path: Path, venv_dir: str
+    ) -> None:
+        from tools.migrate_v3.check_migration import main
+
+        _write(tmp_path, "app/my_app.py", _CLEAN_V3_APP)
+        _write(
+            tmp_path,
+            f"{venv_dir}/lib/python3.11/site-packages/thirdparty/mod.py",
+            _THIRD_PARTY,
+        )
+        assert main(["--no-color", str(tmp_path)]) == 0
+
+    def test_same_file_outside_venv_still_fails(self, tmp_path: Path) -> None:
+        # Control: the file is skipped for where it is, not for what it says.
+        from tools.migrate_v3.check_migration import main
+
+        _write(tmp_path, "app/my_app.py", _CLEAN_V3_APP)
+        _write(tmp_path, "app/thirdparty/mod.py", _THIRD_PARTY)
+        assert main(["--no-color", str(tmp_path)]) == 1
+
+    def test_root_under_dotted_ancestor_is_still_scanned(self, tmp_path: Path) -> None:
+        # The skip rule applies below the root only: an app checked out under
+        # .claude/worktrees/ is still checked.
+        root = tmp_path / ".claude" / "worktrees" / "app"
+        _write(root, "app/my_app.py", _THIRD_PARTY)
+        results, _ = check_directory(root)
+        assert "no-temporalio-direct-import" in _rules(results)

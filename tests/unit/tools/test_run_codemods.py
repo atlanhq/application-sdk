@@ -200,7 +200,15 @@ class TestCollectionUnderDottedAncestor:
     def test_skip_dirs_inside_root_are_still_skipped(self, tmp_path: Path) -> None:
         root = tmp_path / ".hidden" / "app"
         _write(root, "app/activities.py", _ACTIVITIES_SOURCE)
-        for skipped in (".venv", ".git", "node_modules", "__pycache__", ".cache"):
+        for skipped in (
+            ".venv",
+            "venv",
+            "site-packages",
+            ".git",
+            "node_modules",
+            "__pycache__",
+            ".cache",
+        ):
             _write(root, f"{skipped}/pkg/activities.py", _ACTIVITIES_SOURCE)
         result = run_codemods(root, dry_run=True)
         assert list(result.changes_by_file) == ["app/activities.py"]
