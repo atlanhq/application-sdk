@@ -319,3 +319,46 @@ class TestInternalImportRewriter:
         results = rewrite_internal_imports(f, mapping)
         assert f in results
         assert "from app.bar import BarClass" in f.read_text(encoding="utf-8")
+
+
+class TestRewritePathSkipsVirtualenv:
+    """``rewrite_path`` on an app root must not parse or rewrite the synced
+    ``.venv`` (FND-5729)."""
+
+    _V2 = "from application_sdk.workflows import WorkflowInterface\n"
+
+    def _app(self, tmp_path: Path) -> tuple[Path, Path]:
+        app_file = tmp_path / "app" / "workflow.py"
+        venv_file = (
+            tmp_path / ".venv" / "lib" / "python3.11" / "site-packages" / "x" / "m.py"
+        )
+        for p in (app_file, venv_file):
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(self._V2, encoding="utf-8")
+        return app_file, venv_file
+
+    def test_rewrite_path_returns_no_venv_paths(self, tmp_path: Path) -> None:
+        from tools.migrate_v3.rewrite_imports import rewrite_path
+
+        app_file, venv_file = self._app(tmp_path)
+        changed = rewrite_path(tmp_path, dry_run=True)
+        assert app_file in changed  # control: the app's own v2 import is seen
+        assert not [p for p in changed if ".venv" in p.relative_to(tmp_path).parts]
+
+    def test_rewrite_path_leaves_venv_file_untouched(self, tmp_path: Path) -> None:
+        from tools.migrate_v3.rewrite_imports import rewrite_path
+
+        _, venv_file = self._app(tmp_path)
+        rewrite_path(tmp_path)
+        assert venv_file.read_text(encoding="utf-8") == self._V2
+
+    def test_rewrite_internal_imports_skips_venv(self, tmp_path: Path) -> None:
+        app_file = tmp_path / "tests" / "test_x.py"
+        venv_file = tmp_path / ".venv" / "site-packages" / "x.py"
+        for p in (app_file, venv_file):
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text("from app.activities.foo import bar\n", encoding="utf-8")
+        changed = rewrite_internal_imports(
+            tmp_path, {"app.activities.foo": "app.foo"}, dry_run=True
+        )
+        assert list(changed) == [app_file]

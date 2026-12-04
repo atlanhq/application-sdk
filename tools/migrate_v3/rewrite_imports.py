@@ -53,6 +53,7 @@ import orjson
 
 from application_sdk.observability.logger_adaptor import get_logger
 
+from . import iter_py_files
 from .codemods import _module_to_str
 from .import_mapping import DEPRECATED_MODULES, MODULE_MAP, SYMBOL_MAP, RewriteTarget
 
@@ -322,7 +323,7 @@ def rewrite_path(target: Path, *, dry_run: bool = False) -> dict[Path, list[str]
 
     Returns a mapping of path → changes for files that were modified.
     """
-    paths: list[Path] = [target] if target.is_file() else sorted(target.rglob("*.py"))
+    paths = iter_py_files(target)
     results: dict[Path, list[str]] = {}
     for p in paths:
         changes = rewrite_file(p, dry_run=dry_run)
@@ -415,7 +416,7 @@ def rewrite_internal_imports(
 
     Returns a mapping of path → changes for files that were modified.
     """
-    paths = sorted(target_dir.rglob("*.py")) if target_dir.is_dir() else [target_dir]
+    paths = iter_py_files(target_dir)
     results: dict[Path, list[str]] = {}
     for p in paths:
         changes = rewrite_internal_file(p, mapping, dry_run=dry_run)

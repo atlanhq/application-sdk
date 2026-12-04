@@ -29,7 +29,7 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 
-from tools.migrate_v3 import SDK_APP_BASE_NAMES
+from tools.migrate_v3 import SDK_APP_BASE_NAMES, iter_py_files
 from tools.migrate_v3.import_mapping import DEPRECATED_MODULE_ROOTS
 
 # Stdlib logging, not the SDK logger: this checker runs without the SDK
@@ -448,7 +448,7 @@ def check_directory(
 
     Returns (per-file findings, directory-level advisory messages).
     """
-    py_files = sorted(root.rglob("*.py")) if root.is_dir() else [root]
+    py_files = iter_py_files(root)
     all_results: list[CheckResult] = []
     combined_text = ""
     # prod_text excludes test files — used for advisory checks that should only

@@ -512,3 +512,27 @@ class TestContextSummary:
         json.dumps(d)
         assert d["connector_type"] == "sql_metadata"
         assert isinstance(d["classes"], list)
+
+
+# ---------------------------------------------------------------------------
+# A synced virtualenv is not the app's code (FND-5729)
+# ---------------------------------------------------------------------------
+
+
+class TestVirtualenvSkipped:
+    def test_venv_classes_not_extracted(self, tmp_path: Path) -> None:
+        source = """\
+            from application_sdk.handlers import BaseHandler
+
+            class {name}(BaseHandler):
+                async def preflight_check(self, payload):
+                    pass
+            """
+        _write(tmp_path, "app/handler.py", source.format(name="AppHandler"))
+        _write(
+            tmp_path,
+            ".venv/lib/python3.11/site-packages/x/handler.py",
+            source.format(name="ThirdPartyHandler"),
+        )
+        ctx = extract_context(tmp_path)
+        assert [c.name for c in ctx.classes] == ["AppHandler"]
