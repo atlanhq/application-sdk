@@ -65,7 +65,7 @@ from . import advisory, exempt, gate, prompts, sdk_source, skeptic
 from . import facts as code_facts
 from .agent import AgentLimits, BundleResult, review_bundle, suspect_paths
 from .config import Config
-from .event import plain
+from .event import plain, user_id
 from .findings import (
     BLOCKING,
     BODY_KEEP,
@@ -1792,6 +1792,7 @@ def waive(
     reason: str,
     *,
     actor: str,
+    actor_id: int,
     post: bool = True,
     run_url: str = "",
 ) -> RunResult:
@@ -1808,8 +1809,10 @@ def waive(
     waive (event.py decides who that is) except the pull request's own author:
     a waive turns the status, and so the Release Gate, green over open
     blocking findings, so, as with `dismiss`, someone else has to agree it can
-    ship. The author is read from the pull request itself, and one that cannot
-    be read refuses the waive."""
+    ship. Who is who is the numeric GitHub user id, never the login, which a
+    rename changes: the actor's from the comment event (`actor_id`), the
+    author's from the pull request itself. Either one missing refuses the
+    waive. The waiver records `by_id` so the Release Gate can check it too."""
     pr = gh.pr(number) or EMPTY
     head = str((pr.get("head") or EMPTY).get("sha") or "")
     if not head:
@@ -1817,12 +1820,13 @@ def waive(
             "skipped",
             reason="the pull request's head could not be read: nothing was waived",
         )
-    author = str((pr.get("user") or EMPTY).get("login") or "")
-    if not author or actor == author:
+    author_id = user_id(pr.get("user"))
+    if not actor_id or not author_id or actor_id == author_id:
         why = (
             SELF_WAIVE_REFUSAL
-            if author
-            else "the pull request's author could not be read: nothing was waived"
+            if actor_id and author_id
+            else "who is waiving, or who opened the pull request, could not be "
+            "read: nothing was waived"
         )
         trace.line(f"waive by @{actor} refused: {why}")
         if post:
@@ -1830,7 +1834,7 @@ def waive(
         return RunResult("skipped", reason=why, mode="waive")
     state, prior = find_state(gh, number)
     state = state or PRState()
-    state.waiver = {"by": actor, "reason": reason, "head": head}
+    state.waiver = {"by": actor, "by_id": actor_id, "reason": reason, "head": head}
     label = f"waive · by @{actor}"
     res = RunResult(
         "waived",

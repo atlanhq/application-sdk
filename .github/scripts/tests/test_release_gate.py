@@ -56,6 +56,8 @@ SCRIPTS = REPO_ROOT / ".github" / "scripts"
 HEAD = "a" * 40
 OTHER = "b" * 40
 AUTHOR = "pr-author"
+AUTHOR_ID = 1001
+MAINTAINER_ID = 2002
 BUMP = "bump-version-main"
 ACTIONS_BOT = "github-actions[bot]"
 APP = "atlan-app-fleet[bot]"
@@ -105,6 +107,7 @@ def _facts(
     state: PRState | None = None,
     exemption: Exemption | None = None,
     pr_author: str = AUTHOR,
+    pr_author_id: int = AUTHOR_ID,
 ) -> rg.ReviewFacts:
     return rg.review_facts(
         rows=rows,
@@ -112,6 +115,7 @@ def _facts(
         load_state=lambda: state,
         classify=lambda: exemption,
         pr_author=pr_author,
+        pr_author_id=pr_author_id,
     )
 
 
@@ -465,7 +469,12 @@ def test_failure_without_a_readable_state_still_blocks() -> None:
 def test_a_waiver_for_this_head_passes_and_names_who() -> None:
     state = PRState(
         round=1,
-        waiver={"by": "a-maintainer", "reason": "accepted risk", "head": HEAD},
+        waiver={
+            "by": "a-maintainer",
+            "by_id": MAINTAINER_ID,
+            "reason": "accepted risk",
+            "head": HEAD,
+        },
         findings=[_finding("F-aaaaaa", "high")],
     )
     rows = [
@@ -482,7 +491,7 @@ def test_the_pr_authors_own_waiver_fails_the_gate() -> None:
     that as a pass: a waive needs a second person, as a dismissal does."""
     state = PRState(
         round=1,
-        waiver={"by": AUTHOR, "reason": "ship it", "head": HEAD},
+        waiver={"by": AUTHOR, "by_id": AUTHOR_ID, "reason": "ship it", "head": HEAD},
         findings=[_finding("F-aaaaaa", "high")],
     )
     rows = [_row(STATUS_CONTEXT, "success", APP, f"waived by @{AUTHOR}: ship it")]
@@ -496,22 +505,60 @@ def test_the_pr_authors_own_waiver_fails_the_gate() -> None:
     assert "| F-aaaaaa | high |" in rg.render_summary(outcome, facts)
 
 
-def test_an_author_waive_read_only_from_the_status_fails_the_gate() -> None:
-    """Without a readable waiver in the state, the status description names
-    who waived; the author's own waive still does not pass."""
-    rows = [_row(STATUS_CONTEXT, "success", APP, f"waived by @{AUTHOR}: ship it")]
-    assert rg.decide_review(_facts(rows), HEAD)[0] is False
-    other = [_row(STATUS_CONTEXT, "success", APP, "waived by @a-maintainer: ok")]
-    assert rg.decide_review(_facts(other), HEAD)[0] is True
-
-
-def test_a_waiver_passes_only_while_the_author_is_known() -> None:
+def test_a_self_waiver_under_a_login_renamed_since_still_fails() -> None:
+    """The login in a waiver is what it was then; the author's login now may
+    differ. The ids are compared, so a rename does not turn a self-waive into
+    someone else's."""
     state = PRState(
-        round=1, waiver={"by": "a-maintainer", "reason": "ok", "head": HEAD}
+        round=1,
+        waiver={"by": "old-login", "by_id": AUTHOR_ID, "reason": "r", "head": HEAD},
     )
+    rows = [_row(STATUS_CONTEXT, "success", APP, "waived by @old-login: r")]
+    passes, message = rg.decide_review(_facts(rows, state, pr_author="new-login"), HEAD)
+    assert not passes and "own author @new-login" in message
+
+
+@pytest.mark.parametrize(
+    ("waiver", "author_id"),
+    [
+        # Recorded before waivers carried an id: who waived is not verifiable.
+        ({"by": "a-maintainer", "reason": "ok", "head": HEAD}, AUTHOR_ID),
+        (
+            {"by": "a-maintainer", "by_id": "2002", "reason": "ok", "head": HEAD},
+            AUTHOR_ID,
+        ),
+        (
+            {"by": "a-maintainer", "by_id": True, "reason": "ok", "head": HEAD},
+            AUTHOR_ID,
+        ),
+        # The pull request's author could not be read.
+        (
+            {
+                "by": "a-maintainer",
+                "by_id": MAINTAINER_ID,
+                "reason": "ok",
+                "head": HEAD,
+            },
+            0,
+        ),
+    ],
+)
+def test_a_waiver_that_cannot_be_checked_fails_closed(
+    waiver: dict[str, Any], author_id: int
+) -> None:
+    state = PRState(round=1, waiver=waiver)
     rows = [_row(STATUS_CONTEXT, "success", APP, "waived by @a-maintainer: ok")]
-    passes, message = rg.decide_review(_facts(rows, state, pr_author=""), HEAD)
-    assert not passes and "author could not be read" in message
+    facts = _facts(rows, state, pr_author_id=author_id)
+    passes, message = rg.decide_review(facts, HEAD)
+    assert not passes and rg.UNVERIFIED_WAIVE in message
+
+
+def test_a_waived_status_without_a_waiver_in_the_state_fails_closed() -> None:
+    """The status description names a login only: with no waiver for this
+    head in the reviewer's state there is no id to check, so it does not pass."""
+    rows = [_row(STATUS_CONTEXT, "success", APP, "waived by @a-maintainer: ok")]
+    passes, message = rg.decide_review(_facts(rows), HEAD)
+    assert not passes and rg.UNVERIFIED_WAIVE in message
 
 
 def test_a_waiver_for_another_head_is_not_this_heads() -> None:
@@ -568,6 +615,7 @@ def test_the_classifier_is_not_asked_when_there_is_a_verdict() -> None:
         load_state=lambda: None,
         classify=classify,
         pr_author=AUTHOR,
+        pr_author_id=AUTHOR_ID,
     )
     assert facts.state == "failure"
 
@@ -610,6 +658,7 @@ def _classified(**pr: Any) -> rg.ReviewFacts:
         load_state=lambda: None,
         classify=lambda: classify(**pr, cfg=ExemptConfig()),
         pr_author=AUTHOR,
+        pr_author_id=AUTHOR_ID,
     )
 
 
@@ -694,7 +743,11 @@ def test_the_summary_lists_open_findings_and_suggestions() -> None:
 
 
 def test_a_passing_summary_lists_no_findings() -> None:
-    state = PRState(round=1, findings=[_finding("F-aaaaaa", "high")])
+    state = PRState(
+        round=1,
+        findings=[_finding("F-aaaaaa", "high")],
+        waiver={"by": "x", "by_id": MAINTAINER_ID, "reason": "y", "head": HEAD},
+    )
     rows = [_row(STATUS_CONTEXT, "success", APP, "waived by @x: y")]
     facts = _facts(rows, state)
     summary = rg.render_summary(rg.decide("feat/x", [], "", [], facts, HEAD), facts)

@@ -13,6 +13,7 @@ from _connector_reviewer_support import (
     COMMENT,
     DIFF,
     FP01_COMMENT,
+    LEAD_ID,
     OFF_DIFF,
     PRICE,
     REPO,
@@ -1342,24 +1343,44 @@ def test_the_pr_author_cannot_waive_their_own_pr(repo: Path):
     must too, or it is a one-person bypass of that rule."""
     gh = _reviewed_with_a_blocking_finding(repo)
     statuses, summary = list(gh.statuses), gh.comments[0]["body"]
-    res = review_mod.waive(gh, 1, "ship it", actor=gh.author)
+    res = review_mod.waive(gh, 1, "ship it", actor=gh.author, actor_id=gh.author_id)
     assert res.action == "skipped" and res.reason == review_mod.SELF_WAIVE_REFUSAL
     assert gh.statuses == statuses  # still red: nothing was set aside
     assert gh.comments[0]["body"] == summary  # no waiver in the state
     assert decode_state(summary).waiver == {}
     assert "nothing was waived" in gh.posted[-1]
     assert "/review waive" in gh.posted[-1]
-    # Someone else may: the same head then turns green with their name on it.
-    ok = review_mod.waive(gh, 1, "accepted risk", actor="lead")
+    # Someone else may: the same head then turns green with their name on it,
+    # and the waiver records their id for the Release Gate to check.
+    ok = review_mod.waive(gh, 1, "accepted risk", actor="lead", actor_id=LEAD_ID)
     assert ok.action == "waived"
     assert gh.statuses[-1]["state"] == "success"
     assert gh.statuses[-1]["description"] == "waived by @lead: accepted risk"
+    assert decode_state(gh.comments[0]["body"]).waiver["by_id"] == LEAD_ID
 
 
-def test_a_waive_is_refused_when_the_author_cannot_be_read(repo: Path):
+def test_a_renamed_author_still_cannot_waive(repo: Path):
+    """Identity is the numeric user id: the author's comment under a login that
+    no longer matches the pull request's (a rename between the comment and the
+    lookup) is still the author's."""
     gh = _reviewed_with_a_blocking_finding(repo)
-    gh.author = ""
     statuses = list(gh.statuses)
-    res = review_mod.waive(gh, 1, "ship it", actor="lead", post=False)
-    assert res.action == "skipped" and "author could not be read" in res.reason
+    res = review_mod.waive(
+        gh, 1, "ship it", actor="renamed-author", actor_id=gh.author_id, post=False
+    )
+    assert res.action == "skipped" and res.reason == review_mod.SELF_WAIVE_REFUSAL
+    assert gh.statuses == statuses
+
+
+@pytest.mark.parametrize("who", ["actor", "author"])
+def test_a_waive_is_refused_when_an_id_cannot_be_read(repo: Path, who: str):
+    gh = _reviewed_with_a_blocking_finding(repo)
+    actor_id = 0 if who == "actor" else LEAD_ID
+    if who == "author":
+        gh.author_id = 0
+    statuses = list(gh.statuses)
+    res = review_mod.waive(
+        gh, 1, "ship it", actor="lead", actor_id=actor_id, post=False
+    )
+    assert res.action == "skipped" and "could not be read" in res.reason
     assert gh.statuses == statuses

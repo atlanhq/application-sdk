@@ -320,8 +320,11 @@ class ReviewFacts:
     ``reviewed`` is whether the reviewer has ever reviewed this pull request
     (its state's round), which makes it never exempt again. ``exemption`` is
     ``(class, why)`` from the reviewer's classifier, or None. ``pr_author`` is
-    the pull request's author (``""`` when not known): a waive by them, or by
-    anyone while they are not known, does not pass.
+    the pull request's author's login, for messages; ``pr_author_id`` their
+    numeric GitHub user id (0 when not known), which is what a waiver's
+    ``by_id`` is compared with: a login can be renamed, an id cannot. A waive
+    by the author, one without a ``by_id``, or any waive while the author's id
+    is not known, does not pass.
     """
 
     state: str = ""
@@ -334,6 +337,7 @@ class ReviewFacts:
     advisories: tuple[str, ...] = ()
     waiver: dict[str, Any] = field(default_factory=dict)
     pr_author: str = ""
+    pr_author_id: int = 0
 
 
 SELF_WAIVED = (
@@ -343,22 +347,30 @@ SELF_WAIVED = (
 )
 
 
-def _waived_by(description: str) -> str:
-    """The login in a ``waived by @login: reason`` status description."""
-    rest = description.removeprefix("waived by").strip()
-    return rest.removeprefix("@").split(":", 1)[0].strip()
+UNVERIFIED_WAIVE = (
+    "who waived cannot be checked against the pull request's author. Ask a "
+    "reviewer to comment `/review waive <reason>` again."
+)
 
 
-def _self_waived(facts: ReviewFacts, by: str) -> str:
-    """Why a waive by ``by`` does not pass, or ``""`` when it does."""
-    if not facts.pr_author:
+def user_id(user: object) -> int:
+    """A GitHub user's numeric id, or 0 when it is not a positive int."""
+    raw = cast("dict[str, object]", user).get("id") if isinstance(user, dict) else None
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 0
+
+
+def _self_waived(facts: ReviewFacts, waiver: dict[str, Any]) -> str:
+    """Why ``waiver`` does not pass, or ``""`` when it does. Identity is the
+    numeric user id: a self-waive under a login renamed since does not pass,
+    and a waiver with no id (one recorded before ids were) is not trusted."""
+    by = str(waiver.get("by") or "?")
+    by_id = user_id({"id": waiver.get("by_id")})
+    if not by_id or not facts.pr_author_id:
+        return f"Waived by @{by}, but {UNVERIFIED_WAIVE}"
+    if by_id == facts.pr_author_id:
         return (
-            f"Waived by @{by or '?'}, but the pull request's author could not "
-            f"be read: {SELF_WAIVED}"
-        )
-    if not by or by == facts.pr_author:
-        return (
-            f"Waived by the pull request's own author @{facts.pr_author}: {SELF_WAIVED}"
+            f"Waived by the pull request's own author @{facts.pr_author or by}: "
+            f"{SELF_WAIVED}"
         )
     return ""
 
@@ -375,7 +387,7 @@ def decide_review(facts: ReviewFacts, head_sha: str) -> tuple[bool, str]:
     if facts.state == "success":
         waiver = facts.waiver if facts.waiver.get("head") == head_sha else {}
         if waiver:
-            refused = _self_waived(facts, str(waiver.get("by") or ""))
+            refused = _self_waived(facts, waiver)
             if refused:
                 return False, refused
             return True, (
@@ -383,10 +395,12 @@ def decide_review(facts: ReviewFacts, head_sha: str) -> tuple[bool, str]:
                 f"{waiver.get('reason', '')}".rstrip(": ")
             )
         if facts.description.startswith("waived by"):
-            refused = _self_waived(facts, _waived_by(facts.description))
-            if refused:
-                return False, refused
-            return True, f"Connector review {facts.description} (this head)."
+            # The status names a login only, and the reviewer's state has no
+            # waiver for this head to name the id: not verifiable.
+            return (
+                False,
+                f"Connector review {facts.description}, but {UNVERIFIED_WAIVE}",
+            )
         if facts.description.startswith("exempt"):
             return True, f"Connector review: {facts.description}."
         return True, "The connector review is green on this commit."
@@ -505,6 +519,7 @@ def review_facts(
     load_state: Callable[[], PRState | None],
     classify: Callable[[], Exemption | None],
     pr_author: str,
+    pr_author_id: int,
 ) -> ReviewFacts:
     """Assemble ``ReviewFacts`` from the head's status rows, the reviewer's
     state (``load_state() -> PRState | None``) and its classifier
@@ -547,6 +562,7 @@ def review_facts(
         advisories=advisories,
         waiver=waiver,
         pr_author=pr_author,
+        pr_author_id=pr_author_id,
     )
 
 
@@ -586,13 +602,14 @@ def gather(
         )
 
     try:
-        author = str(_table(_table(gh.pr(number)).get("user")).get("login") or "")
+        author = _table(_table(gh.pr(number)).get("user"))
         facts = review_facts(
             rows=rows,
             reviewer_login=bot_login(),
             load_state=load_state,
             classify=classify,
-            pr_author=author,
+            pr_author=str(author.get("login") or ""),
+            pr_author_id=user_id(author),
         )
     except Exception as error:  # noqa: BLE001 - any read failure fails closed
         return rows, ReviewFacts(unreadable=f"{type(error).__name__}: {error}"[:200])

@@ -396,6 +396,7 @@ def main(argv: list[str] | None = None) -> int:
             args.pr,
             waiving.waive_reason,
             actor=waiving.actor,
+            actor_id=waiving.actor_id,
             post=live,
             run_url=run_url,
         )

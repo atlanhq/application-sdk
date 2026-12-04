@@ -11,6 +11,7 @@ from urllib.error import URLError
 import pytest
 from _connector_reviewer_fixtures import *  # noqa: F403 - pytest collects the shared fixtures from here
 from _connector_reviewer_support import (
+    LEAD_ID,
     REPO,
     SAME_REPO_PR,
     SRC_V2_NEXT,
@@ -951,7 +952,9 @@ def test_waive_is_parsed_and_needs_a_reason():
 def test_a_waive_turns_the_head_green_and_says_who_and_why(repo: Path):
     gh, f = _reviewed(repo)
     assert gh.statuses[-1]["state"] == "failure"
-    res = review_mod.waive(gh, 1, "hotfix first, fix tracked", actor="lead")
+    res = review_mod.waive(
+        gh, 1, "hotfix first, fix tracked", actor="lead", actor_id=LEAD_ID
+    )
     assert res.action == "waived" and not res.calls  # no model call
     assert gh.statuses[-1] == {
         "sha": "h1",
@@ -963,6 +966,7 @@ def test_a_waive_turns_the_head_green_and_says_who_and_why(repo: Path):
     st = decode_state(body)
     assert st.waiver == {
         "by": "lead",
+        "by_id": LEAD_ID,
         "reason": "hotfix first, fix tracked",
         "head": "h1",
     }
@@ -987,7 +991,7 @@ def test_the_summary_of_a_waived_incomplete_review_leads_with_the_waive(repo: Pa
     st = decode_state(gh.comments[0]["body"])
     st.unread = {"app/huge.py": "over 1500 changed lines"}
     gh.comments[0]["body"] = SUMMARY_MARKER + st.encode()
-    review_mod.waive(gh, 1, "huge file read by hand", actor="lead")
+    review_mod.waive(gh, 1, "huge file read by hand", actor="lead", actor_id=LEAD_ID)
     body = gh.comments[0]["body"]
     assert gh.statuses[-1]["state"] == "success"
     head = body.split("**Open findings:**")[0]
@@ -1006,7 +1010,7 @@ def test_the_summary_of_a_waived_incomplete_review_leads_with_the_waive(repo: Pa
 
 def test_a_waive_before_any_review_creates_the_summary(repo: Path):
     gh = fake_github()
-    res = review_mod.waive(gh, 1, "reviewer is down", actor="dev")
+    res = review_mod.waive(gh, 1, "reviewer is down", actor="dev", actor_id=LEAD_ID)
     assert res.action == "waived" and len(gh.comments) == 1 and gh.posted == []
     assert gh.statuses[-1]["state"] == "success" and gh.statuses[-1]["sha"] == "h1"
     assert "There were no open findings." in gh.comments[0]["body"]
@@ -1026,7 +1030,7 @@ def test_a_long_reason_fits_githubs_status_description():
 
 def test_a_waive_belongs_to_one_head_a_push_is_not_covered(repo: Path):
     gh, f = _reviewed(repo)
-    review_mod.waive(gh, 1, "hotfix", actor="dev")
+    review_mod.waive(gh, 1, "hotfix", actor="dev", actor_id=LEAD_ID)
     # A new commit: nothing sets a status on it until someone asks.
     _round_two_elsewhere(gh)
     assert [s["sha"] for s in gh.statuses if s["state"] == "success"] == ["h1"]
@@ -1052,7 +1056,7 @@ def test_a_waive_belongs_to_one_head_a_push_is_not_covered(repo: Path):
 
 def test_a_waived_head_stays_green_until_force_reviews_it_again(repo: Path):
     gh, f = _reviewed(repo)
-    review_mod.waive(gh, 1, "hotfix", actor="dev")
+    review_mod.waive(gh, 1, "hotfix", actor="dev", actor_id=LEAD_ID)
     # Asking again without force: the head was reviewed, nothing changes.
     again = run(
         gh=gh,
@@ -1099,12 +1103,14 @@ def test_the_cli_routes_waive_without_a_review_or_a_model_call(
 
     monkeypatch.setattr(cli, "waive", fake_waive)
     monkeypatch.delenv("CONNECTOR_REVIEWER_PRINCIPLES_DIR", raising=False)  # not needed
-    event = _comment("/review waive the fix is urgent", login="author")
+    event = _comment("/review waive the fix is urgent", login="author", uid=1001)
     assert _cli_event(monkeypatch, tmp_path, event, _CliGitHub) == 0
-    assert (seen["number"], seen["reason"], seen["actor"]) == (
+    # The commenter's numeric id reaches `waive`, which compares ids (FND-5706).
+    assert (seen["number"], seen["reason"], seen["actor"], seen["actor_id"]) == (
         7,
         "the fix is urgent",
         "author",
+        1001,
     )
     assert _CliGitHub.reactions == ["eyes", "rocket"]
     assert not any(c.startswith("⏳") for c in _CliGitHub.comments)  # no progress note

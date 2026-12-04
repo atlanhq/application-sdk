@@ -77,7 +77,7 @@ import http.client
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from reviewer_core.typed import EMPTY
 
@@ -99,6 +99,9 @@ class Decision:
     )  # finding ids to close, for `/review dismiss`
     dismiss_reason: str = ""
     actor: str = ""  # who asked
+    # Their numeric GitHub user id: a login can be renamed, an id cannot. Set
+    # for `/review waive`, which compares it with the PR author's (FND-5706).
+    actor_id: int = 0
     pr_author: str = ""
     verify_budget: bool = False  # `/review verify-budget`: the raised verify budget
     # `/review large-files`: read files over the per-file line limit, in parts, this run.
@@ -112,6 +115,12 @@ class Decision:
     # A refusal worth telling the commenter about (a usage error, no access).
     # False for a refusal that must stay silent: a bot, or a comment not for us.
     reply: bool = False
+
+
+def user_id(user: object) -> int:
+    """A GitHub user's numeric id, or 0 when it is not a positive int."""
+    raw = cast("dict[str, object]", user).get("id") if isinstance(user, dict) else None
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 0
 
 
 _FINDING_ID = re.compile(r"^F-[0-9a-f]{6}$")
@@ -251,6 +260,7 @@ def decide(
         number = int(issue["number"])
         comment_id = int(comment.get("id") or 0)
         actor = str((comment.get("user") or EMPTY).get("login") or "")
+        actor_id = user_id(comment.get("user"))
         pr_author = str((issue.get("user") or EMPTY).get("login") or "")
         allowed, why_not, reply = _may_ask(comment, trusted_apps, can_push)
         if not allowed:
@@ -305,6 +315,7 @@ def decide(
                 waive=True,
                 waive_reason=reason[:REASON_KEEP],
                 actor=actor,
+                actor_id=actor_id,
                 pr_author=pr_author,
                 reply=not reason,
             )
