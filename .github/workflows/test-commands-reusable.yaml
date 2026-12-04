@@ -170,6 +170,9 @@ jobs:
       actions: write # read the dispatched runs; re-run Release Gate
       statuses: read # the `gate-check` history; the App token posts the verdict
       pull-requests: write # find the PR; edit its sticky `/gate-check` comment
+    env:
+      # `secrets` cannot appear in a step `if:`; this can.
+      HAS_FLEET_APP: ${{ secrets.FLEET_APP_ID != '' && secrets.FLEET_APP_PRIVATE_KEY != '' }}
     steps:
       - name: Check out application-sdk's command scripts (trusted code only)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -183,9 +186,13 @@ jobs:
       # The verdict is posted as the fleet App, the only `gate-check` author
       # Release Gate trusts (FND-5707). No preflight: this job runs only from
       # the default branch on a dispatched run's completion, and the script
-      # settles only a request the App itself posted.
+      # settles only a request the App itself posted. A caller without the App
+      # secrets can have no such request (`/gate-check` is refused there), so a
+      # dispatched run's completion there, e.g. a hand-dispatched Tests on a
+      # bump branch, skips both steps instead of failing the mint.
       - name: Mint the gate-check status token
         id: app-token
+        if: env.HAS_FLEET_APP == 'true'
         uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
@@ -195,6 +202,7 @@ jobs:
           permission-statuses: write # the `gate-check` verdict
 
       - name: Settle the gate-check verdict
+        if: env.HAS_FLEET_APP == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
           STATUS_TOKEN: ${{ steps.app-token.outputs.token }}

@@ -230,6 +230,84 @@ def test_the_trusted_gate_check_creator_is_the_token_test_commands_posts_with() 
     assert gate_check_verdict.verdict_creator() == APP
 
 
+def test_the_verdict_job_mints_nothing_without_the_app_secrets() -> None:
+    """lens F-a8cef5: a caller without the fleet App secrets still hears a
+    hand-dispatched run's completion on a bump branch. With no App there is no
+    App-posted request to settle, so the mint and the settle both skip."""
+    reusable = REPO_ROOT / ".github/workflows/test-commands-reusable.yaml"
+    job = yaml.safe_load(reusable.read_text())["jobs"]["gate-check-verdict"]
+    assert "secrets.FLEET_APP_ID != ''" in job["env"]["HAS_FLEET_APP"]
+    for step in job["steps"]:
+        if step.get("id") == "app-token" or "STATUS_TOKEN" in step.get("env", {}):
+            assert step["if"] == "env.HAS_FLEET_APP == 'true'", step["name"]
+
+
+class _CommandGitHub(GitHub):
+    """Just what `run_dispatch` reads, on a bump PR with every workflow."""
+
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        super().__init__("atlanhq/example-app")
+        self.rows = rows
+        self.dispatched: list[str] = []
+
+    def pull(self, number: int) -> pr_test_command.PullRequest:
+        repo = self.repo
+        return pr_test_command.PullRequest(number, HEAD, BUMP, repo, repo, "open")
+
+    def behind_by(self, base_ref: str, head_sha: str) -> int:
+        return 0
+
+    def statuses(self, sha: str) -> dict[str, tuple[str, str]]:
+        newest: dict[str, tuple[str, str]] = {}
+        for row in self.rows:
+            newest.setdefault(row["context"], (row["state"], ""))
+        return newest
+
+    def status_rows(self, sha: str) -> list[dict[str, Any]]:
+        return self.rows
+
+    def runs(self, sha: str, event: str = "", workflow: str = "") -> list[Any]:
+        return []
+
+    def workflow_text(self, workflow: str, ref: str) -> str | None:
+        return "on:\n  workflow_dispatch:\n"
+
+    def app_status(
+        self, sha: str, context: str, state: str, description: str, url: str
+    ) -> None:
+        return None
+
+    def dispatch(self, workflow: str, ref: str, inputs: dict[str, str]) -> None:
+        self.dispatched.append(workflow)
+
+
+@pytest.mark.parametrize(
+    ("rows", "dispatched"),
+    [
+        # lens F-66b7b6: a PR-branch workflow's pass is not "already passed".
+        ([_row("gate-check", "success", ACTIONS_BOT)], True),
+        (
+            [
+                _row("gate-check", "success", ACTIONS_BOT),
+                _row("gate-check", "failure", APP),
+            ],
+            True,
+        ),
+        ([_row("gate-check", "success", APP)], False),
+    ],
+    ids=["forged-pass-only", "forged-pass-over-app-failure", "app-pass"],
+)
+def test_gate_check_reads_already_passed_from_the_app_only(
+    rows: list[dict[str, Any]], dispatched: bool
+) -> None:
+    github = _CommandGitHub(rows)
+    github.dispatches_as_app = True
+    request = pr_test_command.Request(True, pr_test_command.GATE_CHECK, 12)
+    plan = pr_test_command.run_dispatch(github, request, "https://example.invalid")
+    assert bool(github.dispatched) is dispatched
+    assert plan.noop is not dispatched
+
+
 # -- Unreleased SDK pin ------------------------------------------------------
 
 _REGISTRY = '{ registry = "https://pypi.org/simple" }'

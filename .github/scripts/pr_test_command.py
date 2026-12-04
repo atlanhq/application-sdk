@@ -103,6 +103,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+from typing import Any
 from urllib.parse import quote
 
 #: A cheap first filter on the comment's ``author_association``. It is a
@@ -738,7 +739,7 @@ class GitHub:
                 return _ts(row.get("created_at"))
         return None
 
-    def status_rows(self, sha: str) -> list:
+    def status_rows(self, sha: str) -> list[dict[str, Any]]:
         """Every status row on ``sha`` (all pages), newest first, with creator."""
         return self._paged_list(
             f"repos/{self.repo}/commits/{sha}/statuses?per_page=100"
@@ -911,6 +912,20 @@ def _notice(message: str) -> None:
 # ── Acting ─────────────────────────────────────────────────────────────────
 
 
+def app_gate_check_state(rows: list[dict[str, Any]]) -> str:
+    """The newest `gate-check` state the fleet App posted in ``rows`` (newest
+    first), else ``""``: the only `gate-check` rows Release Gate and the
+    verdict driver trust (FND-5707)."""
+    from connector_reviewer.github import bot_login  # noqa: PLC0415
+
+    for row in rows:
+        creator: dict[str, Any] = row.get("creator") or {}
+        login = creator.get("login")
+        if row.get("context") == GATE_CHECK_CONTEXT and login == bot_login():
+            return str(row.get("state") or "")
+    return ""
+
+
 def run_dispatch(github: GitHub, request: Request, run_url: str) -> Plan:
     pr = github.pull(request.pr)
     try:
@@ -923,6 +938,13 @@ def run_dispatch(github: GitHub, request: Request, run_url: str) -> Plan:
         behind = 0
     pr = replace(pr, behind_by=behind)
     states = {k: v[0] for k, v in github.statuses(pr.head_sha).items()}
+    if request.command == GATE_CHECK:
+        # The combined status is whoever posted last; only the App's
+        # `gate-check` is a verdict (FND-5707), so a forged pass must not
+        # turn a real request into "already passed".
+        states[GATE_CHECK_CONTEXT] = app_gate_check_state(
+            github.status_rows(pr.head_sha)
+        )
     active = [
         r.get("html_url", "")
         for r in github.runs(pr.head_sha, event="workflow_dispatch")

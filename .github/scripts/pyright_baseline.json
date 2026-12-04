@@ -3,7 +3,7 @@
   "pyright_version": "1.1.414",
   "totals": {
     "error": 255,
-    "warning": 4763
+    "warning": 4757
   },
   "files": {
     ".github/scripts/_gh_refs.py": {
@@ -114,7 +114,7 @@
     ".github/scripts/gate_check_verdict.py": {
       "error:reportArgumentType": 1,
       "error:reportOptionalMemberAccess": 1,
-      "warning:reportUnknownMemberType": 40
+      "warning:reportUnknownMemberType": 35
     },
     ".github/scripts/gate_enforcement_scan.py": {
       "error:reportOptionalMemberAccess": 7,
@@ -466,7 +466,7 @@
     },
     ".github/scripts/tests/test_gate_check_verdict.py": {
       "error:reportAttributeAccessIssue": 2,
-      "warning:reportUnknownMemberType": 24
+      "warning:reportUnknownMemberType": 23
     },
     ".github/scripts/tests/test_gate_enforcement_scan.py": {
       "error:reportArgumentType": 1,
