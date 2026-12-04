@@ -42,6 +42,14 @@ from pathlib import Path
 #: than run to the job's 15-minute cap and report ``cancelled`` (FND-4238).
 TEST_TIMEOUT_SECONDS = 120
 
+#: How long before :data:`TEST_TIMEOUT_SECONDS` the Windows leg dumps every
+#: thread's stack through faulthandler. The thread timeout method writes its
+#: own dump to the worker's captured stderr, which xdist never shows, so a
+#: timed-out test left only "crashed while running" (FND-5898). faulthandler
+#: writes to the stderr it duplicated before capture began, which reaches the
+#: job log.
+FAULTHANDLER_LEAD_SECONDS = 10
+
 #: What a healthy runner should take for the whole pytest step, start-up
 #: included (FND-4304). Over budget is a warning, never a failure: a slow
 #: runner is not a broken suite, and a red leg for it would be a flake.
@@ -175,6 +183,11 @@ def build_command(
         f"--timeout={TEST_TIMEOUT_SECONDS}",
         f"--timeout-method={'thread' if windows else 'signal'}",
     ]
+    if windows:
+        argv += [
+            "-o",
+            f"faulthandler_timeout={TEST_TIMEOUT_SECONDS - FAULTHANDLER_LEAD_SECONDS}",
+        ]
 
     argv += ["--durations=25", "--durations-min=1.0"]
 
