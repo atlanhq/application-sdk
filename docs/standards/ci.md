@@ -170,9 +170,10 @@ failure mode. `sdk-gate.yaml` calls the workflow on every PR and merge-queue
 entry, independent of its path-based change detection, and the required
 `SDK Gate` check fails when either job (`pytest .github/scripts/tests` or
 `test module size`) fails (FND-5739). Neither job is a ruleset context of
-its own, so renaming one needs no ruleset change. The shrink-only baselines
-below do not run in this workflow: their pre-commit hooks run in the required
-`Pre-commit Checks` job, the one CI run of each (FND-5740).
+its own, so renaming one needs no ruleset change. The pyright-on-`.github/scripts`,
+ANN401 and `application_sdk` C901/PLR0915 baseline checks below do not run in
+this workflow: their pre-commit hooks run in the required `Pre-commit Checks`
+job (FND-5740).
 
 One guard here reads SDK source rather than YAML: `test_mutation_smoke.py`
 checks that every entry in `.github/scripts/mutation_smoke_seams.json` still
