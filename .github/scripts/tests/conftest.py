@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import sys
 import time
 
+import _orphan_guard
 import pytest
 
 
@@ -50,3 +52,50 @@ def _no_retry_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
 
     monkeypatch.setattr(time, "sleep", _sleep)
     monkeypatch.setattr(time, "monotonic", _monotonic)
+
+
+# --- processes a test leaves running (FND-5881) ------------------------------
+#
+# A child process that outlives this session keeps a CI job alive after its
+# last step: the runner's post-job orphan cleanup has to find and kill it, and
+# the job's timeout-minutes keeps counting meanwhile. So the session fails when
+# a test leaves one behind, names it, and kills it itself. _orphan_guard.py says
+# how a leaked process is recognised.
+#
+# Skipped under pytest-xdist: the workers are this session's children by design.
+# The CI job runs the suite in a single process.
+
+
+def _xdist_active(config: pytest.Config) -> bool:
+    return hasattr(config, "workerinput") or bool(
+        config.getoption("numprocesses", default=None)
+    )
+
+
+def pytest_configure(config: pytest.Config) -> None:
+    if not _xdist_active(config):
+        _orphan_guard.install_marker()
+
+
+def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
+    if _xdist_active(session.config):
+        return
+    leaked = _orphan_guard.leaked_pids()
+    if not leaked:
+        return
+    names = _orphan_guard.describe(leaked)
+    _orphan_guard.kill(leaked)
+    reporter = session.config.pluginmanager.get_plugin("terminalreporter")
+    lines = [
+        f"{len(leaked)} process(es) started by this test session were still "
+        "running at its end and have been killed. Reap every child a test "
+        "starts (kill() then wait() in a finally, or a context manager):",
+        *(f"  {name}" for name in names or map(str, leaked)),
+    ]
+    if reporter is not None:
+        reporter.write_sep("=", "leaked child processes", red=True)
+        for line in lines:
+            reporter.write_line(line)
+    else:
+        print("\n".join(lines), file=sys.stderr)
+    session.exitstatus = pytest.ExitCode.TESTS_FAILED
