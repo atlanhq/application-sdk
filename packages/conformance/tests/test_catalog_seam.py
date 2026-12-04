@@ -248,9 +248,19 @@ def test_p073_fires_on_listing_without_a_reader_import() -> None:
         'CONNECTION_CACHE_ROOT = "connection-cache"\n'
         'keys = store.list_keys(f"{CONNECTION_CACHE_ROOT}/default/{c}/")\n'
         'cached = [k for k in keys if k.endswith(".sqlite")]\n'
-        'name = prefix + "latest.sqlite"\n'
+        'key = f"{self.concache_prefix}/{qn}.sqlite"\n'
     )
-    assert sorted(f.line for f in _rule(src, "P073")) == [1, 3, 4]
+    assert sorted(f.line for f in _rule(src, "P073")) == [1, 2, 4]
+
+
+def test_p073_silent_on_scratch_sqlite_beside_the_cache() -> None:
+    src = (
+        'ROOT = "connection-cache"\n'
+        'scratch = f"{workdir}/path-output-input-counts.sqlite"\n'
+        'name = prefix + "latest.sqlite"\n'
+        'log.info(f"Connection Cache : {conn_cache_checker.adapters()}")\n'
+    )
+    assert [f.line for f in _rule(src, "P073")] == [1]
 
 
 def test_p073_fires_on_a_concatenated_prefix() -> None:

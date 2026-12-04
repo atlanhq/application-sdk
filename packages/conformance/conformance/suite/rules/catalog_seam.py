@@ -179,13 +179,13 @@ RULES: tuple[RuleDefinition, ...] = (
             "* contains ``connection-cache/`` or ``concache/``;\n"
             '* is exactly ``"connection-cache"`` or ``"concache"`` (a key or prefix\n'
             "  constant such as ``CONNECTION_CACHE_ROOT``);\n"
-            "* ends in ``.sqlite`` in a file that also names ``connection-cache`` (a\n"
-            "  cache key built from parts).\n"
+            "* is a path f-string (with ``/`` or ``.sqlite``) interpolating a cache name (``CONNECTION_CACHE_ROOT``,\n"
+            '  ``self.concache_prefix``), such as ``f"{CONNECTION_CACHE_ROOT}/{qn}.sqlite"``.\n'
             "\n"
             "No reader import is needed: listing keys, building keys and checking\n"
             "existence all count.  Reported once per string.  Silent on docstrings, prose\n"
-            'that says "connection cache" without a path, ``.sqlite`` in a file that never\n'
-            "names the cache, JoeStar's own source (any file under a ``joestar``\n"
+            'that says "connection cache" without a path, a ``.sqlite`` path not built from\n'
+            "a cache name (scratch files), JoeStar's own source (any file under a ``joestar``\n"
             "directory) and tests.\n"
             "\n"
             "The cache is being retired: resolve assets through JoeStar\n"
