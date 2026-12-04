@@ -23,6 +23,14 @@ pytestmark = pytest.mark.skipif(
     sys.platform == "win32", reason="the guard reads /proc or BSD ps"
 )
 
+#: For the tests that scan THIS session. Under pytest-xdist conftest leaves the
+#: guard off (workers are children by design), so there is no token to find.
+#: The inner-session tests below start their own pytest and still run.
+needs_guard = pytest.mark.skipif(
+    bool(os.environ.get("PYTEST_XDIST_WORKER")),
+    reason="the guard is off under pytest-xdist",
+)
+
 _SLEEP = [sys.executable, "-c", "import time; time.sleep(60)"]
 
 
@@ -57,11 +65,13 @@ def _alive(pid: int) -> bool:
     return True
 
 
+@needs_guard
 def test_this_session_installed_the_marker() -> None:
     """Without the token the scan finds nothing, so the guard would be inert."""
     assert os.environ.get(_orphan_guard.MARKER)
 
 
+@needs_guard
 def test_a_running_child_is_found_and_a_reaped_one_is_not(
     reap: list[subprocess.Popen[bytes]],
 ) -> None:
@@ -74,6 +84,7 @@ def test_a_running_child_is_found_and_a_reaped_one_is_not(
     assert proc.pid not in _orphan_guard.leaked_pids()
 
 
+@needs_guard
 def test_a_child_started_with_an_explicit_env_is_found(
     reap: list[subprocess.Popen[bytes]],
 ) -> None:
@@ -84,6 +95,7 @@ def test_a_child_started_with_an_explicit_env_is_found(
     assert proc.pid in _orphan_guard.leaked_pids()
 
 
+@needs_guard
 def test_a_grandchild_whose_parent_exited_is_found(tmp_path: Path) -> None:
     """The shape the runner's cleanup reports: a ``uv`` or ``python`` whose
     parent is gone, reparented to init and in its own session. Only the
@@ -102,6 +114,45 @@ def test_a_grandchild_whose_parent_exited_is_found(tmp_path: Path) -> None:
         assert orphan in _orphan_guard.leaked_pids()
     finally:
         _kill_pid(orphan)
+
+
+class _FailedPs:
+    """A ``ps`` that exits 1 having printed nothing."""
+
+    pid = 0
+    returncode = 1
+
+    def __init__(self, *_a: object, **_k: object) -> None:
+        pass
+
+    def communicate(self) -> tuple[str, str]:
+        return "", ""
+
+
+def test_a_ps_that_fails_is_a_scan_error_not_an_empty_table(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """An empty table would read as "nothing leaked". The scan fails closed."""
+    monkeypatch.setattr(_orphan_guard.subprocess, "Popen", _FailedPs)
+    with pytest.raises(_orphan_guard.ScanError, match="exited 1"):
+        _orphan_guard._proc_table_ps()
+
+
+def test_a_reused_pid_is_not_killed(reap: list[subprocess.Popen[bytes]]) -> None:
+    """kill() signals a pid only while it is still the process the scan saw."""
+    proc = subprocess.Popen(_SLEEP)
+    reap.append(proc)
+    ident = _orphan_guard.identity(proc.pid)
+    assert ident is not None
+
+    _orphan_guard.kill({proc.pid: f"not {ident}"})
+    # A SIGKILL lands asynchronously; give one time to (wrongly) take effect.
+    # ``select`` waits for real, where conftest's ``time.sleep`` would not.
+    select.select([], [], [], 0.5)
+    assert proc.poll() is None, "a pid whose start time changed was signalled"
+
+    _orphan_guard.kill({proc.pid: ident})
+    assert proc.wait(timeout=30) == -signal.SIGKILL
 
 
 def _run_inner_session(tmp_path: Path, body: str) -> subprocess.CompletedProcess[str]:

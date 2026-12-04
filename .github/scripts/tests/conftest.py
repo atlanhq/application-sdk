@@ -106,8 +106,13 @@ def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     leaked = _orphan_guard.leaked_pids()
     if not leaked:
         return
+    # Read identities first, so kill() can refuse a pid reused meanwhile.
+    expected = _orphan_guard.identities(leaked)
+    leaked = sorted(expected)
+    if not leaked:
+        return
     names = {int(line.split()[0]): line for line in _orphan_guard.describe(leaked)}
-    _orphan_guard.kill(leaked)
+    _orphan_guard.kill(expected)
     reporter = session.config.pluginmanager.get_plugin("terminalreporter")
     lines = [
         f"{len(leaked)} process(es) started by this test session were still "

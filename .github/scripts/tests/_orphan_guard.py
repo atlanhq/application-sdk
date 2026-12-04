@@ -30,6 +30,14 @@ from pathlib import Path
 MARKER = "SCRIPTS_TESTS_SESSION_TOKEN"
 
 
+class ScanError(RuntimeError):
+    """The process table could not be read.
+
+    Raised rather than returning "nothing leaked": a scan that saw nothing
+    proves nothing, and the guard must fail closed.
+    """
+
+
 def install_marker() -> str:
     """Put a fresh session token in ``os.environ`` and return it."""
     token = f"{os.getpid()}-{secrets.token_hex(8)}"
@@ -60,6 +68,8 @@ def _proc_table_linux() -> tuple[dict[int, int], set[int], set[int]]:
         except (OSError, ValueError, IndexError):
             # Exited mid-scan, or another user's process. Neither is ours.
             continue
+    if os.getpid() not in parents:
+        raise ScanError("/proc lists no processes, not even this one")
     return parents, zombies, marked
 
 
@@ -81,6 +91,8 @@ def _proc_table_ps() -> tuple[dict[int, int], set[int], set[int]]:
         text=True,
     )
     table, _ = listing.communicate()
+    if listing.returncode != 0:
+        raise ScanError(f"`ps -A` exited {listing.returncode}")
     parents: dict[int, int] = {}
     zombies: set[int] = set()
     for line in table.splitlines():
@@ -88,6 +100,8 @@ def _proc_table_ps() -> tuple[dict[int, int], set[int], set[int]]:
         parents[int(pid)] = int(ppid)
         if stat.startswith("Z"):
             zombies.add(int(pid))
+    if os.getpid() not in parents:
+        raise ScanError("`ps -A` lists no processes, not even this one")
     # The listing names itself, as a child of this process.
     parents.pop(listing.pid, None)
     with_env = subprocess.Popen(
@@ -97,6 +111,8 @@ def _proc_table_ps() -> tuple[dict[int, int], set[int], set[int]]:
         text=True,
     )
     out, _ = with_env.communicate()
+    if with_env.returncode != 0 or not out.strip():
+        raise ScanError(f"`ps -A -E` exited {with_env.returncode} or listed nothing")
     marked = {
         int(line.split(maxsplit=1)[0])
         for line in out.splitlines()
@@ -150,9 +166,60 @@ def describe(pids: list[int]) -> list[str]:
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
-def kill(pids: list[int]) -> None:
-    """SIGKILL each pid. One that has already exited is skipped."""
-    for pid in pids:
+def identity(pid: int) -> str | None:
+    """Something that changes when ``pid`` is reused: its start time.
+
+    None when the process has exited. Linux reads the start time in clock ticks
+    from ``/proc``; macOS reads ``ps``'s start time, to the second.
+    """
+    proc = Path(f"/proc/{pid}/stat")
+    if Path("/proc/self/stat").exists():
+        try:
+            stat = proc.read_text()
+        except OSError:
+            return None
+        # Field 22, counted from the field after the parenthesised name (3).
+        return stat[stat.rindex(")") + 2 :].split()[19]
+    out = subprocess.run(
+        ["ps", "-o", "lstart=", "-p", str(pid)],
+        capture_output=True,
+        text=True,
+        check=False,
+    ).stdout.strip()
+    return out or None
+
+
+def identities(pids: list[int]) -> dict[int, str]:
+    """``identity`` of each pid still running, read straight after the scan."""
+    found = {pid: identity(pid) for pid in pids}
+    return {pid: ident for pid, ident in found.items() if ident is not None}
+
+
+def kill(expected: dict[int, str]) -> None:
+    """SIGKILL each pid, but only while it is still the process the scan saw.
+
+    Between the scan and this call a leaked process can exit and its pid be
+    reused by an unrelated one, maybe the runner's. On Linux a pidfd pins the
+    process before its identity is checked, so the check and the signal hit the
+    same process. Elsewhere the check runs just before ``os.kill``, which
+    narrows that window to a few microseconds.
+    """
+    for pid, ident in expected.items():
+        if hasattr(os, "pidfd_open"):
+            try:
+                fd = os.pidfd_open(pid)
+            except ProcessLookupError:
+                continue
+            try:
+                if identity(pid) == ident:
+                    signal.pidfd_send_signal(fd, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+            finally:
+                os.close(fd)
+            continue
+        if identity(pid) != ident:
+            continue
         try:
             os.kill(pid, signal.SIGKILL)
         except ProcessLookupError:
