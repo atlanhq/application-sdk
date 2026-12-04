@@ -162,7 +162,9 @@ class BaseClient(ClientInterface):
             >>> class MyClient(BaseClient):
             ...     async def load(self, **kwargs):
             ...         # Credentials come as load(credentials=...), else from the constructor
-            ...         credentials = kwargs.get("credentials") or self.credentials
+            ...         credentials = kwargs.get("credentials")
+            ...         if credentials is None:
+            ...             credentials = self.credentials
             ...         # Set up HTTP headers in load method for better modularity
             ...         # Can use dict, Headers object, or list of tuples
             ...         self.http_headers = {
@@ -186,7 +188,9 @@ class BaseClient(ClientInterface):
 
             >>> class MyClient(BaseClient):
             ...     async def load(self, **kwargs):
-            ...         credentials = kwargs.get("credentials") or self.credentials
+            ...         credentials = kwargs.get("credentials")
+            ...         if credentials is None:
+            ...             credentials = self.credentials
             ...         # Set up headers
             ...         self.http_headers = {"Authorization": f"Bearer {credentials.get('token')}"}
             ...
@@ -310,7 +314,9 @@ class BaseClient(ClientInterface):
 
         Example:
             >>> async def load(self, **kwargs):
-            ...     credentials = kwargs.get("credentials") or self.credentials
+            ...     credentials = kwargs.get("credentials")
+            ...     if credentials is None:
+            ...         credentials = self.credentials
             ...     # Set up headers
             ...     self.http_headers = {"Authorization": f"Bearer {credentials.get('token')}"}
             ...
@@ -327,7 +333,8 @@ class BaseClient(ClientInterface):
 
         Callers pass ``load(credentials=...)``, the one argument
         :meth:`ClientInterface.load` names; read it as ``kwargs.get("credentials")``
-        and fall back to ``self.credentials`` (the constructor's value). The
+        and fall back to ``self.credentials`` (the constructor's value) only
+        when it is ``None``, so an explicit empty dict is kept. The
         signature stays ``**kwargs`` until v4.0.0, when it becomes
         ``load(self, credentials=None)``: narrowing it now would make every
         override written as ``load(self, **kwargs)`` fail a type check.

@@ -172,7 +172,9 @@ class MyApiClient(BaseClient):
     async def load(self, **kwargs: Any) -> None:
         """Initialize the client with credentials and set up HTTP headers."""
         # Called as load(credentials=...); else use the constructor's credentials.
-        credentials = kwargs.get("credentials") or self.credentials
+        credentials = kwargs.get("credentials")
+        if credentials is None:
+            credentials = self.credentials
 
         # Set up authentication headers
         self.http_headers = {
@@ -221,7 +223,9 @@ For applications requiring advanced retry logic (e.g., status code-based retries
 ```python
 class MyApiClient(BaseClient):
     async def load(self, **kwargs: Any) -> None:
-        credentials = kwargs.get("credentials") or self.credentials
+        credentials = kwargs.get("credentials")
+        if credentials is None:
+            credentials = self.credentials
         # Set up headers
         self.http_headers = {"Authorization": f"Bearer {credentials.get('token')}"}
 
