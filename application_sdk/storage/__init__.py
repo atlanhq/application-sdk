@@ -15,7 +15,7 @@ Public API:
     download_file(key, local_path=...) → str | None  (streaming download)
     download_file_chunked(key, local_path=...) → str | None  (parallel range GETs for
         large files; resumable + version-pinned — prefer for GB-class objects)
-    get_file_meta(key, store=None)    → FileMeta(size, etag) | None  (single HEAD)
+    get_file_meta(key, store=None)    → ObjectMeta(key, size, etag) | None  (single HEAD)
     get_bytes(key, store=None)        → bytes | None  (small objects only: refuses
         over max_bytes, 8 MiB by default; None on a miss)
     get_json(key, store=None)         → JSON value | None  (reads what put_json wrote;
@@ -24,10 +24,10 @@ Public API:
     exists(key, store=None)           → bool
     delete_prefix(prefix, store=None) → int  (returns count deleted)
     list_keys(prefix, suffix=...)     → list[str]
-    list_keys_with_meta(prefix, ...)  → list[ListedObject(key, size, etag)]
+    list_keys_with_meta(prefix, ...)  → list[ObjectMeta(key, size, etag)]
     list_data_keys(prefix, ...)       → list[str]  (sidecars excluded)
     list_data_keys_with_meta(prefix)  → deprecated; use list_data_objects
-    list_data_objects(prefix, ...)    → list[DataObject]  (adds per-object has_sidecar)
+    list_data_objects(prefix, ...)    → list[DataObject]  (ObjectMeta + has_sidecar)
     is_sidecar_key(key)               → bool  (single source of truth; SIDECAR_SUFFIX)
 
 Transfer integrity (FND-306): every upload validates what landed in the store
@@ -121,7 +121,7 @@ from application_sdk.storage.errors import (
 from application_sdk.storage.factory import create_local_store, create_memory_store
 from application_sdk.storage.ops import (
     BoundStore,
-    FileMeta,
+    ObjectMeta,
     delete,
     download_file,
     download_file_chunked,
@@ -139,7 +139,6 @@ if TYPE_CHECKING:
     from application_sdk.storage.batch import (
         SIDECAR_SUFFIX,
         DataObject,
-        ListedObject,
         delete_prefix,
         download_prefix,
         is_sidecar_key,
@@ -183,7 +182,6 @@ _LAZY: dict[str, tuple[str, str]] = {
     "list_data_objects": ("application_sdk.storage.batch", "list_data_objects"),
     "list_keys": ("application_sdk.storage.batch", "list_keys"),
     "list_keys_with_meta": ("application_sdk.storage.batch", "list_keys_with_meta"),
-    "ListedObject": ("application_sdk.storage.batch", "ListedObject"),
     "upload_file_from_bytes": (
         "application_sdk.storage.batch",
         "upload_file_from_bytes",
@@ -256,16 +254,15 @@ __all__ = [
     "delete_prefix",
     "exists",
     "get_file_meta",
-    "FileMeta",
     "get_bytes",
     "get_json",
     "list_keys",
     "list_keys_with_meta",
-    "ListedObject",
     "list_data_keys",
     "list_data_keys_with_meta",
     "list_data_objects",
     "DataObject",
+    "ObjectMeta",
     "is_sidecar_key",
     "SIDECAR_SUFFIX",
     "normalize_key",

@@ -24,6 +24,7 @@ from application_sdk.storage import batch, integrity, transfer
 from application_sdk.storage.chunked import _part_path, _transfer_state_path
 from application_sdk.storage.errors import StorageError, StorageIntegrityError
 from application_sdk.storage.ops import (
+    ObjectMeta,
     _get_bytes,
     _put,
     download_file,
@@ -167,8 +168,10 @@ class TestListDataObjects:
 
         objects = await batch.list_data_objects("d/", store, normalize=False)
         with pytest.warns(DeprecationWarning):
-            tuples = await batch.list_data_keys_with_meta("d/", store, normalize=False)
-        assert [(o.key, o.size, o.etag) for o in objects] == tuples
+            listed = await batch.list_data_keys_with_meta("d/", store, normalize=False)
+        assert [(o.key, o.size, o.etag) for o in objects] == [
+            (o.key, o.size, o.etag) for o in listed
+        ]
 
 
 class TestSidecarNaming:
@@ -525,7 +528,7 @@ class TestUploadValidation:
         with (
             patch(
                 "application_sdk.storage.ops.get_file_meta",
-                new=_async_return((4, "etag")),
+                new=_async_return(ObjectMeta("k", 4, "etag")),
             ),
             pytest.raises(StorageError) as exc,
         ):

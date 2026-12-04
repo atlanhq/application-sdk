@@ -38,7 +38,7 @@ import stat
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, NamedTuple
+from typing import TYPE_CHECKING
 
 import obstore
 
@@ -65,8 +65,10 @@ from application_sdk.storage.integrity import (
 )
 from application_sdk.storage.integrity import is_sidecar_key, sidecar_key
 from application_sdk.storage.ops import (
+    ObjectMeta,
     _is_local_dir_collision,
     _is_not_found,
+    _LegacyListedObject,
     _list_items,
     _normalize_listing_prefix,
     _resolve_store,
@@ -93,7 +95,6 @@ __all__ = [
     "list_data_objects",
     "list_keys",
     "list_keys_with_meta",
-    "ListedObject",
     "upload_file",
     "upload_file_from_bytes",
     "upload_prefix",
@@ -116,32 +117,16 @@ def _sorted_keys(items: list[tuple[str, int, str | None]], suffix: str) -> list[
     )
 
 
-class ListedObject(NamedTuple):
-    """One object from a listing: its key, size and etag.
-
-    What :func:`list_keys_with_meta` returns per object. Read the fields by
-    name (``obj.key``, ``obj.size``, ``obj.etag``); the names match
-    :class:`DataObject` and :class:`~application_sdk.storage.ops.FileMeta`. It
-    is a ``NamedTuple`` so code written against the old ``(key, size, e_tag)``
-    tuple — ``for key, size, etag in ...`` — keeps working.
-    """
-
-    key: str
-    size: int
-    #: ``None`` on stores that don't report one.
-    etag: str | None
-
-
 def _sorted_items(
     items: list[tuple[str, int, str | None]], suffix: str
-) -> list[ListedObject]:
+) -> list[_LegacyListedObject]:
     """Sort listed ``(key, size, etag)`` items, filtered by *suffix* as above."""
     lsuffix = suffix.lower()
-    return sorted(
-        ListedObject(*item)
-        for item in items
-        if not lsuffix or item[0].lower().endswith(lsuffix)
-    )
+    return [
+        _LegacyListedObject(key=key, size=size, etag=etag)
+        for key, size, etag in sorted(items)
+        if not lsuffix or key.lower().endswith(lsuffix)
+    ]
 
 
 @keyword_only_after("prefix")
@@ -217,8 +202,8 @@ async def list_keys_with_meta(
     *,
     suffix: str = "",
     normalize: bool = True,
-) -> list[ListedObject]:
-    """Like :func:`list_keys`, but return a :class:`ListedObject` per key.
+) -> list[_LegacyListedObject]:
+    """Like :func:`list_keys`, but return an :class:`ObjectMeta` per key.
 
     The listing already carries each object's size and etag, so callers that
     need to decide *per file* whether to chunk a download (large object) or
@@ -250,8 +235,11 @@ async def list_keys_with_meta(
 
 
 @dataclass(frozen=True, slots=True)
-class DataObject:
+class DataObject(ObjectMeta):
     """One data object from a listing, with everything a transfer needs.
+
+    An :class:`~application_sdk.storage.ops.ObjectMeta` (``key``, ``size``,
+    ``etag``) plus ``has_sidecar``.
 
     ``has_sidecar`` is free here and expensive later: the listing has already
     enumerated every key under the prefix, including the ``{key}.sha256``
@@ -260,9 +248,6 @@ class DataObject:
     — one extra round trip each, on a path that runs thousands of times.
     """
 
-    key: str
-    size: int
-    etag: str | None
     has_sidecar: bool
 
 
@@ -286,23 +271,18 @@ async def list_data_objects(
     return await run_in_thread(_pair_sidecars, items)
 
 
-def _pair_sidecars(items: list[ListedObject]) -> list[DataObject]:
-    """Build a :class:`DataObject` per data key, flagging its sidecar's presence.
-
-    Unpacks positionally rather than by field name: tests (in the SDK and in
-    apps) patch ``list_keys_with_meta`` to return plain ``(key, size, etag)``
-    tuples, which the ``ListedObject`` NamedTuple kept valid.
-    """
-    all_keys = {key for key, _, _ in items}
+def _pair_sidecars(items: list[_LegacyListedObject]) -> list[DataObject]:
+    """Build a :class:`DataObject` per data key, flagging its sidecar's presence."""
+    all_keys = {item.key for item in items}
     return [
         DataObject(
-            key=key,
-            size=size,
-            etag=etag,
-            has_sidecar=sidecar_key(key) in all_keys,
+            key=item.key,
+            size=item.size,
+            etag=item.etag,
+            has_sidecar=sidecar_key(item.key) in all_keys,
         )
-        for key, size, etag in items
-        if not is_sidecar_key(key)
+        for item in items
+        if not is_sidecar_key(item.key)
     ]
 
 
@@ -354,18 +334,18 @@ async def list_data_keys_with_meta(
     store: BoundStore | ObjectStore | None = None,
     *,
     normalize: bool = True,
-) -> list[ListedObject]:
-    """Like :func:`list_data_keys`, but return a :class:`ListedObject` per key.
+) -> list[_LegacyListedObject]:
+    """Like :func:`list_data_keys`, but return an :class:`ObjectMeta` per key.
 
     .. deprecated:: 3.63
-        Use :func:`list_data_objects`, which carries the same ``key``,
-        ``size`` and ``etag`` plus ``has_sidecar``. Will be removed in v4.0.0.
+        Use :func:`list_data_objects`: its :class:`DataObject` is an
+        :class:`ObjectMeta` plus ``has_sidecar``. Will be removed in v4.0.0.
 
     Returns:
-        Sorted list of :class:`ListedObject` for data objects only.
+        Sorted list of :class:`ObjectMeta` for data objects only.
     """
     return [
-        ListedObject(obj.key, obj.size, obj.etag)
+        _LegacyListedObject(key=obj.key, size=obj.size, etag=obj.etag)
         for obj in await list_data_objects(prefix, store=store, normalize=normalize)
     ]
 

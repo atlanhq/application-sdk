@@ -45,8 +45,10 @@ from __future__ import annotations
 import hashlib
 import logging
 import time
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, NamedTuple, TypeVar
+from typing import TYPE_CHECKING, ClassVar, TypeVar
 
 import obstore
 import orjson
@@ -66,7 +68,7 @@ if TYPE_CHECKING:
 
     JsonValue = dict[str, Any] | list[Any] | str | int | float | bool | None
 
-from application_sdk import _env, _storage_classify
+from application_sdk import _deprecation, _env, _storage_classify
 from application_sdk._install import worker_only_missing
 from application_sdk._logging import get_logger
 
@@ -138,13 +140,13 @@ __all__ = [
     "download_file",
     "download_file_chunked",
     "exists",
-    "FileMeta",
     "GATEWAY_INVALID_CLIENT_CODE",
     "get_bytes",
     "get_file_meta",
     "get_file_size",
     "get_json",
     "normalize_key",
+    "ObjectMeta",
     "put_json",
     "upload_bytes",
     "upload_file",
@@ -156,19 +158,110 @@ logger = get_logger(__name__)
 _T = TypeVar("_T")
 
 
-class FileMeta(NamedTuple):
-    """Size and etag of one object, as :func:`get_file_meta` returns them.
+@dataclass(frozen=True, slots=True)
+class ObjectMeta:
+    """One stored object's key, size and etag.
 
-    Read the fields by name (``meta.size``, ``meta.etag``). It is a
-    ``NamedTuple`` so code written against the old ``(size, e_tag)`` tuple —
-    ``size, etag = meta`` or ``meta[0]`` — keeps working. The field names match
-    :class:`~application_sdk.storage.batch.ListedObject` and
-    :class:`~application_sdk.storage.batch.DataObject`, which add the key.
+    What :func:`get_file_meta` and
+    :func:`~application_sdk.storage.batch.list_keys_with_meta` return per
+    object; :class:`~application_sdk.storage.batch.DataObject`, from
+    :func:`~application_sdk.storage.batch.list_data_objects`, extends it with
+    ``has_sidecar``. Read the fields by name. It serialises as a JSON object
+    (orjson, Pydantic, Temporal's data converters).
     """
 
+    key: str
+    #: Size in bytes.
     size: int
     #: ``None`` on stores that don't report one.
     etag: str | None
+
+
+class _LegacyTupleAccess(ObjectMeta):
+    """An :class:`ObjectMeta` that still reads like the tuple it replaced.
+
+    ``get_file_meta`` returned ``(size, e_tag)`` and ``list_keys_with_meta``
+    ``(key, size, e_tag)`` until 3.63. These subclasses keep unpacking,
+    indexing, ``len()`` and comparing with such a tuple working for one
+    release, each with a ``DeprecationWarning`` that names the caller's line.
+    ``isinstance(result, tuple)`` is the one tuple behaviour they cannot keep.
+    Remove them in v4.0.0; the functions then return plain :class:`ObjectMeta`.
+    """
+
+    __slots__ = ()
+
+    #: The old tuple's fields, in its order.
+    _LEGACY_FIELDS: ClassVar[tuple[str, ...]] = ()
+    #: The call whose result this is, for the warning.
+    _LEGACY_SOURCE: ClassVar[str] = ""
+
+    def _legacy_tuple(self) -> tuple[str | int | None, ...]:
+        """The old tuple, after warning the caller of the dunder that wants it."""
+        _deprecation.warn_deprecated(
+            f"Unpacking, indexing or tuple-comparing a {self._LEGACY_SOURCE} result",
+            "its fields by name ("
+            + ", ".join(f"obj.{name}" for name in self._LEGACY_FIELDS)
+            + ")",
+            "4.0.0",
+            # warn_deprecated -> _legacy_tuple -> the dunder -> the caller.
+            stacklevel=3,
+        )
+        return tuple(getattr(self, name) for name in self._LEGACY_FIELDS)
+
+    def __iter__(self) -> Iterator[str | int | None]:
+        return iter(self._legacy_tuple())
+
+    def __getitem__(self, index: int | slice) -> object:
+        return self._legacy_tuple()[index]
+
+    def __len__(self) -> int:
+        return len(self._legacy_tuple())
+
+    def __bool__(self) -> bool:
+        # Without this, truthiness falls back to __len__ and ``if meta:``
+        # would warn. A tuple of two or three fields was always truthy.
+        return True
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, tuple):
+            return self._legacy_tuple() == other
+        if type(other) is ObjectMeta or isinstance(other, _LegacyTupleAccess):
+            return (self.key, self.size, self.etag) == (
+                other.key,
+                other.size,
+                other.etag,
+            )
+        return NotImplemented
+
+    def __hash__(self) -> int:
+        return hash((self.key, self.size, self.etag))
+
+
+if TYPE_CHECKING:
+    # What a type checker sees: an ObjectMeta that is also the old tuple, so
+    # code that unpacks or indexes a result keeps precise types (``key: str``,
+    # ``size: int``) and its own pyright run stays green through the
+    # deprecation. At runtime neither class is a tuple subclass.
+
+    class _LegacyFileMeta(ObjectMeta, tuple[int, str | None]): ...
+
+    class _LegacyListedObject(ObjectMeta, tuple[str, int, str | None]): ...
+
+else:
+
+    @dataclass(frozen=True, slots=True, eq=False)
+    class _LegacyFileMeta(_LegacyTupleAccess):
+        """:func:`get_file_meta`'s result; unpacks as ``(size, etag)``."""
+
+        _LEGACY_FIELDS = ("size", "etag")
+        _LEGACY_SOURCE = "get_file_meta()"
+
+    @dataclass(frozen=True, slots=True, eq=False)
+    class _LegacyListedObject(_LegacyTupleAccess):
+        """A :func:`list_keys_with_meta` item; unpacks as ``(key, size, etag)``."""
+
+        _LEGACY_FIELDS = ("key", "size", "etag")
+        _LEGACY_SOURCE = "list_keys_with_meta() / list_data_keys_with_meta()"
 
 
 class BoundStore:
@@ -391,7 +484,7 @@ async def _finalize_upload_integrity(
             "upload",
             key,
             expected=bytes_sent,
-            actual=remote_meta[0],
+            actual=remote_meta.size,
             local_path=path,
         )
 
@@ -721,8 +814,8 @@ async def get_file_meta(
     store: BoundStore | ObjectStore | None = None,
     *,
     normalize: bool = True,
-) -> FileMeta | None:
-    """Return the :class:`FileMeta` (``size``, ``etag``) of *key*, or ``None`` if not found.
+) -> _LegacyFileMeta | None:
+    """Return the :class:`ObjectMeta` of *key*, or ``None`` if not found.
 
     Same single HEAD request as :func:`get_file_size`, but also surfaces the
     object's etag so callers can version-pin subsequent range GETs
@@ -739,7 +832,7 @@ async def get_file_meta(
         meta = await _past_gateway_no_route(
             "head", key, lambda: obstore.head_async(resolved, key)
         )
-        return FileMeta(size=int(meta["size"]), etag=meta.get("e_tag"))
+        return _LegacyFileMeta(key=key, size=int(meta["size"]), etag=meta.get("e_tag"))
     # conformance: ignore[E004] not-found returns None as documented API contract; other exceptions re-raised via StorageError chain
     except Exception as exc:
         if _is_not_found(exc):
@@ -1236,7 +1329,7 @@ async def _get_file_meta_confirmed(
     *,
     normalize: bool = True,
     listing_cache: dict[str, dict[str, tuple[int, str | None]]] | None = None,
-) -> FileMeta | None:
+) -> ObjectMeta | None:
     """Like :func:`get_file_meta`, but confirm a miss with a listing.
 
     For callers where a miss is the exception and acting on a false one is
@@ -1281,7 +1374,10 @@ async def _get_file_meta_confirmed(
     if meta is not None:
         return meta
     found = await _confirm_head_miss(resolved, key, listing_cache)
-    return None if found is None else FileMeta(*found)
+    if found is None:
+        return None
+    size, etag = found
+    return ObjectMeta(key=key, size=size, etag=etag)
 
 
 async def _exists_confirmed(
