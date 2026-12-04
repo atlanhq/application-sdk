@@ -9,6 +9,7 @@ import pytest
 
 from application_sdk.testing.harness.automation_engine import AEClient
 from application_sdk.testing.harness.automation_engine._errors import AtlanApiHttpError
+from application_sdk.testing.harness.automation_engine._response import AEResponse
 
 _OUTPUTS = {"passed": True, "observations": []}
 
@@ -17,9 +18,9 @@ async def _read(status: int, body: Any) -> dict[str, Any]:
     client = AEClient("https://tenant.example.com", "tok")
     calls: list[tuple[str, str]] = []
 
-    async def _request(method: str, path: str, **_: Any) -> tuple[int, Any]:
+    async def _request(method: str, path: str, **_: Any) -> AEResponse:
         calls.append((method, path))
-        return status, body
+        return AEResponse(status, body)
 
     with patch.object(client, "_request", side_effect=_request):
         outputs = await client.get_node_outputs("run/1", "sdk-store-assert")

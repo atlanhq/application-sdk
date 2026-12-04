@@ -37,7 +37,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
-| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 518 |
+| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 520 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
 | `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 96 |
@@ -11493,6 +11493,14 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Summary:** What a non-unique join key on either side does to the comparison.
 - **Defined in:** `application_sdk/testing/golden.py`
 
+#### `EventStartedE2ETest`
+
+- **Import:** `from application_sdk.testing.e2e import EventStartedE2ETest`
+- **Also importable from:** `application_sdk.testing.e2e.event_started`
+- **Signature:** `class EventStartedE2ETest`
+- **Summary:** Pytest base for a suite whose run a real event starts.
+- **Defined in:** `application_sdk/testing/e2e/event_started.py`
+
 #### `EvidenceBundle`
 
 - **Import:** `from application_sdk.testing.harness.evidence import EvidenceBundle`
@@ -12075,6 +12083,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Signature:** `class RunMode`
 - **Summary:** Whether the connector runs in tenant or in caller-controlled CI.
 - **Defined in:** `application_sdk/testing/e2e/payload.py`
+
+#### `RunSnapshot`
+
+- **Import:** `from application_sdk.testing.harness.automation_engine import RunSnapshot`
+- **Signature:** `class RunSnapshot(run_ids: frozenset[str], server_time: datetime | None = None)`
+- **Summary:** The runs AE listed under a slug at one instant, and that instant.
+- **Defined in:** `application_sdk/testing/harness/automation_engine/retry.py`
 
 #### `SchemaSpec`
 

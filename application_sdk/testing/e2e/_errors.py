@@ -41,6 +41,11 @@ from application_sdk.testing.harness.automation_engine._errors import (
 )
 
 __all__ = [
+    "EventGatewayRejectedError",
+    "EventRunNotStartedError",
+    "EventSendFloorUnknownError",
+    "EventStoreExpectationsUnsupportedError",
+    "EventTriggerNotInstalledError",
     "AdminRoleNotResolvedError",
     "AmbiguousDAGRunError",
     "AgentSpecRequiredError",
@@ -355,6 +360,80 @@ class StoreAssertDisabledError(PreconditionError):
 
     code: ClassVar[str] = "PRECONDITION_STORE_ASSERT_DISABLED"
     expected_state: str | None = "ATLAN_STORE_ASSERT_ENABLED=true on the app's pod"
+
+
+@dataclass(kw_only=True)
+class EventTriggerNotInstalledError(PreconditionError):
+    """AE has no trigger workflow for the entrypoint an event-started suite names.
+
+    Local Marketplace creates that workflow when it installs an app whose
+    manifest declares triggers. Its absence means no event can start a run, so
+    this is raised before the event is sent. It says nothing about the app's
+    code.
+    """
+
+    code: ClassVar[str] = "PRECONDITION_EVENT_TRIGGER_NOT_INSTALLED"
+    expected_state: str | None = "the app's trigger workflow exists in AE"
+    component: str | None = "e2e_harness_event_started"
+
+
+@dataclass(kw_only=True)
+class EventGatewayRejectedError(DependencyUnavailableError):
+    """The tenant's events gateway did not accept an event the suite posted.
+
+    The event never reached its topic, so no run can follow from it. Not a
+    verdict on the app.
+    """
+
+    code: ClassVar[str] = "DEPENDENCY_UNAVAILABLE_EVENT_GATEWAY_REJECTED"
+    component: str | None = "e2e_harness_event_started"
+    #: The gateway's HTTP status, or ``None`` when the request never got an answer.
+    status_code: int | None = None
+
+
+@dataclass(kw_only=True)
+class EventRunNotStartedError(PreconditionError, AssertionError):
+    """An event was sent and AE started no run for it inside the budget.
+
+    Also an ``AssertionError``: when AE answered and listed no run, the trigger
+    the contract declares did not fire on a real event, which is the thing an
+    event-started suite exists to prove.
+    """
+
+    code: ClassVar[str] = "PRECONDITION_EVENT_RUN_NOT_STARTED"
+    expected_state: str | None = "AE created a run of the trigger workflow"
+    component: str | None = "e2e_harness_event_started"
+
+
+@dataclass(kw_only=True)
+class EventSendFloorUnknownError(PreconditionError):
+    """The harness could not read AE's run listing, or its ``Date``, before the send.
+
+    Both are needed to tell the event's run from one that already existed: the
+    listed ids, and a time floor on the server's clock rather than the runner's.
+    Raised before the event is sent. Not a verdict on the app.
+    """
+
+    code: ClassVar[str] = "PRECONDITION_EVENT_SEND_FLOOR_UNKNOWN"
+    expected_state: str | None = (
+        "AE's run listing answers 2xx with a Date response header"
+    )
+    component: str | None = "e2e_harness_event_started"
+
+
+@dataclass(kw_only=True)
+class EventStoreExpectationsUnsupportedError(InvalidInputError):
+    """An event-started suite declares object-store expectations it cannot grade.
+
+    ``sdk:store-assert`` is a node the harness appends to a DAG it publishes. An
+    event-started run executes the tenant's own DAG, so that node never runs.
+    Raised before the event is sent, rather than as a missing verdict after the
+    run.
+    """
+
+    code: ClassVar[str] = "INVALID_INPUT_EVENT_STORE_EXPECTATIONS_UNSUPPORTED"
+    field: str | None = "store_expectations"
+    constraint: str | None = "empty_for_event_started_suites"
 
 
 @dataclass(kw_only=True)

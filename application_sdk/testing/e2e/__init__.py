@@ -54,6 +54,7 @@ if TYPE_CHECKING:
         ResolvedDAG,
     )
     from application_sdk.testing.e2e.config import AppConfig
+    from application_sdk.testing.e2e.event_started import EventStartedE2ETest
     from application_sdk.testing.e2e.logs import LogCollector
     from application_sdk.testing.e2e.payload import RunMode
     from application_sdk.testing.e2e.portforward import kube_http_call
@@ -91,6 +92,10 @@ _LAZY: dict[str, tuple[str, str]] = {
     "kube_http_call": ("application_sdk.testing.e2e.portforward", "kube_http_call"),
     "RouteE2ETest": ("application_sdk.testing.e2e.route", "RouteE2ETest"),
     "SQLAppE2ETest": ("application_sdk.testing.e2e.sql_app", "SQLAppE2ETest"),
+    "EventStartedE2ETest": (
+        "application_sdk.testing.e2e.event_started",
+        "EventStartedE2ETest",
+    ),
     "FieldCondition": ("application_sdk.testing.e2e.system_app", "FieldCondition"),
     "FieldOp": ("application_sdk.testing.e2e.system_app", "FieldOp"),
     "RecordFormat": ("application_sdk.testing.e2e.system_app", "RecordFormat"),
@@ -132,6 +137,7 @@ __all__ = [
     # Full-DAG AE harness
     "BaseE2ETest",
     "DAGSpec",
+    "EventStartedE2ETest",
     "FullDAGOutcome",
     "ResolvedDAG",
     "RunMode",
