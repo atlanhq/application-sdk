@@ -32,7 +32,7 @@ from reviewer_core import context
 from reviewer_core.baseline import PRAdditions
 from reviewer_core.bundle import Bundle
 from reviewer_core.diff import anchor, in_removed_lines, locate_in_text, snippet_lines
-from reviewer_core.inert import OUTER, file_block, inert
+from reviewer_core.inert import OUTER, as_in_code, file_block, inert, restore
 from reviewer_core.llm import (
     BudgetExhausted,
     Client,
@@ -388,7 +388,23 @@ def build_context(
 
 def place(ws: Workspace, bundle: Bundle, raw: dict[str, Any]) -> Finding | None:
     path = str(raw.get("path") or "")
-    evidence = str(raw.get("existing_code") or "")
+    # Only this bundle's files: `ws.diffs` holds every changed file, and a
+    # path from another bundle is that bundle's to review.
+    candidates = [ws.diffs[path]] if path in bundle.paths and path in ws.diffs else []
+    # Re-file to another bundle file on a unique hit (the model named the wrong file).
+    candidates += [fd for fd in bundle.files if fd.path != path]
+    # The quote and suggestion as the code has them, not as `inert` showed them.
+    quoted = str(raw.get("existing_code") or "")
+    evidence = as_in_code(
+        quoted,
+        lambda q: (
+            any(anchor(fd, q) for fd in candidates)
+            or bool(locate_in_text(ws.text(path) or "", q))
+        ),
+    )
+    suggestion = str(raw.get("suggestion_code") or "")
+    if evidence != quoted:
+        suggestion = restore(suggestion)
     f = Finding(
         path=path,
         line=0,
@@ -397,17 +413,12 @@ def place(ws: Workspace, bundle: Bundle, raw: dict[str, Any]) -> Finding | None:
         title=str(raw.get("title") or "")[:120],
         body=str(raw.get("content") or "")[:1500],
         evidence=evidence,
-        suggestion=str(raw.get("suggestion_code") or ""),
+        suggestion=suggestion,
         compatibility=raw.get("compatibility") is True,
         rule_id=str(raw.get("principle") or "").strip().upper()[:8],
     )
     if not f.body or not evidence.strip():
         return None
-    # Only this bundle's files: `ws.diffs` holds every changed file, and a
-    # path from another bundle is that bundle's to review.
-    candidates = [ws.diffs[path]] if path in bundle.paths and path in ws.diffs else []
-    # Re-file to another bundle file on a unique hit (the model named the wrong file).
-    candidates += [fd for fd in bundle.files if fd.path != path]
     for fd in candidates:
         span = anchor(fd, evidence)
         if span:
@@ -510,6 +521,9 @@ def trace_chain(ws: Workspace, raw: Any) -> tuple[dict[str, Any], str]:
             break
         path = str(step.get("path") or "").strip()[:200]
         code = str(step.get("code") or "")[:STEP_QUOTE_KEEP]
+        code = as_in_code(
+            code, lambda q: bool(locate_step(ws, path, q)) if path else False
+        )
         effect = " ".join(str(step.get("effect") or "").split())
         lines = snippet_lines(code)
         # A short quote proves something only as one whole line that pins one

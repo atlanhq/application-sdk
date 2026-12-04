@@ -16,7 +16,7 @@ tag set its prompt is built from.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 
 
 def tag_pattern(names: Iterable[str]) -> re.Pattern[str]:
@@ -87,3 +87,22 @@ def file_block(path: str, rendered: str) -> str:
     """One `<file>` block of the line review: its path and rendered diff, both
     from the PR."""
     return f'<file path="{inert_attr(path)}">\n{inert(rendered)}\n</file>'
+
+
+def restore(text: str, tags: re.Pattern[str] = REVIEW) -> str:
+    """`inert` undone: each `‹` before a `tags` name back to `<`."""
+    back = re.compile(tags.pattern.replace("<", "‹", 1), tags.flags)
+    return back.sub(lambda m: f"<{m.group(1)}{m.group(2)}", text)
+
+
+def as_in_code(quote: str, present: Callable[[str], bool]) -> str:
+    """A quote the model copied from the prompt, as the code has it.
+
+    The model sees PR code through `inert`, so a quote of a line holding
+    `<title>` can come back as `‹title>`, which matches nothing in the real
+    diff. The quote as given wins when `present` finds it (a line can hold a
+    real `‹`); otherwise `restore` puts each tag back."""
+    back = restore(quote)
+    if back == quote or present(quote):
+        return quote
+    return back
