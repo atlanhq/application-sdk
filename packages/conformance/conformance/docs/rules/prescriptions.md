@@ -5,7 +5,7 @@
 
 # Prescription Rules (P-series)
 
-**61 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_name_alignment` (P025), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
+**63 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_name_alignment` (P025), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -84,6 +84,8 @@ reassigned.
 | [P068](#p068) | `SqlAppRunOverrideUnverified` | `warn` | `app` | `orchestration-seam` | — | 0.62.0 |
 | [P069](#p069) | `ImportInWorkflow` | `warn` | `both` | `determinism` | — | 0.63.0 |
 | [P070](#p070) | `SmallObjectReadWrittenToFile` | `warn` | `app` | `storage-seam` | — | 0.65.0 |
+| [P071](#p071) | `CatalogLookupOutsideJoeStar` | `warn` | `app` | `catalog-seam` | — | 0.65.0 |
+| [P072](#p072) | `JoeStarInternalImport` | `warn` | `app` | `catalog-seam` | — | 0.65.0 |
 
 ---
 
@@ -3723,5 +3725,88 @@ memory budget and checks the `.sha256` sidecar. For a customer bucket,
 The size of the object is not guessed: the runtime cap already covers size, and this
 rule targets the pattern. Land as `WARN`; suppress a genuine small payload that must be
 materialised as-is with an inline `# conformance: ignore[P070] <reason>`.
+
+---
+
+## P071 — `CatalogLookupOutsideJoeStar` {#p071}
+
+**Tier:** `warn` · **Scope:** `app` · **Category:** `catalog-seam` · **Autofixable:** — · **Since:** 0.65.0
+
+> Asset lookup in a connection cache, the publish cache or gold.assets instead of through JoeStar
+
+**Rationale:** JoeStar is the one resolver from a source name to an Atlan asset. An app that queries a
+connection cache, reads the publish cache or filters gold.assets by name re-derives case
+folding, twin (Table/View) ordering, connector aliases and the lakehouse-then-cache
+fallback, and its answers drift from every other app's.
+
+### What correct looks like
+
+- **Compliant example:** atlan-metabase-app app/asset_mapper.py `map_bi_process` — emits each BIProcess's inputs
+  and outputs as references and never reads a connection cache, the publish cache or
+  gold.assets to find them; the publish app's ARS resolver resolves them through
+  JoeStar.
+- **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
+
+The app finds an Atlan asset itself instead of asking JoeStar (`joestar.Catalog.resolve`
+/ `exact` / `suffix` / `find`).  Fires on:
+
+* a SQL string reading a connection cache's `entities` table (`... FROM entities ...`)
+  in a file that imports `sqlite3` or `duckdb`;
+* a `publish-cache` path (`.../publish-cache-v2/...`) in a file that imports a reader
+  (`pyarrow`, `duckdb`, `pandas`, `polars`, `sqlite3`, `pyiceberg`);
+* a read of `gold.assets` (or `("gold", "assets")`) filtered by an asset's name — a
+  `pyiceberg` `EqualTo` / `In` / `StartsWith` on `asset_qualified_name`, `asset_name`,
+  `qualified_name` or `name` (bare or as `term=Reference(...)`), or SQL comparing
+  `asset_qualified_name` / `asset_name` with `=`, `IN` or `LIKE`.
+
+Silent on reads that are not a lookup: writing a cache (`CREATE` / `INSERT INTO
+entities`), a `gold.assets` scan filtered by type, status, GUID or connection, an app's
+own lakehouse tables, docstrings and log prose that only mention a cache, and JoeStar's
+own source (any file under a `joestar` directory).  The app that owns a cache (publish,
+for the publish cache) suppresses its own reads with a reason.
+
+Build the run's catalog once with `joestar.CatalogBuilder` and resolve through the
+returned `Catalog`; a placeholder for a miss comes from
+`joestar.partials.create_partial`.  An app that only emits references (BIProcess inputs
+and outputs) needs neither: publish resolves them.
+
+Stays `WARN`: an accepted exception is recorded with `# conformance: ignore[P071]
+<reason>` and stays visible in SARIF.
+
+---
+
+## P072 — `JoeStarInternalImport` {#p072}
+
+**Tier:** `warn` · **Scope:** `app` · **Category:** `catalog-seam` · **Autofixable:** — · **Since:** 0.65.0
+
+> Import of a JoeStar module other than joestar and joestar.partials
+
+**Rationale:** joestar.__all__ (plus joestar.partials) is the interface JoeStar keeps stable across
+releases. An app that imports joestar.snapshot, joestar.profiles or joestar.resolver
+reads storage and rules that change without notice, and breaks on the next tag without a
+public change to see.
+
+### What correct looks like
+
+- **Compliant example:** atlan-mysql-app app/mysql.py — imports only the public modules of each package it
+  depends on, never a package's internals. A JoeStar consumer does the same: from
+  joestar import Catalog, CatalogBuilder, CatalogScope, Hit or Miss, and
+  joestar.partials for placeholders.
+- **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
+
+The app imports a JoeStar internal: any `joestar.<module>` other than `joestar.partials`
+(`from joestar.snapshot import SEQ_NULL`, `from joestar.profiles import
+CONNECTOR_ALIASES`, `import joestar.resolver`).  The public interface is
+`joestar.__all__` — `Catalog`, `CatalogBuilder`, `CatalogScope`, `fetch_snapshot`,
+`Hit`, `Miss`, `MissReason`, `Outcome`, `LookupCounts`, `ROUTINE_TYPES`, `fold` —
+imported from `joestar`, and the `joestar.partials` module.  If the app needs something
+only an internal has, ask for it on the public interface: a column's declared order is
+`Hit.order`, the catalog's connections `Catalog.connections()`, a placeholder's
+connector `joestar.partials.connector_name`.
+
+JoeStar's own source (any file under a `joestar` directory) is not scanned.  Attribute
+access to an internal (`catalog.resolver`) cannot be seen statically and is not flagged.
+
+Stays `WARN`.
 
 ---
