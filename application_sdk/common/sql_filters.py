@@ -877,8 +877,9 @@ def read_sql_files(
     result: dict[str, str] = {}
     for file in sql_files:
         with open(file, encoding="utf-8") as f:
-            result[os.path.basename(file).upper().replace(".SQL", "")] = (
-                f.read().strip()
-            )
+            # Drop only the trailing extension: a ``.sql`` earlier in the name
+            # must stay in the key, or two files can map to the same one.
+            name = os.path.splitext(os.path.basename(file))[0].upper()
+            result[name] = f.read().strip()
 
     return result
