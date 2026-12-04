@@ -12,7 +12,10 @@ import os
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Mapping
 from typing import Any, cast
+
+from reviewer_core.typed import EMPTY
 
 API = "https://api.github.com"
 DEFAULT_BOT_LOGIN = "atlan-app-fleet[bot]"
@@ -130,6 +133,26 @@ class GitHub:
         if isinstance(data, dict) and data.get("encoding") == "base64":
             return base64.b64decode(data["content"]).decode("utf-8", "replace")
         return None
+
+    def can_push(self, login: str) -> bool:
+        """Whether `login` holds Write, Maintain or Admin on this repository,
+        read live from the collaborator-permission API.
+
+        `user.permissions.push` is true exactly for those roles and for a
+        custom role built on Write; Read and Triage are false. A reply without
+        the field reads as no access. A failed call, or a reply whose `user` or
+        `permissions` is not an object, raises GitHubError and the caller
+        refuses: authorisation never fails open."""
+        q = urllib.parse.quote(login, safe="")
+        path = f"/repos/{self.repo}/collaborators/{q}/permission"
+        node: object = self._call("GET", path) or EMPTY
+        for key in ("user", "permissions"):
+            if not isinstance(node, Mapping):
+                raise GitHubError(f"GET {path}: reply is not a permission object")
+            node = cast("Mapping[str, object]", node).get(key) or EMPTY
+        if not isinstance(node, Mapping):
+            raise GitHubError(f"GET {path}: reply is not a permission object")
+        return cast("Mapping[str, object]", node).get("push") is True
 
     def repo_visibility(self, owner_repo: str) -> str | None:
         """Another repository's `visibility` (public | private | internal) as the

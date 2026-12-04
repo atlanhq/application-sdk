@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable
+from typing import TypeVar
 
 from application_sdk.common.backoff import Backoff, Jitter
 from application_sdk.errors.categories import FailureCategory
@@ -150,9 +151,15 @@ async def bounded_warmup_probe(
     return None
 
 
-def _abandon(task: asyncio.Future[WarmupObservation]) -> None:
+_T = TypeVar("_T")
+
+
+def _abandon(task: asyncio.Future[_T]) -> None:
     """Cancel *task* without awaiting it, consuming whatever it later raises so
-    asyncio does not log it on GC."""
+    asyncio does not log it on GC.
+
+    Shared with the preflight gate, which abandons its handler call the same
+    way, on overrun and when the gate itself is cancelled."""
     task.cancel()
     task.add_done_callback(lambda f: None if f.cancelled() else f.exception())
 

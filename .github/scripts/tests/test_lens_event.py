@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
+from urllib.error import URLError
 
 import pytest
 from _lens_fixtures import *  # noqa: F403 - pytest collects the shared fixtures from here
@@ -22,10 +24,12 @@ from _lens_support import (
     _numbered_comment,
     _review_script,
     cfg_for,
+    decide,
     decode_state,
     fake_github,
     state_of,
 )
+from lens import event as event_mod
 from lens import review as review_mod
 from lens.config import Config
 from lens.event import (
@@ -33,10 +37,9 @@ from lens.event import (
     LENS_USAGE,
     RECHECK_USAGE,
     USAGE_ERRORS,
-    decide,
 )
 from lens.findings import Finding, PRState
-from lens.github import GitHubError
+from lens.github import GitHub, GitHubError
 from lens.lock import BUSY_NOTE, JOB_TIMEOUT, older_active_run, run_name
 from lens.review import (
     SUMMARY_MARKER,
@@ -85,8 +88,6 @@ def test_maintainer_comment_triggers_and_force_is_parsed():
 @pytest.mark.parametrize(
     "event",
     [
-        _comment("/lens", assoc="CONTRIBUTOR"),
-        _comment("/lens", assoc="NONE"),
         _comment("/lens", user_type="Bot"),
         _comment("please /lens"),
         _comment("/lens", on_pr=False),
@@ -95,7 +96,192 @@ def test_maintainer_comment_triggers_and_force_is_parsed():
     ],
 )
 def test_untrusted_or_unaddressed_comments_do_not_trigger(event):
-    assert not decide("issue_comment", event, REPO).run
+    d = decide("issue_comment", event, REPO)
+    assert not d.run and not d.reply  # and nothing is said back
+
+
+# ---- who may ask: the live permission, not author_association (FND-5709) ----------
+
+
+def _roles(**push: bool):
+    """A `can_push` that knows the given logins and records who it was asked about."""
+    asked: list[str] = []
+
+    def can_push(login: str) -> bool:
+        asked.append(login)
+        return push[login]
+
+    return can_push, asked
+
+
+@pytest.mark.parametrize(
+    "assoc", ["OWNER", "MEMBER", "COLLABORATOR", "CONTRIBUTOR", "NONE"]
+)
+def test_the_live_permission_decides_not_the_author_association(assoc):
+    """`MEMBER` is any member of the organisation, even one with only Read here;
+    the role on this repository is what counts, whatever the association says."""
+    can_push, asked = _roles(writer=True, reader=False)
+    ok = decide(
+        "issue_comment",
+        _comment("/lens", assoc=assoc, login="writer"),
+        REPO,
+        can_push=can_push,
+    )
+    assert ok.run and ok.actor == "writer"
+    event = _numbered_comment("/lens")
+    event["comment"]["author_association"] = assoc
+    event["comment"]["user"]["login"] = "reader"
+    no = decide("issue_comment", event, REPO, can_push=can_push)
+    assert not no.run and no.reason == event_mod.ROLE_REFUSAL
+    assert no.reply and no.pr == 7 and no.comment_id == 555  # told why, once
+    assert asked == ["writer", "reader"]
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "/lens",
+        "/lens force",
+        "/lens dismiss F-1a2b3c we decided not to fix this",
+        "/lens recheck F-1a2b3c",
+    ],
+)
+def test_a_member_without_write_access_is_refused_every_command(body):
+    """The audit's probe: a Read-only MEMBER's `/lens dismiss` on someone
+    else's PR closed a blocking finding, and lens then approved as code owner."""
+    can_push, _ = _roles(reader=False)
+    event = _dismiss_event(body, actor="reader", author="author")
+    assert event["comment"]["author_association"] == "MEMBER"
+    d = decide("issue_comment", event, REPO, can_push=can_push)
+    assert not d.run and d.reason == event_mod.ROLE_REFUSAL and d.reply
+    assert not (d.dismiss or d.recheck or d.force)
+
+
+def test_a_permission_lookup_that_fails_is_a_refusal_never_a_pass():
+    def broken(login: str) -> bool:
+        raise GitHubError("GET /collaborators/dev/permission: HTTP 502")
+
+    d = decide("issue_comment", _comment("/lens"), REPO, can_push=broken)
+    assert not d.run and d.reason == event_mod.ROLE_UNKNOWN and d.reply
+    # No lookup at all (nothing to ask) is a refusal too, as is a comment with no login.
+    assert not event_mod.decide("issue_comment", _comment("/lens"), REPO).run
+    assert not decide("issue_comment", _comment("/lens", login=""), REPO).run
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        URLError("[Errno 8] nodename nor servname provided"),
+        TimeoutError("The read operation timed out"),
+        ConnectionResetError(54, "Connection reset by peer"),
+        http.client.IncompleteRead(b"{"),
+        json.JSONDecodeError("Expecting value", "<html>", 0),
+    ],
+)
+def test_a_permission_lookup_that_cannot_reach_github_is_a_refusal(error: Exception):
+    """urlopen raises DNS, reset and timeout failures as they are, not as
+    GitHubError; a reply can also be cut short or not be JSON. Each is a
+    refusal with a reply, never a crash of `decide`."""
+
+    def transport(method: str, path: str, body: Any, accept: str):
+        raise error
+
+    gh = GitHub("o/r", token="t", transport=transport)
+    d = decide("issue_comment", _comment("/lens"), REPO, can_push=gh.can_push)
+    assert not d.run and d.reason == event_mod.ROLE_UNKNOWN and d.reply
+
+
+def test_the_client_reads_write_access_from_the_collaborator_permission_api():
+    seen: list[str] = []
+
+    def transport(method: str, path: str, body: Any, accept: str):
+        seen.append(f"{method} {path}")
+        role = {"writer": True, "reader": False}.get(path.split("/")[-2])
+        if role is None:
+            return 404, '{"message": "Not Found"}'
+        perms = {"pull": True, "push": role, "admin": False}
+        return 200, json.dumps({"permission": "x", "user": {"permissions": perms}})
+
+    gh = GitHub("o/r", token="t", transport=transport)
+    assert gh.can_push("writer") is True and gh.can_push("reader") is False
+    assert seen[0] == "GET /repos/o/r/collaborators/writer/permission"
+    with pytest.raises(GitHubError):  # not a collaborator: the caller refuses
+        gh.can_push("stranger")
+    # A reply without the field is no access.
+    empty = GitHub("o/r", token="t", transport=lambda *a: (200, "{}"))
+    assert empty.can_push("writer") is False
+
+
+@pytest.mark.parametrize(
+    "reply",
+    [
+        '["unexpected"]',
+        '"push"',
+        '{"user": ["dev"]}',
+        '{"user": {"permissions": ["push"]}}',
+        '{"user": {"permissions": "admin"}}',
+    ],
+)
+def test_a_permission_reply_of_the_wrong_shape_is_a_refusal_never_a_crash(reply):
+    """Valid JSON that is not the documented object (lens F-259b35) refuses
+    with the could-not-confirm reply, as a failed lookup does."""
+    gh = GitHub("o/r", token="t", transport=lambda *a: (200, reply))
+    with pytest.raises(GitHubError):
+        gh.can_push("dev")
+    d = decide("issue_comment", _comment("/lens"), REPO, can_push=gh.can_push)
+    assert not d.run and d.reason == event_mod.ROLE_UNKNOWN and d.reply
+
+
+def test_the_cli_tells_a_refused_commenter_why_and_reviews_nothing(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+):
+    import lens.__main__ as cli  # noqa: PLC0415 - module under test, patched below
+
+    class ReadOnly(_CliGitHub):
+        def can_push(self, login: str) -> bool:
+            return False
+
+    _CliGitHub.reactions, _CliGitHub.comments, _CliGitHub.live = [], [], {}
+    monkeypatch.setattr(cli, "GitHub", ReadOnly)
+    monkeypatch.setattr(
+        cli, "run", lambda **kw: pytest.fail("a reader bought a review")
+    )
+    monkeypatch.setattr(cli, "dismiss", lambda **kw: pytest.fail("a reader dismissed"))
+    monkeypatch.delenv("GITHUB_RUN_ID", raising=False)
+    root = str(Path(__file__).resolve().parents[3])
+    argv = ["review", "--repo", "o/r", "--root", root, "--event-name", "issue_comment"]
+    body = _event_file(tmp_path, "/lens dismiss F-1a2b3c not worth fixing")
+    assert cli.main([*argv, "--event-path", body]) == 0
+    assert _CliGitHub.comments == [f"lens: {event_mod.ROLE_REFUSAL}"]
+    assert _CliGitHub.reactions == ["confused"]
+
+
+# ---- the first line decides the command (FND-5709) ---------------------------------
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "/lens\ndismiss F-1a2b3c not worth fixing",
+        "/lens\nrecheck F-1a2b3c",
+        "/lens force\ndismiss F-1a2b3c not worth fixing",
+    ],
+)
+def test_a_subcommand_on_a_later_line_is_a_note_and_the_comment_reviews(body):
+    d = decide("issue_comment", _dismiss_event(body), REPO)
+    assert d.run and not (d.dismiss or d.recheck)
+
+
+def test_a_first_line_subcommand_may_continue_on_the_lines_below():
+    d = decide(
+        "issue_comment",
+        _dismiss_event("/lens dismiss F-1a2b3c\nF-4d5e6f the base already guards this"),
+        REPO,
+    )
+    assert d.run and d.dismiss == ["F-1a2b3c", "F-4d5e6f"]
+    assert d.dismiss_reason == "the base already guards this"
+    d = decide("issue_comment", _dismiss_event("/lens recheck\nF-1a2b3c"), REPO)
+    assert d.run and d.recheck == ["F-1a2b3c"]
 
 
 # ---- unknown /lens words start nothing (FND-5314) ----------------------------------------
