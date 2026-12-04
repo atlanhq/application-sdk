@@ -27,7 +27,10 @@ dependencies = [
     "opentelemetry-exporter-otlp-proto-grpc>=1.45.0,<2.0.0",
     # Imported directly (opentelemetry.sdk / .trace / .metrics / ._logs), so
     # declared directly rather than left to arrive through the exporter.
-    "opentelemetry-api>=1.45.0,<2.0.0",
+    # Capped below 1.46: its get_logger() breaks FastAPI 0.165's native
+    # telemetry, so every request answers 500 (FND-5913). Lift with a
+    # compatible FastAPI or opentelemetry release.
+    "opentelemetry-api>=1.45.0,<1.46.0",
     "opentelemetry-sdk>=1.45.0,<2.0.0",
     "opentelemetry-exporter-prometheus>=0.66b0,<0.67",
     "opentelemetry-instrumentation-fastapi>=0.66b0,<0.67",
