@@ -197,6 +197,7 @@ with workflow.unsafe.imports_passed_through():
     from application_sdk.handler._warmup import (
         WARMUP_PROBE_TIMEOUT_DEFAULT_SECONDS,
         WARMUP_TERMINAL_CATEGORIES,
+        _abandon,
         bounded_warmup_probe,
         warmup_progress_line,
         warmup_unavailable_error,
@@ -2674,7 +2675,17 @@ def build_preflight_gate_activity(
                     check = asyncio.ensure_future(
                         handler.preflight_check(preflight_input)
                     )
-                    done, _ = await asyncio.wait({check}, timeout=handler_budget)
+                    try:
+                        done, _ = await asyncio.wait({check}, timeout=handler_budget)
+                    except asyncio.CancelledError:
+                        # The gate itself was cancelled (workflow cancel,
+                        # heartbeat timeout, worker shutdown). asyncio.wait
+                        # never cancels what it waits on, so without this the
+                        # handler's probe of the source runs on in the
+                        # background and the next attempt starts a second one
+                        # beside it. Same rule as bounded_warmup_probe.
+                        _abandon(check)
+                        raise
                     if done:
                         result = check.result()
                         warn_if_partial(result)
@@ -2684,13 +2695,9 @@ def build_preflight_gate_activity(
                         # check.cancel() still cannot interrupt a probe parked
                         # in run_in_executor: the gate classifies at the
                         # deadline, but the thread runs on until it returns.
-                        check.cancel()
-                        # Abandoning a task without awaiting leaves any exception it
-                        # later raises unretrieved, which asyncio logs on GC. Consume
-                        # it (same fire-and-forget idiom as _runtime/offload.py).
-                        check.add_done_callback(
-                            lambda f: None if f.cancelled() else f.exception()
-                        )
+                        # _abandon also consumes any exception it later raises,
+                        # which asyncio would otherwise log on GC.
+                        _abandon(check)
                         timed_out = True
             # conformance: ignore[E004] every path either re-raises the block or returns the typed NO_VERDICT result
             except Exception as e:
