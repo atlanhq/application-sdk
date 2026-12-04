@@ -1700,7 +1700,8 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         from any other logger would find nothing to write. Works in three
         contexts:
 
-        - Async context (running event loop in this thread): schedules a task.
+        - Async context (running event loop in this thread): schedules a task
+          in the owner's ``_flush_tasks``, so ``flush_all`` waits for it.
         - Worker thread with no running loop (a sync activity or a
           ``run_in_thread`` body): requests one flush on the loop that runs
           the owner's periodic flush and returns without waiting for it (see
@@ -1725,9 +1726,11 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         owner = AtlanLoggerAdapter._sink_owner or self
         try:
             try:
-                loop = asyncio.get_running_loop()
-                # We're in an async context — schedule non-blocking flush
-                loop.create_task(owner._flush_buffer())
+                asyncio.get_running_loop()
+                # We're in an async context: schedule a non-blocking flush,
+                # tracked so ``flush_all`` waits for the records it took.
+                with owner._buffer_lock:
+                    owner._create_flush_task_locked(owner._flush_buffer())
             except RuntimeError:
                 # No running loop in this thread. Off the main thread, hand
                 # the flush to the periodic flush's loop: a new loop and a
@@ -1791,12 +1794,8 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         it ends, which is what :meth:`_await_flush_tasks` waits on from other
         loops.
         """
-        task = asyncio.get_running_loop().create_task(
-            self._run_requested_flush(request)
-        )
         with self._buffer_lock:
-            self._flush_tasks.add(task)
-        task.add_done_callback(self._discard_flush_task)
+            task = self._create_flush_task_locked(self._run_requested_flush(request))
         task.add_done_callback(lambda _task: self._end_flush_request(request))
 
     async def _run_requested_flush(

@@ -6,6 +6,7 @@ Other areas live beside it in ``test_logger_adaptor_*.py``.
 """
 
 import asyncio
+import gc
 import os
 import threading
 import time
@@ -33,6 +34,7 @@ from application_sdk.observability.logger_adaptor import (
     AtlanLoggerAdapter,
     get_logger,
 )
+from application_sdk.observability.observability import AtlanObservability
 from application_sdk.testing.hypothesis.strategies.common.logger import (
     activity_info_strategy,
     workflow_info_strategy,
@@ -774,6 +776,96 @@ class TestOffloadedLogsReachSinkOwner:
             flushed = [r["message"] for c in flush.await_args_list for r in c.args[0]]
 
         assert flushed == ["worker failure"]
+
+
+class TestAsyncErrorFlushIsTracked:
+    """``error()`` in async code starts a flush that ``flush_all`` waits for.
+
+    The flush swaps the records out of the buffer before it writes them, so
+    ``flush_all``'s own drain finds nothing: unless it waits for that task,
+    it returns before the last ERROR line is written, and ``asyncio.run``
+    ending straight after cancels the write (FND-5715).
+    """
+
+    async def test_flush_all_waits_for_the_error_flush(self):
+        written: list[str] = []
+
+        async def slow_flush_records(records: list[dict[str, object]]) -> None:
+            await asyncio.sleep(0.2)
+            written.extend(str(r["message"]) for r in records)
+
+        with _store_sink_adapters() as (owner, other):
+            with mock.patch.object(
+                owner, "_flush_records", side_effect=slow_flush_records
+            ):
+                other.error("last failure line")
+                # Let the error flush start and take the record from the buffer.
+                await asyncio.sleep(0)
+                assert owner._buffer == []
+
+                await AtlanObservability.flush_all()
+
+                assert written == ["last failure line"]
+
+    async def test_error_flush_failure_is_reported_by_flush_all(self, caplog):
+        """A failed error flush is reported, not left to asyncio's
+        "exception was never retrieved" log.
+        """
+        with _store_sink_adapters() as (owner, other):
+            with mock.patch.object(
+                owner, "_flush_records", side_effect=RuntimeError("store down")
+            ):
+                other.error("failure line")
+                await asyncio.sleep(0)
+
+                with caplog.at_level("WARNING"):
+                    await AtlanObservability.flush_all()
+
+                tracked = list(owner._flush_tasks)
+
+        assert tracked == []
+        reports = [
+            r for r in caplog.records if r.message == "Observability batch flush failed"
+        ]
+        assert len(reports) == 1
+        assert reports[0].exc_info is not None
+        assert str(reports[0].exc_info[1]) == "store down"
+
+    async def test_error_flush_failure_untracked_before_flush_all_is_reported(
+        self, caplog
+    ):
+        """A failure whose task left ``_flush_tasks`` before ``flush_all``
+        looked is still reported exactly once, and never reaches asyncio's
+        "exception was never retrieved" handler.
+        """
+        loop = asyncio.get_running_loop()
+        unretrieved: list[dict[str, object]] = []
+        previous_handler = loop.get_exception_handler()
+        loop.set_exception_handler(lambda _loop, ctx: unretrieved.append(ctx))
+        try:
+            with _store_sink_adapters() as (owner, other):
+                with mock.patch.object(
+                    owner, "_flush_records", side_effect=RuntimeError("store down")
+                ):
+                    with caplog.at_level("WARNING"):
+                        other.error("failure line")
+                        # Let the flush fail and its done callback run.
+                        for _ in range(3):
+                            await asyncio.sleep(0)
+                        assert owner._flush_tasks == set()
+
+                        await AtlanObservability.flush_all()
+            gc.collect()
+        finally:
+            loop.set_exception_handler(previous_handler)
+
+        reports = [
+            r for r in caplog.records if r.message == "Observability batch flush failed"
+        ]
+        assert len(reports) == 1
+        assert reports[0].exc_info is not None
+        assert str(reports[0].exc_info[1]) == "store down"
+        assert unretrieved == []
 
 
 @contextmanager
