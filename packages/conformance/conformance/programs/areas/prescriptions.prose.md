@@ -129,6 +129,14 @@ on every entity the override drives, so it drafts a proposal for human review.
 (This rule is backed by `suite.checks.prescriptions`, silent below the SDK
 release that ships `finalize_extraction`.)
 
+The catalog-seam rules (P071/P072) are also P-series and suggest-only.  P071
+moves an app's own asset lookup (a connection cache's `entities` table, the
+publish cache, or `gold.assets` filtered by name) onto JoeStar, which changes
+what the app resolves to wherever its rules differed; P072 replaces an import
+of a JoeStar internal with the public surface, which may not exist yet.  Both
+draft a proposal for human review and never auto-apply.  (These rules are
+backed by a separate `suite.checks.catalog_seam` check — see its module docs.)
+
 The determinism / async-correctness rules (P020–P024) are also P-series
 and suggest-only.  P020 (non-deterministic primitive in workflow context) has a
 concrete mechanical proposal for time/uuid/sleep — swap to the SDK seam — but its
@@ -1058,6 +1066,34 @@ class docstring in `application_sdk/templates/sql_app.py`.
   call `finalize_extraction` first and keep the hand-off after it.  Propose
   `# conformance: ignore[P068] <reason>` only when the override verifies its
   output another way, and name that way in the reason.
+
+**Catalog-seam rules (P071/P072)** — suggest-only, scope=app, WARN-tier;
+`classification` is always `"judgment"`.  Neither rule is ever promoted to
+block.  Read the whole function around `finding.line`, and every caller that
+consumes what it returns, before drafting.  For the human reading the brief:
+`packages/joestar/README.md` in `atlanhq/atlan-query-intelligence-app`.
+
+- **P071 CatalogLookupOutsideJoeStar** — the app finds an Atlan asset itself:
+  SQL reading a connection cache's `entities` table, a read of the publish
+  cache, or a `gold.assets` read filtered by an asset's name.  Draft: build the
+  run's catalog once with `joestar.CatalogBuilder` (scoped to the connections
+  the run needs) and replace the read with `Catalog.resolve` / `exact` /
+  `suffix` / `find`; a miss that needs a placeholder takes
+  `joestar.partials.create_partial`.  An app that only emits references
+  (BIProcess inputs and outputs) needs no lookup at all — propose deleting the
+  read and emitting the reference.  State in the brief where the old lookup's
+  rules (case folding, Table/View preference, connector aliases) differ from
+  JoeStar's: those are the behaviour changes the developer must accept.
+  Propose `# conformance: ignore[P071] <reason>` only when the read is not a
+  lookup by partial information (a scan by type, status or GUID the detector
+  could not tell apart), and name what it reads for in the reason.
+- **P072 JoeStarInternalImport** — the app imports a JoeStar module other than
+  `joestar` and `joestar.partials`.  Draft the replacement from the public
+  surface: a column's declared order is `Hit.order`, the catalog's connections
+  `Catalog.connections()`, a placeholder's connector
+  `joestar.partials.connector_name`.  If nothing public covers the use, do not
+  invent one: propose `# conformance: ignore[P072] <reason>` naming the
+  missing surface, to be raised with the JoeStar owners.
 
 **Offload-cancel rules (P064/P065)** — scope=app, WARN-tier.  A cancel stops
 only the coroutine awaiting `run_in_thread`; the thread runs on.  Read the whole
