@@ -187,15 +187,17 @@ async def _run_validation_isolated(
     stay locked until it has fully exited, so the removal retries for a short
     grace period (:func:`_remove_spill_dir`).
 
-    A caller cancellation propagates past the parent's removal on purpose: the
-    child is still running then, and removing a live RocksDB store from under
-    it would turn the abandoned scan into an I/O failure in a pool other
-    callers share. The child-side wrapper removes ``spill_dir`` itself when
-    the scan finishes, so a cancelled call leaves nothing behind either.
+    A caller cancellation removes it too: ``run_fault_isolated`` kills the
+    child of a cancelled caller, so by the time the cancellation reaches this
+    ``finally`` nothing is writing to the dir, and the same retrying removal
+    applies before the cancellation propagates. (The child-side wrapper also
+    removes ``spill_dir`` when a scan finishes normally.)
 
     Creating the dir is offloaded like its removal, so a slow scratch volume
     cannot stall the event loop. If it cannot be created, the scan is skipped
-    with a warning: this hook never breaks the upload.
+    with a warning: this hook never breaks the upload. A cancel that arrives
+    while the dir is being created leaves it to a background removal, which
+    runs once the creating thread returns.
     """
     from application_sdk import (  # noqa: PLC0415 — deferred-constant import, read at call time so tests can patch it
         constants,
@@ -204,10 +206,18 @@ async def _run_validation_isolated(
         _run_with_spill_parent_dir,
     )
 
+    # Shielded: a cancel arriving while ``mkdtemp`` runs would otherwise drop
+    # the path it creates — the thread cannot be stopped, so it finishes after
+    # this coroutine has gone. The shielded call still completes, and the
+    # cancel path hands it to a background removal.
+    make = asyncio.ensure_future(
+        run_in_thread(_make_validation_spill_dir, constants.TEMPORARY_PATH)
+    )
     try:
-        spill_dir = await run_in_thread(
-            _make_validation_spill_dir, constants.TEMPORARY_PATH
-        )
+        spill_dir = await asyncio.shield(make)
+    except asyncio.CancelledError:
+        _remove_spill_dir_once_made(make)
+        raise
     except (
         Exception
     ):  # best-effort scan: a scratch-dir failure must never break the upload
@@ -217,16 +227,43 @@ async def _run_validation_isolated(
             exc_info=True,
         )
         return None
-    outcome = await run_best_effort(
-        _run_with_spill_parent_dir,
-        spill_dir,
-        func,
-        *args,
-        label="Transformed-asset validation",
-        logger=logger,
-        timeout=constants.VALIDATE_ASSETS_TIMEOUT_SECONDS,
-        **kwargs,
-    )
+    try:
+        return await run_best_effort(
+            _run_with_spill_parent_dir,
+            spill_dir,
+            func,
+            *args,
+            label="Transformed-asset validation",
+            logger=logger,
+            timeout=constants.VALIDATE_ASSETS_TIMEOUT_SECONDS,
+            **kwargs,
+        )
+    finally:
+        await _discard_validation_spill_dir(spill_dir)
+
+
+#: Background removals of spill dirs whose creation outlived a cancelled
+#: caller. Held here so the loop does not garbage-collect a pending task.
+_ORPHANED_SPILL_DIR_REMOVALS: set[asyncio.Task[None]] = set()
+
+
+def _remove_spill_dir_once_made(make: asyncio.Future[str]) -> None:
+    """Remove the dir ``make`` creates, after its cancelled caller has gone."""
+
+    async def _remove() -> None:
+        try:
+            spill_dir = await make
+        except Exception:  # noqa: BLE001 — never created (the caller already skipped the scan on this): nothing to remove
+            return
+        await _discard_validation_spill_dir(spill_dir)
+
+    task = asyncio.ensure_future(_remove())
+    _ORPHANED_SPILL_DIR_REMOVALS.add(task)
+    task.add_done_callback(_ORPHANED_SPILL_DIR_REMOVALS.discard)
+
+
+async def _discard_validation_spill_dir(spill_dir: str) -> None:
+    """Remove a finished or killed scan's spill dir; warn, never raise, on failure."""
     try:
         removed = await run_in_thread(_remove_spill_dir, spill_dir)
     except Exception:  # cleanup of a best-effort scan must never break the upload
@@ -239,7 +276,6 @@ async def _run_validation_isolated(
                 "Validation spill dir still held after %ss; leaving it",
                 _SPILL_DIR_REMOVE_GRACE_SECONDS,
             )
-    return outcome
 
 
 async def _warn_on_invalid_transformed_assets(

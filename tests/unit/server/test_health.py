@@ -394,7 +394,10 @@ class TestLiveWindowsIgnoreWallClockSteps:
             assert (await server.check_live()).healthy is True
 
     async def test_backward_wall_step_does_not_extend_idle_window(self):
-        start = _monotonic()
+        # A fixed, exactly representable reading, not the live clock: the
+        # assertion below is exact, and (t + 31) - t is not 31 in floating
+        # point for an arbitrary uptime t.
+        start = 1000.0
         server = WorkerHealthServer(host="127.0.0.1", port=0, max_idle_seconds=30)
         with patch(_MONO, return_value=start):
             server.record_activity()
