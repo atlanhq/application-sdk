@@ -79,10 +79,19 @@ runs:
         echo "\`\`\`" >> docstring-cov.md
         echo "</details>" >> docstring-cov.md
 
+    # The report lands in the job summary on every run, so it stays visible
+    # where no comment is posted (fork PRs, merge queue).
+    - name: Write coverage report to the job summary
+      shell: bash
+      run: cat docstring-cov.md >> "$GITHUB_STEP_SUMMARY"
+
     # Only a PR has somewhere to comment. In the merge queue (merge_group)
-    # the coverage check is the whole job.
+    # the coverage check is the whole job. A fork PR gets a read-only
+    # GITHUB_TOKEN, so posting fails with "Resource not accessible by
+    # integration" and would turn a passing check red: skip it there. The
+    # floor is still enforced by the last step.
     - name: Comment Docstring Coverage on PR
-      if: github.event_name == 'pull_request'
+      if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false
       uses: mshick/add-pr-comment@ec328af66588ab8f77cdeb2c264f14aba45bbf59 # v3
       with:
         message-id: "docstring-coverage"
@@ -94,5 +103,5 @@ runs:
       env:
         FAIL_UNDER: ${{ inputs.fail-under }}
       run: |
-        echo "::error title=Docstring coverage::Coverage is below the ${FAIL_UNDER}% floor. See the report above or the PR comment."
+        echo "::error title=Docstring coverage::Coverage is below the ${FAIL_UNDER}% floor. See the job summary for the report."
         exit 1
