@@ -34,6 +34,10 @@ dependencies = [
     # application_sdk/common/ssl_utils.py imports certifi; the host installs
     # this wheel without the SDK, so it needs the SDK's published floor too.
     "certifi>=2026.10.19",  # GHSA-6q48-6c7w-9gw2
+    # Not imported here: FastAPI pulls it in. Capped below 1.46, whose
+    # get_logger() breaks FastAPI 0.165's native telemetry, so every request
+    # answers 500 (FND-5913). Same cap as the SDK.
+    "opentelemetry-api>=1.45.0,<1.46.0",
 ]
 
 # Same extras, same pins, as atlan-application-sdk: a handler that uses the SQL
