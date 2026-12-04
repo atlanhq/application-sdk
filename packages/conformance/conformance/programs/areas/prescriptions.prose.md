@@ -1088,12 +1088,14 @@ consumes what it returns, before drafting.  For the human reading the brief:
   lookup by partial information (a scan by type, status or GUID the detector
   could not tell apart), and name what it reads for in the reason.
 - **P072 JoeStarInternalImport** — the app imports a JoeStar module other than
-  `joestar` and `joestar.partials`.  Draft the replacement from the public
-  surface: a column's declared order is `Hit.order`, the catalog's connections
-  `Catalog.connections()`, a placeholder's connector
-  `joestar.partials.connector_name`.  If nothing public covers the use, do not
-  invent one: propose `# conformance: ignore[P072] <reason>` naming the
-  missing surface, to be raised with the JoeStar owners.
+  `joestar` and `joestar.partials`.  JoeStar's interface does not grow to fit
+  a caller, so draft a change to the caller: the lookups an internal offers are
+  public on `Catalog` (`exact`, `children`, `Hit.name`); the connections a
+  catalog covers are the ones the app passed to `CatalogScope`; a column's
+  order comes from the app's own source metadata, or its position in
+  `Catalog.children` (declared order).  If the caller cannot be changed, do not
+  invent a JoeStar symbol: propose `# conformance: ignore[P072] <reason>`
+  naming what the caller still needs.
 
 **Offload-cancel rules (P064/P065)** — scope=app, WARN-tier.  A cancel stops
 only the coroutine awaiting `run_in_thread`; the thread runs on.  Read the whole
