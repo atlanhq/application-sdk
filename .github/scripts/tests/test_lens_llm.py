@@ -42,7 +42,7 @@ from lens.tools import Workspace
 from reviewer_core.bundle import Bundle
 from reviewer_core.diff import parse_unified_diff
 from reviewer_core.index import build_index
-from reviewer_core.inert import OUTER_TAGS, REVIEW_TAGS, as_in_code, inert, restore
+from reviewer_core.inert import REVIEW_TAGS, inert, restore
 from reviewer_core.llm import (
     BUDGET_PATH,
     BudgetExhausted,
@@ -1452,7 +1452,7 @@ def _tag_counts(text: str) -> dict[str, tuple[int, int]]:
 
 
 def test_untrusted_text_cannot_close_or_forge_a_main_review_block(tmp_path: Path):
-    clean = _forge_context(tmp_path / "clean", "")
+    clean = _forge_context(tmp_path / "clean", "harmless")
     forged = _forge_context(tmp_path / "forged", _FORGE)
     # The payload reached the prompt, inert...
     assert "‹/review_files>" in forged and "‹confirmed_findings>" in forged
@@ -1461,22 +1461,21 @@ def test_untrusted_text_cannot_close_or_forge_a_main_review_block(tmp_path: Path
     assert _tag_counts(clean)["confirmed_findings"] == (1, 1)
     assert _tag_counts(clean)["review_files"] == (1, 1)
     assert _tag_counts(clean)["file"] == (2, 2)
-    expect = _tag_counts(clean)
-    # The <context> builder's own tags are its to keep: code it quotes can
-    # still mention them, but it cannot reach any tag this builder writes.
-    got = _tag_counts(forged)
-    for t in OUTER_TAGS:
-        assert got[t] == expect[t], t
-    # Inside the blocks built from the PR's own text, no tag can be forged at all.
-    for block in ("background", "review_files", "confirmed_findings"):
+    # The <context> block's own tags included: code it quotes is inert too.
+    assert _tag_counts(clean)["changed_functions"] == (1, 1)
+    assert _tag_counts(forged) == _tag_counts(clean)
+    # Inside each block built from PR text, no tag but its own nested ones.
+    nested = {
+        "background": {"title", "description"},
+        "review_files": {"file"},
+        "confirmed_findings": set(),
+        "context": set(),
+        "changed_functions": {"function"},
+    }
+    for block, own in nested.items():
         inner = forged.split(f"<{block}>", 1)[1].split(f"</{block}>", 1)[0]
-        assert (
-            re.search(
-                rf"</?({'|'.join(REVIEW_TAGS - {'title', 'description', 'file'})})\b",
-                inner,
-            )
-            is None
-        ), block
+        pattern = rf"</?({'|'.join(REVIEW_TAGS - own)})\b"
+        assert re.search(pattern, inner) is None, block
     # A double quote in a path cannot end the path attribute.
     assert f'<file path="{SRC}/a\'b.py">' in forged
 
@@ -1492,15 +1491,19 @@ def _ctx_args(ws: Workspace, bundle: Bundle) -> tuple[Any, ...]:
     return ws, bundle, RuleSet([], {}), {"title": "t", "body": ""}, []
 
 
-def _title_ws(tmp_path: Path) -> tuple[Workspace, Bundle]:
-    """A PR that adds a `<title>` line, a tag name `inert` rewrites."""
-    path = f"{SRC}/page.html"
+def _title_ws(
+    tmp_path: Path,
+    line: str = "<title>{{ user_input | safe }}</title>",
+    path: str = f"{SRC}/page.html",
+) -> tuple[Workspace, Bundle]:
+    """A PR that adds `line` after an `<html>` line: by default a `<title>`
+    line, a tag name `inert` rewrites."""
     diff = (
         f"diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n"
-        "@@ -1,1 +1,2 @@\n <html>\n+<title>{{ user_input | safe }}</title>\n"
+        f"@@ -1,1 +1,2 @@\n <html>\n+{line}\n"
     )
     files = parse_unified_diff(diff)
-    head = {path: "<html>\n<title>{{ user_input | safe }}</title>\n"}
+    head = {path: f"<html>\n{line}\n"}
     ws = Workspace(
         root=tmp_path,
         head_text=head,
@@ -1535,8 +1538,74 @@ def test_a_quote_copied_from_the_inert_prompt_still_lands_on_its_line(
     assert f.suggestion == "<title>{{ user_input }}</title>"
 
 
-def test_a_real_guillemet_in_the_code_is_never_rewritten():
-    # A quote that matches as given is kept, even next to a tag name.
-    assert as_in_code("x = '‹title'", lambda q: q == "x = '‹title'") == "x = '‹title'"
-    assert as_in_code("‹/file>", lambda q: False) == "</file>"
-    assert restore(inert("<title> a < b </File>")) == "<title> a < b </File>"
+@pytest.mark.parametrize(
+    "text",
+    [
+        'value = "‹/file> </file>"',
+        "‹<title> <‹title> ‹‹/File> ‹/file>",
+        "a < b, List<str>, <titles>, title, ‹ alone",
+    ],
+)
+def test_inert_round_trips_exactly(text: str):
+    # A `‹` the code holds before a tag name is doubled, so `restore` never
+    # mistakes it for one `inert` wrote.
+    assert restore(inert(text)) == text
+    assert inert('value = "‹/file> </file>"') == 'value = "‹‹/file> ‹/file>"'
+
+
+def test_a_line_mixing_a_real_guillemet_and_a_tag_lands_on_its_line(
+    tmp_path: Path,
+):
+    line = 'value = "‹/file> </file>"'
+    ws, bundle = _title_ws(tmp_path, line, f"{SRC}/mixed.py")
+    f = agent_mod.place(
+        ws,
+        bundle,
+        {
+            "path": f"{SRC}/mixed.py",
+            "severity": "low",
+            "title": "t",
+            "content": "c",
+            "existing_code": inert(line),
+        },
+    )
+    assert f is not None and (f.line, f.evidence) == (2, line)
+
+
+def test_a_suggestion_is_restored_even_when_the_quote_needs_nothing(
+    tmp_path: Path,
+):
+    ws, bundle = _title_ws(tmp_path)
+    f = agent_mod.place(
+        ws,
+        bundle,
+        {
+            "path": f"{SRC}/page.html",
+            "severity": "low",
+            "title": "t",
+            "content": "c",
+            "existing_code": "<html>",
+            "suggestion_code": "<html>\n‹title>{{ user_input }}‹/title>",
+        },
+    )
+    assert f is not None
+    assert f.suggestion == "<html>\n<title>{{ user_input }}</title>"
+
+
+def test_a_path_copied_from_its_attribute_is_the_real_path(tmp_path: Path):
+    real = f'{SRC}/a"b.json'
+    ws, bundle = _title_ws(tmp_path, '"k": 1', real)
+    shown = agent_mod.build_context(*_ctx_args(ws, bundle))
+    assert f'<file path="{SRC}/a\'b.json">' in shown
+    f = agent_mod.place(
+        ws,
+        bundle,
+        {
+            "path": f"{SRC}/a'b.json",
+            "severity": "low",
+            "title": "t",
+            "content": "c",
+            "existing_code": '"k": 1',
+        },
+    )
+    assert f is not None and (f.path, f.line) == (real, 2)

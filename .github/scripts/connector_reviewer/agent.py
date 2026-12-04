@@ -32,7 +32,7 @@ from reviewer_core import context
 from reviewer_core.baseline import PRAdditions
 from reviewer_core.bundle import Bundle
 from reviewer_core.diff import anchor, in_removed_lines, locate_in_text, snippet_lines
-from reviewer_core.inert import OUTER, as_in_code, file_block, inert, restore
+from reviewer_core.inert import file_block, inert, real_path, restore
 from reviewer_core.llm import (
     BudgetExhausted,
     Client,
@@ -355,8 +355,7 @@ def build_context(
         LAYOUT,
     )
     if ctx_block:
-        # Its own tags stay; PR code quoted in it cannot reach the outer ones.
-        parts.append(inert(ctx_block, OUTER))
+        parts.append(ctx_block)  # PR text in it is made inert where it is built
     # Regression and history facts, computed in code (facts.py). A history block
     # is there only when a history fact fired for these files.
     facts = pr_meta.get("facts")
@@ -366,7 +365,7 @@ def build_context(
             facts.history_block(bundle.paths),
         ):
             if block:
-                parts.append(inert(block, OUTER))
+                parts.append(block)  # made inert where it is built
 
     if confirmed:
         lines = [
@@ -387,24 +386,16 @@ def build_context(
 
 
 def place(ws: Workspace, bundle: Bundle, raw: dict[str, Any]) -> Finding | None:
-    path = str(raw.get("path") or "")
+    # The path, quote and suggestion as the code has them, not as `inert`
+    # showed them in the prompt.
+    path = real_path(str(raw.get("path") or ""), [*ws.diffs, *ws.index.by_path])
+    evidence = restore(str(raw.get("existing_code") or ""))
+    suggestion = restore(str(raw.get("suggestion_code") or ""))
     # Only this bundle's files: `ws.diffs` holds every changed file, and a
     # path from another bundle is that bundle's to review.
     candidates = [ws.diffs[path]] if path in bundle.paths and path in ws.diffs else []
     # Re-file to another bundle file on a unique hit (the model named the wrong file).
     candidates += [fd for fd in bundle.files if fd.path != path]
-    # The quote and suggestion as the code has them, not as `inert` showed them.
-    quoted = str(raw.get("existing_code") or "")
-    evidence = as_in_code(
-        quoted,
-        lambda q: (
-            any(anchor(fd, q) for fd in candidates)
-            or bool(locate_in_text(ws.text(path) or "", q))
-        ),
-    )
-    suggestion = str(raw.get("suggestion_code") or "")
-    if evidence != quoted:
-        suggestion = restore(suggestion)
     f = Finding(
         path=path,
         line=0,
@@ -519,11 +510,11 @@ def trace_chain(ws: Workspace, raw: Any) -> tuple[dict[str, Any], str]:
     for n, step in enumerate(objects(chain.get("steps")), 1):
         if n > MAX_CHAIN_STEPS:
             break
-        path = str(step.get("path") or "").strip()[:200]
-        code = str(step.get("code") or "")[:STEP_QUOTE_KEEP]
-        code = as_in_code(
-            code, lambda q: bool(locate_step(ws, path, q)) if path else False
+        # As the code has them, not as `inert` showed them in the prompt.
+        path = real_path(
+            str(step.get("path") or "").strip()[:200], [*ws.diffs, *ws.index.by_path]
         )
+        code = restore(str(step.get("code") or "")[:STEP_QUOTE_KEEP])
         effect = " ".join(str(step.get("effect") or "").split())
         lines = snippet_lines(code)
         # A short quote proves something only as one whole line that pins one
