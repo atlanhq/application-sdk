@@ -149,6 +149,7 @@ SDK_LEGACY_CODED_CLASSES: frozenset[str] = frozenset(
         "StorageHandoffIncompleteError",
         "StorageIntegrityError",
         "StorageNotFoundError",
+        "StorageObjectTooLargeError",
         "StoragePermissionError",
         "TaskContractError",
         "TaskDeclarationError",

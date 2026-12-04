@@ -347,6 +347,16 @@ PREFLIGHT_RESULTS_ENDPOINT = env_str(
 PREFLIGHT_RESULTS_TIMEOUT_SECONDS = env_float(
     "ATLAN_PREFLIGHT_RESULTS_TIMEOUT_SECONDS", 30.0
 )
+#: The tenant automation engine's workflow-list route, read by
+#: ``other_published_workflows``. The whole URL, path included, for the same
+#: reason as ``PREFLIGHT_RESULTS_ENDPOINT``: the route belongs to the automation
+#: engine, so the SDK must not compose it from a base address and a path of its
+#: own. Overridable so the SDK can point at a stub off-cluster.
+AE_WORKFLOWS_ENDPOINT = env_str(
+    "ATLAN_AE_WORKFLOWS_ENDPOINT",
+    "http://automation-engine.automation-engine-app.svc.cluster.local:8000"
+    "/api/v1/workflows",
+)
 #: Bound on a SQL client's ``load()``: building the connection string (an STS
 #: AssumeRole for IAM-role auth) plus the first connect. Also handed to drivers
 #: with no connect timeout of their own, so a hung connect frees its thread.
@@ -719,7 +729,9 @@ PROMETHEUS_PUSHGATEWAY_SHUTDOWN_DELETE_DELAY_SECONDS = env_float(
 # REMOVED: MAX_CONCURRENT_ACTIVITIES — unused, see ExecutionSettings.max_concurrent_activities
 
 #: Maximum concurrent object-store transfers (uploads / downloads)
-MAX_CONCURRENT_STORAGE_TRANSFERS = env_int("ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS", 4)
+MAX_CONCURRENT_STORAGE_TRANSFERS = env_int(
+    "ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS", 4, minimum=1
+)
 
 # FileReference chunked-download configuration
 #: File size threshold above which downloads use parallel range GETs (default 32 MiB)
@@ -727,9 +739,11 @@ FILE_REF_CHUNKED_THRESHOLD_BYTES = env_int(
     "ATLAN_FILE_REF_CHUNKED_THRESHOLD_BYTES", 32 * 1024 * 1024
 )
 #: Size of each range-GET chunk in a chunked download (default 16 MiB)
-FILE_REF_CHUNK_SIZE_BYTES = env_int("ATLAN_FILE_REF_CHUNK_SIZE_BYTES", 16 * 1024 * 1024)
+FILE_REF_CHUNK_SIZE_BYTES = env_int(
+    "ATLAN_FILE_REF_CHUNK_SIZE_BYTES", 16 * 1024 * 1024, minimum=1
+)
 #: Maximum concurrent range-GET chunks per file (default 4)
-FILE_REF_CHUNK_CONCURRENCY = env_int("ATLAN_FILE_REF_CHUNK_CONCURRENCY", 4)
+FILE_REF_CHUNK_CONCURRENCY = env_int("ATLAN_FILE_REF_CHUNK_CONCURRENCY", 4, minimum=1)
 
 #: Interval (seconds) between in-progress heartbeat logs during a long upload or
 #: download. A GB-class transfer at slow egress can run for minutes; without a

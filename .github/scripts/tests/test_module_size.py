@@ -17,6 +17,15 @@ When you shrink a listed file, lower its count to the new length.
 
 Every ``.py`` file counts, not only ``test_*.py``: a support module or a
 ``conftest.py`` that absorbs a split is held to the same limit.
+
+The guard lives here, in the CI script tests, and not in ``tests/unit``,
+because it reads every test root and must run whichever one a PR touches
+(FND-5877). ``sdk-gate.yaml`` runs ``tests/unit`` only when its ``sdk`` filter
+matches, and a change under ``packages/conformance/tests`` or
+``.github/scripts/tests`` does not match it. A conformance-only PR grew a
+baselined file that way, merged without the guard running, and broke it for
+every later SDK PR. ``scripts-tests.yaml`` has no path filter, so this suite
+runs on every PR; ``test_this_guard_runs_on_every_pr`` holds it to that.
 """
 
 from __future__ import annotations
@@ -25,8 +34,9 @@ import functools
 from pathlib import Path
 
 import pytest
+import yaml
 
-_REPO = Path(__file__).resolve().parents[2]
+_REPO = Path(__file__).resolve().parents[3]
 _ROOTS = ("tests/unit", ".github/scripts/tests", "packages/conformance/tests")
 _MAX_LINES = 1500
 
@@ -44,7 +54,6 @@ _BASELINE: dict[str, int] = {
     "packages/conformance/tests/test_bootstrap.py": 3634,
     "packages/conformance/tests/test_bootstrap_connector_reviewer.py": 1758,
     "packages/conformance/tests/test_bootstrap_extract.py": 1751,
-    "packages/conformance/tests/test_catalog.py": 1904,
     "packages/conformance/tests/test_contract_compat.py": 3179,
     "packages/conformance/tests/test_dependency_conformance.py": 4314,
     "packages/conformance/tests/test_deprecation.py": 2672,
@@ -96,4 +105,51 @@ def test_every_baselined_module_is_still_over_the_limit(path: str) -> None:
     assert lines is not None and lines > _MAX_LINES, (
         f"{path} is {'gone' if lines is None else f'{lines} lines'}; "
         "remove it from _BASELINE"
+    )
+
+
+def test_this_guard_runs_on_every_pr() -> None:
+    """An unconditional job runs this module on every PR, unfiltered.
+
+    A path filter on the workflow would bring back the gap this module was
+    moved here to close: a PR touching only one test root would skip the guard
+    for it. A job-level ``if:`` would do the same for the PRs it skips, which
+    is why the guard has its own job: the suite's ``pytest`` job skips
+    ``bump-version`` branches, and nothing stops one from touching a test root.
+    """
+    workflow = yaml.safe_load(
+        (_REPO / ".github/workflows/scripts-tests.yaml").read_text(encoding="utf-8")
+    )
+    # Since FND-5739 SDK Gate calls this workflow on every PR to main and every
+    # merge-queue entry; it has no trigger of its own. PyYAML reads the bare
+    # key `on` as the boolean True.
+    assert list(workflow[True]) == ["workflow_call"], workflow[True]
+    gate = yaml.safe_load(
+        (_REPO / ".github/workflows/sdk-gate.yaml").read_text(encoding="utf-8")
+    )
+    triggers = gate[True]
+    assert "pull_request" in triggers and "merge_group" in triggers, triggers
+    # `branches: [main]` is the gate's own scope (only a PR to main can merge
+    # there, and the queue re-runs it); a path filter would bring the gap back.
+    pr_trigger = triggers["pull_request"] or {}
+    assert not {"paths", "paths-ignore"} & set(pr_trigger), pr_trigger
+    caller = gate["jobs"]["scripts-tests"]
+    assert caller["uses"] == "./.github/workflows/scripts-tests.yaml"
+    # Not tied to the gate's path-based change detection; skipped only on a v*
+    # tag push, which is not a PR.
+    assert "needs" not in caller, caller
+    assert caller.get("if") == "github.event_name != 'push'", caller.get("if")
+    this_module = Path(__file__).relative_to(_REPO).as_posix()
+    unconditional = [
+        name
+        for name, job in workflow["jobs"].items()
+        if "if" not in job
+        and any(
+            "if" not in step and f"pytest {this_module}" in step.get("run", "")
+            for step in job["steps"]
+        )
+    ]
+    assert unconditional, (
+        f"no job in scripts-tests.yaml runs `pytest {this_module}` without an "
+        "`if:` on the job or the step, so some PRs would skip the guard"
     )

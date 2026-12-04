@@ -161,8 +161,11 @@ class BaseClient(ClientInterface):
         Example:
             >>> class MyClient(BaseClient):
             ...     async def load(self, **kwargs):
+            ...         # Credentials come as load(credentials=...), else from the constructor
+            ...         credentials = kwargs.get("credentials")
+            ...         if credentials is None:
+            ...             credentials = self.credentials
             ...         # Set up HTTP headers in load method for better modularity
-            ...         credentials = kwargs.get("credentials", {})
             ...         # Can use dict, Headers object, or list of tuples
             ...         self.http_headers = {
             ...             "Authorization": f"Bearer {credentials.get('token')}",
@@ -185,8 +188,11 @@ class BaseClient(ClientInterface):
 
             >>> class MyClient(BaseClient):
             ...     async def load(self, **kwargs):
+            ...         credentials = kwargs.get("credentials")
+            ...         if credentials is None:
+            ...             credentials = self.credentials
             ...         # Set up headers
-            ...         self.http_headers = {"Authorization": f"Bearer {kwargs.get('token')}"}
+            ...         self.http_headers = {"Authorization": f"Bearer {credentials.get('token')}"}
             ...
             ...         # Install httpx-retries: pip install httpx-retries
             ...         import httpx
@@ -308,8 +314,11 @@ class BaseClient(ClientInterface):
 
         Example:
             >>> async def load(self, **kwargs):
+            ...     credentials = kwargs.get("credentials")
+            ...     if credentials is None:
+            ...         credentials = self.credentials
             ...     # Set up headers
-            ...     self.http_headers = {"Authorization": f"Bearer {kwargs.get('token')}"}
+            ...     self.http_headers = {"Authorization": f"Bearer {credentials.get('token')}"}
             ...
             ...     # For advanced retry logic, install httpx-retries: pip install httpx-retries
             ...     import httpx
@@ -322,10 +331,19 @@ class BaseClient(ClientInterface):
             ...         transport=httpx.AsyncHTTPTransport(verify=get_ssl_context()),
             ...     )
 
+        Callers pass ``load(credentials=...)``, the one argument
+        :meth:`ClientInterface.load` names; read it as ``kwargs.get("credentials")``
+        and fall back to ``self.credentials`` (the constructor's value) only
+        when it is ``None``, so an explicit empty dict is kept. The
+        signature stays ``**kwargs`` until v4.0.0, when it becomes
+        ``load(self, credentials=None)``: narrowing it now would make every
+        override written as ``load(self, **kwargs)`` fail a type check.
+
         Args:
-            **kwargs: Additional keyword arguments, typically including credentials.
-                May also include retry configuration parameters that can be used to
-                create a custom http_retry_transport.
+            **kwargs: ``credentials`` (a dict, or ``None`` for the constructor's
+                value). Any other keyword is deprecated and will be rejected
+                from v4.0.0; pass settings inside ``credentials`` or to the
+                constructor instead.
 
         Raises:
             AbstractClientLoadError: If the subclass does not implement this method.

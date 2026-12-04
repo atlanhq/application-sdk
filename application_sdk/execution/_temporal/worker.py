@@ -1062,6 +1062,9 @@ def create_worker(
                 budget_seconds=budget_seconds,
                 attempts=attempts,
                 verify_storage=_resolve_verify_storage(app_cls),
+                one_workflow_per_connection=(
+                    None if app_cls is None else app_cls.one_workflow_per_connection
+                ),
             )
         )
         gate_activities.append(

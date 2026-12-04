@@ -945,6 +945,24 @@ an INFO line per hard app at boot. Start soft, then flip to `hard` once connecto
 `would_block` rows show the checks track real workflow failures. See the `adopt-preflight-gate`
 skill for the full adoption flow.
 
+#### One published workflow per connection
+
+Two published workflows of the same app on one connection share that connection's saved state
+and corrupt it when they save together. An app whose entrypoint keeps such state declares it:
+
+```python
+class MyMiner(App):
+    one_workflow_per_connection = {"miner": "my-miner"}  # entrypoint -> automation-engine app name
+```
+
+For a listed entrypoint the gate asks the automation engine for the connection's other published
+workflows of that app and blocks the run if there is one, naming it. Unlike the posture above this
+blocks in **every** `preflight_gate_mode`, and a failed look at the engine is retried and then
+blocks on the final attempt rather than failing open: the check guards data, not source readiness.
+It is skipped on a self-deployed runtime and for a run that names no connection. The setup
+dialog's check is not covered, since `PreflightInput` carries neither a slug nor a connection name;
+an app that wants a dialog row calls `other_published_workflows` from its handler.
+
 ### Skipping a Record on Purpose (`skip_record`)
 
 When an app decides not to emit a record — for example, a qualifiedName input is blank and would

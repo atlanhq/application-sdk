@@ -184,6 +184,9 @@ runs:
       shell: bash
       env:
         SDK_REF: ${{ inputs.application-sdk-ref }}
+        # A private dep's repo may keep large files in Git LFS (e.g. the
+        # parser jars in atlan-query-intelligence-app); the package needs none.
+        GIT_LFS_SKIP_SMUDGE: "1"
       run: |
         "${{ github.action_path }}/../connector-integration-tests/repin-application-sdk.sh"
         if ! command -v uv >/dev/null 2>&1; then

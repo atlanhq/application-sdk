@@ -906,20 +906,27 @@ def test_the_suite_runs_on_every_file_these_guards_read():
     suite, and it fails on the change that would blind it.
     """
     workflow = _REPO_ROOT / ".github" / "workflows" / "scripts-tests.yaml"
-    parsed = yaml.safe_load(workflow.read_text())
+    # Since FND-5739 sdk-gate.yaml calls the suite; its trigger is the gate's.
+    gate = yaml.safe_load(
+        (_REPO_ROOT / ".github" / "workflows" / "sdk-gate.yaml").read_text()
+    )
     # YAML 1.1 resolves a bare `on` key to the boolean True, so it is not
     # reachable under the string "on" that the file appears to spell.
-    on_block = parsed["on"] if "on" in parsed else parsed[True]
+    on_block = gate["on"] if "on" in gate else gate[True]
 
     assert "pull_request" in on_block, "the suite must run on pull_request"
     triggers = on_block["pull_request"] or {}
     for key in ("paths", "paths-ignore"):
         assert key not in triggers, (
-            f"scripts-tests.yaml declares `{key}`, so this suite no longer runs "
+            f"sdk-gate.yaml declares `{key}`, so this suite no longer runs "
             "on every PR. The call-site guards read YAML outside "
             ".github/scripts/ and would stop firing on the very edits they "
-            "exist to catch. See the header comment in that workflow."
+            "exist to catch. See the header comment in scripts-tests.yaml."
         )
+    # The call itself must not wait on the gate's path-based change detection.
+    caller = gate["jobs"]["scripts-tests"]
+    assert caller["uses"] == "./.github/workflows/scripts-tests.yaml"
+    assert "needs" not in caller and "changes" not in str(caller.get("if", ""))
 
     # And the suite it runs is the one this file lives in.
     assert "pytest .github/scripts/tests" in workflow.read_text()

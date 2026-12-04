@@ -37,16 +37,18 @@ That is the whole policy, and it is checked mechanically by
 workflow), which compares the importable surface at `HEAD` against the surface
 at the last stable `v*` tag.
 
-> **Status: required.** `Symbol Removal Check` is one of the `main` ruleset's
-> required status checks, on pull requests and in the merge queue. A PR that
-> removes an un-deprecated public name cannot merge until it restores the name
-> as a deprecated alias or declares the break (see
-> [Deliberate breaks](#deliberate-breaks)). It ran advisory from 2026-09-19
-> until FND-4653 made it required.
+> **Status: blocking, through SDK Gate.** `sdk-gate.yaml` runs
+> `Symbol Removal Check` on every pull request and merge-queue entry, and the
+> required `SDK Gate` check fails when it fails. A PR that removes an
+> un-deprecated public name cannot merge until it restores the name as a
+> deprecated alias or declares the break (see
+> [Deliberate breaks](#deliberate-breaks)). It ran advisory from 2026-09-19:
+> FND-4653 documented it as a required check but changed only the docs, so a
+> red run still did not stop a merge until FND-5739 put it under SDK Gate.
 >
-> The ruleset matches the **job** name, which the workflow keeps identical to
-> its own name. Renaming the job without updating the ruleset leaves a required
-> context that matches no check run, and that blocks every PR.
+> `.github/scripts/tests/test_required_contexts.py` holds the docs to this: it
+> fails when a doc calls a check required that neither the `main` ruleset
+> (its checked-in `REQUIRED_CONTEXTS`) nor SDK Gate blocks on.
 
 Note what the rule does *not* say. It does not say "do not remove things" — the
 SDK has to be able to shed surface. It says removal is a **two-step** operation
@@ -424,6 +426,12 @@ patch, `!` / `BREAKING CHANGE` → major). #3685's subject was a plain
 `fix(preflight):`, which is how a fleet-breaking change rode out on a minor bump
 with no changelog breaking note. A declared break relaxes the surface gate's
 blocking findings to advisory.
+
+Put the `!` in the **PR title**. This repo squash-merges with the title as the
+commit subject and a blank body, so the gate reads only the title's first line:
+on the PR, and in the merge queue, where it reads the squash commit's subject
+(the title plus ` (#N)`). A `BREAKING CHANGE:` trailer in the PR body alone does
+not declare the break.
 
 Declaring a break is a real decision with a real cost — a major bump gates every
 consumer's upgrade. Prefer the alias.

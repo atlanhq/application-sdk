@@ -15,15 +15,19 @@ Public API:
     download_file(key, local_path=...) → str | None  (streaming download)
     download_file_chunked(key, local_path=...) → str | None  (parallel range GETs for
         large files; resumable + version-pinned — prefer for GB-class objects)
-    get_file_meta(key, store=None)    → (size, e_tag) | None  (single HEAD)
+    get_file_meta(key, store=None)    → ObjectMeta(key, size, etag) | None  (single HEAD)
+    get_bytes(key, store=None)        → bytes | None  (small objects only: refuses
+        over max_bytes, 8 MiB by default; None on a miss)
+    get_json(key, store=None)         → JSON value | None  (reads what put_json wrote;
+        same cap)
     delete(key, store=None)           → bool
     exists(key, store=None)           → bool
     delete_prefix(prefix, store=None) → int  (returns count deleted)
     list_keys(prefix, suffix=...)     → list[str]
-    list_keys_with_meta(prefix, ...)  → list[(key, size, e_tag)]
+    list_keys_with_meta(prefix, ...)  → list[ObjectMeta(key, size, etag)]
     list_data_keys(prefix, ...)       → list[str]  (sidecars excluded)
-    list_data_keys_with_meta(prefix)  → list[(key, size, e_tag)]  (sidecars excluded)
-    list_data_objects(prefix, ...)    → list[DataObject]  (adds per-object has_sidecar)
+    list_data_keys_with_meta(prefix)  → deprecated; use list_data_objects
+    list_data_objects(prefix, ...)    → list[DataObject]  (ObjectMeta + has_sidecar)
     is_sidecar_key(key)               → bool  (single source of truth; SIDECAR_SUFFIX)
 
 Transfer integrity (FND-306): every upload validates what landed in the store
@@ -34,12 +38,14 @@ truncated artifact reach a parser. See ``application_sdk.storage.integrity``.
 
 Which entry point to use
 ------------------------
-Pick by what you hold and where it goes. Every row except ``put_json`` ends
-in the same primitives — ``upload_file`` / ``upload_bytes`` for writes,
-``download_file`` / ``download_file_chunked`` for reads — so integrity
-(FND-306) is the same whichever of those you call. ``put_json`` is the
-exception: a plain PUT for small configs, with no post-write size check and
-no ``.sha256`` sidecar.
+Pick by what you hold and where it goes. Every row except ``put_json``,
+``get_bytes`` and ``get_json`` ends in the same primitives — ``upload_file`` /
+``upload_bytes`` for writes, ``download_file`` / ``download_file_chunked`` for
+reads — so integrity (FND-306) is the same whichever of those you call.
+``put_json`` is a plain PUT for small configs, with no post-write size check
+and no ``.sha256`` sidecar. ``get_bytes`` and ``get_json`` are a plain GET
+into memory that does not check the ``.sha256`` sidecar, even one
+``upload_bytes`` wrote; use ``download_file`` when a read must be verified.
 
 =====================================  ============================================
 You have / want                        Use
@@ -47,6 +53,10 @@ You have / want                        Use
 Bytes in memory → one key              ``upload_bytes(key, data)``
 A JSON value → one key                 ``put_json(key, obj)`` (no readback,
                                        no sidecar)
+One small key → bytes in memory        ``get_bytes(key)`` (``None`` on a miss;
+                                       refuses over 8 MiB: not for files)
+One JSON key → a JSON value            ``get_json(key)`` (same; reads what
+                                       ``put_json`` wrote)
 A local file → one key                 ``upload_file(key, local_path=...)``
 One key → a local file                 ``download_file(key, local_path=...)``
 One GB-class key → a local file        ``download_file_chunked(key, local_path)``
@@ -105,16 +115,20 @@ from application_sdk.storage.errors import (
     StorageGatewayNoRouteError,
     StorageIntegrityError,
     StorageNotFoundError,
+    StorageObjectTooLargeError,
     StoragePermissionError,
 )
 from application_sdk.storage.factory import create_local_store, create_memory_store
 from application_sdk.storage.ops import (
     BoundStore,
+    ObjectMeta,
     delete,
     download_file,
     download_file_chunked,
     exists,
+    get_bytes,
     get_file_meta,
+    get_json,
     normalize_key,
     put_json,
     upload_bytes,
@@ -240,12 +254,15 @@ __all__ = [
     "delete_prefix",
     "exists",
     "get_file_meta",
+    "get_bytes",
+    "get_json",
     "list_keys",
     "list_keys_with_meta",
     "list_data_keys",
     "list_data_keys_with_meta",
     "list_data_objects",
     "DataObject",
+    "ObjectMeta",
     "is_sidecar_key",
     "SIDECAR_SUFFIX",
     "normalize_key",
@@ -255,6 +272,7 @@ __all__ = [
     "StorageDiskFullError",
     "StorageIntegrityError",
     "StorageNotFoundError",
+    "StorageObjectTooLargeError",
     "StoragePermissionError",
     "StorageAuthError",
     "StorageBucketRelocationError",

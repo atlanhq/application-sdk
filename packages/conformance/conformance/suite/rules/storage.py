@@ -1,4 +1,4 @@
-"""Storage-seam rule definitions (P008–P012, BLDX-1398).
+"""Storage-seam rule definitions (P008–P012, P044, P070; BLDX-1398).
 
 The SDK owns the **storage seam**: apps move bytes only through the SDK's
 abstractions, never by constructing cloud clients or object stores themselves.
@@ -396,6 +396,71 @@ RULES: tuple[RuleDefinition, ...] = (
             "customer-data-loss class and blocks, while absence in the direct flow is\n"
             "legitimate — ``persist_file_refs`` performs that transfer automatically —\n"
             "so the two shapes cannot share a tier.\n"
+        ),
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.SKILL,
+            target="migrate-storage",
+        ),
+    ),
+    RuleDefinition(
+        id="P070",
+        canonical_reference=(
+            "atlan-openapi-app app/connector.py — `download_cloud_spec` builds a "
+            "`CloudStore.from_credentials(...)` and fetches the spec with "
+            "`store.download(key=..., output_dir=...)`, which streams it to disk. It "
+            "never reads the object into memory to write it back out."
+        ),
+        scope=RuleScope.APP,
+        name="SmallObjectReadWrittenToFile",
+        tier=EnforcementTier.WARN,
+        category="storage-seam",
+        autofixable=False,
+        orthogonal_gate="tests",
+        since="0.65.0",
+        rationale=(
+            "get_bytes/get_json (application_sdk.storage) and CloudStore.get_bytes read "
+            "a whole object into memory. They are for small objects such as markers and "
+            "configs: they sit outside the transfer memory budget and do not check the "
+            ".sha256 sidecar. Writing what they return straight into a local file is a "
+            "file download done through memory. It works on a small file in tests and "
+            "fails once the object grows past the small-object cap "
+            "(StorageObjectTooLargeError, 8 MiB by default), in production. Below the "
+            "cap it still skips the integrity check that download_file performs, so "
+            "the pattern is wrong at any size (FND-5865)."
+        ),
+        short_description=(
+            "Result of get_bytes/get_json/CloudStore.get_bytes written straight to a "
+            "local file instead of download_file"
+        ),
+        full_description=(
+            "App code reads an object into memory with ``get_bytes`` / ``get_json``\n"
+            "(from ``application_sdk.storage`` or ``application_sdk.storage.ops``, or\n"
+            "the private ``ops._get_bytes``) or ``CloudStore.get_bytes``, and writes\n"
+            "the result into a local file:\n"
+            "\n"
+            "* ``<path>.write_bytes(<result>)`` (``pathlib.Path`` or ``anyio.Path``);\n"
+            "* ``<f>.write(<result>)`` on a file opened for binary write by ``open``,\n"
+            "  ``io.open``, ``<path>.open``, ``aiofiles.open`` or ``anyio.open_file``;\n"
+            "* ``json.dump(<get_json result>, <f>)`` where ``<f>`` is a file opened\n"
+            "  for writing by one of the same openers.\n"
+            "\n"
+            "The result is followed one assignment hop inside the same function\n"
+            "(``data = await get_bytes(key)`` … ``path.write_bytes(data)``), and only\n"
+            "while every binding of that name in the function is such a read.\n"
+            "Parsing the result (``json.loads(await get_bytes(key))``) or using the\n"
+            "value ``get_json`` returns is not flagged: that is what the small-object\n"
+            "readers are for.\n"
+            "\n"
+            "Download the file instead. ``download_file(key, local_path=...)`` (or\n"
+            "``download_file_chunked`` for GB-class objects) streams to disk, honours\n"
+            "the transfer memory budget and checks the ``.sha256`` sidecar. For a\n"
+            "customer bucket, ``CloudStore.download(key=..., output_dir=...)`` streams\n"
+            "the same way.\n"
+            "\n"
+            "The size of the object is not guessed: the runtime cap already covers\n"
+            "size, and this rule targets the pattern. Land as ``WARN``; suppress a\n"
+            "genuine small payload that must be materialised as-is with an inline\n"
+            "``# conformance: ignore[P070] <reason>``.\n"
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.SKILL,
