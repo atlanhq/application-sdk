@@ -43,6 +43,7 @@ from application_sdk.testing.harness.automation_engine import (
     DAGRunStatus,
     PublishedVersion,
     RunLookup,
+    RunSnapshot,
 )
 
 #: What :meth:`FakeAE.get_node_outputs` may be scripted with: one answer for
@@ -70,7 +71,8 @@ class FakeAE:
         node_outputs: What ``get_node_outputs`` answers. ``{}`` by default.
         listed: What ``probe_run_is_listed`` answers.
         run_lookup: What ``find_run_created_since`` answers.
-        run_ids: What ``list_run_ids`` answers. Empty by default.
+        snapshot: What ``snapshot_runs`` answers. No runs, and no ``Date``, by
+            default.
         workflow_slugs: What ``list_workflow_slugs`` answers for a description.
             Empty by default.
         all_workflow_slugs: What ``list_workflow_slugs`` answers with no
@@ -91,7 +93,7 @@ class FakeAE:
         node_outputs: NodeOutputs | None = None,
         listed: bool | None = None,
         run_lookup: RunLookup | None = None,
-        run_ids: frozenset[str] | None = frozenset(),
+        snapshot: RunSnapshot | None = RunSnapshot(run_ids=frozenset()),
         workflow_slugs: list[str] | None = None,
         all_workflow_slugs: list[str] | None = None,
         errors: dict[str, BaseException] | None = None,
@@ -103,7 +105,7 @@ class FakeAE:
         self._node_outputs: NodeOutputs = {} if node_outputs is None else node_outputs
         self._listed = listed
         self._run_lookup = RunLookup() if run_lookup is None else run_lookup
-        self._run_ids = run_ids
+        self._snapshot = snapshot
         self._workflow_slugs: list[str] | None = (
             [] if workflow_slugs is None else workflow_slugs
         )
@@ -243,9 +245,9 @@ class FakeAE:
         self._record("find_run_created_since", locals())
         return self._run_lookup
 
-    async def list_run_ids(self, slug: str) -> frozenset[str] | None:
-        self._record("list_run_ids", locals())
-        return self._run_ids
+    async def snapshot_runs(self, slug: str) -> RunSnapshot | None:
+        self._record("snapshot_runs", locals())
+        return self._snapshot
 
     async def list_workflow_slugs(
         self, *, description: str | None = None, max_pages: int = 10

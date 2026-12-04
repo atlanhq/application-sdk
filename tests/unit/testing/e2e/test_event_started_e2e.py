@@ -33,7 +33,11 @@ from application_sdk.testing.e2e.event_started import (
 )
 from application_sdk.testing.e2e.tenant_pool import TENANT_POOL_ENV
 from application_sdk.testing.harness.automation_engine import AEClient, DAGRunResult
-from application_sdk.testing.harness.automation_engine.retry import RunLookup
+from application_sdk.testing.harness.automation_engine._response import AEResponse
+from application_sdk.testing.harness.automation_engine.retry import (
+    RunLookup,
+    RunSnapshot,
+)
 from application_sdk.testing.harness.automation_engine.wire import PublishedVersion
 from application_sdk.testing.harness.bridge import run_sync
 from tests.unit.testing._ae_fakes import FakeAE, failed, stalled, succeeded
@@ -314,7 +318,7 @@ async def test_submit_sends_then_adopts_the_run_created_since() -> None:
     harness = _EventSuite()
     fake = _FakeAE(
         run_lookup=RunLookup(run_id="run-from-event", conclusive=True),
-        run_ids=frozenset({"run-before-the-send"}),
+        snapshot=RunSnapshot(run_ids=frozenset({"run-before-the-send"})),
     )
     harness._ae = fake  # type: ignore[assignment]
 
@@ -324,7 +328,7 @@ async def test_submit_sends_then_adopts_the_run_created_since() -> None:
     assert run_id == "run-from-event"
     assert len(harness.sent_at) == 1
     # Nothing is submitted: the only AE calls are reads.
-    assert fake.methods == ["list_run_ids", "find_run_created_since"]
+    assert fake.methods == ["snapshot_runs", "find_run_created_since"]
     (call,) = fake.calls_to("find_run_created_since")
     assert call["slug"] == _SLUG
     assert call["timeout_seconds"] == 120
@@ -337,10 +341,26 @@ async def test_submit_sends_then_adopts_the_run_created_since() -> None:
     assert before <= call["since"] <= harness.sent_at[0]
 
 
+async def test_the_send_floor_is_read_off_the_tenants_clock() -> None:
+    # The runner's clock is an hour off; the floor follows the tenant's Date.
+    tenant_now = datetime.now(UTC) - timedelta(hours=1)
+    harness = _EventSuite()
+    fake = _FakeAE(
+        run_lookup=RunLookup(run_id="run-from-event", conclusive=True),
+        snapshot=RunSnapshot(run_ids=frozenset(), server_time=tenant_now),
+    )
+    harness._ae = fake  # type: ignore[assignment]
+
+    await harness._submit({}, slug=_SLUG)
+
+    (call,) = fake.calls_to("find_run_created_since")
+    assert tenant_now <= call["since"] <= tenant_now + timedelta(seconds=5)
+
+
 async def test_submit_still_looks_when_the_snapshot_was_unreadable() -> None:
     harness = _EventSuite()
     fake = _FakeAE(
-        run_lookup=RunLookup(run_id="run-from-event", conclusive=True), run_ids=None
+        run_lookup=RunLookup(run_id="run-from-event", conclusive=True), snapshot=None
     )
     harness._ae = fake  # type: ignore[assignment]
 
@@ -356,10 +376,11 @@ class _OneLook(_EventSuite):
     event_run_timeout_seconds = 0
 
 
-def _runs(*rows: tuple[str, datetime]) -> tuple[int, dict[str, Any]]:
-    return 200, {
-        "data": [{"guid": guid, "created_at": at.isoformat()} for guid, at in rows]
-    }
+def _runs(*rows: tuple[str, datetime]) -> AEResponse:
+    return AEResponse(
+        200,
+        {"data": [{"guid": guid, "created_at": at.isoformat()} for guid, at in rows]},
+    )
 
 
 async def test_a_run_created_before_the_send_is_never_adopted() -> None:
@@ -398,6 +419,20 @@ async def test_the_events_own_run_is_adopted_through_the_real_client() -> None:
     after = _runs(("run-from-event", now + timedelta(seconds=40)), listed_before)
 
     with patch.object(ae, "_request", side_effect=[_runs(listed_before), after]):
+        assert await harness._submit({}, slug=_SLUG) == "run-from-event"
+
+
+async def test_a_runner_clock_ahead_of_the_tenant_still_finds_the_events_run() -> None:
+    """Through the real AE client. Red with the runner's clock as the floor:
+    the event's run is stamped by a tenant clock a minute behind the runner."""
+    harness = _OneLook()
+    ae = AEClient("https://test.example.invalid", "test-token")
+    harness._ae = ae  # type: ignore[assignment]
+    tenant_now = datetime.now(UTC) - timedelta(seconds=60)
+    snapshot = AEResponse(200, {"data": []}, server_time=tenant_now)
+    after = _runs(("run-from-event", tenant_now + timedelta(seconds=2)))
+
+    with patch.object(ae, "_request", side_effect=[snapshot, after]):
         assert await harness._submit({}, slug=_SLUG) == "run-from-event"
 
 
@@ -701,7 +736,7 @@ def test_with_no_run_listed_nothing_is_polled_and_the_effect_decides() -> None:
     assert fake.methods == [
         "slug_resolves",
         "get_published_version",
-        "list_run_ids",
+        "snapshot_runs",
         "find_run_created_since",
     ]
     assert outcome.ae_result.run_id == ""

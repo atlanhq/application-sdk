@@ -184,6 +184,23 @@ class RunLookup:
 
 
 @dataclass(frozen=True)
+class RunSnapshot:
+    """The runs AE listed under a slug at one instant, and that instant.
+
+    Taken just before an action, so what the action starts can be told apart
+    from what already existed: by id, and by a time floor read off the tenant's
+    own clock rather than the runner's.
+    """
+
+    run_ids: frozenset[str]
+    """The ids AE listed, newest page only."""
+
+    server_time: datetime | None = None
+    """The tenant's clock when AE answered (its ``Date`` header), or ``None``
+    when the response carried none."""
+
+
+@dataclass(frozen=True)
 class WriteRecovery:
     """What a follow-up read learned about a write whose response was lost.
 

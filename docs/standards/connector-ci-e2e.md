@@ -58,6 +58,9 @@ and teardown described below.
   workflow Local Marketplace manages under a near-matching slug.
 - Only a run created after the send, and not listed just before it, is
   adopted. A run the trigger started earlier is never taken for the event's.
+  "After the send" is measured on the tenant's clock (the `Date` header of
+  AE's pre-send run listing), the same clock that stamps the run, so a CI
+  runner whose clock is off cannot hide the event's run.
 - The trigger workflow belongs to the tenant, not the run. On a dedicated topic
   the adopted run is the suite's own and is graded like a submitted one. On a
   shared topic such as `ATLAS_ENTITIES` or a CDC topic, other writes fire the

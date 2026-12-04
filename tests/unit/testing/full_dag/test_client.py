@@ -23,6 +23,7 @@ from application_sdk.testing.full_dag.client import (
     DAGRunStatus,
 )
 from application_sdk.testing.harness._poll import fake_clock
+from application_sdk.testing.harness.automation_engine._response import AEResponse
 from tests.unit.testing._atlas_fakes import FakeSearchResult, fake_atlas
 
 
@@ -48,27 +49,29 @@ def _make_client(monkeypatch: pytest.MonkeyPatch, responses: list[tuple[int, Any
 def test_submit_workflow_extracts_run_id_from_top_level(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client, _ = _make_client(monkeypatch, [(200, {"run_id": "abc-123"})])
+    client, _ = _make_client(monkeypatch, [AEResponse(200, {"run_id": "abc-123"})])
     assert client.submit_workflow({"any": "payload"}) == "abc-123"
 
 
 def test_submit_workflow_extracts_run_id_from_nested_data(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client, _ = _make_client(monkeypatch, [(200, {"data": {"run_id": "nested-xyz"}})])
+    client, _ = _make_client(
+        monkeypatch, [AEResponse(200, {"data": {"run_id": "nested-xyz"}})]
+    )
     assert client.submit_workflow({}) == "nested-xyz"
 
 
 def test_submit_workflow_raises_on_missing_run_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    client, _ = _make_client(monkeypatch, [(200, {"data": {}})])
+    client, _ = _make_client(monkeypatch, [AEResponse(200, {"data": {}})])
     with pytest.raises(AtlanApiResponseInvariantError, match="no run_id"):
         client.submit_workflow({})
 
 
 def test_submit_workflow_raises_on_http_error(monkeypatch: pytest.MonkeyPatch) -> None:
-    client, _ = _make_client(monkeypatch, [(401, "Unauthorized")])
+    client, _ = _make_client(monkeypatch, [AEResponse(401, "Unauthorized")])
     with pytest.raises(AtlanApiHttpError, match="HTTP 401"):
         client.submit_workflow({})
 
@@ -77,7 +80,7 @@ def test_get_native_status_parses_dag_nodes(monkeypatch: pytest.MonkeyPatch) -> 
     client, _ = _make_client(
         monkeypatch,
         [
-            (
+            AEResponse(
                 200,
                 {
                     "status": "Running",
@@ -120,7 +123,7 @@ def test_unknown_status_strings_treated_as_pending(
     client, _ = _make_client(
         monkeypatch,
         [
-            (
+            AEResponse(
                 200,
                 {
                     "status": "MysteryStatus",
@@ -140,9 +143,9 @@ def test_poll_native_status_returns_on_terminal(
     client, queue = _make_client(
         monkeypatch,
         [
-            (200, {"status": "Running", "dag_nodes": {}}),
-            (200, {"status": "Running", "dag_nodes": {}}),
-            (
+            AEResponse(200, {"status": "Running", "dag_nodes": {}}),
+            AEResponse(200, {"status": "Running", "dag_nodes": {}}),
+            AEResponse(
                 200,
                 {
                     "status": "Succeeded",
@@ -166,9 +169,9 @@ def test_poll_native_status_returns_last_observation_on_timeout(
         monkeypatch,
         # interval=1, timeout=3 → we'll fire 3 polls (elapsed=0,1,2) all Running
         [
-            (200, {"status": "Running", "dag_nodes": {}}),
-            (200, {"status": "Running", "dag_nodes": {}}),
-            (200, {"status": "Running", "dag_nodes": {}}),
+            AEResponse(200, {"status": "Running", "dag_nodes": {}}),
+            AEResponse(200, {"status": "Running", "dag_nodes": {}}),
+            AEResponse(200, {"status": "Running", "dag_nodes": {}}),
         ],
     )
     with fake_clock():

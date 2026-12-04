@@ -88,8 +88,9 @@ from __future__ import annotations
 
 import difflib
 import re
+import time
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any, ClassVar
 
 import httpx
@@ -107,6 +108,7 @@ from application_sdk.testing.e2e.base import BaseE2ETest, FullDAGOutcome, Resolv
 from application_sdk.testing.harness.automation_engine import (
     DAGRunResult,
     DAGRunStatus,
+    RunSnapshot,
 )
 from application_sdk.testing.harness.bridge import run_sync
 
@@ -152,6 +154,30 @@ def _trigger_workflow_slug(app_name: str, entrypoint: str) -> str:
     if len(name) > _SLUG_MAX_LENGTH:
         name = name[:_SLUG_MAX_LENGTH].rstrip("-.")
     return name or "default"
+
+
+def _send_floor(snapshot: RunSnapshot | None, answered_at: float) -> datetime:
+    """The instant of the send, on the tenant's clock when it is known.
+
+    Args:
+        snapshot: The pre-send run listing, carrying the tenant's ``Date``.
+        answered_at: :func:`time.monotonic` when that listing came back.
+
+    Returns:
+        The snapshot's ``Date`` advanced by the runner-measured time since it
+        came back; the runner's own clock when there is no ``Date`` to use.
+        ``Date`` has whole-second resolution, so this floor can be up to a
+        second early, which the snapshot's ids cover.
+    """
+    if snapshot is None:
+        return datetime.now(UTC)
+    if snapshot.server_time is None:
+        logger.warning(
+            "AE's run listing carried no Date header; using the runner's clock "
+            "for the send floor, so runner-vs-tenant clock skew applies"
+        )
+        return datetime.now(UTC)
+    return snapshot.server_time + timedelta(seconds=time.monotonic() - answered_at)
 
 
 class EventStartedE2ETest(BaseE2ETest):
@@ -470,9 +496,15 @@ class EventStartedE2ETest(BaseE2ETest):
         never be taken for the event's. Two guards, since neither holds alone:
         the runs AE lists just before the send are excluded by id, and the time
         floor is the send itself, with none of the clock-skew allowance a
-        per-leg slug gets. A runner clock ahead of the tenant's can then miss
-        the event's run, which fails loudly, where an allowance would let an
-        earlier run pass the suite.
+        per-leg slug gets.
+
+        The floor is read off the tenant's clock, not the runner's: the
+        snapshot's ``Date`` header, plus the time the runner measured between
+        that answer and the send. A run's ``created_at`` comes from the same
+        clock, so a runner clock that is off cannot hide the event's run. Only
+        when the snapshot carried no ``Date`` does the runner's clock stand in,
+        and then a runner ahead of the tenant can miss the event's run, which
+        fails loudly rather than adopting an earlier one.
 
         Returns:
             The id of the newest run under *slug* created since the send and not
@@ -485,14 +517,15 @@ class EventStartedE2ETest(BaseE2ETest):
                 ``adopted_run_is_own`` is True.
         """
         del payload
-        earlier = await self._ae.list_run_ids(slug)
-        if earlier is None:
+        snapshot = await self._ae.snapshot_runs(slug)
+        answered_at = time.monotonic()
+        if snapshot is None:
             logger.warning(
                 "Could not list the runs of %s before the send; only the time "
                 "floor keeps an earlier run from being adopted",
                 slug,
             )
-        since = datetime.now(UTC)
+        since = _send_floor(snapshot, answered_at)
         logger.info(
             "Sending the event for %s; then waiting up to %ds for a run of %s",
             type(self).__name__,
@@ -506,7 +539,7 @@ class EventStartedE2ETest(BaseE2ETest):
             timeout_seconds=self.event_run_timeout_seconds,
             interval_seconds=self.event_run_poll_seconds,
             clock_skew_seconds=0,
-            exclude_run_ids=earlier or frozenset(),
+            exclude_run_ids=snapshot.run_ids if snapshot else frozenset(),
         )
         if lookup.run_id is not None:
             return lookup.run_id

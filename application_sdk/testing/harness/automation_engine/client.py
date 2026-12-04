@@ -73,10 +73,15 @@ from application_sdk.testing.harness.automation_engine._errors import (
     NoWorkerOnTaskQueueError,
     RequestDelivery,
 )
+from application_sdk.testing.harness.automation_engine._response import (
+    AEResponse,
+    parse_http_date,
+)
 from application_sdk.testing.harness.automation_engine.retry import (
     MAX_RETRY_AFTER_SECONDS,
     RETRY_AFTER_BUDGET_SECONDS,
     RunLookup,
+    RunSnapshot,
     WriteRecovery,
     classify_delivery,
     is_already_active_run,
@@ -522,8 +527,11 @@ class AEClient:
         body: dict[str, Any] | None = None,
         timeout: int = _HTTP_TIMEOUT,
         retry_network_errors: bool = True,
-    ) -> tuple[int, dict[str, Any] | str]:
-        """HTTP request returning ``(status_code, parsed_body_or_text)``.
+    ) -> AEResponse:
+        """HTTP request returning an :class:`AEResponse`.
+
+        The response carries the parsed body (or raw text when the body is not
+        JSON) and the tenant's clock from its ``Date`` header.
 
         A 4xx/5xx is a real response, not a failure: it is returned to the
         caller so the caller's status-based retry/handling applies. Only a
@@ -562,14 +570,23 @@ class AEClient:
                     timeout=httpx.Timeout(timeout),
                 )
                 raw = resp.content
+                server_time = parse_http_date(resp.headers.get("date"))
                 try:
-                    return resp.status_code, orjson.loads(raw)
+                    return AEResponse(
+                        status=resp.status_code,
+                        body=orjson.loads(raw),
+                        server_time=server_time,
+                    )
                 except orjson.JSONDecodeError:
                     logger.warning(
                         "Response body is not JSON; returning raw text",
                         exc_info=True,
                     )
-                    return resp.status_code, raw.decode(errors="replace")
+                    return AEResponse(
+                        status=resp.status_code,
+                        body=raw.decode(errors="replace"),
+                        server_time=server_time,
+                    )
             except (httpx.TransportError, OSError) as e:
                 # Transport-layer error — common on multi-minute polls over a
                 # VPN/loft tunnel, and on CI runners whose node-local egress
@@ -626,12 +643,12 @@ class AEClient:
         mutate_before_retry: Callable[[dict[str, Any] | None], None] | None = None,
         retry_network_errors: bool = True,
         recover_ambiguous: Callable[[], Awaitable[WriteRecovery]] | None = None,
-    ) -> tuple[int, dict[str, Any] | str]:
-        """POST *path* with unified timeout + retry, returning ``(status, body)``.
+    ) -> AEResponse:
+        """POST *path* with unified timeout + retry, returning an :class:`AEResponse`.
 
         Centralises the _SUBMIT_TIMEOUT budget, TimeoutError/OSError retry,
         and HTTP-status-based retry that every AE write endpoint shares.
-        The caller inspects the returned ``(status, body)`` to extract the
+        The caller inspects the returned response to extract the
         expected value or raise an endpoint-specific error.
 
         Args:
@@ -679,19 +696,20 @@ class AEClient:
                 consulted for a genuinely ambiguous failure: a connect-phase
                 one needs no read, and an idempotent caller needs no proof.
         """
-        last: tuple[int, dict[str, Any] | str] = (0, {})
+        last = AEResponse(status=0, body={})
         # Seconds spent waiting *beyond* the fixed gap because the origin asked
         # for longer. Bounds the total honoured backoff across the whole call.
         honoured_seconds = 0
         for attempt in range(1, total_attempts + 1):
             try:
-                status, resp_body = await self._request(
+                response = await self._request(
                     "POST",
                     path,
                     body=body,
                     timeout=_SUBMIT_TIMEOUT,
                     retry_network_errors=retry_network_errors,
                 )
+                status, resp_body = response.status, response.body
             except (TimeoutError, OSError, AtlanApiTimeoutError) as exc:
                 # Only _request classifies delivery; a bare TimeoutError/OSError
                 # reaching here (a patched _request in tests, or a caller that
@@ -717,7 +735,7 @@ class AEClient:
                             attempt,
                             total_attempts,
                         )
-                        return 200, recovered.body
+                        return AEResponse(status=200, body=recovered.body)
                     if recovered.proven_absent:
                         delivery = RequestDelivery.NOT_APPLIED
                 # A request the origin never received, or never acted on, is
@@ -765,7 +783,7 @@ class AEClient:
                     operation=path,
                     delivery=delivery,
                 ) from exc
-            last = (status, resp_body)
+            last = response
             is_retry = retryable(status, resp_body)
             if not is_retry and status < 300:
                 if attempt > 1:
@@ -828,7 +846,7 @@ class AEClient:
         Returns:
             The workflow slug (used by subsequent version + submit calls).
         """
-        status, body = await self._post_with_retry(
+        response = await self._post_with_retry(
             "/automation/api/v1/workflows",
             body={"name": name, "description": description},
             total_attempts=retries + 1,
@@ -836,6 +854,7 @@ class AEClient:
             retryable=lambda s, b: s >= 500,
             op_name="create_workflow",
         )
+        status, body = response.status, response.body
         if status < 300 and isinstance(body, dict):
             data = body.get("data") if isinstance(body.get("data"), dict) else body
             slug = data.get("slug") if isinstance(data, dict) else None
@@ -892,7 +911,8 @@ class AEClient:
             "/versions?page=0&page_size=1"
         )
         try:
-            status, body = await self._request("GET", path)
+            response = await self._request("GET", path)
+            status, body = response.status, response.body
         except AppError:
             logger.warning(
                 "slug-resolution read for %s did not get through; whether AE "
@@ -1018,7 +1038,7 @@ class AEClient:
             The version number assigned by AE (typically a Unix
             timestamp, but treat as opaque int).
         """
-        status, body = await self._post_with_retry(
+        response = await self._post_with_retry(
             f"/automation/api/v1/workflows/{slug}/versions",
             body=version_payload,
             total_attempts=retries + 1,
@@ -1026,6 +1046,7 @@ class AEClient:
             retryable=lambda s, b: s == 404 or s >= 500,
             op_name="create_version",
         )
+        status, body = response.status, response.body
         if status < 300 and isinstance(body, dict):
             data = body.get("data") if isinstance(body.get("data"), dict) else body
             version = data.get("version") if isinstance(data, dict) else None
@@ -1054,7 +1075,7 @@ class AEClient:
         ``retries`` means retries — see :meth:`create_version` for why the four
         AE writes were normalised onto ``retries + 1`` (FND-240).
         """
-        status, body = await self._post_with_retry(
+        response = await self._post_with_retry(
             f"/automation/api/v1/workflows/{slug}/versions/{version}/publish",
             total_attempts=retries + 1,
             sleep_seconds=retry_sleep_seconds,
@@ -1063,6 +1084,7 @@ class AEClient:
             ),
             op_name="publish_version",
         )
+        status, body = response.status, response.body
         if status < 300 and isinstance(body, dict) and body.get("status") == "success":
             return
         raise AtlanApiHttpError(
@@ -1102,7 +1124,8 @@ class AEClient:
             "?is_published=true&page=0&page_size=1"
         )
         try:
-            status, body = await self._request("GET", path)
+            response = await self._request("GET", path)
+            status, body = response.status, response.body
         except AppError:
             logger.warning(
                 "published-version read for slug %s did not get through; which "
@@ -1264,7 +1287,8 @@ class AEClient:
             label=f"an AE run under slug '{slug}' created since {floor.isoformat()}",
         ):
             try:
-                status, body = await self._request("GET", path)
+                response = await self._request("GET", path)
+                status, body = response.status, response.body
             except AppError:
                 # The reconcile read is itself best-effort: a tenant that
                 # cannot answer it leaves the submit exactly as ambiguous as
@@ -1307,8 +1331,8 @@ class AEClient:
             )
         return RunLookup(conclusive=answered)
 
-    async def list_run_ids(self, slug: str) -> frozenset[str] | None:
-        """Ids of the newest runs AE lists under *slug*; ``None`` if it did not answer.
+    async def snapshot_runs(self, slug: str) -> RunSnapshot | None:
+        """The newest runs AE lists under *slug*, and the tenant's clock at the read.
 
         One read of ``GET /automation/api/v1/runs``, the listing
         :meth:`find_run_created_since` polls, so a caller can take a snapshot
@@ -1319,8 +1343,8 @@ class AEClient:
         Never raises for a failed read; a failure answers ``None``.
 
         Returns:
-            The listed run ids, possibly empty, or ``None`` when the read did
-            not get through.
+            The listed run ids (possibly none) with the response's ``Date``, or
+            ``None`` when the read did not get through.
         """
         path = (
             f"/automation/api/v1/runs?workflow_slug={quote(slug, safe='')}"
@@ -1328,30 +1352,30 @@ class AEClient:
             "&include_test_runs=true&include_system=true"
         )
         try:
-            status, body = await self._request("GET", path)
+            response = await self._request("GET", path)
         except AppError:
             logger.warning(
                 "run listing for slug %s did not get through", slug, exc_info=True
             )
             return None
-        if status >= 300 or not isinstance(body, dict):
+        body = response.body
+        if response.status >= 300 or not isinstance(body, dict):
             logger.warning(
                 "run listing for slug %s returned HTTP %d\nresponse=%r",
                 slug,
-                status,
+                response.status,
                 body,
             )
             return None
         rows = body.get("data")
-        if not isinstance(rows, list):
-            return frozenset()
-        return frozenset(
+        run_ids = frozenset(
             run_id
-            for row in rows
+            for row in (rows if isinstance(rows, list) else ())
             if isinstance(row, dict)
             for run_id in (row.get("guid") or row.get("run_id"),)
             if isinstance(run_id, str) and run_id
         )
+        return RunSnapshot(run_ids=run_ids, server_time=response.server_time)
 
     async def list_workflow_slugs(
         self,
@@ -1384,7 +1408,8 @@ class AEClient:
                 f"&page_size={_WORKFLOW_SCAN_PAGE_SIZE}&include_system=true"
             )
             try:
-                status, body = await self._request("GET", path)
+                response = await self._request("GET", path)
+                status, body = response.status, response.body
             except AppError:
                 logger.warning(
                     "workflow listing page %d did not get through", page, exc_info=True
@@ -1439,7 +1464,8 @@ class AEClient:
             "&include_test_runs=true&include_system=true"
         )
         try:
-            status, body = await self._request("GET", path)
+            response = await self._request("GET", path)
+            status, body = response.status, response.body
         except AppError:
             logger.warning(
                 "AE-listing probe for slug %s did not get through; whether a "
@@ -1513,7 +1539,8 @@ class AEClient:
         """
         path = f"/automation/api/v1/runs/{quote(run_id, safe='')}/terminate"
         try:
-            status, body = await self._request("POST", path)
+            response = await self._request("POST", path)
+            status, body = response.status, response.body
         except AppError:
             logger.warning(
                 "e2e cleanup: terminate for AE run %s did not get through; the "
@@ -1648,7 +1675,7 @@ class AEClient:
                 proven_absent=lookup.conclusive and _RESUBMIT_WHEN_AE_REPORTS_NO_RUN
             )
 
-        status, body = await self._post_with_retry(
+        response = await self._post_with_retry(
             "/api/service/package-workflows?submit=true",
             body=payload,
             total_attempts=retries + 1,
@@ -1672,6 +1699,7 @@ class AEClient:
             # one, an ambiguous timeout stays terminal as it always was.
             recover_ambiguous=_recover_from_ae if slug else None,
         )
+        status, body = response.status, response.body
         if is_already_active_run(status, body):
             raise AtlanAEWorkflowAlreadyActiveError(
                 message=(
@@ -1880,7 +1908,7 @@ class AEClient:
                 proven_absent=lookup.conclusive and _RESUBMIT_WHEN_AE_REPORTS_NO_RUN
             )
 
-        status, body = await self._post_with_retry(
+        response = await self._post_with_retry(
             f"/automation/api/v1/workflows/{quote(slug, safe='')}/submit",
             # Both fields default server-side, so an empty body would be
             # accepted — stated anyway because a test run is a different thing
@@ -1897,6 +1925,7 @@ class AEClient:
             retry_network_errors=False,
             recover_ambiguous=_recover_from_ae,
         )
+        status, body = response.status, response.body
         if is_already_active_run(status, body):
             raise AtlanAEWorkflowAlreadyActiveError(
                 message=(
@@ -1948,11 +1977,12 @@ class AEClient:
         :class:`~application_sdk.testing.harness.automation_engine.wire.DAGRunResult`
         so callers don't have to memorize the wire shape.
         """
-        status, body = await self._request(
+        response = await self._request(
             "GET",
             f"/api/service/package-workflows/native-status/{run_id}"
             "?execution_mode=automation-engine",
         )
+        status, body = response.status, response.body
         if status >= 300 or not isinstance(body, dict):
             raise AtlanApiHttpError(
                 message=f"native-status failed: HTTP {status}\nresponse={body!r}",
@@ -2000,9 +2030,10 @@ class AEClient:
                 in for "could not read": a caller grading the outputs must be
                 able to tell the two apart.
         """
-        status, body = await self._request(
+        response = await self._request(
             "GET", f"/automation/api/v1/runs/{quote(run_id, safe='')}"
         )
+        status, body = response.status, response.body
         target = f"GET /automation/api/v1/runs/{{run_id}} HTTP {status}"
         if status >= 300 or not isinstance(body, dict):
             raise AtlanApiHttpError(
