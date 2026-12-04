@@ -180,7 +180,12 @@ class TestPins:
             if "check_pyright_baseline.py" in s.get("run", "")
         ]
         assert '--base-sha "$BASE_SHA"' in step["run"]
-        assert step["env"]["BASE_SHA"] == "${{ github.event.pull_request.base.sha }}"
+        # A merge-queue entry has no pull_request payload; its base is
+        # merge_group.base_sha (the job is a required context, FND-5739).
+        assert step["env"]["BASE_SHA"] == (
+            "${{ github.event.pull_request.base.sha"
+            " || github.event.merge_group.base_sha }}"
+        )
 
 
 class TestBuildConfig:

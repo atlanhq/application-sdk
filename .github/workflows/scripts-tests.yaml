@@ -29,11 +29,14 @@ name: CI script tests
 # the change it was written to catch. The suite is a sub-minute pytest run, so
 # running it unconditionally is cheaper than getting that list wrong.
 #
-# Both jobs conclude on every PR (no path filter), so both can be required
-# checks on the `main` ruleset without the always-concluding-gate wrapper that
-# path-filtered ones need (see sdk-gate.yaml). Required contexts (FND-4245):
-#   * "pytest .github/scripts/tests"
-#   * "pyright .github/scripts"
+# Called by sdk-gate.yaml (FND-5739), on every PR to main and every merge-queue
+# entry, with no path filter. The gate's required `SDK Gate` check fails when any of
+# its jobs fails, so the suite blocks a merge without its own ruleset context. It
+# was a standalone `pull_request` workflow until then, and nothing required it
+# (FND-4245 meant to). Its check runs are named
+# "CI script tests / pytest .github/scripts/tests",
+# "CI script tests / pyright .github/scripts" and
+# "CI script tests / test module size".
 #
 # The pyright job exists because [tool.pyright] excludes .github/**, so the
 # pre-commit pyright hook never sees these scripts. It holds pyright's findings
@@ -42,14 +45,12 @@ name: CI script tests
 # (unlocked slack). See docs/standards/ci.md.
 
 on:
-  pull_request:
+  # Only through sdk-gate.yaml, whose concurrency group cancels a superseded
+  # PR run. The `github` context (event, head_ref, base SHAs) is the caller's.
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: scripts-tests-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   pytest:
@@ -82,7 +83,7 @@ jobs:
       # --base-sha also fails a PR that raises the baseline to fit a new one.
       - name: Check ANN401 against the base revision's baseline
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: uv run --frozen python .github/scripts/check_ann401_baseline.py --base-sha "$BASE_SHA"
 
       # Over-limit functions (C901 / PLR0915) in application_sdk are named in a
@@ -90,7 +91,7 @@ jobs:
       # adds a function to the baseline instead of splitting it.
       - name: Check function size against the base revision's baseline
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: uv run --frozen python .github/scripts/check_complexity_baseline.py --base-sha "$BASE_SHA"
 
   # The module-size guard, again, with no bump-version skip (FND-5877). The
@@ -135,5 +136,5 @@ jobs:
       # cannot add a finding and raise the baseline to match in one change.
       - name: Check pyright findings against the baseline
         env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: uv run --frozen --extra workflows python .github/scripts/check_pyright_baseline.py --base-sha "$BASE_SHA"

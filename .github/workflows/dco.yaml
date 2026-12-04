@@ -19,25 +19,26 @@ name: DCO
 # visible `.github/workflows` change for the reviewer, and a fork's runs wait
 # for a maintainer to approve them first.
 #
-# Runs on every PR (no path filter) so it can be a required check. The exempt
-# authors and `merge_group` pass in a step that needs no checkout. The
-# association list must equal EXEMPT_ASSOCIATIONS in the script (a test holds
-# them equal). On `merge_group` it passes without re-checking: the queue only
-# admits a PR whose required checks passed on its head.
+# Called by sdk-gate.yaml (FND-5739) on every PR and merge-queue entry, with no
+# path filter. The gate's required `SDK Gate` check fails when this job fails,
+# so a missing sign-off blocks the merge. The `github` context it reads (event
+# name, PR author association, base SHA) is the caller's, which is a
+# `pull_request` or `merge_group` event.
+#
+# The exempt authors and `merge_group` pass in a step that needs no checkout.
+# The association list must equal EXEMPT_ASSOCIATIONS in the script (a test
+# holds them equal). On `merge_group` it passes without re-checking: the queue
+# only admits a PR whose `SDK Gate` passed on its head, and that run included
+# this check.
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened]
-    branches: [main]
-  merge_group:
+  # Only through sdk-gate.yaml (pull_request to main and merge_group), whose
+  # concurrency group cancels a superseded PR run.
+  workflow_call:
 
 permissions:
   contents: read
   pull-requests: read
-
-concurrency:
-  group: dco-${{ github.event.pull_request.number || github.sha }}
-  cancel-in-progress: true
 
 jobs:
   dco:

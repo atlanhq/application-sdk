@@ -312,12 +312,18 @@ def test_non_pull_request_event_fails(
 
 
 def test_workflow_uses_pull_request_not_target_and_read_only_token() -> None:
+    # Called only by sdk-gate.yaml (FND-5739), so the events are the gate's.
     workflow = load_workflow("dco.yaml")
-    events = triggers(workflow)
+    assert list(triggers(workflow)) == ["workflow_call"]
+    assert set(workflow["permissions"].values()) == {"read"}
+    gate = load_workflow("sdk-gate.yaml")
+    events = triggers(gate)
     assert "pull_request" in events
     assert "merge_group" in events
     assert "pull_request_target" not in events
-    assert set(workflow["permissions"].values()) == {"read"}
+    caller = job(gate, "dco")
+    assert caller["uses"] == "./.github/workflows/dco.yaml"
+    assert set(caller["permissions"].values()) == {"read"}
 
 
 def _dco_job() -> Doc:
