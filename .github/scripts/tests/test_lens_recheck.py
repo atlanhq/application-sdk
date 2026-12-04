@@ -35,6 +35,7 @@ from _lens_support import (
     _verdict,
     _ws,
     cfg_for,
+    decide,
     decode_state,
     fake_github,
     response,
@@ -46,9 +47,7 @@ from lens import findings as findings_mod
 from lens import prompts as prompts_mod
 from lens import review as review_mod
 from lens.config import Config
-from lens.event import (
-    decide,
-)
+from lens.event import RECHECK_USAGE
 from lens.findings import Finding, PRState
 from lens.github import GitHub
 from lens.identity import IDENTITY
@@ -368,7 +367,7 @@ def test_the_cli_routes_recheck_without_a_review_round(
     assert (
         cli.main([*argv, "--event-path", _event_file(tmp_path, "/lens recheck")]) == 0
     )
-    assert _CliGitHub.comments == [f"lens: {cli.USAGE_ERRORS[1]}"]
+    assert _CliGitHub.comments == [f"lens: {RECHECK_USAGE}"]
     assert _CliGitHub.reactions == ["confused"]
 
 

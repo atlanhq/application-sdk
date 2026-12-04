@@ -23,6 +23,7 @@ from _lens_support import (
     _review_script,
     _ws,
     cfg_for,
+    decide,
     decode_state,
     fake_github,
     response,
@@ -35,7 +36,6 @@ from lens import findings as findings_mod
 from lens import review as review_mod
 from lens.event import (
     LENS_USAGE,
-    decide,
 )
 from lens.findings import PRState
 from lens.github import GitHub

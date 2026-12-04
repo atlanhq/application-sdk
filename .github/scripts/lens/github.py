@@ -14,6 +14,8 @@ import urllib.parse
 import urllib.request
 from typing import Any, cast
 
+from reviewer_core.typed import EMPTY
+
 API = "https://api.github.com"
 DEFAULT_BOT_LOGIN = "atlan-app-fleet[bot]"
 
@@ -130,6 +132,19 @@ class GitHub:
         if isinstance(data, dict) and data.get("encoding") == "base64":
             return base64.b64decode(data["content"]).decode("utf-8", "replace")
         return None
+
+    def can_push(self, login: str) -> bool:
+        """Whether `login` holds Write, Maintain or Admin on this repository,
+        read live from the collaborator-permission API.
+
+        `user.permissions.push` is true exactly for those roles and for a
+        custom role built on Write; Read and Triage are false. A reply without
+        the field reads as no access. A failed call raises GitHubError and the
+        caller refuses: authorisation never fails open."""
+        q = urllib.parse.quote(login, safe="")
+        data = self._call("GET", f"/repos/{self.repo}/collaborators/{q}/permission")
+        perms = ((data or EMPTY).get("user") or EMPTY).get("permissions") or EMPTY
+        return perms.get("push") is True
 
     def repo_visibility(self, owner_repo: str) -> str | None:
         """Another repository's `visibility` (public | private | internal) as the
