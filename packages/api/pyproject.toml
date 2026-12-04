@@ -30,7 +30,7 @@ dependencies = [
     "python-multipart>=0.0.26",
     # application_sdk.errors maps httpx failures onto the error leaves
     # (errors/http.py); same pin as the SDK's core dependency.
-    "httpx>=0.27.0,<0.29.0",
+    "httpx>=0.29.0,<1",
     # application_sdk/common/ssl_utils.py imports certifi; the host installs
     # this wheel without the SDK, so it needs the SDK's published floor too.
     "certifi>=2026.10.19",  # GHSA-6q48-6c7w-9gw2
@@ -44,13 +44,13 @@ dependencies = [
 # helpers declares the extra, exactly as it does on the worker.
 sql = [
     "sqlalchemy[asyncio]>=2.0.42,<3.0.0",
-    "httpx>=0.27.0,<0.29.0",
+    "httpx>=0.29.0,<1",
     "python-dotenv>=1.2.2,<2.0.0",  # CVE-2026-28684
 ]
 pandas = ["pandas>=2.2.3,<4.0.0"]
 aws = [
     "boto3>=1.38.6,<2.0.0",
-    "httpx>=0.27.0,<0.29.0",
+    "httpx>=0.29.0,<1",
     "python-dotenv>=1.2.2,<2.0.0",  # CVE-2026-28684
 ]
 # The config and file routes' object store (handler/object_routes.py builds it
@@ -61,7 +61,7 @@ obstore = ["obstore>=0.12.0,<0.13.0"]
 # only inside ConnectionRef's Atlas conversion helpers, which the host never
 # calls. Declared so those function-level imports are an extra's, as on the worker.
 pyatlan = [
-    "pyatlan>=11.9.0,<12",
+    "pyatlan>=11.10.0,<12",
     # pyatlan 11.5.0 already requires authlib~=1.9.1 on Python >=3.10. Published
     # here too so a resolver that ignores requires-python cannot pick pyatlan's
     # py3.9 authlib branch for this wheel.
