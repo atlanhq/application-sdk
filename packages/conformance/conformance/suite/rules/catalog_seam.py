@@ -138,7 +138,7 @@ RULES: tuple[RuleDefinition, ...] = (
             "order comes from the app's own source metadata, or its position in\n"
             "``children``.  When a caller would otherwise copy JoeStar logic (the\n"
             "connector alias table), the logic belongs behind the public interface as a\n"
-            "proper argument (``joestar.partials.create_partial(..., connector=\"sybase\")``\n"
+            'proper argument (``joestar.partials.create_partial(..., connector="sybase")``\n'
             "stamps ``connectorName`` ``sap-ase`` itself).  Never copy an internal into\n"
             "the app.\n"
             "\n"
