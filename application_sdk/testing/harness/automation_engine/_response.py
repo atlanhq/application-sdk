@@ -12,7 +12,7 @@ __all__ = ["AEResponse", "parse_http_date"]
 
 @dataclass(frozen=True, slots=True)
 class AEResponse:
-    """What AE answered: the status, the body and the tenant's clock.
+    """What AE answered: the status, the body and the server's clock.
 
     A 4xx/5xx is a real answer, not a failure, so it is an ``AEResponse`` too.
     Only a transport failure raises.
@@ -25,11 +25,11 @@ class AEResponse:
     """The parsed JSON body, or the raw text when the body is not JSON."""
 
     server_time: datetime | None = None
-    """The response's ``Date`` header, in UTC: the tenant's clock when it
-    answered, to the second. ``None`` when the header is absent or unparseable.
-    A caller comparing against timestamps AE wrote (a run's ``created_at``)
-    uses this instead of the runner's clock, so the two sides of the
-    comparison come from the same place."""
+    """The response's ``Date`` header, in UTC, to the second: the server side's
+    clock when it answered. On a tenant's public host the header arrives through
+    Cloudflare. ``None`` when the header is absent or unparseable. A caller
+    comparing against timestamps AE wrote (a run's ``created_at``) uses this
+    instead of the runner's clock, whose offset nothing bounds."""
 
 
 def parse_http_date(raw: str | None) -> datetime | None:

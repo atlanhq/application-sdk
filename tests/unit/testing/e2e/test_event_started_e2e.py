@@ -20,6 +20,7 @@ from application_sdk.testing.e2e._errors import (
     DAGProgressStalledError,
     EventGatewayRejectedError,
     EventRunNotStartedError,
+    EventSendFloorUnknownError,
     EventStoreExpectationsUnsupportedError,
     EventTriggerNotInstalledError,
     HarnessMethodNotImplementedError,
@@ -315,14 +316,16 @@ async def test_a_system_app_suite_without_store_expectations_bootstraps() -> Non
 
 
 async def test_submit_sends_then_adopts_the_run_created_since() -> None:
+    before = datetime.now(UTC)
     harness = _EventSuite()
     fake = _FakeAE(
         run_lookup=RunLookup(run_id="run-from-event", conclusive=True),
-        snapshot=RunSnapshot(run_ids=frozenset({"run-before-the-send"})),
+        snapshot=RunSnapshot(
+            run_ids=frozenset({"run-before-the-send"}), server_time=datetime.now(UTC)
+        ),
     )
     harness._ae = fake  # type: ignore[assignment]
 
-    before = datetime.now(UTC)
     run_id = await harness._submit({"envelope": "unused"}, slug=_SLUG)
 
     assert run_id == "run-from-event"
@@ -357,17 +360,28 @@ async def test_the_send_floor_is_read_off_the_tenants_clock() -> None:
     assert tenant_now <= call["since"] <= tenant_now + timedelta(seconds=5)
 
 
-async def test_submit_still_looks_when_the_snapshot_was_unreadable() -> None:
+@pytest.mark.parametrize(
+    ("snapshot", "says"),
+    [
+        (None, "could not be read"),
+        (RunSnapshot(run_ids=frozenset()), "carried no Date header"),
+    ],
+)
+async def test_no_send_floor_fails_before_the_event_is_sent(
+    snapshot: RunSnapshot | None, says: str
+) -> None:
+    # Never the runner's clock in its place: the event is not sent at all.
     harness = _EventSuite()
     fake = _FakeAE(
-        run_lookup=RunLookup(run_id="run-from-event", conclusive=True), snapshot=None
+        run_lookup=RunLookup(run_id="run-from-event", conclusive=True),
+        snapshot=snapshot,
     )
     harness._ae = fake  # type: ignore[assignment]
 
-    assert await harness._submit({}, slug=_SLUG) == "run-from-event"
-    (call,) = fake.calls_to("find_run_created_since")
-    assert call["exclude_run_ids"] == frozenset()
-    assert call["clock_skew_seconds"] == 0
+    with pytest.raises(EventSendFloorUnknownError, match=says):
+        await harness._submit({}, slug=_SLUG)
+    assert harness.sent_at == []
+    assert "find_run_created_since" not in fake.methods
 
 
 class _OneLook(_EventSuite):
@@ -380,6 +394,7 @@ def _runs(*rows: tuple[str, datetime]) -> AEResponse:
     return AEResponse(
         200,
         {"data": [{"guid": guid, "created_at": at.isoformat()} for guid, at in rows]},
+        server_time=datetime.now(UTC),
     )
 
 

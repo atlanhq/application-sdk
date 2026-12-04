@@ -90,7 +90,7 @@ import difflib
 import re
 import time
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any, ClassVar
 
 import httpx
@@ -100,6 +100,7 @@ from application_sdk.testing.e2e._errors import (
     DAGProgressStalledError,
     EventGatewayRejectedError,
     EventRunNotStartedError,
+    EventSendFloorUnknownError,
     EventStoreExpectationsUnsupportedError,
     EventTriggerNotInstalledError,
     HarnessMethodNotImplementedError,
@@ -156,28 +157,47 @@ def _trigger_workflow_slug(app_name: str, entrypoint: str) -> str:
     return name or "default"
 
 
-def _send_floor(snapshot: RunSnapshot | None, answered_at: float) -> datetime:
-    """The instant of the send, on the tenant's clock when it is known.
+def _send_floor(
+    slug: str, snapshot: RunSnapshot | None, answered_at: float
+) -> tuple[datetime, frozenset[str]]:
+    """The instant of the send, on the server's clock, and the runs before it.
 
     Args:
-        snapshot: The pre-send run listing, carrying the tenant's ``Date``.
+        slug: The trigger workflow, for the error message.
+        snapshot: The pre-send run listing, carrying the response's ``Date``.
         answered_at: :func:`time.monotonic` when that listing came back.
 
     Returns:
         The snapshot's ``Date`` advanced by the runner-measured time since it
-        came back; the runner's own clock when there is no ``Date`` to use.
-        ``Date`` has whole-second resolution, so this floor can be up to a
-        second early, which the snapshot's ids cover.
+        came back, and the ids the snapshot listed. ``Date`` has whole-second
+        resolution, so this floor can be up to a second early, which those ids
+        cover.
+
+    Raises:
+        EventSendFloorUnknownError: The listing could not be read, or carried no
+            ``Date``. The runner's clock is never used in its place: a runner
+            clock that is off would hide the event's run or admit an earlier one.
     """
     if snapshot is None:
-        return datetime.now(UTC)
-    if snapshot.server_time is None:
-        logger.warning(
-            "AE's run listing carried no Date header; using the runner's clock "
-            "for the send floor, so runner-vs-tenant clock skew applies"
+        raise EventSendFloorUnknownError(
+            message=(
+                f"AE's run listing for '{slug}' could not be read before the "
+                "send, so the runs that already existed are unknown. The event "
+                "was not sent."
+            ),
+            resource=slug,
         )
-        return datetime.now(UTC)
-    return snapshot.server_time + timedelta(seconds=time.monotonic() - answered_at)
+    if snapshot.server_time is None:
+        raise EventSendFloorUnknownError(
+            message=(
+                f"AE's run listing for '{slug}' carried no Date header, so the "
+                "send cannot be placed on the server's clock. The event was not "
+                "sent."
+            ),
+            resource=slug,
+        )
+    floor = snapshot.server_time + timedelta(seconds=time.monotonic() - answered_at)
+    return floor, snapshot.run_ids
 
 
 class EventStartedE2ETest(BaseE2ETest):
@@ -498,13 +518,13 @@ class EventStartedE2ETest(BaseE2ETest):
         floor is the send itself, with none of the clock-skew allowance a
         per-leg slug gets.
 
-        The floor is read off the tenant's clock, not the runner's: the
+        The floor is read off the server's clock, not the runner's: the
         snapshot's ``Date`` header, plus the time the runner measured between
-        that answer and the send. A run's ``created_at`` comes from the same
-        clock, so a runner clock that is off cannot hide the event's run. Only
-        when the snapshot carried no ``Date`` does the runner's clock stand in,
-        and then a runner ahead of the tenant can miss the event's run, which
-        fails loudly rather than adopting an earlier one.
+        that answer and the send. On the tenant path that header arrives through
+        Cloudflare (uncached), so it is the server side's clock, NTP-kept like
+        the one that stamps a run's ``created_at``. A runner clock that is off
+        cannot hide the event's run. A listing that cannot be read, or carries
+        no ``Date``, fails before the send.
 
         Returns:
             The id of the newest run under *slug* created since the send and not
@@ -513,19 +533,15 @@ class EventStartedE2ETest(BaseE2ETest):
             so the effect decides.
 
         Raises:
+            EventSendFloorUnknownError: The pre-send listing, or its ``Date``,
+                could not be read. Raised before the event is sent.
             EventRunNotStartedError: No such run appeared in the budget, and
                 ``adopted_run_is_own`` is True.
         """
         del payload
         snapshot = await self._ae.snapshot_runs(slug)
         answered_at = time.monotonic()
-        if snapshot is None:
-            logger.warning(
-                "Could not list the runs of %s before the send; only the time "
-                "floor keeps an earlier run from being adopted",
-                slug,
-            )
-        since = _send_floor(snapshot, answered_at)
+        since, listed_before = _send_floor(slug, snapshot, answered_at)
         logger.info(
             "Sending the event for %s; then waiting up to %ds for a run of %s",
             type(self).__name__,
@@ -539,7 +555,7 @@ class EventStartedE2ETest(BaseE2ETest):
             timeout_seconds=self.event_run_timeout_seconds,
             interval_seconds=self.event_run_poll_seconds,
             clock_skew_seconds=0,
-            exclude_run_ids=snapshot.run_ids if snapshot else frozenset(),
+            exclude_run_ids=listed_before,
         )
         if lookup.run_id is not None:
             return lookup.run_id

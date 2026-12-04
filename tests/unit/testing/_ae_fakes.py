@@ -32,7 +32,7 @@ private ``_node`` / ``_succeeded`` / ``_result`` helpers that built the same
 from __future__ import annotations
 
 from collections.abc import Callable, Collection
-from datetime import datetime
+from datetime import UTC, datetime
 from typing import Any
 
 from application_sdk.testing.harness.automation_engine import (
@@ -45,6 +45,13 @@ from application_sdk.testing.harness.automation_engine import (
     RunLookup,
     RunSnapshot,
 )
+
+
+class _Now:
+    """``snapshot_runs``'s default answer: no runs, dated when it is read."""
+
+
+_NOW = _Now()
 
 #: What :meth:`FakeAE.get_node_outputs` may be scripted with: one answer for
 #: every read, an error to raise, or a function of ``(run_id, node_id)``.
@@ -71,8 +78,8 @@ class FakeAE:
         node_outputs: What ``get_node_outputs`` answers. ``{}`` by default.
         listed: What ``probe_run_is_listed`` answers.
         run_lookup: What ``find_run_created_since`` answers.
-        snapshot: What ``snapshot_runs`` answers. No runs, and no ``Date``, by
-            default.
+        snapshot: What ``snapshot_runs`` answers. By default no runs, with a
+            ``Date`` of the moment it is read.
         workflow_slugs: What ``list_workflow_slugs`` answers for a description.
             Empty by default.
         all_workflow_slugs: What ``list_workflow_slugs`` answers with no
@@ -93,7 +100,7 @@ class FakeAE:
         node_outputs: NodeOutputs | None = None,
         listed: bool | None = None,
         run_lookup: RunLookup | None = None,
-        snapshot: RunSnapshot | None = RunSnapshot(run_ids=frozenset()),
+        snapshot: RunSnapshot | None | _Now = _NOW,
         workflow_slugs: list[str] | None = None,
         all_workflow_slugs: list[str] | None = None,
         errors: dict[str, BaseException] | None = None,
@@ -247,6 +254,8 @@ class FakeAE:
 
     async def snapshot_runs(self, slug: str) -> RunSnapshot | None:
         self._record("snapshot_runs", locals())
+        if isinstance(self._snapshot, _Now):
+            return RunSnapshot(run_ids=frozenset(), server_time=datetime.now(UTC))
         return self._snapshot
 
     async def list_workflow_slugs(

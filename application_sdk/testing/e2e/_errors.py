@@ -43,6 +43,7 @@ from application_sdk.testing.harness.automation_engine._errors import (
 __all__ = [
     "EventGatewayRejectedError",
     "EventRunNotStartedError",
+    "EventSendFloorUnknownError",
     "EventStoreExpectationsUnsupportedError",
     "EventTriggerNotInstalledError",
     "AdminRoleNotResolvedError",
@@ -401,6 +402,22 @@ class EventRunNotStartedError(PreconditionError, AssertionError):
 
     code: ClassVar[str] = "PRECONDITION_EVENT_RUN_NOT_STARTED"
     expected_state: str | None = "AE created a run of the trigger workflow"
+    component: str | None = "e2e_harness_event_started"
+
+
+@dataclass(kw_only=True)
+class EventSendFloorUnknownError(PreconditionError):
+    """The harness could not read AE's run listing, or its ``Date``, before the send.
+
+    Both are needed to tell the event's run from one that already existed: the
+    listed ids, and a time floor on the server's clock rather than the runner's.
+    Raised before the event is sent. Not a verdict on the app.
+    """
+
+    code: ClassVar[str] = "PRECONDITION_EVENT_SEND_FLOOR_UNKNOWN"
+    expected_state: str | None = (
+        "AE's run listing answers 2xx with a Date response header"
+    )
     component: str | None = "e2e_harness_event_started"
 
 

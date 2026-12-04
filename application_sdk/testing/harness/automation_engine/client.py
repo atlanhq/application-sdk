@@ -531,7 +531,7 @@ class AEClient:
         """HTTP request returning an :class:`AEResponse`.
 
         The response carries the parsed body (or raw text when the body is not
-        JSON) and the tenant's clock from its ``Date`` header.
+        JSON) and the server's clock from its ``Date`` header.
 
         A 4xx/5xx is a real response, not a failure: it is returned to the
         caller so the caller's status-based retry/handling applies. Only a
@@ -1332,7 +1332,7 @@ class AEClient:
         return RunLookup(conclusive=answered)
 
     async def snapshot_runs(self, slug: str) -> RunSnapshot | None:
-        """The newest runs AE lists under *slug*, and the tenant's clock at the read.
+        """The newest runs AE lists under *slug*, and the server's clock at the read.
 
         One read of ``GET /automation/api/v1/runs``, the listing
         :meth:`find_run_created_since` polls, so a caller can take a snapshot
