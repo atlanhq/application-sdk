@@ -622,6 +622,25 @@ def test_read_sql_files_case_sensitivity():
         assert result == expected_result
 
 
+def test_read_sql_files_strips_only_the_extension(tmp_path: Path) -> None:
+    """Only the trailing ``.sql`` is removed, so a ``.sql`` earlier in the name
+    neither changes the key nor lets one file overwrite another's query."""
+    (tmp_path / "fetch_views.sql").write_text("SELECT generic", encoding="utf-8")
+    (tmp_path / "mssql").mkdir()
+    (tmp_path / "mssql" / "fetch.sql_views.sql").write_text(
+        "SELECT mssql", encoding="utf-8"
+    )
+    (tmp_path / "extract_table.sqlserver.sql").write_text(
+        "SELECT sqlserver", encoding="utf-8"
+    )
+
+    assert read_sql_files(str(tmp_path)) == {
+        "FETCH_VIEWS": "SELECT generic",
+        "FETCH.SQL_VIEWS": "SELECT mssql",
+        "EXTRACT_TABLE.SQLSERVER": "SELECT sqlserver",
+    }
+
+
 class TestParseFilterInput:
     """Test the parse_filter_input function with various inputs."""
 
