@@ -76,9 +76,12 @@ its identity is the authorisation; the role check is skipped for it alone.
 `/gate-check force`, `/e2e`, any other bot, any other App, and every request
 when no trusted App is configured stay refused. The verdict path is unchanged.
 
-The dispatch alone is made as the fleet GitHub App (``DISPATCH_TOKEN``, minted
-by the caller for this one repository with `actions: write` only); every other
-call uses the job's GITHUB_TOKEN. GitHub starts no workflow from an event
+The dispatch and the `gate-check` request status are made as the fleet GitHub
+App (``DISPATCH_TOKEN``, minted by the caller for this one repository with
+`actions: write` and `statuses: write` only); every other call uses the job's
+GITHUB_TOKEN. The request is the App's because the verdict driver and Release
+Gate trust only the App's `gate-check` rows (FND-5707): any workflow a PR branch
+adds can post as github-actions[bot]. GitHub starts no workflow from an event
 GITHUB_TOKEN caused, so a run it dispatched never fires the `workflow_run` that
 settles `/gate-check` (FND-3934). Without the App token `/gate-check` is
 refused rather than left pending forever; `/e2e` still runs, since its verdict
@@ -614,7 +617,7 @@ def _refusal(request: Request, pr: PullRequest) -> Plan | None:
 
 # ── GitHub I/O ─────────────────────────────────────────────────────────────
 
-GhFn = Callable[[list], subprocess.CompletedProcess]
+GhFn = Callable[[list[str]], subprocess.CompletedProcess[str]]
 
 
 #: The process runner behind :func:`gh`. A module attribute so a test can
@@ -660,14 +663,15 @@ class GitHub:
     ) -> None:
         self.repo = repo
         self._run = run
-        #: Only the dispatch may use a different identity (FND-3934): GitHub
-        #: starts no `workflow_run` from a run GITHUB_TOKEN dispatched, so the
-        #: `/gate-check` verdict callback needs the dispatch made as an App.
+        #: Only the dispatch and the `gate-check` statuses use the App identity.
+        #: The dispatch (FND-3934): GitHub starts no `workflow_run` from a run
+        #: GITHUB_TOKEN dispatched, so the verdict callback needs an App
+        #: dispatch. The statuses (FND-5707): only the App's are trusted.
         self._dispatch_run = dispatch_run or run
         self.dispatches_as_app = dispatch_run is not None
 
-    def _json(self, args: list):
-        result = self._run(["api", *args])
+    def _json(self, args: list[str], run: GhFn | None = None):
+        result = (run or self._run)(["api", *args])
         if result.returncode != 0:
             raise GitHubError(f"gh api {' '.join(args)}: {result.stderr.strip()}")
         return json.loads(result.stdout or "null")
@@ -787,11 +791,11 @@ class GitHub:
             rows.extend((page or {}).get(key) or [])
         return rows
 
-    def post(self, path: str, fields: dict) -> None:
+    def post(self, path: str, fields: dict[str, str], run: GhFn | None = None) -> None:
         args = ["-X", "POST", path]
         for key, value in fields.items():
             args += ["-f", f"{key}={value}"]
-        self._json(args)
+        self._json(args, run)
 
     def dispatch(self, workflow: str, ref: str, inputs: dict) -> None:
         args = [
@@ -818,6 +822,22 @@ class GitHub:
                 "description": description[:140],
                 "target_url": url,
             },
+        )
+
+    def app_status(
+        self, sha: str, context: str, state: str, description: str, url: str
+    ) -> None:
+        """``status`` posted as the App ``dispatch_run`` holds (FND-5707): the
+        `gate-check` request and verdict, which only the App's rows count for."""
+        self.post(
+            f"repos/{self.repo}/statuses/{sha}",
+            {
+                "context": context,
+                "state": state,
+                "description": description[:140],
+                "target_url": url,
+            },
+            self._dispatch_run,
         )
 
     def comment(self, pr: int, body: str) -> None:
@@ -919,7 +939,7 @@ def run_dispatch(github: GitHub, request: Request, run_url: str) -> Plan:
         # The pending status goes up first so a gate reading it never sees a
         # window where the run exists but the commit says nothing.
         for context, description in plan.pending_status:
-            github.status(pr.head_sha, context, "pending", description, run_url)
+            github.app_status(pr.head_sha, context, "pending", description, run_url)
         try:
             for d in plan.dispatches:
                 github.dispatch(d.workflow, pr.head_ref, d.inputs)
@@ -927,7 +947,7 @@ def run_dispatch(github: GitHub, request: Request, run_url: str) -> Plan:
             # A pending status nothing will ever settle would hold Release Gate
             # at "still running" forever; say it failed to start instead.
             for context, _ in plan.pending_status:
-                github.status(
+                github.app_status(
                     pr.head_sha,
                     context,
                     "error",
