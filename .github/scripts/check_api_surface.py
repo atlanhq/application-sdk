@@ -46,7 +46,10 @@ PROVIDED_BY = {
     "pydantic_core": "pydantic",
     "starlette": "fastapi",
     "dotenv": "python_dotenv",
-    "opentelemetry": "opentelemetry_sdk",
+    # opentelemetry.metrics / .trace / ._logs ship in opentelemetry-api, the
+    # distribution the api package declares (FND-5913); the SDK half is never
+    # imported from an api file.
+    "opentelemetry": "opentelemetry_api",
     "certifi": "httpx",
     "botocore": "boto3",
     "pyatlan_v9": "pyatlan",
