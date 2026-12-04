@@ -20,7 +20,7 @@ from application_sdk.storage.batch import (
 )
 from application_sdk.storage.errors import StorageError
 from application_sdk.storage.factory import create_local_store
-from application_sdk.storage.ops import _get_bytes, _put
+from application_sdk.storage.ops import ObjectMeta, _get_bytes, _put
 
 
 def _list_with_phantom(phantom: str):
@@ -717,7 +717,9 @@ class TestDownloadPrefix:
         with (
             patch(
                 "application_sdk.storage.batch.list_keys_with_meta",
-                new=AsyncMock(return_value=[("safe/../../canary.txt", 10, None)]),
+                new=AsyncMock(
+                    return_value=[ObjectMeta("safe/../../canary.txt", 10, None)]
+                ),
             ),
             pytest.raises(StorageError, match="Path traversal"),
         ):
