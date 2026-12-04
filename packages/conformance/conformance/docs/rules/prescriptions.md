@@ -5,7 +5,7 @@
 
 # Prescription Rules (P-series)
 
-**63 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_name_alignment` (P025), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
+**64 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_name_alignment` (P025), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -86,6 +86,7 @@ reassigned.
 | [P070](#p070) | `SmallObjectReadWrittenToFile` | `warn` | `app` | `storage-seam` | — | 0.65.0 |
 | [P071](#p071) | `CatalogLookupOutsideJoeStar` | `warn` | `app` | `catalog-seam` | — | 0.65.0 |
 | [P072](#p072) | `JoeStarInternalImport` | `warn` | `app` | `catalog-seam` | — | 0.65.0 |
+| [P073](#p073) | `ConnectionCacheReference` | `warn` | `app` | `catalog-seam` | — | 0.65.0 |
 
 ---
 
@@ -3810,5 +3811,45 @@ JoeStar's own source (any file under a `joestar` directory) is not scanned.  Att
 access to an internal (`catalog.resolver`) cannot be seen statically and is not flagged.
 
 Stays `WARN`.
+
+---
+
+## P073 — `ConnectionCacheReference` {#p073}
+
+**Tier:** `warn` · **Scope:** `app` · **Category:** `catalog-seam` · **Autofixable:** — · **Since:** 0.65.0
+
+> Reference to the connection cache's object-store location (connection-cache/ or concache/)
+
+**Rationale:** The connection cache is being retired. An app that names its object-store location, even
+only to list keys or read connection names or IDs, still depends on it; the reference
+finds every such app so each can move to JoeStar and to its own configuration.
+
+### What correct looks like
+
+- **Compliant example:** atlan-metabase-app app/credentials.py — takes the connection's identity from the
+  credential and workflow input it is given and never names the connection cache or its
+  object-store keys.
+- **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
+
+The app names the connection cache in object storage, whether or not it reads the file.
+Fires on a string or f-string (static parts, joined by `+`) that:
+
+* contains `connection-cache/` or `concache/`;
+* is exactly `"connection-cache"` or `"concache"` (a key or prefix constant such as
+  `CONNECTION_CACHE_ROOT`);
+* ends in `.sqlite` in a file that also names `connection-cache` (a cache key built from
+  parts).
+
+No reader import is needed: listing keys, building keys and checking existence all
+count.  Reported once per string.  Silent on docstrings, prose that says "connection
+cache" without a path, `.sqlite` in a file that never names the cache, JoeStar's own
+source (any file under a `joestar` directory) and tests.
+
+The cache is being retired: resolve assets through JoeStar (`joestar.CatalogBuilder` /
+`Catalog`), and take connection names or IDs from the app's own configuration or inputs,
+not from the cache's keys.
+
+Stays `WARN`: an accepted exception is recorded with `# conformance: ignore[P073]
+<reason>` and stays visible in SARIF.
 
 ---
