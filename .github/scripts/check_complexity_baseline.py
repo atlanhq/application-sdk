@@ -43,7 +43,7 @@ rules cannot match an emptied baseline, while a fully paid-down tree can.
 
 Usage:
     python .github/scripts/check_complexity_baseline.py                  # check (local)
-    python .github/scripts/check_complexity_baseline.py --base-sha SHA   # check (CI)
+    python .github/scripts/check_complexity_baseline.py --base-sha SHA   # check vs a base (CI: $COMPLEXITY_BASELINE_BASE_SHA)
     python .github/scripts/check_complexity_baseline.py --update         # lock in a reduction
 """
 
@@ -52,6 +52,7 @@ from __future__ import annotations
 import argparse
 import ast
 import json
+import os
 import sys
 import tempfile
 from collections import Counter
@@ -75,6 +76,11 @@ from _baseline_gate import (
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BASELINE_REL = ".github/scripts/complexity_baseline.json"
+#: Read when ``--base-sha`` is not given, so the pre-commit hook (whose arguments
+#: are fixed) is still held to the base revision's baseline in CI's required
+#: ``Pre-commit Checks`` job. Empty (a push to main, a local run) means no base
+#: comparison.
+BASE_SHA_ENV = "COMPLEXITY_BASELINE_BASE_SHA"
 SOURCE_DIR = "application_sdk"
 RULES = ("C901", "PLR0915")
 #: ruff's defaults, passed explicitly: ``--isolated`` reads no config, and a
@@ -439,7 +445,10 @@ def main(
     )
     parser.add_argument(
         "--base-sha",
-        help="base revision whose baseline this PR's baseline may not exceed",
+        help=(
+            "base revision whose baseline this PR's baseline may not exceed "
+            f"(default: ${BASE_SHA_ENV}, when set and non-empty)"
+        ),
     )
     args = parser.parse_args(argv)
 
@@ -472,8 +481,11 @@ def main(
         return 0
 
     failed = False
-    if args.base_sha is not None:
-        failed = check_base(args.base_sha, baseline, git, measure_tree)
+    base_sha: str | None = args.base_sha
+    if base_sha is None:
+        base_sha = os.environ.get(BASE_SHA_ENV) or None
+    if base_sha is not None:
+        failed = check_base(base_sha, baseline, git, measure_tree)
     print(
         f"C901/PLR0915 in {SOURCE_DIR}/: {sum(_entries(actual).values())} findings "
         f"(baseline {sum(_entries(baseline).values())})"

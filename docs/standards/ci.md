@@ -169,8 +169,10 @@ guards exist to catch. Don't add one; a sub-minute suite is cheaper than that
 failure mode. `sdk-gate.yaml` calls the workflow on every PR and merge-queue
 entry, independent of its path-based change detection, and the required
 `SDK Gate` check fails when either job (`pytest .github/scripts/tests` or
-`pyright .github/scripts`) fails (FND-5739). Neither job is a ruleset context of
-its own, so renaming one needs no ruleset change.
+`test module size`) fails (FND-5739). Neither job is a ruleset context of
+its own, so renaming one needs no ruleset change. The shrink-only baselines
+below do not run in this workflow: their pre-commit hooks run in the required
+`Pre-commit Checks` job, the one CI run of each (FND-5740).
 
 One guard here reads SDK source rather than YAML: `test_mutation_smoke.py`
 checks that every entry in `.github/scripts/mutation_smoke_seams.json` still
@@ -184,16 +186,16 @@ it. What the seams are and how to add one: `docs/standards/testing.md`
 ## pyright on `.github/scripts`: a baseline that only shrinks
 
 `[tool.pyright]` excludes `.github/**`, so the pre-commit pyright hook (the
-SDK-tree check below) never sees the CI scripts. The `pyright .github/scripts` job runs
-`.github/scripts/check_pyright_baseline.py`, which runs pyright over
+SDK-tree check below) never sees the CI scripts. The `pyright-scripts-baseline`
+pre-commit hook runs `.github/scripts/check_pyright_baseline.py`, which runs pyright over
 `.github/scripts` with the repo's own pyright settings (minus the exclude,
 pinned to Linux and the `requires-python` floor) and compares the result,
 per file and per rule, with `.github/scripts/pyright_baseline.json`:
 
 - **A count above the baseline fails.** Fix the new finding.
 - **A count below the baseline also fails.** You fixed something: lock it in.
-- **A baseline count above the base revision's fails.** CI passes
-  `--base-sha` (the PR's base), so raising the baseline with `--update` to make
+- **A baseline count above the base revision's fails.** CI passes the PR's
+  base (`PYRIGHT_BASELINE_BASE_SHA`, see below), so raising the baseline with `--update` to make
   room for a new finding does not get past the check. Two exceptions are handled
   explicitly: a renamed file carries its counts to the new path, and a PR that
   changes the pinned pyright version (recorded as `pyright_version` in the
@@ -300,8 +302,9 @@ baselines above:
 - **A count below the baseline also fails.** Lock the improvement in with
   `--update`.
 - **A baseline count above the base revision's fails.** The
-  `CI script tests` job passes `--base-sha`; a file renamed in the PR keeps its
-  base count. A base with no baseline file is measured on its own tree instead.
+  `Pre-commit Checks` job sets `ANN401_BASELINE_BASE_SHA` to the PR's (or merge
+  group's) base, which the check reads when `--base-sha` is not given; a file
+  renamed in the PR keeps its base count. A base with no baseline file is measured on its own tree instead.
 
 ```bash
 uv run --frozen python .github/scripts/check_ann401_baseline.py           # check
@@ -341,8 +344,9 @@ and `.github/scripts/check_complexity_baseline.py` holds the tree to it:
 - **A baseline function no longer over a limit also fails.** Lock the
   improvement in with `--update`. `--update` refuses to add a function unless
   given `--allow-increase`, and the base check below still catches that.
-- **A baseline entry the base revision lacks fails.** The `CI script tests` job
-  passes `--base-sha`. An entry matches the base's in the same file. A module
+- **A baseline entry the base revision lacks fails.** The `Pre-commit Checks`
+  job sets `COMPLEXITY_BASELINE_BASE_SHA` to the PR's (or merge group's) base,
+  which the check reads when `--base-sha` is not given. An entry matches the base's in the same file. A module
   split that moves an over-limit function unchanged passes: a base entry
   carries to another file only when its own file no longer defines a function
   of that name and the function's AST (formatting and comments aside) is
