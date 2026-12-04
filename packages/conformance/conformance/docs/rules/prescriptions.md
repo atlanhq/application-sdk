@@ -3801,11 +3801,14 @@ SEQ_NULL`, `from joestar import snapshot`, `from joestar.profiles import
 CONNECTOR_ALIASES`, `import joestar.resolver`).  The public interface is
 `joestar.__all__` — `Catalog`, `CatalogBuilder`, `CatalogScope`, `fetch_snapshot`,
 `Hit`, `Miss`, `MissReason`, `Outcome`, `LookupCounts`, `ROUTINE_TYPES`, `fold` —
-imported from `joestar`, and the `joestar.partials` module.  The interface does not grow
-to fit a caller: change the caller instead.  The lookups an internal offers are public
-on `Catalog` (`exact`, `children`, `Hit.name`); the connections a catalog covers are the
-ones the app scoped it to; a column's order comes from the app's own source metadata, or
-its position in `children`.
+imported from `joestar`, and the `joestar.partials` module.  Do not duplicate JoeStar's
+rules in a caller. Prefer the existing public interface: the lookups an internal offers
+are public on `Catalog` (`exact`, `children`, `Hit.name`); the connections a catalog
+covers are the ones the app scoped it to; a column's order comes from the app's own
+source metadata, or its position in `children`.  When a caller would otherwise copy
+JoeStar logic (the connector alias table), the logic belongs behind the public interface
+as a proper argument (`joestar.partials.create_partial(..., connector="sybase")` stamps
+`connectorName` `sap-ase` itself).  Never copy an internal into the app.
 
 JoeStar's own source (any file under a `joestar` directory) is not scanned.  Attribute
 access to an internal (`catalog.resolver`) cannot be seen statically and is not flagged.
