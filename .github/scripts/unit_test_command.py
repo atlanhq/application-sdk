@@ -168,7 +168,9 @@ def build_command(
 
     # SIGALRM interrupts the hung test and the worker carries on. Windows has
     # no SIGALRM, so it gets the thread method, which dumps every stack and
-    # kills the xdist worker; xdist reports the test failed and starts another.
+    # kills the xdist worker. The root addopts' --max-worker-restart=0 then
+    # ends the run with the test named as crashed: a replaced worker hangs
+    # --dist loadgroup until the job's timeout on pytest-xdist 3.8.0 (FND-5898).
     argv += [
         f"--timeout={TEST_TIMEOUT_SECONDS}",
         f"--timeout-method={'thread' if windows else 'signal'}",
