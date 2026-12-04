@@ -68,6 +68,11 @@ def _proc_table_ps() -> tuple[dict[int, int], set[int], set[int]]:
 
     ``ps -E`` appends each process's environment to its command line. Only the
     pid is read from those lines; the environment is never printed.
+
+    macOS hides the environment of its own system binaries (``/bin/sleep``,
+    ``/bin/sh``), so an orphaned one carries the token unseen and only the
+    parent-pid walk can find it. The Linux scan, which is what CI runs, has no
+    such gap. Locally a leak of that shape can pass; in CI it fails.
     """
     token = f"{MARKER}={os.environ.get(MARKER, '')}"
     listing = subprocess.Popen(
