@@ -83,6 +83,12 @@ __all__ = [
 
 _CODE_PATTERN = re.compile(r"^[A-Z][A-Z0-9_]*$")
 
+#: Every reason class defined so far, by the top-level package that defines it
+#: (``app`` for a connector app, ``application_sdk`` for the SDK's own). Filled
+#: by :meth:`LineageReason.__init_subclass__`; read by
+#: :meth:`ReasonRegistry.for_package`.
+_DECLARED: dict[str, list[type[LineageReason]]] = {}
+
 
 class ReasonCategory(StrEnum):
     """Why lineage is missing. Frozen at twelve.
@@ -167,7 +173,11 @@ class LineageReason:
             "do not instantiate it"
         )
 
-    def __init_subclass__(cls, **kwargs: object) -> None:
+    def __init_subclass__(cls, register: bool = True, **kwargs: object) -> None:
+        """Check the class and, unless ``register=False``, list it under its
+        package so :meth:`ReasonRegistry.for_package` finds it. ``False`` is
+        for a class rebuilt from a saved definition, which stands in for one
+        that is already declared somewhere else."""
         super().__init_subclass__(**kwargs)
         code = cls.__dict__.get("code")
         if not isinstance(code, str) or not _CODE_PATTERN.match(code):
@@ -179,6 +189,9 @@ class LineageReason:
         gap = getattr(cls, "gap", None)
         if gap is not None and not isinstance(gap, GapCategory):
             raise TypeError(f"{cls.__name__}.gap must be a GapCategory or None")
+        if register:
+            package = str(cls.__module__ or "").partition(".")[0]
+            _DECLARED.setdefault(package, []).append(cls)
 
     @classmethod
     def verdict(cls) -> Verdict:
@@ -492,23 +505,53 @@ class ReasonRegistry:
     def __init__(self, reasons: Iterable[type[LineageReason]] = ()) -> None:
         self._by_code: dict[str, type[LineageReason]] = {}
         self._warned: set[str] = set()
+        #: Codes two classes of one package both declare, where neither
+        #: restates the other. Only :meth:`for_package` fills it; building a
+        #: registry from an explicit list raises instead.
+        self.clashes: list[str] = []
         for reason in (*SDK_REASONS, *reasons):
-            if not (isinstance(reason, type) and issubclass(reason, LineageReason)):
-                raise TypeError(f"{reason!r} is not a LineageReason subclass")
-            existing = self._by_code.get(reason.code)
-            if existing is not None and existing is not reason:
-                # An app may restate a reason it inherits (its own customer
-                # wording, say) by subclassing it under the same code. The
-                # category must stay, so counts by category don't move.
-                if not (
-                    issubclass(reason, existing)
-                    and reason.category is existing.category
-                ):
-                    raise ValueError(
-                        f"Reason code {reason.code!r} is declared by both "
-                        f"{existing.__name__} and {reason.__name__}"
-                    )
-            self._by_code[reason.code] = reason
+            self._add(reason)
+
+    def _add(self, reason: type[LineageReason]) -> None:
+        if not (isinstance(reason, type) and issubclass(reason, LineageReason)):
+            raise TypeError(f"{reason!r} is not a LineageReason subclass")
+        existing = self._by_code.get(reason.code)
+        if existing is not None and existing is not reason:
+            # An app may restate a reason it inherits (its own customer
+            # wording, say) by subclassing it under the same code. The
+            # category must stay, so counts by category don't move.
+            if not (
+                issubclass(reason, existing) and reason.category is existing.category
+            ):
+                raise ValueError(
+                    f"Reason code {reason.code!r} is declared by both "
+                    f"{existing.__name__} and {reason.__name__}"
+                )
+        self._by_code[reason.code] = reason
+
+    @classmethod
+    def for_package(cls, package: str) -> ReasonRegistry:
+        """The SDK's reasons plus every reason class ``package`` has defined.
+
+        ``package`` is a module or package name; its top-level package is what
+        counts (``app.lineage.reasons`` and ``app`` are the same). The classes
+        must have been imported. Never raises: a class whose code clashes with
+        one already listed is left out, named in :attr:`clashes` and warned
+        about once. An app's unit test asserts ``clashes`` is empty.
+        """
+        registry = cls()
+        top = str(package or "").partition(".")[0]
+        for reason in list(_DECLARED.get(top, ())):
+            try:
+                registry._add(reason)
+            except (TypeError, ValueError):
+                registry.clashes.append(reason.code)
+                _logger.warning(
+                    "Lineage reason code %s is declared twice in %s; keeping the first",
+                    reason.code,
+                    top,
+                )
+        return registry
 
     def get(self, code: str) -> type[LineageReason] | None:
         return self._by_code.get(code)

@@ -32,6 +32,9 @@ Statuses:
     reason class declares, so its rows read as uninstrumented.
     ``unregisteredReasonCodes`` counts the assets per code. A reason recorded
     as a class resolves to that class even when no registry lists it.
+  - ``RECORDER_PARTS_UNREADABLE``: a recorder file another activity saved could
+    not be read, so its reasons are missing. ``recorderUnreadableParts``
+    counts them.
 - ``FAILED``: the step itself failed; ``coverageError`` names the exception type.
 
 The step logs the run's count row (:data:`LINEAGE_COVERAGE_EVENT`) itself, with
@@ -84,6 +87,7 @@ __all__ = [
     "RecorderLike",
     "Refine",
     "classify",
+    "log_coverage_event",
     "run_coverage_step",
     "write_coverage",
 ]
@@ -148,16 +152,36 @@ class _Reasons:
         return isinstance(code, str) and self._lookup(code) is not None
 
 
+def _type_reason(
+    recorder: object, type_name: str, reasons: _Reasons, unregistered: Counter[str]
+) -> tuple[type[LineageReason], str | None] | None:
+    """The reason the app gave for every asset of the type, if any."""
+    try:
+        lookup = getattr(recorder, "type_reason", None)
+        held = lookup(type_name) if callable(lookup) else None
+        if not held:
+            return None
+        code, basis = held
+        if code not in reasons:
+            unregistered[code] += 1
+        return reasons.resolve(code), basis
+    except Exception:  # noqa: BLE001 - the row keeps the verdict from the output
+        return None
+
+
 def classify(
     asset: DerivedAsset,
     recorded: Recorded | None,
     spec: CoverageSpec,
     registry: ReasonRegistry,
+    type_reason: tuple[type[LineageReason], str | None] | None = None,
 ) -> Assessment:
     """The stage-1 verdict for one asset.
 
     Order: what the app said can't be trusted (``unusable``), then what the
-    output shows, then why nothing was built (``missing``).
+    output shows, then why nothing was built: the reason the app gave for the
+    whole type (``type_reason``, only for an asset with no Process), then the
+    asset's own (``missing``).
 
     Refs decide the verdict only when nothing else links the asset: no input
     that names an asset outright. With one, the asset has lineage whatever its
@@ -191,6 +215,12 @@ def classify(
         if partial is not None:
             return assess(LineageStatus.PARTIAL_LINEAGE, partial)
         return assess(LineageStatus.HAS_LINEAGE)
+    if type_reason is not None and asset.processes == 0:
+        # Said once for the type (a setting turns its lineage off): it explains
+        # an asset nothing was written for, whatever a path recorded on the way.
+        reason, basis = type_reason
+        verdict = assess(LineageStatus.MISSING_LINEAGE, reason)
+        return replace(verdict, basis=basis) if basis else verdict
     # The first reason recorded stands: later paths are fallbacks of the first.
     code = None
     if recorded is not None:
@@ -310,7 +340,11 @@ def write_coverage(
                 )
             # The run's resolver stands in for the registry: same ``resolve``.
             assessment = classify(
-                asset, recorded, spec, cast("ReasonRegistry", reasons)
+                asset,
+                recorded,
+                spec,
+                cast("ReasonRegistry", reasons),
+                _type_reason(recorder, asset.type_name, reasons, unregistered),
             )
             if refine is not None:
                 # The app's hook must not cost the run its rows.
@@ -354,6 +388,7 @@ def write_coverage(
             orphan_reasons.update(orphan.field_missing)
     recorder_error = getattr(recorder, "error", None)
     skipped_calls = getattr(recorder, "skipped_calls", 0) or 0
+    unreadable_parts = getattr(recorder, "unreadable_parts", 0) or 0
     warnings = [
         name
         for name, hit in (
@@ -363,6 +398,7 @@ def write_coverage(
             ),
             ("UNREADABLE_LINES", stats.unreadable_lines),
             ("RECORDER_SKIPPED_CALLS", skipped_calls),
+            ("RECORDER_PARTS_UNREADABLE", unreadable_parts),
             ("REFINE_ERRORS", refine_errors),
             ("ORPHAN_RECORDED_KEYS", orphan_asset_keys),
             ("UNREGISTERED_REASON_CODES", len(unregistered)),
@@ -376,6 +412,7 @@ def write_coverage(
         "coverageStatus": status,
         "recorderError": recorder_error,
         "recorderSkippedCalls": skipped_calls,
+        "recorderUnreadableParts": unreadable_parts,
         "refineErrors": refine_errors,
         "orphanRecordedKeys": len(unclaimed),
         "orphanRecordedAssetKeys": orphan_asset_keys,
@@ -421,6 +458,8 @@ def run_coverage_step(
     registry: ReasonRegistry,
     run: dict[str, Any] | None = None,
     refine: Refine | None = None,
+    *,
+    log_event: bool = True,
 ) -> dict[str, Any]:
     """Run coverage after the lineage step. Never raises.
 
@@ -428,6 +467,9 @@ def run_coverage_step(
     (also written to ``output_dir`` when that is still possible). Either way the
     summary has an ``outcome`` and the step has logged it as the run's
     :data:`LINEAGE_COVERAGE_EVENT`; the app logs nothing.
+
+    ``log_event=False`` is for a caller that runs this in a child process and
+    logs the event itself from the summary (the SDK's coverage task).
     """
     try:
         summary = write_coverage(
@@ -435,13 +477,22 @@ def run_coverage_step(
         )
     except Exception as exc:  # noqa: BLE001 - reported as FAILED, never raised
         summary = _failed_summary(spec, output_dir, run, exc)
-    with contextlib.suppress(Exception):
-        logger.info(LINEAGE_COVERAGE_EVENT, **summary["outcome"])
+    if log_event:
+        log_coverage_event(summary)
     return summary
 
 
+def log_coverage_event(summary: dict[str, Any]) -> None:
+    """Log a summary's count row as :data:`LINEAGE_COVERAGE_EVENT`. Never raises."""
+    with contextlib.suppress(Exception):
+        logger.info(LINEAGE_COVERAGE_EVENT, **summary["outcome"])
+
+
 def _failed_summary(
-    spec: CoverageSpec, output_dir: str, run: dict[str, Any] | None, exc: Exception
+    spec: CoverageSpec | None,
+    output_dir: str,
+    run: dict[str, Any] | None,
+    exc: Exception,
 ) -> dict[str, Any]:
     """The FAILED summary, written to ``output_dir`` when possible. Never raises."""
     failed: dict[str, Any] = {

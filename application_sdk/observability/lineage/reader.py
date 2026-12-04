@@ -110,12 +110,13 @@ def _qualified_name_key(type_name: str, qualified_name: str) -> str:
     return qualified_name
 
 
-@dataclass(frozen=True)
+@dataclass(frozen=True, kw_only=True)
 class CoverageSpec:
     """What an app declares so its output can be read for coverage."""
 
-    app_name: str
     assets: tuple[AssetRule, ...]
+    #: Left empty, the coverage task fills in the app's own name.
+    app_name: str = ""
     fields: tuple[FieldRule, ...] = ()
     #: Connector types whose refs the asset lookup can resolve. Empty: all can,
     #: except the generic ones. Compared case-insensitively.

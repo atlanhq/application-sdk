@@ -446,6 +446,7 @@ Every SDK connection that can go through an egress proxy resolves it with one ru
 | `ATLAN_SIZING_FLUSH_INTERVAL_SECONDS` | `60` | Seconds between sizing-telemetry flushes. |
 | `ATLAN_SIZING_FILE_NAME` | `sizing.parquet` | Signal-type discriminator for sizing records. |
 | `APPLICATION_SDK_ENABLE_SIZING_TELEMETRY` | `false` | Collect per-activity peak memory and CPU throttling. |
+| `APPLICATION_SDK_ENABLE_LINEAGE_COVERAGE` | `false` | Collect the lineage coverage reasons an app records and let `App.run_lineage_coverage` write coverage rows (ADR-0024). An app that declares no `lineage_coverage` spec is unaffected. |
 | `APPLICATION_SDK_SIZING_TELEMETRY_ACTIVITIES` | _(empty: none)_ | Comma-separated activity names to measure, or `*` for all. Empty collects nothing (and logs a warning when sizing telemetry is on). |
 | `APPLICATION_SDK_SIZING_TELEMETRY_POLL_SECONDS` | `1.0` | Memory poll interval when the kernel watermark is unusable. `0` disables polling, so kernels before 6.8 collect no peak. |
 | `ATLAN_METRICS_RETENTION_DAYS` | _(removed)_ | No longer read; setting it logs a startup warning. The SDK never deleted exported metric files. Use a bucket lifecycle rule, as for `ATLAN_LOG_RETENTION_DAYS`. |

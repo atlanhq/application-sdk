@@ -37,6 +37,7 @@ DECLARED_DURATION_TASKS = (
     "cleanup_storage",
     "merge_skipped_records",
     "merge_fetch_failures",
+    "lineage_coverage_step",
 )
 
 

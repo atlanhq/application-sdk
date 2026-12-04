@@ -24,12 +24,14 @@ whose reason is not a reason class or a code string is skipped and counted
 from __future__ import annotations
 
 import contextlib
+import functools
 import os
+import threading
 import uuid
 from collections import Counter
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, ParamSpec, TypeVar
 
 import orjson
 
@@ -51,6 +53,21 @@ __all__ = [
 Reason = type[LineageReason] | str
 
 _MAX_DETAILS = 8
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
+
+
+def _locked(method: Callable[_P, _R]) -> Callable[_P, _R]:
+    """Hold the recorder's lock for the call: threads of one activity share it."""
+
+    @functools.wraps(method)
+    def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        owner: Any = args[0]
+        with owner._lock:
+            return method(*args, **kwargs)
+
+    return wrapper
 
 
 def _saved_codes(value: object) -> list[str]:
@@ -96,7 +113,8 @@ def _from_definition(code: str, saved: object) -> type[LineageReason] | None:
         gap = saved.get("gap")
         message = saved.get("customerMessage")
         funnel = saved.get("funnel")
-        return type(
+        # register=False: it stands in for a class declared elsewhere.
+        return type(  # type: ignore[call-overload]
             str(saved.get("name") or "RecordedReason"),
             (LineageReason,),
             {
@@ -108,6 +126,7 @@ def _from_definition(code: str, saved: object) -> type[LineageReason] | None:
                 "customer_message": message if isinstance(message, str) else None,
                 "funnel": funnel if isinstance(funnel, str) else None,
             },
+            register=False,
         )
     except Exception:  # noqa: BLE001 - an unreadable definition is no definition
         return None
@@ -134,9 +153,12 @@ class Recorded:
 
 
 class CoverageRecorder:
-    """Single-threaded, in memory. One per lineage step."""
+    """In memory. One per lineage step, or one per activity when the SDK opens
+    it (:mod:`.coverage`). Recording calls take a lock, so the threads of one
+    activity can share it."""
 
     def __init__(self) -> None:
+        self._lock = threading.RLock()
         self.enabled = True
         self.error: str | None = None
         #: Calls dropped because their reason was not usable. Their reasons are
@@ -147,6 +169,11 @@ class CoverageRecorder:
         #: class seen for a code stands. A code recorded only as a string has
         #: no entry.
         self._classes: dict[str, type[LineageReason]] = {}
+        #: A reason for every asset of a type: ``{typeName: (code, basis)}``.
+        self._type_reasons: dict[str, tuple[str, str | None]] = {}
+        #: Recorder files of other activities that could not be read, so their
+        #: reasons are missing. Above zero, the run reads DEGRADED.
+        self.unreadable_parts = 0
 
     def _keep_class(self, reason: object) -> None:
         if isinstance(reason, type) and issubclass(reason, LineageReason):
@@ -195,6 +222,7 @@ class CoverageRecorder:
         return True
 
     @guarded
+    @_locked
     def missing(
         self, key: str, reason: Reason, details: Mapping[str, Any] | None = None
     ) -> None:
@@ -203,6 +231,7 @@ class CoverageRecorder:
             self._add(entry.missing, entry, reason, details)
 
     @guarded
+    @_locked
     def partial(
         self, key: str, reason: Reason, details: Mapping[str, Any] | None = None
     ) -> None:
@@ -211,6 +240,7 @@ class CoverageRecorder:
             self._add(entry.partial, entry, reason, details)
 
     @guarded
+    @_locked
     def unusable(
         self, key: str, reason: Reason, details: Mapping[str, Any] | None = None
     ) -> None:
@@ -219,11 +249,13 @@ class CoverageRecorder:
             self._add(entry.unusable, entry, reason, details)
 
     @guarded
+    @_locked
     def note(self, key: str, **attributes: object) -> None:
         entry = self._get(str(key))
         entry.attributes.update({k: v for k, v in attributes.items() if v is not None})
 
     @guarded
+    @_locked
     def field_missing(self, parent_key: str, reason: Reason, count: int = 1) -> None:
         code = _code(reason)
         if code is None or not isinstance(count, int) or isinstance(count, bool):
@@ -232,6 +264,39 @@ class CoverageRecorder:
         self._keep_class(reason)
         self._get(str(parent_key)).field_missing[code] += count
 
+    @guarded
+    @_locked
+    def missing_for_type(
+        self, type_name: str, reason: Reason, basis: str | None = None
+    ) -> None:
+        """Every asset of ``type_name`` that has no Process, and nothing the
+        app flagged unusable, has no lineage for this reason: a workflow
+        setting that turns the whole type's lineage off, say. Said once, not
+        per asset. An asset of the type that does have a Process is read from
+        the output as usual. The first reason given for a type stands.
+
+        ``basis`` is kept on those rows as ``expectedBasis`` (which setting)."""
+        code = _code(reason)
+        if code is None or not isinstance(type_name, str) or not type_name:
+            self.skipped_calls += 1
+            return
+        self._keep_class(reason)
+        self._type_reasons.setdefault(type_name, (code, str(basis) if basis else None))
+
+    @guarded
+    @_locked
+    def skip_call(self) -> None:
+        """Count a call that could not be recorded (no asset to record it
+        against). The run then reads DEGRADED."""
+        self.skipped_calls += 1
+
+    def type_reason(self, type_name: str) -> tuple[str, str | None] | None:
+        """``(code, basis)`` recorded for the type; ``None`` if none. Never raises."""
+        try:
+            return self._type_reasons.get(type_name)
+        except Exception:  # noqa: BLE001
+            return None
+
     def get(self, key: str) -> Recorded | None:
         """What was recorded for ``key``; ``None`` if nothing. Never raises."""
         try:
@@ -239,12 +304,59 @@ class CoverageRecorder:
         except Exception:  # noqa: BLE001
             return None
 
+    def _serialise(self) -> bytes:
+        payload = {
+            "error": self.error,
+            "skippedCalls": self.skipped_calls,
+            "unreadableParts": self.unreadable_parts,
+            "reasons": {
+                code: _definition(reason) for code, reason in self._classes.items()
+            },
+            "typeReasons": {
+                type_name: {"code": code, "basis": basis}
+                for type_name, (code, basis) in self._type_reasons.items()
+            },
+            "keys": {
+                key: {
+                    "missing": entry.missing,
+                    "partial": entry.partial,
+                    "unusable": entry.unusable,
+                    "details": entry.details,
+                    "attributes": entry.attributes,
+                    "fieldMissing": dict(entry.field_missing),
+                }
+                for key, entry in self._by_key.items()
+            },
+        }
+        return orjson.dumps(payload, default=str, option=orjson.OPT_NON_STR_KEYS)
+
+    def dumps(self) -> bytes:
+        """What :meth:`save` writes, as bytes. Never raises.
+
+        If what was recorded can't be serialised, the bytes hold the error
+        alone and the later step reports DEGRADED.
+        """
+        try:
+            with self._lock:
+                return self._serialise()
+        except Exception as exc:  # noqa: BLE001 - keep the error, drop the rest
+            stop_recording(self, exc)
+            with contextlib.suppress(Exception):
+                return orjson.dumps(
+                    {
+                        "error": self.error,
+                        "skippedCalls": self.skipped_calls,
+                        "keys": {},
+                    }
+                )
+            return b'{"error": "Unserialisable", "keys": {}}'
+
     def save(self, path: str) -> None:
         """Write what was recorded, so a later step (another activity, another
         process) can run coverage. The file holds reason codes, what each
         recorded reason class declares, the details and attributes the app
-        passed, and whether recording stopped early. Written
-        even after recording stopped, so the later step can say why. Never raises.
+        passed, and whether recording stopped early. Written even after
+        recording stopped, so the later step can say why. Never raises.
 
         The payload is serialised before the file is opened and the file is
         renamed into place, so a failure never leaves an empty or half-written
@@ -252,37 +364,7 @@ class CoverageRecorder:
         alone and the later step reports DEGRADED.
         """
         try:
-            payload = {
-                "error": self.error,
-                "skippedCalls": self.skipped_calls,
-                "reasons": {
-                    code: _definition(reason) for code, reason in self._classes.items()
-                },
-                "keys": {
-                    key: {
-                        "missing": entry.missing,
-                        "partial": entry.partial,
-                        "unusable": entry.unusable,
-                        "details": entry.details,
-                        "attributes": entry.attributes,
-                        "fieldMissing": dict(entry.field_missing),
-                    }
-                    for key, entry in self._by_key.items()
-                },
-            }
-            try:
-                data = orjson.dumps(
-                    payload, default=str, option=orjson.OPT_NON_STR_KEYS
-                )
-            except Exception as exc:  # noqa: BLE001 - keep the error, drop the rest
-                stop_recording(self, exc)
-                data = orjson.dumps(
-                    {
-                        "error": self.error,
-                        "skippedCalls": self.skipped_calls,
-                        "keys": {},
-                    }
-                )
+            data = self.dumps()
             os.makedirs(os.path.dirname(path) or ".", exist_ok=True)
             # A name of its own, so two writers can't share a temp file, and
             # removed if the write or the rename fails.
@@ -307,11 +389,23 @@ class CoverageRecorder:
         step still writes rows from the output and reports DEGRADED. An entry
         that is malformed is dropped the same way; the rest are kept.
         """
+        try:
+            with open(path, "rb") as fh:
+                data = fh.read()
+        except Exception as exc:  # noqa: BLE001 - coverage must not fail the step
+            recorder = cls()
+            recorder.enabled = False
+            recorder.error = type(exc).__name__
+            return recorder
+        return cls.loads(data)
+
+    @classmethod
+    def loads(cls, data: bytes) -> CoverageRecorder:
+        """The recorder :meth:`dumps` wrote. Never raises; see :meth:`load`."""
         recorder = cls()
         recorder.enabled = False  # a loaded recorder is read-only
         try:
-            with open(path, "rb") as fh:
-                payload = orjson.loads(fh.read())
+            payload = orjson.loads(data)
             if not isinstance(payload, dict):
                 raise TypeError("recorder file is not an object")
             error = payload.get("error")
@@ -320,6 +414,9 @@ class CoverageRecorder:
             if not isinstance(skipped, int) or isinstance(skipped, bool):
                 raise TypeError("recorder skippedCalls is not a count")
             recorder.skipped_calls = skipped
+            unreadable = payload.get("unreadableParts") or 0
+            if isinstance(unreadable, int) and not isinstance(unreadable, bool):
+                recorder.unreadable_parts = unreadable
             # Absent in a file from before classes were kept; a definition
             # that can't be rebuilt is skipped, never an error.
             saved_reasons = payload.get("reasons")
@@ -328,6 +425,16 @@ class CoverageRecorder:
                     rebuilt = _from_definition(str(code), saved)
                     if rebuilt is not None:
                         recorder._classes[str(code)] = rebuilt
+            saved_types = payload.get("typeReasons")
+            if isinstance(saved_types, dict):
+                for type_name, saved in saved_types.items():
+                    code = saved.get("code") if isinstance(saved, dict) else None
+                    if isinstance(code, str) and code:
+                        basis = saved.get("basis")
+                        recorder._type_reasons[str(type_name)] = (
+                            code,
+                            basis if isinstance(basis, str) and basis else None,
+                        )
             keys = payload.get("keys")
             if keys is not None and not isinstance(keys, dict):
                 raise TypeError("recorder keys is not an object")
@@ -353,6 +460,46 @@ class CoverageRecorder:
         except Exception as exc:  # noqa: BLE001 - coverage must not fail the step
             recorder.error = recorder.error or type(exc).__name__
         return recorder
+
+    def merge(self, other: CoverageRecorder) -> None:
+        """Add what ``other`` holds, as if its calls had come after this
+        recorder's own: a reason already here stays first. Works on a loaded
+        (read-only) recorder. Never raises; an error is kept as ``error``.
+        """
+        try:
+            with self._lock:
+                self.error = self.error or other.error
+                self.skipped_calls += other.skipped_calls
+                self.unreadable_parts += other.unreadable_parts
+                for code, reason in other._classes.items():
+                    self._classes.setdefault(code, reason)
+                for type_name, held in other._type_reasons.items():
+                    self._type_reasons.setdefault(type_name, held)
+                for key, theirs in other._by_key.items():
+                    mine = self._get(key)
+                    for name in ("missing", "partial", "unusable"):
+                        codes = getattr(mine, name)
+                        codes.extend(c for c in getattr(theirs, name) if c not in codes)
+                    for code, details in theirs.details.items():
+                        if len(mine.details) < _MAX_DETAILS:
+                            mine.details.setdefault(code, details)
+                    mine.attributes.update(theirs.attributes)
+                    mine.field_missing.update(theirs.field_missing)
+        except Exception as exc:  # noqa: BLE001 - coverage must not fail the step
+            self.error = self.error or type(exc).__name__
+
+    def has_records(self) -> bool:
+        """Whether anything was recorded or went wrong. Never raises."""
+        try:
+            return bool(
+                self._by_key
+                or self._type_reasons
+                or self.skipped_calls
+                or self.error
+                or self.unreadable_parts
+            )
+        except Exception:  # noqa: BLE001
+            return True
 
     def reason_keys(self) -> list[str]:
         """The keys that hold a reason (not only notes). Never raises."""
@@ -381,11 +528,16 @@ class NoOpCoverageRecorder:
     enabled = False
     error: str | None = None
     skipped_calls = 0
+    unreadable_parts = 0
 
     def missing(self, *args: object, **kwargs: object) -> None:
         return None
 
     partial = unusable = note = field_missing = save = missing
+    missing_for_type = skip_call = missing
+
+    def type_reason(self, type_name: str) -> None:
+        return None
 
     recorded_keys = 0
 
