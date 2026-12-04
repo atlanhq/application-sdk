@@ -35,7 +35,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
-| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 147 |
+| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
 | `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 518 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
@@ -9858,6 +9858,14 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Summary:** One ``FileReference`` found in a contract tree, with where it was found.
 - **Defined in:** `application_sdk/storage/file_ref_sync.py`
 
+#### `ObjectMeta`
+
+- **Import:** `from application_sdk.storage import ObjectMeta`
+- **Also importable from:** `application_sdk.storage.ops`
+- **Signature:** `class ObjectMeta(key: str, size: int, etag: str | None)`
+- **Summary:** One stored object's key, size and etag.
+- **Defined in:** `application_sdk/storage/ops.py`
+
 #### `ObjectStoreCheckResult`
 
 - **Import:** `from application_sdk.storage import ObjectStoreCheckResult`
@@ -10368,7 +10376,7 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Import:** `from application_sdk.storage import get_file_meta`
 - **Also importable from:** `application_sdk.storage.ops`
 - **Signature:** `get_file_meta(key: str, store: BoundStore | ObjectStore | None = None, *, normalize: bool = True)`
-- **Summary:** Return ``(size_bytes, e_tag)`` for *key*, or ``None`` if not found.
+- **Summary:** Return the :class:`ObjectMeta` of *key*, or ``None`` if not found.
 - **Defined in:** `application_sdk/storage/ops.py`
 
 #### `get_file_size`
@@ -10429,14 +10437,6 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Summary:** List data object keys under *prefix*, excluding SHA-256 sidecars.
 - **Defined in:** `application_sdk/storage/batch.py`
 
-#### `list_data_keys_with_meta`
-
-- **Import:** `from application_sdk.storage import list_data_keys_with_meta`
-- **Also importable from:** `application_sdk.storage.batch`
-- **Signature:** `list_data_keys_with_meta(prefix: str = '', store: BoundStore | ObjectStore | None = None, *, normalize: bool = True)`
-- **Summary:** Like :func:`list_data_keys`, but return ``(key, size_bytes, e_tag)`` tuples.
-- **Defined in:** `application_sdk/storage/batch.py`
-
 #### `list_data_objects`
 
 - **Import:** `from application_sdk.storage import list_data_objects`
@@ -10458,7 +10458,7 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Import:** `from application_sdk.storage import list_keys_with_meta`
 - **Also importable from:** `application_sdk.storage.batch`
 - **Signature:** `list_keys_with_meta(prefix: str = '', *, ...)`
-- **Summary:** Like :func:`list_keys`, but return ``(key, size_bytes, e_tag)`` tuples.
+- **Summary:** Like :func:`list_keys`, but return an :class:`ObjectMeta` per key.
 - **Defined in:** `application_sdk/storage/batch.py`
 
 #### `materialize_file_reference`
@@ -10608,6 +10608,15 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Signature:** `write_digest_sidecar(store: BoundStore | ObjectStore | None, key: str, digest: str) -> None`
 - **Summary:** Write ``{key}.sha256`` so a downstream reader can verify *key*.
 - **Defined in:** `application_sdk/storage/integrity.py`
+
+#### `list_data_keys_with_meta` (deprecated)
+
+- **Deprecated:** application_sdk.storage.list_data_keys_with_meta is deprecated; use application_sdk.storage.list_data_objects, which returns a DataObject (key, size, etag, has_sidecar) per data object — will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.storage import list_data_keys_with_meta`
+- **Also importable from:** `application_sdk.storage.batch`
+- **Signature:** `list_data_keys_with_meta(prefix: str = '', store: BoundStore | ObjectStore | None = None, *, normalize: bool = True)`
+- **Summary:** Like :func:`list_data_keys`, but return an :class:`ObjectMeta` per key.
+- **Defined in:** `application_sdk/storage/batch.py`
 
 #### `upload_file_from_bytes` (deprecated)
 
