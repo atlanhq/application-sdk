@@ -307,7 +307,12 @@ class TestCollapsedPlumbingIsNotACredentialProblem:
                 assert result.status is PreflightStatus.NOT_READY
 
         assert client.invoke_binding.await_count == 4
-        assert [call.args[0] for call in sleep.await_args_list] == [2.0, 5.0, 10.0]
+        # The vault's re-read ladder is jittered (Backoff SPREAD): each delay
+        # sits within 0.5x-1.5x of its 2, 5, 10 s step.
+        delays = [call.args[0] for call in sleep.await_args_list]
+        assert len(delays) == 3
+        for delay, step in zip(delays, (2.0, 5.0, 10.0), strict=True):
+            assert 0.5 * step <= delay <= 1.5 * step
         client.close.assert_awaited_once()
         assert handler.preflight_input is None, "handler ran without a credential"
         row = capture_preflight_outcomes.one
