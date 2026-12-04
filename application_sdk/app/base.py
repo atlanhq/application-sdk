@@ -2175,6 +2175,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         ``store_status`` reads ``FAILED``. The files and the run are unaffected
         either way. The default stores nothing.
 
+        Also called for a run whose coverage ``FAILED`` (the summary then has
+        ``coverageError`` and there are no row files), so the store can hold
+        that run's row and a reader sees the gap.
+
         Write so that a repeat for the same run replaces its rows.
         """
         return "SKIPPED"

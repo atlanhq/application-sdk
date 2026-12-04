@@ -279,7 +279,10 @@ async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
         "workflowId": context.workflow_id,
         "connectionQualifiedName": input.connection_qualified_name,
         "tenantId": input.tenant_id,
-        "appVersion": input.app_version or app_cls._app_build_id or app_cls.version,
+        "appVersion": input.app_version
+        or constants.APPLICATION_VERSION
+        or app_cls._app_build_id
+        or app_cls.version,
         "startedAt": datetime.now(UTC).isoformat(),
         "settings": dict(input.settings),
     }
@@ -350,9 +353,9 @@ async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
         log_coverage_event(summary)
 
         status = str(summary.get("coverageStatus") or "FAILED")
-        store_status, store_error = "SKIPPED", ""
-        if status != "FAILED":
-            store_status, store_error = await _store_rows(app, coverage_dir, summary)
+        # Also for a FAILED run: the app's store then holds the run's row with
+        # that status, so a reader of the store sees the gap.
+        store_status, store_error = await _store_rows(app, coverage_dir, summary)
         try:
             await upload_prefix(
                 coverage_dir, normalize_key(coverage_prefix), deployment

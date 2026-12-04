@@ -323,6 +323,8 @@ async def test_a_dead_child_is_failed_not_raised(local_task, output_dir, monkeyp
     assert json.loads(local_task.files[SUMMARY_FILE])["coverageError"] == (
         "ChildProcessError"
     )
+    # The app's store still hears about the run, so it can hold the gap.
+    assert FakeApp.stored and FakeApp.stored[0][1] == "FAILED"
 
 
 async def test_the_task_never_raises(local_task, output_dir, monkeypatch):
