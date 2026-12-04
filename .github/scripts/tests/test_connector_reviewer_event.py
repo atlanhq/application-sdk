@@ -939,7 +939,8 @@ def test_waive_is_parsed_and_needs_a_reason():
     )
     assert d.run and d.waive and not (d.dismiss or d.recheck or d.force)
     assert d.waive_reason == "hotfix, findings tracked in FND-1"
-    assert (d.actor, d.pr_author) == ("author", "author")  # the author may waive
+    # The command parses for the author too: `review.waive` refuses them (FND-5706).
+    assert (d.actor, d.pr_author) == ("author", "author")
     for bad in ("/review waive", "/review waive   "):
         no = decide("issue_comment", _dismiss_event(bad), "o/r")
         assert not no.run and no.reason == event_mod.WAIVE_USAGE and no.reply
@@ -950,32 +951,32 @@ def test_waive_is_parsed_and_needs_a_reason():
 def test_a_waive_turns_the_head_green_and_says_who_and_why(repo: Path):
     gh, f = _reviewed(repo)
     assert gh.statuses[-1]["state"] == "failure"
-    res = review_mod.waive(gh, 1, "hotfix first, fix tracked", actor="author")
+    res = review_mod.waive(gh, 1, "hotfix first, fix tracked", actor="lead")
     assert res.action == "waived" and not res.calls  # no model call
     assert gh.statuses[-1] == {
         "sha": "h1",
         "state": "success",
-        "description": "waived by @author: hotfix first, fix tracked",
+        "description": "waived by @lead: hotfix first, fix tracked",
         "url": "https://github.test/c/1",
     }
     body = gh.comments[0]["body"]
     st = decode_state(body)
     assert st.waiver == {
-        "by": "author",
+        "by": "lead",
         "reason": "hotfix first, fix tracked",
         "head": "h1",
     }
     assert st.history[-1]["mode"] == "waive" and st.history[-1]["head"] == "h1"
-    assert "waive · by @author" in body.split("🕘 Round history")[1]
-    assert "✅ **Waived by @author:** hotfix first, fix tracked (at `h1`)" in body
+    assert "waive · by @lead" in body.split("🕘 Round history")[1]
+    assert "✅ **Waived by @lead:** hotfix first, fix tracked (at `h1`)" in body
     assert "1 open finding(s) were **not resolved**" in body
     # The finding is still open and still shown: a waive resolves nothing.
     assert [x.status for x in st.findings] == ["open"] and f.id in body
     # The verdict it set aside is detail under the waive, not a second headline.
     assert "> Changes requested — 1 blocking" in body
     assert "❌ **Changes requested**" not in body
-    assert "waive after round 1 · by @author" in gh.posted[-1]
-    assert "waived by @author" in gh.posted[-1]
+    assert "waive after round 1 · by @lead" in gh.posted[-1]
+    assert "waived by @lead" in gh.posted[-1]
 
 
 def test_the_summary_of_a_waived_incomplete_review_leads_with_the_waive(repo: Path):

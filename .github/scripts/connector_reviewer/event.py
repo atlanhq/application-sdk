@@ -35,7 +35,8 @@ connector-reviewer reviews only when asked — a push never spends money on its 
   budget, as on a round; a re-check that runs out says so and names it.
 - `/review waive <reason>`: set the reviewer's verdict aside for the current head
   commit, with who and why on record. No model call. Anyone who may ask may
-  waive, the PR author included; the reason is required.
+  waive except the PR author (`review.waive` refuses them, as `dismiss` does on
+  a blocking finding); the reason is required.
 - Any other word after `/review` (a typo of `force`, a command that does not
   exist) gets a usage reply and starts nothing: a full review costs money, and
   a mistyped command must not buy one. `force` and `verify-budget` may come in

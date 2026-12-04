@@ -1316,3 +1316,50 @@ def test_a_head_the_round_cap_or_the_budget_stops_is_never_left_without_a_verdic
     assert gh.statuses[-1]["state"] == "error"
     assert "budget" in gh.statuses[-1]["description"]
     assert "waive" in gh.statuses[-1]["description"]
+
+
+# ---- waive: never by the pull request's own author (FND-5706) ----------------------------------
+
+
+def _reviewed_with_a_blocking_finding(repo: Path):
+    gh = fake_github()
+    res = run(
+        gh=gh,
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        principles=principles_of(repo),
+        client_factory=_factory(_review_script()),
+    )
+    assert gh.statuses[-1]["state"] == "failure"
+    assert state_of(res).open_findings(review_mod.BLOCKING)
+    return gh
+
+
+def test_the_pr_author_cannot_waive_their_own_pr(repo: Path):
+    """A waive turns the status (and the Release Gate) green over open blocking
+    findings; `dismiss` refuses the author on a blocking finding, so `waive`
+    must too, or it is a one-person bypass of that rule."""
+    gh = _reviewed_with_a_blocking_finding(repo)
+    statuses, summary = list(gh.statuses), gh.comments[0]["body"]
+    res = review_mod.waive(gh, 1, "ship it", actor=gh.author)
+    assert res.action == "skipped" and res.reason == review_mod.SELF_WAIVE_REFUSAL
+    assert gh.statuses == statuses  # still red: nothing was set aside
+    assert gh.comments[0]["body"] == summary  # no waiver in the state
+    assert decode_state(summary).waiver == {}
+    assert "nothing was waived" in gh.posted[-1]
+    assert "/review waive" in gh.posted[-1]
+    # Someone else may: the same head then turns green with their name on it.
+    ok = review_mod.waive(gh, 1, "accepted risk", actor="lead")
+    assert ok.action == "waived"
+    assert gh.statuses[-1]["state"] == "success"
+    assert gh.statuses[-1]["description"] == "waived by @lead: accepted risk"
+
+
+def test_a_waive_is_refused_when_the_author_cannot_be_read(repo: Path):
+    gh = _reviewed_with_a_blocking_finding(repo)
+    gh.author = ""
+    statuses = list(gh.statuses)
+    res = review_mod.waive(gh, 1, "ship it", actor="lead", post=False)
+    assert res.action == "skipped" and "author could not be read" in res.reason
+    assert gh.statuses == statuses

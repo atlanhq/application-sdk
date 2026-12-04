@@ -55,6 +55,7 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 SCRIPTS = REPO_ROOT / ".github" / "scripts"
 HEAD = "a" * 40
 OTHER = "b" * 40
+AUTHOR = "pr-author"
 BUMP = "bump-version-main"
 ACTIONS_BOT = "github-actions[bot]"
 APP = "atlan-app-fleet[bot]"
@@ -103,12 +104,14 @@ def _facts(
     rows: list[dict[str, Any]],
     state: PRState | None = None,
     exemption: Exemption | None = None,
+    pr_author: str = AUTHOR,
 ) -> rg.ReviewFacts:
     return rg.review_facts(
         rows=rows,
         reviewer_login=APP,
         load_state=lambda: state,
         classify=lambda: exemption,
+        pr_author=pr_author,
     )
 
 
@@ -473,6 +476,44 @@ def test_a_waiver_for_this_head_passes_and_names_who() -> None:
     assert message == "Waived by @a-maintainer for this head: accepted risk"
 
 
+def test_the_pr_authors_own_waiver_fails_the_gate() -> None:
+    """FND-5706: an author who waives their own pull request turns the
+    reviewer's status green over an open high finding. The gate must not read
+    that as a pass: a waive needs a second person, as a dismissal does."""
+    state = PRState(
+        round=1,
+        waiver={"by": AUTHOR, "reason": "ship it", "head": HEAD},
+        findings=[_finding("F-aaaaaa", "high")],
+    )
+    rows = [_row(STATUS_CONTEXT, "success", APP, f"waived by @{AUTHOR}: ship it")]
+    facts = _facts(rows, state)
+    passes, message = rg.decide_review(facts, HEAD)
+    assert not passes
+    assert f"own author @{AUTHOR}" in message and "/review waive" in message
+    outcome = rg.decide("feat/x", [], "", [], facts, HEAD)
+    assert not outcome.passes
+    # The findings the waive set aside are listed, though the status is green.
+    assert "| F-aaaaaa | high |" in rg.render_summary(outcome, facts)
+
+
+def test_an_author_waive_read_only_from_the_status_fails_the_gate() -> None:
+    """Without a readable waiver in the state, the status description names
+    who waived; the author's own waive still does not pass."""
+    rows = [_row(STATUS_CONTEXT, "success", APP, f"waived by @{AUTHOR}: ship it")]
+    assert rg.decide_review(_facts(rows), HEAD)[0] is False
+    other = [_row(STATUS_CONTEXT, "success", APP, "waived by @a-maintainer: ok")]
+    assert rg.decide_review(_facts(other), HEAD)[0] is True
+
+
+def test_a_waiver_passes_only_while_the_author_is_known() -> None:
+    state = PRState(
+        round=1, waiver={"by": "a-maintainer", "reason": "ok", "head": HEAD}
+    )
+    rows = [_row(STATUS_CONTEXT, "success", APP, "waived by @a-maintainer: ok")]
+    passes, message = rg.decide_review(_facts(rows, state, pr_author=""), HEAD)
+    assert not passes and "author could not be read" in message
+
+
 def test_a_waiver_for_another_head_is_not_this_heads() -> None:
     """A push after a waive moves the head: the new head has no status, and
     the old waiver does not cover it."""
@@ -526,6 +567,7 @@ def test_the_classifier_is_not_asked_when_there_is_a_verdict() -> None:
         reviewer_login=APP,
         load_state=lambda: None,
         classify=classify,
+        pr_author=AUTHOR,
     )
     assert facts.state == "failure"
 
@@ -567,6 +609,7 @@ def _classified(**pr: Any) -> rg.ReviewFacts:
         reviewer_login=APP,
         load_state=lambda: None,
         classify=lambda: classify(**pr, cfg=ExemptConfig()),
+        pr_author=AUTHOR,
     )
 
 

@@ -1780,6 +1780,12 @@ def _exempt_line(st: PRState) -> str:
     )
 
 
+SELF_WAIVE_REFUSAL = (
+    "the PR author can't waive their own pull request: ask a reviewer to "
+    "comment `/review waive <reason>`"
+)
+
+
 def waive(
     gh: GitHub,
     number: int,
@@ -1799,15 +1805,31 @@ def waive(
     A waive belongs to one head. A new commit has no status of its own, and a
     later review of the same head (`/review force`) clears the waive and puts
     the reviewer's verdict back (`run`). Anyone who may ask for a review may
-    waive, the pull request's author included: event.py decides who that is."""
-    state, prior = find_state(gh, number)
-    state = state or PRState()
-    head = str(((gh.pr(number) or EMPTY).get("head") or EMPTY).get("sha") or "")
+    waive (event.py decides who that is) except the pull request's own author:
+    a waive turns the status, and so the Release Gate, green over open
+    blocking findings, so, as with `dismiss`, someone else has to agree it can
+    ship. The author is read from the pull request itself, and one that cannot
+    be read refuses the waive."""
+    pr = gh.pr(number) or EMPTY
+    head = str((pr.get("head") or EMPTY).get("sha") or "")
     if not head:
         return RunResult(
             "skipped",
             reason="the pull request's head could not be read: nothing was waived",
         )
+    author = str((pr.get("user") or EMPTY).get("login") or "")
+    if not author or actor == author:
+        why = (
+            SELF_WAIVE_REFUSAL
+            if author
+            else "the pull request's author could not be read: nothing was waived"
+        )
+        trace.line(f"waive by @{actor} refused: {why}")
+        if post:
+            gh.comment(number, f"connector-reviewer: nothing was waived — {why}.")
+        return RunResult("skipped", reason=why, mode="waive")
+    state, prior = find_state(gh, number)
+    state = state or PRState()
     state.waiver = {"by": actor, "reason": reason, "head": head}
     label = f"waive · by @{actor}"
     res = RunResult(

@@ -39,8 +39,9 @@ it ships SDK code no SDK release contains.
 **2. The connector reviewer's verdict is green on the head** (FND-5321). Every
 pull request the reviewer would review needs the ``connector-reviewer`` commit
 status on its head to be ``success``: a review with every finding fixed or
-dismissed, or a ``/review waive`` for this head, or ``/review`` answering
-``exempt``. Only a status the reviewer's App posted counts
+dismissed, or a ``/review waive`` for this head by someone other than the
+pull request's author (FND-5706: the author's own waive never passes), or
+``/review`` answering ``exempt``. Only a status the reviewer's App posted counts
 (``connector_reviewer.github.bot_login``), for the same reason as above.
 ``pending`` is a review still running, ``error`` a review that failed or
 could not read everything, ``failure`` open findings, and none means nobody
@@ -318,7 +319,9 @@ class ReviewFacts:
     is none). ``unreadable`` is set when the statuses could not be read.
     ``reviewed`` is whether the reviewer has ever reviewed this pull request
     (its state's round), which makes it never exempt again. ``exemption`` is
-    ``(class, why)`` from the reviewer's classifier, or None.
+    ``(class, why)`` from the reviewer's classifier, or None. ``pr_author`` is
+    the pull request's author (``""`` when not known): a waive by them, or by
+    anyone while they are not known, does not pass.
     """
 
     state: str = ""
@@ -330,6 +333,34 @@ class ReviewFacts:
     findings: tuple[OpenFinding, ...] = ()
     advisories: tuple[str, ...] = ()
     waiver: dict[str, Any] = field(default_factory=dict)
+    pr_author: str = ""
+
+
+SELF_WAIVED = (
+    "a waive needs someone other than the pull request's author. Ask a "
+    "reviewer to comment `/review waive <reason>`, or fix the findings and "
+    "comment `/review force`."
+)
+
+
+def _waived_by(description: str) -> str:
+    """The login in a ``waived by @login: reason`` status description."""
+    rest = description.removeprefix("waived by").strip()
+    return rest.removeprefix("@").split(":", 1)[0].strip()
+
+
+def _self_waived(facts: ReviewFacts, by: str) -> str:
+    """Why a waive by ``by`` does not pass, or ``""`` when it does."""
+    if not facts.pr_author:
+        return (
+            f"Waived by @{by or '?'}, but the pull request's author could not "
+            f"be read: {SELF_WAIVED}"
+        )
+    if not by or by == facts.pr_author:
+        return (
+            f"Waived by the pull request's own author @{facts.pr_author}: {SELF_WAIVED}"
+        )
+    return ""
 
 
 def _named(findings: Sequence[OpenFinding]) -> str:
@@ -344,11 +375,17 @@ def decide_review(facts: ReviewFacts, head_sha: str) -> tuple[bool, str]:
     if facts.state == "success":
         waiver = facts.waiver if facts.waiver.get("head") == head_sha else {}
         if waiver:
+            refused = _self_waived(facts, str(waiver.get("by") or ""))
+            if refused:
+                return False, refused
             return True, (
                 f"Waived by @{waiver.get('by', '?')} for this head: "
                 f"{waiver.get('reason', '')}".rstrip(": ")
             )
         if facts.description.startswith("waived by"):
+            refused = _self_waived(facts, _waived_by(facts.description))
+            if refused:
+                return False, refused
             return True, f"Connector review {facts.description} (this head)."
         if facts.description.startswith("exempt"):
             return True, f"Connector review: {facts.description}."
@@ -421,7 +458,10 @@ def render_summary(outcome: Outcome, review: ReviewFacts) -> str:
     ]
     if review.url:
         out += ["", f"Reviewer summary: {review.url}"]
-    if review.findings and review.state != "success":
+    # The findings show whenever the review duty failed, a green status the
+    # PR author waived included.
+    review_failed = any(line.startswith("Connector review:") for line in outcome.failed)
+    if review.findings and review_failed:
         out += [
             "",
             f"### Open findings ({len(review.findings)})",
@@ -446,10 +486,10 @@ def render_summary(outcome: Outcome, review: ReviewFacts) -> str:
             "",
             "Fix a finding and comment `/review`; `/review dismiss F-... <reason>` "
             "closes a medium or low one (a critical or high one needs someone "
-            "other than the author); `/review waive <reason>` sets the verdict "
-            "aside for this head.",
+            "other than the author); `/review waive <reason>`, from someone other "
+            "than the author, sets the verdict aside for this head.",
         ]
-    if review.advisories and review.state != "success":
+    if review.advisories and review_failed:
         out += ["", "### Reminders", ""]
         out += [f"- {_cell(a, SUGGESTION_KEEP)}" for a in review.advisories]
     return "\n".join(out) + "\n"
@@ -464,6 +504,7 @@ def review_facts(
     reviewer_login: str,
     load_state: Callable[[], PRState | None],
     classify: Callable[[], Exemption | None],
+    pr_author: str,
 ) -> ReviewFacts:
     """Assemble ``ReviewFacts`` from the head's status rows, the reviewer's
     state (``load_state() -> PRState | None``) and its classifier
@@ -505,6 +546,7 @@ def review_facts(
         findings=findings,
         advisories=advisories,
         waiver=waiver,
+        pr_author=pr_author,
     )
 
 
@@ -544,11 +586,13 @@ def gather(
         )
 
     try:
+        author = str(_table(_table(gh.pr(number)).get("user")).get("login") or "")
         facts = review_facts(
             rows=rows,
             reviewer_login=bot_login(),
             load_state=load_state,
             classify=classify,
+            pr_author=author,
         )
     except Exception as error:  # noqa: BLE001 - any read failure fails closed
         return rows, ReviewFacts(unreadable=f"{type(error).__name__}: {error}"[:200])
