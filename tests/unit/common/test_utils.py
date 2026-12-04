@@ -2,7 +2,7 @@ import json
 import os
 import re
 from pathlib import Path
-from unittest.mock import mock_open, patch
+from unittest.mock import patch
 
 import pytest
 from pydantic import BaseModel
@@ -20,7 +20,10 @@ from application_sdk.common.sql_filters import (
     prepare_query,
     read_sql_files,
 )
-from application_sdk.common.sql_filters_errors import InvalidSqlFilterError
+from application_sdk.common.sql_filters_errors import (
+    DuplicateSqlQueryKeyError,
+    InvalidSqlFilterError,
+)
 from application_sdk.common.utils import download_file_from_upload_response
 from application_sdk.handler.contracts import FileUploadResponse
 
@@ -523,122 +526,88 @@ class TestExtractDatabaseNamesFromExcludeRegex:
         assert result == "'^(db1)$'"
 
 
-def test_read_sql_files_with_multiple_files(tmp_path: Path):
-    """Test read_sql_files with multiple SQL files in different directories."""
-    mock_files = {
-        os.path.join("queries", "extraction", "table.sql"): "SELECT * FROM tables;",
-        os.path.join("queries", "schema.sql"): "SELECT * FROM schemas;",
-        os.path.join("queries", "views.sql"): "SELECT * FROM views;",
-    }
+def _write(root: Path, rel: str, text: str) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
 
-    expected_result = {
+
+def test_read_sql_files_with_multiple_files(tmp_path: Path) -> None:
+    """Files in nested directories are all read, keyed by upper-cased stem."""
+    _write(tmp_path, "extraction/table.sql", "SELECT * FROM tables;")
+    _write(tmp_path, "schema.sql", "SELECT * FROM schemas;")
+    _write(tmp_path, "views.sql", "SELECT * FROM views;")
+    _write(tmp_path, "notes.txt", "not a query")
+
+    assert read_sql_files(str(tmp_path)) == {
         "TABLE": "SELECT * FROM tables;",
         "SCHEMA": "SELECT * FROM schemas;",
         "VIEWS": "SELECT * FROM views;",
     }
 
-    with (
-        patch("glob.glob") as mock_glob,
-        patch("builtins.open", new_callable=mock_open) as mock_file_open,
-    ):
-        # Configure glob to return our mock files
-        mock_glob.return_value = [
-            os.path.join("/mock/path", file_path) for file_path in mock_files
-        ]
 
-        # Configure file open to return different content for different files
-        mock_file = mock_file_open.return_value
-        mock_file.read.side_effect = list(mock_files.values())
-
-        result = read_sql_files("/mock/path")
-
-        # Verify the results
-        assert result == expected_result
-
-        # Verify glob was called correctly
-        mock_glob.assert_called_once_with(
-            os.path.join("/mock/path", "**/*.sql"), recursive=True
-        )
-
-        # Verify files were opened
-        assert mock_file_open.call_count == len(mock_files)
+def test_read_sql_files_with_empty_directory(tmp_path: Path) -> None:
+    """A directory with no SQL files gives an empty mapping."""
+    assert read_sql_files(str(tmp_path)) == {}
 
 
-def test_read_sql_files_with_empty_directory():
-    """Test read_sql_files when no SQL files are found."""
-    with (
-        patch("glob.glob", return_value=[]),
-    ):
-        result = read_sql_files("/mock/path")
-        assert result == {}
+def test_read_sql_files_with_whitespace(tmp_path: Path) -> None:
+    """Leading and trailing whitespace is stripped from each query."""
+    _write(tmp_path, "queries/test.sql", "\n    SELECT *\n    FROM tables;\n    ")
+
+    assert read_sql_files(str(tmp_path)) == {"TEST": "SELECT *\n    FROM tables;"}
 
 
-def test_read_sql_files_with_whitespace():
-    """Test read_sql_files handles whitespace in SQL content correctly."""
-    sql_content = """
-    SELECT *
-    FROM tables
-    WHERE id > 0;
-    """
+def test_read_sql_files_matches_extension_case_insensitively(tmp_path: Path) -> None:
+    """``.SQL`` and ``.Sql`` files load on every OS, not only where the
+    filesystem ignores case."""
+    _write(tmp_path, "queries/UPPER.SQL", "upper case")
+    _write(tmp_path, "queries/lower.sql", "lower case")
+    _write(tmp_path, "queries/Mixed.Sql", "mixed case")
+    _write(tmp_path, "queries/skip.sqlx", "not a query")
 
-    expected_content = "SELECT *\n    FROM tables\n    WHERE id > 0;"
-
-    with (
-        patch("glob.glob") as mock_glob,
-        patch("builtins.open", mock_open(read_data=sql_content)),
-    ):
-        mock_glob.return_value = ["/mock/path/queries/test.sql"]
-
-        result = read_sql_files("/mock/path")
-        assert result == {"TEST": expected_content.strip()}
-
-
-def test_read_sql_files_case_sensitivity():
-    """Test read_sql_files handles file names with different cases correctly."""
-    mock_files = {
-        os.path.join("queries", "UPPER.SQL"): "upper case",
-        os.path.join("queries", "lower.sql"): "lower case",
-        os.path.join("queries", "Mixed.Sql"): "mixed case",
-    }
-
-    expected_result = {
+    assert read_sql_files(str(tmp_path)) == {
         "UPPER": "upper case",
         "LOWER": "lower case",
         "MIXED": "mixed case",
     }
 
-    with (
-        patch("glob.glob") as mock_glob,
-        patch("builtins.open", new_callable=mock_open) as mock_file_open,
-    ):
-        mock_glob.return_value = [
-            os.path.join("/mock/path", file_path) for file_path in mock_files
-        ]
-
-        mock_file = mock_file_open.return_value
-        mock_file.read.side_effect = list(mock_files.values())
-
-        result = read_sql_files("/mock/path")
-        assert result == expected_result
-
 
 def test_read_sql_files_strips_only_the_extension(tmp_path: Path) -> None:
     """Only the trailing ``.sql`` is removed, so a ``.sql`` earlier in the name
     neither changes the key nor lets one file overwrite another's query."""
-    (tmp_path / "fetch_views.sql").write_text("SELECT generic", encoding="utf-8")
-    (tmp_path / "mssql").mkdir()
-    (tmp_path / "mssql" / "fetch.sql_views.sql").write_text(
-        "SELECT mssql", encoding="utf-8"
-    )
-    (tmp_path / "extract_table.sqlserver.sql").write_text(
-        "SELECT sqlserver", encoding="utf-8"
-    )
+    _write(tmp_path, "fetch_views.sql", "SELECT generic")
+    _write(tmp_path, "mssql/fetch.sql_views.sql", "SELECT mssql")
+    _write(tmp_path, "extract_table.sqlserver.sql", "SELECT sqlserver")
 
     assert read_sql_files(str(tmp_path)) == {
         "FETCH_VIEWS": "SELECT generic",
         "FETCH.SQL_VIEWS": "SELECT mssql",
         "EXTRACT_TABLE.SQLSERVER": "SELECT sqlserver",
     }
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("a/fetch.sql", "b/fetch.sql"),
+        ("fetch.sql", "nested/FETCH.SQL"),
+    ],
+    ids=["same-name-in-two-folders", "names-differ-only-by-case"],
+)
+def test_read_sql_files_raises_on_duplicate_key(
+    tmp_path: Path, first: str, second: str
+) -> None:
+    """Two files that map to one key raise instead of one silently replacing
+    the other."""
+    _write(tmp_path, first, "SELECT 1")
+    _write(tmp_path, second, "SELECT 2")
+
+    with pytest.raises(DuplicateSqlQueryKeyError) as exc_info:
+        read_sql_files(str(tmp_path))
+
+    assert "'FETCH'" in str(exc_info.value)
+    assert isinstance(exc_info.value, ValueError)
 
 
 class TestParseFilterInput:
