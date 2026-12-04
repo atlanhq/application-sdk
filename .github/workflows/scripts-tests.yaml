@@ -34,15 +34,15 @@ name: CI script tests
 # its jobs fails, so the suite blocks a merge without its own ruleset context. It
 # was a standalone `pull_request` workflow until then, and nothing required it
 # (FND-4245 meant to). Its check runs are named
-# "CI script tests / pytest .github/scripts/tests",
-# "CI script tests / pyright .github/scripts" and
+# "CI script tests / pytest .github/scripts/tests" and
 # "CI script tests / test module size".
 #
-# The pyright job exists because [tool.pyright] excludes .github/**, so the
-# pre-commit pyright hook never sees these scripts. It holds pyright's findings
-# to .github/scripts/pyright_baseline.json, per file and per rule, and fails if
-# a count rises (a new finding) or falls without the baseline being lowered
-# (unlocked slack). See docs/standards/ci.md.
+# The shrink-only baselines (pyright on .github/scripts, ANN401, C901/PLR0915)
+# do not run here. Their pre-commit hooks run in the required `Pre-commit
+# Checks` job (codeql.yaml), which passes each one the PR's base SHA through
+# an env var. This workflow ran a second copy of each until FND-5740;
+# test_check_ann401_baseline.py, test_check_complexity_baseline.py and
+# test_check_pyright_baseline.py fail if a copy comes back.
 
 on:
   # Only through sdk-gate.yaml, whose concurrency group cancels a superseded
@@ -78,22 +78,6 @@ jobs:
       - name: Run script tests
         run: uv run --frozen --extra workflows python -m pytest .github/scripts/tests -q
 
-      # `Any` in an application_sdk signature is held to a per-file baseline
-      # that only shrinks (FND-4301). The pre-commit hook checks the counts;
-      # --base-sha also fails a PR that raises the baseline to fit a new one.
-      - name: Check ANN401 against the base revision's baseline
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-        run: uv run --frozen python .github/scripts/check_ann401_baseline.py --base-sha "$BASE_SHA"
-
-      # Over-limit functions (C901 / PLR0915) in application_sdk are named in a
-      # baseline that only shrinks (FND-4266). --base-sha also fails a PR that
-      # adds a function to the baseline instead of splitting it.
-      - name: Check function size against the base revision's baseline
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-        run: uv run --frozen python .github/scripts/check_complexity_baseline.py --base-sha "$BASE_SHA"
-
   # The module-size guard, again, with no bump-version skip (FND-5877). The
   # pytest job above runs it too, but skips bump-version branches, and nothing
   # stops such a branch from touching a test root. This job costs one runner
@@ -113,28 +97,3 @@ jobs:
 
       - name: Check test module sizes
         run: uv run --frozen --extra workflows python -m pytest .github/scripts/tests/test_module_size.py -q
-
-  pyright:
-    name: pyright .github/scripts
-    # Same reasoning as the pytest job: a bump-version PR never touches
-    # .github/scripts, and a skip reports as a pass.
-    if: ${{ !startsWith(github.head_ref, 'bump-version') }}
-    runs-on: ubuntu-latest
-    # pyright over .github/scripts takes well under a minute.
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
-        with:
-          version: "0.13.10"
-
-      # pyright is the exact pin in the locked `dev` group, equal to the
-      # pre-commit hook's rev. `--extra workflows` installs what the scripts
-      # import, so pyright resolves them instead of reporting missing imports.
-      # --base-sha also holds the PR's baseline to the base revision's, so a PR
-      # cannot add a finding and raise the baseline to match in one change.
-      - name: Check pyright findings against the baseline
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-        run: uv run --frozen --extra workflows python .github/scripts/check_pyright_baseline.py --base-sha "$BASE_SHA"

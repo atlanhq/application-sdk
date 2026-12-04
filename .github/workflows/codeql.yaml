@@ -187,9 +187,14 @@ jobs:
       - uses: "./.github/actions/setup-deps"
         with:
           checkout: "false"
-      # The pyright hooks (check_pyright_baseline.py) read this as --base-sha,
-      # so a PR cannot add a finding and raise its baseline to match in one
-      # change. Empty on a push to main or the schedule: no base comparison.
+      # The shrink-only baseline hooks (check_pyright_baseline.py for both
+      # pyright hooks, check_ann401_baseline.py, check_complexity_baseline.py)
+      # read these as --base-sha, so a PR cannot add a finding and raise its
+      # baseline to match in one change. This job is the only place they run
+      # against a base (FND-5740). Empty on a push to main or the schedule: no
+      # base comparison.
       - uses: pre-commit/action@2c7b3805fd2a0fd8c1884dcaebf91fc102a13ecd # v3.0.1
         env:
           PYRIGHT_BASELINE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          ANN401_BASELINE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          COMPLEXITY_BASELINE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}

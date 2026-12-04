@@ -21,6 +21,7 @@ import pytest
 import python_support_window as psw
 import yaml
 from _baseline_gate import BaseRevisionError, Runner, read_base_baseline
+from _workflows import job, load_workflow, steps
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 _M = f"{ccb.SOURCE_DIR}/m.py"
@@ -663,6 +664,27 @@ class TestMain:
         path = self._baseline(tmp_path, found)
         assert ccb.main(["--base-sha", "abc"], path, _fake(found), git) == 1
 
+    def test_base_sha_env_is_read_when_the_flag_is_absent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The pre-commit hook's arguments are fixed; CI passes the base this way.
+        found = {"application_sdk/a.py": {"C901": ["f", "g"]}}
+        git = _base_has({"application_sdk/a.py": {"C901": ["f"]}})
+        path = self._baseline(tmp_path, found)
+        monkeypatch.setenv(ccb.BASE_SHA_ENV, "abc")
+        assert ccb.main([], path, _fake(found), git) == 1
+
+    def test_empty_base_sha_env_means_no_base_comparison(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A push to main sets the variable to "": no base, so no git call.
+        found = {"application_sdk/a.py": {"C901": ["f", "g"]}}
+        git = _Git({})
+        path = self._baseline(tmp_path, found)
+        monkeypatch.setenv(ccb.BASE_SHA_ENV, "")
+        assert ccb.main([], path, _fake(found), git) == 0
+        assert git.calls == []
+
 
 # ── wiring ──────────────────────────────────────────────────────────────────
 
@@ -682,16 +704,28 @@ class TestWiring:
         ):
             assert files.search(path), path
 
-    def test_ci_holds_the_baseline_to_the_base_revision(self) -> None:
-        workflow = yaml.safe_load(
-            (REPO_ROOT / ".github/workflows/scripts-tests.yaml").read_text()
-        )
-        runs = [
-            step.get("run", "")
-            for job in workflow["jobs"].values()
-            for step in job["steps"]
+    def test_pre_commit_checks_passes_the_base_sha(self) -> None:
+        # FND-5740: the required `Pre-commit Checks` job is the only CI run of
+        # this check. Without the env var it never compares against the base,
+        # so a PR could raise the baseline to fit a new finding.
+        workflow = load_workflow("codeql.yaml")
+        (step,) = [
+            s
+            for s in steps(job(workflow, "lint"))
+            if str(s.get("uses", "")).startswith("pre-commit/action@")
         ]
-        assert any(
-            "check_complexity_baseline.py" in run and "--base-sha" in run
-            for run in runs
+        assert step["env"][ccb.BASE_SHA_ENV] == (
+            "${{ github.event.pull_request.base.sha || "
+            "github.event.merge_group.base_sha }}"
         )
+
+    def test_ci_script_tests_does_not_run_a_second_copy(self) -> None:
+        # The copy in `CI script tests` duplicated the hook (FND-5740).
+        workflow = load_workflow("scripts-tests.yaml")
+        runs = [
+            str(s.get("run", ""))
+            for name in workflow["jobs"]
+            for s in steps(job(workflow, name))
+        ]
+        assert runs
+        assert not [r for r in runs if "check_complexity_baseline.py" in r]
