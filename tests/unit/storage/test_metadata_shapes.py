@@ -110,9 +110,23 @@ class TestOneRecord:
         meta = await get_file_meta("d/a.bin", store=store, normalize=False)
         listed = await list_keys_with_meta("d/", store=store, normalize=False)
 
-        assert meta == listed[0]
-        assert meta == ObjectMeta(listed[0].key, listed[0].size, listed[0].etag)
-        assert hash(meta) == hash(ObjectMeta(meta.key, meta.size, meta.etag))
+        assert meta is not None
+        first = listed[0]
+        assert (meta.key, meta.size, meta.etag) == (first.key, first.size, first.etag)
+
+    async def test_equal_results_hash_equal(self, store) -> None:
+        """Two reads of one object are equal, so they must hash equal."""
+        await _seed(store, ("d/a.bin", b"123"))
+
+        with _no_deprecation_warning():
+            a = await get_file_meta("d/a.bin", store=store, normalize=False)
+            b = await get_file_meta("d/a.bin", store=store, normalize=False)
+            listed_a = await list_keys_with_meta("d/", store=store, normalize=False)
+            listed_b = await list_keys_with_meta("d/", store=store, normalize=False)
+            assert a == b
+            assert hash(a) == hash(b)
+            assert listed_a == listed_b
+            assert {*listed_a} == {*listed_b}
 
     async def test_truthiness_does_not_warn(self, store) -> None:
         """``if meta:`` must not fall through to the warning ``__len__``."""
@@ -150,8 +164,9 @@ class TestSerialisation:
             (payload,) = converter.to_payloads([meta])
             (back,) = converter.from_payloads([payload], [ObjectMeta])
 
-        assert back == meta
+        assert meta is not None
         assert type(back) is ObjectMeta
+        assert back == ObjectMeta(meta.key, meta.size, meta.etag)
 
 
 class TestFleetPatterns:
@@ -270,6 +285,34 @@ class TestFleetPatterns:
 
 class TestOtherTupleReads:
     """Tuple reads the audit did not find in apps, kept working all the same."""
+
+    async def test_hash_matches_the_old_tuple_in_dicts_and_sets(self, store) -> None:
+        """Equal to the old tuple, so the same hash: dict/set lookups agree."""
+        await _seed(store, ("d/a.bin", b"123"))
+        meta = await get_file_meta("d/a.bin", store=store, normalize=False)
+        (first, _sidecar) = await list_keys_with_meta(
+            "d/", store=store, normalize=False
+        )
+        assert meta is not None
+        old_head = (meta.size, meta.etag)
+        old_item = (first.key, first.size, first.etag)
+
+        with _no_deprecation_warning():
+            assert hash(meta) == hash(old_head)
+            assert hash(first) == hash(old_item)
+        with pytest.warns(DeprecationWarning, match=_UNPACK_WARNING):
+            assert {old_head: "head"}[meta] == "head"
+            assert {meta: "head"}[old_head] == "head"
+            assert old_item in {first}
+            assert first in {old_item}
+
+    async def test_not_equal_to_a_plain_object_meta_until_v4(self, store) -> None:
+        """The cost of the tuple hash: compare fields across result types."""
+        await _seed(store, ("d/a.bin", b"123"))
+        meta = await get_file_meta("d/a.bin", store=store, normalize=False)
+        assert meta is not None
+
+        assert meta != ObjectMeta(meta.key, meta.size, meta.etag)
 
     async def test_two_way_unpack_compare_len_slice(self, store) -> None:
         await _seed(store, ("d/a.bin", b"123"))

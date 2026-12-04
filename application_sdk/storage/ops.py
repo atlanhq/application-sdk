@@ -186,6 +186,12 @@ class _LegacyTupleAccess(ObjectMeta):
     release, each with a ``DeprecationWarning`` that names the caller's line.
     ``isinstance(result, tuple)`` is the one tuple behaviour they cannot keep.
     Remove them in v4.0.0; the functions then return plain :class:`ObjectMeta`.
+
+    Equality and hashing follow the old tuple, so a result still finds, and
+    is found by, the equal tuple in a ``dict`` or ``set``. The price: until
+    v4.0.0 a result is not equal to a plain :class:`ObjectMeta` (or to another
+    function's result) with the same fields, because no single hash can match
+    both ``(size, etag)`` and ``ObjectMeta(key, size, etag)``. Compare fields.
     """
 
     __slots__ = ()
@@ -194,6 +200,10 @@ class _LegacyTupleAccess(ObjectMeta):
     _LEGACY_FIELDS: ClassVar[tuple[str, ...]] = ()
     #: The call whose result this is, for the warning.
     _LEGACY_SOURCE: ClassVar[str] = ""
+
+    def _old_tuple(self) -> tuple[str | int | None, ...]:
+        """The old tuple, without a warning: for hashing, which old code never sees."""
+        return tuple(getattr(self, name) for name in self._LEGACY_FIELDS)
 
     def _legacy_tuple(self) -> tuple[str | int | None, ...]:
         """The old tuple, after warning the caller of the dunder that wants it."""
@@ -206,7 +216,7 @@ class _LegacyTupleAccess(ObjectMeta):
             # warn_deprecated -> _legacy_tuple -> the dunder -> the caller.
             stacklevel=3,
         )
-        return tuple(getattr(self, name) for name in self._LEGACY_FIELDS)
+        return self._old_tuple()
 
     def __iter__(self) -> Iterator[str | int | None]:
         return iter(self._legacy_tuple())
@@ -225,7 +235,9 @@ class _LegacyTupleAccess(ObjectMeta):
     def __eq__(self, other: object) -> bool:
         if isinstance(other, tuple):
             return self._legacy_tuple() == other
-        if type(other) is ObjectMeta or isinstance(other, _LegacyTupleAccess):
+        if type(other) is type(self):
+            # Same function's result: every field, key included. Equal
+            # results have equal old tuples, so equal hashes.
             return (self.key, self.size, self.etag) == (
                 other.key,
                 other.size,
@@ -234,7 +246,9 @@ class _LegacyTupleAccess(ObjectMeta):
         return NotImplemented
 
     def __hash__(self) -> int:
-        return hash((self.key, self.size, self.etag))
+        # The old tuple's hash: equal to the hash of every tuple this
+        # compares equal to (Python's dict/set contract).
+        return hash(self._old_tuple())
 
 
 if TYPE_CHECKING:
