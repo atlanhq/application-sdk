@@ -37,6 +37,7 @@ from _lens_support import (
     _round_with,
     _ws,
     cfg_for,
+    decide,
     fake_github,
     response,
     state_of,
@@ -45,9 +46,6 @@ from _lens_support import (
 from lens import findings as findings_mod
 from lens import review as review_mod
 from lens.config import load_config
-from lens.event import (
-    decide,
-)
 from lens.findings import Finding, PRState
 from lens.identity import IDENTITY
 from lens.review import (

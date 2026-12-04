@@ -47,6 +47,7 @@ from reviewer_core.diff import (
     snippet_in_text,
 )
 from reviewer_core.index import Index, Symbol, build_index, index_source
+from reviewer_core.inert import inert, tag_pattern
 from reviewer_core.llm import BudgetExhausted, Client, Ledger, LLMError
 from reviewer_core.select import (
     DEFAULT_EXCLUDE,
@@ -2196,9 +2197,15 @@ def checkout_target_facts(
 
 # The tags a recheck request is built from. PR-derived text (code, quotes,
 # finding prose, paths) must not be able to open or close one of them.
-_RECHECK_TAGS = re.compile(
-    r"<(/?)(finding|quoted_when_raised|code_now|at_merge_base|evidence|author_claim)\b",
-    re.IGNORECASE,
+_RECHECK_TAGS = tag_pattern(
+    (
+        "finding",
+        "quoted_when_raised",
+        "code_now",
+        "at_merge_base",
+        "evidence",
+        "author_claim",
+    )
 )
 
 
@@ -2206,7 +2213,7 @@ def _inert(text: str) -> str:
     """`text` with every recheck tag delimiter made literal: `</code_now>` in a
     PR's source reads as `‹/code_now>`, so it cannot end the block it sits in or
     forge an <evidence> block. Other `<` (comparisons, generics) are untouched."""
-    return _RECHECK_TAGS.sub(lambda m: f"‹{m.group(1)}{m.group(2)}", text)
+    return inert(text, _RECHECK_TAGS)
 
 
 def _recheck_call(

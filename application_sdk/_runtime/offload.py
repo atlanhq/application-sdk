@@ -719,13 +719,10 @@ _INSTRUMENTS_LOCK = threading.Lock()
 
 
 def _observe_stranded(_options: Any) -> Iterator[Any]:
-    try:
-        from opentelemetry.metrics import (  # noqa: PLC0415 — only reached from the OTel collection callback
-            Observation,
-        )
-    except ImportError:
-        # Absent on an api-only install; the gauge is never registered there.
-        return
+    from opentelemetry.metrics import (  # noqa: PLC0415 — only reached from the OTel collection callback
+        Observation,
+    )
+
     for owner, count in _LEDGER.stranded().items():
         yield Observation(count, {"app.name": owner})
 
@@ -761,10 +758,6 @@ def _ensure_stranded_gauge() -> None:
                     "names the app whose blocking calls ignore their own deadlines."
                 ),
             )
-        except ImportError:
-            # An api-only install has no OpenTelemetry: the strand is still
-            # logged, there is just no gauge.
-            _INSTRUMENTS["stranded"] = None
         except Exception:
             _INSTRUMENTS["stranded"] = None
             logger.warning(

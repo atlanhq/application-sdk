@@ -49,10 +49,10 @@ connector-reviewer reviews only when asked — a push never spends money on its 
 
 Who may ask
 -----------
-lens trusts a comment's `author_association`. That is a relationship, not a
-role: `MEMBER` is any member of the organisation, even one with only Read on
-this repository. Here the commenter's LIVE permission on the repository
-decides, read from the collaborator-permission API (`can_push`): Write,
+Not the comment's `author_association`. That is a relationship, not a role:
+`MEMBER` is any member of the organisation, even one with only Read on this
+repository. The commenter's LIVE permission on the repository decides (lens
+does the same, lens/event.py), read from the collaborator-permission API (`can_push`): Write,
 Maintain or Admin. `.github/scripts/pr_test_command.py` does the same for
 `/e2e` and `/gate-check`, for the same reason. A failed lookup is a refusal:
 authorisation never fails open.

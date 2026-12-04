@@ -651,8 +651,12 @@ class AtlanObservability(Generic[T], ABC):
         on one would re-check forever, never letting the callback run, with the
         loop stalled and a core pinned (ARUN-1391). A task that is not done
         cannot finish without the loop turning, so every pass of this loop
-        yields to it. A finished task is removed here instead, and its failure,
-        if any, reported the same way as a waited-on one's.
+        yields to it. A finished task is removed here instead.
+
+        A failed task is reported once, by whichever removes it from
+        ``_flush_tasks``: this method for a finished task it finds, or the
+        task's ``_discard_flush_task`` callback, which runs before the wait
+        here resumes, for one it waited on or that finished before it looked.
         """
         loop = asyncio.get_running_loop()
         while True:
@@ -663,25 +667,51 @@ class AtlanObservability(Generic[T], ABC):
                 # Removed now so the next pass, or the next call, does not
                 # report it again; the queued callback then finds it gone.
                 self._flush_tasks.difference_update(finished)
-            failures = [
-                t.exception() for t in finished if not t.cancelled() and t.exception()
-            ]
-            if pending:
-                # ``_flush_records`` handles its own errors; gather only so one
-                # unexpected failure cannot hide the others.
-                failures.extend(await asyncio.gather(*pending, return_exceptions=True))
-            for failure in failures:
-                if isinstance(failure, Exception):
-                    logging.warning(
-                        "Observability batch flush failed",
-                        exc_info=(type(failure), failure, failure.__traceback__),
-                    )
+            for task in finished:
+                _report_flush_failure(task)
             if not pending:
                 return
+            # ``return_exceptions`` so one failure does not end the wait for
+            # the others. Failures are not reported from the results: each
+            # task's ``_discard_flush_task`` callback, registered before
+            # ``gather``'s own, has already reported it.
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    def _create_flush_task_locked(
+        self, coro: Coroutine[Any, Any, None]
+    ) -> "asyncio.Task[None]":
+        """Start *coro* on this thread's running loop as a tracked flush task.
+
+        Every flush task goes through here, so none is left untracked: an
+        untracked flush holding records swapped out of the buffer is not waited
+        for by :meth:`flush_all`, is cancelled with its batch when
+        ``asyncio.run`` ends, and its exception only reaches asyncio's "never
+        retrieved" log. A tracked one is also kept from garbage collection,
+        and its failure reported when it leaves ``_flush_tasks`` (see
+        :meth:`_discard_flush_task`).
+
+        The caller holds ``_buffer_lock`` and runs on an event loop.
+        ``create_task`` only schedules the coroutine, and the done-callback
+        runs later via the loop, so neither re-enters the lock here.
+        """
+        task = asyncio.create_task(coro)
+        self._flush_tasks.add(task)
+        task.add_done_callback(self._discard_flush_task)
+        return task
 
     def _discard_flush_task(self, task: "asyncio.Task[None]") -> None:
+        """Untrack a finished flush task, reporting its failure if it had one.
+
+        Reports only when the task was still tracked: one that
+        :meth:`_await_flush_tasks` already removed was reported there. A
+        failure that ended before any ``flush_all`` looked is reported here,
+        rather than left to asyncio's "exception was never retrieved" log.
+        """
         with self._buffer_lock:
+            tracked = task in self._flush_tasks
             self._flush_tasks.discard(task)
+        if tracked:
+            _report_flush_failure(task)
 
     @classmethod
     def _reset_for_testing(cls) -> None:
@@ -1184,18 +1214,26 @@ class AtlanObservability(Generic[T], ABC):
                     buffer_copy = self._buffer
                     self._buffer = []
                     # Created under the lock so the cap check and the add are
-                    # one step across threads. ``create_task`` only schedules
-                    # the coroutine, and the done-callback runs later via the
-                    # loop, so neither re-enters this lock here.
-                    task = asyncio.create_task(self._flush_records(buffer_copy))
-                    self._flush_tasks.add(task)
-                    task.add_done_callback(self._discard_flush_task)
+                    # one step across threads.
+                    self._create_flush_task_locked(self._flush_records(buffer_copy))
 
             # Export the record
             self.export_record(record)
 
         except Exception:
             self_failure_logger.warning("Error adding record", exc_info=True)
+
+
+def _report_flush_failure(task: "asyncio.Task[None]") -> None:
+    """Log *task*'s exception, if it failed; this also marks it retrieved."""
+    if task.cancelled():
+        return
+    failure = task.exception()
+    if isinstance(failure, Exception):
+        logging.warning(
+            "Observability batch flush failed",
+            exc_info=(type(failure), failure, failure.__traceback__),
+        )
 
 
 def _reset_store_state_lock_after_fork() -> None:
