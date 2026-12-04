@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 import time
+from collections.abc import Iterator
 
 import _orphan_guard
 import pytest
@@ -77,20 +78,46 @@ def pytest_configure(config: pytest.Config) -> None:
         _orphan_guard.install_marker()
 
 
+#: pid -> the test module after which the scan first saw it running.
+_FIRST_SEEN: dict[int, str] = {}
+
+
+@pytest.hookimpl(hookwrapper=True)
+def pytest_runtest_protocol(
+    item: pytest.Item, nextitem: pytest.Item | None
+) -> Iterator[None]:
+    """Scan once per module, so a leak names the module that started it.
+
+    Only the session end decides failure. A process seen here that has exited
+    by then is no leak.
+    """
+    yield
+    if _xdist_active(item.config):
+        return
+    if nextitem is not None and nextitem.path == item.path:
+        return
+    for pid in _orphan_guard.leaked_pids():
+        _FIRST_SEEN.setdefault(pid, item.nodeid.split("::")[0])
+
+
 def pytest_sessionfinish(session: pytest.Session, exitstatus: int) -> None:
     if _xdist_active(session.config):
         return
     leaked = _orphan_guard.leaked_pids()
     if not leaked:
         return
-    names = _orphan_guard.describe(leaked)
+    names = {int(line.split()[0]): line for line in _orphan_guard.describe(leaked)}
     _orphan_guard.kill(leaked)
     reporter = session.config.pluginmanager.get_plugin("terminalreporter")
     lines = [
         f"{len(leaked)} process(es) started by this test session were still "
         "running at its end and have been killed. Reap every child a test "
         "starts (kill() then wait() in a finally, or a context manager):",
-        *(f"  {name}" for name in names or map(str, leaked)),
+        *(
+            f"  {names.get(pid, pid)}, first seen after "
+            f"{_FIRST_SEEN.get(pid, 'the last test module')}"
+            for pid in leaked
+        ),
     ]
     if reporter is not None:
         reporter.write_sep("=", "leaked child processes", red=True)

@@ -117,6 +117,7 @@ def _run_inner_session(tmp_path: Path, body: str) -> subprocess.CompletedProcess
             real = importlib.util.module_from_spec(spec)
             spec.loader.exec_module(real)
             pytest_configure = real.pytest_configure
+            pytest_runtest_protocol = real.pytest_runtest_protocol
             pytest_sessionfinish = real.pytest_sessionfinish
             """
         )
@@ -163,6 +164,7 @@ def test_a_session_that_leaks_a_child_fails_and_kills_it(tmp_path: Path) -> None
         assert "1 passed" in result.stdout
         assert "leaked child processes" in result.stdout
         assert str(leaked) in result.stdout
+        assert "first seen after test_inner.py" in result.stdout
         assert not _alive(leaked)
     finally:
         _kill_pid(leaked)
