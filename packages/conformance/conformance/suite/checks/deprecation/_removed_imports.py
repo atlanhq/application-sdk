@@ -80,10 +80,14 @@ class RemovedModule:
 #: package. ``removed_in`` is the first ``v*`` release whose tree lacks it.
 #: Derived from git history (every deleted public ``application_sdk`` module
 #: still absent at HEAD); ``tests/test_removed_imports.py`` holds every key
-#: against the SDK tree.
+#: against the SDK tree. The SDK's ``tools/migrate_v3`` keeps a stdlib-only
+#: copy (``DEPRECATED_MODULE_ROOTS``, which ``check_migration`` fails on, and
+#: ``MODULE_MAP``'s successors); the SDK's
+#: ``tests/unit/tools/test_import_mapping.py`` fails when they drift apart, so
+#: a new removal goes in both.
 REMOVED_SDK_MODULES: dict[str, RemovedModule] = {
     "application_sdk.activities": RemovedModule("3.0.0", "application_sdk.app"),
-    "application_sdk.application": RemovedModule("3.0.0", "application_sdk.app"),
+    "application_sdk.application": RemovedModule("3.0.0", "application_sdk.main"),
     "application_sdk.clients.async_atlan": RemovedModule("1.0.0"),
     "application_sdk.clients.atlan": RemovedModule("3.0.0"),
     "application_sdk.clients.atlan_auth": RemovedModule("3.0.0"),

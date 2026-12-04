@@ -754,3 +754,45 @@ class TestVirtualenvSkipped:
         _write(root, "app/my_app.py", _THIRD_PARTY)
         results, _ = check_directory(root)
         assert "no-temporalio-direct-import" in _rules(results)
+
+
+# ---------------------------------------------------------------------------
+# no-deprecated-imports: every module conformance B009 records as removed
+# ---------------------------------------------------------------------------
+
+
+class TestNoDeprecatedImports:
+    """FAIL fires on an import from any removed SDK module, including those
+    removed after 3.0.0, which conformance B009 also flags (FND-5731)."""
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "from application_sdk.workflows import WorkflowInterface\n",
+            "from application_sdk.server.fastapi.middleware.metrics import X\n",
+            "from application_sdk.clients.utils import get_client\n",
+            "from application_sdk.common.exc_utils import rewrite\n",
+            "from application_sdk.testing.e2e.pods import PodManager\n",
+            "    from application_sdk.decorators.locks import needs_lock\n",
+        ],
+    )
+    def test_removed_module_import_fails(self, tmp_path: Path, source: str) -> None:
+        path = _write(tmp_path, "connector.py", source)
+        results = check_file(path)
+        assert any(
+            r.rule == "no-deprecated-imports" and r.level == FAIL for r in results
+        )
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "from application_sdk.testing.e2e import E2ETest\n",
+            "from application_sdk.clients.atlan_client import AtlanClient\n",
+            "from application_sdk.common.sql_utils_v2 import x\n",
+            "from application_sdk.app import App\n",
+        ],
+    )
+    def test_live_module_import_passes(self, tmp_path: Path, source: str) -> None:
+        path = _write(tmp_path, "connector.py", source)
+        results = check_file(path)
+        assert not any(r.rule == "no-deprecated-imports" for r in results)

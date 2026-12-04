@@ -515,21 +515,54 @@ MODULE_MAP: dict[str, tuple[str, bool, str]] = {
 # Convenience set — used by the rewriter to quickly skip non-deprecated modules.
 DEPRECATED_MODULES: frozenset[str] = frozenset(MODULE_MAP)
 
-# v2 module roots that do not exist in v3. An import from a root, or from any
-# module under it, is v2 code. check_migration fails on these (wider than
+# SDK module roots that do not exist in v3. An import from a root, or from any
+# module under it, fails at import. check_migration fails on these (wider than
 # MODULE_MAP: a v2 submodule the rewriter has no entry for still fails);
 # every MODULE_MAP / SYMBOL_MAP source module sits under one of them.
+#
+# Covers every module conformance B009 records as removed
+# (REMOVED_SDK_MODULES in
+# packages/conformance/conformance/suite/checks/deprecation/_removed_imports.py):
+# an import B009 warns on must not pass check_migration. check_migration runs
+# without conformance installed, so this is a copy, not an import;
+# tests/unit/tools/test_import_mapping.py fails when a B009 module is under no
+# root here, or when the two tables name different successors for one module.
 DEPRECATED_MODULE_ROOTS: tuple[str, ...] = (
-    "application_sdk.application",
-    "application_sdk.worker",
-    "application_sdk.workflows",
     "application_sdk.activities",
-    "application_sdk.handlers",
-    "application_sdk.services",
+    "application_sdk.application",
+    "application_sdk.clients.async_atlan",
     "application_sdk.clients.atlan",
     "application_sdk.clients.atlan_auth",
     "application_sdk.clients.temporal",
+    "application_sdk.clients.utils",
     "application_sdk.clients.workflow",
+    "application_sdk.common.credential_utils",
+    "application_sdk.common.dataframe_utils",
+    "application_sdk.common.exc_utils",
+    "application_sdk.common.incremental.state.ancestral_merge",
+    "application_sdk.common.logger_adaptors",
+    "application_sdk.common.sql_utils",
+    "application_sdk.decorators",
+    "application_sdk.docgen",
+    "application_sdk.events",
+    "application_sdk.handlers",
+    "application_sdk.inputs",
     "application_sdk.interceptors",
+    "application_sdk.observability.app_vitals",
+    "application_sdk.observability.error_classifier",
+    "application_sdk.outputs.iceberg",
+    "application_sdk.outputs.json",
+    "application_sdk.outputs.objectstore",
+    "application_sdk.outputs.secretstore",
+    "application_sdk.outputs.statestore",
+    "application_sdk.server.fastapi.middleware.logmiddleware",
+    "application_sdk.server.fastapi.middleware.metrics",
+    "application_sdk.server.fastapi.routers.server",
+    "application_sdk.server.middleware.metrics",
+    "application_sdk.services",
     "application_sdk.test_utils",
+    "application_sdk.testing.e2e.deployer",
+    "application_sdk.testing.e2e.pods",
+    "application_sdk.worker",
+    "application_sdk.workflows",
 )
