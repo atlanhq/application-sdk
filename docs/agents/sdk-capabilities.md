@@ -19,7 +19,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 75 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 60 |
-| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 249 |
+| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 250 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
@@ -1292,6 +1292,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `class DuckDBResult`
 - **Summary:** The result side of a DuckDB connection: what ``execute`` hands back.
 - **Defined in:** `application_sdk/common/incremental/storage/duckdb_utils.py`
+
+#### `DuplicateSqlQueryKeyError`
+
+- **Import:** `from application_sdk.common.sql_filters_errors import DuplicateSqlQueryKeyError`
+- **Signature:** `class DuplicateSqlQueryKeyError(*, ...)`
+- **Summary:** Two ``.sql`` files under one ``read_sql_files`` directory map to one key.
+- **Defined in:** `application_sdk/common/sql_filters_errors.py`
 
 #### `EntityDecorations`
 
