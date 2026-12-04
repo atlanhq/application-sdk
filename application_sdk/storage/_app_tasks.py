@@ -187,11 +187,11 @@ async def _run_validation_isolated(
     stay locked until it has fully exited, so the removal retries for a short
     grace period (:func:`_remove_spill_dir`).
 
-    A caller cancellation propagates past the parent's removal on purpose: the
-    child is still running then, and removing a live RocksDB store from under
-    it would turn the abandoned scan into an I/O failure in a pool other
-    callers share. The child-side wrapper removes ``spill_dir`` itself when
-    the scan finishes, so a cancelled call leaves nothing behind either.
+    A caller cancellation removes it too: ``run_fault_isolated`` kills the
+    child of a cancelled caller, so by the time the cancellation reaches this
+    ``finally`` nothing is writing to the dir, and the same retrying removal
+    applies before the cancellation propagates. (The child-side wrapper also
+    removes ``spill_dir`` when a scan finishes normally.)
 
     Creating the dir is offloaded like its removal, so a slow scratch volume
     cannot stall the event loop. If it cannot be created, the scan is skipped
@@ -217,16 +217,23 @@ async def _run_validation_isolated(
             exc_info=True,
         )
         return None
-    outcome = await run_best_effort(
-        _run_with_spill_parent_dir,
-        spill_dir,
-        func,
-        *args,
-        label="Transformed-asset validation",
-        logger=logger,
-        timeout=constants.VALIDATE_ASSETS_TIMEOUT_SECONDS,
-        **kwargs,
-    )
+    try:
+        return await run_best_effort(
+            _run_with_spill_parent_dir,
+            spill_dir,
+            func,
+            *args,
+            label="Transformed-asset validation",
+            logger=logger,
+            timeout=constants.VALIDATE_ASSETS_TIMEOUT_SECONDS,
+            **kwargs,
+        )
+    finally:
+        await _discard_validation_spill_dir(spill_dir)
+
+
+async def _discard_validation_spill_dir(spill_dir: str) -> None:
+    """Remove a finished or killed scan's spill dir; warn, never raise, on failure."""
     try:
         removed = await run_in_thread(_remove_spill_dir, spill_dir)
     except Exception:  # cleanup of a best-effort scan must never break the upload
@@ -239,7 +246,6 @@ async def _run_validation_isolated(
                 "Validation spill dir still held after %ss; leaving it",
                 _SPILL_DIR_REMOVE_GRACE_SECONDS,
             )
-    return outcome
 
 
 async def _warn_on_invalid_transformed_assets(

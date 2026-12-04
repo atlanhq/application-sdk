@@ -310,22 +310,48 @@ async def test_a_call_still_in_flight_keeps_the_pool_alive(monkeypatch):
     await _wait_until_reaped(pool)
 
 
-async def test_a_cancelled_caller_does_not_reap_its_running_child(monkeypatch):
-    """Cancelling the await leaves the child working; the pool must outlive it."""
-    monkeypatch.setenv(offload.FAULT_ISOLATION_IDLE_SECONDS_ENV, "0.05")
-    width = 8
-    call = asyncio.ensure_future(run_fault_isolated(_sleep_for, 1.0, max_workers=width))
-    await asyncio.sleep(0.3)
-    pool = offload._PROCESS_POOLS[width]
+@pytest.mark.parametrize("timeout", [60.0, None], ids=["timed", "untimed"])
+async def test_a_cancelled_caller_kills_its_running_child(timeout):
+    """FND-5717: cancelling the caller must not leave its child running.
+
+    A running executor call cannot be cancelled, so the child used to run on
+    past its caller (and past its own ``timeout``), holding the width-1 slot:
+    the next call on that width queued behind it. Now the cancel kills it, as a
+    timeout does, and the next call starts on a fresh child. Both waits are
+    covered: ``asyncio.wait`` (a ``timeout``) and the bare ``await`` (none).
+    """
+    child_seconds = 30.0
+    call = asyncio.ensure_future(
+        run_fault_isolated(_sleep_for, child_seconds, timeout=timeout, max_workers=1)
+    )
+    await asyncio.sleep(0.2)
     call.cancel()
     with pytest.raises(asyncio.CancelledError):
         await call
 
-    await asyncio.sleep(0.3)
-    assert offload._PROCESS_POOLS.get(width) is pool
-    assert pool.in_flight == 1
+    started = time.monotonic()
+    # Well under the child's run time, well over a cold spawn: a surviving child
+    # would hold the slot for the full 30 s.
+    assert (
+        await asyncio.wait_for(
+            run_fault_isolated(_echo, "next", max_workers=1), timeout=15
+        )
+        == "echo:next"
+    )
+    assert time.monotonic() - started < 10
 
-    await _wait_until_reaped(pool)
+
+async def test_a_cancelled_fresh_child_call_leaves_the_shared_pool_alone():
+    """A ``fresh_child`` call's kill on cancel reaches only its own child."""
+    assert await run_fault_isolated(_echo, "warm", max_workers=1) == "echo:warm"
+    shared = offload._PROCESS_POOLS[1]
+    call = asyncio.ensure_future(run_fault_isolated(_sleep_for, 30.0, fresh_child=True))
+    await asyncio.sleep(0.2)
+    call.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await call
+    assert offload._PROCESS_POOLS.get(1) is shared
+    assert await run_fault_isolated(_echo, "still", max_workers=1) == "echo:still"
 
 
 @pytest.mark.parametrize(
