@@ -159,12 +159,22 @@ class CoverageSpec:
         if not self.column_process_types:
             object.__setattr__(self, "column_process_types", _COLUMN_PROCESS_TYPES)
 
+    def connector_is_generic(self, connector: object) -> bool:
+        """Every connector the ref names is a generic one."""
+        parts = _connector_parts(connector)
+        return bool(parts) and all(p in self.generic_connectors for p in parts)
+
     def ref_resolvable(self, components: Mapping[str, Any]) -> bool:
-        connector = str(components.get("connectorType") or "").lower()
+        # A ref may name several connectors to try in turn ("synapse|mssql"):
+        # it can resolve if any one of them can.
+        parts = _connector_parts(components.get("connectorType"))
         schema = str(components.get("schemaName") or "").upper()
-        if connector in self.generic_connectors:
+        candidates = [p for p in parts if p not in self.generic_connectors]
+        if parts and not candidates:
             return False
-        if self.sql_connectors and connector not in self.sql_connectors:
+        if self.sql_connectors and not any(
+            p in self.sql_connectors for p in candidates
+        ):
             return False
         return schema not in self.system_schemas
 
@@ -324,6 +334,19 @@ def _kind(value: object) -> LineageKind | None:
         return LineageKind(value)
     except (ValueError, TypeError):
         return None
+
+
+def _connector_parts(value: object) -> tuple[str, ...]:
+    """The connectors a ref's ``connectorType`` names, lower-cased.
+
+    One name as a rule; several joined by ``|`` when the ref is to be tried
+    against each in turn.
+    """
+    return tuple(
+        part
+        for part in (p.strip() for p in str(value or "").lower().split("|"))
+        if part
+    )
 
 
 def _names(values: object, fold: Callable[[str], str]) -> frozenset[str]:

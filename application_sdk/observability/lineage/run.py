@@ -22,6 +22,16 @@ Statuses:
   - ``REFINE_ERRORS``: the app's ``refine`` hook raised, or returned something
     that is not an Assessment, for some assets; those rows keep the SDK's own
     verdict.
+  - ``ORPHAN_RECORDED_KEYS``: a reason for an asset was recorded under a key
+    that matches no asset in the output, so no row carries it (usually a key
+    that doesn't match). ``orphanRecordedAssetKeys`` counts those keys.
+    ``orphanRecordedKeys`` counts every unmatched key, including ones that
+    hold only field reasons, which are counted and not a warning: a field's
+    parent may be outside the run. ``orphanRecordedReasons`` counts the codes.
+  - ``UNREGISTERED_REASON_CODES``: a code was recorded as a string that no
+    reason class declares, so its rows read as uninstrumented.
+    ``unregisteredReasonCodes`` counts the assets per code. A reason recorded
+    as a class resolves to that class even when no registry lists it.
 - ``FAILED``: the step itself failed; ``coverageError`` names the exception type.
 
 The step logs the run's count row (:data:`LINEAGE_COVERAGE_EVENT`) itself, with
@@ -35,7 +45,7 @@ import os
 from collections import Counter
 from collections.abc import Callable, Iterable
 from dataclasses import replace
-from typing import Any, Protocol, TypeGuard
+from typing import Any, Protocol, TypeGuard, cast
 
 import orjson
 
@@ -94,6 +104,50 @@ class RecorderLike(Protocol):
     def get(self, key: str) -> Recorded | None: ...
 
 
+def _asset_codes(recorded: Recorded) -> list[str]:
+    """The reason codes held for the asset itself: the ones a verdict resolves."""
+    return [*recorded.unusable, *recorded.missing, *recorded.partial]
+
+
+def _reason_keys(recorder: object) -> set[str]:
+    """The recorder's keys that hold a reason; empty if it can't list them."""
+    try:
+        list_keys = getattr(recorder, "reason_keys", None)
+        return {str(key) for key in list_keys()} if callable(list_keys) else set()
+    except Exception:  # noqa: BLE001 - a warning must not cost the run its rows
+        return set()
+
+
+class _Reasons:
+    """Code -> reason class for one run: the registry first (an app's
+    restatement wins), then the class the recorder was handed. A code neither
+    knows resolves as the registry resolves it (uninstrumented, one warning).
+    """
+
+    def __init__(self, registry: ReasonRegistry, recorder: object) -> None:
+        self._registry = registry
+        self._recorded = getattr(recorder, "reason_class", None)
+
+    def _lookup(self, code: str) -> type[LineageReason] | None:
+        reason = self._registry.get(code)
+        if reason is None and callable(self._recorded):
+            try:
+                found = self._recorded(code)
+            except Exception:  # noqa: BLE001 - fall back to the registry
+                found = None
+            if isinstance(found, type) and issubclass(found, LineageReason):
+                reason = found
+        return reason
+
+    def resolve(self, code: str | None) -> type[LineageReason]:
+        if code is None:
+            return UninstrumentedPath
+        return self._lookup(code) or self._registry.resolve(code)
+
+    def __contains__(self, code: object) -> bool:
+        return isinstance(code, str) and self._lookup(code) is not None
+
+
 def classify(
     asset: DerivedAsset,
     recorded: Recorded | None,
@@ -127,7 +181,7 @@ def classify(
             pending = assess(LineageStatus.PENDING, partial)
             return replace(pending, other_lineage=linked_otherwise)
         if not linked_otherwise:
-            if asset.ref_connectors & spec.generic_connectors:
+            if any(spec.connector_is_generic(c) for c in asset.ref_connectors):
                 return assess(LineageStatus.MISSING_LINEAGE, spec.generic_reason)
             verdict = assess(LineageStatus.MISSING_LINEAGE, spec.non_sql_reason)
             if verdict.verdict is Verdict.VALID_NONE:
@@ -239,13 +293,25 @@ def write_coverage(
     counts = CoverageCounts()
     by_type: dict[str, Counter[str]] = {}
     rows = with_lineage = resolvable_refs = refine_errors = 0
+    # Recorded keys no asset has claimed yet, and codes the registry lacks.
+    unclaimed = _reason_keys(recorder)
+    unregistered: Counter[str] = Counter()
+    reasons = _Reasons(registry, recorder)
     assets_path = os.path.join(output_dir, ASSETS_FILE)
     refs_path = os.path.join(output_dir, REFS_FILE)
     with open(refs_path, "wb") as refs_out, open(assets_path, "wb") as assets_out:
         for asset in read_run_output(paths, spec, refs_out, stats):
             key = spec.key_for(asset.type_name, asset.qualified_name)
             recorded = recorder.get(key)
-            assessment = classify(asset, recorded, spec, registry)
+            if recorded is not None:
+                unclaimed.discard(key)
+                unregistered.update(
+                    {c for c in _asset_codes(recorded) if c not in reasons}
+                )
+            # The run's resolver stands in for the registry: same ``resolve``.
+            assessment = classify(
+                asset, recorded, spec, cast("ReasonRegistry", reasons)
+            )
             if refine is not None:
                 # The app's hook must not cost the run its rows.
                 try:
@@ -274,6 +340,18 @@ def write_coverage(
             )
             assets_out.write(b"\n")
             rows += 1
+    orphan_reasons: Counter[str] = Counter()
+    # Only a lost asset reason is a warning: field reasons under a parent the
+    # run doesn't hold are counted, since that parent may be out of scope.
+    orphan_asset_keys = 0
+    for key in unclaimed:
+        orphan = recorder.get(key)
+        if orphan is not None:
+            codes = _asset_codes(orphan)
+            orphan_asset_keys += bool(codes)
+            orphan_reasons.update(codes)
+            # Field reasons are held as counts.
+            orphan_reasons.update(orphan.field_missing)
     recorder_error = getattr(recorder, "error", None)
     skipped_calls = getattr(recorder, "skipped_calls", 0) or 0
     warnings = [
@@ -286,6 +364,8 @@ def write_coverage(
             ("UNREADABLE_LINES", stats.unreadable_lines),
             ("RECORDER_SKIPPED_CALLS", skipped_calls),
             ("REFINE_ERRORS", refine_errors),
+            ("ORPHAN_RECORDED_KEYS", orphan_asset_keys),
+            ("UNREGISTERED_REASON_CODES", len(unregistered)),
         )
         if hit
     ]
@@ -297,6 +377,10 @@ def write_coverage(
         "recorderError": recorder_error,
         "recorderSkippedCalls": skipped_calls,
         "refineErrors": refine_errors,
+        "orphanRecordedKeys": len(unclaimed),
+        "orphanRecordedAssetKeys": orphan_asset_keys,
+        "orphanRecordedReasons": dict(sorted(orphan_reasons.items())),
+        "unregisteredReasonCodes": dict(sorted(unregistered.items())),
         "warnings": warnings,
         "run": run or {},
         "totals": {

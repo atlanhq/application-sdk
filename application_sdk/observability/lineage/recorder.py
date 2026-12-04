@@ -34,7 +34,11 @@ from typing import Any
 import orjson
 
 from application_sdk.observability.lineage.guard import guarded, stop_recording
-from application_sdk.observability.lineage.taxonomy import LineageReason
+from application_sdk.observability.lineage.taxonomy import (
+    GapCategory,
+    LineageReason,
+    ReasonCategory,
+)
 
 __all__ = [
     "CoverageRecorder",
@@ -69,6 +73,46 @@ def _saved_mapping(value: object) -> dict[str, Any]:
     return dict(value)
 
 
+def _definition(reason: type[LineageReason]) -> dict[str, Any]:
+    """What a reason class declares, as it is saved beside its code."""
+    gap = reason.gap
+    return {
+        "name": reason.__name__,
+        "category": reason.category.value,
+        "gap": gap.value if gap is not None else None,
+        "expected": bool(reason.expected),
+        "description": reason.description,
+        "customerMessage": reason.customer_message,
+        "funnel": reason.funnel,
+    }
+
+
+def _from_definition(code: str, saved: object) -> type[LineageReason] | None:
+    """The reason class a saved definition describes; ``None`` if it can't be
+    rebuilt (the row then reads as the registry resolves the code)."""
+    try:
+        if not isinstance(saved, dict):
+            return None
+        gap = saved.get("gap")
+        message = saved.get("customerMessage")
+        funnel = saved.get("funnel")
+        return type(
+            str(saved.get("name") or "RecordedReason"),
+            (LineageReason,),
+            {
+                "code": code,
+                "category": ReasonCategory(saved["category"]),
+                "gap": GapCategory(gap) if gap else None,
+                "expected": saved.get("expected") is True,
+                "description": str(saved.get("description") or ""),
+                "customer_message": message if isinstance(message, str) else None,
+                "funnel": funnel if isinstance(funnel, str) else None,
+            },
+        )
+    except Exception:  # noqa: BLE001 - an unreadable definition is no definition
+        return None
+
+
 def _code(reason: object) -> str | None:
     """The reason's code, or ``None`` when ``reason`` is not a usable reason."""
     if isinstance(reason, str):
@@ -99,6 +143,22 @@ class CoverageRecorder:
         #: missing from the rows, so the run reads DEGRADED.
         self.skipped_calls = 0
         self._by_key: dict[str, Recorded] = {}
+        #: The reason classes this recorder was handed, by code: the first
+        #: class seen for a code stands. A code recorded only as a string has
+        #: no entry.
+        self._classes: dict[str, type[LineageReason]] = {}
+
+    def _keep_class(self, reason: object) -> None:
+        if isinstance(reason, type) and issubclass(reason, LineageReason):
+            self._classes.setdefault(reason.code, reason)
+
+    def reason_class(self, code: str) -> type[LineageReason] | None:
+        """The class recorded under ``code``; ``None`` if it only ever arrived
+        as a string. Never raises."""
+        try:
+            return self._classes.get(code)
+        except Exception:  # noqa: BLE001
+            return None
 
     def _get(self, key: str) -> Recorded:
         entry = self._by_key.get(key)
@@ -116,6 +176,7 @@ class CoverageRecorder:
         code = _code(reason)
         if code is None:
             return
+        self._keep_class(reason)
         if code not in codes:
             codes.append(code)
         if details and len(entry.details) < _MAX_DETAILS:
@@ -168,6 +229,7 @@ class CoverageRecorder:
         if code is None or not isinstance(count, int) or isinstance(count, bool):
             self.skipped_calls += 1
             return
+        self._keep_class(reason)
         self._get(str(parent_key)).field_missing[code] += count
 
     def get(self, key: str) -> Recorded | None:
@@ -179,8 +241,9 @@ class CoverageRecorder:
 
     def save(self, path: str) -> None:
         """Write what was recorded, so a later step (another activity, another
-        process) can run coverage. The file holds reason codes, the details and
-        attributes the app passed, and whether recording stopped early. Written
+        process) can run coverage. The file holds reason codes, what each
+        recorded reason class declares, the details and attributes the app
+        passed, and whether recording stopped early. Written
         even after recording stopped, so the later step can say why. Never raises.
 
         The payload is serialised before the file is opened and the file is
@@ -192,6 +255,9 @@ class CoverageRecorder:
             payload = {
                 "error": self.error,
                 "skippedCalls": self.skipped_calls,
+                "reasons": {
+                    code: _definition(reason) for code, reason in self._classes.items()
+                },
                 "keys": {
                     key: {
                         "missing": entry.missing,
@@ -254,6 +320,14 @@ class CoverageRecorder:
             if not isinstance(skipped, int) or isinstance(skipped, bool):
                 raise TypeError("recorder skippedCalls is not a count")
             recorder.skipped_calls = skipped
+            # Absent in a file from before classes were kept; a definition
+            # that can't be rebuilt is skipped, never an error.
+            saved_reasons = payload.get("reasons")
+            if isinstance(saved_reasons, dict):
+                for code, saved in saved_reasons.items():
+                    rebuilt = _from_definition(str(code), saved)
+                    if rebuilt is not None:
+                        recorder._classes[str(code)] = rebuilt
             keys = payload.get("keys")
             if keys is not None and not isinstance(keys, dict):
                 raise TypeError("recorder keys is not an object")
@@ -280,6 +354,20 @@ class CoverageRecorder:
             recorder.error = recorder.error or type(exc).__name__
         return recorder
 
+    def reason_keys(self) -> list[str]:
+        """The keys that hold a reason (not only notes). Never raises."""
+        try:
+            return [
+                key
+                for key, entry in self._by_key.items()
+                if entry.missing
+                or entry.partial
+                or entry.unusable
+                or entry.field_missing
+            ]
+        except Exception:  # noqa: BLE001
+            return []
+
     @property
     def recorded_keys(self) -> int:
         """How many keys hold anything. Not ``__len__``: a recorder must stay
@@ -303,6 +391,12 @@ class NoOpCoverageRecorder:
 
     def get(self, key: str) -> None:
         return None
+
+    def reason_class(self, code: str) -> None:
+        return None
+
+    def reason_keys(self) -> list[str]:
+        return []
 
 
 def create_recorder(enabled: bool) -> CoverageRecorder | NoOpCoverageRecorder:
