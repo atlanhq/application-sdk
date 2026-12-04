@@ -8,6 +8,9 @@ public interface:
   an asset's name.
 * ``P072`` JoeStarInternalImport (app) — an import of ``joestar.<module>`` other
   than ``joestar.partials``.
+* ``P073`` ConnectionCacheReference (app) — any string naming the connection
+  cache's object-store location (``connection-cache/…``, ``concache/…``), read
+  or not: the cache is being retired.
 
 A file under a ``joestar`` directory is JoeStar itself and is not scanned.  The
 shared discovery walk excludes ``tests/`` but not ``vendor/``, so a vendored copy
@@ -15,7 +18,7 @@ of an old cache checker is scanned too.
 
 Inline suppression
 ------------------
-Add ``# conformance: ignore[P071] <reason>`` (or ``P072``) on the offending line
+Add ``# conformance: ignore[P071] <reason>`` (or ``P072`` / ``P073``) on the offending line
 or the comment-only line directly above it.
 """
 
@@ -33,7 +36,7 @@ from conformance.suite.checks._ast_common import (
 )
 from conformance.suite.schema.findings import Finding
 
-from ._lookups import check_p071, check_p072
+from ._lookups import check_p071, check_p072, check_p073
 
 SERIES = "P"
 
@@ -41,7 +44,7 @@ __all__ = ["SERIES", "discover", "main", "scan_path", "scan_text"]
 
 
 def scan_text(text: str, file: str) -> list[Finding]:
-    """Scan a single Python source *text* for the catalog-seam findings (P071, P072)."""
+    """Scan a single Python source *text* for the catalog-seam findings (P071, P072, P073)."""
     if "joestar" in PurePosixPath(file.replace("\\", "/")).parts[:-1]:
         return []
     try:
@@ -49,7 +52,11 @@ def scan_text(text: str, file: str) -> list[Finding]:
     except SyntaxError:
         return []
     directives = _parse_directives(text)
-    return [*check_p071(tree, file, directives), *check_p072(tree, file, directives)]
+    return [
+        *check_p071(tree, file, directives),
+        *check_p072(tree, file, directives),
+        *check_p073(tree, file, directives),
+    ]
 
 
 scan_path = make_scan_path(scan_text)
@@ -57,7 +64,7 @@ scan_path = make_scan_path(scan_text)
 
 main = make_cli_main(
     scan_text,
-    description="Catalog-seam P-series check (P071, P072): asset lookups go through JoeStar's public interface.",
+    description="Catalog-seam P-series check (P071, P072, P073): asset lookups go through JoeStar's public interface.",
 )
 """CLI entry point for the catalog-seam check."""
 

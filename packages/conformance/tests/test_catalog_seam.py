@@ -1,6 +1,6 @@
-"""Meta-tests for the P-series catalog-seam check (P071, P072).
+"""Meta-tests for the P-series catalog-seam check (P071, P072, P073).
 
-P071 flags an app that looks an Atlan asset up itself — a connection cache's
+P073 flags any reference to the connection cache in object storage; P071 flags an app that looks an Atlan asset up itself — a connection cache's
 ``entities`` table, the publish cache, or ``gold.assets`` filtered by name —
 instead of through JoeStar; P072 flags imports of JoeStar internals.  Both are
 heuristics, so they are tested to stay silent on what is not a lookup: writing a
@@ -223,4 +223,64 @@ def test_p072_silent_in_joestar_itself() -> None:
 def test_p072_suppressed_inline() -> None:
     src = "from joestar.snapshot import SEQ_NULL  # conformance: ignore[P072] pinned before Hit.order\n"
     fs = _rule(src, "P072")
+    assert len(fs) == 1 and fs[0].suppressed
+
+
+# ── P073 — fires / silent ────────────────────────────────────────────────────
+
+
+def test_p073_fires_on_the_root_constant() -> None:
+    fs = _rule('CONNECTION_CACHE_ROOT = "connection-cache"\n', "P073")
+    assert len(fs) == 1 and fs[0].line == 1
+
+
+def test_p073_fires_on_an_fstring_key_prefix() -> None:
+    src = 'prefix = f"connection-cache/default/{vendor}/"\n'
+    assert len(_rule(src, "P073")) == 1
+
+
+def test_p073_fires_on_a_concache_sqlite_key() -> None:
+    assert len(_rule('KEY = "concache/default/snowflake/1.sqlite"\n', "P073")) == 1
+
+
+def test_p073_fires_on_listing_without_a_reader_import() -> None:
+    src = (
+        'CONNECTION_CACHE_ROOT = "connection-cache"\n'
+        'keys = store.list_keys(f"{CONNECTION_CACHE_ROOT}/default/{c}/")\n'
+        'cached = [k for k in keys if k.endswith(".sqlite")]\n'
+        'name = prefix + "latest.sqlite"\n'
+    )
+    assert sorted(f.line for f in _rule(src, "P073")) == [1, 3, 4]
+
+
+def test_p073_fires_on_a_concatenated_prefix() -> None:
+    assert len(_rule('p = "connection-cache/" + c\n', "P073")) == 1
+
+
+def test_p073_silent_on_a_docstring() -> None:
+    src = 'def f():\n    """Reads connection-cache/default/x/1.sqlite."""\n'
+    assert _rule(src, "P073") == []
+
+
+def test_p073_silent_in_joestar_itself() -> None:
+    src = 'ROOT = "connection-cache"\n'
+    assert _rule(src, "P073", file="packages/joestar/src/joestar/sources.py") == []
+
+
+def test_p073_silent_on_prose_with_a_space() -> None:
+    src = 'logger.info("connection cache miss for %s", name)\n'
+    assert _rule(src, "P073") == []
+
+
+def test_p073_silent_on_sqlite_alone() -> None:
+    src = 'path = tmp / "scratch.sqlite"\nOTHER = "cache/default/x.sqlite"\n'
+    assert _rule(src, "P073") == []
+
+
+def test_p073_suppressed_inline() -> None:
+    src = (
+        "# conformance: ignore[P073] publish owns the cache and deletes it on retire\n"
+        'ROOT = "connection-cache"\n'
+    )
+    fs = _rule(src, "P073")
     assert len(fs) == 1 and fs[0].suppressed

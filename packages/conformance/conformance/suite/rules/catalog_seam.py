@@ -1,4 +1,4 @@
-"""Catalog-seam rule definitions (P071, P072).
+"""Catalog-seam rule definitions (P071, P072, P073).
 
 Finding the Atlan asset a source name stands for — given a database, schema and
 table, or a partial qualified name, which asset is it — is owned by JoeStar, the
@@ -15,7 +15,11 @@ read the caches themselves drift from it, and from each other.
 * ``P072`` JoeStarInternalImport — an app imports a JoeStar module other than
   ``joestar`` itself and ``joestar.partials``, the package's public interface.
 
-Both stay ``WARN``: they guide new connectors toward JoeStar and are never
+* ``P073`` ConnectionCacheReference — any reference to the connection cache's
+  object-store location (``connection-cache/…``, ``concache/…``), read or not.
+  The cache is being retired; this finds which apps still name it.
+
+All stay ``WARN``: they guide new connectors toward JoeStar and are never
 promoted to block.  Reads that are not a lookup stay silent: writing a cache,
 a ``gold.assets`` scan filtered by type, status, GUID or connection, an app's
 own lakehouse tables, and JoeStar's own source.
@@ -138,6 +142,58 @@ RULES: tuple[RuleDefinition, ...] = (
             "seen statically and is not flagged.\n"
             "\n"
             "Stays ``WARN``.\n"
+        ),
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.GUIDE,
+            target="programs/areas/prescriptions.prose.md",
+        ),
+    ),
+    RuleDefinition(
+        id="P073",
+        canonical_reference=(
+            "atlan-metabase-app app/credentials.py — takes the connection's identity "
+            "from the credential and workflow input it is given and never names the "
+            "connection cache or its object-store keys."
+        ),
+        scope=RuleScope.APP,
+        name="ConnectionCacheReference",
+        tier=EnforcementTier.WARN,
+        category="catalog-seam",
+        autofixable=False,
+        orthogonal_gate="tests",
+        since="0.65.0",
+        rationale=(
+            "The connection cache is being retired. An app that names its object-store "
+            "location, even only to list keys or read connection names or IDs, still depends "
+            "on it; the reference finds every such app so each can move to JoeStar and to "
+            "its own configuration."
+        ),
+        short_description=(
+            "Reference to the connection cache's object-store location "
+            "(connection-cache/ or concache/)"
+        ),
+        full_description=(
+            "The app names the connection cache in object storage, whether or not it reads\n"
+            "the file.  Fires on a string or f-string (static parts, joined by ``+``) that:\n"
+            "\n"
+            "* contains ``connection-cache/`` or ``concache/``;\n"
+            '* is exactly ``"connection-cache"`` or ``"concache"`` (a key or prefix\n'
+            "  constant such as ``CONNECTION_CACHE_ROOT``);\n"
+            "* ends in ``.sqlite`` in a file that also names ``connection-cache`` (a\n"
+            "  cache key built from parts).\n"
+            "\n"
+            "No reader import is needed: listing keys, building keys and checking\n"
+            "existence all count.  Reported once per string.  Silent on docstrings, prose\n"
+            'that says "connection cache" without a path, ``.sqlite`` in a file that never\n'
+            "names the cache, JoeStar's own source (any file under a ``joestar``\n"
+            "directory) and tests.\n"
+            "\n"
+            "The cache is being retired: resolve assets through JoeStar\n"
+            "(``joestar.CatalogBuilder`` / ``Catalog``), and take connection names or IDs\n"
+            "from the app's own configuration or inputs, not from the cache's keys.\n"
+            "\n"
+            "Stays ``WARN``: an accepted exception is recorded with\n"
+            "``# conformance: ignore[P073] <reason>`` and stays visible in SARIF.\n"
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.GUIDE,

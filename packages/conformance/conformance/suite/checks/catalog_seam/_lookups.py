@@ -1,4 +1,4 @@
-"""P071 CatalogLookupOutsideJoeStar and P072 JoeStarInternalImport.
+"""P071 CatalogLookupOutsideJoeStar, P072 JoeStarInternalImport and P073 ConnectionCacheReference.
 
 P071 is a heuristic in the shape of P019: a file-level gate (the file imports a
 reader) plus a static marker of a lookup.  Three markers:
@@ -21,6 +21,12 @@ reader) plus a static marker of a lookup.  Three markers:
 
 Docstrings are not markers.  A marker built entirely at runtime is an accepted
 false negative.
+
+P073 needs no reader import: any string naming the connection cache's object-store
+location counts, whether the app reads it, lists its keys or only builds one —
+``connection-cache/…`` or ``concache/…`` in a string or f-string, the bare
+``"connection-cache"`` / ``"concache"`` constant, or a ``.sqlite`` string in a
+file that also names ``connection-cache``.
 """
 
 from __future__ import annotations
@@ -41,6 +47,9 @@ _ENTITIES_READ = re.compile(r"\bFROM\s+entities\b", re.IGNORECASE)
 _PUBLISH_CACHE = re.compile(
     r"publish-cache[\w.-]*/|^/?publish-cache(?:-v\d+)?(?:\.gz)?/?$"
 )
+_CACHE_PATH = re.compile(r"(?:connection-cache|concache)/")
+_CACHE_ROOT = re.compile(r"^/?(?:connection-cache|concache)/?$")
+_CACHE_NAME = re.compile(r"connection-cache")
 _GOLD_ASSETS = re.compile(r"\bgold\.assets\b", re.IGNORECASE)
 
 # pyiceberg row filters that look an asset up by a value, and the columns that name an asset.
@@ -258,6 +267,39 @@ def check_p072(
                     rule_id="P072",
                     node=node,
                     message=message,
+                    directives=directives,
+                )
+            )
+    return findings
+
+
+_P073_MESSAGE = (
+    "Reference to the connection cache in object storage (`connection-cache/…`). The connection "
+    "cache is being retired: resolve assets through JoeStar (`joestar.CatalogBuilder` / `Catalog`), "
+    "and take connection names or IDs from the app's own configuration, not from the cache's keys. "
+    "If unavoidable, justify it with '# conformance: ignore[P073] <reason>'."
+)
+
+
+def check_p073(
+    tree: ast.AST, filename: str, directives: dict[int, _IgnoreDirective]
+) -> list[Finding]:
+    """Emit P073 once per string naming the connection cache's object-store location, read or not."""
+    strings = _strings(tree)
+    names_cache = any(_CACHE_NAME.search(text) for _, text in strings)
+    findings: list[Finding] = []
+    for node, text in strings:
+        if (
+            _CACHE_PATH.search(text)
+            or _CACHE_ROOT.search(text)
+            or (names_cache and text.endswith(".sqlite"))
+        ):
+            findings.append(
+                make_finding(
+                    filename=filename,
+                    rule_id="P073",
+                    node=node,
+                    message=_P073_MESSAGE,
                     directives=directives,
                 )
             )

@@ -129,11 +129,14 @@ on every entity the override drives, so it drafts a proposal for human review.
 (This rule is backed by `suite.checks.prescriptions`, silent below the SDK
 release that ships `finalize_extraction`.)
 
-The catalog-seam rules (P071/P072) are also P-series and suggest-only.  P071
+The catalog-seam rules (P071/P072/P073) are also P-series and suggest-only.  P071
 moves an app's own asset lookup (a connection cache's `entities` table, the
 publish cache, or `gold.assets` filtered by name) onto JoeStar, which changes
 what the app resolves to wherever its rules differed; P072 replaces an import
-of a JoeStar internal with the public surface, which may not exist yet.  Both
+of a JoeStar internal with the public surface, which may not exist yet; P073 flags any
+reference to the connection cache's object-store location (`connection-cache/`,
+`concache/`), even without a read, so the apps still naming it can be found and
+moved off before it is retired.  All
 draft a proposal for human review and never auto-apply.  (These rules are
 backed by a separate `suite.checks.catalog_seam` check — see its module docs.)
 
@@ -1067,8 +1070,8 @@ class docstring in `application_sdk/templates/sql_app.py`.
   `# conformance: ignore[P068] <reason>` only when the override verifies its
   output another way, and name that way in the reason.
 
-**Catalog-seam rules (P071/P072)** — suggest-only, scope=app, WARN-tier;
-`classification` is always `"judgment"`.  Neither rule is ever promoted to
+**Catalog-seam rules (P071/P072/P073)** — suggest-only, scope=app, WARN-tier;
+`classification` is always `"judgment"`.  No rule is ever promoted to
 block.  Read the whole function around `finding.line`, and every caller that
 consumes what it returns, before drafting.  For the human reading the brief:
 `packages/joestar/README.md` in `atlanhq/atlan-query-intelligence-app`.
@@ -1096,6 +1099,14 @@ consumes what it returns, before drafting.  For the human reading the brief:
   `Catalog.children` (declared order).  If the caller cannot be changed, do not
   invent a JoeStar symbol: propose `# conformance: ignore[P072] <reason>`
   naming what the caller still needs.
+- **P073 ConnectionCacheReference** — the app names the connection cache's
+  object-store location (`connection-cache/…`, `concache/…`, or a `.sqlite` key
+  built beside it), whether or not it reads the file.  The cache is being
+  retired.  Draft: move connection identity (names, IDs) to the app's own
+  configuration or workflow inputs, and asset resolution to JoeStar
+  (`joestar.CatalogBuilder` / `Catalog`); delete the listing, key building or
+  existence check.  State in the brief what the app used the keys for.  If it
+  cannot move yet, propose `# conformance: ignore[P073] <reason>` naming why.
 
 **Offload-cancel rules (P064/P065)** — scope=app, WARN-tier.  A cancel stops
 only the coroutine awaiting `run_in_thread`; the thread runs on.  Read the whole
