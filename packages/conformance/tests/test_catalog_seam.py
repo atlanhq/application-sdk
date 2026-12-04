@@ -144,6 +144,15 @@ def test_p071_silent_on_gold_assets_by_connector_qualified_name() -> None:
     assert _rule(src, "P071") == []
 
 
+def test_p071_silent_on_a_generic_name_column_beside_gold_assets() -> None:
+    src = (
+        "from pyiceberg.expressions import EqualTo\n"
+        'GOLD = "gold.assets"\n'
+        'catalog.load_table("app.jobs").scan(row_filter=EqualTo("name", job))\n'
+    )
+    assert _rule(src, "P071") == []
+
+
 def test_p071_silent_on_a_name_filter_without_gold_assets() -> None:
     src = 'from pyiceberg.expressions import EqualTo\ncatalog.load_table("app.usage").scan(row_filter=EqualTo("name", n))\n'
     assert _rule(src, "P071") == []
@@ -176,10 +185,18 @@ def test_p072_fires_on_import_of_an_internal() -> None:
     assert len(_rule("import joestar.profiles\n", "P072")) == 1
 
 
+def test_p072_fires_on_a_submodule_imported_from_the_package() -> None:
+    fs = _rule("from joestar import Catalog, snapshot, resolver\n", "P072")
+    assert [f.message.split(",")[0] for f in fs] == [
+        "Import of joestar.snapshot",
+        "Import of joestar.resolver",
+    ]
+
+
 def test_p072_silent_on_the_public_interface() -> None:
     src = (
         "import joestar\n"
-        "from joestar import Catalog, CatalogBuilder, CatalogScope, Hit\n"
+        "from joestar import Catalog, CatalogBuilder, CatalogScope, Hit, fold, fetch_snapshot\n"
         "from joestar import partials\n"
         "from joestar.partials import create_partial\n"
         "import joestar.partials\n"

@@ -13,7 +13,8 @@ reader) plus a static marker of a lookup.  Three markers:
 * ``gold.assets`` — named as ``"gold.assets"`` or ``("gold", "assets")``, and
   only when the file also filters by an asset's name: a ``pyiceberg``
   ``EqualTo`` / ``In`` / ``StartsWith`` whose column (first argument or
-  ``term=``, bare or wrapped in ``Reference``) is a name column, or SQL
+  ``term=``, bare or wrapped in ``Reference``) is ``asset_qualified_name`` or
+  ``asset_name``, or SQL
   comparing ``asset_qualified_name`` / ``asset_name`` with ``=``, ``IN`` or
   ``LIKE``.  A scan filtered by type, status, GUID or connection is not a lookup
   by partial information and stays silent.
@@ -44,15 +45,30 @@ _GOLD_ASSETS = re.compile(r"\bgold\.assets\b", re.IGNORECASE)
 
 # pyiceberg row filters that look an asset up by a value, and the columns that name an asset.
 _ICEBERG_FILTERS: frozenset[str] = frozenset({"EqualTo", "In", "StartsWith"})
-_NAME_COLUMNS: frozenset[str] = frozenset(
-    {"asset_qualified_name", "asset_name", "qualified_name", "name"}
-)
+_NAME_COLUMNS: frozenset[str] = frozenset({"asset_qualified_name", "asset_name"})
 _SQL_NAME_FILTER = re.compile(
     r"\b(?:asset_qualified_name|asset_name)\s*(?:=|\bIN\b|\bI?LIKE\b)", re.IGNORECASE
 )
 
-# JoeStar's public modules; ``joestar`` itself exports the rest (``joestar.__all__``).
+# JoeStar's public modules, and the names ``joestar.__all__`` exports.  ``from joestar
+# import snapshot`` imports a submodule, so a name outside ``__all__`` is an internal too.
 _JOESTAR_PUBLIC: frozenset[str] = frozenset({"joestar", "joestar.partials"})
+_JOESTAR_EXPORTS: frozenset[str] = frozenset(
+    {
+        "Catalog",
+        "CatalogBuilder",
+        "CatalogScope",
+        "fetch_snapshot",
+        "Hit",
+        "Miss",
+        "MissReason",
+        "Outcome",
+        "LookupCounts",
+        "ROUTINE_TYPES",
+        "fold",
+        "partials",
+    }
+)
 
 
 def _static_str(expr: ast.expr) -> str:
@@ -147,18 +163,6 @@ def _name_filters(tree: ast.AST, strings: list[tuple[ast.expr, str]]) -> list[as
     return filters
 
 
-def _finding(
-    filename: str, rule_id: str, node: ast.AST, message: str, directives
-) -> Finding:
-    return make_finding(
-        filename=filename,
-        rule_id=rule_id,
-        node=node,
-        message=message,
-        directives=directives,
-    )
-
-
 _P071_FIX = (
     "Resolve through JoeStar instead: build the run's catalog once with joestar.CatalogBuilder and "
     "look up with Catalog.resolve / exact / suffix / find. If this read is not a lookup, or is an "
@@ -179,18 +183,36 @@ def check_p071(
         if roots & _SQL_READERS and _ENTITIES_READ.search(text):
             message = "Query of a connection cache's entities table — an asset lookup outside JoeStar. "
             findings.append(
-                _finding(filename, "P071", node, message + _P071_FIX, directives)
+                make_finding(
+                    filename=filename,
+                    rule_id="P071",
+                    node=node,
+                    message=message + _P071_FIX,
+                    directives=directives,
+                )
             )
         elif _PUBLISH_CACHE.search(text):
             message = "Read of the publish cache — an asset lookup outside JoeStar. "
             findings.append(
-                _finding(filename, "P071", node, message + _P071_FIX, directives)
+                make_finding(
+                    filename=filename,
+                    rule_id="P071",
+                    node=node,
+                    message=message + _P071_FIX,
+                    directives=directives,
+                )
             )
     if _names_gold_assets(tree, strings):
         for node in _name_filters(tree, strings):
             message = "gold.assets read filtered by an asset's name — an asset lookup outside JoeStar. "
             findings.append(
-                _finding(filename, "P071", node, message + _P071_FIX, directives)
+                make_finding(
+                    filename=filename,
+                    rule_id="P071",
+                    node=node,
+                    message=message + _P071_FIX,
+                    directives=directives,
+                )
             )
     return findings
 
@@ -198,21 +220,45 @@ def check_p071(
 def check_p072(
     tree: ast.AST, filename: str, directives: dict[int, _IgnoreDirective]
 ) -> list[Finding]:
-    """Emit P072 for imports of a JoeStar module other than ``joestar`` and ``joestar.partials``."""
+    """Emit P072 for each import of a JoeStar internal: a module other than ``joestar.partials``, or a name outside ``joestar.__all__``."""
     findings: list[Finding] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.Import):
-            modules = [alias.name for alias in node.names]
+            internals = [
+                alias.name
+                for alias in node.names
+                if alias.name.split(".")[0] == "joestar"
+                and alias.name not in _JOESTAR_PUBLIC
+            ]
         elif isinstance(node, ast.ImportFrom) and node.level == 0 and node.module:
-            modules = [node.module]
+            if node.module == "joestar":
+                internals = [
+                    f"joestar.{alias.name}"
+                    for alias in node.names
+                    if alias.name != "*" and alias.name not in _JOESTAR_EXPORTS
+                ]
+            elif (
+                node.module.split(".")[0] == "joestar"
+                and node.module not in _JOESTAR_PUBLIC
+            ):
+                internals = [node.module]
+            else:
+                continue
         else:
             continue
-        for module in modules:
-            if module.split(".")[0] == "joestar" and module not in _JOESTAR_PUBLIC:
-                message = (
-                    f"Import of {module}, a JoeStar internal. The public interface is joestar.__all__ "
-                    "(from joestar import Catalog, Hit, ...) and joestar.partials; ask for anything "
-                    "missing there. If unavoidable, justify it with '# conformance: ignore[P072] <reason>'."
+        for internal in internals:
+            message = (
+                f"Import of {internal}, a JoeStar internal. The public interface is joestar.__all__ "
+                "(from joestar import Catalog, Hit, ...) and joestar.partials; ask for anything "
+                "missing there. If unavoidable, justify it with '# conformance: ignore[P072] <reason>'."
+            )
+            findings.append(
+                make_finding(
+                    filename=filename,
+                    rule_id="P072",
+                    node=node,
+                    message=message,
+                    directives=directives,
                 )
-                findings.append(_finding(filename, "P072", node, message, directives))
+            )
     return findings

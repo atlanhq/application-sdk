@@ -3755,9 +3755,9 @@ The app finds an Atlan asset itself instead of asking JoeStar (`joestar.Catalog.
 * a `publish-cache` path (`.../publish-cache-v2/...`) in a file that imports a reader
   (`pyarrow`, `duckdb`, `pandas`, `polars`, `sqlite3`, `pyiceberg`);
 * a read of `gold.assets` (or `("gold", "assets")`) filtered by an asset's name — a
-  `pyiceberg` `EqualTo` / `In` / `StartsWith` on `asset_qualified_name`, `asset_name`,
-  `qualified_name` or `name` (bare or as `term=Reference(...)`), or SQL comparing
-  `asset_qualified_name` / `asset_name` with `=`, `IN` or `LIKE`.
+  `pyiceberg` `EqualTo` / `In` / `StartsWith` on `asset_qualified_name` or `asset_name`
+  (bare or as `term=Reference(...)`), or SQL comparing `asset_qualified_name` /
+  `asset_name` with `=`, `IN` or `LIKE`.
 
 Silent on reads that are not a lookup: writing a cache (`CREATE` / `INSERT INTO
 entities`), a `gold.assets` scan filtered by type, status, GUID or connection, an app's
@@ -3794,8 +3794,9 @@ public change to see.
   joestar.partials for placeholders.
 - **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
 
-The app imports a JoeStar internal: any `joestar.<module>` other than `joestar.partials`
-(`from joestar.snapshot import SEQ_NULL`, `from joestar.profiles import
+The app imports a JoeStar internal: any `joestar.<module>` other than
+`joestar.partials`, or a name outside `joestar.__all__` (`from joestar.snapshot import
+SEQ_NULL`, `from joestar import snapshot`, `from joestar.profiles import
 CONNECTOR_ALIASES`, `import joestar.resolver`).  The public interface is
 `joestar.__all__` — `Catalog`, `CatalogBuilder`, `CatalogScope`, `fetch_snapshot`,
 `Hit`, `Miss`, `MissReason`, `Outcome`, `LookupCounts`, `ROUTINE_TYPES`, `fold` —

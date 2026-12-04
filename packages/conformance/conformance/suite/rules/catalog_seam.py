@@ -70,8 +70,8 @@ RULES: tuple[RuleDefinition, ...] = (
             "  ``sqlite3``, ``pyiceberg``);\n"
             '* a read of ``gold.assets`` (or ``("gold", "assets")``) filtered by an\n'
             "  asset's name — a ``pyiceberg`` ``EqualTo`` / ``In`` / ``StartsWith`` on\n"
-            "  ``asset_qualified_name``, ``asset_name``, ``qualified_name`` or ``name``\n"
-            "  (bare or as ``term=Reference(...)``), or SQL comparing\n"
+            "  ``asset_qualified_name`` or ``asset_name`` (bare or as\n"
+            "  ``term=Reference(...)``), or SQL comparing\n"
             "  ``asset_qualified_name`` / ``asset_name`` with ``=``, ``IN`` or ``LIKE``.\n"
             "\n"
             "Silent on reads that are not a lookup: writing a cache (``CREATE`` /\n"
@@ -120,7 +120,8 @@ RULES: tuple[RuleDefinition, ...] = (
         ),
         full_description=(
             "The app imports a JoeStar internal: any ``joestar.<module>`` other than\n"
-            "``joestar.partials`` (``from joestar.snapshot import SEQ_NULL``,\n"
+            "``joestar.partials``, or a name outside ``joestar.__all__``\n"
+            "(``from joestar.snapshot import SEQ_NULL``, ``from joestar import snapshot``,\n"
             "``from joestar.profiles import CONNECTOR_ALIASES``, ``import\n"
             "joestar.resolver``).  The public interface is ``joestar.__all__`` —\n"
             "``Catalog``, ``CatalogBuilder``, ``CatalogScope``, ``fetch_snapshot``,\n"
