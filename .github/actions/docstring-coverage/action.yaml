@@ -86,12 +86,12 @@ runs:
       run: cat docstring-cov.md >> "$GITHUB_STEP_SUMMARY"
 
     # Only a PR has somewhere to comment. In the merge queue (merge_group)
-    # the coverage check is the whole job. A fork PR gets a read-only
-    # GITHUB_TOKEN, so posting fails with "Resource not accessible by
+    # the coverage check is the whole job. A fork PR (or a Dependabot
+    # PR) gets a read-only GITHUB_TOKEN, so posting fails with "Resource not accessible by
     # integration" and would turn a passing check red: skip it there. The
     # floor is still enforced by the last step.
     - name: Comment Docstring Coverage on PR
-      if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false
+      if: github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false && github.event.pull_request.user.login != 'dependabot[bot]'
       uses: mshick/add-pr-comment@ec328af66588ab8f77cdeb2c264f14aba45bbf59 # v3
       with:
         message-id: "docstring-coverage"

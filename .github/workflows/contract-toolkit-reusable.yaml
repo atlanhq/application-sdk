@@ -144,11 +144,12 @@ jobs:
     name: Toolkit docs update check
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    # This job only posts a docs-reminder comment, which a fork PR's
-    # read-only GITHUB_TOKEN cannot do, so it skips on forks (FND-5897).
+    # This job only posts a docs-reminder comment, which a fork or
+    # Dependabot PR's read-only GITHUB_TOKEN cannot do, so it skips there (FND-5897).
     if: >-
       github.event_name == 'pull_request' &&
       github.event.pull_request.head.repo.fork == false &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
       !startsWith(github.head_ref, 'release/contract-toolkit-v') &&
       !startsWith(github.head_ref, 'bump-version-contract-toolkit')
     permissions:
