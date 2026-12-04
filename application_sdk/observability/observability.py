@@ -679,6 +679,27 @@ class AtlanObservability(Generic[T], ABC):
             if not pending:
                 return
 
+    def _create_flush_task_locked(
+        self, coro: Coroutine[Any, Any, None]
+    ) -> "asyncio.Task[None]":
+        """Start *coro* on this thread's running loop as a tracked flush task.
+
+        Every flush task goes through here, so none is left untracked: an
+        untracked flush holding records swapped out of the buffer is not waited
+        for by :meth:`flush_all`, is cancelled with its batch when
+        ``asyncio.run`` ends, and its exception only reaches asyncio's "never
+        retrieved" log. A tracked one is also kept from garbage collection,
+        and its failure reported by :meth:`_await_flush_tasks`.
+
+        The caller holds ``_buffer_lock`` and runs on an event loop.
+        ``create_task`` only schedules the coroutine, and the done-callback
+        runs later via the loop, so neither re-enters the lock here.
+        """
+        task = asyncio.create_task(coro)
+        self._flush_tasks.add(task)
+        task.add_done_callback(self._discard_flush_task)
+        return task
+
     def _discard_flush_task(self, task: "asyncio.Task[None]") -> None:
         with self._buffer_lock:
             self._flush_tasks.discard(task)
@@ -1184,12 +1205,8 @@ class AtlanObservability(Generic[T], ABC):
                     buffer_copy = self._buffer
                     self._buffer = []
                     # Created under the lock so the cap check and the add are
-                    # one step across threads. ``create_task`` only schedules
-                    # the coroutine, and the done-callback runs later via the
-                    # loop, so neither re-enters this lock here.
-                    task = asyncio.create_task(self._flush_records(buffer_copy))
-                    self._flush_tasks.add(task)
-                    task.add_done_callback(self._discard_flush_task)
+                    # one step across threads.
+                    self._create_flush_task_locked(self._flush_records(buffer_copy))
 
             # Export the record
             self.export_record(record)
