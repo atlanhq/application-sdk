@@ -39,9 +39,9 @@ dependencies = [
     # was never imported and shipped in every connector image.
     "fastapi>=0.165.0,<0.166.0",
     "uvicorn[standard]>=0.30.0,<1.0.0",
-    "pyatlan>=11.9.0,<12",  # floor carries authlib~=1.9.1 (CVE-2026-96760) to consumers
-    "httpx>=0.27.0,<0.29.0",
-    "httpx-retries>=0.6.0,<0.7.0",
+    "pyatlan>=11.10.0,<12",  # floor carries authlib~=1.9.1 (CVE-2026-96760) to consumers
+    "httpx>=0.29.0,<1",
+    "httpx-retries>=0.6.0,<1",
     # Published floor (not just [tool.uv] constraint-dependencies, which only
     # pins this repo's own lock) so connector apps inherit it on SDK upgrade.
     "certifi>=2026.10.19",  # GHSA-6q48-6c7w-9gw2
@@ -179,7 +179,7 @@ mcp = [
 ]
 tests = [
     "pandera[io]>=0.36.0,<0.37.0",
-    "httpx>=0.27.0,<0.29.0",
+    "httpx>=0.29.0,<1",
     # starlette's TestClient (fastapi.testclient) transport. Apps' tests got it
     # through fastapi[standard]; without it TestClient falls back to httpx with
     # a deprecation warning, which fails a suite run with `-W error`.
@@ -542,10 +542,20 @@ pythonpath = ["."]
 # of CPU (FND-4237). Inert without -n. pytest 9.2 breaks the grouping with
 # pytest-xdist 3.8, hence the `pytest<9.2` constraint under [tool.uv]; the
 # guard is tests/unit/test_xdist_loadgroup.py (FND-5243).
+# --max-worker-restart=0: a crashed worker ends the run instead of being
+# replaced. pytest-xdist 3.8.0's loadgroup scheduler requeues every work unit
+# the dead worker ever held, finished ones included, and hands one to the
+# replacement as an empty batch; no worker then reports again and the run
+# idles until the job's timeout, as `cancelled`, naming no test. A per-test
+# --timeout-method=thread timeout is a worker crash too, so it hung the same
+# way. Stopping instead fails in seconds with "worker 'gwN' crashed while
+# running '<test>'". Fixed upstream (pytest-dev/pytest-xdist#1323, #1327) but
+# not released after 3.8.0; drop this with a release that has the fix. The
+# guard is tests/unit/test_xdist_loadgroup.py (FND-5898).
 # --strict-markers: an unregistered mark is a collection error, so a typo such
 # as `@pytest.mark.integraton` cannot slip past the -m filter and run a
 # Temporal-bound test in the unit legs. Register new marks in `markers` below.
-addopts = "-m 'not integration and not e2e and not s3_integration and not azure_integration and not gcs_integration and not storage_emulator and not load and not perf' --dist loadgroup --strict-markers"
+addopts = "-m 'not integration and not e2e and not s3_integration and not azure_integration and not gcs_integration and not storage_emulator and not load and not perf' --dist loadgroup --max-worker-restart=0 --strict-markers"
 # A DeprecationWarning attributed to an application_sdk module (the usual
 # stacklevel=2 attribution when SDK code calls a deprecated third-party or
 # stdlib API) fails the test, so a deprecation lands on the PR that reaches it,

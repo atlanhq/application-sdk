@@ -62,8 +62,11 @@ or a hang.
   the step that hangs: `test_source_probes.py`'s `_cut_off("tcp")` keeps DNS and
   TLS generous while cutting TCP short.
 - `pytest.mark.timeout` counts fixture setup too, and on Windows its thread
-  method calls `os._exit`, killing the whole xdist worker — a "worker crashed"
-  red with no FAILED line. Use it only as a hang guard (`timeout(30)`).
+  method calls `os._exit`, killing the whole xdist worker. The root `addopts`
+  pass `--max-worker-restart=0`, so that ends the run with
+  `worker 'gwN' crashed while running '<test>'` rather than replacing the
+  worker, which hangs `--dist loadgroup` on pytest-xdist 3.8.0 (FND-5898).
+  Use it only as a hang guard (`timeout(30)`).
 - Prove "did not wait" or "did not block the loop" structurally, not with a
   wall-clock upper bound: record the budget at the seam that would wait
   (`test_restart_marker.py`'s `idle` fixture), or assert that a blocked call has

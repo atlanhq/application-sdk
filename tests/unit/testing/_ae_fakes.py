@@ -31,8 +31,8 @@ private ``_node`` / ``_succeeded`` / ``_result`` helpers that built the same
 
 from __future__ import annotations
 
-from collections.abc import Callable
-from datetime import datetime
+from collections.abc import Callable, Collection
+from datetime import UTC, datetime
 from typing import Any
 
 from application_sdk.testing.harness.automation_engine import (
@@ -43,7 +43,15 @@ from application_sdk.testing.harness.automation_engine import (
     DAGRunStatus,
     PublishedVersion,
     RunLookup,
+    RunSnapshot,
 )
+
+
+class _Now:
+    """``snapshot_runs``'s default answer: no runs, dated when it is read."""
+
+
+_NOW = _Now()
 
 #: What :meth:`FakeAE.get_node_outputs` may be scripted with: one answer for
 #: every read, an error to raise, or a function of ``(run_id, node_id)``.
@@ -70,6 +78,12 @@ class FakeAE:
         node_outputs: What ``get_node_outputs`` answers. ``{}`` by default.
         listed: What ``probe_run_is_listed`` answers.
         run_lookup: What ``find_run_created_since`` answers.
+        snapshot: What ``snapshot_runs`` answers. By default no runs, with a
+            ``Date`` of the moment it is read.
+        workflow_slugs: What ``list_workflow_slugs`` answers for a description.
+            Empty by default.
+        all_workflow_slugs: What ``list_workflow_slugs`` answers with no
+            description, i.e. every workflow. Empty by default.
         errors: Method name to the exception that method raises. The call is
             still recorded first, so a test can assert that it was attempted.
 
@@ -86,6 +100,9 @@ class FakeAE:
         node_outputs: NodeOutputs | None = None,
         listed: bool | None = None,
         run_lookup: RunLookup | None = None,
+        snapshot: RunSnapshot | None | _Now = _NOW,
+        workflow_slugs: list[str] | None = None,
+        all_workflow_slugs: list[str] | None = None,
         errors: dict[str, BaseException] | None = None,
     ) -> None:
         self._polls: list[DAGRunResult | BaseException] = list(polls) or [
@@ -95,6 +112,13 @@ class FakeAE:
         self._node_outputs: NodeOutputs = {} if node_outputs is None else node_outputs
         self._listed = listed
         self._run_lookup = RunLookup() if run_lookup is None else run_lookup
+        self._snapshot = snapshot
+        self._workflow_slugs: list[str] | None = (
+            [] if workflow_slugs is None else workflow_slugs
+        )
+        self._all_workflow_slugs: list[str] | None = (
+            [] if all_workflow_slugs is None else all_workflow_slugs
+        )
         self._errors = dict(errors or {})
         self._runs = 0
         self._slugs = 0
@@ -222,9 +246,25 @@ class FakeAE:
         *,
         timeout_seconds: int = 90,
         interval_seconds: int = 10,
+        clock_skew_seconds: int = 120,
+        exclude_run_ids: Collection[str] = (),
     ) -> RunLookup:
         self._record("find_run_created_since", locals())
         return self._run_lookup
+
+    async def snapshot_runs(self, slug: str) -> RunSnapshot | None:
+        self._record("snapshot_runs", locals())
+        if isinstance(self._snapshot, _Now):
+            return RunSnapshot(run_ids=frozenset(), server_time=datetime.now(UTC))
+        return self._snapshot
+
+    async def list_workflow_slugs(
+        self, *, description: str | None = None, max_pages: int = 10
+    ) -> list[str] | None:
+        self._record("list_workflow_slugs", locals())
+        if description is None:
+            return self._all_workflow_slugs
+        return self._workflow_slugs
 
     async def probe_run_is_listed(self, slug: str, run_id: str) -> bool | None:
         self._record("probe_run_is_listed", locals())

@@ -35,6 +35,7 @@ from unittest.mock import patch
 import pytest
 
 from application_sdk.testing.harness.automation_engine._errors import AtlanApiHttpError
+from application_sdk.testing.harness.automation_engine._response import AEResponse
 from application_sdk.testing.harness.automation_engine.client import AEClient
 from application_sdk.testing.harness.identity import Minter
 from application_sdk.testing.harness.starters import (
@@ -62,7 +63,7 @@ class _AE:
         slug: str = "pg-e2e-1",
         assigned_version: int = 1_700_000_099,
         run_id: str = "run-abc",
-        overrides: dict[str, tuple[int, Any]] | None = None,
+        overrides: dict[str, AEResponse] | None = None,
     ) -> None:
         self.slug = slug
         self.assigned_version = assigned_version
@@ -72,22 +73,22 @@ class _AE:
 
     async def request(
         self, method: str, path: str, *, body: Any = None, **_kwargs: Any
-    ) -> tuple[int, Any]:
+    ) -> AEResponse:
         self.calls.append((method, path, body))
         for fragment, response in self._overrides.items():
             if fragment in path:
                 return response
         if path.endswith("/versions") and method == "POST":
-            return 200, {"data": {"version": self.assigned_version}}
+            return AEResponse(200, {"data": {"version": self.assigned_version}})
         if path.endswith("/publish"):
-            return 200, {"status": "success"}
+            return AEResponse(200, {"status": "success"})
         if "/versions?" in path or path.endswith("/versions?page=0&page_size=1"):
-            return 200, {"data": [{"version": 1}]}
+            return AEResponse(200, {"data": [{"version": 1}]})
         if "package-workflows" in path:
-            return 200, {"data": {"run_id": self.run_id}}
+            return AEResponse(200, {"data": {"run_id": self.run_id}})
         if path.endswith("/workflows"):
-            return 200, {"data": {"slug": self.slug}}
-        return 200, {"data": []}
+            return AEResponse(200, {"data": {"slug": self.slug}})
+        return AEResponse(200, {"data": []})
 
     @property
     def paths(self) -> list[str]:
@@ -271,7 +272,7 @@ async def test_the_submit_retry_is_passed_through_when_one_is_given():
     """Sized for a pod cold start rather than for AE overload, and applied to the
     submit's *own* retry loop — a second loop around it would re-enter the
     non-idempotent POST past the credential-name rotation that makes it safe."""
-    ae = _AE(overrides={"package-workflows": (503, {"error": "cold"})})
+    ae = _AE(overrides={"package-workflows": AEResponse(503, {"error": "cold"})})
     client = AEClient("https://tenant.example.com", "tok")
 
     with (
@@ -291,7 +292,7 @@ async def test_the_submit_retry_is_passed_through_when_one_is_given():
 
 
 async def test_without_a_submit_retry_the_clients_own_default_applies():
-    ae = _AE(overrides={"package-workflows": (503, {"error": "cold"})})
+    ae = _AE(overrides={"package-workflows": AEResponse(503, {"error": "cold"})})
     client = AEClient("https://tenant.example.com", "tok")
 
     with (
@@ -338,7 +339,7 @@ async def test_an_ae_failure_arrives_as_ae_own_leaf():
     """Not wrapped in a starter-specific error. An operator already knows how to
     read ``AtlanApiHttpError``, and a second classification of the same responses
     is the divergence this project exists to remove."""
-    ae = _AE(overrides={"/workflows": (500, {"error": "nope"})})
+    ae = _AE(overrides={"/workflows": AEResponse(500, {"error": "nope"})})
     client = AEClient("https://tenant.example.com", "tok")
 
     with (
