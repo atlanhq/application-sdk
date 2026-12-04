@@ -1416,9 +1416,9 @@ class TestDispatchIdentity:
         monkeypatch.setattr(ptc, "_RUNNER", runner)
         github = ptc.GitHub(REPO, dispatch_run=ptc.gh_as("app-token"))
         github.dispatch("tests.yaml", BUMP, {})
-        github.status(SHA, "gate-check", "pending", "x", RUN_URL)
-        assert seen[0] == ("POST", "app-token")
-        assert seen[1][1] == "job-token"
+        github.status(SHA, "e2e-request", "pending", "x", RUN_URL)
+        github.app_status(SHA, "gate-check", "pending", "x", RUN_URL)  # FND-5707
+        assert seen == [("POST", t) for t in ("app-token", "job-token", "app-token")]
 
 
 class TestAuthorizeOnly:
@@ -1935,7 +1935,7 @@ class TestContracts:
         declared = _on(reusable)["workflow_call"]["secrets"]
         assert set(declared) == set(FLEET_APP_SECRETS)
 
-    def test_the_app_token_is_scoped_and_used_only_to_dispatch(self) -> None:
+    def test_the_app_token_is_scoped_and_used_only_by_gate_check(self) -> None:
         jobs = yaml.safe_load(
             (WORKFLOWS / "test-commands-reusable.yaml").read_text(encoding="utf-8")
         )["jobs"]
@@ -1951,17 +1951,16 @@ class TestContracts:
             "steps.authorize.outputs.gate_check_authorized == 'true'"
         )
         assert mint["with"]["repositories"] == "${{ github.event.repository.name }}"
-        permissions = {
-            k: v for k, v in mint["with"].items() if k.startswith("permission-")
-        }
-        assert permissions == {"permission-actions": "write"}
+        perms = {k: v for k, v in mint["with"].items() if k.startswith("permission-")}
+        # The dispatch, and the `gate-check` request (FND-5707).
+        assert perms == {"permission-actions": "write", "permission-statuses": "write"}
         users = [
             s["name"]
             for job in jobs.values()
             for s in job["steps"]
             if "steps.app-token" in json.dumps(s)
         ]
-        assert users == ["Run the command"]
+        assert users == ["Run the command", "Settle the gate-check verdict"]
 
     def test_the_trusted_app_reaches_both_command_steps_via_env(self) -> None:
         """FND-4037: the trusted App is the release train's own App, named in

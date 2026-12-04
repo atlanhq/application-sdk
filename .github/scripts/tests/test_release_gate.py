@@ -2,9 +2,10 @@
 
 Two duties, both on the head commit (see the module docstring):
 
-* a release PR merges only on a `success` `gate-check` status that
-  github-actions[bot] posted, and never while pinned to an unreleased SDK
-  (FND-3839, FND-3947) — unchanged since the script was vendored;
+* a release PR merges only on a `success` `gate-check` status that the fleet
+  App posted, never github-actions[bot] (FND-5707: any workflow on a PR branch
+  posts as it), and never while pinned to an unreleased SDK (FND-3839,
+  FND-3947);
 * every pull request the connector reviewer would review needs the reviewer
   App's `connector-reviewer` status to be `success` (FND-5321). One it would
   not review (its own classifier) passes without one, until it has been
@@ -156,25 +157,42 @@ def test_a_pin_fails_a_release_pr_even_with_a_passed_gate() -> None:
     assert "Unreleased SDK pin" in message and "/gate-check" in message
 
 
-def test_the_newest_gate_check_from_the_bot_wins() -> None:
+def test_the_newest_gate_check_from_the_app_wins() -> None:
     rows = [
         _row("gate-check", "success", "a-maintainer"),
-        _row("gate-check", "failure", ACTIONS_BOT),
-        _row("gate-check", "success", ACTIONS_BOT),
+        _row("gate-check", "failure", APP),
+        _row("gate-check", "success", APP),
     ]
-    row = rg.newest_status(rows, "gate-check", ACTIONS_BOT)
-    assert row is not None and row["state"] == "failure"
+    assert rg.gate_check_state(rows, APP) == "failure"
 
 
-@pytest.mark.parametrize("creator", ["a-maintainer", "renovate[bot]", APP])
+@pytest.mark.parametrize("creator", ["a-maintainer", "renovate[bot]", ACTIONS_BOT])
 def test_a_gate_check_from_anyone_else_is_not_a_verdict(creator: str) -> None:
-    """FND-3947: only the identity test-commands posts with may pass it."""
-    assert (
-        rg.newest_status(
-            [_row("gate-check", "success", creator)], "gate-check", ACTIONS_BOT
-        )
-        is None
+    """FND-3947, FND-5707: only the App test-commands posts with may pass it."""
+    assert rg.gate_check_state([_row("gate-check", "success", creator)], APP) == ""
+
+
+def test_a_github_actions_gate_check_success_fails_the_release_duty() -> None:
+    """FND-5707: github-actions[bot] is every GITHUB_TOKEN in the repo,
+    including one a workflow added on the PR's own branch holds. Its
+    `success` must not pass a release PR, nor mask the App's real verdict."""
+    forged = _row("gate-check", "success", ACTIONS_BOT)
+    green_review = rg.ReviewFacts(state="success")
+    alone = rg.decide(
+        BUMP, [], rg.gate_check_state([forged], APP), [], green_review, HEAD
     )
+    assert alone.passes is False
+    assert alone.failed == (f"Release gate: {rg.MISSING_HINT}",)
+    over_pending = rg.gate_check_state(
+        [forged, _row("gate-check", "pending", APP)], APP
+    )
+    assert over_pending == "pending"
+    assert rg.decide(BUMP, [], over_pending, [], green_review, HEAD).passes is False
+
+
+def test_the_gate_trusts_the_app_the_reviewer_duty_trusts() -> None:
+    """One App, one login: Release Gate reads both duties' statuses as it."""
+    assert bot_login() == APP
 
 
 def test_unparseable_labels_read_as_none() -> None:
@@ -190,17 +208,104 @@ def test_the_gate_reads_the_context_test_commands_writes() -> None:
 
 
 def test_the_trusted_gate_check_creator_is_the_token_test_commands_posts_with() -> None:
-    """`github.token` posts as github-actions[bot]. If test-commands ever
-    switches to an App token, every release PR blocks here until this moves."""
+    """Both `gate-check` writers (the `/gate-check` request and its verdict)
+    post with a fleet App token, which posts as the login the gate trusts. If
+    either ever posts with `github.token` again, every release PR blocks."""
     reusable = REPO_ROOT / ".github/workflows/test-commands-reusable.yaml"
-    steps = [
-        step
-        for job in yaml.safe_load(reusable.read_text())["jobs"].values()
-        for step in job.get("steps", [])
-        if "gate_check_verdict.py" in step.get("run", "")
-    ]
-    assert steps and all(s["env"]["GH_TOKEN"] == "${{ github.token }}" for s in steps)
-    assert rg.VERDICT_CREATOR == ACTIONS_BOT
+    jobs = yaml.safe_load(reusable.read_text())["jobs"]
+    app_token = "${{ steps.app-token.outputs.token }}"
+    for job, script, token_env in (
+        ("gate-check-verdict", "gate_check_verdict.py", "STATUS_TOKEN"),
+        ("command", "pr_test_command.py", "DISPATCH_TOKEN"),
+    ):
+        steps = jobs[job]["steps"]
+        mint = next(s for s in steps if s.get("id") == "app-token")
+        assert mint["uses"].startswith("actions/create-github-app-token@")
+        assert mint["with"]["app-id"] == "${{ secrets.FLEET_APP_ID }}"
+        assert mint["with"]["permission-statuses"] == "write"
+        runs = [s for s in steps if script in s.get("run", "") and "id" not in s]
+        assert runs and all(s["env"][token_env] == app_token for s in runs)
+        # GITHUB_TOKEN may read statuses, never post one.
+        assert jobs[job]["permissions"]["statuses"] == "read"
+    assert gate_check_verdict.verdict_creator() == APP
+
+
+def test_the_verdict_job_mints_nothing_without_the_app_secrets() -> None:
+    """lens F-a8cef5: a caller without the fleet App secrets still hears a
+    hand-dispatched run's completion on a bump branch. With no App there is no
+    App-posted request to settle, so the mint and the settle both skip."""
+    reusable = REPO_ROOT / ".github/workflows/test-commands-reusable.yaml"
+    job = yaml.safe_load(reusable.read_text())["jobs"]["gate-check-verdict"]
+    assert "secrets.FLEET_APP_ID != ''" in job["env"]["HAS_FLEET_APP"]
+    for step in job["steps"]:
+        if step.get("id") == "app-token" or "STATUS_TOKEN" in step.get("env", {}):
+            assert step["if"] == "env.HAS_FLEET_APP == 'true'", step["name"]
+
+
+class _CommandGitHub(GitHub):
+    """Just what `run_dispatch` reads, on a bump PR with every workflow."""
+
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        super().__init__("atlanhq/example-app")
+        self.rows = rows
+        self.dispatched: list[str] = []
+
+    def pull(self, number: int) -> pr_test_command.PullRequest:
+        repo = self.repo
+        return pr_test_command.PullRequest(number, HEAD, BUMP, repo, repo, "open")
+
+    def behind_by(self, base_ref: str, head_sha: str) -> int:
+        return 0
+
+    def statuses(self, sha: str) -> dict[str, tuple[str, str]]:
+        newest: dict[str, tuple[str, str]] = {}
+        for row in self.rows:
+            newest.setdefault(row["context"], (row["state"], ""))
+        return newest
+
+    def status_rows(self, sha: str) -> list[dict[str, Any]]:
+        return self.rows
+
+    def runs(self, sha: str, event: str = "", workflow: str = "") -> list[Any]:
+        return []
+
+    def workflow_text(self, workflow: str, ref: str) -> str | None:
+        return "on:\n  workflow_dispatch:\n"
+
+    def app_status(
+        self, sha: str, context: str, state: str, description: str, url: str
+    ) -> None:
+        return None
+
+    def dispatch(self, workflow: str, ref: str, inputs: dict[str, str]) -> None:
+        self.dispatched.append(workflow)
+
+
+@pytest.mark.parametrize(
+    ("rows", "dispatched"),
+    [
+        # lens F-66b7b6: a PR-branch workflow's pass is not "already passed".
+        ([_row("gate-check", "success", ACTIONS_BOT)], True),
+        (
+            [
+                _row("gate-check", "success", ACTIONS_BOT),
+                _row("gate-check", "failure", APP),
+            ],
+            True,
+        ),
+        ([_row("gate-check", "success", APP)], False),
+    ],
+    ids=["forged-pass-only", "forged-pass-over-app-failure", "app-pass"],
+)
+def test_gate_check_reads_already_passed_from_the_app_only(
+    rows: list[dict[str, Any]], dispatched: bool
+) -> None:
+    github = _CommandGitHub(rows)
+    github.dispatches_as_app = True
+    request = pr_test_command.Request(True, pr_test_command.GATE_CHECK, 12)
+    plan = pr_test_command.run_dispatch(github, request, "https://example.invalid")
+    assert bool(github.dispatched) is dispatched
+    assert plan.noop is not dispatched
 
 
 # -- Unreleased SDK pin ------------------------------------------------------

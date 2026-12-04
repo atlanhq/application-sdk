@@ -3,7 +3,7 @@
   "pyright_version": "1.1.414",
   "totals": {
     "error": 255,
-    "warning": 4794
+    "warning": 4757
   },
   "files": {
     ".github/scripts/_gh_refs.py": {
@@ -114,7 +114,7 @@
     ".github/scripts/gate_check_verdict.py": {
       "error:reportArgumentType": 1,
       "error:reportOptionalMemberAccess": 1,
-      "warning:reportUnknownMemberType": 42
+      "warning:reportUnknownMemberType": 35
     },
     ".github/scripts/gate_enforcement_scan.py": {
       "error:reportOptionalMemberAccess": 7,
@@ -181,7 +181,7 @@
     },
     ".github/scripts/pr_test_command.py": {
       "error:reportOptionalMemberAccess": 1,
-      "warning:reportUnknownMemberType": 113
+      "warning:reportUnknownMemberType": 88
     },
     ".github/scripts/pr_title_convention.py": {
       "warning:reportUnknownMemberType": 4
@@ -466,7 +466,7 @@
     },
     ".github/scripts/tests/test_gate_check_verdict.py": {
       "error:reportAttributeAccessIssue": 2,
-      "warning:reportUnknownMemberType": 27
+      "warning:reportUnknownMemberType": 23
     },
     ".github/scripts/tests/test_gate_enforcement_scan.py": {
       "error:reportArgumentType": 1,
@@ -525,7 +525,7 @@
     },
     ".github/scripts/tests/test_pr_test_command.py": {
       "error:reportAttributeAccessIssue": 1,
-      "warning:reportUnknownMemberType": 125
+      "warning:reportUnknownMemberType": 124
     },
     ".github/scripts/tests/test_pr_title_convention.py": {
       "warning:reportUnknownMemberType": 26

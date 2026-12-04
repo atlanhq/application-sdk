@@ -273,7 +273,15 @@ PERMISSIONS: dict[Key, dict[str, str]] = {
     },
     ("tag-and-publish.yaml", "release", "app-token"): {"contents": "write"},
     ("tag-and-release.yaml", "create-release", "app-token"): {"contents": "write"},
-    ("test-commands-reusable.yaml", "command", "app-token"): {"actions": "write"},
+    # The `/gate-check` dispatch, and its `gate-check` request and verdict:
+    # Release Gate trusts only the App's statuses (FND-5707).
+    ("test-commands-reusable.yaml", "command", "app-token"): {
+        "actions": "write",
+        "statuses": "write",
+    },
+    ("test-commands-reusable.yaml", "gate-check-verdict", "app-token"): {
+        "statuses": "write"
+    },
     ("tests-reusable.yaml", "tests-passed", "repair-token"): {"actions": "write"},
     ("tests-reusable.yaml", "report-to-sdk", "app-token"): {
         "checks": "write",

@@ -24,9 +24,12 @@ The gate has two duties. A pull request must satisfy both.
 
 **1. A release PR has passed its release gate** (FND-3839, unchanged). A
 release PR is a ``bump-version*`` branch or carries the ``release`` label. It
-passes only on a ``success`` ``gate-check`` status on its head that
-``github-actions[bot]`` posted (FND-3947: anyone with write access can post
-that context, and on a bump PR this gate is the only blocker). ``pending``
+passes only on a ``success`` ``gate-check`` status on its head that the fleet
+App posted (``connector_reviewer.github.bot_login``). Anyone with write access
+can post that context (FND-3947), and so can any workflow a pull request adds
+on its own branch, as ``github-actions[bot]`` (FND-5707), so only the App's
+key, which ``/gate-check`` and its verdict driver post with, counts. On a bump
+PR this gate is the only blocker. ``pending``
 is still running, ``failure``/``error`` failed, none means comment
 ``/gate-check``. Before the status is read, a release PR pinned to an
 unreleased Application SDK is refused (a git/path/URL source in ``uv.lock``, a
@@ -86,7 +89,6 @@ from connector_reviewer.findings import PRState
 
 RELEASE_LABEL = "release"
 BUMP_BRANCH_PREFIX = "bump-version"
-VERDICT_CREATOR = "github-actions[bot]"
 GATE_CHECK_CONTEXT = "gate-check"
 REVIEW_CONTEXT = "connector-reviewer"
 
@@ -262,6 +264,16 @@ def newest_status(
         if (_table(row.get("creator")).get("login") or "") == creator:
             return row
     return None
+
+
+def gate_check_state(rows: Sequence[dict[str, Any]], verdict_login: str) -> str:
+    """The state of the newest ``gate-check`` status ``verdict_login`` (the
+    fleet App) posted, else ``""``. A row from github-actions[bot] is skipped:
+    any workflow on a PR branch posts as it (FND-5707)."""
+    return str(
+        _table(newest_status(rows, GATE_CHECK_CONTEXT, verdict_login)).get("state")
+        or ""
+    )
 
 
 def decide_release(
@@ -545,6 +557,7 @@ def gather(
 
 def run_gate(args: argparse.Namespace) -> int:  # pragma: no cover - CLI glue
     from connector_reviewer.github import GitHub as ReviewerGitHub  # noqa: PLC0415
+    from connector_reviewer.github import bot_login  # noqa: PLC0415
 
     labels = parse_labels(args.labels)
     gh = ReviewerGitHub(args.repo)
@@ -554,11 +567,10 @@ def run_gate(args: argparse.Namespace) -> int:  # pragma: no cover - CLI glue
         else []
     )
     rows, review = gather(args.repo, args.pr, args.head_sha, args.config_dir)
-    gate_row = newest_status(rows, GATE_CHECK_CONTEXT, VERDICT_CREATOR)
     outcome = decide(
         args.head_ref,
         labels,
-        str(_table(gate_row).get("state") or ""),
+        gate_check_state(rows, bot_login()),
         pins,
         review,
         args.head_sha,
@@ -607,6 +619,7 @@ def run_explain(args: argparse.Namespace) -> int:  # pragma: no cover - CLI glue
     from connector_reviewer import review as reviewer  # noqa: PLC0415
     from connector_reviewer.config import load_config  # noqa: PLC0415
     from connector_reviewer.github import GitHub as ReviewerGitHub  # noqa: PLC0415
+    from connector_reviewer.github import bot_login  # noqa: PLC0415
 
     gh = ReviewerGitHub(args.repo)
     pr = gh.pr(args.pr)
@@ -626,11 +639,10 @@ def run_explain(args: argparse.Namespace) -> int:  # pragma: no cover - CLI glue
         else []
     )
     rows, review = gather(args.repo, args.pr, head, args.config_dir)
-    gate_row = newest_status(rows, GATE_CHECK_CONTEXT, VERDICT_CREATOR)
     outcome = decide(
         head_ref,
         labels,
-        str(_table(gate_row).get("state") or ""),
+        gate_check_state(rows, bot_login()),
         pins,
         review,
         head,
