@@ -41,6 +41,11 @@ logger = get_logger(__name__)
 #: POST follows only these.
 _BODY_PRESERVING_REDIRECTS = frozenset({307, 308})
 
+#: Every redirect status httpx follows. A GET has no body to lose.
+_ALL_REDIRECTS = frozenset({301, 302, 303, 307, 308})
+
+_DEFAULT_PORTS = {"http": 80, "https": 443}
+
 
 class _SharedTransport(httpx.AsyncBaseTransport):
     """Lends a long-lived transport to a short-lived ``httpx.AsyncClient``.
@@ -423,9 +428,13 @@ class BaseClient(ClientInterface):
         httpx-retries library.
 
         Redirects: by default a 3xx response is returned as is, the same way
-        :meth:`execute_http_post_request` returns a 301, 302 or 303. Pass
-        ``follow_redirects=True`` to follow every redirect; a GET carries no
-        body, so following one resends the same request.
+        :meth:`execute_http_post_request` returns a 301, 302 or 303. With
+        ``follow_redirects=True`` a redirect is followed only when it stays
+        on HTTPS at the same origin (scheme, host and port), or upgrades
+        ``http://host`` to ``https://host`` on the default ports. Any other
+        redirect, including one to another host or down to ``http://``, is
+        returned as is and a warning is logged, so the request's headers never
+        reach a host the caller did not name.
 
         Every parameter after ``url`` becomes keyword-only in v4.0.0; passing
         one positionally emits a ``DeprecationWarning``.
@@ -443,8 +452,9 @@ class BaseClient(ClientInterface):
                 When False, every exception is logged and None is returned.
                 Leaving it unset behaves like False and emits a
                 DeprecationWarning: the default becomes True in v4.0.
-            follow_redirects (bool): Whether to follow redirects. Defaults to
-                False, which returns a 3xx response to the caller.
+            follow_redirects (bool): Whether to follow a same-origin HTTPS
+                redirect or an HTTPS upgrade (see Redirects above). Defaults
+                to False, which returns every 3xx response to the caller.
 
         Returns:
             Optional[httpx.Response]: The HTTP response. None if the request
@@ -497,8 +507,12 @@ class BaseClient(ClientInterface):
                     headers=merged_headers,
                     params=params,
                     auth=auth if auth is not None else httpx.USE_CLIENT_DEFAULT,
-                    follow_redirects=follow_redirects,
+                    follow_redirects=False,
                 )
+                if follow_redirects:
+                    response = await _follow_safe_redirects(
+                        client, response, _ALL_REDIRECTS
+                    )
                 return response
             except Exception as exc:  # noqa: BLE001 — _request_failed logs with exc_info or raises typed
                 # conformance: ignore[E007] deprecated None-on-failure contract until v4.0
@@ -573,7 +587,12 @@ class BaseClient(ClientInterface):
         302 or 303 would arrive as a GET without the body, so it is not
         followed: the 3xx response is returned as is, the same way
         :meth:`execute_http_get_request` returns it by default, and a warning
-        is logged. ``follow_redirects=False`` returns every 3xx response.
+        is logged. A 307 or 308 is followed only when it stays on HTTPS at the
+        same origin (scheme, host and port), or upgrades ``http://host`` to
+        ``https://host`` on the default ports; one to another host or down to
+        ``http://`` is returned as is with a warning, so the body and headers
+        never reach a host the caller did not name.
+        ``follow_redirects=False`` returns every 3xx response.
 
         Every parameter after ``url`` becomes keyword-only in v4.0.0; passing
         one positionally emits a ``DeprecationWarning``.
@@ -588,9 +607,10 @@ class BaseClient(ClientInterface):
             params (Optional[QueryParamTypes]): Query parameters to include in the request. Supports dict, list of tuples, or string.
             cookies (Optional[Dict[str, str]]): Cookies to include in the request
             auth (Optional[AuthTypes]): Authentication to use for the request. Supports BasicAuth, DigestAuth, custom auth classes, or tuples for basic auth.
-            follow_redirects (bool): Whether to follow a 307 or 308 redirect,
-                which resends the POST with its body. Defaults to True. A 301,
-                302 or 303 is never followed.
+            follow_redirects (bool): Whether to follow a 307 or 308 redirect
+                that stays at the same HTTPS origin or upgrades to HTTPS (see
+                Redirects above). Defaults to True. A 301, 302 or 303 is never
+                followed.
             timeout (int): Request timeout in seconds. Defaults to 30.
             raise_on_error (Optional[bool]): When True, a request the source
                 did not answer (network failure, timeout, dropped connection)
@@ -654,46 +674,85 @@ class BaseClient(ClientInterface):
                     follow_redirects=False,
                 )
                 if follow_redirects:
-                    response = await _follow_body_preserving_redirects(client, response)
+                    response = await _follow_safe_redirects(
+                        client, response, _BODY_PRESERVING_REDIRECTS
+                    )
                 return response
             except Exception as exc:  # noqa: BLE001 — _request_failed logs with exc_info or raises typed
                 # conformance: ignore[E007] deprecated None-on-failure contract until v4.0
                 return _request_failed("POST", url, exc, raise_on_error)
 
 
-async def _follow_body_preserving_redirects(
-    client: httpx.AsyncClient, response: httpx.Response
-) -> httpx.Response:
-    """Follow the 307 and 308 redirects of a POST sent with ``follow_redirects=False``.
+def _port(url: httpx.URL) -> int | None:
+    return url.port if url.port is not None else _DEFAULT_PORTS.get(url.scheme)
 
-    httpx builds ``response.next_request`` the same way it would when
-    following itself: same method and body, and an ``Authorization`` header
-    dropped on a cross-origin hop. A 301, 302 or 303 stops the chain and is
-    returned, since following it would resend the POST as a body-less GET
-    whose 200 the caller would read as the POST's answer.
+
+def _redirect_refusal(source: httpx.URL, target: httpx.URL) -> str | None:
+    """Why a redirect from *source* to *target* must not be followed, or ``None``.
+
+    Allowed: HTTPS to HTTPS at the same origin, and the plain upgrade of
+    ``http://host`` (port 80) to ``https://host`` (port 443). httpx forwards
+    every header but ``Authorization`` to a redirect target on another host,
+    and resends a 307 or 308 body there, even over plain HTTP; so a redirect
+    to another origin, or down to (or within) ``http://``, is refused.
+    """
+    if target.scheme != "https":
+        return "the target is not HTTPS"
+    if source.scheme == "https":
+        if source.host == target.host and _port(source) == _port(target):
+            return None
+        return "the target is another origin"
+    if (
+        source.scheme == "http"
+        and source.host == target.host
+        and _port(source) == 80
+        and _port(target) == 443
+    ):
+        return None
+    return "the target is another origin"
+
+
+async def _follow_safe_redirects(
+    client: httpx.AsyncClient,
+    response: httpx.Response,
+    statuses: frozenset[int],
+) -> httpx.Response:
+    """Follow the redirects of a request sent with ``follow_redirects=False``.
+
+    A hop is followed only when its status is in *statuses* and
+    :func:`_redirect_refusal` allows its target. httpx builds
+    ``response.next_request`` as it would when following itself, so the
+    method, body and headers are what httpx would send. The first hop that is
+    not followed is returned with a warning naming why.
 
     Raises:
         httpx.TooManyRedirects: The chain is longer than ``client.max_redirects``,
             as when httpx follows.
     """
     history: list[httpx.Response] = []
-    while (
-        response.next_request is not None
-        and response.status_code in _BODY_PRESERVING_REDIRECTS
-    ):
+    refusal: str | None = None
+    while (next_request := response.next_request) is not None:
+        if response.status_code not in statuses:
+            refusal = "it would resend the request as a GET without its body"
+            break
+        refusal = _redirect_refusal(response.request.url, next_request.url)
+        if refusal is not None:
+            break
         if len(history) >= client.max_redirects:
             raise httpx.TooManyRedirects(
-                "Exceeded maximum allowed redirects.", request=response.next_request
+                "Exceeded maximum allowed redirects.", request=next_request
             )
         history.append(response)
-        response = await client.send(response.next_request, follow_redirects=False)
+        response = await client.send(next_request, follow_redirects=False)
         response.history = list(history)
-    if response.next_request is not None:
+    if refusal is not None and next_request is not None:
         logger.warning(
-            "POST to %s answered %d and was not followed: the redirect would "
-            "resend it as a GET without its body",
+            "%s to %s answered %d with a redirect to %s that was not followed: %s",
+            response.request.method,
             _endpoint(str(response.request.url)),
             response.status_code,
+            _endpoint(str(next_request.url)),
+            refusal,
         )
     return response
 
