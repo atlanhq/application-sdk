@@ -31,7 +31,7 @@ private ``_node`` / ``_succeeded`` / ``_result`` helpers that built the same
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Collection
 from datetime import datetime
 from typing import Any
 
@@ -70,6 +70,8 @@ class FakeAE:
         node_outputs: What ``get_node_outputs`` answers. ``{}`` by default.
         listed: What ``probe_run_is_listed`` answers.
         run_lookup: What ``find_run_created_since`` answers.
+        run_ids: What ``list_run_ids`` answers. Empty by default.
+        workflow_slugs: What ``list_workflow_slugs`` answers. Empty by default.
         errors: Method name to the exception that method raises. The call is
             still recorded first, so a test can assert that it was attempted.
 
@@ -86,6 +88,8 @@ class FakeAE:
         node_outputs: NodeOutputs | None = None,
         listed: bool | None = None,
         run_lookup: RunLookup | None = None,
+        run_ids: frozenset[str] | None = frozenset(),
+        workflow_slugs: list[str] | None = None,
         errors: dict[str, BaseException] | None = None,
     ) -> None:
         self._polls: list[DAGRunResult | BaseException] = list(polls) or [
@@ -95,6 +99,10 @@ class FakeAE:
         self._node_outputs: NodeOutputs = {} if node_outputs is None else node_outputs
         self._listed = listed
         self._run_lookup = RunLookup() if run_lookup is None else run_lookup
+        self._run_ids = run_ids
+        self._workflow_slugs: list[str] | None = (
+            [] if workflow_slugs is None else workflow_slugs
+        )
         self._errors = dict(errors or {})
         self._runs = 0
         self._slugs = 0
@@ -222,9 +230,21 @@ class FakeAE:
         *,
         timeout_seconds: int = 90,
         interval_seconds: int = 10,
+        clock_skew_seconds: int = 120,
+        exclude_run_ids: Collection[str] = (),
     ) -> RunLookup:
         self._record("find_run_created_since", locals())
         return self._run_lookup
+
+    async def list_run_ids(self, slug: str) -> frozenset[str] | None:
+        self._record("list_run_ids", locals())
+        return self._run_ids
+
+    async def list_workflow_slugs(
+        self, *, description: str, max_pages: int = 10
+    ) -> list[str] | None:
+        self._record("list_workflow_slugs", locals())
+        return self._workflow_slugs
 
     async def probe_run_is_listed(self, slug: str, run_id: str) -> bool | None:
         self._record("probe_run_is_listed", locals())

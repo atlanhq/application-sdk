@@ -54,7 +54,10 @@ and teardown described below.
 - Nothing is seeded or published. The run executes the trigger workflow Local
   Marketplace reconciled when it installed the app, so the app must be installed
   on the tenant from this PR's build (`install-app-to-tenant`, the default). The
-  suite fails before sending when that workflow does not exist.
+  suite fails before sending when that workflow does not exist, naming any
+  workflow Local Marketplace manages under a near-matching slug.
+- Only a run created after the send, and not listed just before it, is
+  adopted. A run the trigger started earlier is never taken for the event's.
 - The trigger workflow belongs to the tenant, not the run. On a dedicated topic
   the adopted run is the suite's own and is graded like a submitted one. On a
   shared topic such as `ATLAS_ENTITIES` or a CDC topic, other writes fire the
@@ -65,6 +68,10 @@ and teardown described below.
   (a failure or a stall) is then logged, not asserted, and the effect is the
   verdict. The suite fails before sending when it sets the flag without the
   override.
+- Review an `adopted_run_is_own = False` override as you would a ladder
+  assertion. It turns off the DAG gate, the stall check and the
+  no-run-listed error at once, so `assert_event_effect()` is the only thing
+  that can fail the suite.
 - AE does not list the runs a streaming trigger starts directly, so the harness
   cannot find them. With `adopted_run_is_own = False` that is logged and the
   effect decides; with `True` it fails as `EventRunNotStartedError`.
@@ -72,7 +79,8 @@ and teardown described below.
   `connection_qualified_name`. Seed the connection an event lands on with
   `seed_connection` / `seed_assets`, and teardown follows it.
 - `store_expectations()` is not available: the harness cannot append a node to a
-  DAG it does not publish.
+  DAG it does not publish. A suite that returns any fails before sending with
+  `EventStoreExpectationsUnsupportedError`.
 - The class does not pick a tenant pool. A system app lists `SystemAppE2ETest`
   after it: `class TestX(EventStartedE2ETest, SystemAppE2ETest)`.
 - A batch trigger (one with `ackPaths`) starts a run at most once every ten

@@ -164,6 +164,11 @@ _RECONCILE_CLOCK_SKEW_SECONDS = 120
 # earlier attempt in the same call already landed.
 _RECONCILE_PAGE_SIZE = 20
 
+# The workflow listing :meth:`AEClient.list_workflow_slugs` pages: AE's page cap,
+# and how many pages it reads before giving up on a tenant with that many.
+_WORKFLOW_SCAN_PAGE_SIZE = 100
+_WORKFLOW_SCAN_MAX_PAGES = 10
+
 # Whether "AE lists no run under this slug" may authorise re-POSTing an
 # ambiguous submit. Deliberately off.
 #
@@ -1198,6 +1203,8 @@ class AEClient:
         *,
         timeout_seconds: int = _RECONCILE_TIMEOUT_SECONDS,
         interval_seconds: int = _RECONCILE_INTERVAL_SECONDS,
+        clock_skew_seconds: int = _RECONCILE_CLOCK_SKEW_SECONDS,
+        exclude_run_ids: Collection[str] = (),
     ) -> RunLookup:
         """Poll ``GET /automation/api/v1/runs`` for a run of *slug* created at or
         after *since*.
@@ -1216,10 +1223,17 @@ class AEClient:
             slug: Workflow slug to look under. Unique per CI leg, which is what
                 makes "a run exists under this slug" mean "our run exists".
             since: Wall-clock instant the submit was issued. Timezone-aware;
-                :data:`_RECONCILE_CLOCK_SKEW_SECONDS` is subtracted internally
-                to absorb runner-vs-tenant clock skew.
+                *clock_skew_seconds* is subtracted internally to absorb
+                runner-vs-tenant clock skew.
             timeout_seconds: Total budget for the poll.
             interval_seconds: Gap between polls.
+            clock_skew_seconds: How far before *since* a run may have been
+                created and still match. The default suits a per-leg slug,
+                where no other run can match. A caller looking under a slug it
+                shares, such as a tenant's trigger workflow, passes 0, so a run
+                created before *since* is never taken for its own.
+            exclude_run_ids: Runs that never match, whatever their
+                ``created_at``: the ones a caller listed before its action.
 
         Returns:
             A :class:`~application_sdk.testing.harness.automation_engine.retry.RunLookup`.
@@ -1228,7 +1242,8 @@ class AEClient:
             such run (proof of absence, safe to act on) versus AE never answered
             at all (proves nothing).
         """
-        floor = since - timedelta(seconds=_RECONCILE_CLOCK_SKEW_SECONDS)
+        floor = since - timedelta(seconds=clock_skew_seconds)
+        exclude = frozenset(exclude_run_ids)
         # A read that errored proves nothing about whether the run exists. If
         # the same network fault that killed the submit also kills every
         # reconcile read, the answer must stay "unknown" — reporting it as
@@ -1272,7 +1287,7 @@ class AEClient:
                 )
                 continue
             answered = True
-            run_id = newest_run_since(body, floor)
+            run_id = newest_run_since(body, floor, exclude=exclude)
             if run_id is not None:
                 return RunLookup(run_id=run_id, conclusive=True)
         if answered:
@@ -1291,6 +1306,105 @@ class AEClient:
                 timeout_seconds,
             )
         return RunLookup(conclusive=answered)
+
+    async def list_run_ids(self, slug: str) -> frozenset[str] | None:
+        """Ids of the newest runs AE lists under *slug*; ``None`` if it did not answer.
+
+        One read of ``GET /automation/api/v1/runs``, the listing
+        :meth:`find_run_created_since` polls, so a caller can take a snapshot
+        before an action and exclude it from what it looks for afterwards.
+        Only the newest page is read: an older run is also older than any
+        time floor taken after this read.
+
+        Never raises for a failed read; a failure answers ``None``.
+
+        Returns:
+            The listed run ids, possibly empty, or ``None`` when the read did
+            not get through.
+        """
+        path = (
+            f"/automation/api/v1/runs?workflow_slug={quote(slug, safe='')}"
+            f"&page=0&page_size={_RECONCILE_PAGE_SIZE}"
+            "&include_test_runs=true&include_system=true"
+        )
+        try:
+            status, body = await self._request("GET", path)
+        except AppError:
+            logger.warning(
+                "run listing for slug %s did not get through", slug, exc_info=True
+            )
+            return None
+        if status >= 300 or not isinstance(body, dict):
+            logger.warning(
+                "run listing for slug %s returned HTTP %d\nresponse=%r",
+                slug,
+                status,
+                body,
+            )
+            return None
+        rows = body.get("data")
+        if not isinstance(rows, list):
+            return frozenset()
+        return frozenset(
+            run_id
+            for row in rows
+            if isinstance(row, dict)
+            for run_id in (row.get("guid") or row.get("run_id"),)
+            if isinstance(run_id, str) and run_id
+        )
+
+    async def list_workflow_slugs(
+        self, *, description: str, max_pages: int = _WORKFLOW_SCAN_MAX_PAGES
+    ) -> list[str] | None:
+        """Slugs of the AE workflows whose ``description`` is exactly *description*.
+
+        Pages ``GET /automation/api/v1/workflows`` with ``include_system=true``,
+        which a system-sourced workflow needs to be listed at all. A tenant-wide
+        scan, so it is meant for a failure path, not a hot one.
+
+        Never raises for a failed read; a failure answers ``None``.
+
+        Args:
+            description: The description to match, for example the marker a
+                workflow's creator stamps on it.
+            max_pages: Pages of 100 to read at most.
+
+        Returns:
+            The matching slugs, in listing order, or ``None`` when a page could
+            not be read.
+        """
+        slugs: list[str] = []
+        for page in range(max_pages):
+            path = (
+                f"/automation/api/v1/workflows?page={page}"
+                f"&page_size={_WORKFLOW_SCAN_PAGE_SIZE}&include_system=true"
+            )
+            try:
+                status, body = await self._request("GET", path)
+            except AppError:
+                logger.warning(
+                    "workflow listing page %d did not get through", page, exc_info=True
+                )
+                return None
+            if status >= 300 or not isinstance(body, dict):
+                logger.warning(
+                    "workflow listing page %d returned HTTP %d", page, status
+                )
+                return None
+            rows = body.get("data")
+            if not isinstance(rows, list):
+                break
+            slugs.extend(
+                row["slug"]
+                for row in rows
+                if isinstance(row, dict)
+                and row.get("description") == description
+                and isinstance(row.get("slug"), str)
+            )
+            pagination = body.get("pagination_info")
+            if not (isinstance(pagination, dict) and pagination.get("has_more")):
+                break
+        return slugs
 
     async def probe_run_is_listed(self, slug: str, run_id: str) -> bool | None:
         """Log-only check that *run_id* is visible in AE's run listing for *slug*.

@@ -3,30 +3,36 @@
 from __future__ import annotations
 
 import json
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
+from unittest.mock import patch
 
 import httpx
 import pytest
 
 from application_sdk.testing.e2e import (
     EventStartedE2ETest,
+    StorePresent,
     SystemAppE2ETest,
     TenantPool,
-    trigger_workflow_slug,
 )
 from application_sdk.testing.e2e._errors import (
     DAGProgressStalledError,
     EventGatewayRejectedError,
     EventRunNotStartedError,
+    EventStoreExpectationsUnsupportedError,
     EventTriggerNotInstalledError,
     HarnessMethodNotImplementedError,
     MissingHarnessClassAttrError,
     TenantPoolMismatchError,
 )
 from application_sdk.testing.e2e.base import FullDAGOutcome
+from application_sdk.testing.e2e.event_started import (
+    _LM_RECONCILER_DESCRIPTION,
+    _trigger_workflow_slug,
+)
 from application_sdk.testing.e2e.tenant_pool import TENANT_POOL_ENV
-from application_sdk.testing.harness.automation_engine import DAGRunResult
+from application_sdk.testing.harness.automation_engine import AEClient, DAGRunResult
 from application_sdk.testing.harness.automation_engine.retry import RunLookup
 from application_sdk.testing.harness.automation_engine.wire import PublishedVersion
 from application_sdk.testing.harness.bridge import run_sync
@@ -94,7 +100,7 @@ def tenant_env(monkeypatch: pytest.MonkeyPatch) -> pytest.MonkeyPatch:
 def test_slug_matches_the_local_marketplace_rule(
     app: str, entrypoint: str, expected: str
 ) -> None:
-    assert trigger_workflow_slug(app, entrypoint) == expected
+    assert _trigger_workflow_slug(app, entrypoint) == expected
 
 
 def test_a_pinned_slug_wins_over_the_derived_one() -> None:
@@ -102,7 +108,23 @@ def test_a_pinned_slug_wins_over_the_derived_one() -> None:
         ae_workflow_slug = "pinned-slug"
 
     assert _Pinned().trigger_workflow_slug() == "pinned-slug"
+    assert _Pinned().trigger_workflow_slug("event-sync") == "pinned-slug"
     assert _EventSuite().trigger_workflow_slug() == _SLUG
+
+
+def test_another_entrypoints_slug_is_derived_whatever_the_pin() -> None:
+    class _Pinned(_EventSuite):
+        ae_workflow_slug = "pinned-slug"
+
+    assert _Pinned().trigger_workflow_slug("reconcile") == "example-reconcile"
+
+
+def test_the_slug_rule_is_not_public_surface() -> None:
+    import application_sdk.testing.e2e as e2e
+    import application_sdk.testing.e2e.event_started as event_started
+
+    assert "trigger_workflow_slug" not in e2e.__all__
+    assert event_started.__all__ == ["EventStartedE2ETest"]
 
 
 # ---------------------------------------------------------------------------
@@ -176,6 +198,69 @@ async def test_bootstrap_carries_on_when_the_slug_read_is_inconclusive() -> None
     assert await harness._bootstrap_workflow() == _SLUG
 
 
+async def test_a_missing_trigger_names_near_matching_lm_workflows() -> None:
+    harness = _EventSuite()
+    fake = _FakeAE(
+        resolves=False,
+        workflow_slugs=["example-event-sync-v2", "unrelated-app-nightly"],
+    )
+    harness._ae = fake  # type: ignore[assignment]
+
+    with pytest.raises(EventTriggerNotInstalledError) as exc:
+        await harness._bootstrap_workflow()
+    assert "'example-event-sync-v2'" in exc.value.message
+    assert "drifted" in exc.value.message
+    assert "unrelated-app-nightly" not in exc.value.message
+    assert fake.args("list_workflow_slugs", "description") == [
+        _LM_RECONCILER_DESCRIPTION
+    ]
+
+
+async def test_a_missing_trigger_with_no_near_match_reads_as_not_installed() -> None:
+    harness = _EventSuite()
+    harness._ae = _FakeAE(  # type: ignore[assignment]
+        resolves=False, workflow_slugs=["unrelated-app-nightly"]
+    )
+
+    with pytest.raises(EventTriggerNotInstalledError) as exc:
+        await harness._bootstrap_workflow()
+    assert "None of the 1 workflow(s)" in exc.value.message
+    assert "not installed" in exc.value.message
+
+
+async def test_a_missing_trigger_says_when_the_workflow_list_was_unreadable() -> None:
+    harness = _EventSuite()
+    fake = _FakeAE(resolves=False)
+    fake._workflow_slugs = None
+    harness._ae = fake  # type: ignore[assignment]
+
+    with pytest.raises(EventTriggerNotInstalledError) as exc:
+        await harness._bootstrap_workflow()
+    assert "could not be read" in exc.value.message
+
+
+async def test_store_expectations_fail_before_the_event_is_sent() -> None:
+    class _WithStore(_SystemEventSuite):
+        def store_expectations(self) -> list[StorePresent]:
+            return [StorePresent(prefix="artifacts/apps/example/out")]
+
+    harness = _WithStore()
+    fake = _FakeAE()
+    harness._ae = fake  # type: ignore[assignment]
+
+    with pytest.raises(EventStoreExpectationsUnsupportedError):
+        await harness._bootstrap_workflow()
+    assert fake.methods == []
+    assert harness.sent_at == []
+
+
+async def test_a_system_app_suite_without_store_expectations_bootstraps() -> None:
+    harness = _SystemEventSuite()
+    harness._ae = _FakeAE()  # type: ignore[assignment]
+
+    assert await harness._bootstrap_workflow() == _SLUG
+
+
 # ---------------------------------------------------------------------------
 # Submit: send the event, adopt the run
 # ---------------------------------------------------------------------------
@@ -183,7 +268,10 @@ async def test_bootstrap_carries_on_when_the_slug_read_is_inconclusive() -> None
 
 async def test_submit_sends_then_adopts_the_run_created_since() -> None:
     harness = _EventSuite()
-    fake = _FakeAE(run_lookup=RunLookup(run_id="run-from-event", conclusive=True))
+    fake = _FakeAE(
+        run_lookup=RunLookup(run_id="run-from-event", conclusive=True),
+        run_ids=frozenset({"run-before-the-send"}),
+    )
     harness._ae = fake  # type: ignore[assignment]
 
     before = datetime.now(UTC)
@@ -191,15 +279,82 @@ async def test_submit_sends_then_adopts_the_run_created_since() -> None:
 
     assert run_id == "run-from-event"
     assert len(harness.sent_at) == 1
-    # Nothing is submitted: the only AE call is the read.
-    assert fake.methods == ["find_run_created_since"]
+    # Nothing is submitted: the only AE calls are reads.
+    assert fake.methods == ["list_run_ids", "find_run_created_since"]
     (call,) = fake.calls_to("find_run_created_since")
     assert call["slug"] == _SLUG
     assert call["timeout_seconds"] == 120
     assert call["interval_seconds"] == 5
+    # The slug is shared: no skew allowance, and what was listed before is out.
+    assert call["clock_skew_seconds"] == 0
+    assert call["exclude_run_ids"] == {"run-before-the-send"}
     # The floor is taken before the send, so a run the event starts at once is
     # never older than it.
     assert before <= call["since"] <= harness.sent_at[0]
+
+
+async def test_submit_still_looks_when_the_snapshot_was_unreadable() -> None:
+    harness = _EventSuite()
+    fake = _FakeAE(
+        run_lookup=RunLookup(run_id="run-from-event", conclusive=True), run_ids=None
+    )
+    harness._ae = fake  # type: ignore[assignment]
+
+    assert await harness._submit({}, slug=_SLUG) == "run-from-event"
+    (call,) = fake.calls_to("find_run_created_since")
+    assert call["exclude_run_ids"] == frozenset()
+    assert call["clock_skew_seconds"] == 0
+
+
+class _OneLook(_EventSuite):
+    """One read of AE's run list, so a lookup through the real client ends at once."""
+
+    event_run_timeout_seconds = 0
+
+
+def _runs(*rows: tuple[str, datetime]) -> tuple[int, dict[str, Any]]:
+    return 200, {
+        "data": [{"guid": guid, "created_at": at.isoformat()} for guid, at in rows]
+    }
+
+
+async def test_a_run_created_before_the_send_is_never_adopted() -> None:
+    """Through the real AE client. Red on a floor with the 120s skew allowance."""
+    harness = _OneLook()
+    ae = AEClient("https://test.example.invalid", "test-token")
+    harness._ae = ae  # type: ignore[assignment]
+    earlier = _runs(("run-before-the-send", datetime.now(UTC) - timedelta(seconds=60)))
+
+    # The snapshot read misses it, as an Elasticsearch lag would.
+    with patch.object(ae, "_request", side_effect=[_runs(), earlier]):
+        with pytest.raises(EventRunNotStartedError, match="did not start a run"):
+            await harness._submit({}, slug=_SLUG)
+    assert len(harness.sent_at) == 1
+
+
+async def test_a_run_listed_before_the_send_is_never_adopted() -> None:
+    """Through the real AE client: a tenant clock ahead of the runner's stamps an
+    earlier run after the floor, and only the snapshot keeps it out."""
+    harness = _OneLook()
+    ae = AEClient("https://test.example.invalid", "test-token")
+    harness._ae = ae  # type: ignore[assignment]
+    ahead = _runs(("run-before-the-send", datetime.now(UTC) + timedelta(seconds=30)))
+
+    with patch.object(ae, "_request", side_effect=[ahead, ahead]):
+        with pytest.raises(EventRunNotStartedError, match="did not start a run"):
+            await harness._submit({}, slug=_SLUG)
+
+
+async def test_the_events_own_run_is_adopted_through_the_real_client() -> None:
+    harness = _OneLook()
+    ae = AEClient("https://test.example.invalid", "test-token")
+    harness._ae = ae  # type: ignore[assignment]
+    now = datetime.now(UTC)
+    listed_before = ("run-before-the-send", now + timedelta(seconds=30))
+    after = _runs(("run-from-event", now + timedelta(seconds=40)), listed_before)
+
+    with patch.object(ae, "_request", side_effect=[_runs(listed_before), after]):
+        assert await harness._submit({}, slug=_SLUG) == "run-from-event"
 
 
 async def test_submit_raises_an_assertion_when_ae_lists_no_run() -> None:
@@ -502,6 +657,7 @@ def test_with_no_run_listed_nothing_is_polled_and_the_effect_decides() -> None:
     assert fake.methods == [
         "slug_resolves",
         "get_published_version",
+        "list_run_ids",
         "find_run_created_since",
     ]
     assert outcome.ae_result.run_id == ""

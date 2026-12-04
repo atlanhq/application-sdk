@@ -20,7 +20,8 @@ it causes:
 3. It finds the run AE created under that workflow since the send, with
    :meth:`~application_sdk.testing.harness.automation_engine.AEClient.find_run_created_since`,
    then polls it, reads Atlas and grades it exactly as the base class does a
-   submitted run.
+   submitted run. A run AE listed before the send, or created before it, is
+   never adopted: the slug is the tenant's, so an earlier run is not this one.
 
 Nothing is submitted, so the run's own ``connection_qualified_name`` is minted
 locally and sent nowhere, and teardown reclaims no connection under it. A suite
@@ -32,7 +33,8 @@ What a suite declares:
 
 * ``connector_short_name``: the app's name, as Local Marketplace knows it.
 * ``trigger_entrypoint``: the entrypoint whose trigger the event fires. The two
-  together name the trigger workflow; see :func:`trigger_workflow_slug`.
+  together name the trigger workflow; see
+  :meth:`EventStartedE2ETest.trigger_workflow_slug`.
 * :meth:`~EventStartedE2ETest.send_event`: the upstream action.
 * ``required_dag_nodes``: the nodes of the entrypoint's own DAG that must
   succeed. The default names a connector's ``extract`` / ``publish``.
@@ -41,7 +43,9 @@ What it cannot do:
 
 * **Object-store expectations.** ``sdk:store-assert`` is a node the harness
   appends to a DAG it publishes. This path publishes nothing, so a suite that
-  needs store claims runs a second, submitted suite for them.
+  needs store claims runs a second, submitted suite for them. A suite that
+  declares them anyway fails before the event is sent, with
+  :class:`~application_sdk.testing.e2e._errors.EventStoreExpectationsUnsupportedError`.
 * **Tell two events' runs apart on a shared topic.** The trigger workflow is the
   tenant's, not this run's, so "a run under this slug since the send" is this
   suite's run only when nothing else fires the trigger meanwhile. On a dedicated
@@ -82,6 +86,7 @@ this class, and runs on the system pool::
 
 from __future__ import annotations
 
+import difflib
 import re
 from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
@@ -94,6 +99,7 @@ from application_sdk.testing.e2e._errors import (
     DAGProgressStalledError,
     EventGatewayRejectedError,
     EventRunNotStartedError,
+    EventStoreExpectationsUnsupportedError,
     EventTriggerNotInstalledError,
     HarnessMethodNotImplementedError,
 )
@@ -106,13 +112,21 @@ from application_sdk.testing.harness.bridge import run_sync
 
 logger = get_logger(__name__)
 
-__all__ = ["EventStartedE2ETest", "trigger_workflow_slug"]
+__all__ = ["EventStartedE2ETest"]
 
 _SLUG_MAX_LENGTH = 63
 _GATEWAY_TIMEOUT_SECONDS = 30.0
 
+#: The ``description`` Local Marketplace stamps on every AE workflow its
+#: schedule reconciler creates (``_CREATE_DESCRIPTION`` in its
+#: ``schedule_reconciler``). Used only to name near-matches when a slug does not
+#: resolve; see ``docs/standards/cross-repo-contracts.md``.
+_LM_RECONCILER_DESCRIPTION = "Managed by LM ScheduleReconciler (DISTR-815)"
+_NEAR_MATCH_LIMIT = 3
+_NEAR_MATCH_CUTOFF = 0.6
 
-def trigger_workflow_slug(app_name: str, entrypoint: str) -> str:
+
+def _trigger_workflow_slug(app_name: str, entrypoint: str) -> str:
     """The AE workflow slug Local Marketplace gives an app entrypoint's triggers.
 
     Local Marketplace reconciles ``triggers.schedules`` / ``triggers.events``
@@ -121,7 +135,9 @@ def trigger_workflow_slug(app_name: str, entrypoint: str) -> str:
     ``schedule_reconciler``). This mirrors that derivation, including the
     RFC 1123 clean-up, so a suite can name the workflow without reading it back.
     The rule is a cross-repo contract; see
-    ``docs/standards/cross-repo-contracts.md``.
+    ``docs/standards/cross-repo-contracts.md``. Private, because the rule is
+    meant to move to one SDK-owned place that Local Marketplace calls too; a
+    suite reaches it through :meth:`EventStartedE2ETest.trigger_workflow_slug`.
 
     Args:
         app_name: The app's name, as its catalog entry carries it.
@@ -209,16 +225,24 @@ class EventStartedE2ETest(BaseE2ETest):
             AssertionError: The effect did not appear.
         """
 
-    def trigger_workflow_slug(self) -> str:
-        """The AE workflow the event's run appears under.
+    def trigger_workflow_slug(self, entrypoint: str | None = None) -> str:
+        """The AE workflow an entrypoint's triggered runs appear under.
 
-        ``ae_workflow_slug`` when the suite pins one, else the slug Local
-        Marketplace derives for ``connector_short_name`` and
-        ``trigger_entrypoint``.
+        Args:
+            entrypoint: Another entrypoint of the same app, for a suite that
+                also watches its runs. Omitted, it is ``trigger_entrypoint``.
+
+        Returns:
+            For ``trigger_entrypoint``: ``ae_workflow_slug`` when the suite pins
+            one, else the slug Local Marketplace derives for
+            ``connector_short_name`` and the entrypoint. For another
+            entrypoint: always the derived slug.
         """
-        return self.ae_workflow_slug or trigger_workflow_slug(
-            self.connector_short_name, self.trigger_entrypoint
-        )
+        if entrypoint is None or entrypoint == self.trigger_entrypoint:
+            return self.ae_workflow_slug or _trigger_workflow_slug(
+                self.connector_short_name, self.trigger_entrypoint
+            )
+        return _trigger_workflow_slug(self.connector_short_name, entrypoint)
 
     # ------------------------------------------------------------------
     # Events gateway
@@ -311,6 +335,9 @@ class EventStartedE2ETest(BaseE2ETest):
             HarnessMethodNotImplementedError: ``adopted_run_is_own`` is False and
                 the suite does not override :meth:`assert_event_effect`, so
                 nothing would grade its event. Raised before the event is sent.
+            EventStoreExpectationsUnsupportedError: The suite declares
+                object-store expectations, which no node of the tenant's DAG
+                grades. Raised before the event is sent.
             EventTriggerNotInstalledError: AE has no workflow under the slug, so
                 no event can start a run of it.
         """
@@ -326,6 +353,19 @@ class EventStartedE2ETest(BaseE2ETest):
                     "assert_event_effect() to grade its event instead"
                 ),
             )
+        # Defined by SystemAppE2ETest, which an event-started system app also
+        # inherits. Its node is appended to a DAG the harness publishes, and
+        # this path publishes none.
+        store_expectations = getattr(self, "store_expectations", None)
+        if store_expectations is not None and list(store_expectations()):
+            raise EventStoreExpectationsUnsupportedError(
+                message=(
+                    f"{type(self).__name__} declares store expectations, but an "
+                    "event-started run executes the tenant's own DAG, which has "
+                    "no sdk:store-assert node to grade them. Move them to a "
+                    "submitted SystemAppE2ETest suite."
+                ),
+            )
         slug = self.trigger_workflow_slug()
         resolves = await self._ae.slug_resolves(slug)
         if resolves is False:
@@ -333,10 +373,8 @@ class EventStartedE2ETest(BaseE2ETest):
                 message=(
                     f"AE has no workflow '{slug}', the one Local Marketplace "
                     f"creates for the triggers of {self.connector_short_name}'s "
-                    f"'{self.trigger_entrypoint}' entrypoint. Either the app is "
-                    "not installed on this tenant, or its install did not "
-                    "reconcile triggers (the entrypoint must be listed in "
-                    "atlan.yaml and its manifest must carry triggers.events). "
+                    f"'{self.trigger_entrypoint}' entrypoint. "
+                    f"{await self._near_match_hint(slug)} "
                     "No event can start a run until it exists."
                 ),
                 resource=slug,
@@ -353,22 +391,70 @@ class EventStartedE2ETest(BaseE2ETest):
             self._capture_node_dispatch(published.dag)
         return slug
 
+    async def _near_match_hint(self, slug: str) -> str:
+        """Tell "the slug rule drifted" apart from "the app is not installed".
+
+        Lists the workflows Local Marketplace's reconciler created on the
+        tenant and names those whose slug is close to *slug*.
+        """
+        managed = await self._ae.list_workflow_slugs(
+            description=_LM_RECONCILER_DESCRIPTION
+        )
+        if managed is None:
+            return (
+                "AE's workflow list could not be read, so whether Local "
+                "Marketplace created this trigger under another slug is unknown."
+            )
+        near = difflib.get_close_matches(
+            slug, managed, n=_NEAR_MATCH_LIMIT, cutoff=_NEAR_MATCH_CUTOFF
+        )
+        if near:
+            return (
+                f"Local Marketplace manages near-matching workflow(s) "
+                f"{', '.join(repr(n) for n in near)}. If one is this "
+                "entrypoint's, Local Marketplace's slug rule has drifted from "
+                "the SDK's copy (docs/standards/cross-repo-contracts.md); pin "
+                "ae_workflow_slug until the SDK catches up."
+            )
+        return (
+            f"None of the {len(managed)} workflow(s) Local Marketplace manages "
+            "on this tenant is close to it, so either the app is not installed, "
+            "or its install did not reconcile triggers (the entrypoint must be "
+            "listed in atlan.yaml and its manifest must carry triggers.events)."
+        )
+
     async def _submit(self, payload: dict[str, Any], *, slug: str) -> str:
         """Send the event, then adopt the run AE starts for it.
 
         Keeps :meth:`BaseE2ETest._submit`'s signature; nothing is submitted on
         this path, so *payload* is unused.
 
+        The slug is the tenant's, not this run's, so an earlier run of it must
+        never be taken for the event's. Two guards, since neither holds alone:
+        the runs AE lists just before the send are excluded by id, and the time
+        floor is the send itself, with none of the clock-skew allowance a
+        per-leg slug gets. A runner clock ahead of the tenant's can then miss
+        the event's run, which fails loudly, where an allowance would let an
+        earlier run pass the suite.
+
         Returns:
-            The id of the newest run under *slug* created since the send. Empty
-            when AE lists none and ``adopted_run_is_own`` is False: a streaming
-            trigger's direct-start runs are never listed, so the effect decides.
+            The id of the newest run under *slug* created since the send and not
+            listed before it. Empty when AE lists none and ``adopted_run_is_own``
+            is False: a streaming trigger's direct-start runs are never listed,
+            so the effect decides.
 
         Raises:
             EventRunNotStartedError: No such run appeared in the budget, and
                 ``adopted_run_is_own`` is True.
         """
         del payload
+        earlier = await self._ae.list_run_ids(slug)
+        if earlier is None:
+            logger.warning(
+                "Could not list the runs of %s before the send; only the time "
+                "floor keeps an earlier run from being adopted",
+                slug,
+            )
         since = datetime.now(UTC)
         logger.info(
             "Sending the event for %s; then waiting up to %ds for a run of %s",
@@ -382,6 +468,8 @@ class EventStartedE2ETest(BaseE2ETest):
             since,
             timeout_seconds=self.event_run_timeout_seconds,
             interval_seconds=self.event_run_poll_seconds,
+            clock_skew_seconds=0,
+            exclude_run_ids=earlier or frozenset(),
         )
         if lookup.run_id is not None:
             return lookup.run_id

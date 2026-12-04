@@ -43,6 +43,7 @@ from application_sdk.testing.harness.automation_engine._errors import (
 __all__ = [
     "EventGatewayRejectedError",
     "EventRunNotStartedError",
+    "EventStoreExpectationsUnsupportedError",
     "EventTriggerNotInstalledError",
     "AdminRoleNotResolvedError",
     "AmbiguousDAGRunError",
@@ -401,6 +402,21 @@ class EventRunNotStartedError(PreconditionError, AssertionError):
     code: ClassVar[str] = "PRECONDITION_EVENT_RUN_NOT_STARTED"
     expected_state: str | None = "AE created a run of the trigger workflow"
     component: str | None = "e2e_harness_event_started"
+
+
+@dataclass(kw_only=True)
+class EventStoreExpectationsUnsupportedError(InvalidInputError):
+    """An event-started suite declares object-store expectations it cannot grade.
+
+    ``sdk:store-assert`` is a node the harness appends to a DAG it publishes. An
+    event-started run executes the tenant's own DAG, so that node never runs.
+    Raised before the event is sent, rather than as a missing verdict after the
+    run.
+    """
+
+    code: ClassVar[str] = "INVALID_INPUT_EVENT_STORE_EXPECTATIONS_UNSUPPORTED"
+    field: str | None = "store_expectations"
+    constraint: str | None = "empty_for_event_started_suites"
 
 
 @dataclass(kw_only=True)
