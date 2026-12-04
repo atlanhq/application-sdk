@@ -5,8 +5,8 @@ can opt in to following redirects. A POST follows only 307 and 308, which
 resend it with its body: httpx turns a POST answered with 301, 302 or 303 into
 a body-less GET, whose 200 the caller would read as the POST's answer.
 
-Either helper follows a redirect only when it stays on HTTPS at the same
-origin, or upgrades ``http://host`` to ``https://host``. httpx forwards every
+Either helper follows a redirect only when it stays on the same host (any
+port) and does not downgrade HTTPS to HTTP. httpx forwards every
 header but ``Authorization`` to another host, and resends a 307 body there
 even over plain HTTP, so any other redirect is returned unfollowed.
 """
@@ -177,12 +177,12 @@ async def test_post_redirect_loop_raises_too_many_redirects() -> None:
     "location",
     [
         "https://elsewhere.test/collect",  # another host
-        "https://source.test:8443/new",  # another port
+        "https://other.source.test/new",  # a subdomain is another host
         "http://source.test/new",  # downgrade to plain HTTP
         "http://elsewhere.test/collect",  # both
     ],
 )
-async def test_post_body_and_headers_never_leave_the_origin(location: str) -> None:
+async def test_post_body_and_headers_never_leave_the_host(location: str) -> None:
     source = _Source(307, location=location)
     client = _LoadedClient(http_headers={"X-Api-Key": "placeholder"})
     client.http_retry_transport = httpx.MockTransport(source)
@@ -200,11 +200,10 @@ async def test_post_body_and_headers_never_leave_the_origin(location: str) -> No
     "location",
     [
         "https://elsewhere.test/new",
-        "https://source.test:8443/new",
         "http://source.test/new",
     ],
 )
-async def test_get_does_not_follow_off_origin_even_when_asked(location: str) -> None:
+async def test_get_does_not_follow_off_host_even_when_asked(location: str) -> None:
     source = _Source(302, location=location)
     async with _client(source) as client:
         response = await client.execute_http_get_request(
@@ -216,15 +215,21 @@ async def test_get_does_not_follow_off_origin_even_when_asked(location: str) -> 
 
 
 @pytest.mark.asyncio
-async def test_http_to_http_is_not_followed_even_on_the_same_origin() -> None:
-    source = _Source(302, location="http://source.test/new")
+async def test_http_to_http_is_followed_on_the_same_host_only() -> None:
+    source = _Source(307, location="http://source.test/new")
     async with _client(source) as client:
-        response = await client.execute_http_get_request(
-            "http://source.test/old", raise_on_error=True, follow_redirects=True
-        )
+        same = await _post(client, "http://source.test/old")
+        source.location = "http://elsewhere.test/collect"
+        other = await _post(client, "http://source.test/old")
 
-    assert response.status_code == 302
-    assert len(source.requests) == 1
+    assert same.status_code == 200
+    assert json.loads(same.json()["body"]) == {"grant": "x"}
+    assert other.status_code == 307
+    assert [str(r.url) for r in source.requests] == [
+        "http://source.test/old",
+        "http://source.test/new",
+        "http://source.test/old",
+    ]
 
 
 @pytest.mark.asyncio
@@ -245,17 +250,28 @@ async def test_both_helpers_follow_an_https_upgrade_on_the_same_host() -> None:
 
 
 @pytest.mark.asyncio
-async def test_an_upgrade_to_a_nondefault_port_is_not_followed() -> None:
-    source = _Source(307, location="https://source.test:8443/new")
+@pytest.mark.parametrize(
+    ("url", "location"),
+    [
+        ("https://source.test/old", "https://source.test:8443/new"),
+        ("http://source.test:8080/old", "https://source.test:8443/new"),
+        ("http://source.test/old", "http://source.test:8080/new"),
+    ],
+)
+async def test_a_port_change_on_the_same_host_is_followed(
+    url: str, location: str
+) -> None:
+    source = _Source(307, location=location)
     async with _client(source) as client:
-        response = await _post(client, "http://source.test/old")
+        response = await _post(client, url)
 
-    assert response.status_code == 307
-    assert len(source.requests) == 1
+    assert response.status_code == 200
+    assert json.loads(response.json()["body"]) == {"grant": "x"}
+    assert str(source.requests[-1].url) == location
 
 
 @pytest.mark.asyncio
-async def test_a_chain_stops_at_the_first_hop_off_the_origin() -> None:
+async def test_a_chain_stops_at_the_first_hop_off_the_host() -> None:
     source = _Source(307, location="https://source.test/moved")
 
     def handler(request: httpx.Request) -> httpx.Response:

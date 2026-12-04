@@ -44,8 +44,6 @@ _BODY_PRESERVING_REDIRECTS = frozenset({307, 308})
 #: Every redirect status httpx follows. A GET has no body to lose.
 _ALL_REDIRECTS = frozenset({301, 302, 303, 307, 308})
 
-_DEFAULT_PORTS = {"http": 80, "https": 443}
-
 
 class _SharedTransport(httpx.AsyncBaseTransport):
     """Lends a long-lived transport to a short-lived ``httpx.AsyncClient``.
@@ -429,12 +427,12 @@ class BaseClient(ClientInterface):
 
         Redirects: by default a 3xx response is returned as is, the same way
         :meth:`execute_http_post_request` returns a 301, 302 or 303. With
-        ``follow_redirects=True`` a redirect is followed only when it stays
-        on HTTPS at the same origin (scheme, host and port), or upgrades
-        ``http://host`` to ``https://host`` on the default ports. Any other
-        redirect, including one to another host or down to ``http://``, is
-        returned as is and a warning is logged, so the request's headers never
-        reach a host the caller did not name.
+        ``follow_redirects=True`` a redirect is followed only when it stays on
+        the same host (any port) and does not go from HTTPS down to
+        ``http://``. A redirect to another host, or a downgrade, is returned
+        as is and a warning is logged, so the request's headers never reach a
+        host the caller did not name, nor cross the network unencrypted when
+        the caller asked for HTTPS.
 
         Every parameter after ``url`` becomes keyword-only in v4.0.0; passing
         one positionally emits a ``DeprecationWarning``.
@@ -452,8 +450,8 @@ class BaseClient(ClientInterface):
                 When False, every exception is logged and None is returned.
                 Leaving it unset behaves like False and emits a
                 DeprecationWarning: the default becomes True in v4.0.
-            follow_redirects (bool): Whether to follow a same-origin HTTPS
-                redirect or an HTTPS upgrade (see Redirects above). Defaults
+            follow_redirects (bool): Whether to follow a redirect on the same
+                host that does not downgrade HTTPS (see Redirects above). Defaults
                 to False, which returns every 3xx response to the caller.
 
         Returns:
@@ -587,11 +585,11 @@ class BaseClient(ClientInterface):
         302 or 303 would arrive as a GET without the body, so it is not
         followed: the 3xx response is returned as is, the same way
         :meth:`execute_http_get_request` returns it by default, and a warning
-        is logged. A 307 or 308 is followed only when it stays on HTTPS at the
-        same origin (scheme, host and port), or upgrades ``http://host`` to
-        ``https://host`` on the default ports; one to another host or down to
-        ``http://`` is returned as is with a warning, so the body and headers
-        never reach a host the caller did not name.
+        is logged. A 307 or 308 is followed only when it stays on the same
+        host (any port) and does not go from HTTPS down to ``http://``; one to
+        another host, or a downgrade, is returned as is with a warning, so the
+        body and headers never reach a host the caller did not name, nor
+        cross the network unencrypted when the caller asked for HTTPS.
         ``follow_redirects=False`` returns every 3xx response.
 
         Every parameter after ``url`` becomes keyword-only in v4.0.0; passing
@@ -608,7 +606,7 @@ class BaseClient(ClientInterface):
             cookies (Optional[Dict[str, str]]): Cookies to include in the request
             auth (Optional[AuthTypes]): Authentication to use for the request. Supports BasicAuth, DigestAuth, custom auth classes, or tuples for basic auth.
             follow_redirects (bool): Whether to follow a 307 or 308 redirect
-                that stays at the same HTTPS origin or upgrades to HTTPS (see
+                on the same host that does not downgrade HTTPS (see
                 Redirects above). Defaults to True. A 301, 302 or 303 is never
                 followed.
             timeout (int): Request timeout in seconds. Defaults to 30.
@@ -683,33 +681,21 @@ class BaseClient(ClientInterface):
                 return _request_failed("POST", url, exc, raise_on_error)
 
 
-def _port(url: httpx.URL) -> int | None:
-    return url.port if url.port is not None else _DEFAULT_PORTS.get(url.scheme)
-
-
 def _redirect_refusal(source: httpx.URL, target: httpx.URL) -> str | None:
     """Why a redirect from *source* to *target* must not be followed, or ``None``.
 
-    Allowed: HTTPS to HTTPS at the same origin, and the plain upgrade of
-    ``http://host`` (port 80) to ``https://host`` (port 443). httpx forwards
-    every header but ``Authorization`` to a redirect target on another host,
-    and resends a 307 or 308 body there, even over plain HTTP; so a redirect
-    to another origin, or down to (or within) ``http://``, is refused.
+    Allowed: any redirect on the same host (any port) that does not go from
+    HTTPS down to HTTP. httpx forwards every header but ``Authorization`` to
+    a redirect target on another host, and resends a 307 or 308 body there,
+    so a redirect to another host is refused; a downgrade would send them
+    unencrypted. A port change stays on the host the caller named, and TLS
+    still verifies that hostname.
     """
-    if target.scheme != "https":
-        return "the target is not HTTPS"
-    if source.scheme == "https":
-        if source.host == target.host and _port(source) == _port(target):
-            return None
-        return "the target is another origin"
-    if (
-        source.scheme == "http"
-        and source.host == target.host
-        and _port(source) == 80
-        and _port(target) == 443
-    ):
-        return None
-    return "the target is another origin"
+    if source.scheme == "https" and target.scheme != "https":
+        return "it downgrades HTTPS to HTTP"
+    if source.host != target.host:
+        return "the target is another host"
+    return None
 
 
 async def _follow_safe_redirects(
