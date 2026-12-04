@@ -195,7 +195,9 @@ async def _run_validation_isolated(
 
     Creating the dir is offloaded like its removal, so a slow scratch volume
     cannot stall the event loop. If it cannot be created, the scan is skipped
-    with a warning: this hook never breaks the upload.
+    with a warning: this hook never breaks the upload. A cancel that arrives
+    while the dir is being created leaves it to a background removal, which
+    runs once the creating thread returns.
     """
     from application_sdk import (  # noqa: PLC0415 — deferred-constant import, read at call time so tests can patch it
         constants,
@@ -204,10 +206,18 @@ async def _run_validation_isolated(
         _run_with_spill_parent_dir,
     )
 
+    # Shielded: a cancel arriving while ``mkdtemp`` runs would otherwise drop
+    # the path it creates — the thread cannot be stopped, so it finishes after
+    # this coroutine has gone. The shielded call still completes, and the
+    # cancel path hands it to a background removal.
+    make = asyncio.ensure_future(
+        run_in_thread(_make_validation_spill_dir, constants.TEMPORARY_PATH)
+    )
     try:
-        spill_dir = await run_in_thread(
-            _make_validation_spill_dir, constants.TEMPORARY_PATH
-        )
+        spill_dir = await asyncio.shield(make)
+    except asyncio.CancelledError:
+        _remove_spill_dir_once_made(make)
+        raise
     except (
         Exception
     ):  # best-effort scan: a scratch-dir failure must never break the upload
@@ -230,6 +240,26 @@ async def _run_validation_isolated(
         )
     finally:
         await _discard_validation_spill_dir(spill_dir)
+
+
+#: Background removals of spill dirs whose creation outlived a cancelled
+#: caller. Held here so the loop does not garbage-collect a pending task.
+_ORPHANED_SPILL_DIR_REMOVALS: set[asyncio.Task[None]] = set()
+
+
+def _remove_spill_dir_once_made(make: asyncio.Future[str]) -> None:
+    """Remove the dir ``make`` creates, after its cancelled caller has gone."""
+
+    async def _remove() -> None:
+        try:
+            spill_dir = await make
+        except Exception:  # noqa: BLE001 — never created (the caller already skipped the scan on this): nothing to remove
+            return
+        await _discard_validation_spill_dir(spill_dir)
+
+    task = asyncio.ensure_future(_remove())
+    _ORPHANED_SPILL_DIR_REMOVALS.add(task)
+    task.add_done_callback(_ORPHANED_SPILL_DIR_REMOVALS.discard)
 
 
 async def _discard_validation_spill_dir(spill_dir: str) -> None:
