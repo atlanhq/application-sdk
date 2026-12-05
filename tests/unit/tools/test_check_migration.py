@@ -773,7 +773,13 @@ class TestNoDeprecatedImports:
             "from application_sdk.clients.utils import get_client\n",
             "from application_sdk.common.exc_utils import rewrite\n",
             "from application_sdk.testing.e2e.pods import PodManager\n",
-            "    from application_sdk.decorators.locks import needs_lock\n",
+            "from application_sdk.decorators.locks import needs_lock\n",
+            "import application_sdk.clients.utils\n",
+            "import application_sdk.workflows.metadata_extraction.sql as sql\n",
+            "from application_sdk import workflows\n",
+            "from application_sdk.clients import utils, atlan_client\n",
+            "from application_sdk.testing.e2e import (\n    base,\n    pods,\n)\n",
+            "def load():\n    import application_sdk.decorators\n",
         ],
     )
     def test_removed_module_import_fails(self, tmp_path: Path, source: str) -> None:
@@ -790,9 +796,28 @@ class TestNoDeprecatedImports:
             "from application_sdk.clients.atlan_client import AtlanClient\n",
             "from application_sdk.common.sql_utils_v2 import x\n",
             "from application_sdk.app import App\n",
+            "import application_sdk.clients.atlan_client\n",
+            "from application_sdk import app, testing\n",
+            "from .workflows import local_thing\n",
         ],
     )
     def test_live_module_import_passes(self, tmp_path: Path, source: str) -> None:
         path = _write(tmp_path, "connector.py", source)
         results = check_file(path)
         assert not any(r.rule == "no-deprecated-imports" for r in results)
+
+    def test_one_finding_per_statement_at_its_line(self, tmp_path: Path) -> None:
+        source = "x = 1\nfrom application_sdk import workflows, worker\n"
+        path = _write(tmp_path, "connector.py", source)
+        found = [r for r in check_file(path) if r.rule == "no-deprecated-imports"]
+        assert [(r.line, r.excerpt) for r in found] == [
+            (2, "from application_sdk import workflows, worker")
+        ]
+
+    def test_unparseable_file_falls_back_to_the_line_pattern(
+        self, tmp_path: Path
+    ) -> None:
+        source = "from application_sdk.workflows import X\ndef broken(:\n"
+        path = _write(tmp_path, "connector.py", source)
+        found = [r for r in check_file(path) if r.rule == "no-deprecated-imports"]
+        assert [r.line for r in found] == [1]

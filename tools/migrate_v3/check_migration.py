@@ -23,6 +23,7 @@ Usage
 from __future__ import annotations
 
 import argparse
+import ast
 import logging
 import re
 import sys
@@ -55,11 +56,12 @@ class CheckResult:
     excerpt: str = ""
 
 
-# Each deprecated root matches itself AND any sub-module path (e.g.
-# ``application_sdk.activities.metadata_extraction.sql``): the regex appends
-# ``(?:\.\w+)*``, then requires ``\s+import`` so it only fires on actual import
-# statements. That also keeps ``application_sdk.clients.atlan`` from matching
-# the v3 ``application_sdk.clients.atlan_client``.
+# Fallback for a file that does not parse (``_deprecated_imports`` reads the
+# AST otherwise). Each deprecated root matches itself AND any sub-module path
+# (e.g. ``application_sdk.activities.metadata_extraction.sql``): the regex
+# appends ``(?:\.\w+)*``, then requires ``\s+import`` so it only fires on actual
+# import statements. That also keeps ``application_sdk.clients.atlan`` from
+# matching the v3 ``application_sdk.clients.atlan_client``.
 _RE_DEPRECATED_IMPORT = re.compile(
     r"(?:^|(?<=\n))[ \t]*from\s+(?:"
     + "|".join(re.escape(root) for root in DEPRECATED_MODULE_ROOTS)
@@ -183,6 +185,41 @@ def _find_pattern(
     return results
 
 
+def _is_deprecated_module(dotted: str) -> bool:
+    """True when *dotted* is a deprecated root or a module under one."""
+    return any(
+        dotted == root or dotted.startswith(root + ".")
+        for root in DEPRECATED_MODULE_ROOTS
+    )
+
+
+def _deprecated_import_lines(source: str) -> list[int] | None:
+    """Line of every import that names a removed SDK module, or ``None`` when
+    *source* does not parse.
+
+    Matches the forms conformance B009 does: ``import <removed>``,
+    ``from <removed> import ...`` and ``from <parent> import <removed>``
+    (``from application_sdk import workflows``). One line per statement.
+    Relative imports are the app's own and are skipped.
+    """
+    try:
+        tree = ast.parse(source)
+    except SyntaxError:
+        return None
+    found: set[int] = set()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            if any(_is_deprecated_module(alias.name) for alias in node.names):
+                found.add(node.lineno)
+        elif isinstance(node, ast.ImportFrom) and not node.level and node.module:
+            if _is_deprecated_module(node.module) or any(
+                _is_deprecated_module(f"{node.module}.{alias.name}")
+                for alias in node.names
+            ):
+                found.add(node.lineno)
+    return sorted(found)
+
+
 def check_file(path: Path, *, is_test: bool = False) -> list[CheckResult]:
     """Run all checks on a single Python file. Returns a list of findings."""
     lines = _iter_lines(path)
@@ -192,14 +229,29 @@ def check_file(path: Path, *, is_test: bool = False) -> list[CheckResult]:
     results: list[CheckResult] = []
 
     # ── FAIL: deprecated imports ──────────────────────────────────────────
-    results += _find_pattern(
-        lines,
-        _RE_DEPRECATED_IMPORT,
-        path=path,
-        level=FAIL,
-        rule="no-deprecated-imports",
-        message_template="Deprecated v2 import — run the import rewriter first.",
-    )
+    deprecated_message = "Deprecated v2 import — run the import rewriter first."
+    import_lines = _deprecated_import_lines("\n".join(lines))
+    if import_lines is None:
+        results += _find_pattern(
+            lines,
+            _RE_DEPRECATED_IMPORT,
+            path=path,
+            level=FAIL,
+            rule="no-deprecated-imports",
+            message_template=deprecated_message,
+        )
+    else:
+        results += [
+            CheckResult(
+                level=FAIL,
+                rule="no-deprecated-imports",
+                message=deprecated_message,
+                file=path,
+                line=lineno,
+                excerpt=lines[lineno - 1].strip(),
+            )
+            for lineno in import_lines
+        ]
 
     # ── FAIL: v2 decorators ───────────────────────────────────────────────
     results += _find_pattern(
