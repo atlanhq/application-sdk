@@ -31,7 +31,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from tools.migrate_v3 import SDK_APP_BASE_NAMES, iter_py_files
-from tools.migrate_v3.import_mapping import DEPRECATED_MODULE_ROOTS
+from tools.migrate_v3.import_mapping import DEPRECATED_MODULE_ROOTS, RENAMED_V2_SYMBOLS
 
 # Stdlib logging, not the SDK logger: this checker runs without the SDK
 # installed (certify runs it against an app checkout; FND-4675).
@@ -220,6 +220,148 @@ def _deprecated_import_lines(source: str) -> list[int] | None:
     return sorted(found)
 
 
+_ScopeNode = (
+    ast.Module,
+    ast.FunctionDef,
+    ast.AsyncFunctionDef,
+    ast.Lambda,
+    ast.ClassDef,
+    ast.ListComp,
+    ast.SetComp,
+    ast.DictComp,
+    ast.GeneratorExp,
+)
+
+
+def _bindings_by_scope(tree: ast.Module) -> dict[ast.AST, set[str]]:
+    """Every name each scope binds (assignment, import, def, class, argument,
+    ``except ... as``, ``global``-declared store, match capture).
+
+    A ``global`` declaration in a function moves its binding to the module.
+    """
+    bindings: dict[ast.AST, set[str]] = {}
+
+    def walk(node: ast.AST, scope: ast.AST, module: ast.AST) -> None:
+        for child in ast.iter_child_nodes(node):
+            if isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+                bindings[scope].add(child.name)
+            if isinstance(child, ast.Name) and isinstance(
+                child.ctx, (ast.Store, ast.Del)
+            ):
+                bindings[scope].add(child.id)
+            elif isinstance(child, ast.arg):
+                bindings[scope].add(child.arg)
+            elif isinstance(child, ast.alias):
+                bound = child.asname or child.name.split(".")[0]
+                bindings[scope].add(bound)
+            elif isinstance(child, ast.ExceptHandler) and child.name:
+                bindings[scope].add(child.name)
+            elif isinstance(child, (ast.Global, ast.Nonlocal)):
+                bindings[module if isinstance(child, ast.Global) else scope].update(
+                    child.names
+                )
+            elif isinstance(child, (ast.MatchAs, ast.MatchStar)) and child.name:
+                bindings[scope].add(child.name)
+            elif isinstance(child, ast.MatchMapping) and child.rest:
+                bindings[scope].add(child.rest)
+
+            if isinstance(child, _ScopeNode):
+                bindings[child] = set()
+                walk(child, child, module)
+            else:
+                walk(child, scope, module)
+
+    bindings[tree] = set()
+    walk(tree, tree, tree)
+    return bindings
+
+
+def _evaluated_outside(
+    node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef,
+) -> list[ast.AST]:
+    """The parts of a def, lambda or class that Python evaluates in the
+    enclosing scope: decorators, argument defaults and annotations, the return
+    annotation, class bases and keywords."""
+    if isinstance(node, ast.ClassDef):
+        return [*node.decorator_list, *node.bases, *(k.value for k in node.keywords)]
+    args = node.args
+    outside: list[ast.AST] = [*args.defaults, *(d for d in args.kw_defaults if d)]
+    if isinstance(node, ast.Lambda):
+        return outside
+    every_arg = [*args.posonlyargs, *args.args, *args.kwonlyargs]
+    every_arg += [a for a in (args.vararg, args.kwarg) if a is not None]
+    outside += [a.annotation for a in every_arg if a.annotation is not None]
+    if node.returns is not None:
+        outside.append(node.returns)
+    return [*node.decorator_list, *outside]
+
+
+def _unbound_renamed_names(tree: ast.Module) -> list[tuple[int, str]]:
+    """``(line, name)`` for every load of a v2 renamed symbol that no visible
+    scope binds.
+
+    Follows Python's resolution: a def's decorators, defaults and annotations
+    and a class's bases are evaluated in the enclosing scope, and a class
+    body's names are not visible to the functions and comprehensions nested
+    in it (a comprehension's first iterable is evaluated outside it).
+    A ``from X import *`` anywhere could bind any name, so it disables the check.
+    """
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and any(
+            alias.name == "*" for alias in node.names
+        ):
+            return []
+    bindings = _bindings_by_scope(tree)
+    found: set[tuple[int, str]] = set()
+
+    # ``visible``: names a load here resolves to. ``nested``: names a function
+    # or comprehension nested here can see (``visible`` minus class locals).
+    def visit(node: ast.AST, visible: set[str], nested: set[str]) -> None:
+        if (
+            isinstance(node, ast.Name)
+            and isinstance(node.ctx, ast.Load)
+            and node.id in RENAMED_V2_SYMBOLS
+            and node.id not in visible
+        ):
+            found.add((node.lineno, node.id))
+
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            for part in _evaluated_outside(node):
+                visit(part, visible, nested)
+            inner = nested | bindings[node]
+            body = node.body if isinstance(node.body, list) else [node.body]
+            for stmt in body:
+                visit(stmt, inner, inner)
+        elif isinstance(node, ast.ClassDef):
+            for part in _evaluated_outside(node):
+                visit(part, visible, nested)
+            inner = nested | bindings[node]
+            for stmt in node.body:
+                visit(stmt, inner, nested)
+        elif isinstance(
+            node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+        ):
+            visit(node.generators[0].iter, visible, nested)
+            inner = nested | bindings[node]
+            for index, generator in enumerate(node.generators):
+                visit(generator.target, inner, inner)
+                if index:
+                    visit(generator.iter, inner, inner)
+                for condition in generator.ifs:
+                    visit(condition, inner, inner)
+            results = (
+                [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
+            )
+            for result in results:
+                visit(result, inner, inner)
+        else:
+            for child in ast.iter_child_nodes(node):
+                visit(child, visible, nested)
+
+    visit(tree, bindings[tree], bindings[tree])
+    return sorted(found)
+
+
 def check_file(path: Path, *, is_test: bool = False) -> list[CheckResult]:
     """Run all checks on a single Python file. Returns a list of findings."""
     lines = _iter_lines(path)
@@ -251,6 +393,31 @@ def check_file(path: Path, *, is_test: bool = False) -> list[CheckResult]:
                 excerpt=lines[lineno - 1].strip(),
             )
             for lineno in import_lines
+        ]
+
+    # ── FAIL: a v2 renamed symbol used but no longer bound ───────────────
+    # The import rewriter renames the import of e.g. Worker → create_worker
+    # but leaves a structural rename's uses for a human; a use left behind
+    # fails at runtime with NameError.
+    try:
+        tree = ast.parse("\n".join(lines))
+    except SyntaxError:
+        tree = None
+    if tree is not None:
+        results += [
+            CheckResult(
+                level=FAIL,
+                rule="no-unbound-renamed-name",
+                message=(
+                    f"'{name}' is used but nothing binds it: the import rewriter "
+                    f"renamed its v2 import to '{RENAMED_V2_SYMBOLS[name]}'. "
+                    "Rewrite this use onto the v3 symbol."
+                ),
+                file=path,
+                line=lineno,
+                excerpt=lines[lineno - 1].strip(),
+            )
+            for lineno, name in _unbound_renamed_names(tree)
         ]
 
     # ── FAIL: v2 decorators ───────────────────────────────────────────────

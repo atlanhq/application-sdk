@@ -14,12 +14,22 @@ What it handles
 - ``from X import *``                   → rewrites module path only
 - Imports with ``structural=True``      → adds a ``# TODO(upgrade-v3)``
                                           comment on the preceding line
+- A non-structural rename (``BaseHandler`` → ``DefaultHandler``) renames
+  every use of the old name in the module too, so the module still binds
+  every name it uses. When renaming the uses is not safe (the new name is
+  already used, the old name appears in a string such as ``__all__``, it is
+  rebound, or the import is not at module scope) the import becomes
+  ``import New as Old`` instead.
+- Two symbols that rewrite to the same target (``get_client`` and
+  ``get_async_client``) collapse to one alias.
 
 What it does NOT do
 -------------------
 - Merge Workflow + Activities classes into a single App subclass
 - Rewrite method bodies or decorator arguments
-- Touch non-import code
+- Rename uses of a structural rename (``Worker`` → ``create_worker``): the
+  call sites need a human, and check_migration fails on the old name until
+  one rewrites them
 
 Usage
 -----
@@ -43,6 +53,7 @@ After running, check remaining structural work::
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from collections import defaultdict
 from collections.abc import Sequence
@@ -50,6 +61,7 @@ from pathlib import Path
 
 import libcst as cst
 import orjson
+from libcst.metadata import GlobalScope, MetadataWrapper, ScopeProvider
 
 from application_sdk.observability.logger_adaptor import get_logger
 
@@ -96,6 +108,106 @@ def _resolve(old_module: str, old_symbol: str) -> RewriteTarget | None:
     return None
 
 
+def _is_pure_rename(old_symbol: str, target: RewriteTarget) -> bool:
+    """True for a non-structural rewrite that changes the symbol's name."""
+    return (
+        not target.structural
+        and target.new_symbol is not None
+        and target.new_symbol != old_symbol
+    )
+
+
+class _Collector(cst.CSTVisitor):
+    """Gathers every ``ImportFrom``, ``Name`` value and string literal."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.import_froms: list[cst.ImportFrom] = []
+        self.names: set[str] = set()
+        self.strings: set[str] = set()
+
+    def visit_ImportFrom(self, node: cst.ImportFrom) -> None:
+        self.import_froms.append(node)
+
+    def visit_Name(self, node: cst.Name) -> None:
+        self.names.add(node.value)
+
+    def visit_SimpleString(self, node: cst.SimpleString) -> None:
+        evaluated = node.evaluated_value
+        if isinstance(evaluated, str):
+            self.strings.add(evaluated)
+
+
+def _named_in_any_string(name: str, strings: set[str]) -> bool:
+    """True when *name* appears as a whole identifier in any of *strings*.
+
+    Catches a compound string annotation (``"BaseHandler | None"``,
+    ``"list[BaseHandler]"``) and ``__all__`` entries alike: libcst cannot
+    rename inside a string, so the old name must stay bound.
+    """
+    pattern = re.compile(rf"(?<![\w.]){re.escape(name)}(?!\w)")
+    return any(pattern.search(text) for text in strings)
+
+
+def _plan_reference_renames(
+    module: cst.Module,
+) -> tuple[dict[cst.Name, str], set[cst.ImportAlias]]:
+    """Find the uses a pure rename can rewrite in place.
+
+    Returns the ``Name`` nodes to rename (old use → new symbol) and the import
+    aliases whose uses were all planned, which therefore need no
+    ``as Old``. Nodes are matched by identity, so the transformer must visit
+    *module* itself, not a copy.
+
+    A rename is planned only when it is safe: the import is at module scope,
+    it is the only binding of the old name there, every use is a plain
+    ``Name`` (not a string annotation), the old name appears as an identifier
+    in no string literal (``__all__``, ``"BaseHandler | None"``), and the new name appears nowhere in the module
+    (so no use is captured by another binding).
+    """
+    collector = _Collector()
+    module.visit(collector)
+
+    wrapper = MetadataWrapper(module, unsafe_skip_copy=True)
+    scopes = wrapper.resolve(ScopeProvider)
+
+    renames: dict[cst.Name, str] = {}
+    planned: set[cst.ImportAlias] = set()
+    for node in collector.import_froms:
+        if isinstance(node.names, cst.ImportStar):
+            continue
+        old_module = _module_to_str(node.module)
+        if old_module not in DEPRECATED_MODULES:
+            continue
+        scope = scopes.get(node)
+        if not isinstance(scope, GlobalScope):
+            continue
+        for alias in node.names:
+            if alias.asname is not None or not isinstance(alias.name, cst.Name):
+                continue
+            old_sym = alias.name.value
+            target = _resolve(old_module, old_sym)
+            if target is None or not _is_pure_rename(old_sym, target):
+                continue
+            new_sym = target.new_symbol
+            assert new_sym is not None  # narrowed by _is_pure_rename
+            if new_sym in collector.names or _named_in_any_string(
+                old_sym, collector.strings
+            ):
+                continue
+            assignments = list(scope.assignments[old_sym])
+            if len(assignments) != 1:
+                continue
+            uses = [access.node for access in assignments[0].references]
+            if not all(isinstance(use, cst.Name) for use in uses):
+                continue
+            for use in uses:
+                assert isinstance(use, cst.Name)  # checked above
+                renames[use] = new_sym
+            planned.add(alias)
+    return renames, planned
+
+
 # ---------------------------------------------------------------------------
 # Transformer
 # ---------------------------------------------------------------------------
@@ -116,6 +228,29 @@ class V3ImportRewriter(cst.CSTTransformer):
         # Set by leave_ImportFrom when a TODO comment should be added; read
         # (and cleared) by leave_SimpleStatementLine.
         self._pending_todo: str | None = None
+        # Planned by visit_Module: uses of a pure rename to rewrite, and the
+        # aliases whose uses are all rewritten (the rest get ``as Old``).
+        self._reference_renames: dict[cst.Name, str] = {}
+        self._planned_aliases: set[cst.ImportAlias] = set()
+        # The updated aliases of the ImportFrom being rewritten whose original
+        # is in _planned_aliases (libcst may rebuild the alias nodes).
+        self._current_planned: set[cst.ImportAlias] = set()
+
+    # ------------------------------------------------------------------
+    # Module / Name visitors — rename the uses of a pure rename
+    # ------------------------------------------------------------------
+
+    def visit_Module(self, node: cst.Module) -> None:
+        self._reference_renames, self._planned_aliases = _plan_reference_renames(node)
+
+    def leave_Name(self, original_node: cst.Name, updated_node: cst.Name) -> cst.Name:
+        new_name = self._reference_renames.get(original_node)
+        if new_name is None:
+            return updated_node
+        self.changes.append(
+            f"  use of {original_node.value} → {new_name} (renamed in place)"
+        )
+        return updated_node.with_changes(value=new_name)
 
     # ------------------------------------------------------------------
     # ImportFrom visitor
@@ -143,6 +278,13 @@ class V3ImportRewriter(cst.CSTTransformer):
 
         # ── named imports ────────────────────────────────────────────────
         aliases: Sequence[cst.ImportAlias] = updated_node.names
+        original_aliases = original_node.names
+        assert not isinstance(original_aliases, cst.ImportStar)
+        self._current_planned = {
+            updated
+            for original, updated in zip(original_aliases, aliases)
+            if original in self._planned_aliases
+        }
 
         # Resolve each symbol to its new (module, target).
         resolved: list[tuple[cst.ImportAlias, str, RewriteTarget]] = []
@@ -242,27 +384,50 @@ class V3ImportRewriter(cst.CSTTransformer):
         self,
         group: list[tuple[cst.ImportAlias, str, RewriteTarget]],
     ) -> list[cst.ImportAlias]:
-        """Rebuild the ImportAlias list with updated symbol names."""
+        """Rebuild the ImportAlias list with updated symbol names.
+
+        A pure rename whose uses were not renamed in place keeps the old name
+        bound with ``import New as Old``. Aliases that end up binding the same
+        name to the same symbol are dropped after the first.
+        """
         new_aliases: list[cst.ImportAlias] = []
-        for i, (alias, _old_module, target) in enumerate(group):
-            new_sym = (
-                target.new_symbol
-                if target.new_symbol is not None
-                else (alias.name.value if isinstance(alias.name, cst.Name) else None)
-            )
-            if new_sym is None:
+        seen: set[tuple[str, str | None]] = set()
+        for alias, _old_module, target in group:
+            if not isinstance(alias.name, cst.Name):
                 new_aliases.append(alias)
                 continue
+            old_sym = alias.name.value
+            new_sym = target.new_symbol if target.new_symbol is not None else old_sym
 
-            # Preserve comma/whitespace from the original; strip trailing comma
-            # on the last alias.
-            is_last = i == len(group) - 1
-            comma = cst.MaybeSentinel.DEFAULT if is_last else alias.comma
-            new_aliases.append(
-                alias.with_changes(
-                    name=cst.Name(new_sym),
-                    comma=comma,
+            asname = alias.asname
+            if (
+                asname is None
+                and _is_pure_rename(old_sym, target)
+                and alias not in self._current_planned
+            ):
+                asname = cst.AsName(name=cst.Name(old_sym))
+
+            bound = (
+                asname.name.value
+                if asname is not None and isinstance(asname.name, cst.Name)
+                else None
+            )
+            key = (new_sym, bound)
+            if key in seen:
+                self.changes.append(
+                    f"  dropped duplicate import of {new_sym} (from {old_sym})"
                 )
+                continue
+            seen.add(key)
+            new_aliases.append(
+                alias.with_changes(name=cst.Name(new_sym), asname=asname)
+            )
+
+        # Preserve comma/whitespace from the original; strip the trailing comma
+        # on the last alias (it may have been dropped as a duplicate).
+        if new_aliases:
+            new_aliases[-1] = new_aliases[-1].with_changes(
+                comma=cst.MaybeSentinel.DEFAULT
             )
         return new_aliases
 
