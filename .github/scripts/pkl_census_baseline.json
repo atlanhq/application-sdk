@@ -1,0 +1,1641 @@
+{
+ "_comment": "Pkl contract census baseline (FND-5545). Regenerate with .github/scripts/pkl_census.py --write-baseline. Off-fleet repos are keyed by a hash of their name; no file paths or owners by design.",
+ "scan_date": "2026-11-27",
+ "summary": {
+  "in-scope": {
+   "app-pkl (active)": 101,
+   "legacy (active)": 3,
+   "mixed (active)": 1,
+   "no-pkl (active)": 15
+  },
+  "off-fleet": {
+   "app-pkl (active)": 3,
+   "app-pkl (archived)": 2,
+   "legacy (active)": 1,
+   "legacy (archived)": 29,
+   "not-app-contract (active)": 9,
+   "not-app-contract (archived)": 1,
+   "toolkit-source (active)": 1,
+   "toolkit-source (archived)": 1
+  }
+ },
+ "repos": {
+  "app-runtime-test-suite": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "no-pkl",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "atlan-abcr-lineage-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "no-pkl",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "atlan-adf-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-adls-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-alloydb-postgres-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-anaplan-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-anomalo-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.35.0"
+  },
+  "atlan-app-template": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.27.0"
+  },
+  "atlan-athena-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-auth-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "legacy",
+   "bases": [
+    "NativeAppBundle.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.28.0"
+  },
+  "atlan-automation-engine-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "no-pkl",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "atlan-aws-smus-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-azure-event-hub-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-bigquery-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-bridge-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "mixed",
+   "bases": [
+    "App.pkl",
+    "NativeAppBundle.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-bw-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-cassandra-dse-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-clickhouse-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-cloudera-impala-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-cloudsql-postgres-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-coalesce-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-cognos-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-connection-delete-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-context-studio-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "no-pkl",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "atlan-cosmosdb-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-cosmosnosql-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-cratedb-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-csa-uber-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.1"
+  },
+  "atlan-data-quality-studio-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "no-pkl",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "atlan-databricks-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-dataplex-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-dataverse-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-db2-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-dbt-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-discovery-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.35.0"
+  },
+  "atlan-documentdb-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-domo-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-dremio-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-dynamodb-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-enrichment-studio-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.37.2"
+  },
+  "atlan-event-ingress-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "no-pkl",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "atlan-fabric-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-fivetran-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.0"
+  },
+  "atlan-gcs-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-generic-miner-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-glean-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-glue-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-google-cloud-lineage-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-governance-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.0"
+  },
+  "atlan-group-user-role-sync-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-hello-world-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-hightouch-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-hive-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-iceberg-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-import-uber-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-kafka-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-launchpad-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-lh-query-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-lineage-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.18.1"
+  },
+  "atlan-local-marketplace-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "no-pkl",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "atlan-looker-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-matillion-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-memory-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-metabase-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-microstrategy-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-mode-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-model-caster-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-mongodbatlas-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-monte-carlo-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-mssql-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-mysql-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-netsuite-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-notification-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-openapi-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-openlineage-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-oracle-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-pipelines-uber-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "no-pkl",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "atlan-playbook-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-postgres-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-powerbi-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-powercenter-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-powerquery-parser-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "no-pkl",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "atlan-presto-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-priority-metadata-propagator-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "no-pkl",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "atlan-propagator-uber-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-publish-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "no-pkl",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "atlan-purview-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-qlik-replicate-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-qlik-sense-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-query-intelligence-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-quicksight-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-redash-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-redshift-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-s3-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-sagemaker-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-salesforce-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-sapanalyticscloud-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-sapase-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-sapdatasphere-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-saperp-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-saphana-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-search-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.35.0"
+  },
+  "atlan-sigma-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-snowflake-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-soda-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-ssrs-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-starburst-enterprise-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.38.1"
+  },
+  "atlan-synapse-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-system-workflows-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.37.1"
+  },
+  "atlan-tableau-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-teradata-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-thoughtspot-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-trino-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "atlan-user-export-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "no-pkl",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "atlan-wm-dq-scorecard-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.35.0"
+  },
+  "atlan-workdayprismanalytics-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.39.2"
+  },
+  "custom-agent-marketplace": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.12.0"
+  },
+  "global-marketplace": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "no-pkl",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "native-migration-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "no-pkl",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "service-now-frontend-app": {
+   "scope": "in-scope",
+   "archived": false,
+   "classification": "no-pkl",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "sha256:0816b11852083b9b": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.4"
+  },
+  "sha256:094588ecba8f2f69": {
+   "scope": "off-fleet",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.26.0"
+  },
+  "sha256:0e0381a0464ce600": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.36.1"
+  },
+  "sha256:12131b418d9aeb2e": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.9.0"
+  },
+  "sha256:170d44564d73a43f": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.12"
+  },
+  "sha256:1b5ce23941239825": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.2.10"
+  },
+  "sha256:21c267096e733539": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.9"
+  },
+  "sha256:240bea1c8a9672d3": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.4"
+  },
+  "sha256:25da120e46175a1f": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.8"
+  },
+  "sha256:2fc157718877c6ba": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "not-app-contract",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "sha256:31332006bb167c42": {
+   "scope": "off-fleet",
+   "archived": false,
+   "classification": "toolkit-source",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "sha256:35ff6446fae93266": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.4"
+  },
+  "sha256:41991a61a4bb8faf": {
+   "scope": "off-fleet",
+   "archived": false,
+   "classification": "not-app-contract",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "sha256:41a27bf9db4e5436": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.21.1"
+  },
+  "sha256:4275f08aef8b51e7": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.4"
+  },
+  "sha256:43135ca72ae3cc44": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.9"
+  },
+  "sha256:4f5f529e19216304": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.5.0"
+  },
+  "sha256:503c353b6b5a70f0": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.4"
+  },
+  "sha256:52ef25ff7bfb1af1": {
+   "scope": "off-fleet",
+   "archived": false,
+   "classification": "not-app-contract",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "sha256:55a3a4f7e20d0a03": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.8"
+  },
+  "sha256:57eae7f54d672d8c": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "toolkit-source",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "sha256:5d588929185c8262": {
+   "scope": "off-fleet",
+   "archived": false,
+   "classification": "not-app-contract",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "sha256:60babbcf7fc19cbc": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.8"
+  },
+  "sha256:663c4688c15839c8": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.4"
+  },
+  "sha256:669dd5e910c33fa8": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.7.0"
+  },
+  "sha256:69a1144fb4079e22": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.4"
+  },
+  "sha256:6b1050ef2fec2481": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.6"
+  },
+  "sha256:72498d52acb6dfe2": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.4"
+  },
+  "sha256:74f784942ce3a60b": {
+   "scope": "off-fleet",
+   "archived": false,
+   "classification": "not-app-contract",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "sha256:848a46fa09bcc640": {
+   "scope": "off-fleet",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.27.0"
+  },
+  "sha256:8e663ecf2c594282": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.4"
+  },
+  "sha256:8edcc26c0f6c7256": {
+   "scope": "off-fleet",
+   "archived": false,
+   "classification": "not-app-contract",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "sha256:919591e6f5e3fd46": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.6"
+  },
+  "sha256:9cf92d69ef996247": {
+   "scope": "off-fleet",
+   "archived": false,
+   "classification": "not-app-contract",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "sha256:a713cf798c17dc3c": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.13"
+  },
+  "sha256:abd64d620f359467": {
+   "scope": "off-fleet",
+   "archived": false,
+   "classification": "not-app-contract",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "sha256:b19b31d09e67031d": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.4"
+  },
+  "sha256:b8bde8efb86d51d2": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.9.1"
+  },
+  "sha256:be92884d3fd45f75": {
+   "scope": "off-fleet",
+   "archived": false,
+   "classification": "app-pkl",
+   "bases": [
+    "App.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.27.0"
+  },
+  "sha256:ce2f806a05e690e7": {
+   "scope": "off-fleet",
+   "archived": false,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "canonical",
+   "toolkit_version": "0.18.1"
+  },
+  "sha256:d1f7aba3891c378a": {
+   "scope": "off-fleet",
+   "archived": false,
+   "classification": "not-app-contract",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "sha256:e2ab800bb340db37": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.9"
+  },
+  "sha256:e412a289523910b3": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.9"
+  },
+  "sha256:f70102a4fa154d8c": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.4"
+  },
+  "sha256:fb12f48ed00da5bf": {
+   "scope": "off-fleet",
+   "archived": false,
+   "classification": "not-app-contract",
+   "bases": [],
+   "toolkit_source": null,
+   "toolkit_version": null
+  },
+  "sha256:fd26e088138ceb9b": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.8"
+  },
+  "sha256:fdf016cdefd6bd04": {
+   "scope": "off-fleet",
+   "archived": true,
+   "classification": "legacy",
+   "bases": [
+    "NativeApp.pkl"
+   ],
+   "toolkit_source": "archived-repo",
+   "toolkit_version": "0.3.10"
+  }
+ }
+}
