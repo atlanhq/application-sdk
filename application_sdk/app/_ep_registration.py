@@ -21,6 +21,7 @@ from application_sdk.app.entrypoint import (
     EntryPointDeclarationError,
     EntryPointMetadata,
     get_entrypoint_metadata,
+    is_entrypoint,  # noqa: F401 — importable from this module at the last release; the Symbol Removal Check keeps it
 )
 from application_sdk.app.registry import (
     AppMetadata,
@@ -32,6 +33,7 @@ from application_sdk.app.task import (
     TaskDeclarationError,
     TaskMetadata,
     get_task_metadata,
+    is_task,  # noqa: F401 — importable from this module at the last release; the Symbol Removal Check keeps it
 )
 from application_sdk.common.build_identity import build_identity
 from application_sdk.contracts.base import Input, Output
