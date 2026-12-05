@@ -214,6 +214,57 @@ class TestSplitAcrossModules:
         ) in out
         compile(out, "<rewritten>", "exec")
 
+    def test_shared_line_keeps_every_todo(self) -> None:
+        src = "from application_sdk.activities.common.utils import auto_heartbeater, get_workflow_id; f()"
+        out, _ = rewrite(src)
+        todo_lines = [line for line in out.splitlines() if line.startswith("# TODO")]
+        assert len(todo_lines) == 2
+        assert "@auto_heartbeater is removed" in todo_lines[0]
+        assert "get_workflow_id has no public v3 import" in todo_lines[1]
+        twice, changes = rewrite(out)
+        assert twice == out
+        assert changes == []
+
+    def test_one_line_suite_gets_its_todos(self) -> None:
+        src = """
+            def f(): from application_sdk.handlers.sql import BaseSQLHandler, SomethingElse
+            x = 1
+        """
+        out, _ = rewrite(src)
+        assert out == (
+            "def f():\n"
+            "    # TODO(upgrade-v3): BaseSQLHandler removed — SQL logic absorbed into "
+            "SqlApp. Change handler base class to Handler and move SQL class attr...\n"
+            "    from application_sdk.handler import Handler\n"
+            "    # TODO(upgrade-v3): SQL handler logic absorbed into SqlApp. See "
+            "migration guide Step 4.\n"
+            "    from application_sdk.templates import SomethingElse\n"
+            # The TODO does not leak onto the next statement.
+            "x = 1\n"
+        )
+        twice, changes = rewrite(out)
+        assert twice == out
+        assert changes == []
+
+    @pytest.mark.parametrize(
+        "src",
+        [
+            "def f(): from application_sdk.interceptors.events import EventInterceptor; y = 2\nx = 1",
+            "def f(): import application_sdk.workflows\nx = 1",
+        ],
+        ids=["self-mapped", "removed-module"],
+    )
+    def test_one_line_suite_todo_does_not_leak(self, src: str) -> None:
+        out, _ = rewrite(src)
+        lines = out.splitlines()
+        assert lines[0] == "def f():"
+        assert lines[1].startswith("    # TODO(upgrade-v3)")
+        assert lines[-1] == "x = 1"
+        assert out.count("# TODO(upgrade-v3)") == 1
+        twice, changes = rewrite(out)
+        assert twice == out
+        assert changes == []
+
     @pytest.mark.parametrize(
         ("module", "symbols"), _SPLIT_IMPORTS, ids=[m for m, _ in _SPLIT_IMPORTS]
     )

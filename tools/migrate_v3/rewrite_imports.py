@@ -512,13 +512,14 @@ class V3ImportRewriter(cst.CSTTransformer):
         split_notes, self._pending_split_notes = self._pending_split_notes, None
         # A split import that shares its line with other statements
         # (``from x import a, b; f()``) stays on that line, joined by ``;``:
-        # its first TODO note goes above the line.
+        # every one of its TODO notes goes above the line.
         own_line_split = split_notes is not None and len(original_node.body) == 1
-        if split_notes is not None and not own_line_split and todo is None:
-            todo = next((note for note in split_notes if note is not None), None)
+        notes = [todo] if todo is not None else []
+        if split_notes is not None and not own_line_split:
+            notes += [note for note in split_notes if note is not None]
         new_comments: list[cst.EmptyLine] = []
-        if todo is not None:
-            comment_text = _todo_comment_text(todo)
+        for note in dict.fromkeys(notes):
+            comment_text = _todo_comment_text(note)
             if not self._has_comment(original_node, updated_node, comment_text):
                 new_comments.append(
                     cst.EmptyLine(indent=True, comment=cst.Comment(comment_text))
@@ -545,6 +546,32 @@ class V3ImportRewriter(cst.CSTTransformer):
         if not new_comments:
             return updated_node
         return updated_node.with_changes(leading_lines=new_leading)
+
+    def leave_SimpleStatementSuite(
+        self,
+        original_node: cst.SimpleStatementSuite,
+        updated_node: cst.SimpleStatementSuite,
+    ) -> cst.BaseSuite:
+        """Give a one-line suite (``def f(): from x import a``) its TODOs.
+
+        A TODO comment cannot sit inside a one-line suite, so a suite whose
+        imports queued one becomes an indented block, handled as a statement
+        line. Without this the queued TODO would land above whichever
+        statement line is visited next.
+        """
+        if (
+            self._pending_todo is None
+            and self._pending_todo_change is None
+            and not self._pending_removed
+            and self._pending_split_notes is None
+        ):
+            return updated_node
+        lines = self.leave_SimpleStatementLine(
+            cst.SimpleStatementLine(body=original_node.body),
+            cst.SimpleStatementLine(body=updated_node.body),
+        )
+        body = list(lines.nodes) if isinstance(lines, cst.FlattenSentinel) else [lines]
+        return cst.IndentedBlock(body=body, header=updated_node.trailing_whitespace)
 
     @staticmethod
     def _split_lines(
