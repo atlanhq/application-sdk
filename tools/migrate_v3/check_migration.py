@@ -56,16 +56,20 @@ class CheckResult:
     excerpt: str = ""
 
 
-# Fallback for a file that does not parse (``_deprecated_imports`` reads the
-# AST otherwise). Each deprecated root matches itself AND any sub-module path
-# (e.g. ``application_sdk.activities.metadata_extraction.sql``): the regex
-# appends ``(?:\.\w+)*``, then requires ``\s+import`` so it only fires on actual
-# import statements. That also keeps ``application_sdk.clients.atlan`` from
-# matching the v3 ``application_sdk.clients.atlan_client``.
+# Fallback for a file that does not parse (``_deprecated_import_lines`` reads
+# the AST otherwise). Each deprecated root matches itself AND any sub-module
+# path (e.g. ``application_sdk.activities.metadata_extraction.sql``): the regex
+# appends ``(?:\.\w+)*``. The ``from`` form then requires ``\s+import`` and the
+# ``import`` form a word end (``\b(?!\.)``), so ``application_sdk.clients.atlan``
+# does not match the v3 ``application_sdk.clients.atlan_client``. The
+# ``from <parent> import <removed>`` form needs the AST.
+_DEPRECATED_ROOTS_ALT = "|".join(re.escape(root) for root in DEPRECATED_MODULE_ROOTS)
 _RE_DEPRECATED_IMPORT = re.compile(
-    r"(?:^|(?<=\n))[ \t]*from\s+(?:"
-    + "|".join(re.escape(root) for root in DEPRECATED_MODULE_ROOTS)
-    + r")(?:\.\w+)*\s+import\b",
+    r"(?:^|(?<=\n))[ \t]*(?:from\s+(?:"
+    + _DEPRECATED_ROOTS_ALT
+    + r")(?:\.\w+)*\s+import\b|import\s+(?:"
+    + _DEPRECATED_ROOTS_ALT
+    + r")(?:\.\w+)*\b(?!\.))",
     re.MULTILINE,
 )
 

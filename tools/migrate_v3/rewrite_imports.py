@@ -22,11 +22,21 @@ What it handles
   ``import New as Old`` instead.
 - Two symbols that rewrite to the same target (``get_client`` and
   ``get_async_client``) collapse to one alias.
+- ``import <removed module>`` (``import application_sdk.workflows``,
+  ``import application_sdk.handlers.base as hb``) and
+  ``from <parent> import <removed module>``
+  (``from application_sdk import workflows``) → leaves the import as it is
+  and adds a ``# TODO(upgrade-v3)`` naming each removed module and its v3
+  replacement. Its uses are attribute accesses (``hb.BaseHandler``) the
+  rewriter cannot retarget, so check_migration keeps failing until a human
+  rewrites them.
 
 What it does NOT do
 -------------------
 - Merge Workflow + Activities classes into a single App subclass
 - Rewrite method bodies or decorator arguments
+- Rewrite a module import (``import X``, ``from <parent> import X``) or
+  the attribute accesses through it; it only flags them with a TODO
 - Rename uses of a structural rename (``Worker`` → ``create_worker``): the
   call sites need a human, and check_migration fails on the old name until
   one rewrites them
@@ -67,7 +77,13 @@ from application_sdk.observability.logger_adaptor import get_logger
 
 from . import iter_py_files
 from .codemods import _module_to_str
-from .import_mapping import DEPRECATED_MODULES, MODULE_MAP, SYMBOL_MAP, RewriteTarget
+from .import_mapping import (
+    DEPRECATED_MODULE_ROOTS,
+    DEPRECATED_MODULES,
+    MODULE_MAP,
+    SYMBOL_MAP,
+    RewriteTarget,
+)
 
 logger = get_logger(__name__)
 
@@ -106,6 +122,35 @@ def _resolve(old_module: str, old_symbol: str) -> RewriteTarget | None:
             note=note,
         )
     return None
+
+
+def _is_removed_module(dotted: str) -> bool:
+    """True when *dotted* is a removed SDK module root or a module under one."""
+    return any(
+        dotted == root or dotted.startswith(root + ".")
+        for root in DEPRECATED_MODULE_ROOTS
+    )
+
+
+def _removed_module_todo(modules: Sequence[str]) -> str:
+    """TODO text for an import that binds removed SDK *modules*.
+
+    Names each module's v3 replacement from MODULE_MAP (its own entry, or the
+    nearest ancestor's) when there is one.
+    """
+    described: list[str] = []
+    for dotted in modules:
+        parts = dotted.split(".")
+        replacement = next(
+            (
+                MODULE_MAP[".".join(parts[:end])][0]
+                for end in range(len(parts), 0, -1)
+                if ".".join(parts[:end]) in MODULE_MAP
+            ),
+            None,
+        )
+        described.append(f"{dotted} (now {replacement})" if replacement else dotted)
+    return "removed in v3, import what you use from v3: " + ", ".join(described)
 
 
 def _is_pure_rename(old_symbol: str, target: RewriteTarget) -> bool:
@@ -228,6 +273,14 @@ class V3ImportRewriter(cst.CSTTransformer):
         # Set by leave_ImportFrom when a TODO comment should be added; read
         # (and cleared) by leave_SimpleStatementLine.
         self._pending_todo: str | None = None
+        # Change to log for a TODO that is the only edit to its statement
+        # (a removed-module import); logged by leave_SimpleStatementLine only
+        # when it adds the TODO, so a second run over the file changes nothing.
+        self._pending_todo_change: str | None = None
+        # libcst keeps comments above a module's first statement in
+        # Module.header, not that statement's leading_lines.
+        self._first_statement: cst.BaseStatement | None = None
+        self._header_comments: set[str] = set()
         # Planned by visit_Module: uses of a pure rename to rewrite, and the
         # aliases whose uses are all rewritten (the rest get ``as Old``).
         self._reference_renames: dict[cst.Name, str] = {}
@@ -242,6 +295,10 @@ class V3ImportRewriter(cst.CSTTransformer):
 
     def visit_Module(self, node: cst.Module) -> None:
         self._reference_renames, self._planned_aliases = _plan_reference_renames(node)
+        self._first_statement = node.body[0] if node.body else None
+        self._header_comments = {
+            line.comment.value for line in node.header if line.comment is not None
+        }
 
     def leave_Name(self, original_node: cst.Name, updated_node: cst.Name) -> cst.Name:
         new_name = self._reference_renames.get(original_node)
@@ -253,6 +310,29 @@ class V3ImportRewriter(cst.CSTTransformer):
         return updated_node.with_changes(value=new_name)
 
     # ------------------------------------------------------------------
+    # Import visitor — flags ``import <removed module>``
+    # ------------------------------------------------------------------
+
+    def leave_Import(
+        self, original_node: cst.Import, updated_node: cst.Import
+    ) -> cst.Import:
+        removed = [
+            name
+            for alias in updated_node.names
+            if _is_removed_module(name := _module_to_str(alias.name))
+        ]
+        if removed:
+            self._flag_removed_modules(removed)
+        return updated_node
+
+    def _flag_removed_modules(self, modules: list[str]) -> None:
+        """Queue a TODO on the current statement naming removed *modules*."""
+        self._pending_todo = _removed_module_todo(modules)
+        self._pending_todo_change = (
+            f"  {', '.join(modules)} [removed module, TODO added]"
+        )
+
+    # ------------------------------------------------------------------
     # ImportFrom visitor
     # ------------------------------------------------------------------
 
@@ -261,8 +341,21 @@ class V3ImportRewriter(cst.CSTTransformer):
         original_node: cst.ImportFrom,
         updated_node: cst.ImportFrom,
     ) -> cst.ImportFrom:
+        if updated_node.relative:
+            return updated_node
         old_module = _module_to_str(updated_node.module)
         if old_module not in DEPRECATED_MODULES:
+            # ``from application_sdk import workflows``: the module path is
+            # live but a name it imports is a removed submodule.
+            if not isinstance(updated_node.names, cst.ImportStar):
+                removed = [
+                    child
+                    for alias in updated_node.names
+                    if isinstance(alias.name, cst.Name)
+                    and _is_removed_module(child := f"{old_module}.{alias.name.value}")
+                ]
+                if removed:
+                    self._flag_removed_modules(removed)
             return updated_node
 
         # ── star import ──────────────────────────────────────────────────
@@ -364,13 +457,26 @@ class V3ImportRewriter(cst.CSTTransformer):
             return updated_node
 
         todo, self._pending_todo = self._pending_todo, None
-        # Truncate long notes so the comment stays readable on one line.
-        if len(todo) > 120:
+        todo_change, self._pending_todo_change = self._pending_todo_change, None
+        # Truncate long notes so the comment stays readable on one line. A
+        # removed-module TODO is kept whole: the module names are its content.
+        if todo_change is None and len(todo) > 120:
             todo = todo[:117] + "..."
-        comment_line = cst.EmptyLine(
-            indent=True,
-            comment=cst.Comment(f"# TODO(upgrade-v3): {todo}"),
-        )
+        comment_text = f"# TODO(upgrade-v3): {todo}"
+        comment_line = cst.EmptyLine(indent=True, comment=cst.Comment(comment_text))
+        if todo_change is not None:
+            # The import itself is left as it is, so a second run sees it
+            # again: add the TODO once.
+            in_header = (
+                original_node is self._first_statement
+                and comment_text in self._header_comments
+            )
+            if in_header or any(
+                line.comment is not None and line.comment.value == comment_text
+                for line in updated_node.leading_lines
+            ):
+                return updated_node
+            self.changes.append(todo_change)
         # Append after any existing leading blank lines so the comment sits
         # immediately above the import.
         new_leading = list(updated_node.leading_lines) + [comment_line]

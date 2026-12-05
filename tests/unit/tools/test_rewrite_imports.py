@@ -561,3 +561,79 @@ class TestDuplicateTargets:
             "import create_async_atlan_client as a, create_async_atlan_client as b"
             in out
         )
+
+
+class TestRemovedModuleImports:
+    """``import <removed>`` and ``from <parent> import <removed>`` are left as
+    they are with a TODO naming the v3 replacement (FND-5730)."""
+
+    @pytest.mark.parametrize(
+        ("source", "todo"),
+        [
+            (
+                "import application_sdk.workflows",
+                "application_sdk.workflows (now application_sdk.app)",
+            ),
+            (
+                "import application_sdk.handlers.base as hb",
+                "application_sdk.handlers.base (now application_sdk.handler.base)",
+            ),
+            (
+                "from application_sdk import workflows, handlers",
+                "application_sdk.workflows (now application_sdk.app), "
+                "application_sdk.handlers (now application_sdk.handler)",
+            ),
+            (
+                "from application_sdk.clients import utils, atlan_client",
+                "application_sdk.clients.utils",
+            ),
+        ],
+    )
+    def test_import_is_kept_and_flagged(self, source: str, todo: str) -> None:
+        out, changes = rewrite(source)
+        todo_line, import_line = out.splitlines()
+        assert import_line == source
+        assert todo_line.startswith("# TODO(upgrade-v3): removed in v3")
+        assert todo in todo_line
+        assert len(changes) == 1
+
+    def test_module_under_a_root_without_its_own_entry_names_the_ancestor(
+        self,
+    ) -> None:
+        out, _ = rewrite("import application_sdk.workflows.not_mapped")
+        assert "application_sdk.workflows.not_mapped (now application_sdk.app)" in out
+
+    def test_import_inside_a_function_is_flagged_at_its_indent(self) -> None:
+        out, _ = rewrite(
+            """
+            def load():
+                import application_sdk.decorators
+            """
+        )
+        assert out.splitlines()[1].startswith("    # TODO(upgrade-v3): removed in v3")
+
+    def test_a_second_run_changes_nothing(self) -> None:
+        source = (
+            "import application_sdk.workflows\nfrom application_sdk import handlers\n"
+        )
+        once, _ = rewrite(source)
+        twice, changes = rewrite(once)
+        assert twice == once
+        assert changes == []
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "import application_sdk.app",
+            "import application_sdk.clients.atlan_client",
+            "import application_sdk",
+            "from application_sdk import app, testing",
+            "from .workflows import local_thing",
+            "from . import workflows",
+            "import os.path",
+        ],
+    )
+    def test_live_or_local_import_is_untouched(self, source: str) -> None:
+        out, changes = rewrite(source)
+        assert out == source + "\n"
+        assert changes == []
