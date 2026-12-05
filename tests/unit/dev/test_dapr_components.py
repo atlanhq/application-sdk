@@ -83,3 +83,43 @@ def test_wheel_shipped_components_share_the_default_roots(
     doc = yaml.safe_load((_REPO_ROOT / "components" / filename).read_text())
     meta = {m["name"]: m["value"] for m in doc["spec"]["metadata"]}
     assert meta["rootPath"] == default_root
+
+
+# The two sets intentionally differ in state store backend only: the shipped
+# set uses SQLite so local state survives a restart (components/README.md).
+_TYPE_EXEMPT_COMPONENTS = frozenset({"statestore"})
+
+
+def _components_by_name(texts: list[str]) -> dict[str, str]:
+    """Map each Dapr Component's ``metadata.name`` to its ``spec.type``."""
+    by_name: dict[str, str] = {}
+    for text in texts:
+        doc = yaml.safe_load(text)
+        if doc.get("kind") == "Component":
+            by_name[doc["metadata"]["name"]] = doc["spec"]["type"]
+    return by_name
+
+
+def test_wheel_shipped_components_cover_every_generated_component() -> None:
+    # components/ ships in the wheel and consumer apps copy it; `poe start-dapr`
+    # runs daprd against it. A component the generated set has and this set
+    # lacks (as `secretstore`, the default SECRET_STORE_NAME, once was) makes a
+    # lookup that works in CI and the embedded runtime fail under the shipped
+    # set. Compare by component name: filenames differ between the two sets.
+    shipped = _components_by_name(
+        [
+            path.read_text(encoding="utf-8")
+            for path in sorted((_REPO_ROOT / "components").glob("*.yaml"))
+        ]
+    )
+    rendered = render_components(objectstore_root="/o", eventstore_root="/e")
+    generated = _components_by_name(list(rendered.values()))
+
+    missing = sorted(set(generated) - set(shipped))
+    assert not missing, f"components/ lacks generated components: {missing}"
+    mismatched = {
+        name: (shipped[name], kind)
+        for name, kind in generated.items()
+        if name not in _TYPE_EXEMPT_COMPONENTS and shipped[name] != kind
+    }
+    assert not mismatched, f"shipped vs generated type differs: {mismatched}"

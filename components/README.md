@@ -18,13 +18,16 @@ It is **not** the set the SDK generates for itself. The embedded runtime
 `connector-integration-tests` action, and the `sdr-e2e` action all render
 their components from `application_sdk/dev/_dapr_components.py`. Those use an
 in-memory state store; this folder uses SQLite so local state survives a
-restart. The objectstore and eventstore roots are shared with the generated
-set, and `tests/unit/dev/test_dapr_components.py` enforces that.
+restart. Otherwise the two sets agree: every component the generated set
+defines is shipped here under the same name and type (the state store type
+excepted), and the objectstore and eventstore roots are shared.
+`tests/unit/dev/test_dapr_components.py` enforces both.
 
 ## Local Development
 1. State store - Uses SQLite as the state store at `./local/dapr/statestore.db`
 2. Object store - Uses local file system at `./local/dapr/objectstore`
-3. Secret store - Uses system environment variables
+3. Secret store - `secretstore` (the SDK's default `SECRET_STORE_NAME`) and
+   `deployment-secret-store` both read system environment variables
 
 ## Testing Dapr components only
 - Run the dapr sidecar manually with `uv run poe start-dapr` (launches `daprd`
