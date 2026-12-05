@@ -822,6 +822,54 @@ class TestNoDeprecatedImports:
         found = [r for r in check_file(path) if r.rule == "no-deprecated-imports"]
         assert [r.line for r in found] == [1]
 
+    def test_module_imports_of_removed_packages_fail_each_line(
+        self, tmp_path: Path
+    ) -> None:
+        """The three module-import forms FND-5730 found reported as migrated:
+        each fails at its own line, uses through the alias included."""
+        source = (
+            "import application_sdk.workflows\n"
+            "import application_sdk.handlers.base as hb\n"
+            "from application_sdk import workflows, handlers\n"
+            "\n"
+            "class W(hb.BaseHandler):\n"
+            "    pass\n"
+        )
+        path = _write(tmp_path, "connector.py", source)
+        found = [
+            r
+            for r in check_file(path)
+            if r.rule == "no-deprecated-imports" and r.level == FAIL
+        ]
+        assert [r.line for r in found] == [1, 2, 3]
+
+    def test_unparseable_file_falls_back_for_a_module_import(
+        self, tmp_path: Path
+    ) -> None:
+        source = (
+            "import application_sdk.handlers.base as hb\n"
+            "import application_sdk.clients.atlan_client\n"
+            "def broken(:\n"
+        )
+        path = _write(tmp_path, "connector.py", source)
+        found = [r for r in check_file(path) if r.rule == "no-deprecated-imports"]
+        assert [r.line for r in found] == [1]
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            "x = 1; import application_sdk.workflows",
+            "x = 1;from application_sdk.workflows import X",
+        ],
+    )
+    def test_unparseable_file_falls_back_for_an_import_after_a_semicolon(
+        self, tmp_path: Path, statement: str
+    ) -> None:
+        source = f"y = 2\n{statement}\ndef broken(:\n"
+        path = _write(tmp_path, "connector.py", source)
+        found = [r for r in check_file(path) if r.rule == "no-deprecated-imports"]
+        assert [r.line for r in found] == [2]
+
 
 # ---------------------------------------------------------------------------
 # no-unbound-renamed-name
