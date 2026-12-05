@@ -120,13 +120,20 @@ class TestExpandDottedKeys:
         assert flat == {"a": {"b": {"c": 1}}, "a.b.d": 2}
 
     def test_result_shares_no_mutable_values_with_input(self):
-        flat = {"extra": {"a": 1}, "other": {"b": 2}, "tags": ["x"], "extra.c": 3}
+        flat = {
+            "extra": {"a": 1},
+            "other": {"b": 2},
+            "tags": ["x"],
+            "extra.c": 3,
+            "extra.cfg": {"x": 1},
+        }
 
         result = expand_dotted_keys(flat)
 
         assert result["extra"] is not flat["extra"]
         assert result["other"] is not flat["other"]
         assert result["tags"] is not flat["tags"]
+        assert result["extra"]["cfg"] is not flat["extra.cfg"]
 
 
 # -------------------------------------------------------------------------

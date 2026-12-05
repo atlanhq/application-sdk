@@ -116,7 +116,7 @@ def expand_dotted_keys(flat: dict[str, Any]) -> dict[str, Any]:
                 ok = False
                 break
         if ok:
-            cursor[parts[-1]] = value
+            cursor[parts[-1]] = copy.deepcopy(value)
 
     return out
 
