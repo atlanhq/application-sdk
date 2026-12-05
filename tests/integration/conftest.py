@@ -104,10 +104,18 @@ async def temporal_client(temporal_host):
     Connects via :func:`create_temporal_client` so the client keeps its
     production pydantic data converter — only the *host* comes from the
     shared embedded runtime.
+
+    ``enable_prometheus=False``, as the testing kit's ``KitOptions`` sets it:
+    the exporter binds the fixed ``TEMPORAL_PROMETHEUS_BIND_ADDRESS`` once per
+    process, so a second integration session on the same host would fail
+    every test at fixture setup with "Address already in use". No integration
+    test reads that exporter.
     """
     from application_sdk.execution._temporal.backend import create_temporal_client
 
-    return await create_temporal_client(temporal_host, connect_max_attempts=1)
+    return await create_temporal_client(
+        temporal_host, connect_max_attempts=1, enable_prometheus=False
+    )
 
 
 @pytest.fixture(autouse=True)
