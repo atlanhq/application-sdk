@@ -2104,12 +2104,6 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         """
         return await _app_tasks.upload_refs(self, input)
 
-    # Keeps its ``timeout_seconds``, unlike upload/download/verify_refs/upload_refs.
-    # The ADR-0018 backstop only replaces a duration bound where the work emits
-    # progress the stall watchdog can read; this task deletes local paths and
-    # marks nothing, so the duration is still its only bound. Removing it here
-    # would trade a 300s kill for a silent hold, which is the opposite of the
-    # trade the ADR makes. Giving cleanup a progress hook is the prerequisite.
     # One attempt: the app's store hook may append rows, and an append retried
     # after a partial commit duplicates them. The task itself never raises, so
     # a retry would only follow a timeout or a lost worker.
@@ -2183,6 +2177,12 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         """
         return "SKIPPED"
 
+    # Keeps its ``timeout_seconds``, unlike upload/download/verify_refs/upload_refs.
+    # The ADR-0018 backstop only replaces a duration bound where the work emits
+    # progress the stall watchdog can read; this task deletes local paths and
+    # marks nothing, so the duration is still its only bound. Removing it here
+    # would trade a 300s kill for a silent hold, which is the opposite of the
+    # trade the ADR makes. Giving cleanup a progress hook is the prerequisite.
     @task(timeout_seconds=300, retry_max_attempts=3, heartbeat_timeout_seconds=60)
     async def cleanup_files(self, input: CleanupInput) -> CleanupOutput:
         """Framework task: clean up local files after a workflow run.
