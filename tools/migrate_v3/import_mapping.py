@@ -515,6 +515,16 @@ MODULE_MAP: dict[str, tuple[str, bool, str]] = {
 # Convenience set — used by the rewriter to quickly skip non-deprecated modules.
 DEPRECATED_MODULES: frozenset[str] = frozenset(MODULE_MAP)
 
+# v2 symbol names the rewriter renames, old → new. The rewriter renames the
+# uses of a non-structural rename, but leaves a structural rename's uses for a
+# human, so the old name can be left unbound; check_migration fails on a use
+# of one of these names that nothing in the module binds.
+RENAMED_V2_SYMBOLS: dict[str, str] = {
+    old_symbol: target.new_symbol
+    for (_old_module, old_symbol), target in SYMBOL_MAP.items()
+    if target.new_symbol is not None and target.new_symbol != old_symbol
+}
+
 # SDK module roots that do not exist in v3. An import from a root, or from any
 # module under it, fails at import. check_migration fails on these (wider than
 # MODULE_MAP: a v2 submodule the rewriter has no entry for still fails);

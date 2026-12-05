@@ -821,3 +821,89 @@ class TestNoDeprecatedImports:
         path = _write(tmp_path, "connector.py", source)
         found = [r for r in check_file(path) if r.rule == "no-deprecated-imports"]
         assert [r.line for r in found] == [1]
+
+
+# ---------------------------------------------------------------------------
+# no-unbound-renamed-name
+# ---------------------------------------------------------------------------
+
+
+class TestNoUnboundRenamedName:
+    """A v2 renamed symbol used where nothing binds it fails the check."""
+
+    def _found(self, tmp_path: Path, source: str) -> list[tuple[int, str]]:
+        path = _write(tmp_path, "connector.py", source)
+        return [
+            (r.line, r.excerpt)
+            for r in check_file(path)
+            if r.rule == "no-unbound-renamed-name"
+        ]
+
+    def test_import_renamed_but_use_left_fails(self, tmp_path: Path) -> None:
+        # What the rewriter used to produce for a BaseHandler subclass.
+        source = (
+            "from application_sdk.handler.base import DefaultHandler\n"
+            "\n"
+            "class H(BaseHandler):\n"
+            "    pass\n"
+        )
+        path = _write(tmp_path, "connector.py", source)
+        found = [r for r in check_file(path) if r.rule == "no-unbound-renamed-name"]
+        assert [(r.level, r.line, r.excerpt) for r in found] == [
+            (FAIL, 3, "class H(BaseHandler):")
+        ]
+        assert "DefaultHandler" in found[0].message
+
+    def test_use_inside_a_function_fails(self, tmp_path: Path) -> None:
+        source = "def make():\n    return Worker(client=None)\n"
+        assert self._found(tmp_path, source) == [(2, "return Worker(client=None)")]
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "from application_sdk.handler.base import DefaultHandler as BaseHandler\n"
+            "class H(BaseHandler): pass\n",
+            "from somewhere import Worker\nWorker()\n",
+            "class Worker: pass\nWorker()\n",
+            "def f(Worker):\n    return Worker\n",
+            "def f():\n    global Worker\n    Worker = 1\nprint(Worker)\n",
+            "try:\n    pass\nexcept Exception as get_client:\n    get_client\n",
+            "[Worker for Worker in range(3)]\n",
+            "from somewhere import *\nWorker()\n",
+            "x.Worker()\n",
+            "Worker = 1\n",
+        ],
+    )
+    def test_bound_or_not_a_load_passes(self, tmp_path: Path, source: str) -> None:
+        assert self._found(tmp_path, source) == []
+
+    def test_unparseable_file_is_skipped(self, tmp_path: Path) -> None:
+        assert self._found(tmp_path, "Worker()\ndef broken(:\n") == []
+
+    def test_rewriter_output_passes_for_a_pure_rename(self, tmp_path: Path) -> None:
+        from tools.migrate_v3.rewrite_imports import rewrite_file
+
+        path = _write(
+            tmp_path,
+            "connector.py",
+            "from application_sdk.handlers.base import BaseHandler\n"
+            "class H(BaseHandler):\n"
+            "    pass\n",
+        )
+        rewrite_file(path)
+        assert self._found(tmp_path, path.read_text(encoding="utf-8")) == []
+
+    def test_rewriter_output_fails_for_a_structural_rename(
+        self, tmp_path: Path
+    ) -> None:
+        from tools.migrate_v3.rewrite_imports import rewrite_file
+
+        path = _write(
+            tmp_path,
+            "connector.py",
+            "from application_sdk.worker import Worker\nworker = Worker(client=None)\n",
+        )
+        rewrite_file(path)
+        assert self._found(tmp_path, path.read_text(encoding="utf-8")) == [
+            (3, "worker = Worker(client=None)")
+        ]

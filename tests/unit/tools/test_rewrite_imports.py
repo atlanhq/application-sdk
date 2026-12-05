@@ -11,6 +11,7 @@ import textwrap
 from pathlib import Path
 
 import libcst as cst
+import pytest
 
 from tools.migrate_v3.rewrite_imports import V3ImportRewriter, rewrite_internal_imports
 
@@ -362,3 +363,180 @@ class TestRewritePathSkipsVirtualenv:
             tmp_path, {"app.activities.foo": "app.foo"}, dry_run=True
         )
         assert list(changed) == [app_file]
+
+
+# ---------------------------------------------------------------------------
+# Uses of a renamed symbol
+# ---------------------------------------------------------------------------
+
+
+class _StubModule:
+    """Stands in for any imported module: every attribute is a fresh class."""
+
+    def __getattr__(self, name: str) -> type:
+        return type(name, (), {})
+
+
+def _stub_import(name, globals=None, locals=None, fromlist=(), level=0):
+    return _StubModule()
+
+
+def _exec_in_stub_namespace(source: str) -> dict[str, object]:
+    """compile() and exec *source* with every import resolved to a stub.
+
+    A name the module uses but no longer binds raises NameError.
+    """
+    code = compile(source, "<rewritten>", "exec")
+    namespace: dict[str, object] = {
+        "__builtins__": {**__builtins__, "__import__": _stub_import}
+        if isinstance(__builtins__, dict)
+        else {**vars(__builtins__), "__import__": _stub_import},
+        "__name__": "rewritten",
+    }
+    exec(code, namespace)
+    return namespace
+
+
+class TestRenamedSymbolUses:
+    """A pure rename rewrites the uses too, so the module still binds them."""
+
+    @pytest.mark.parametrize(
+        ("module", "old", "new"),
+        [
+            ("application_sdk.handlers.base", "BaseHandler", "DefaultHandler"),
+            ("application_sdk.handlers", "HandlerInterface", "Handler"),
+            (
+                "application_sdk.activities.common.models",
+                "ActivityStatistics",
+                "TaskStatistics",
+            ),
+        ],
+    )
+    def test_uses_renamed_and_every_used_name_bound(
+        self, module: str, old: str, new: str
+    ) -> None:
+        src = f"""
+        from {module} import {old}
+
+        class H({old}):
+            def make(self) -> "H":
+                return {old}()
+
+        instance: {old} = H().make()
+        """
+        out, changes = rewrite(src)
+        assert old not in out
+        assert f"class H({new}):" in out
+        assert f"return {new}()" in out
+        assert any("renamed in place" in c for c in changes)
+        namespace = _exec_in_stub_namespace(out)
+        assert issubclass(namespace["H"], namespace[new])  # type: ignore[arg-type]
+
+    def test_base_handler_use_in_a_v2_handler(self) -> None:
+        src = """
+        from application_sdk.handlers.base import BaseHandler
+
+        class MyHandler(BaseHandler):
+            pass
+        """
+        out, _ = rewrite(src)
+        assert out == (
+            "from application_sdk.handler.base import DefaultHandler\n\n"
+            "class MyHandler(DefaultHandler):\n"
+            "    pass\n"
+        )
+        _exec_in_stub_namespace(out)
+
+    def test_local_shadowing_name_is_not_renamed(self) -> None:
+        src = """
+        from application_sdk.handlers.base import BaseHandler
+
+        def f(BaseHandler):
+            return BaseHandler
+
+        class H(BaseHandler):
+            pass
+        """
+        out, _ = rewrite(src)
+        assert "def f(BaseHandler):\n    return BaseHandler" in out
+        assert "class H(DefaultHandler):" in out
+        _exec_in_stub_namespace(out)
+
+    @pytest.mark.parametrize(
+        "extra",
+        [
+            # The new name is already used: renaming could capture a use.
+            "from application_sdk.handler.base import DefaultHandler\n",
+            # Re-exported by name: renaming would break __all__.
+            '__all__ = ["BaseHandler"]\n',
+            # A string annotation is a use libcst cannot rename.
+            'x: "BaseHandler"\n',
+            # Rebound later: the uses are not all the import's.
+            "if False:\n    BaseHandler = object\n",
+        ],
+    )
+    def test_unsafe_rename_keeps_old_name_bound_with_alias(self, extra: str) -> None:
+        src = (
+            "from application_sdk.handlers.base import BaseHandler\n"
+            + extra
+            + "class H(BaseHandler):\n    pass\n"
+        )
+        out, _ = rewrite(src)
+        assert (
+            "from application_sdk.handler.base import DefaultHandler as BaseHandler"
+            in out
+        )
+        assert "class H(BaseHandler):" in out
+        _exec_in_stub_namespace(out)
+
+    def test_function_scope_import_keeps_old_name_bound_with_alias(self) -> None:
+        src = """
+        def stats():
+            from application_sdk.activities.common.models import ActivityStatistics
+            return ActivityStatistics()
+        """
+        out, _ = rewrite(src)
+        assert "import TaskStatistics as ActivityStatistics" in out
+        namespace = _exec_in_stub_namespace(out)
+        namespace["stats"]()  # type: ignore[operator]
+
+    def test_structural_rename_uses_are_left_for_a_human(self) -> None:
+        # Worker(...) → create_worker(...) changes the call; the uses stay, and
+        # check_migration's no-unbound-renamed-name fails on them.
+        src = """
+        from application_sdk.worker import Worker
+
+        worker = Worker(client=None)
+        """
+        out, _ = rewrite(src)
+        assert "from application_sdk.execution import create_worker\n" in out
+        assert "worker = Worker(client=None)" in out
+
+
+class TestDuplicateTargets:
+    """Symbols that rewrite to the same target collapse to one alias."""
+
+    def test_get_client_and_get_async_client_collapse(self) -> None:
+        src = "from application_sdk.clients.atlan import get_client, get_async_client"
+        out, changes = rewrite(src)
+        assert (
+            "from application_sdk.credentials.atlan_client import "
+            "create_async_atlan_client\n" in out
+        )
+        assert out.count("create_async_atlan_client") == 2  # TODO note + import
+        assert any("dropped duplicate" in c for c in changes)
+        compile(out, "<rewritten>", "exec")
+
+    def test_duplicate_last_alias_leaves_no_trailing_comma(self) -> None:
+        src = "from application_sdk.clients.atlan import get_async_client, get_client"
+        out, _ = rewrite(src)
+        assert "import create_async_atlan_client\n" in out
+        compile(out, "<rewritten>", "exec")
+
+    def test_distinct_aliases_of_one_target_are_kept(self) -> None:
+        src = "from application_sdk.clients.atlan import get_client as a, get_async_client as b"
+        out, _ = rewrite(src)
+        assert (
+            "import create_async_atlan_client as a, create_async_atlan_client as b"
+            in out
+        )
