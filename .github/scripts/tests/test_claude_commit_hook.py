@@ -182,3 +182,24 @@ def test_partially_staged_file_that_needs_no_fix_passes(tmp_path: Path) -> None:
     cached = _git(repo, "diff", "--cached")
     assert "+line1 staged" in cached
     assert "UNSTAGED-WIP" not in cached
+
+
+def test_file_recreated_at_a_staged_deletion_is_not_committed(tmp_path: Path) -> None:
+    repo, env = _make_repo(tmp_path)
+    # A fixable staged file makes pre-commit fail once, so the hook re-stages.
+    _write(repo / "a.txt", ["line1 changed   ", *CLEAN_LINES[1:]])
+    _git(repo, "add", "a.txt")
+    # Staged deletion, then an untracked file at the same path. `git diff`
+    # does not list it, so only an explicit check keeps it out of the index.
+    _git(repo, "rm", "-q", "b.txt")
+    _write(repo / "b.txt", ["RECREATED-WIP"])
+
+    result = _run_hook(repo, env)
+
+    cached = _git(repo, "diff", "--cached")
+    assert "RECREATED-WIP" not in cached, cached
+    # a.txt's fix is re-staged and the retry passes: the deletion is what
+    # gets committed, and the recreated file stays untracked.
+    assert result.returncode == 0, result
+    assert "b.txt" not in _git(repo, "ls-files")
+    assert (repo / "b.txt").read_text(encoding="utf-8") == "RECREATED-WIP\n"
