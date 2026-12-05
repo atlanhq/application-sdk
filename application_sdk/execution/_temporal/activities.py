@@ -67,6 +67,8 @@ from application_sdk.validation.interceptor import (
 )
 
 if TYPE_CHECKING:
+    from temporalio.client import Client
+
     from application_sdk.execution.heartbeat import (
         NoopHeartbeatController,
         TemporalHeartbeatController,
@@ -99,36 +101,24 @@ _DEFAULT_PAYLOAD_ERROR_LIMIT_BYTES = 2 * 1024 * 1024
 _PERSISTED_KEY_TAIL_BYTES = 128
 _PERSISTED_FIELDS_BYTES = 128
 
-#: The server-reported payload error limit, per namespace. A namespace's limit
-#: is server configuration, so one ``DescribeNamespace`` per worker process is
-#: enough. Only a reported limit is cached; a failed lookup is retried next time.
-_payload_error_limits: dict[str, int] = {}
+#: The server-reported payload error limit, per (frontend endpoint, namespace):
+#: two workers in one process can talk to different clusters that share a
+#: namespace name. A namespace's limit is server configuration, so one
+#: ``DescribeNamespace`` per key per worker process is enough. Concurrent first
+#: callers share the one lookup in flight. A failed lookup is dropped, so the
+#: next call asks again.
+_payload_error_limits: dict[tuple[str, str], asyncio.Future[int | None]] = {}
 
 
-async def _payload_error_limit() -> int:
-    """The payload size, in bytes, over which Temporal refuses a task result.
-
-    The limit the namespace reports (``NamespaceInfo.limits.blob_size_limit_error``),
-    which is what temporalio's worker checks a result against before it
-    completes the activity. Falls back to the server default when the
-    namespace reports none or cannot be asked.
-    """
-    try:
-        client = activity.client()
-    except RuntimeError:
-        # Not in a Temporal activity, or one with no client: nothing to ask.
-        return _DEFAULT_PAYLOAD_ERROR_LIMIT_BYTES
-    namespace = client.namespace
-    cached = _payload_error_limits.get(namespace)
-    if cached is not None:
-        return cached
+async def _describe_payload_error_limit(client: Client) -> int | None:
+    """Ask the namespace for its payload limit; ``None`` when the call fails."""
     from temporalio.api.workflowservice.v1 import (  # noqa: PLC0415 — cold path: once per namespace per process
         DescribeNamespaceRequest,
     )
 
     try:
         response = await client.workflow_service.describe_namespace(
-            DescribeNamespaceRequest(namespace=namespace)
+            DescribeNamespaceRequest(namespace=client.namespace)
         )
     except Exception:
         # The check is a pre-flight: temporalio still enforces the real limit
@@ -136,14 +126,34 @@ async def _payload_error_limit() -> int:
         logger.warning(
             "Could not read the payload limit of namespace %s; checking task "
             "results against the server default of %d bytes",
-            namespace,
+            client.namespace,
             _DEFAULT_PAYLOAD_ERROR_LIMIT_BYTES,
             exc_info=True,
         )
-        return _DEFAULT_PAYLOAD_ERROR_LIMIT_BYTES
+        return None
     reported = response.namespace_info.limits.blob_size_limit_error
-    limit = reported if reported > 0 else _DEFAULT_PAYLOAD_ERROR_LIMIT_BYTES
-    _payload_error_limits[namespace] = limit
+    return reported if reported > 0 else _DEFAULT_PAYLOAD_ERROR_LIMIT_BYTES
+
+
+async def _payload_error_limit(client: Client) -> int:
+    """The payload size, in bytes, over which Temporal refuses a task result.
+
+    The limit the namespace reports (``NamespaceInfo.limits.blob_size_limit_error``),
+    which is what temporalio's worker checks a result against before it
+    completes the activity. Falls back to the server default when the
+    namespace reports none or cannot be asked.
+    """
+    key = (client.service_client.config.target_host, client.namespace)
+    lookup = _payload_error_limits.get(key)
+    if lookup is None:
+        lookup = asyncio.ensure_future(_describe_payload_error_limit(client))
+        _payload_error_limits[key] = lookup
+    # Shielded: one caller's cancellation must not cancel the shared lookup.
+    limit = await asyncio.shield(lookup)
+    if limit is None:
+        if _payload_error_limits.get(key) is lookup:
+            del _payload_error_limits[key]
+        return _DEFAULT_PAYLOAD_ERROR_LIMIT_BYTES
     return limit
 
 
@@ -160,9 +170,12 @@ async def _ensure_result_fits_payload_limit(
     uploads would stay in the store named by no result (FND-5737). Checking
     first prevents the upload rather than adding a delete path for it.
 
-    The result is encoded with the SDK's data converter, the one the worker
-    uses, and compared against the limit less the room persist needs to add
-    each ref's storage paths.
+    The result is encoded as the worker will encode it, with the data
+    converter of the activity's client (payload converter, then codec), and
+    compared against the limit less the room persist needs to add each ref's
+    storage paths. A converter with external storage is not checked: it
+    offloads a large payload instead of failing it, and encoding through it
+    here would upload.
 
     Raises:
         ApplicationError: Of type ``PayloadsTooLarge``, non-retryable, as
@@ -179,13 +192,28 @@ async def _ensure_result_fits_payload_limit(
         _PAYLOADS_TOO_LARGE_TYPE,
     )
 
-    payloads = create_data_converter().payload_converter.to_payloads([result])
+    try:
+        client: Client | None = activity.client()
+    except RuntimeError:
+        # Not in a Temporal activity, or one with no client: no server to ask,
+        # and the SDK's converter is the one a worker would use.
+        client = None
+    converter = client.data_converter if client is not None else create_data_converter()
+    if converter.external_storage is not None:
+        return
+    payloads = converter.payload_converter.to_payloads([result])
+    if converter.payload_codec is not None:
+        payloads = await converter.payload_codec.encode(payloads)
     size = sum(payload.ByteSize() for payload in payloads)
     growth = refs_to_persist * (
         2 * (len(output_path or "") + _PERSISTED_KEY_TAIL_BYTES)
         + _PERSISTED_FIELDS_BYTES
     )
-    limit = await _payload_error_limit()
+    limit = (
+        await _payload_error_limit(client)
+        if client is not None
+        else _DEFAULT_PAYLOAD_ERROR_LIMIT_BYTES
+    )
     if size + growth <= limit:
         return
     raise ApplicationError(
@@ -743,7 +771,10 @@ def create_activity_from_task(
                         refs_to_persist=sum(
                             1
                             for ref in _find_file_refs(result)
-                            if ref.local_path is not None and not ref.is_durable
+                            if ref.local_path is not None
+                            and not ref.is_durable
+                            # persist skips these: the app owns their lifecycle
+                            and ref.auto_materialize
                         ),
                         output_path=output_path,
                     )
