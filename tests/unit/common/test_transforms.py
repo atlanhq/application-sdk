@@ -104,6 +104,21 @@ class TestExpandDottedKeys:
         assert result["extra"]["existing"] == "v"
         assert result["extra"]["new_key"] == "v2"
 
+    def test_merge_does_not_mutate_the_input(self):
+        flat = {"extra": {"existing": "v"}, "extra.new_key": "v2"}
+
+        expand_dotted_keys(flat)
+
+        assert flat == {"extra": {"existing": "v"}, "extra.new_key": "v2"}
+
+    def test_deep_merge_does_not_mutate_the_input(self):
+        flat = {"a": {"b": {"c": 1}}, "a.b.d": 2}
+
+        result = expand_dotted_keys(flat)
+
+        assert result == {"a": {"b": {"c": 1, "d": 2}}}
+        assert flat == {"a": {"b": {"c": 1}}, "a.b.d": 2}
+
 
 # -------------------------------------------------------------------------
 

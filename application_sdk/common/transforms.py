@@ -79,6 +79,9 @@ def expand_dotted_keys(flat: dict[str, Any]) -> dict[str, Any]:
     Keys without dots are copied as-is. If a dotted key's parent
     conflicts with a non-dict value at that root, the existing value
     wins and the dotted key is dropped with a debug log.
+
+    *flat* is not modified: a nested dict that dotted keys merge into is
+    copied first.
     """
     out: dict[str, Any] = {}
 
@@ -100,7 +103,10 @@ def expand_dotted_keys(flat: dict[str, Any]) -> dict[str, Any]:
                 cursor[part] = {}
                 cursor = cursor[part]
             elif isinstance(existing, dict):
-                cursor = existing
+                # Copy before writing: a nested dict from pass 1 is still the
+                # caller's object, and merging into it would change their input.
+                cursor[part] = dict(existing)
+                cursor = cursor[part]
             else:
                 logger.debug(
                     "Dotted key %r conflicts with non-dict root %r=%r; skipping",
