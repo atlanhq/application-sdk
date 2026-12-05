@@ -1212,3 +1212,165 @@ class TestUndecodableResultUploadsNothing:
 
         keys = [str(item["path"]) for batch in obstore.list(store) for item in batch]
         assert keys == []
+
+
+class _BlobOut(Output, allow_unbounded_fields=True):
+    blob: str = ""
+    ref: FileReference = FileReference()
+
+
+class TestOverLimitResultUploadsNothing:
+    """FND-5737: the payload-size check runs before persist, not after it.
+
+    temporalio refuses a result over the server's payload limit only when the
+    activity completes. A refused result is never recorded, so anything
+    persist had already uploaded would stay in the store, named by no result.
+    """
+
+    @pytest.fixture(autouse=True)
+    def _fresh_limit_cache(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setattr(activities_module, "_payload_error_limits", {})
+
+    async def _run(
+        self, tmp_path, blob_size: int, client: object | None = None
+    ) -> tuple[object, list[str]]:
+        """Run a task returning a ``blob_size``-char result holding one
+        ephemeral RETAINED ref; return the raised error (or None) and the
+        store's keys."""
+        import obstore
+
+        from application_sdk.contracts.types import StorageTier
+        from application_sdk.storage.factory import create_memory_store
+
+        local = tmp_path / "rows.json"
+        local.write_bytes(b"rows")
+
+        class _OversizeApp(App):
+            @task(timeout_seconds=60)
+            async def emit(self, input: _AfnIn) -> _BlobOut:
+                return _BlobOut(
+                    blob="x" * blob_size,
+                    ref=FileReference(local_path=str(local), tier=StorageTier.RETAINED),
+                )
+
+            async def run(self, input: _AfnIn) -> _BlobOut:
+                return await self.emit(input)
+
+        tasks = TaskRegistry.get_instance().get_tasks_for_app("_oversize-app")
+        activity_fn = create_activity_from_task(
+            next(t for t in tasks if t.name == "emit")
+        )
+        ctx = TaskContext(
+            app_name="_oversize-app",
+            task_name="emit",
+            run_id="run-1",
+            workflow_id="wf-1",
+            heartbeat_timeout_seconds=None,
+            auto_heartbeat_seconds=None,
+        )
+        store = create_memory_store()
+        infra = mock.MagicMock()
+        infra.storage = store
+        infra.storage_put_attributes = None
+        infra.upstream_storage = None
+        info = mock.MagicMock(
+            workflow_id="wf-1", workflow_run_id="run-1", activity_type="emit"
+        )
+        client_patch = (
+            mock.patch.object(
+                activities_module.activity,
+                "client",
+                side_effect=RuntimeError("Not in activity context"),
+            )
+            if client is None
+            else mock.patch.object(
+                activities_module.activity, "client", return_value=client
+            )
+        )
+        error: object = None
+        with (
+            mock.patch.object(activities_module.activity, "info", return_value=info),
+            mock.patch(
+                "application_sdk.infrastructure.context.get_infrastructure",
+                return_value=infra,
+            ),
+            client_patch,
+        ):
+            try:
+                await activity_fn(ctx, _AfnIn(name="x"))
+            except Exception as exc:  # noqa: BLE001 — returned for the caller to assert on
+                error = exc
+        keys = [str(item["path"]) for batch in obstore.list(store) for item in batch]
+        return error, keys
+
+    @staticmethod
+    def _client(limit: int) -> mock.MagicMock:
+        from temporalio.api.namespace.v1 import NamespaceInfo
+        from temporalio.api.workflowservice.v1 import DescribeNamespaceResponse
+
+        client = mock.MagicMock()
+        client.namespace = "ns"
+        client.workflow_service.describe_namespace = mock.AsyncMock(
+            return_value=DescribeNamespaceResponse(
+                namespace_info=NamespaceInfo(
+                    limits=NamespaceInfo.Limits(blob_size_limit_error=limit)
+                )
+            )
+        )
+        return client
+
+    async def test_result_over_default_limit_leaves_store_empty(self, tmp_path) -> None:
+        from application_sdk.execution.errors import ApplicationError
+
+        error, keys = await self._run(tmp_path, blob_size=2 * 1024 * 1024 + 1)
+
+        assert isinstance(error, ApplicationError)
+        assert error.type == "PayloadsTooLarge"
+        assert error.non_retryable
+        assert keys == []
+
+    async def test_server_reported_limit_is_used_and_cached(self, tmp_path) -> None:
+        from application_sdk.execution.errors import ApplicationError
+
+        client = self._client(limit=16 * 1024)
+
+        error, keys = await self._run(tmp_path, blob_size=32 * 1024, client=client)
+        assert isinstance(error, ApplicationError)
+        assert error.type == "PayloadsTooLarge"
+        assert keys == []
+
+        # Under the reported limit: persist runs and uploads the ref.
+        error, keys = await self._run(tmp_path, blob_size=1024, client=client)
+        assert error is None
+        assert keys
+
+        client.workflow_service.describe_namespace.assert_awaited_once()
+
+    async def test_margin_covers_the_paths_persist_adds(self, tmp_path) -> None:
+        from application_sdk.execution.errors import ApplicationError
+
+        # Fits before persist, but not with the room persist needs for the
+        # ref's storage paths.
+        error, keys = await self._run(
+            tmp_path, blob_size=15 * 1024 + 512, client=self._client(16 * 1024)
+        )
+
+        assert isinstance(error, ApplicationError)
+        assert error.type == "PayloadsTooLarge"
+        assert keys == []
+
+    async def test_unreported_limit_falls_back_to_server_default(
+        self, tmp_path
+    ) -> None:
+        # An older server reports 0: the 2 MiB default applies, not "no limit".
+        error, keys = await self._run(
+            tmp_path, blob_size=32 * 1024, client=self._client(limit=0)
+        )
+        assert error is None
+        assert keys
+
+        error, keys = await self._run(
+            tmp_path, blob_size=2 * 1024 * 1024 + 1, client=self._client(limit=0)
+        )
+        assert getattr(error, "type", None) == "PayloadsTooLarge"
+        assert keys == []

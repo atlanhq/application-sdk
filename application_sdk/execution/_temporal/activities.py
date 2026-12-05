@@ -84,6 +84,120 @@ logger = get_logger(__name__)
 _WATCHDOG_ONLY_TICK_SECONDS = 20
 
 
+#: The Temporal server's default ``limit.blobSize.error`` (2 MiB), used when the
+#: namespace does not report its own limit or cannot be asked: an older server
+#: leaves ``NamespaceInfo.limits`` unset, and a task run outside a Temporal
+#: activity has no client to ask.
+_DEFAULT_PAYLOAD_ERROR_LIMIT_BYTES = 2 * 1024 * 1024
+
+#: Room, per ephemeral ``FileReference``, for the fields persist adds to it: a
+#: ``storage_path`` and a ``manifest_path`` (each a key under the run prefix
+#: plus ``/file_refs/<uuid hex><suffix>``) and the counts beside them. An upper
+#: bound, not an estimate, so a result that passes still fits once persisted:
+#: measured growth is 78-241 bytes per ref under a 68-character run prefix,
+#: against a bound of 530 there.
+_PERSISTED_KEY_TAIL_BYTES = 128
+_PERSISTED_FIELDS_BYTES = 128
+
+#: The server-reported payload error limit, per namespace. A namespace's limit
+#: is server configuration, so one ``DescribeNamespace`` per worker process is
+#: enough. Only a reported limit is cached; a failed lookup is retried next time.
+_payload_error_limits: dict[str, int] = {}
+
+
+async def _payload_error_limit() -> int:
+    """The payload size, in bytes, over which Temporal refuses a task result.
+
+    The limit the namespace reports (``NamespaceInfo.limits.blob_size_limit_error``),
+    which is what temporalio's worker checks a result against before it
+    completes the activity. Falls back to the server default when the
+    namespace reports none or cannot be asked.
+    """
+    try:
+        client = activity.client()
+    except RuntimeError:
+        # Not in a Temporal activity, or one with no client: nothing to ask.
+        return _DEFAULT_PAYLOAD_ERROR_LIMIT_BYTES
+    namespace = client.namespace
+    cached = _payload_error_limits.get(namespace)
+    if cached is not None:
+        return cached
+    from temporalio.api.workflowservice.v1 import (  # noqa: PLC0415 — cold path: once per namespace per process
+        DescribeNamespaceRequest,
+    )
+
+    try:
+        response = await client.workflow_service.describe_namespace(
+            DescribeNamespaceRequest(namespace=namespace)
+        )
+    except Exception:
+        # The check is a pre-flight: temporalio still enforces the real limit
+        # at completion, so a failed lookup only means the default stands in.
+        logger.warning(
+            "Could not read the payload limit of namespace %s; checking task "
+            "results against the server default of %d bytes",
+            namespace,
+            _DEFAULT_PAYLOAD_ERROR_LIMIT_BYTES,
+            exc_info=True,
+        )
+        return _DEFAULT_PAYLOAD_ERROR_LIMIT_BYTES
+    reported = response.namespace_info.limits.blob_size_limit_error
+    limit = reported if reported > 0 else _DEFAULT_PAYLOAD_ERROR_LIMIT_BYTES
+    _payload_error_limits[namespace] = limit
+    return limit
+
+
+async def _ensure_result_fits_payload_limit(
+    result: object,
+    refs_to_persist: int,
+    output_path: str | None,
+) -> None:
+    """Fail the task, before persist, when its result is over the payload limit.
+
+    temporalio checks a result's encoded size against the server's limit only
+    when the activity completes, after persist has uploaded the result's
+    ephemeral FileReferences. A result it refuses is never recorded, so those
+    uploads would stay in the store named by no result (FND-5737). Checking
+    first prevents the upload rather than adding a delete path for it.
+
+    The result is encoded with the SDK's data converter, the one the worker
+    uses, and compared against the limit less the room persist needs to add
+    each ref's storage paths.
+
+    Raises:
+        ApplicationError: Of type ``PayloadsTooLarge``, non-retryable, as
+            temporalio's own check raises it: the same task on the same input
+            returns the same oversized result.
+    """
+    from application_sdk.execution._temporal.converter import (  # noqa: PLC0415 — circular: converter imports app modules that import execution
+        create_data_converter,
+    )
+    from application_sdk.execution.errors import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
+        ApplicationError,
+    )
+    from application_sdk.execution.retry import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules
+        _PAYLOADS_TOO_LARGE_TYPE,
+    )
+
+    payloads = create_data_converter().payload_converter.to_payloads([result])
+    size = sum(payload.ByteSize() for payload in payloads)
+    growth = refs_to_persist * (
+        2 * (len(output_path or "") + _PERSISTED_KEY_TAIL_BYTES)
+        + _PERSISTED_FIELDS_BYTES
+    )
+    limit = await _payload_error_limit()
+    if size + growth <= limit:
+        return
+    raise ApplicationError(
+        f"Task result is {size} bytes, and {growth} more once its "
+        f"{refs_to_persist} FileReference(s) are persisted, over Temporal's "
+        f"payload limit of {limit} bytes. Nothing was uploaded. Return large "
+        "data as a FileReference rather than inline in the result.",
+        type=_PAYLOADS_TOO_LARGE_TYPE,
+        non_retryable=True,
+    )
+
+
 @dataclasses.dataclass
 class TaskContext:
     """Context passed to task execution.
@@ -532,6 +646,7 @@ def create_activity_from_task(
                     )
 
                 from application_sdk.storage.file_ref_sync import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
+                    _find_file_refs,
                     has_refs_to_materialize,
                     has_refs_to_persist,
                     materialize_file_refs,
@@ -619,15 +734,24 @@ def create_activity_from_task(
                             exc_info=True,
                         )
                         output_path = None
+
+                    # Same reasoning for the size limit temporalio enforces at
+                    # completion: a result over it is never recorded either
+                    # (FND-5737).
+                    await _ensure_result_fits_payload_limit(
+                        result,
+                        refs_to_persist=sum(
+                            1
+                            for ref in _find_file_refs(result)
+                            if ref.local_path is not None and not ref.is_durable
+                        ),
+                        output_path=output_path,
+                    )
                     result = await persist_file_refs(
                         store, result, output_path=output_path
                     )
 
                 # Track all FileReference local paths for on_complete() cleanup.
-                from application_sdk.storage.file_ref_sync import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
-                    _find_file_refs,
-                )
-
                 all_refs = _find_file_refs(input_data) + _find_file_refs(result)
                 if all_refs:
                     _track_file_refs(_state_run_key(context), *all_refs)
