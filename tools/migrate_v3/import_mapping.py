@@ -285,9 +285,9 @@ SYMBOL_MAP: dict[tuple[str, str], RewriteTarget] = {
         "get_workflow_run_id",
         structural=True,
         note=(
-            "get_workflow_run_id has no public v3 import. Read input.workflow_id "
-            "from the task's typed Input contract for run-scoped paths, and "
-            "remove this import."
+            "get_workflow_run_id has no public v3 import. Read the run ID from "
+            "self.run_id (or self.context.run_id) inside the App, not "
+            "input.workflow_id, which is shared across runs. Remove this import."
         ),
     ),
     # ── Atlan clients ──────────────────────────────────────────────────────

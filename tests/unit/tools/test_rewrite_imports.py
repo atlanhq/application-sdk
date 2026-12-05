@@ -187,13 +187,21 @@ class TestStructuralImports:
         assert "from application_sdk.execution import get_object_store_prefix" in out
         assert "_temporal" not in out
 
-    @pytest.mark.parametrize("name", ["get_workflow_id", "get_workflow_run_id"])
-    def test_workflow_id_getters_get_todo_not_private_import(self, name):
+    @pytest.mark.parametrize(
+        ("name", "replacement"),
+        [
+            ("get_workflow_id", "input.workflow_id"),
+            ("get_workflow_run_id", "self.run_id"),
+        ],
+    )
+    def test_workflow_id_getters_get_todo_not_private_import(self, name, replacement):
         src = f"from application_sdk.activities.common.utils import {name}"
         out, _ = rewrite(src)
         assert "_temporal" not in out
-        assert "# TODO(upgrade-v3):" in out
-        assert "input.workflow_id" in out
+        todo = next(
+            line for line in out.splitlines() if line.startswith("# TODO(upgrade-v3):")
+        )
+        assert replacement in todo
 
     def test_lock_management_does_not_land_on_private_module(self):
         src = "from application_sdk.activities.lock_management import acquire_distributed_lock"
