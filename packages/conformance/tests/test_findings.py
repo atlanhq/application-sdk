@@ -121,6 +121,11 @@ def test_pkl_comment_only_directive_suppresses_next_line() -> None:
     assert _pkl_suppressed(src, "K001", 2) is True
 
 
+def test_pkl_directive_does_not_reach_two_lines_down() -> None:
+    src = '// conformance: ignore[K001] reason\namends "x.pkl"\nfoo = 1\n'
+    assert _pkl_suppressed(src, "K001", 3) is False
+
+
 def test_pkl_directive_suppresses_only_named_rules() -> None:
     src = 'amends "x.pkl" // conformance: ignore[K001] reason\n'
     assert _pkl_suppressed(src, "K002", 1) is False
