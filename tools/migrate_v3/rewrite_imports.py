@@ -8,9 +8,11 @@ What it handles
 ---------------
 - ``from X import Y``                   → rewrites module + symbol
 - ``from X import Y as Z``              → rewrites module + symbol, keeps alias
-- ``from X import Y, Z``                → rewrites each symbol; splits into
-                                          separate lines if they map to
-                                          different new modules
+- ``from X import Y, Z``                → rewrites each symbol; when they
+                                          map to different new modules,
+                                          emits one import per module, each
+                                          with its own TODO, keeping every
+                                          name and its comments
 - ``from X import *``                   → rewrites module path only
 - Imports with ``structural=True``      → adds a ``# TODO(upgrade-v3)``
                                           comment on the preceding line
@@ -160,6 +162,13 @@ def _removed_module_todo(modules: Sequence[str]) -> str:
     return "removed in v3, import what you use from v3: " + ", ".join(described)
 
 
+def _todo_comment_text(note: str) -> str:
+    """The ``# TODO(upgrade-v3)`` comment for *note*, cut to stay on one line."""
+    if len(note) > 120:
+        note = note[:117] + "..."
+    return f"# TODO(upgrade-v3): {note}"
+
+
 def _code(node: cst.CSTNode) -> str:
     """The source text libcst emits for *node*."""
     return cst.Module(body=[]).code_for_node(node)
@@ -306,6 +315,11 @@ class V3ImportRewriter(cst.CSTTransformer):
         # The updated aliases of the ImportFrom being rewritten whose original
         # is in _planned_aliases (libcst may rebuild the alias nodes).
         self._current_planned: set[cst.ImportAlias] = set()
+        # Set by leave_ImportFrom when one import splits into one per target
+        # module: the TODO note (or None) of each import after the first, in
+        # order. Read (and cleared) by leave_SimpleStatementLine, which puts
+        # each split import on a line of its own under its own TODO.
+        self._pending_split_notes: list[str | None] | None = None
 
     # ------------------------------------------------------------------
     # Module / Name visitors — rename the uses of a pure rename
@@ -355,7 +369,7 @@ class V3ImportRewriter(cst.CSTTransformer):
         self,
         original_node: cst.ImportFrom,
         updated_node: cst.ImportFrom,
-    ) -> cst.ImportFrom:
+    ) -> cst.ImportFrom | cst.FlattenSentinel[cst.ImportFrom]:
         if updated_node.relative:
             return updated_node
         old_module = _module_to_str(updated_node.module)
@@ -429,7 +443,9 @@ class V3ImportRewriter(cst.CSTTransformer):
             # All symbols land in the same new module — single import line.
             new_module_str = next(iter(by_module))
             changes_before = len(self.changes)
-            new_aliases = self._build_aliases(resolved)
+            new_aliases = self._build_aliases(
+                resolved, parenthesized=updated_node.lpar is not None
+            )
             if any_structural:
                 notes = [t.note for _, _, t in resolved if t.structural and t.note]
                 self._pending_todo = (
@@ -453,27 +469,33 @@ class V3ImportRewriter(cst.CSTTransformer):
             self._log_changes(old_module, new_module_str, resolved)
             return rewritten
 
-        # Multiple target modules — add a TODO and rewrite per-module.
-        # libcst can only return one node from leave_ImportFrom, so we rewrite
-        # for the first group and log a TODO asking the developer to split.
-        first_module = next(iter(by_module))
-        first_group = by_module[first_module]
-        new_aliases = self._build_aliases(first_group)
-        self._log_changes(old_module, first_module, first_group)
-
-        remaining = [
-            f"{t.new_module}.{t.new_symbol or a.name.value if isinstance(a.name, cst.Name) else '?'}"
-            for group in list(by_module.values())[1:]
-            for a, _, t in group
-        ]
-        self._pending_todo = (
-            "Split this import — the following symbols need separate import lines: "
-            + ", ".join(remaining)
-        )
-        return updated_node.with_changes(
-            module=_str_to_module(first_module),
-            names=new_aliases,
-        )
+        # Multiple target modules: one import per module, in the order each
+        # module first appears, so every name stays bound. Each keeps the
+        # original's parentheses and its aliases' comments;
+        # leave_SimpleStatementLine puts each on its own line with its TODO.
+        imports: list[cst.ImportFrom] = []
+        notes: list[str | None] = []
+        for new_module_str, group in by_module.items():
+            group_notes = [t.note for _, _, t in group if t.structural and t.note]
+            if group_notes:
+                notes.append(group_notes[0])
+            elif any(t.structural for _, _, t in group):
+                notes.append("manual structural refactoring required")
+            else:
+                notes.append(None)
+            imports.append(
+                updated_node.with_changes(
+                    module=_str_to_module(new_module_str),
+                    names=self._build_aliases(
+                        group, parenthesized=updated_node.lpar is not None
+                    ),
+                    semicolon=cst.MaybeSentinel.DEFAULT,
+                )
+            )
+            self._log_changes(old_module, new_module_str, group)
+        self._pending_todo = notes[0]
+        self._pending_split_notes = notes[1:]
+        return cst.FlattenSentinel(imports)
 
     # ------------------------------------------------------------------
     # SimpleStatementLine visitor — attaches TODO comments
@@ -483,16 +505,21 @@ class V3ImportRewriter(cst.CSTTransformer):
         self,
         original_node: cst.SimpleStatementLine,
         updated_node: cst.SimpleStatementLine,
-    ) -> cst.SimpleStatementLine:
+    ) -> cst.SimpleStatementLine | cst.FlattenSentinel[cst.SimpleStatementLine]:
         todo, self._pending_todo = self._pending_todo, None
         todo_change, self._pending_todo_change = self._pending_todo_change, None
         removed, self._pending_removed = self._pending_removed, []
+        split_notes, self._pending_split_notes = self._pending_split_notes, None
+        # A split import that shares its line with other statements
+        # (``from x import a, b; f()``) stays on that line, joined by ``;``:
+        # every one of its TODO notes goes above the line.
+        own_line_split = split_notes is not None and len(original_node.body) == 1
+        notes = [todo] if todo is not None else []
+        if split_notes is not None and not own_line_split:
+            notes += [note for note in split_notes if note is not None]
         new_comments: list[cst.EmptyLine] = []
-        if todo is not None:
-            # Truncate long notes so the comment stays readable on one line.
-            if len(todo) > 120:
-                todo = todo[:117] + "..."
-            comment_text = f"# TODO(upgrade-v3): {todo}"
+        for note in dict.fromkeys(notes):
+            comment_text = _todo_comment_text(note)
             if not self._has_comment(original_node, updated_node, comment_text):
                 new_comments.append(
                     cst.EmptyLine(indent=True, comment=cst.Comment(comment_text))
@@ -510,12 +537,69 @@ class V3ImportRewriter(cst.CSTTransformer):
                 self.changes.append(
                     f"  {', '.join(removed)} [removed module, TODO added]"
                 )
-        if not new_comments:
-            return updated_node
         # Append after any existing leading blank lines so the comment sits
         # immediately above the import.
         new_leading = list(updated_node.leading_lines) + new_comments
+        if own_line_split:
+            assert split_notes is not None  # narrowed by own_line_split
+            return self._split_lines(updated_node, new_leading, split_notes)
+        if not new_comments:
+            return updated_node
         return updated_node.with_changes(leading_lines=new_leading)
+
+    def leave_SimpleStatementSuite(
+        self,
+        original_node: cst.SimpleStatementSuite,
+        updated_node: cst.SimpleStatementSuite,
+    ) -> cst.BaseSuite:
+        """Give a one-line suite (``def f(): from x import a``) its TODOs.
+
+        A TODO comment cannot sit inside a one-line suite, so a suite whose
+        imports queued one becomes an indented block, handled as a statement
+        line. Without this the queued TODO would land above whichever
+        statement line is visited next.
+        """
+        if (
+            self._pending_todo is None
+            and self._pending_todo_change is None
+            and not self._pending_removed
+            and self._pending_split_notes is None
+        ):
+            return updated_node
+        lines = self.leave_SimpleStatementLine(
+            cst.SimpleStatementLine(body=original_node.body),
+            cst.SimpleStatementLine(body=updated_node.body),
+        )
+        body = list(lines.nodes) if isinstance(lines, cst.FlattenSentinel) else [lines]
+        return cst.IndentedBlock(body=body, header=updated_node.trailing_whitespace)
+
+    @staticmethod
+    def _split_lines(
+        line: cst.SimpleStatementLine,
+        first_leading: list[cst.EmptyLine],
+        later_notes: list[str | None],
+    ) -> cst.FlattenSentinel[cst.SimpleStatementLine]:
+        """One line per import of a split *line*, each under its own TODO.
+
+        The first line keeps *line*'s leading lines (*first_leading*); every
+        line keeps its trailing comment, so a pragma such as ``# noqa`` still
+        applies to each import.
+        """
+        statements = list(line.body)
+        assert len(statements) == len(later_notes) + 1  # one per target module
+        lines = [line.with_changes(body=[statements[0]], leading_lines=first_leading)]
+        for statement, note in zip(statements[1:], later_notes):
+            leading = (
+                [
+                    cst.EmptyLine(
+                        indent=True, comment=cst.Comment(_todo_comment_text(note))
+                    )
+                ]
+                if note is not None
+                else []
+            )
+            lines.append(line.with_changes(body=[statement], leading_lines=leading))
+        return cst.FlattenSentinel(lines)
 
     # ------------------------------------------------------------------
     # Private helpers
@@ -541,12 +625,16 @@ class V3ImportRewriter(cst.CSTTransformer):
     def _build_aliases(
         self,
         group: list[tuple[cst.ImportAlias, str, RewriteTarget]],
+        *,
+        parenthesized: bool,
     ) -> list[cst.ImportAlias]:
         """Rebuild the ImportAlias list with updated symbol names.
 
         A pure rename whose uses were not renamed in place keeps the old name
         bound with ``import New as Old``. Aliases that end up binding the same
-        name to the same symbol are dropped after the first.
+        name to the same symbol are dropped after the first. The last alias
+        keeps its trailing comma only in a *parenthesized* import where the
+        comma ends a line, so a comment after it (``B,  # keep me``) stays.
         """
         new_aliases: list[cst.ImportAlias] = []
         seen: set[tuple[str, str | None]] = set()
@@ -582,11 +670,31 @@ class V3ImportRewriter(cst.CSTTransformer):
             )
 
         # Preserve comma/whitespace from the original; strip the trailing comma
-        # on the last alias (it may have been dropped as a duplicate).
+        # on the last alias (it may have been dropped as a duplicate, or split
+        # into another import) unless it ends a line inside parentheses.
         if new_aliases:
-            new_aliases[-1] = new_aliases[-1].with_changes(
-                comma=cst.MaybeSentinel.DEFAULT
+            comma = new_aliases[-1].comma
+            keeps_line = (
+                parenthesized
+                and isinstance(comma, cst.Comma)
+                and isinstance(comma.whitespace_after, cst.ParenthesizedWhitespace)
             )
+            if keeps_line:
+                assert isinstance(comma, cst.Comma)  # narrowed by keeps_line
+                assert isinstance(comma.whitespace_after, cst.ParenthesizedWhitespace)
+                # The comma may have ended a line inside the group; its
+                # last_line then indents the next alias, not the ``)``.
+                new_aliases[-1] = new_aliases[-1].with_changes(
+                    comma=comma.with_changes(
+                        whitespace_after=comma.whitespace_after.with_changes(
+                            last_line=cst.SimpleWhitespace("")
+                        )
+                    )
+                )
+            else:
+                new_aliases[-1] = new_aliases[-1].with_changes(
+                    comma=cst.MaybeSentinel.DEFAULT
+                )
         return new_aliases
 
     def _log_changes(
