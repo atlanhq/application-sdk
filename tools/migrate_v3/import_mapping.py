@@ -241,6 +241,55 @@ SYMBOL_MAP: dict[tuple[str, str], RewriteTarget] = {
             "Remove this import and the decorator. See migration guide Step 11."
         ),
     ),
+    (
+        "application_sdk.activities.common.utils",
+        "send_periodic_heartbeat_sync",
+    ): RewriteTarget(
+        "application_sdk.app",
+        "task",
+        structural=True,
+        note=(
+            "send_periodic_heartbeat_sync is removed — heartbeating is built into "
+            "@task(auto_heartbeat_seconds=...). Remove this import and its calls. "
+            "See migration guide Step 11."
+        ),
+    ),
+    # ── Activity utils (public re-exports in application_sdk.execution) ────
+    ("application_sdk.activities.common.utils", "build_output_path"): RewriteTarget(
+        "application_sdk.execution",
+        "build_output_path",
+    ),
+    (
+        "application_sdk.activities.common.utils",
+        "get_object_store_prefix",
+    ): RewriteTarget(
+        "application_sdk.execution",
+        "get_object_store_prefix",
+    ),
+    # No public successor: the SDK keeps these private. Keep the name so the
+    # ImportError surfaces alongside the TODO.
+    ("application_sdk.activities.common.utils", "get_workflow_id"): RewriteTarget(
+        "application_sdk.execution",
+        "get_workflow_id",
+        structural=True,
+        note=(
+            "get_workflow_id has no public v3 import. Read input.workflow_id from "
+            "the task's typed Input contract instead, and remove this import."
+        ),
+    ),
+    (
+        "application_sdk.activities.common.utils",
+        "get_workflow_run_id",
+    ): RewriteTarget(
+        "application_sdk.execution",
+        "get_workflow_run_id",
+        structural=True,
+        note=(
+            "get_workflow_run_id has no public v3 import. Read the run ID from "
+            "self.run_id (or self.context.run_id) inside the App, not "
+            "input.workflow_id, which is shared across runs. Remove this import."
+        ),
+    ),
     # ── Atlan clients ──────────────────────────────────────────────────────
     ("application_sdk.clients.atlan", "get_async_client"): RewriteTarget(
         "application_sdk.credentials.atlan_client",
@@ -375,12 +424,13 @@ MODULE_MAP: dict[str, tuple[str, bool, str]] = {
         "",
     ),
     "application_sdk.activities.common.utils": (
-        "application_sdk.execution._temporal.activity_utils",
+        "application_sdk.execution",
         True,
-        "auto_heartbeater removed — heartbeating built into @task. See migration guide Step 11.",
+        "application_sdk.execution re-exports build_output_path and "
+        "get_object_store_prefix only. See the v3 upgrade guide, Activities table.",
     ),
     "application_sdk.activities.lock_management": (
-        "application_sdk.execution._temporal.lock_activities",
+        "application_sdk.execution",
         True,
         "Remove this import — v3 does not wire distributed locks: create_worker never registers these activities, and they are deprecated (removed in v4.0.0).",
     ),

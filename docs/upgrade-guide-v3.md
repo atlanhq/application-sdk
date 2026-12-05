@@ -1579,7 +1579,7 @@ All of the following were removed in v3.0.0. They no longer exist — importing 
 | `application_sdk.activities.ActivitiesInterface` | `application_sdk.app.App` with `@task` |
 | `application_sdk.activities.common.models.ActivityStatistics` | `application_sdk.common.models.TaskStatistics` |
 | `application_sdk.activities.common.models.ActivityResult` | `application_sdk.common.models.TaskResult` (itself deprecated, removed in v4.0) |
-| `application_sdk.activities.common.utils` | `application_sdk.execution` (`build_output_path`, `get_object_store_prefix` are re-exported; direct activity internals should be accessed via `Input.workflow_id` instead) |
+| `application_sdk.activities.common.utils` | `application_sdk.execution` re-exports `build_output_path` and `get_object_store_prefix`. `get_workflow_id` and `get_workflow_run_id` have no public import: read `input.workflow_id` from the task's `Input` for the workflow ID, and `self.run_id` inside the App for the run ID (they differ across runs of one workflow). `auto_heartbeater` and `send_periodic_heartbeat_sync` are removed: heartbeating is built into `@task` |
 | `application_sdk.activities.metadata_extraction.base` | `application_sdk.app.App` (non-SQL source); `application_sdk.templates.SqlApp` (SQL source) |
 | `application_sdk.activities.metadata_extraction.sql` | `application_sdk.templates.SqlApp` |
 | `application_sdk.activities.metadata_extraction.incremental` | `application_sdk.templates.SqlApp` (custom `run()`) |
