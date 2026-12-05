@@ -62,10 +62,11 @@ def test_preset_keeps_recommended_ignores_and_requirements() -> None:
         assert path in effective, path
 
 
-def test_repo_keeps_tests_and_requirements_ignores() -> None:
+def test_repo_keeps_recommended_ignores_and_requirements() -> None:
+    # A repo override replaces the preset's list, so it must restate all of it.
     effective = _repo_effective()
-    assert "**/tests/**" in effective
-    assert "requirements.txt" in effective
+    for path in [*_RECOMMENDED_IGNORE_PATHS, "requirements.txt"]:
+        assert path in effective, path
 
 
 def test_repo_still_ignores_contract_toolkit_examples() -> None:
