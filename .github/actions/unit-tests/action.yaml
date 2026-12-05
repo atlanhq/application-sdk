@@ -60,15 +60,9 @@ runs:
     # Paired with "Check tests wrote nothing into the checkout" below (FND-4237).
     # Also empties the temp dir the tests run with, so the check can fail on
     # anything a test leaves outside tmp_path there (FND-5664).
-    #
-    # Through `uv run --frozen`, the same sync the test step does: on a venv
-    # cache hit setup-deps skips `uv sync`, so the first `uv run` reinstalls
-    # the editable SDK, and hatch's force-include copies components/ into
-    # site-packages. Run after the snapshot, that reinstall made a file a PR
-    # adds to components/ read as a test write (FND-5714).
     - name: Snapshot the checkout before tests
       shell: bash
-      run: uv run --frozen python .github/scripts/check_test_write_hygiene.py snapshot "${RUNNER_TEMP}/pre-test-git-status.txt" --tmpdir "${RUNNER_TEMP}/unit-test-tmpdir"
+      run: python .github/scripts/check_test_write_hygiene.py snapshot "${RUNNER_TEMP}/pre-test-git-status.txt" --tmpdir "${RUNNER_TEMP}/unit-test-tmpdir"
 
     - name: Run Unit Tests
       shell: bash
