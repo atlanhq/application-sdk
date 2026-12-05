@@ -107,6 +107,22 @@ class _Scope:
     def _bind(self, target: ast.expr, value: ast.expr) -> None:
         if isinstance(target, ast.Name):
             self.bindings.setdefault(target.id, []).append(value)
+        elif isinstance(target, ast.Starred):
+            self._bind(target.value, value)
+        elif isinstance(target, (ast.Tuple, ast.List)):
+            # ``a, b = ("x", y)``: pair element-wise when the shapes line up.
+            # Otherwise (``a, b = pair``, starred targets, loop tuples) bind
+            # every name to the whole value: ``_is_fixed`` then calls a name
+            # fixed when any element of that value is, which over-reports
+            # rather than letting a fixed key through.
+            elts = value.elts if isinstance(value, (ast.Tuple, ast.List)) else None
+            paired = (
+                elts is not None
+                and len(elts) == len(target.elts)
+                and not any(isinstance(e, ast.Starred) for e in target.elts + elts)
+            )
+            for i, sub in enumerate(target.elts):
+                self._bind(sub, elts[i] if paired and elts else value)
 
     def _bind_loop(self, target: ast.expr, iterable: ast.expr) -> None:
         # ``for k in (a, b)`` / ``for k in KEYS``: bind k to the iterable;
@@ -265,6 +281,28 @@ async def t(cs):
     name = "x.bin"
     await ops.delete(f"{PREFIX}/{name}", store=cs.store)
 """,
+    "single_tuple_unpack": """
+async def t(store):
+    key, = ("integ/fixed",)
+    await ops.delete(key, store=store)
+""",
+    "paired_unpack": """
+async def t(store, run):
+    key, other = "integ/fixed", f"integ/{run}"
+    await ops.delete(key, store=store)
+""",
+    "starred_unpack": """
+async def t(store):
+    first, *rest = ["integ/a.bin", "integ/b.bin"]
+    for k in rest:
+        await ops.delete(k, store=store)
+""",
+    "unpack_from_name": """
+PAIR = ("integ/a.bin", "integ/b.bin")
+async def t(store):
+    a, b = PAIR
+    await ops.delete(b, store=store)
+""",
     "loop_over_module_list": """
 KEYS = ["integ/a.bin", "integ/b.bin"]
 async def t(store):
@@ -296,6 +334,11 @@ async def t(cs, src):
 async def t(store, tag):
     for key in await _list_keys(store, tag):
         await ops.delete(key, store=store)
+""",
+    "paired_unpack_dynamic_side": """
+async def t(store, run):
+    label, key = "integ/fixed", f"integ/{uuid.uuid4().hex}"
+    await ops.delete(key, store=store)
 """,
     "key_from_helper": """
 def _run_tag(p):
