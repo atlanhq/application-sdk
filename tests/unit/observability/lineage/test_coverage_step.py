@@ -13,9 +13,7 @@ from application_sdk.observability.lineage import (
     CoverageRecorder,
     CoverageSpec,
     CustomSqlParserFailure,
-    FieldRule,
     NoOpCoverageRecorder,
-    ReasonRegistry,
     UpstreamIdentityTooSparse,
     components_hash,
     create_recorder,
@@ -27,119 +25,17 @@ from application_sdk.observability.lineage.run import (
     REFS_FILE,
     SUMMARY_FILE,
 )
-
-CONN = "default/bi/1"
-REGISTRY = ReasonRegistry()
-SPEC = CoverageSpec(
-    app_name="bi",
-    assets=(
-        AssetRule("BiDataset", keep_attributes=("kind", "absent")),
-        AssetRule("BiReport"),
-        AssetRule("BiBook"),
-    ),
-    fields=(
-        FieldRule("BiField"),
-        FieldRule("BiMeasure", parent_attributes=("report",)),
-    ),
-    sql_connectors=frozenset({"snowflake"}),
-    generic_connectors=frozenset({"odbc"}),
+from tests.unit.observability.lineage._step_support import (
+    CONN,
+    REGISTRY,
+    SPEC,
+    entity,
+    link,
+    process,
+    ref,
+    rows,
+    write,
 )
-
-
-def entity(type_name: str, name: str, **attributes) -> dict:
-    return {
-        "typeName": type_name,
-        "attributes": {"qualifiedName": f"{CONN}/{name}", "name": name, **attributes},
-    }
-
-
-def ref(connector: str = "snowflake", table: str = "T", schema: str = "S") -> dict:
-    return {
-        "typeName": "Table",
-        "attributes": {
-            "arsIdentity": {
-                "components": {
-                    "connectorType": connector,
-                    "databaseName": "DB",
-                    "schemaName": schema,
-                    "name": table,
-                },
-                "matchTypeNames": ["Table"],
-                "noMatchAction": "drop",
-            }
-        },
-        "uniqueAttributes": {"qualifiedName": f"{CONN}/unknown/{table}"},
-    }
-
-
-def link(name: str) -> dict:
-    return {"typeName": "X", "uniqueAttributes": {"qualifiedName": f"{CONN}/{name}"}}
-
-
-def process(name: str, output: str, inputs: list, column: bool = False) -> dict:
-    return {
-        "typeName": "ColumnProcess" if column else "Process",
-        "attributes": {
-            "qualifiedName": f"{CONN}/{name}",
-            "inputs": inputs,
-            "outputs": [link(output)],
-        },
-    }
-
-
-def write(path: Path, records: list) -> str:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("".join(json.dumps(r) + "\n" for r in records))
-    return str(path)
-
-
-@pytest.fixture
-def run_files(tmp_path: Path) -> list[str]:
-    assets = [
-        entity("BiDataset", "pending", kind="extract"),
-        entity("BiDataset", "internal", book=link("book")),
-        entity("BiBook", "book"),
-        entity("BiBook", "empty-book"),
-        entity("BiDataset", "nothing"),
-        entity("BiDataset", "why"),
-        entity("BiDataset", "generic"),
-        entity("BiDataset", "file"),
-        entity("BiDataset", "system"),
-        entity("BiDataset", "fallback"),
-        entity("BiDataset", "sparse"),
-        entity("BiReport", "report", dataset={"uniqueAttributes": {}}),
-        entity("BiReport", "linked"),
-        entity("BiFolder", "ignored"),
-        entity("BiField", "pending/f1"),
-        entity("BiField", "pending/f2"),
-        entity("BiField", "pending/f3"),
-        entity("BiMeasure", "m1", report=link("linked")),
-    ]
-    relationships = [entity("BiReport", "linked", dataset=link("pending"))]
-    processes = [
-        process("p1", "pending", [ref(table="A"), ref(table="B")]),
-        process("p2", "internal", [link("pending")]),
-        process("p3", "generic", [ref("odbc")]),
-        process("p4", "file", [ref("excel")]),
-        process("p5", "system", [ref(schema="information_schema")]),
-        process("p6", "fallback", [ref(table="FALLBACK")]),
-        process("p7", "sparse", [ref(table="C")]),
-        process("c1", "pending/f1", [ref(table="A")], column=True),
-        process("c2", "pending/f2", [link("x")], column=True),
-        process("c3", "m1", [link("pending/f1")], column=True),
-        process("p9", "ignored", [ref()]),
-    ]
-    files = [
-        write(tmp_path / "t" / "assets" / "result-0.json", assets),
-        write(tmp_path / "t" / "rel" / "result-0.json", relationships),
-        write(tmp_path / "t" / "resolvable" / "processes-0.json", processes),
-    ]
-    return files
-
-
-def rows(out: Path) -> dict[str, dict]:
-    lines = (out / ASSETS_FILE).read_text().splitlines()
-    return {json.loads(x)["name"]: json.loads(x) for x in lines}
 
 
 def test_rows_come_from_the_output_and_the_recorder(run_files, tmp_path):
@@ -532,6 +428,43 @@ def test_connector_sets_are_compared_case_insensitively(tmp_path):
     assert row["reasonCode"] == "GENERIC_CONNECTION_TYPE"
     row, _ = one_asset(tmp_path / "c", [process("p", "d", [ref(schema="SYS")])], spec)
     assert row["verdict"] == "VALID_NONE"
+
+
+@pytest.mark.parametrize(
+    "connector, verdict, reason, resolvable",
+    [
+        # Any one connector that can resolve keeps the ref resolvable.
+        ("synapse|snowflake", "PENDING", None, 1),
+        (" Snowflake | synapse ", "PENDING", None, 1),
+        ("odbc|snowflake", "PENDING", None, 1),
+        # None can: the asset reads as its connectors do.
+        ("excel|csv", "VALID_NONE", "NON_SQL_SOURCE", 0),
+        ("odbc|ODBC", "MISSING", "GENERIC_CONNECTION_TYPE", 0),
+        ("odbc|excel", "VALID_NONE", "NON_SQL_SOURCE", 0),
+        ("|", "VALID_NONE", "NON_SQL_SOURCE", 0),
+    ],
+)
+def test_a_ref_that_names_several_connectors_resolves_if_any_can(
+    connector, verdict, reason, resolvable, tmp_path
+):
+    row, _ = one_asset(tmp_path, [process("p", "d", [ref(connector)])])
+    assert (row["verdict"], row["reasonCode"], row["resolvableRefCount"]) == (
+        verdict,
+        reason,
+        resolvable,
+    )
+    # The row keeps the connector as the app wrote it.
+    assert row["refConnectors"] == [connector.lower()]
+
+
+def test_several_connectors_with_no_sql_list_resolve_unless_all_are_generic(tmp_path):
+    spec = CoverageSpec(
+        app_name="bi", assets=SPEC.assets, generic_connectors=frozenset({"odbc"})
+    )
+    row, _ = one_asset(tmp_path / "a", [process("p", "d", [ref("odbc|mssql")])], spec)
+    assert (row["verdict"], row["resolvableRefCount"]) == ("PENDING", 1)
+    row, _ = one_asset(tmp_path / "b", [process("p", "d", [ref("odbc|odbc")])], spec)
+    assert row["reasonCode"] == "GENERIC_CONNECTION_TYPE"
 
 
 def test_a_generic_connector_never_resolves_even_with_no_sql_list(tmp_path):
