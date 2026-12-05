@@ -83,3 +83,57 @@ def test_wheel_shipped_components_share_the_default_roots(
     doc = yaml.safe_load((_REPO_ROOT / "components" / filename).read_text())
     meta = {m["name"]: m["value"] for m in doc["spec"]["metadata"]}
     assert meta["rootPath"] == default_root
+
+
+# The shipped set uses SQLite so local state survives a restart
+# (components/README.md); only the state store's type may differ.
+_TYPE_EXEMPT_COMPONENTS = frozenset({"statestore"})
+
+# Generated components deliberately absent from the shipped set. components/
+# ships in the wheel and apps copy it into their images, so adding a component
+# there changes what every app ships; components/README.md says why each one
+# is left out.
+_NOT_SHIPPED_COMPONENTS = frozenset({"secretstore"})
+
+
+def _components_by_name(texts: list[str]) -> dict[str, str]:
+    """Map each Dapr Component's ``metadata.name`` to its ``spec.type``."""
+    by_name: dict[str, str] = {}
+    for text in texts:
+        doc = yaml.safe_load(text)
+        if doc.get("kind") == "Component":
+            by_name[doc["metadata"]["name"]] = doc["spec"]["type"]
+    return by_name
+
+
+def test_wheel_shipped_components_match_the_generated_set() -> None:
+    # components/ ships in the wheel and consumer apps copy it; `poe start-dapr`
+    # runs daprd against it. A component the generated set has and this set
+    # lacks makes a lookup that works in CI and the embedded runtime fail under
+    # the shipped set, so every gap must be a listed, documented exemption.
+    # A component only this set has is the same divergence the other way, and
+    # it lands in every app that copies the folder, so it fails too.
+    # Compare by component name: filenames differ between the two sets.
+    shipped = _components_by_name(
+        [
+            path.read_text(encoding="utf-8")
+            for path in sorted((_REPO_ROOT / "components").glob("*.yaml"))
+        ]
+    )
+    rendered = render_components(objectstore_root="/o", eventstore_root="/e")
+    generated = _components_by_name(list(rendered.values()))
+
+    stale = sorted(_NOT_SHIPPED_COMPONENTS - (set(generated) - set(shipped)))
+    assert not stale, f"exempted but shipped, or no longer generated: {stale}"
+    missing = sorted(set(generated) - set(shipped) - _NOT_SHIPPED_COMPONENTS)
+    assert not missing, f"components/ lacks generated components: {missing}"
+    extra = sorted(set(shipped) - set(generated))
+    assert not extra, f"components/ ships components the SDK never generates: {extra}"
+    mismatched = {
+        name: (shipped[name], kind)
+        for name, kind in generated.items()
+        if name in shipped
+        and name not in _TYPE_EXEMPT_COMPONENTS
+        and shipped[name] != kind
+    }
+    assert not mismatched, f"shipped vs generated type differs: {mismatched}"
