@@ -13,7 +13,15 @@ from pathlib import Path
 import libcst as cst
 import pytest
 
-from tools.migrate_v3.rewrite_imports import V3ImportRewriter, rewrite_internal_imports
+from tools.migrate_v3.import_mapping import MODULE_MAP, SYMBOL_MAP
+from tools.migrate_v3.rewrite_imports import (
+    UnrewritableFileError,
+    V3ImportRewriter,
+    main,
+    rewrite_file,
+    rewrite_internal_imports,
+    rewrite_path,
+)
 
 # ---------------------------------------------------------------------------
 # Helper
@@ -308,7 +316,7 @@ class TestInternalImportRewriter:
         f = tmp_path / "test.py"
         f.write_text(src, encoding="utf-8")
         mapping = {"app.activities.foo": "app.foo"}
-        results = rewrite_internal_imports(tmp_path, mapping)
+        results = rewrite_internal_imports(tmp_path, mapping).changes
         assert results == {}
         assert f.read_text(encoding="utf-8") == src
 
@@ -317,14 +325,14 @@ class TestInternalImportRewriter:
         for i in range(3):
             f = tmp_path / f"test_{i}.py"
             f.write_text(f"from app.activities.foo import Foo{i}\n", encoding="utf-8")
-        results = rewrite_internal_imports(tmp_path, mapping)
+        results = rewrite_internal_imports(tmp_path, mapping).changes
         assert len(results) == 3
 
     def test_empty_mapping_changes_nothing(self, tmp_path: Path) -> None:
         src = "from app.activities.foo import Foo\n"
         f = tmp_path / "test.py"
         f.write_text(src, encoding="utf-8")
-        results = rewrite_internal_imports(tmp_path, {})
+        results = rewrite_internal_imports(tmp_path, {}).changes
         assert results == {}
         assert f.read_text(encoding="utf-8") == src
 
@@ -333,7 +341,7 @@ class TestInternalImportRewriter:
         f = tmp_path / "test.py"
         f.write_text(src, encoding="utf-8")
         mapping = {"app.activities.foo": "app.foo"}
-        results = rewrite_internal_imports(tmp_path, mapping)
+        results = rewrite_internal_imports(tmp_path, mapping).changes
         assert f in results
         assert any("app.activities.foo" in c for c in results[f])
         assert any("app.foo" in c for c in results[f])
@@ -352,7 +360,7 @@ class TestInternalImportRewriter:
         f = tmp_path / "test.py"
         f.write_text(src, encoding="utf-8")
         mapping = {"app.activities.bar": "app.bar"}
-        results = rewrite_internal_imports(f, mapping)
+        results = rewrite_internal_imports(f, mapping).changes
         assert f in results
         assert "from app.bar import BarClass" in f.read_text(encoding="utf-8")
 
@@ -377,7 +385,7 @@ class TestRewritePathSkipsVirtualenv:
         from tools.migrate_v3.rewrite_imports import rewrite_path
 
         app_file, venv_file = self._app(tmp_path)
-        changed = rewrite_path(tmp_path, dry_run=True)
+        changed = rewrite_path(tmp_path, dry_run=True).changes
         assert app_file in changed  # control: the app's own v2 import is seen
         assert not [p for p in changed if ".venv" in p.relative_to(tmp_path).parts]
 
@@ -396,7 +404,7 @@ class TestRewritePathSkipsVirtualenv:
             p.write_text("from app.activities.foo import bar\n", encoding="utf-8")
         changed = rewrite_internal_imports(
             tmp_path, {"app.activities.foo": "app.foo"}, dry_run=True
-        )
+        ).changes
         assert list(changed) == [app_file]
 
 
@@ -700,3 +708,152 @@ class TestRemovedModuleImports:
         out, changes = rewrite(source)
         assert out == source + "\n"
         assert changes == []
+
+
+# ---------------------------------------------------------------------------
+# A second run over the rewriter's own output (FND-5736)
+# ---------------------------------------------------------------------------
+
+_SELF_MAPPED = sorted(m for m, (new, _, _) in MODULE_MAP.items() if m == new)
+
+_EVERY_ENTRY = (
+    [f"from {module} import Thing" for module in MODULE_MAP]
+    + [f"from {module} import *" for module in MODULE_MAP]
+    + [
+        f"from {module} import {symbol}\n\nprint({symbol})"
+        for module, symbol in SYMBOL_MAP
+    ]
+)
+
+
+class TestIdempotence:
+    """The upgrade-v3 skill and the remediation loop re-run the rewriter on
+    each iteration and read "no changes" as done."""
+
+    @pytest.mark.parametrize("source", _EVERY_ENTRY, ids=lambda s: s.splitlines()[0])
+    def test_second_run_changes_nothing(self, source: str) -> None:
+        once, _ = rewrite(source)
+        twice, changes = rewrite(once)
+        assert twice == once
+        assert changes == []
+
+    def test_self_mapped_modules_are_the_interceptors(self) -> None:
+        # Control: the entries the issue named are the ones that map to themselves.
+        assert _SELF_MAPPED == [
+            "application_sdk.interceptors.activity_failure_logging",
+            "application_sdk.interceptors.cleanup",
+            "application_sdk.interceptors.correlation_context",
+            "application_sdk.interceptors.events",
+            "application_sdk.interceptors.lock",
+        ]
+
+    @pytest.mark.parametrize("module", _SELF_MAPPED)
+    @pytest.mark.parametrize("prefix", ["", "import os\n"], ids=["first", "later"])
+    def test_self_mapped_import_kept_with_one_todo(
+        self, module: str, prefix: str
+    ) -> None:
+        source = f"{prefix}from {module} import Thing"
+        once, changes = rewrite(source)
+        assert f"from {module} import Thing\n" in once
+        assert once.count("# TODO(upgrade-v3)") == 1
+        assert changes == [f"  {module} import of Thing [structural, TODO added]"]
+        twice, changes = rewrite(once)
+        assert twice == once
+        assert changes == []
+
+    def test_self_mapped_star_import_reports_the_todo_once(self) -> None:
+        once, changes = rewrite("from application_sdk.interceptors.events import *")
+        assert changes == ["  application_sdk.interceptors.events (*) [TODO added]"]
+        assert rewrite(once) == (once, [])
+
+    def test_rewrite_file_twice_leaves_the_file_alone(self, tmp_path: Path) -> None:
+        f = tmp_path / "worker.py"
+        f.write_text(
+            "from application_sdk.interceptors.events import EventInterceptor\n",
+            encoding="utf-8",
+        )
+        assert rewrite_file(f)
+        once = f.read_bytes()
+        assert rewrite_file(f) == []
+        assert f.read_bytes() == once
+
+
+# ---------------------------------------------------------------------------
+# Files the rewriter cannot read or parse (FND-5736)
+# ---------------------------------------------------------------------------
+
+_V2_IMPORT = "from application_sdk.handlers.base import BaseHandler\n"
+_NOT_UTF8 = b"# caf\xe9\nfrom application_sdk.handlers.base import BaseHandler\n"
+_NOT_PYTHON = "from application_sdk.handlers.base import BaseHandler\ndef (:\n"
+
+
+class TestUnrewritableFiles:
+    @pytest.mark.parametrize(
+        ("content", "reason"),
+        [(_NOT_UTF8, "not valid UTF-8"), (_NOT_PYTHON.encode(), "does not parse")],
+        ids=["not-utf8", "parse-error"],
+    )
+    def test_rewrite_file_raises(
+        self, tmp_path: Path, content: bytes, reason: str
+    ) -> None:
+        f = tmp_path / "bad.py"
+        f.write_bytes(content)
+        with pytest.raises(UnrewritableFileError, match=reason):
+            rewrite_file(f)
+        assert f.read_bytes() == content
+
+    @pytest.mark.parametrize(
+        "content", [_NOT_UTF8, _NOT_PYTHON.encode()], ids=["not-utf8", "parse-error"]
+    )
+    def test_rewrite_path_goes_on_past_a_bad_file(
+        self, tmp_path: Path, content: bytes
+    ) -> None:
+        # Named to sort on both sides of the bad file.
+        before, bad, after = (tmp_path / n for n in ("a.py", "b.py", "c.py"))
+        before.write_text(_V2_IMPORT, encoding="utf-8")
+        bad.write_bytes(content)
+        after.write_text(_V2_IMPORT, encoding="utf-8")
+        report = rewrite_path(tmp_path)
+        assert set(report.changes) == {before, after}
+        assert list(report.failures) == [bad]
+        assert "DefaultHandler" in after.read_text(encoding="utf-8")
+
+    def test_rewrite_path_goes_on_past_an_unreadable_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        before, bad, after = (tmp_path / n for n in ("a.py", "b.py", "c.py"))
+        for f in (before, bad, after):
+            f.write_text(_V2_IMPORT, encoding="utf-8")
+        real_read_text = Path.read_text
+
+        def read_text(self: Path, *args: object, **kwargs: object) -> str:
+            if self == bad:
+                raise PermissionError(13, "Permission denied", str(self))
+            return real_read_text(self, *args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(Path, "read_text", read_text)
+        report = rewrite_path(tmp_path)
+        assert set(report.changes) == {before, after}
+        assert report.failures == {bad: "cannot be read (Permission denied)"}
+
+    @pytest.mark.parametrize(
+        "content", [_NOT_UTF8, _NOT_PYTHON.encode()], ids=["not-utf8", "parse-error"]
+    )
+    @pytest.mark.parametrize("internal", [False, True], ids=["v3", "internal-map"])
+    def test_cli_exits_1(self, tmp_path: Path, content: bytes, internal: bool) -> None:
+        (tmp_path / "bad.py").write_bytes(content)
+        argv = [str(tmp_path)]
+        if internal:
+            argv += ["--internal-map", '{"app.activities.foo": "app.foo"}']
+        assert main(argv) == 1
+
+    @pytest.mark.parametrize("internal", [False, True], ids=["v3", "internal-map"])
+    def test_cli_exits_0_when_every_file_is_rewritten(
+        self, tmp_path: Path, internal: bool
+    ) -> None:
+        # Control for test_cli_exits_1: the same run without the bad file.
+        (tmp_path / "good.py").write_text(_V2_IMPORT, encoding="utf-8")
+        argv = [str(tmp_path)]
+        if internal:
+            argv += ["--internal-map", '{"app.activities.foo": "app.foo"}']
+        assert main(argv) == 0
