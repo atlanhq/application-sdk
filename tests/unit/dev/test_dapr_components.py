@@ -106,11 +106,13 @@ def _components_by_name(texts: list[str]) -> dict[str, str]:
     return by_name
 
 
-def test_wheel_shipped_components_cover_every_generated_component() -> None:
+def test_wheel_shipped_components_match_the_generated_set() -> None:
     # components/ ships in the wheel and consumer apps copy it; `poe start-dapr`
     # runs daprd against it. A component the generated set has and this set
     # lacks makes a lookup that works in CI and the embedded runtime fail under
     # the shipped set, so every gap must be a listed, documented exemption.
+    # A component only this set has is the same divergence the other way, and
+    # it lands in every app that copies the folder, so it fails too.
     # Compare by component name: filenames differ between the two sets.
     shipped = _components_by_name(
         [
@@ -125,6 +127,8 @@ def test_wheel_shipped_components_cover_every_generated_component() -> None:
     assert not stale, f"exempted but shipped, or no longer generated: {stale}"
     missing = sorted(set(generated) - set(shipped) - _NOT_SHIPPED_COMPONENTS)
     assert not missing, f"components/ lacks generated components: {missing}"
+    extra = sorted(set(shipped) - set(generated))
+    assert not extra, f"components/ ships components the SDK never generates: {extra}"
     mismatched = {
         name: (shipped[name], kind)
         for name, kind in generated.items()
