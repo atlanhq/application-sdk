@@ -514,7 +514,7 @@ provides-extras = ["sql", "pandas", "aws", "obstore", "pyatlan"]
 
 [[package]]
 name = "atlan-application-sdk-conformance"
-version = "0.65.0"
+version = "0.65.1"
 source = { editable = "packages/conformance" }
 dependencies = [
     { name = "jinja2" },
