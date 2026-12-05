@@ -612,6 +612,34 @@ class TestRemovedModuleImports:
         )
         assert out.splitlines()[1].startswith("    # TODO(upgrade-v3): removed in v3")
 
+    def test_every_removed_import_on_one_line_is_flagged(self) -> None:
+        source = (
+            "import application_sdk.workflows; import application_sdk.handlers.base"
+        )
+        out, changes = rewrite(source)
+        todo_line, import_line = out.splitlines()
+        assert import_line == source
+        assert "application_sdk.workflows (now application_sdk.app)" in todo_line
+        assert "application_sdk.handlers.base (now application_sdk.handler.base)" in (
+            todo_line
+        )
+        assert len(changes) == 1
+
+    def test_removed_import_beside_a_structural_rewrite_keeps_both_todos(
+        self,
+    ) -> None:
+        source = (
+            "from application_sdk.workflows import WorkflowInterface; "
+            "import application_sdk.handlers"
+        )
+        once, _ = rewrite(source)
+        todos = [line for line in once.splitlines() if line.startswith("# TODO")]
+        assert len(todos) == 2
+        assert any("application_sdk.handlers (now" in t for t in todos)
+        twice, changes = rewrite(once)
+        assert twice == once
+        assert changes == []
+
     def test_a_second_run_changes_nothing(self) -> None:
         source = (
             "import application_sdk.workflows\nfrom application_sdk import handlers\n"

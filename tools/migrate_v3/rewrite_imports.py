@@ -273,10 +273,11 @@ class V3ImportRewriter(cst.CSTTransformer):
         # Set by leave_ImportFrom when a TODO comment should be added; read
         # (and cleared) by leave_SimpleStatementLine.
         self._pending_todo: str | None = None
-        # Change to log for a TODO that is the only edit to its statement
-        # (a removed-module import); logged by leave_SimpleStatementLine only
-        # when it adds the TODO, so a second run over the file changes nothing.
-        self._pending_todo_change: str | None = None
+        # Removed modules the current statement line imports (several
+        # imports can share one line: ``import a; import b``). Flagged by
+        # leave_SimpleStatementLine with one TODO of their own, added only
+        # when it is not already there, so a second run changes nothing.
+        self._pending_removed: list[str] = []
         # libcst keeps comments above a module's first statement in
         # Module.header, not that statement's leading_lines.
         self._first_statement: cst.BaseStatement | None = None
@@ -326,11 +327,8 @@ class V3ImportRewriter(cst.CSTTransformer):
         return updated_node
 
     def _flag_removed_modules(self, modules: list[str]) -> None:
-        """Queue a TODO on the current statement naming removed *modules*."""
-        self._pending_todo = _removed_module_todo(modules)
-        self._pending_todo_change = (
-            f"  {', '.join(modules)} [removed module, TODO added]"
-        )
+        """Queue removed *modules* for the current statement line's TODO."""
+        self._pending_removed.extend(modules)
 
     # ------------------------------------------------------------------
     # ImportFrom visitor
@@ -453,33 +451,41 @@ class V3ImportRewriter(cst.CSTTransformer):
         original_node: cst.SimpleStatementLine,
         updated_node: cst.SimpleStatementLine,
     ) -> cst.SimpleStatementLine:
-        if self._pending_todo is None:
-            return updated_node
-
         todo, self._pending_todo = self._pending_todo, None
-        todo_change, self._pending_todo_change = self._pending_todo_change, None
-        # Truncate long notes so the comment stays readable on one line. A
-        # removed-module TODO is kept whole: the module names are its content.
-        if todo_change is None and len(todo) > 120:
-            todo = todo[:117] + "..."
-        comment_text = f"# TODO(upgrade-v3): {todo}"
-        comment_line = cst.EmptyLine(indent=True, comment=cst.Comment(comment_text))
-        if todo_change is not None:
-            # The import itself is left as it is, so a second run sees it
-            # again: add the TODO once.
+        removed, self._pending_removed = self._pending_removed, []
+        new_comments: list[cst.EmptyLine] = []
+        if todo is not None:
+            # Truncate long notes so the comment stays readable on one line.
+            if len(todo) > 120:
+                todo = todo[:117] + "..."
+            new_comments.append(
+                cst.EmptyLine(
+                    indent=True, comment=cst.Comment(f"# TODO(upgrade-v3): {todo}")
+                )
+            )
+        if removed:
+            # Kept whole: the module names are its content. The import itself
+            # is left as it is, so a second run sees it again: add it once.
+            comment_text = f"# TODO(upgrade-v3): {_removed_module_todo(removed)}"
             in_header = (
                 original_node is self._first_statement
                 and comment_text in self._header_comments
             )
-            if in_header or any(
+            if not in_header and not any(
                 line.comment is not None and line.comment.value == comment_text
                 for line in updated_node.leading_lines
             ):
-                return updated_node
-            self.changes.append(todo_change)
+                new_comments.append(
+                    cst.EmptyLine(indent=True, comment=cst.Comment(comment_text))
+                )
+                self.changes.append(
+                    f"  {', '.join(removed)} [removed module, TODO added]"
+                )
+        if not new_comments:
+            return updated_node
         # Append after any existing leading blank lines so the comment sits
         # immediately above the import.
-        new_leading = list(updated_node.leading_lines) + [comment_line]
+        new_leading = list(updated_node.leading_lines) + new_comments
         return updated_node.with_changes(leading_lines=new_leading)
 
     # ------------------------------------------------------------------

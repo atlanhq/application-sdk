@@ -62,10 +62,12 @@ class CheckResult:
 # appends ``(?:\.\w+)*``. The ``from`` form then requires ``\s+import`` and the
 # ``import`` form a word end (``\b(?!\.)``), so ``application_sdk.clients.atlan``
 # does not match the v3 ``application_sdk.clients.atlan_client``. The
-# ``from <parent> import <removed>`` form needs the AST.
+# ``from <parent> import <removed>`` form needs the AST. ``_find_pattern``
+# searches one physical line at a time, so the statement may start the line or
+# follow a ``;`` (``x = 1; import application_sdk.workflows``).
 _DEPRECATED_ROOTS_ALT = "|".join(re.escape(root) for root in DEPRECATED_MODULE_ROOTS)
 _RE_DEPRECATED_IMPORT = re.compile(
-    r"(?:^|(?<=\n))[ \t]*(?:from\s+(?:"
+    r"(?:^|;)[ \t]*(?:from\s+(?:"
     + _DEPRECATED_ROOTS_ALT
     + r")(?:\.\w+)*\s+import\b|import\s+(?:"
     + _DEPRECATED_ROOTS_ALT
