@@ -104,7 +104,9 @@ def find_sleep_before_interaction(source: str) -> list[tuple[int, str]]:
 def test_no_fixed_sleep_before_temporal_interaction_in_integration_tests() -> None:
     offenders = []
     for path in sorted(_INTEGRATION_DIR.rglob("*.py")):
-        for line, method in find_sleep_before_interaction(path.read_text()):
+        for line, method in find_sleep_before_interaction(
+            path.read_text(encoding="utf-8")
+        ):
             offenders.append(f"{path.relative_to(_REPO_ROOT)}:{line} -> .{method}(")
     assert not offenders, (
         "asyncio.sleep directly before a Temporal interaction. Poll a query "
