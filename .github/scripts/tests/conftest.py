@@ -27,6 +27,7 @@ def _no_retry_sleep(monkeypatch: pytest.MonkeyPatch) -> None:
     the interpreter can, for the full wall-clock budget. With ``capsys``
     capturing a progress line per iteration, that also buffers the spin's output
     in memory: one such test held 2.4 GB and ran for its entire 300s budget.
+    (pytest.ini's ``timeout`` now fails a test like that after 60 s, by name.)
 
     So the stub advances a clock instead of discarding the sleep. ``sleep(10)``
     costs nothing and moves ``monotonic`` forward ten seconds, which is what the
