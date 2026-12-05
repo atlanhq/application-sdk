@@ -84,6 +84,10 @@ from application_sdk.contracts.skipped_records import (
     MergeSkippedRecordsInput,
     MergeSkippedRecordsOutput,
 )
+from application_sdk.contracts.lineage_coverage import (
+    LineageCoverageInput,
+    LineageCoverageOutput,
+)
 from application_sdk.contracts.storage import (
     DownloadInput,
     DownloadOutput,
@@ -121,6 +125,7 @@ if TYPE_CHECKING:
     from obstore.store import ObjectStore
 
     from application_sdk.execution.progress import ProgressWatchdogMode
+    from application_sdk.observability.lineage.reader import CoverageSpec
     from application_sdk.validation.asset_rules import AssetCreationRules
 
 _task_logger = get_logger(__name__)
@@ -1040,6 +1045,30 @@ class App(ABC):
     warn-only: a failure is reported on ``ASSET_VALIDATION_EVENT`` and never
     blocks the handoff. Integration tests declare the same rules on
     ``BaseIntegrationTest.asset_validation_rules``."""
+
+    lineage_coverage: ClassVar["CoverageSpec | None"] = None
+    """Which of this app's asset types should have lineage (ADR-0024).
+
+    ``None`` (default): the app has no lineage coverage. Declared, and with
+    ``APPLICATION_SDK_ENABLE_LINEAGE_COVERAGE`` on, the SDK collects the
+    reasons the app's lineage code records (``coverage.missing(...)`` and the
+    rest of :mod:`application_sdk.observability.lineage.coverage`) and
+    :meth:`run_lineage_coverage` writes a verdict and a reason for every asset
+    of a declared type::
+
+        from application_sdk.observability.lineage import AssetRule, CoverageSpec
+
+        class MyApp(App):
+            lineage_coverage = CoverageSpec(assets=(AssetRule("MyBiDataset"),))
+
+    Define the spec in (or import it from) the module that imports the app's
+    own reason classes: the coverage task finds them by the app's package.
+
+    An app may also define ``refine_lineage_coverage`` (a ``staticmethod``
+    taking the asset, what was recorded for it and the SDK's assessment, and
+    returning an assessment or ``None``) for a rule only it knows. Prefer
+    recording a reason at the call site; the hook is for a rule that reads
+    the asset's own attributes."""
 
     legacy_workflow_types: ClassVar[Mapping[str, str]] = types.MappingProxyType({})
     """Inbound-only Temporal workflow type aliases: ``{alias: entry-point name}``.
@@ -2390,6 +2419,79 @@ class App(ABC):
             prefix or "<store root>",
         )
         return UploadRefsOutput(prefix=prefix, refs=delivered, file_count=file_count)
+
+    # One attempt: the app's store hook may append rows, and an append retried
+    # after a partial commit duplicates them. The task itself never raises, so
+    # a retry would only follow a timeout or a lost worker.
+    @task(timeout_seconds=1800, auto_heartbeat_seconds=30, retry_max_attempts=1)
+    async def lineage_coverage_step(
+        self, input: LineageCoverageInput
+    ) -> LineageCoverageOutput:
+        """Framework task behind :meth:`run_lineage_coverage`; call that instead.
+
+        Downloads the run's output and the reasons every activity recorded,
+        gives each asset of a declared type a verdict and a reason, writes the
+        asset rows, the ref rows and the summary under ``lineage-coverage/``,
+        logs the run's count row and calls :meth:`store_lineage_coverage`.
+        Never raises: ``coverage_status`` is ``OK``, ``DEGRADED``, ``FAILED`` or
+        ``SKIPPED`` (no spec, or lineage coverage is off).
+        """
+        from application_sdk.observability.lineage import (  # noqa: PLC0415 — cold path: only an app with lineage coverage pays the import
+            _task as _lineage_task,
+        )
+
+        return await _lineage_task.run_lineage_coverage(self, input)
+
+    async def run_lineage_coverage(
+        self, input: LineageCoverageInput
+    ) -> LineageCoverageOutput:
+        """Write this run's lineage coverage (ADR-0024). Call from ``run()``,
+        once, after the run's output for publish has been uploaded::
+
+            await self.upload(UploadInput(local_path=transformed_prefix))
+            await self.run_lineage_coverage(
+                LineageCoverageInput(output_prefix=transformed_prefix)
+            )
+
+        Never raises, whatever happens to the coverage activity (a timeout, a
+        lost worker): coverage must never fail the run whose lineage it reads.
+        The result's ``coverage_status`` says what happened. An app that declares no
+        ``lineage_coverage`` gets ``SKIPPED`` and no activity is scheduled.
+        """
+        if type(self).lineage_coverage is None:
+            return LineageCoverageOutput(coverage_status="SKIPPED")
+        try:
+            return await self.lineage_coverage_step(input)
+        # conformance: ignore[E004] coverage is observe-only; its failure is
+        # reported in the result and never fails the run.
+        except Exception as exc:
+            _task_logger.warning(
+                "Lineage coverage activity failed with %s; lineage is unaffected",
+                type(exc).__name__,
+                exc_info=True,
+            )
+            return LineageCoverageOutput(
+                coverage_status="FAILED", error=type(exc).__name__
+            )
+
+    async def store_lineage_coverage(
+        self, coverage_dir: str, summary: dict[str, Any]
+    ) -> str:
+        """Hook: store this run's coverage rows somewhere queryable (MDLH).
+
+        Runs inside the coverage activity, after the three files are written
+        to ``coverage_dir`` and before they are uploaded. Return ``"OK"`` or
+        ``"SKIPPED"``; raise, or return anything else, and the result's
+        ``store_status`` reads ``FAILED``. The files and the run are unaffected
+        either way. The default stores nothing.
+
+        Also called for a run whose coverage ``FAILED`` (the summary then has
+        ``coverageError`` and there are no row files), so the store can hold
+        that run's row and a reader sees the gap.
+
+        Write so that a repeat for the same run replaces its rows.
+        """
+        return "SKIPPED"
 
     # Keeps its ``timeout_seconds``, unlike upload/download/verify_refs/upload_refs.
     # The ADR-0018 backstop only replaces a duration bound where the work emits

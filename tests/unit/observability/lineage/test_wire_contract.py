@@ -177,6 +177,7 @@ def test_summary_keys(tmp_path):
         "recorderError",
         "recorderSkippedCalls",
         "refineErrors",
+        "recorderUnreadableParts",
         "orphanRecordedKeys",
         "orphanRecordedAssetKeys",
         "orphanRecordedReasons",

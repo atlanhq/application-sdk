@@ -1051,6 +1051,14 @@ def create_worker(
                 interceptor_settings.sizing_telemetry_poll_seconds,
             )
 
+    # Before user interceptors, so the recorder is open for anything they run.
+    if interceptor_settings.enable_lineage_coverage:
+        from application_sdk.execution._temporal.interceptors.lineage_coverage import (  # noqa: PLC0415 — cold path: only when lineage coverage is enabled
+            LineageCoverageInterceptor,
+        )
+
+        all_interceptors.append(LineageCoverageInterceptor())
+
     all_interceptors.extend(interceptors or [])
 
     if interceptor_settings.enable_output_interceptor:
