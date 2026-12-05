@@ -818,6 +818,24 @@ class TestUnrewritableFiles:
         assert list(report.failures) == [bad]
         assert "DefaultHandler" in after.read_text(encoding="utf-8")
 
+    def test_rewrite_path_goes_on_past_an_unreadable_file(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        before, bad, after = (tmp_path / n for n in ("a.py", "b.py", "c.py"))
+        for f in (before, bad, after):
+            f.write_text(_V2_IMPORT, encoding="utf-8")
+        real_read_text = Path.read_text
+
+        def read_text(self: Path, *args: object, **kwargs: object) -> str:
+            if self == bad:
+                raise PermissionError(13, "Permission denied", str(self))
+            return real_read_text(self, *args, **kwargs)  # type: ignore[arg-type]
+
+        monkeypatch.setattr(Path, "read_text", read_text)
+        report = rewrite_path(tmp_path)
+        assert set(report.changes) == {before, after}
+        assert report.failures == {bad: "cannot be read (Permission denied)"}
+
     @pytest.mark.parametrize(
         "content", [_NOT_UTF8, _NOT_PYTHON.encode()], ids=["not-utf8", "parse-error"]
     )

@@ -610,7 +610,7 @@ class V3ImportRewriter(cst.CSTTransformer):
 
 
 class UnrewritableFileError(Exception):
-    """A file the rewriter cannot read as UTF-8 or parse as Python."""
+    """A file the rewriter cannot read, decode as UTF-8, or parse as Python."""
 
     def __init__(self, path: Path, reason: str) -> None:
         super().__init__(f"{path}: {reason}")
@@ -635,6 +635,8 @@ def _parse_file(path: Path) -> cst.Module:
         source = path.read_text(encoding="utf-8")
     except UnicodeDecodeError as exc:
         raise UnrewritableFileError(path, f"not valid UTF-8 ({exc.reason})") from exc
+    except OSError as exc:
+        raise UnrewritableFileError(path, f"cannot be read ({exc.strerror})") from exc
     try:
         return cst.parse_module(source)
     except cst.ParserSyntaxError as exc:
