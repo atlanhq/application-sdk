@@ -1,5 +1,8 @@
 """pytest.ini puts .github/scripts and tests/ on sys.path; no test re-adds them.
 
+It also caps every test's run time; the tests at the end of this file check that
+the cap is configured and that a hanging test fails with a report naming it.
+
 Before pytest.ini set ``pythonpath``, 171 test files each inserted one of the
 two directories themselves, in a dozen spellings. The guard below resolves
 every ``sys.path.insert`` / ``sys.path.append`` in a test file statically and
@@ -12,7 +15,9 @@ from __future__ import annotations
 
 import ast
 import configparser
+import subprocess
 import sys
+import textwrap
 from pathlib import Path
 
 import pytest
@@ -153,3 +158,75 @@ def test_each_old_spelling_is_caught(source: str) -> None:
 @pytest.mark.parametrize("source", _OTHER_DIRECTORIES)
 def test_an_insert_for_another_directory_passes(source: str) -> None:
     assert covered_inserts(source, TESTS_DIR / "test_x.py") == []
+
+
+# --- the per-test timeout -----------------------------------------------------
+#
+# Without a cap, a test that hangs runs until the job's timeout-minutes cancels
+# it, and the log names no test. The conftest's _no_retry_sleep docstring
+# records one that ran for 300 s.
+
+_TIMEOUT_S = 60
+
+
+def test_pytest_ini_sets_a_per_test_timeout(request: pytest.FixtureRequest) -> None:
+    parser = configparser.ConfigParser()
+    parser.read(SCRIPTS_DIR / "pytest.ini", encoding="utf-8")
+    assert parser["pytest"].getint("timeout") == _TIMEOUT_S
+    # The running session read it too: pytest-timeout is loaded and the key is
+    # one it knows. Under a bare `pytest` without the plugin, getini raises.
+    assert int(request.config.getini("timeout")) == _TIMEOUT_S
+
+
+# Two ways a test here hangs: a loop that never ends on its own, and a wait on
+# something that never comes (a subprocess that never exits).
+_HANGS = {
+    "spin": "while True:\n        pass",
+    "block": "threading.Event().wait()",
+}
+
+
+@pytest.mark.parametrize("kind", sorted(_HANGS))
+def test_a_hanging_test_fails_with_a_traceback_naming_it(
+    kind: str, tmp_path: Path
+) -> None:
+    test_file = tmp_path / f"test_hang_{kind}.py"
+    test_file.write_text(
+        textwrap.dedent(
+            """\
+            import threading
+
+
+            def test_hangs_forever():
+                {body}
+            """
+        ).format(body=_HANGS[kind]),
+        encoding="utf-8",
+    )
+    # This suite's pytest.ini, with only the cap shortened so the run ends in
+    # about a second; the ini value itself is asserted above.
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "pytest",
+            "-c",
+            str(SCRIPTS_DIR / "pytest.ini"),
+            "--rootdir",
+            str(tmp_path),
+            "-p",
+            "no:cacheprovider",
+            "-o",
+            "timeout=1",
+            test_file.name,
+        ],
+        cwd=tmp_path,
+        capture_output=True,
+        text=True,
+        timeout=_TIMEOUT_S,
+        check=False,
+    )
+    out = result.stdout + result.stderr
+    assert result.returncode == pytest.ExitCode.TESTS_FAILED, out
+    assert "Failed: Timeout (>1.0s) from pytest-timeout." in out, out
+    assert f"FAILED test_hang_{kind}.py::test_hangs_forever" in out, out
