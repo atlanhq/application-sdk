@@ -859,6 +859,32 @@ class TestNoUnboundRenamedName:
         assert self._found(tmp_path, source) == [(2, "return Worker(client=None)")]
 
     @pytest.mark.parametrize(
+        ("source", "line"),
+        [
+            # A default is evaluated in the enclosing scope, not the function's.
+            ("def make(Worker=Worker):\n    return Worker\n", 1),
+            ("lambda Worker=Worker: Worker\n", 1),
+            # So are decorators and annotations.
+            ("@auto_heartbeater\ndef run(auto_heartbeater):\n    pass\n", 1),
+            ("def run(Worker: Worker):\n    pass\n", 1),
+            ("def run(Worker) -> Worker:\n    pass\n", 1),
+            # A class body's names are not visible to its methods.
+            (
+                "class C:\n    Worker = 1\n    def m(self):\n        return Worker\n",
+                4,
+            ),
+            # Nor to a comprehension in it, beyond its first iterable.
+            ("class C:\n    Worker = 1\n    xs = [Worker for _ in range(2)]\n", 3),
+            # A class's bases are evaluated outside it.
+            ("class C(Worker):\n    Worker = 1\n", 1),
+        ],
+    )
+    def test_load_evaluated_outside_the_binding_scope_fails(
+        self, tmp_path: Path, source: str, line: int
+    ) -> None:
+        assert [lineno for lineno, _ in self._found(tmp_path, source)] == [line]
+
+    @pytest.mark.parametrize(
         "source",
         [
             "from application_sdk.handler.base import DefaultHandler as BaseHandler\n"
@@ -872,6 +898,10 @@ class TestNoUnboundRenamedName:
             "from somewhere import *\nWorker()\n",
             "x.Worker()\n",
             "Worker = 1\n",
+            "class C:\n    Worker = 1\n    y = Worker\n",
+            "class C:\n    Worker = [1]\n    xs = [i for i in Worker]\n",
+            "def outer(Worker):\n    def inner():\n        return Worker\n",
+            "def outer(Worker):\n    class C:\n        y = Worker\n",
         ],
     )
     def test_bound_or_not_a_load_passes(self, tmp_path: Path, source: str) -> None:

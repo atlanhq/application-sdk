@@ -53,6 +53,7 @@ After running, check remaining structural work::
 from __future__ import annotations
 
 import argparse
+import re
 import sys
 from collections import defaultdict
 from collections.abc import Sequence
@@ -137,6 +138,17 @@ class _Collector(cst.CSTVisitor):
             self.strings.add(evaluated)
 
 
+def _named_in_any_string(name: str, strings: set[str]) -> bool:
+    """True when *name* appears as a whole identifier in any of *strings*.
+
+    Catches a compound string annotation (``"BaseHandler | None"``,
+    ``"list[BaseHandler]"``) and ``__all__`` entries alike: libcst cannot
+    rename inside a string, so the old name must stay bound.
+    """
+    pattern = re.compile(rf"(?<![\w.]){re.escape(name)}(?!\w)")
+    return any(pattern.search(text) for text in strings)
+
+
 def _plan_reference_renames(
     module: cst.Module,
 ) -> tuple[dict[cst.Name, str], set[cst.ImportAlias]]:
@@ -149,8 +161,8 @@ def _plan_reference_renames(
 
     A rename is planned only when it is safe: the import is at module scope,
     it is the only binding of the old name there, every use is a plain
-    ``Name`` (not a string annotation), the old name appears in no string
-    literal (``__all__``), and the new name appears nowhere in the module
+    ``Name`` (not a string annotation), the old name appears as an identifier
+    in no string literal (``__all__``, ``"BaseHandler | None"``), and the new name appears nowhere in the module
     (so no use is captured by another binding).
     """
     collector = _Collector()
@@ -179,7 +191,9 @@ def _plan_reference_renames(
                 continue
             new_sym = target.new_symbol
             assert new_sym is not None  # narrowed by _is_pure_rename
-            if new_sym in collector.names or old_sym in collector.strings:
+            if new_sym in collector.names or _named_in_any_string(
+                old_sym, collector.strings
+            ):
                 continue
             assignments = list(scope.assignments[old_sym])
             if len(assignments) != 1:

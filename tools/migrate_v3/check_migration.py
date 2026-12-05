@@ -276,12 +276,34 @@ def _bindings_by_scope(tree: ast.Module) -> dict[ast.AST, set[str]]:
     return bindings
 
 
+def _evaluated_outside(
+    node: ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda | ast.ClassDef,
+) -> list[ast.AST]:
+    """The parts of a def, lambda or class that Python evaluates in the
+    enclosing scope: decorators, argument defaults and annotations, the return
+    annotation, class bases and keywords."""
+    if isinstance(node, ast.ClassDef):
+        return [*node.decorator_list, *node.bases, *(k.value for k in node.keywords)]
+    args = node.args
+    outside: list[ast.AST] = [*args.defaults, *(d for d in args.kw_defaults if d)]
+    if isinstance(node, ast.Lambda):
+        return outside
+    every_arg = [*args.posonlyargs, *args.args, *args.kwonlyargs]
+    every_arg += [a for a in (args.vararg, args.kwarg) if a is not None]
+    outside += [a.annotation for a in every_arg if a.annotation is not None]
+    if node.returns is not None:
+        outside.append(node.returns)
+    return [*node.decorator_list, *outside]
+
+
 def _unbound_renamed_names(tree: ast.Module) -> list[tuple[int, str]]:
     """``(line, name)`` for every load of a v2 renamed symbol that no visible
     scope binds.
 
-    Visible means the module or a scope enclosing the load; class scopes are
-    treated as visible to nested functions, which only ever hides a failure.
+    Follows Python's resolution: a def's decorators, defaults and annotations
+    and a class's bases are evaluated in the enclosing scope, and a class
+    body's names are not visible to the functions and comprehensions nested
+    in it (a comprehension's first iterable is evaluated outside it).
     A ``from X import *`` anywhere could bind any name, so it disables the check.
     """
     for node in ast.walk(tree):
@@ -292,21 +314,51 @@ def _unbound_renamed_names(tree: ast.Module) -> list[tuple[int, str]]:
     bindings = _bindings_by_scope(tree)
     found: set[tuple[int, str]] = set()
 
-    def walk(node: ast.AST, visible: set[str]) -> None:
-        for child in ast.iter_child_nodes(node):
-            if (
-                isinstance(child, ast.Name)
-                and isinstance(child.ctx, ast.Load)
-                and child.id in RENAMED_V2_SYMBOLS
-                and child.id not in visible
-            ):
-                found.add((child.lineno, child.id))
-            if isinstance(child, _ScopeNode):
-                walk(child, visible | bindings[child])
-            else:
-                walk(child, visible)
+    # ``visible``: names a load here resolves to. ``nested``: names a function
+    # or comprehension nested here can see (``visible`` minus class locals).
+    def visit(node: ast.AST, visible: set[str], nested: set[str]) -> None:
+        if (
+            isinstance(node, ast.Name)
+            and isinstance(node.ctx, ast.Load)
+            and node.id in RENAMED_V2_SYMBOLS
+            and node.id not in visible
+        ):
+            found.add((node.lineno, node.id))
 
-    walk(tree, bindings[tree])
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda)):
+            for part in _evaluated_outside(node):
+                visit(part, visible, nested)
+            inner = nested | bindings[node]
+            body = node.body if isinstance(node.body, list) else [node.body]
+            for stmt in body:
+                visit(stmt, inner, inner)
+        elif isinstance(node, ast.ClassDef):
+            for part in _evaluated_outside(node):
+                visit(part, visible, nested)
+            inner = nested | bindings[node]
+            for stmt in node.body:
+                visit(stmt, inner, nested)
+        elif isinstance(
+            node, (ast.ListComp, ast.SetComp, ast.DictComp, ast.GeneratorExp)
+        ):
+            visit(node.generators[0].iter, visible, nested)
+            inner = nested | bindings[node]
+            for index, generator in enumerate(node.generators):
+                visit(generator.target, inner, inner)
+                if index:
+                    visit(generator.iter, inner, inner)
+                for condition in generator.ifs:
+                    visit(condition, inner, inner)
+            results = (
+                [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
+            )
+            for result in results:
+                visit(result, inner, inner)
+        else:
+            for child in ast.iter_child_nodes(node):
+                visit(child, visible, nested)
+
+    visit(tree, bindings[tree], bindings[tree])
     return sorted(found)
 
 

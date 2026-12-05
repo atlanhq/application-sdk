@@ -471,6 +471,12 @@ class TestRenamedSymbolUses:
             '__all__ = ["BaseHandler"]\n',
             # A string annotation is a use libcst cannot rename.
             'x: "BaseHandler"\n',
+            # So is a compound one, which names the old symbol inside it.
+            'x: "BaseHandler | None"\n',
+            # A forward-reference string outside an annotation position, which
+            # libcst's scope analysis does not see as a use at all.
+            'MaybeHandler = "BaseHandler | None"\n',
+            'Handlers = list["BaseHandler"]\n',
             # Rebound later: the uses are not all the import's.
             "if False:\n    BaseHandler = object\n",
         ],
@@ -488,6 +494,21 @@ class TestRenamedSymbolUses:
         )
         assert "class H(BaseHandler):" in out
         _exec_in_stub_namespace(out)
+
+    def test_string_naming_a_longer_identifier_does_not_block_the_rename(
+        self,
+    ) -> None:
+        src = """
+        from application_sdk.handlers.base import BaseHandler
+
+        doc = "MyBaseHandler and BaseHandlers are other names"
+
+        class H(BaseHandler):
+            pass
+        """
+        out, _ = rewrite(src)
+        assert "class H(DefaultHandler):" in out
+        assert " as BaseHandler" not in out
 
     def test_function_scope_import_keeps_old_name_bound_with_alias(self) -> None:
         src = """
