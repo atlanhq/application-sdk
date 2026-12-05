@@ -160,12 +160,18 @@ def run_worker(temporal_client, task_queue):
     the delay waits for have already landed; the production default was
     five idle seconds per test, about half the suite's wall time (FND-4305).
     A test that wants the delay can pass ``shutdown_drain_delay_seconds``.
+
+    ``fail_run_on_nondeterminism`` defaults to ``True``, as the shipped kit's
+    ``worker`` fixture sets it: a sandbox refusal in workflow code then fails
+    the run at once and names the offending call, where the production
+    default retries the workflow task until the test times out.
     """
     from application_sdk.execution._temporal.worker import create_worker
 
     @asynccontextmanager
     async def _ctx(**kwargs):
         kwargs.setdefault("shutdown_drain_delay_seconds", 0)
+        kwargs.setdefault("fail_run_on_nondeterminism", True)
         # No passthrough for "tests": the test modules that define the apps
         # are re-imported in the sandbox for every run, as a consumer app's
         # modules are in production, so workflow code here is checked too.

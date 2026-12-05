@@ -12,6 +12,9 @@ test_renovate_pkl_sync.py; this file pins the placement rules themselves.
 
 from __future__ import annotations
 
+import re
+import subprocess
+import tomllib
 from pathlib import Path
 
 import pkl_contract_layout as mod
@@ -516,7 +519,11 @@ def test_unwired_survives_an_unparseable_pyproject(tree, capsys):
 @pytest.mark.parametrize(
     ("on_path", "expected_prefix"),
     [
-        pytest.param({"uvx", "ruff"}, ["uvx", "ruff"], id="uvx-preferred"),
+        pytest.param(
+            {"uvx", "ruff"},
+            ["uvx", f"ruff=={mod.GENERATED_RUFF_VERSION}"],
+            id="uvx-preferred",
+        ),
         pytest.param({"ruff"}, ["ruff"], id="ruff-only-fallback"),
         pytest.param(set(), None, id="neither-skips"),
     ],
@@ -527,7 +534,7 @@ def test_format_generated_python_resolves_ruff(
     on_path: set[str],
     expected_prefix: list[str] | None,
 ) -> None:
-    """``format_generated_python`` prefers ``uvx ruff``, falls back to ``ruff``
+    """``format_generated_python`` prefers the pinned ``uvx ruff==<ver>``, falls back to ``ruff``
     on PATH, and skips only when neither exists. The ruff-only branch is what
     keeps a Renovate sync formatting on a runner without uv; before the shared
     helper that path called ``uvx`` unconditionally and crashed."""
@@ -539,6 +546,7 @@ def test_format_generated_python_resolves_ruff(
         "which",
         lambda name: f"/usr/bin/{name}" if name in on_path else None,
     )
+    monkeypatch.setattr(mod, "_warn_on_unpinned_ruff", lambda: None)
     calls: list[list[str]] = []
 
     formatted = mod.format_generated_python(calls.append, tmp_path)
@@ -554,3 +562,79 @@ def test_format_generated_python_resolves_ruff(
     for cmd in calls:
         assert "--force-exclude" in cmd
         assert cmd[-1] == str(gen / "_input.py")
+
+
+_SDK_PYPROJECT = Path(__file__).resolve().parents[3] / "pyproject.toml"
+_RUFF_PIN_RE = re.compile(r"^ruff==(?P<version>\S+)$")
+
+
+def _sdk_ruff_pin() -> str:
+    dev = tomllib.loads(_SDK_PYPROJECT.read_text())["dependency-groups"]["dev"]
+    for requirement in dev:
+        if isinstance(requirement, str) and (match := _RUFF_PIN_RE.match(requirement)):
+            return match.group("version")
+    raise AssertionError("pyproject.toml has no exact `ruff==` dev pin")
+
+
+def test_format_generated_python_runs_the_sdk_pinned_ruff(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every ``uvx`` call names the exact ruff in the SDK's pyproject.toml, the
+    one ``contract-toolkit/scripts/check-ruff-stable.py`` proves the toolkit's
+    output stable against. An unpinned ``uvx ruff`` follows ruff's release date:
+    a new ruff that rewrites emitted Python turns every app's freshness gate red
+    with no code change (FND-5713). This also fails a ruff bump (Renovate's
+    ``ruff`` group) that leaves ``GENERATED_RUFF_VERSION`` behind."""
+    gen = tmp_path / "app" / "generated"
+    gen.mkdir(parents=True)
+    (gen / "_input.py").write_text("import os\n")
+    monkeypatch.setattr(mod.shutil, "which", lambda name: f"/usr/bin/{name}")
+    calls: list[list[str]] = []
+
+    mod.format_generated_python(calls.append, tmp_path)
+
+    expected = f"ruff=={_sdk_ruff_pin()}"
+    assert [cmd[:2] for cmd in calls] == [["uvx", expected], ["uvx", expected]]
+
+
+@pytest.mark.parametrize(
+    ("stdout", "warns"),
+    [
+        pytest.param(f"ruff {mod.GENERATED_RUFF_VERSION}\n", False, id="pinned"),
+        pytest.param("ruff 0.0.1\n", True, id="other-version"),
+        pytest.param("", True, id="unreadable-version"),
+    ],
+)
+def test_path_ruff_fallback_warns_on_version_mismatch(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    stdout: str,
+    warns: bool,
+) -> None:
+    """The PATH fallback cannot be pinned, so a ruff of another version is
+    named in a warning instead of surfacing later as a freshness-gate diff."""
+    monkeypatch.setattr(
+        mod.subprocess,
+        "run",
+        lambda *a, **kw: subprocess.CompletedProcess(a, 0, stdout=stdout),
+    )
+
+    mod._warn_on_unpinned_ruff()
+
+    out = capsys.readouterr().out
+    assert ("::warning::" in out) is warns
+    if warns:
+        assert f"ruff=={mod.GENERATED_RUFF_VERSION}" in out
+
+
+def test_path_ruff_version_probe_never_raises(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    def _missing(*a: object, **kw: object) -> None:
+        raise FileNotFoundError("ruff")
+
+    monkeypatch.setattr(mod.subprocess, "run", _missing)
+
+    mod._warn_on_unpinned_ruff()
+
+    assert capsys.readouterr().out == ""
