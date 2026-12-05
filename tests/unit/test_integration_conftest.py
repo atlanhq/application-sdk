@@ -1,8 +1,8 @@
-"""Guards on the repo's integration ``run_worker`` fixture.
+"""Guards on the repo's integration ``run_worker`` and ``temporal_client`` fixtures.
 
-The fixture is driven through ``__wrapped__`` with ``create_worker`` stubbed,
-so no Temporal server is needed: the test checks only which keyword
-arguments reach ``create_worker``.
+Each fixture is driven through ``__wrapped__`` with its factory
+(``create_worker`` / ``create_temporal_client``) stubbed, so no Temporal
+server is needed: the tests check only which arguments reach the factory.
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from contextlib import asynccontextmanager
 
 import pytest
 
+from application_sdk.execution._temporal import backend as backend_module
 from application_sdk.execution._temporal import worker as worker_module
 from tests.integration import conftest as integration_conftest
 
@@ -70,3 +71,29 @@ async def test_run_worker_caller_can_override_fail_run_on_nondeterminism(
 
     _, kwargs = create_worker_stub.calls[0]
     assert kwargs["fail_run_on_nondeterminism"] is False
+
+
+async def test_temporal_client_disables_prometheus_exporter(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The client must not bind the fixed-port Prometheus exporter.
+
+    With it on, a second integration session on the same host fails every
+    test at fixture setup with "Address already in use".
+    """
+    calls: list[tuple[tuple[object, ...], dict[str, object]]] = []
+    sentinel = object()
+
+    async def _stub(*args: object, **kwargs: object) -> object:
+        calls.append((args, kwargs))
+        return sentinel
+
+    monkeypatch.setattr(backend_module, "create_temporal_client", _stub)
+
+    client = await integration_conftest.temporal_client.__wrapped__("integ-host:7233")
+
+    assert client is sentinel
+    assert len(calls) == 1
+    args, kwargs = calls[0]
+    assert args == ("integ-host:7233",)
+    assert kwargs["enable_prometheus"] is False
