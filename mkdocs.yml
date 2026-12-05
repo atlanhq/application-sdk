@@ -188,6 +188,7 @@ nav:
       - adr/0021-source-validation.md
       - adr/0022-skipped-record-capture.md
       - adr/0023-consolidated-api-host.md
+      - adr/0024-lineage-coverage.md
   - Reference:
       - CLI: reference/cli.md
       - HTTP API: reference/http-api.md
