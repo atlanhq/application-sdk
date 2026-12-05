@@ -130,6 +130,118 @@ class TestMultipleSymbols:
         )
 
 
+def _symbols_by_module() -> dict[str, list[str]]:
+    """Every SYMBOL_MAP symbol, grouped by its v2 module."""
+    grouped: dict[str, list[str]] = {}
+    for module, symbol in SYMBOL_MAP:
+        grouped.setdefault(module, []).append(symbol)
+    return grouped
+
+
+# Each v2 module whose symbols land in more than one v3 module, with one
+# unmapped name that falls back to MODULE_MAP: the imports that split.
+_SPLIT_IMPORTS = sorted(
+    (module, [*symbols, "UnmappedThing"])
+    for module, symbols in _symbols_by_module().items()
+    if module in MODULE_MAP
+    and len(
+        {SYMBOL_MAP[(module, s)].new_module for s in symbols} | {MODULE_MAP[module][0]}
+    )
+    > 1
+)
+
+
+class TestSplitAcrossModules:
+    """from X import Y, Z where Y and Z map to different v3 modules: one
+    import per module, and no name is dropped."""
+
+    def test_two_modules_keep_both_names(self) -> None:
+        src = """
+            from application_sdk.activities.common.utils import auto_heartbeater, get_workflow_id
+
+            _ = get_workflow_id
+        """
+        out, changes = rewrite(src)
+        assert "from application_sdk.app import task\n" in out
+        assert "from application_sdk.execution import get_workflow_id\n" in out
+        # Each import sits under its own TODO, and nothing says "split".
+        assert out.count("# TODO(upgrade-v3)") == 2
+        assert "Split this import" not in out
+        assert len(changes) == 2
+        # Before the fix get_workflow_id was dropped: NameError here.
+        bound = _exec_in_stub_namespace(out)
+        assert {"task", "get_workflow_id"} <= bound.keys()
+
+    def test_parenthesized_keeps_alias_comments(self) -> None:
+        src = """
+            from application_sdk.handlers.sql import (
+                BaseSQLHandler,  # the base
+                SomethingElse,  # keep me
+            )  # pragma: no cover
+        """
+        out, _ = rewrite(src)
+        assert out == (
+            "# TODO(upgrade-v3): BaseSQLHandler removed — SQL logic absorbed into "
+            "SqlApp. Change handler base class to Handler and move SQL class attr...\n"
+            "from application_sdk.handler import (\n"
+            "    Handler,  # the base\n"
+            ")  # pragma: no cover\n"
+            "# TODO(upgrade-v3): SQL handler logic absorbed into SqlApp. See "
+            "migration guide Step 4.\n"
+            "from application_sdk.templates import (\n"
+            "    SomethingElse,  # keep me\n"
+            ")  # pragma: no cover\n"
+        )
+
+    def test_trailing_comment_kept_on_each_line(self) -> None:
+        src = "from application_sdk.activities.common.utils import auto_heartbeater, build_output_path  # noqa: F401"
+        out, _ = rewrite(src)
+        assert "from application_sdk.app import task  # noqa: F401\n" in out
+        assert (
+            "from application_sdk.execution import build_output_path  # noqa: F401\n"
+            in out
+        )
+
+    def test_shared_line_stays_joined(self) -> None:
+        src = """
+            def f():
+                from application_sdk.activities.common.utils import auto_heartbeater, build_output_path; x = 1
+        """
+        out, _ = rewrite(src)
+        assert (
+            "    from application_sdk.app import task; "
+            "from application_sdk.execution import build_output_path; x = 1\n"
+        ) in out
+        compile(out, "<rewritten>", "exec")
+
+    @pytest.mark.parametrize(
+        ("module", "symbols"), _SPLIT_IMPORTS, ids=[m for m, _ in _SPLIT_IMPORTS]
+    )
+    def test_every_split_binds_every_name(
+        self, module: str, symbols: list[str]
+    ) -> None:
+        names = ", ".join(symbols)
+        once, _ = rewrite(f"from {module} import {names}")
+        bound = _exec_in_stub_namespace(once)
+        for symbol in symbols:
+            target = SYMBOL_MAP.get((module, symbol))
+            new_symbol = target.new_symbol if target and target.new_symbol else symbol
+            # A pure rename binds New as Old when its uses are not renamed.
+            assert new_symbol in bound or symbol in bound, (symbol, once)
+        twice, changes = rewrite(once)
+        assert twice == once
+        assert changes == []
+
+    def test_split_imports_cover_the_issue_modules(self) -> None:
+        # Control: the parametrization is not empty and includes the
+        # modules the issue named.
+        modules = {m for m, _ in _SPLIT_IMPORTS}
+        assert {
+            "application_sdk.handlers.sql",
+            "application_sdk.activities.common.utils",
+        } <= modules
+
+
 class TestAliasedImport:
     """from X import Y as Z — alias must be preserved."""
 
