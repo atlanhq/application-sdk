@@ -10,6 +10,7 @@
 
 from __future__ import annotations
 
+import copy
 from typing import Any
 
 from application_sdk.observability.logger_adaptor import get_logger
@@ -80,15 +81,16 @@ def expand_dotted_keys(flat: dict[str, Any]) -> dict[str, Any]:
     conflicts with a non-dict value at that root, the existing value
     wins and the dotted key is dropped with a debug log.
 
-    *flat* is not modified: a nested dict that dotted keys merge into is
-    copied first.
+    Returns a new structure that shares no mutable objects with *flat*;
+    *flat* is not modified.
     """
     out: dict[str, Any] = {}
 
-    # Pass 1: non-dotted keys first.
+    # Pass 1: non-dotted keys first, deep-copied so every dict pass 2 merges
+    # into belongs to the result, not the caller.
     for key, value in flat.items():
         if "." not in key:
-            out[key] = value
+            out[key] = copy.deepcopy(value)
 
     # Pass 2: dotted keys, merging into existing dicts.
     for key, value in flat.items():
@@ -103,10 +105,7 @@ def expand_dotted_keys(flat: dict[str, Any]) -> dict[str, Any]:
                 cursor[part] = {}
                 cursor = cursor[part]
             elif isinstance(existing, dict):
-                # Copy before writing: a nested dict from pass 1 is still the
-                # caller's object, and merging into it would change their input.
-                cursor[part] = dict(existing)
-                cursor = cursor[part]
+                cursor = existing
             else:
                 logger.debug(
                     "Dotted key %r conflicts with non-dict root %r=%r; skipping",
