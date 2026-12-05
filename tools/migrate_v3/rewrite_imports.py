@@ -30,6 +30,12 @@ What it handles
   replacement. Its uses are attribute accesses (``hb.BaseHandler``) the
   rewriter cannot retarget, so check_migration keeps failing until a human
   rewrites them.
+- A module that maps to itself (``application_sdk.interceptors.events``)
+  → leaves the import as it is and adds its ``# TODO(upgrade-v3)``.
+- Running it again over its own output changes nothing and reports nothing:
+  a TODO already above an import is not added twice.
+- A file that is not UTF-8 or does not parse is reported (``NOT
+  REWRITTEN``) and the run goes on with the rest, then exits 1.
 
 What it does NOT do
 -------------------
@@ -66,7 +72,8 @@ import argparse
 import re
 import sys
 from collections import defaultdict
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
 
 import libcst as cst
@@ -151,6 +158,11 @@ def _removed_module_todo(modules: Sequence[str]) -> str:
         )
         described.append(f"{dotted} (now {replacement})" if replacement else dotted)
     return "removed in v3, import what you use from v3: " + ", ".join(described)
+
+
+def _code(node: cst.CSTNode) -> str:
+    """The source text libcst emits for *node*."""
+    return cst.Module(body=[]).code_for_node(node)
 
 
 def _is_pure_rename(old_symbol: str, target: RewriteTarget) -> bool:
@@ -271,8 +283,13 @@ class V3ImportRewriter(cst.CSTTransformer):
         # Log of (file-local description) for each rewrite applied.
         self.changes: list[str] = []
         # Set by leave_ImportFrom when a TODO comment should be added; read
-        # (and cleared) by leave_SimpleStatementLine.
+        # (and cleared) by leave_SimpleStatementLine, which adds it only when
+        # it is not already there, so a second run changes nothing.
         self._pending_todo: str | None = None
+        # Set by leave_ImportFrom when the import itself is left as it is (a
+        # module that maps to itself): the change to report if, and only if,
+        # leave_SimpleStatementLine adds the TODO.
+        self._pending_todo_change: str | None = None
         # Removed modules the current statement line imports (several
         # imports can share one line: ``import a; import b``). Flagged by
         # leave_SimpleStatementLine with one TODO of their own, added only
@@ -361,9 +378,12 @@ class V3ImportRewriter(cst.CSTTransformer):
             fallback = MODULE_MAP.get(old_module)
             if fallback:
                 new_module_str, structural, note = fallback
-                self.changes.append(f"  {old_module} → {new_module_str} (*)")
                 if structural and note:
                     self._pending_todo = note
+                if new_module_str == old_module:
+                    self._pending_todo_change = f"  {old_module} (*) [TODO added]"
+                    return updated_node
+                self.changes.append(f"  {old_module} → {new_module_str} (*)")
                 return updated_node.with_changes(module=_str_to_module(new_module_str))
             return updated_node
 
@@ -408,17 +428,30 @@ class V3ImportRewriter(cst.CSTTransformer):
         if len(by_module) == 1:
             # All symbols land in the same new module — single import line.
             new_module_str = next(iter(by_module))
+            changes_before = len(self.changes)
             new_aliases = self._build_aliases(resolved)
-            self._log_changes(old_module, new_module_str, resolved)
             if any_structural:
                 notes = [t.note for _, _, t in resolved if t.structural and t.note]
                 self._pending_todo = (
                     notes[0] if notes else "manual structural refactoring required"
                 )
-            return updated_node.with_changes(
+            rewritten = updated_node.with_changes(
                 module=_str_to_module(new_module_str),
                 names=new_aliases,
             )
+            if _code(rewritten) == _code(updated_node):
+                # A module that maps to itself (the interceptors): the import
+                # stays as it is; only its TODO, if not yet there, is a change.
+                del self.changes[changes_before:]
+                symbols = ", ".join(
+                    a.name.value for a, _, _ in resolved if isinstance(a.name, cst.Name)
+                )
+                self._pending_todo_change = (
+                    f"  {old_module} import of {symbols} [structural, TODO added]"
+                )
+                return updated_node
+            self._log_changes(old_module, new_module_str, resolved)
+            return rewritten
 
         # Multiple target modules — add a TODO and rewrite per-module.
         # libcst can only return one node from leave_ImportFrom, so we rewrite
@@ -452,29 +485,25 @@ class V3ImportRewriter(cst.CSTTransformer):
         updated_node: cst.SimpleStatementLine,
     ) -> cst.SimpleStatementLine:
         todo, self._pending_todo = self._pending_todo, None
+        todo_change, self._pending_todo_change = self._pending_todo_change, None
         removed, self._pending_removed = self._pending_removed, []
         new_comments: list[cst.EmptyLine] = []
         if todo is not None:
             # Truncate long notes so the comment stays readable on one line.
             if len(todo) > 120:
                 todo = todo[:117] + "..."
-            new_comments.append(
-                cst.EmptyLine(
-                    indent=True, comment=cst.Comment(f"# TODO(upgrade-v3): {todo}")
+            comment_text = f"# TODO(upgrade-v3): {todo}"
+            if not self._has_comment(original_node, updated_node, comment_text):
+                new_comments.append(
+                    cst.EmptyLine(indent=True, comment=cst.Comment(comment_text))
                 )
-            )
+                if todo_change is not None:
+                    self.changes.append(todo_change)
         if removed:
             # Kept whole: the module names are its content. The import itself
             # is left as it is, so a second run sees it again: add it once.
             comment_text = f"# TODO(upgrade-v3): {_removed_module_todo(removed)}"
-            in_header = (
-                original_node is self._first_statement
-                and comment_text in self._header_comments
-            )
-            if not in_header and not any(
-                line.comment is not None and line.comment.value == comment_text
-                for line in updated_node.leading_lines
-            ):
+            if not self._has_comment(original_node, updated_node, comment_text):
                 new_comments.append(
                     cst.EmptyLine(indent=True, comment=cst.Comment(comment_text))
                 )
@@ -491,6 +520,23 @@ class V3ImportRewriter(cst.CSTTransformer):
     # ------------------------------------------------------------------
     # Private helpers
     # ------------------------------------------------------------------
+
+    def _has_comment(
+        self,
+        original_node: cst.SimpleStatementLine,
+        updated_node: cst.SimpleStatementLine,
+        comment_text: str,
+    ) -> bool:
+        """True when *comment_text* already sits above the statement line."""
+        if (
+            original_node is self._first_statement
+            and comment_text in self._header_comments
+        ):
+            return True
+        return any(
+            line.comment is not None and line.comment.value == comment_text
+            for line in updated_node.leading_lines
+        )
 
     def _build_aliases(
         self,
@@ -563,20 +609,66 @@ class V3ImportRewriter(cst.CSTTransformer):
 # ---------------------------------------------------------------------------
 
 
+class UnrewritableFileError(Exception):
+    """A file the rewriter cannot read as UTF-8 or parse as Python."""
+
+    def __init__(self, path: Path, reason: str) -> None:
+        super().__init__(f"{path}: {reason}")
+        self.path = path
+        self.reason = reason
+
+
+@dataclass
+class RewriteReport:
+    """What a directory rewrite changed, and the files it could not rewrite."""
+
+    # path → change descriptions, for each file the run changed.
+    changes: dict[Path, list[str]] = field(default_factory=dict)
+    # path → why it was not rewritten. Any entry fails the CLI run: the file
+    # may hold v2 imports the run did not touch.
+    failures: dict[Path, str] = field(default_factory=dict)
+
+
+def _parse_file(path: Path) -> cst.Module:
+    """Read and parse *path*, or raise UnrewritableFileError."""
+    try:
+        source = path.read_text(encoding="utf-8")
+    except UnicodeDecodeError as exc:
+        raise UnrewritableFileError(path, f"not valid UTF-8 ({exc.reason})") from exc
+    try:
+        return cst.parse_module(source)
+    except cst.ParserSyntaxError as exc:
+        raise UnrewritableFileError(
+            path, f"does not parse (line {exc.raw_line}, column {exc.raw_column})"
+        ) from exc
+
+
+def _rewrite_each(
+    paths: Sequence[Path], rewrite_one: Callable[[Path], list[str]]
+) -> RewriteReport:
+    """Run *rewrite_one* over *paths*, going on past a file it cannot rewrite."""
+    report = RewriteReport()
+    for p in paths:
+        try:
+            changes = rewrite_one(p)
+        except UnrewritableFileError as exc:
+            report.failures[p] = exc.reason
+            continue
+        if changes:
+            report.changes[p] = changes
+    return report
+
+
 def rewrite_file(path: Path, *, dry_run: bool = False) -> list[str]:
     """
     Rewrite all deprecated v2 imports in *path*.
 
     Returns a list of human-readable change descriptions. The file is
     modified in-place unless *dry_run* is True (in which case the result is
-    printed to stdout).
+    printed to stdout). Raises UnrewritableFileError when *path* is not
+    UTF-8 or does not parse.
     """
-    source = path.read_text(encoding="utf-8")
-    try:
-        tree = cst.parse_module(source)
-    except cst.ParserSyntaxError as exc:
-        logger.warning("Skipping %s (parse error): %s", path, exc, exc_info=True)
-        return []
+    tree = _parse_file(path)
 
     rewriter = V3ImportRewriter()
     new_tree = tree.visit(rewriter)
@@ -594,19 +686,16 @@ def rewrite_file(path: Path, *, dry_run: bool = False) -> list[str]:
     return rewriter.changes
 
 
-def rewrite_path(target: Path, *, dry_run: bool = False) -> dict[Path, list[str]]:
+def rewrite_path(target: Path, *, dry_run: bool = False) -> RewriteReport:
     """
     Rewrite all Python files under *target* (file or directory).
 
-    Returns a mapping of path → changes for files that were modified.
+    A file that is not UTF-8 or does not parse is recorded in the report's
+    ``failures`` and the run goes on with the rest.
     """
-    paths = iter_py_files(target)
-    results: dict[Path, list[str]] = {}
-    for p in paths:
-        changes = rewrite_file(p, dry_run=dry_run)
-        if changes:
-            results[p] = changes
-    return results
+    return _rewrite_each(
+        iter_py_files(target), lambda p: rewrite_file(p, dry_run=dry_run)
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -651,14 +740,10 @@ def rewrite_internal_file(
     Rewrite internal module paths in *path* according to *mapping*.
 
     Returns a list of human-readable change descriptions. The file is
-    modified in-place unless *dry_run* is True.
+    modified in-place unless *dry_run* is True. Raises UnrewritableFileError
+    when *path* is not UTF-8 or does not parse.
     """
-    source = path.read_text(encoding="utf-8")
-    try:
-        tree = cst.parse_module(source)
-    except cst.ParserSyntaxError as exc:
-        logger.warning("Skipping %s (parse error): %s", path, exc, exc_info=True)
-        return []
+    tree = _parse_file(path)
 
     rewriter = InternalImportRewriter(mapping)
     new_tree = tree.visit(rewriter)
@@ -681,7 +766,7 @@ def rewrite_internal_imports(
     mapping: dict[str, str],
     *,
     dry_run: bool = False,
-) -> dict[Path, list[str]]:
+) -> RewriteReport:
     """
     Rewrite connector-internal module paths in all Python files under *target_dir*.
 
@@ -689,17 +774,13 @@ def rewrite_internal_imports(
     reference old paths (e.g. ``app.activities.foo`` → ``app.foo``).
 
     Only rewrites the module path in ``from X import Y`` statements; symbol
-    names are NOT changed.
-
-    Returns a mapping of path → changes for files that were modified.
+    names are NOT changed. A file that is not UTF-8 or does not parse is
+    recorded in the report's ``failures`` and the run goes on with the rest.
     """
-    paths = iter_py_files(target_dir)
-    results: dict[Path, list[str]] = {}
-    for p in paths:
-        changes = rewrite_internal_file(p, mapping, dry_run=dry_run)
-        if changes:
-            results[p] = changes
-    return results
+    return _rewrite_each(
+        iter_py_files(target_dir),
+        lambda p: rewrite_internal_file(p, mapping, dry_run=dry_run),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -739,72 +820,66 @@ def _build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _log_report(report: RewriteReport, *, dry_run: bool) -> None:
+    """Log each changed file (unless *dry_run*) and each file not rewritten."""
+    if not dry_run:
+        for path, changes in report.changes.items():
+            # conformance: ignore[L006] CLI rewrite report; loop is bounded to the actual files/lines this run changed, not an unbounded hot path
+            logger.info("REWROTE  %s", path)
+            for line in changes:
+                # conformance: ignore[L006] CLI rewrite report; loop is bounded to the actual lines changed in this file, not an unbounded hot path
+                logger.info("%s", line)
+    for path, reason in report.failures.items():
+        # conformance: ignore[L006] CLI rewrite report; loop is bounded to the files this run could not rewrite, not an unbounded hot path
+        logger.error("NOT REWRITTEN  %s: %s", path, reason)
+
+
 def main(argv: list[str] | None = None) -> int:
+    """Run the CLI. Exit 1 when a path is missing or a file was not rewritten."""
     args = _build_parser().parse_args(argv)
 
+    mapping: dict[str, str] | None = None
     if args.internal_map is not None:
         try:
-            mapping: dict[str, str] = orjson.loads(args.internal_map)
+            mapping = orjson.loads(args.internal_map)
         except ValueError as exc:
             logger.error("--internal-map is not valid JSON: %s", exc, exc_info=True)
             return 2
 
-        total_files = 0
-        total_changes = 0
-        for raw in args.targets:
-            target = Path(raw)
-            if not target.exists():
-                logger.error("Path does not exist: %s", target)
-                return 1
-            results = rewrite_internal_imports(target, mapping, dry_run=args.dry_run)
-            for path, changes in results.items():
-                total_files += 1
-                total_changes += len(changes)
-                if not args.dry_run:
-                    # conformance: ignore[L006] CLI rewrite report; loop is bounded to the actual files/lines this run changed, not an unbounded hot path
-                    logger.info("REWROTE  %s", path)
-                    for line in changes:
-                        # conformance: ignore[L006] CLI rewrite report; loop is bounded to the actual lines changed in this file, not an unbounded hot path
-                        logger.info("%s", line)
-
-        if not args.dry_run:
-            logger.info(
-                "Done. Rewrote %d file(s), %d import(s).",
-                total_files,
-                total_changes,
-            )
-        return 0
-
-    total_files = 0
-    total_changes = 0
-
+    total = RewriteReport()
     for raw in args.targets:
         target = Path(raw)
         if not target.exists():
             logger.error("Path does not exist: %s", target)
             return 1
-        results = rewrite_path(target, dry_run=args.dry_run)
-        for path, changes in results.items():
-            total_files += 1
-            total_changes += len(changes)
-            if not args.dry_run:
-                # conformance: ignore[L006] CLI rewrite report; loop is bounded to the actual files/lines this run changed, not an unbounded hot path
-                logger.info("REWROTE  %s", path)
-                for line in changes:
-                    # conformance: ignore[L006] CLI rewrite report; loop is bounded to the actual lines changed in this file, not an unbounded hot path
-                    logger.info("%s", line)
+        report = (
+            rewrite_path(target, dry_run=args.dry_run)
+            if mapping is None
+            else rewrite_internal_imports(target, mapping, dry_run=args.dry_run)
+        )
+        _log_report(report, dry_run=args.dry_run)
+        total.changes.update(report.changes)
+        total.failures.update(report.failures)
 
+    total_changes = sum(len(changes) for changes in total.changes.values())
     if not args.dry_run:
         logger.info(
             "Done. Rewrote %d file(s), %d import(s).",
-            total_files,
+            len(total.changes),
             total_changes,
         )
-        if total_changes:
+        if total_changes and mapping is None:
             logger.info(
                 "Next step: run the migration checker to see remaining structural "
                 "work:\n  python -m tools.migrate_v3.check_migration <path>"
             )
+    if total.failures:
+        logger.error(
+            "%d file(s) were not rewritten and may still hold v2 imports; "
+            "fix them and run again.",
+            len(total.failures),
+        )
+        return 1
     return 0
 
 

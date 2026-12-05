@@ -513,7 +513,9 @@ MODULE_MAP: dict[str, tuple[str, bool, str]] = {
         False,
         "",
     ),
-    # Interceptors
+    # Interceptors. The modules below models map to themselves: v3 has no
+    # replacement to rewrite to, so the rewriter leaves the import as it is and
+    # adds the TODO once (a second run finds it there and changes nothing).
     "application_sdk.interceptors.models": (
         "application_sdk.contracts.events",
         False,
