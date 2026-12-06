@@ -2,6 +2,19 @@
 
 All notable changes to `atlan-application-sdk-conformance` are documented here.
 
+## [0.65.1] - 2026-12-05
+
+### Bug fixes
+
+- make check_migration fail on every module B009 records as removed [FND-5731] (#5410) ([d881012](https://github.com/atlanhq/application-sdk/commit/d881012))
+- trust a gate-check status only from the fleet App, not github-actions[bot] [FND-5707] (#5403) ([ef4c9e6](https://github.com/atlanhq/application-sdk/commit/ef4c9e6))
+- jitter the not-found re-read ladder and widen P060 to value retries [FND-5718] (#5399) ([a31acf5](https://github.com/atlanhq/application-sdk/commit/a31acf5))
+
+### Other changes
+
+- chore(conformance): pin how far an ignore directive reaches [FND-5750] (#5407) ([95744af](https://github.com/atlanhq/application-sdk/commit/95744af))
+- chore(conformance): fail when I001 accepts a non-digest suffix or C001 stops scanning composite actions [FND-5752] (#5408) ([0736b85](https://github.com/atlanhq/application-sdk/commit/0736b85))
+
 ## [0.65.0] - 2026-12-04
 
 ### Features
