@@ -99,6 +99,42 @@ def test_no_note_recommends_a_deprecated_template() -> None:
     assert named == set()
 
 
+def _private_targets() -> set[str]:
+    targets = {t.new_module for t in SYMBOL_MAP.values()} | {
+        module for module, _, _ in MODULE_MAP.values()
+    }
+    return {m for m in targets if any(seg.startswith("_") for seg in m.split("."))}
+
+
+def test_no_target_is_an_sdk_private_module() -> None:
+    """The rewriter must not move an app onto an ``_``-prefixed module the SDK
+    may move without a deprecation cycle (conformance P005)."""
+    assert _private_targets() == set()
+
+
+def test_no_symbol_target_is_a_private_name() -> None:
+    names = {
+        t.new_symbol
+        for t in SYMBOL_MAP.values()
+        if t.new_symbol is not None and t.new_symbol.startswith("_")
+    }
+    assert names == set()
+
+
+def test_every_unstructured_symbol_target_is_importable() -> None:
+    """A non-structural rewrite carries no TODO, so its target must import."""
+    import importlib
+
+    missing = {
+        (t.new_module, t.new_symbol)
+        for t in SYMBOL_MAP.values()
+        if not t.structural
+        and t.new_symbol is not None
+        and not hasattr(importlib.import_module(t.new_module), t.new_symbol)
+    }
+    assert missing == set()
+
+
 def test_every_mapped_module_is_under_a_deprecated_root() -> None:
     """check_migration fails on DEPRECATED_MODULE_ROOTS; a v2 module the
     rewriter maps but the checker would pass is a gap between the two."""
