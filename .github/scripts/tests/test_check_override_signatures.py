@@ -371,7 +371,8 @@ _MIGRATION = (
     "feat(clients)!: follow same-host redirects\n\n"
     "Some context.\n\n"
     "## Migration\n\n"
-    "Apps that override `execute_http_get_request` add `follow_redirects`.\n"
+    "Apps that override `BaseClient.execute_http_get_request` add the keyword-only\n"
+    "`follow_redirects: bool = False` to the override and to both overloads.\n"
 )
 
 
@@ -387,9 +388,10 @@ def test_declared_break_without_migration_notes_stays_blocking():
         _GET_3_62, _GET_3_63, commit_subject="feat(clients)!: follow redirects\n\nBody."
     )
     assert [f.blocking for f in found] == [True]
-    assert "no Migration section of the PR body names execute_http_get_request" in (
-        found[0].detail
-    )
+    assert (
+        "Migration section does not name BaseClient.execute_http_get_request, "
+        "follow_redirects"
+    ) in found[0].detail
 
 
 def test_migration_notes_without_a_declared_break_stay_blocking():
@@ -405,6 +407,71 @@ def test_migration_notes_must_name_the_method():
     text = _MIGRATION.replace("execute_http_get_request", "execute_http_post_request")
     found = overrides(_GET_3_62, _GET_3_63, commit_subject=text)
     assert [f.blocking for f in found] == [True]
+
+
+def test_a_name_only_migration_note_stays_blocking():
+    """F-daddae: naming the method says nothing an app can act on."""
+    text = (
+        "feat(clients)!: follow redirects\n\n## Migration\n\n"
+        "BaseClient.execute_http_get_request changes.\n"
+    )
+    found = overrides(_GET_3_62, _GET_3_63, commit_subject=text)
+    assert [f.blocking for f in found] == [True]
+    assert found[0].detail.endswith("does not name follow_redirects")
+
+
+def test_the_bare_method_name_does_not_document_the_break():
+    """F-b8ba68: ``close`` alone would also match BaseSQLClient.close."""
+    text = _MIGRATION.replace(
+        "BaseClient.execute_http_get_request", "execute_http_get_request"
+    )
+    found = overrides(_GET_3_62, _GET_3_63, commit_subject=text)
+    assert [f.blocking for f in found] == [True]
+
+
+def test_a_note_for_one_class_does_not_waive_a_same_named_break_on_another():
+    """F-b8ba68: BaseClient.close and BaseSQLClient.close are different methods."""
+    base = (
+        "class BaseClient:\n    def close(self): ...\n\n"
+        "class BaseSQLClient:\n    def close(self): ...\n"
+    )
+    head = base.replace("def close(self)", "def close(self, *, force=False)")
+    text = (
+        "feat!: closing can be forced\n\n## Migration\n\n"
+        "Apps that override BaseClient.close add `force=False`.\n"
+    )
+    found = overrides(
+        base,
+        head,
+        commit_subject=text,
+        classes=(CLIENT, f"{MODULE}:BaseSQLClient"),
+    )
+    assert {(f.key, f.blocking) for f in found} == {
+        (f"{CLIENT}.close", False),
+        (f"{MODULE}:BaseSQLClient.close", True),
+    }
+
+
+@pytest.mark.parametrize(
+    ("base_sig", "head_sig", "word"),
+    [
+        pytest.param(
+            "(self, url) -> Response | None",
+            "(self, url) -> Response",
+            "Response",
+            id="return",
+        ),
+        pytest.param("(self, url)", "(self, url, *rest)", "rest", id="var-positional"),
+    ],
+)
+def test_the_note_must_name_what_changed(base_sig: str, head_sig: str, word: str):
+    note = "feat!: x\n\n## Migration\n\nOverrides of BaseClient.get must change.\n"
+    found = overrides(method(base_sig), method(head_sig), commit_subject=note)
+    assert [f.blocking for f in found] == [True]
+    found = overrides(
+        method(base_sig), method(head_sig), commit_subject=note + f"Use {word}.\n"
+    )
+    assert [f.blocking for f in found] == [False]
 
 
 def test_a_method_named_outside_the_migration_section_does_not_count():
@@ -465,15 +532,40 @@ def test_shapes_and_overloads_survive_the_json_round_trip():
     assert len(symbol.overloads) == 2
 
 
-def test_an_old_snapshot_without_shapes_reports_no_override_breaks():
-    """A snapshot written before FND-6011 has no shapes: nothing to compare."""
-    raw = json.loads(snap(_GET_3_62).to_json())
+def _legacy(source: str) -> mod.Snapshot:
+    raw = json.loads(snap(source).to_json())
     for record in raw["symbols"].values():
         record.pop("shape", None)
         record.pop("overloads", None)
-    old = mod.Snapshot.from_json(json.dumps(raw))
-    findings = mod.compare(old, snap(_GET_3_63), override_classes=(CLIENT,))
-    assert findings == []
+    return mod.Snapshot.from_json(json.dumps(raw))
+
+
+def test_an_old_snapshot_without_shapes_stops_the_override_check():
+    """F-47d0a4: a snapshot written before FND-6011 has no shapes. Reading it
+    as "no override breaks" would pass the #5379 change, so the gate refuses."""
+    with pytest.raises(ValueError, match="no signature shape"):
+        mod.compare(_legacy(_GET_3_62), snap(_GET_3_63), override_classes=(CLIENT,))
+
+
+def test_an_old_snapshot_is_fine_without_the_override_check():
+    assert mod.compare(_legacy(_GET_3_62), snap(_GET_3_63)) == []
+
+
+def test_cli_compare_exits_2_on_an_old_snapshot(tmp_path: Path):
+    base = tmp_path / "base.json"
+    head = tmp_path / "head.json"
+    base.write_text(_legacy(_GET_3_62).to_json())
+    head.write_text(snap(_GET_3_63).to_json())
+    config = _config(tmp_path, {CLIENT: "fleet apps override it"})
+    code = mod.main(
+        [
+            "compare",
+            "--base", str(base),
+            "--head", str(head),
+            "--override-config", str(config),
+        ]
+    )  # fmt: skip
+    assert code == 2
 
 
 # ---------------------------------------------------------------------------

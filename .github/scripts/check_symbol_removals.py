@@ -92,7 +92,8 @@ a provably narrowed return type are all findings (:func:`_shape_changes`). The
 trigger was 3.63.0: a keyword-only ``follow_redirects=False`` on
 ``BaseClient.execute_http_get_request`` broke no caller and every app that
 overrode the method. A deliberate override break passes only when the PR title
-declares it and the PR body's ``Migration`` section names the method.
+declares it and the PR body's ``Migration`` section names the method (with its
+class) and what changed in it.
 
 Why AST and not import
 ----------------------
@@ -285,6 +286,12 @@ class Symbol:
     """The full shape of a method's implementation, for the override check."""
     overloads: tuple[CallShape, ...] = ()
     """The shape of each ``@overload`` of a method, in declaration order."""
+    origin: str = ""
+    """``module:Class.method`` of the ``def`` a method symbol came from.
+
+    Inheritance and re-exports copy a method onto other keys; the origin stays
+    the definition's, so the override check can tell one inherited change
+    reaching several classes from unrelated same-named methods."""
 
     @property
     def key(self) -> str:
@@ -352,6 +359,7 @@ class Snapshot:
                     if "shape" in rec and isinstance(rec["shape"], dict)
                     else None
                 ),
+                origin=str(rec["origin"]) if "origin" in rec else "",
                 overloads=tuple(
                     CallShape.from_json(o)
                     for o in _json_objects(
@@ -1125,6 +1133,7 @@ def extract_module(
         deprecated_params: tuple[str, ...] = (),
         shape: CallShape | None = None,
         overloads: tuple[CallShape, ...] = (),
+        origin: str = "",
     ) -> None:
         if qualname in _PLUMBING:
             return
@@ -1140,6 +1149,7 @@ def extract_module(
                 deprecated_params=deprecated_params,
                 shape=shape,
                 overloads=overloads,
+                origin=origin,
             )
         )
 
@@ -1186,6 +1196,7 @@ def extract_module(
                         if _is_overload(child)
                         else tuple(overloads.get(child.name, ()))
                     ),
+                    origin=f"{module}:{node.name}.{child.name}",
                 )
         elif isinstance(node, ast.Assign):
             for target in node.targets:
@@ -1636,8 +1647,15 @@ def _describe_param(param: ParamShape) -> str:
 _POSITIONAL = (POSITIONAL_ONLY, POSITIONAL_OR_KEYWORD)
 
 
-def _shape_changes(base: CallShape, head: CallShape) -> list[str]:
+def _shape_changes(
+    base: CallShape, head: CallShape
+) -> list[tuple[str, tuple[str, ...]]]:
     """Every change from *base* to *head* that an identical override trips over.
+
+    Each change comes with the words a migration note for it must contain
+    (:func:`_undocumented`): the parameter it is about, or for a change with
+    no parameter the new return type, ``async`` or the new binding. A note
+    that names only the method tells an app nothing it can act on.
 
     A subclass that copied *base*'s ``def`` exactly is the reference point.
     Each item below makes that copy incompatible with *head*, so pyright's
@@ -1662,45 +1680,51 @@ def _shape_changes(base: CallShape, head: CallShape) -> list[str]:
     type or widening a return type is compatible with the old override and is
     not reported either, nor is a change where one side is unannotated.
     """
-    changes: list[str] = []
+    changes: list[tuple[str, tuple[str, ...]]] = []
+
+    def add(text: str, *needs: str) -> None:
+        changes.append((text, needs))
+
+    def plain(name: str) -> str:
+        return name.lstrip("*")
+
     if base.is_async != head.is_async:
-        changes.append(f"became {'async' if head.is_async else 'sync'}")
+        add(f"became {'async' if head.is_async else 'sync'}", "async")
     if base.binding != head.binding:
-        changes.append(f"changed from a {base.binding} to a {head.binding} method")
+        add(f"changed from a {base.binding} to a {head.binding} method", head.binding)
     base_params = {p.name: p for p in base.params}
     head_params = {p.name: p for p in head.params}
-    changes.extend(
-        f"new parameter {_describe_param(p)}"
-        for p in head.params
-        if p.name not in base_params
-    )
-    changes.extend(
-        f"parameter {p.name} removed" for p in base.params if p.name not in head_params
-    )
+    for p in head.params:
+        if p.name not in base_params:
+            add(f"new parameter {_describe_param(p)}", plain(p.name))
+    for p in base.params:
+        if p.name not in head_params:
+            add(f"parameter {p.name} removed", plain(p.name))
     for old in base.params:
         new = head_params.get(old.name)
         if new is None:
             continue
+        name = plain(old.name)
         if new.kind != old.kind:
-            changes.append(
-                f"parameter {old.name} changed kind: {old.kind} → {new.kind}"
-            )
+            add(f"parameter {old.name} changed kind: {old.kind} → {new.kind}", name)
         if new.default != old.default:
             if old.default is None:
-                changes.append(f"parameter {old.name} gained a default ({new.default})")
+                add(f"parameter {old.name} gained a default ({new.default})", name)
             elif new.default is None:
-                changes.append(f"parameter {old.name} lost its default ({old.default})")
+                add(f"parameter {old.name} lost its default ({old.default})", name)
             else:
-                changes.append(
-                    f"parameter {old.name} default changed: {old.default} → {new.default}"
+                add(
+                    f"parameter {old.name} default changed: {old.default} → {new.default}",
+                    name,
                 )
         if (
             old.annotation is not None
             and new.annotation is not None
             and _union_members(old.annotation) < _union_members(new.annotation)
         ):
-            changes.append(
-                f"parameter {old.name} type widened: {old.annotation} → {new.annotation}"
+            add(
+                f"parameter {old.name} type widened: {old.annotation} → {new.annotation}",
+                name,
             )
     old_order = [
         p.name
@@ -1717,44 +1741,59 @@ def _shape_changes(base: CallShape, head: CallShape) -> list[str]:
         and base_params[p.name].kind in _POSITIONAL
     ]
     if old_order != new_order:
-        changes.append(
+        moved = [a for a, b in zip(old_order, new_order) if a != b]
+        add(
             f"positional parameters reordered: ({', '.join(old_order)}) → "
-            f"({', '.join(new_order)})"
+            f"({', '.join(new_order)})",
+            *moved,
         )
     if (
         base.returns is not None
         and head.returns is not None
         and _union_members(head.returns) < _union_members(base.returns)
     ):
-        changes.append(f"return type narrowed: {base.returns} → {head.returns}")
+        add(f"return type narrowed: {base.returns} → {head.returns}", head.returns)
     return changes
 
 
-def override_changes(base: Symbol, head: Symbol) -> list[str]:
+def override_changes(base: Symbol, head: Symbol) -> list[tuple[str, tuple[str, ...]]]:
     """How *head* breaks an override written against *base*, one line per change.
 
-    The implementation and every ``@overload`` are compared; with overloads
-    present each line says which of them it applies to, so #5379's change
-    reads as one line naming the implementation and both overloads.
+    Each line comes with the words its migration note must contain (see
+    :func:`_shape_changes`). The implementation and every ``@overload`` are
+    compared; with overloads present each line says which of them it applies
+    to, so #5379's change reads as one line naming the implementation and
+    both overloads.
     """
     if base.shape is None or head.shape is None:
         return []
     where: dict[str, list[str]] = {}
-    for change in _shape_changes(base.shape, head.shape):
-        where.setdefault(change, []).append("implementation")
-    lines: list[str] = []
+    needs: dict[str, tuple[str, ...]] = {}
+
+    def record(found: list[tuple[str, tuple[str, ...]]], label: str) -> None:
+        for change, words in found:
+            where.setdefault(change, []).append(label)
+            needs[change] = words
+
+    record(_shape_changes(base.shape, head.shape), "implementation")
+    lines: list[tuple[str, tuple[str, ...]]] = []
     if len(base.overloads) != len(head.overloads):
         lines.append(
-            f"number of @overload signatures changed: {len(base.overloads)} → "
-            f"{len(head.overloads)}"
+            (
+                f"number of @overload signatures changed: {len(base.overloads)} → "
+                f"{len(head.overloads)}",
+                ("overload",),
+            )
         )
     else:
         for index, (old, new) in enumerate(zip(base.overloads, head.overloads), 1):
-            for change in _shape_changes(old, new):
-                where.setdefault(change, []).append(f"@overload {index}")
+            record(_shape_changes(old, new), f"@overload {index}")
     if not base.overloads and not head.overloads:
-        return [*lines, *where]
-    return [*lines, *(f"{c} [{', '.join(w)}]" for c, w in where.items())]
+        return [*lines, *((c, needs[c]) for c in where)]
+    return [
+        *lines,
+        *((f"{c} [{', '.join(w)}]", needs[c]) for c, w in where.items()),
+    ]
 
 
 #: A Markdown heading that opens the PR body's migration notes: ``## Migration``,
@@ -1786,7 +1825,26 @@ def migration_notes(commit_text: str | None) -> str:
 
 
 def _mentions(text: str, name: str) -> bool:
+    """True when *text* contains *name* not as part of a longer identifier."""
     return re.search(rf"(?<![\w]){re.escape(name)}(?![\w])", text) is not None
+
+
+def _undocumented(
+    notes: str, qualnames: Sequence[str], needs: Iterable[str]
+) -> list[str]:
+    """What the migration notes still have to name for one override break.
+
+    The notes must name the method **with its class** (``BaseClient.close``,
+    not ``close``: ``BaseSQLClient.close`` is a different method, and a note
+    for one must not waive the other), plus each word in *needs*, so they say
+    what an overriding app changes and not only that something changed. For
+    an inherited method any of the classes it reaches will do.
+    """
+    missing: list[str] = []
+    if not any(_mentions(notes, q) for q in qualnames):
+        missing.append(qualnames[0])
+    missing.extend(w for w in dict.fromkeys(needs) if not _mentions(notes, w))
+    return missing
 
 
 def _owner_key(symbol: Symbol) -> str:
@@ -1842,6 +1900,7 @@ def compare(
     covered = frozenset(override_classes)
     notes = migration_notes(commit_subject)
     override_groups: dict[tuple[str, tuple[str, ...]], list[str]] = {}
+    override_needs: dict[tuple[str, tuple[str, ...]], tuple[str, ...]] = {}
     findings: list[Finding] = []
     for key, base_symbol in sorted(base.symbols.items()):
         head_symbol = head.symbols.get(key)
@@ -1894,24 +1953,46 @@ def compare(
             and member != "__init__"
             and not base_symbol.is_private_name
         ):
+            if base_symbol.shape is None or (
+                head_symbol.kind == SymbolKind.METHOD and head_symbol.shape is None
+            ):
+                raise ValueError(
+                    f"{key} has no signature shape in the snapshot; it was written "
+                    "before the override check (FND-6011). Rebuild both snapshots "
+                    "with this script, or drop --override-config"
+                )
             changes = override_changes(base_symbol, head_symbol)
             if changes:
-                override_groups.setdefault((member, tuple(changes)), []).append(key)
+                texts = tuple(c for c, _ in changes)
+                group_key = (base_symbol.origin or key, texts)
+                override_groups.setdefault(group_key, []).append(key)
+                override_needs[group_key] = tuple(
+                    w for _, words in changes for w in words
+                )
 
     # A change to an inherited method shows up on every covered subclass that
     # inherits it. Report it once, naming the classes it reaches.
-    for (member, changes), group in sorted(
+    for (origin, changes), group in sorted(
         override_groups.items(), key=lambda item: item[1][0]
     ):
-        documented = not migration_required or _mentions(notes, member)
+        missing = (
+            _undocumented(
+                notes,
+                [k.partition(":")[2] for k in group],
+                override_needs[(origin, changes)],
+            )
+            if migration_required
+            else []
+        )
+        documented = not missing
         detail = "; ".join(changes)
         if len(group) > 1:
             also = ", ".join(k.partition(":")[2] for k in group[1:])
             detail += f" (also inherited by {also})"
         if break_declared and not documented:
             detail += (
-                f" — the break is declared, but no Migration section of the PR "
-                f"body names {member}"
+                " — the break is declared, but the PR body's Migration section "
+                f"does not name {', '.join(missing)}"
             )
         findings.append(
             Finding(
@@ -2072,8 +2153,9 @@ def _render_overrides(overrides: list[Finding]) -> list[str]:
         "2. If the break is deliberate, declare it in the PR title (`feat!:` /",
         "   `fix!:`), which cuts a major and puts a **BREAKING:** line in the",
         "   generated CHANGELOG, AND add a `## Migration` section to the PR body",
-        "   that names each method above and says how an overriding app updates",
-        "   its signature.",
+        "   that names each method above with its class (`BaseClient.close`, not",
+        "   `close`) and what changed (the parameter, or the new return type)",
+        "   and says how an overriding app updates its signature.",
     ]
     return lines
 

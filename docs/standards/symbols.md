@@ -477,8 +477,13 @@ instead of a parameter. If the break is deliberate, it needs **both**:
 1. a `!` in the PR title (see [Deliberate breaks](#deliberate-breaks)), which
    cuts a major and makes the generated CHANGELOG list the change as
    **BREAKING:** with a link to the PR; and
-2. a `## Migration` section in the PR body that names each method the check
-   reported and says how an overriding app updates its signature.
+2. a `## Migration` section in the PR body that, for each break the check
+   reported, names the method **with its class** (`BaseClient.close`, not
+   `close`: `BaseSQLClient.close` is a different method) and what changed in it
+   (each parameter involved; for a change with no parameter, the new return
+   type, `async`, or the new binding), and says how an overriding app updates
+   its signature. A note that names only the method fails the check: it gives
+   apps nothing to act on.
 
 ```
 feat(clients)!: let execute_http_get_request follow same-host redirects
@@ -538,6 +543,7 @@ Read the job summary — it lists every name, with the tier.
 - **An override break** (`BaseClient.execute_http_get_request — new parameter
   ...`) → keep the signature if you can; otherwise declare the break in the PR
   title and add a `## Migration` section to the PR body that names the method
+  with its class and the parameters (or new return type) the finding lists
   (see [Overridable methods](#overridable-methods)).
 - **Advisory** → nothing is required. It is telling you an SDK private that some
   app may be importing has gone; B008 is what moves those apps off it. An
