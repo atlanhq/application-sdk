@@ -395,3 +395,14 @@ def test_workflow_gates_checkout_and_script_on_the_same_condition() -> None:
     passing = step_named(dco, "Pass exempt author or merge queue")
     assert passing["if"] == "env.CHECK_COMMITS != 'true'"
     assert "dco_check.py" not in passing["run"]
+
+
+def test_workflow_pass_step_names_the_head_repo() -> None:
+    # A same-repo PR passes in this step, not the script, so the step's own
+    # summary must show the head repo that exempted it.
+    passing = step_named(_dco_job(), "Pass exempt author or merge queue")
+    assert (
+        passing["env"]["HEAD_REPO"]
+        == "${{ github.event.pull_request.head.repo.full_name }}"
+    )
+    assert "${HEAD_REPO}" in passing["run"]
