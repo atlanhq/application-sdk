@@ -49,8 +49,8 @@ import sys
 import time
 import tomllib
 import uuid
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 SIMPLE_URL = "https://pypi.org/simple/{name}/"
 LEGACY_JSON_URL = "https://pypi.org/pypi/{name}/json"

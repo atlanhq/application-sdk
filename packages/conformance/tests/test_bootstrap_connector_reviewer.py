@@ -179,12 +179,17 @@ def test_reviewer_workflow_is_a_managed_shim() -> None:
 def test_reviewer_run_name_carries_the_pull_request_number() -> None:
     """The reviewer finds an older run for the same pull request by this name.
 
-    It has to be quoted: unquoted, YAML reads `` #`` as the start of a comment
-    and every run would be named ``connector-reviewer``.
+    Only a run whose job will review carries it: every comment starts a run, so
+    the name repeats the job's ``if:``. Which events get which name is evaluated
+    in .github/scripts/tests/test_connector_reviewer_report.py. YAML must not cut the
+    value at `` #``, which it reads as the start of a comment.
     """
-    assert _workflow()["run-name"] == (
-        "connector-reviewer #${{ github.event.issue.number || inputs.pr }}"
+    run_name = _workflow()["run-name"]
+    assert (
+        "format('connector-reviewer #{0}', github.event.issue.number || inputs.pr)"
+        in run_name
     )
+    assert "startsWith(github.event.comment.body, '/review')" in run_name
 
 
 def test_reviewer_runs_only_when_asked() -> None:

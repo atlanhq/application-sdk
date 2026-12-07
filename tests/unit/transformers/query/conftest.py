@@ -12,6 +12,14 @@ from application_sdk.transformers.query import QueryBasedTransformer
 
 
 @pytest.fixture
+def sql_transformer():
+    """Shared by ``test_sql_transformer.py`` and ``test_sql_transformer_quoting.py``."""
+    return QueryBasedTransformer(
+        connector_name="test_connector", tenant_id="test_tenant"
+    )
+
+
+@pytest.fixture
 def postgres_transformer() -> QueryBasedTransformer:
     return QueryBasedTransformer(connector_name="postgres", tenant_id="default")
 

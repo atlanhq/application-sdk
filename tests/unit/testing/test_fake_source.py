@@ -62,7 +62,7 @@ def _is_port_taken(exc: OSError) -> bool:
 pytestmark = pytest.mark.allow_hosts(["127.0.0.1"])
 
 
-def _self_signed_cert(tmp_path: "Path", common_name: str) -> tuple["Path", "Path"]:
+def _self_signed_cert(tmp_path: Path, common_name: str) -> tuple[Path, Path]:
     """Generate a throwaway self-signed cert/key pair for a TLS fake.
 
     Generated per-test rather than committed: a checked-in key, even a test one,

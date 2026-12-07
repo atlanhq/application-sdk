@@ -81,12 +81,15 @@ from application_sdk._obstore_config import (
     build_gcs_store,
     endpoint_is_aws,
 )
+from application_sdk.common.logger import lazy_logger
+from application_sdk.storage import _settings
 from application_sdk.storage._classify import (  # noqa: F401 — _DENIED_* importable from here in past releases
     _DENIED_ERROR_STATUS,
     _DENIED_STATUSES,
 )
 from application_sdk.storage._classify import denied_evidence as _denied_evidence
 from application_sdk.storage._ops_errors import _store_target
+from application_sdk.storage._positional import keyword_only_after
 from application_sdk.storage.batch import DataObject, _download_listed, _upload_tree
 from application_sdk.storage.binding import _with_gcs_adc_provider
 from application_sdk.storage.errors import (
@@ -132,21 +135,9 @@ __getattr__ = _deprecation.deprecated_module_getattr(
     __name__, _DEPRECATED_CONSTANTS, remove_in="4.0.0"
 )
 
-# Lazy import: direct get_logger() at module load would create a circular
-# dependency (observability -> storage -> cloud -> observability).
-# Deferred to first log call so all modules finish loading first.
-_logger = None
-
-
-def _log():
-    global _logger
-    if _logger is None:
-        from application_sdk.observability.logger_adaptor import (  # noqa: PLC0415 — deferred to break circular import (observability ↔ storage)
-            get_logger,
-        )
-
-        _logger = get_logger(__name__)
-    return _logger
+# Lazy: a module-level get_logger() would cycle
+# (observability -> storage -> cloud -> observability).
+_log = lazy_logger(__name__)
 
 
 class CloudStore:
@@ -307,6 +298,7 @@ class CloudStore:
             )
         return data
 
+    @keyword_only_after("key")
     async def download(
         self,
         key: str = "",
@@ -314,7 +306,7 @@ class CloudStore:
         *,
         prefix: str = "",
         suffix_filter: set[str] | None = None,
-        max_concurrency: int = 4,
+        max_concurrency: int | None = None,
     ) -> list[Path]:
         """Download file(s) from the cloud store to a local directory.
 
@@ -330,7 +322,8 @@ class CloudStore:
                 case-insensitive and use ``endswith`` — handles multi-part
                 extensions (e.g. ``".tar.gz"``) correctly.  Ignored in
                 single-file mode.
-            max_concurrency: Maximum parallel downloads (default 4).
+            max_concurrency: Maximum parallel downloads. ``None`` (default)
+                reads ``ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS`` at call time.
 
         Returns:
             List of local file paths that were downloaded.
@@ -352,6 +345,8 @@ class CloudStore:
         if key:
             return await self._download_single(key, output)
 
+        if max_concurrency is None:
+            max_concurrency = _settings.max_concurrent_storage_transfers()
         return await self._download_prefix(
             prefix, output, suffix_filter, max_concurrency
         )
@@ -369,7 +364,7 @@ class CloudStore:
         try:
             await download_file_chunked(
                 key,
-                local_path,
+                local_path=local_path,
                 store=self._store,
                 normalize=False,
                 sidecar_present=False,
@@ -600,6 +595,7 @@ class CloudStore:
     # Write operations
     # ------------------------------------------------------------------
 
+    @keyword_only_after("local_path")
     async def upload(
         self,
         local_path: str | Path,
@@ -655,8 +651,8 @@ class CloudStore:
         try:
             await upload_file(
                 key,
-                path,
-                BoundStore(self._store, self._put_attributes),
+                local_path=path,
+                store=BoundStore(self._store, self._put_attributes),
                 normalize=False,
                 compute_hash=False,
             )
@@ -703,7 +699,7 @@ class CloudStore:
             upload_bytes(
                 key,
                 data,
-                BoundStore(self._store, self._put_attributes),
+                store=BoundStore(self._store, self._put_attributes),
                 normalize=False,
                 compute_hash=False,
                 verify=verify,
@@ -711,12 +707,13 @@ class CloudStore:
         )
         return len(data)
 
+    @keyword_only_after("local_dir")
     async def upload_dir(
         self,
         local_dir: str | Path,
         prefix: str = "",
         *,
-        max_concurrency: int = 4,
+        max_concurrency: int | None = None,
     ) -> list[str]:
         """Upload all files in a local directory to the cloud store.
 
@@ -729,7 +726,8 @@ class CloudStore:
         Args:
             local_dir: Local directory to upload from.
             prefix: Destination key prefix.
-            max_concurrency: Maximum parallel uploads (default 4).
+            max_concurrency: Maximum parallel uploads. ``None`` (default)
+                reads ``ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS`` at call time.
 
         Returns:
             List of uploaded object keys.
@@ -741,13 +739,15 @@ class CloudStore:
                 finished stay. The set written is partial: retry the whole
                 directory.
         """
+        if max_concurrency is None:
+            max_concurrency = _settings.max_concurrent_storage_transfers()
         await self._ensure_region()
 
         async def _upload_one(key: str, path: Path) -> int:
             # Per file, so each failure is typed before it can group with a
             # sibling's: a 401/403 becomes a USER error, and a file that
             # vanished or became unreadable after the walk a keyed StorageError.
-            return await self.upload(path, key)
+            return await self.upload(path, key=key)
 
         # batch's tree engine with the sidecar protocol off: no sidecars and no
         # key normalisation, and a local ``.sha256`` file uploads as data. The
@@ -831,7 +831,7 @@ async def _lookup_bucket_region(bucket: str) -> str:
             environment_proxies,
             proxy_for,
         )
-        from application_sdk.clients.ssl_utils import get_ssl_context  # noqa: PLC0415
+        from application_sdk.common.ssl_utils import get_ssl_context  # noqa: PLC0415
 
         proxies = environment_proxies()
         # trust_env=False below would also drop httpx's SSL_CERT_FILE handling;
@@ -958,9 +958,13 @@ def _create_s3_store(
             # two S3 auth paths are distinguishable in CloudTrail AssumeRole logs
             # (and preserves CloudStore's historical session name).
             session_name=extra.get("aws_role_session_name") or "cloud-store-session",
-            # No region: scoping the STS session to the bucket's region breaks
-            # AssumeRole for opt-in regions (e.g. me-central-1); region belongs
-            # on the S3 store's own config, not the STS call.
+            # The bucket's region is a fallback STS endpoint, not the session
+            # region: STS in an opt-in region the caller's account has not
+            # enabled rejects the call (InvalidClientTokenId), while the global
+            # endpoint issues a token an opt-in region's S3 rejects
+            # (InvalidToken). The provider tries regional endpoints only, in
+            # a safe order.
+            fallback_region=extra.get("region") or None,
             base_access_key=access_key or None,
             base_secret_key=secret_key or None,
             base_session_token=session_token or None,

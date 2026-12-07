@@ -44,8 +44,8 @@ import argparse
 import os
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 
 RunFn = Callable[[list[str]], None]
 

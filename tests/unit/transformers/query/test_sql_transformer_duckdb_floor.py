@@ -68,7 +68,7 @@ def test_transform_metadata_uses_only_range_safe_duckdb_api(
     resource = os.path.join(
         os.path.dirname(os.path.abspath(__file__)), "resources/raw/database.json"
     )
-    with open(resource, "r") as raw:
+    with open(resource) as raw:
         records = [json.loads(line) for line in raw if line.strip()]
 
     result = postgres_transformer.transform_metadata(

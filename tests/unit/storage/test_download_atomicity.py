@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import errno
+import inspect
 import os
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -312,7 +313,10 @@ class TestCleanupCannotReplaceTheTransferResult:
             return real_unlink(self, missing_ok=missing_ok)
 
         with (
-            patch.dict(download_file_chunked.__kwdefaults__, {"chunk_size_bytes": 64}),
+            patch.dict(
+                inspect.unwrap(download_file_chunked).__kwdefaults__,
+                {"chunk_size_bytes": 64},
+            ),
             private_stdlib("application_sdk.storage.chunked", "os") as local_os,
             patch.object(local_os, "replace", new=record_and_publish),
             patch.object(Path, "unlink", deny_part_unlink),
@@ -715,7 +719,10 @@ class TestOwnedTempCleanupRemovesBothStagingFiles:
         # which never creates a `.part` at all. Shrink the keyword default so
         # the object under test actually goes down the chunked path.
         with (
-            patch.dict(download_file_chunked.__kwdefaults__, {"chunk_size_bytes": 64}),
+            patch.dict(
+                inspect.unwrap(download_file_chunked).__kwdefaults__,
+                {"chunk_size_bytes": 64},
+            ),
             private_stdlib("application_sdk.storage.chunked", "os") as local_os,
             patch.object(local_os, "replace", new=failing_publish),
         ):
@@ -1031,8 +1038,8 @@ class TestDiskFullDuringDownload:
             coros = [
                 download_file(
                     f"k{i}",
-                    tmp_path / f"f{i}.bin",
-                    MagicMock(),
+                    local_path=tmp_path / f"f{i}.bin",
+                    store=MagicMock(),
                     normalize=False,
                     verify=False,
                 )

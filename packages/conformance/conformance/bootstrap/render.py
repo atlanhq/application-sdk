@@ -153,6 +153,23 @@ SARIF_UPLOAD_WORKFLOW = "conformance-upload-sarif.yaml"
 # runner job per PR. Retired here so the removal reaches every repo that
 # carries a copy without a hand-raised PR per repo.
 #
+# ``security-review.yml``, ``security-review-agent.yml`` and
+# ``code-review-agent.yml``: never bootstrap-managed. Hand-added callers of the
+# mothership reviewers (``atlanhq/mothership``'s ``security-review-reusable.yml``
+# and ``pr-reviewer-reusable.yml`` at ``@beta``) that ran on every pull request.
+# The connector reviewer (``connector-reviewer.yaml``, FND-5317) replaces the
+# mothership reviewers, and none of the three was a required check, so each
+# only spent a runner job and posted a second review per pull request. They
+# called no application-sdk reusable.
+#
+# ``claude-review.yml``, ``claude-code-review.yml`` and ``codex-review.yml``:
+# never bootstrap-managed. Per-repo AI reviewers some apps added by hand
+# (inline ``anthropics/claude-code-action`` or Codex jobs). Retired for the same
+# reason: the connector reviewer is the one reviewer every app runs, and it is
+# installed by the same bootstrap run that removes these. ``claude.yml`` (the
+# general ``@claude`` assistant on issues and comments) is not a reviewer and
+# is left alone.
+#
 # ``e2e-pr-init-check.yaml`` and ``e2e-tests-feature.yaml``: never
 # bootstrap-managed. Hand-copied per-repo callers of
 # ``atlanhq/marketplace-releases``' ``e2e-pr-init.yaml`` and
@@ -185,6 +202,12 @@ RETIRED_FILES: tuple[str, ...] = (
     ".github/workflows/porter-bundle-cnab.yaml",
     ".github/workflows/connector-review-gate.yaml",
     ".github/workflows/dep-cooldown.yml",
+    ".github/workflows/security-review.yml",
+    ".github/workflows/security-review-agent.yml",
+    ".github/workflows/code-review-agent.yml",
+    ".github/workflows/claude-review.yml",
+    ".github/workflows/claude-code-review.yml",
+    ".github/workflows/codex-review.yml",
     ".github/workflows/e2e-pr-init-check.yaml",
     ".github/workflows/e2e-tests-feature.yaml",
     ".github/workflows/update-deps.yml",
@@ -257,6 +280,29 @@ RETIRED_SHIMS_WITHOUT_REUSABLE: dict[str, str] = {
         " e2e-app-test.yaml, not an SDK reusable"
     ),
     "update-deps.yml": "never bootstrap-managed; an inline job, called no SDK reusable",
+    "security-review.yml": (
+        "never bootstrap-managed; called atlanhq/mothership's"
+        " security-review-reusable.yml, not an SDK reusable"
+    ),
+    "security-review-agent.yml": (
+        "never bootstrap-managed; called atlanhq/mothership's"
+        " security-review-reusable.yml, not an SDK reusable"
+    ),
+    "code-review-agent.yml": (
+        "never bootstrap-managed; called atlanhq/mothership's"
+        " pr-reviewer-reusable.yml, not an SDK reusable"
+    ),
+    "claude-review.yml": (
+        "never bootstrap-managed; an inline claude-code-action review job,"
+        " called no SDK reusable"
+    ),
+    "claude-code-review.yml": (
+        "never bootstrap-managed; an inline claude-code-action review job,"
+        " called no SDK reusable"
+    ),
+    "codex-review.yml": (
+        "never bootstrap-managed; an inline Codex review job, called no SDK reusable"
+    ),
 }
 
 

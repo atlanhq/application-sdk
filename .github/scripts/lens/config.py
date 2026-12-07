@@ -14,8 +14,14 @@ import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 
+from reviewer_core import select
+from reviewer_core.llm import Price
+
 from .agent import AgentLimits
-from .llm import Price
+
+# The shared exclude list, plus this repository's own generated artefact: the
+# capability manifest is regenerated from the code, never hand-edited.
+DEFAULT_EXCLUDE = (*select.DEFAULT_EXCLUDE, "docs/agents/sdk-capabilities.md")
 
 
 @dataclass

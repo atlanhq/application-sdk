@@ -11,6 +11,7 @@ own plumbing fails open.
 
 from __future__ import annotations
 
+from datetime import UTC
 from unittest import mock
 
 import pytest
@@ -161,11 +162,11 @@ def safe_log():
 
 @pytest.fixture(autouse=True)
 def _workflow_now():
-    from datetime import datetime, timezone
+    from datetime import datetime
 
     with mock.patch(
         "application_sdk.app.base.workflow.now",
-        return_value=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        return_value=datetime(2026, 1, 1, tzinfo=UTC),
     ):
         yield
 
@@ -491,9 +492,9 @@ class TestGateActivityHeartbeat:
 
 
 def _workflow_clock(*seconds: float):
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
-    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    base = datetime(2026, 1, 1, tzinfo=UTC)
     ticks = [base + timedelta(seconds=s) for s in seconds]
     return mock.patch("application_sdk.app.base.workflow.now", side_effect=ticks)
 

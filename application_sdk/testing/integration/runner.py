@@ -327,12 +327,9 @@ class BaseIntegrationTest:
         5. Calls the setup_test_environment hook
         """
         # Load .env file so E2E_* credentials are available
-        try:
-            from dotenv import load_dotenv  # noqa: PLC0415 — optional dep: dotenv
+        from dotenv import load_dotenv  # noqa: PLC0415 — deferred: only the test-class setup reads .env
 
-            load_dotenv(override=False)
-        except ImportError:  # conformance: ignore[E002,E008] python-dotenv not installed; env vars supplied by the environment
-            pass
+        load_dotenv(override=False)
 
         # Auto-discover server URL if not explicitly set
         if not cls.server_host:

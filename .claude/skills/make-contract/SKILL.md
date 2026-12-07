@@ -254,8 +254,9 @@ Route the app by what Discovery found:
   `NativeAppBundle.pkl` (directly, or via `import … as X` then `(X) { … }`), or
   imports `Config.pkl`, `Credential.pkl` or `Renderers.pkl`. These modules are
   removed in toolkit 1.0.0. Propose migration to `App.pkl` (see Migrations).
-- **Sets `emitEntrypoints`** — deprecated and removed in toolkit 1.0.0. Propose
-  the replacement in Primitive Model.
+- **Sets `emitEntrypoints`** — deprecated and removed in toolkit 1.0.0. Its
+  replacement is pending a decision (see Primitive Model); flag it, do not
+  migrate it.
 - **Archived toolkit source** — `PklProject` points at the old standalone
   toolkit URL (`package://atlanhq.github.io/app-contract-toolkit/...`) instead
   of the SDK-hosted one. Propose switching the URL and bumping the version.
@@ -386,32 +387,20 @@ invariant checks.
 - One `amends "@app-contract-toolkit/App.pkl"` line is all any contract needs.
 - **Single- vs multi-entrypoint is `entrypoints` empty vs populated** — not two
   different modules.
-- Marketplace-card presence: single-entrypoint uses `marketplaceCard: Boolean`;
-  multi-entrypoint controls each card via the entrypoint's `packageId` (set it
-  to make the entrypoint a card; omit to keep it routable-only).
+- Marketplace tiles: `marketplaceCard` decides whether a tile is shown,
+  `packageId` its stable ID; neither affects the other, at app level or per
+  `Entrypoint`. Hide a tile with `marketplaceCard = false` only. Set `packageId`
+  only to keep a legacy package ID. Never use entrypoint `metadata` or
+  `atlanYamlOverrides["entrypoints"]` for either; both are refused. See
+  "Marketplace Tiles" in `contract-toolkit/docs/reference.md`.
 - `emitEntrypoints` is **deprecated** and removed in toolkit 1.0.0 — never adopt
-  it. Per-entrypoint `packageId` (or `marketplaceCard = false`) does **not**
-  replace it: a non-system app with no `entrypoints` listing always renders a
-  synthesized `entrypoints:` block. To migrate an app that sets
-  `emitEntrypoints = false` with byte-identical output, delete that line and
-  suppress the block with an override:
-
-  ```pkl
-  atlanYamlOverrides {
-    ["entrypoints"] = null
-  }
-  ```
-
-  If the contract already has an `atlanYamlOverrides { … }` block, add
-  `["entrypoints"] = null` as its first entry instead — Pkl rejects a second
-  block ("Duplicate definition of member"). Keep the line's rationale comment
-  and point it at the override, so nobody later "cleans up" the `null` and
-  changes the app's routing. This is the default replacement.
-- Dropping the line **without** the override and accepting the rendered
-  `entrypoints:` block (`package_id` plus `marketplace_card: true`) is what
-  `atlan-metabase-app` chose. It is a deliberate product decision for an app
-  that wants the block — the two shapes are not output-equivalent and can
-  change setup-page routing — not the default migration.
+  it. **The replacement for an existing `emitEntrypoints = false` is pending a
+  decision; do not migrate that line yet.** No current field reproduces its
+  output: `marketplaceCard = false` hides the tile but still renders the
+  `entrypoints:` block (a non-system app with no `entrypoints` listing always
+  renders a synthesized entry), and `atlanYamlOverrides { ["entrypoints"] = null }`
+  is refused at `pkl eval` since toolkit 0.40.0. Flag the line to the user and
+  leave it in place.
 - Keep `flatManifestArgs = true` unless an existing app intentionally reads
   metadata-wrapped args; changing it changes the runtime payload shape — call it
   out.
@@ -462,7 +451,7 @@ git ls-files 'contract-toolkit/examples/*/app.pkl' | sed 's#.*/examples/##;s#/ap
 
 At the time of writing the tracked set is: `minimal` (smallest contract, start
 here), `full` (every overridable feature), `bundle` (multi-entrypoint), `card-split`
-(multi-entrypoint where only one entrypoint is a card), `connection-ref`
+(multi-entrypoint where one entrypoint sets `marketplaceCard = false`), `connection-ref`
 (ConnectionRefInput), `publish-controls` (publish toggles, zero-out spec), `fanin` (fan-in via
 `dependsOn`), `deploy` (single-pool KEDA/resources), `pools` (named worker
 pools), `scheduled` (cron background job), `behind-the-scenes`
@@ -484,13 +473,13 @@ version written here:
 - **`atlanhq/atlan-mysql-app`** — canonical SQL/JDBC single-entrypoint with
   multi-mode auth (basic + IAM user + IAM role) and a full lineage-publish DAG.
   Caveat: it still sets the deprecated `emitEntrypoints = false`; do not copy
-  that line (see Primitive Model for its replacement).
+  that line (its replacement is pending a decision; see Primitive Model).
 - **`atlanhq/atlan-metabase-app`** — REST auth, a rich multi-node DAG, and the
   "two code `@entrypoint`s, one marketplace card" shape via single-entrypoint
   contract mode (no `entrypoints` listing, so the `marketplaceCard` default
   applies). It dropped `emitEntrypoints = false` and deliberately accepted the
-  rendered `entrypoints:` block. Copy that only when an app wants the block;
-  it is not the default `emitEntrypoints` replacement.
+  rendered `entrypoints:` block. That is a product choice for an app that
+  wants the block, not an output-equivalent `emitEntrypoints` replacement.
 - **`atlanhq/atlan-openapi-app`** — URL-vs-cloud import modes, an app-owned
   object-store credential declared in `contract/app.pkl` (credential auth
   options, not a separate `Credential.pkl` contract), and a replaced `publish`

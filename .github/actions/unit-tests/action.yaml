@@ -58,14 +58,19 @@ runs:
       id: get_branch
 
     # Paired with "Check tests wrote nothing into the checkout" below (FND-4237).
+    # Also empties the temp dir the tests run with, so the check can fail on
+    # anything a test leaves outside tmp_path there (FND-5664).
     - name: Snapshot the checkout before tests
       shell: bash
-      run: python .github/scripts/check_test_write_hygiene.py snapshot "${RUNNER_TEMP}/pre-test-git-status.txt"
+      run: python .github/scripts/check_test_write_hygiene.py snapshot "${RUNNER_TEMP}/pre-test-git-status.txt" --tmpdir "${RUNNER_TEMP}/unit-test-tmpdir"
 
     - name: Run Unit Tests
       shell: bash
       env:
         ATLAN_ENABLE_OBSERVABILITY_DAPR_SINK: "false"
+        # A temp dir of the run's own, emptied by the snapshot step and checked
+        # after it. Python reads TMPDIR first on every OS, Windows included.
+        TMPDIR: ${{ runner.temp }}/unit-test-tmpdir
         # Inputs reach the shell as env vars, never as `${{ }}` in `run:`:
         # GitHub expands an expression before bash parses the line, so a
         # quote in an input would become shell syntax.
@@ -101,12 +106,13 @@ runs:
     # Unit tests write under tmp_path. Everything they would otherwise write into
     # the repo (./local/, ./.hypothesis/) is gitignored, so this compares
     # `git status --ignored` against the snapshot rather than trusting a clean
-    # `git status`. Runs after a failed test step too: a leak is worth knowing
-    # about either way.
-    - name: Check tests wrote nothing into the checkout
+    # `git status`. It also fails on anything left in the run's TMPDIR outside
+    # pytest's own pytest-of-* root (FND-5664). Runs after a failed test step
+    # too: a leak is worth knowing about either way.
+    - name: Check tests wrote nothing into the checkout or the temp dir
       if: ${{ !cancelled() }}
       shell: bash
-      run: python .github/scripts/check_test_write_hygiene.py check "${RUNNER_TEMP}/pre-test-git-status.txt"
+      run: python .github/scripts/check_test_write_hygiene.py check "${RUNNER_TEMP}/pre-test-git-status.txt" --tmpdir "${RUNNER_TEMP}/unit-test-tmpdir"
 
     - name: Comment Coverage Report on PR
       if: inputs.coverage == 'true'

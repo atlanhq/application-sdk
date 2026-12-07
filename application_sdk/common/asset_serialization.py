@@ -58,13 +58,17 @@ is simply its first caller.
 
 from __future__ import annotations
 
+import dataclasses
+import math
 import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Any, ClassVar, Protocol, runtime_checkable
 
 import orjson
 
+from application_sdk.clients.sql_typecasters import _tolerant_utf8_decode
 from application_sdk.common.entity_envelope import (
     DEFAULT_ENVELOPE,
     EntityDecorations,
@@ -88,6 +92,7 @@ __all__ = [
     "UnserializableValue",
     "entity_bytes",
     "orjson_default",
+    "raw_record_bytes",
 ]
 
 
@@ -156,7 +161,38 @@ def orjson_default(obj: Any) -> Any:
     ``list``, ``dict``, ``datetime``, ``date``, ``time``, ``UUID`` and
     ``dataclass`` instances. SQL drivers commonly return ``Decimal`` for
     numeric columns and occasionally ``bytes`` for blob columns; both fall
-    back to a JSON-safe representation here.
+    back to a JSON-safe representation here. Every SQL row the SDK streams to
+    raw JSONL goes through this function, so it must not change a value's
+    digits or make a value look like SQL NULL.
+
+    ``Decimal`` keeps its exact value:
+
+    - A value whose shortest ``float`` text reads back as the same number
+      (``1.5``, ``0.1``, ``42``) is returned as that ``float``, so its bytes
+      are what they always were.
+    - A finite value a ``float`` would change (an integer past 2**53, a
+      fraction with more than 17 significant digits) is written as a JSON
+      number with the ``Decimal``'s own digits. orjson reads an integer of
+      that kind back as the exact ``int``. A fraction it reads back as the
+      nearest ``float``, so a reader that decodes with plain ``orjson.loads``
+      (``SqlApp``'s transform, which hands the row to ``map_<entity>``) sees
+      the same rounded ``float`` it saw before; the exact digits stay in the
+      file for a reader that parses numbers as ``Decimal``.
+    - ``NaN``, ``sNaN``, ``Infinity`` and ``-Infinity`` have no JSON number,
+      and a value beyond the ``float`` range is one no JSON reader the SDK
+      uses can parse as a number, so these are written as their ``str()``
+      text (``"NaN"``, ``"Infinity"``, ``"1E+400"``) — never ``null``, which is
+      what SQL NULL looks like.
+
+    A native ``float`` never reaches this function: orjson writes it itself,
+    and writes ``NaN`` and ``±Infinity`` as ``null``. A raw-JSONL writer must
+    therefore use :func:`raw_record_bytes`, which applies the same text rule
+    to non-finite floats before orjson sees them.
+
+    ``bytes`` decode as UTF-8 through the same tolerant decoder the SQL
+    clients use (:mod:`application_sdk.clients.sql_typecasters`): a byte that
+    is not valid UTF-8 becomes ``U+FFFD`` and emits that module's rate-limited
+    WARNING, so the loss is visible in the logs rather than only in the data.
 
     Raises:
         UnserializableValue: *obj* is none of those — a ``TypeError`` subclass,
@@ -164,11 +200,139 @@ def orjson_default(obj: Any) -> Any:
             :func:`entity_bytes` to attribute.
     """
     if isinstance(obj, Decimal):
-        return float(obj)
+        return _decimal_to_json(obj)
     if isinstance(obj, (bytes, bytearray)):
-        return obj.decode("utf-8", errors="replace")
+        return _tolerant_utf8_decode(obj)[0]
     # A TypeError as well as an AppError: orjson's default= protocol requires it.
     raise UnserializableValue(type(obj).__name__)
+
+
+def raw_record_bytes(record: dict[str, Any]) -> bytes:
+    """Encode one source record as a raw-JSONL line, newline included.
+
+    The shared encoder for every raw-JSONL writer (``SqlApp``'s extract is the
+    first). Non-JSON types go through :func:`orjson_default`. Non-finite
+    floats are rewritten first, because orjson encodes a native ``float``
+    itself and writes ``NaN``, ``Infinity`` and ``-Infinity`` as ``null`` —
+    the same bytes as SQL NULL. Drivers return them as ``float`` for DOUBLE,
+    FLOAT and REAL columns, so they are written as the text a non-finite
+    ``Decimal`` gets (``"NaN"``, ``"Infinity"``, ``"-Infinity"``), inside
+    nested lists, tuples, dicts and dataclass instances too — every container
+    orjson encodes natively.
+
+    *record* is a ``dict`` rather than any ``Mapping`` because that is what
+    orjson encodes: a ``MappingProxyType`` or other non-``dict`` mapping is
+    not JSON to it and would raise.
+
+    A record with no non-finite float is encoded as is, with no copy; one
+    with any is copied first, so *record* itself is never changed.
+
+    Raises:
+        UnserializableValue: a value is a type neither orjson nor
+            :func:`orjson_default` can render.
+    """
+    payload: object = record
+    if _has_non_finite_float(record.values()):
+        payload = _non_finite_floats_as_text(record)
+    return orjson.dumps(
+        payload, default=orjson_default, option=orjson.OPT_APPEND_NEWLINE
+    )
+
+
+#: Types a SQL row value commonly has that can never hold a float, checked by
+#: exact type first so the common row costs one set lookup per value.
+_FLOAT_FREE_TYPES: frozenset[type] = frozenset(
+    {str, int, bool, type(None), Decimal, bytes}
+)
+
+
+def _has_non_finite_float(values: Iterable[object]) -> bool:
+    """Whether any of *values*, at any depth, is a non-finite float.
+
+    A separate read-only scan, so a record with none (nearly every record) is
+    neither copied nor rebuilt: measured at about 0.5 µs per 22-column row on
+    top of orjson's 0.9 µs, against 2.7 µs for rebuilding every row.
+    """
+    for value in values:
+        if type(value) in _FLOAT_FREE_TYPES:
+            continue
+        if isinstance(value, float):
+            if not math.isfinite(value):
+                return True
+        elif isinstance(value, dict):
+            if _has_non_finite_float(value.values()):
+                return True
+        elif isinstance(value, (list, tuple)):
+            if _has_non_finite_float(value):
+                return True
+        elif _has_non_finite_float(
+            getattr(value, f.name) for f in _dataclass_fields(value)
+        ):
+            return True
+    return False
+
+
+def _dataclass_fields(value: object) -> tuple[dataclasses.Field[Any], ...]:
+    """The fields orjson writes for *value*: none unless it is a dataclass instance."""
+    if dataclasses.is_dataclass(value) and not isinstance(value, type):
+        return dataclasses.fields(value)
+    return ()
+
+
+def _non_finite_floats_as_text(value: object) -> object:
+    """Return a copy of *value* with every non-finite float as its text.
+
+    The text is what ``str()`` gives the equal ``Decimal`` (``"NaN"``,
+    ``"Infinity"``, ``"-Infinity"``), so a float column and a NUMERIC column
+    holding the same non-finite value write the same bytes.
+    """
+    if isinstance(value, float):
+        if math.isfinite(value):
+            return value
+        if math.isnan(value):
+            return "NaN"
+        return "Infinity" if value > 0 else "-Infinity"
+    if isinstance(value, dict):
+        return {k: _non_finite_floats_as_text(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_non_finite_floats_as_text(v) for v in value]
+    if fields := _dataclass_fields(value):
+        # orjson writes a dataclass as an object of its fields in definition
+        # order, which dataclasses.fields() gives too, so the bytes match.
+        return {
+            f.name: _non_finite_floats_as_text(getattr(value, f.name)) for f in fields
+        }
+    return value
+
+
+def _decimal_to_json(value: Decimal) -> float | str | orjson.Fragment:
+    """Render *value* for :func:`orjson_default` without changing what it says.
+
+    See :func:`orjson_default` for the three cases. The ``float`` case is
+    checked by reading orjson's own output for the ``float`` (its shortest
+    round-trip text, which ``repr`` matches) back as a ``Decimal``: equal means
+    the bytes written already state the exact value.
+    """
+    if not value.is_finite():
+        return str(value)
+    as_float = float(value)
+    if as_float in (float("inf"), float("-inf")):
+        # Finite as a Decimal, but past the float range: orjson.loads rejects
+        # such a number outright, which would make the whole JSONL line
+        # unreadable.
+        return str(value)
+    if Decimal(repr(as_float)) == value:
+        return as_float
+    # str() of a finite Decimal is always a valid JSON number ("1E+2",
+    # "0E-7", "-0.1"), so the fragment cannot corrupt the document.
+    #
+    # The exact digits are for the file, not for every reader of it: SqlApp's
+    # transform decodes with orjson.loads, which yields the exact int for an
+    # integer but the nearest float for a fraction, as before this change.
+    # Decoding numbers as Decimal there instead would hand every mapper a
+    # Decimal where it gets a float today, and ``Decimal * float`` raises
+    # TypeError, so mappers keep the float and the file keeps the digits.
+    return orjson.Fragment(str(value))
 
 
 def _set_connection_name(asset: object, connection_name: str) -> None:

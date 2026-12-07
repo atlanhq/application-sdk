@@ -2,7 +2,7 @@
 """Fail the dashboard run when a bounded-lock refusal outlived the reaper (FND-909).
 
 Reads what the Renovate dashboard scanner already produced — no GitHub API calls,
-no second fleet walk. ``renovate-dashboard.yaml`` runs the scanner hourly
+no second fleet walk. ``renovate-dashboard.yaml`` runs the scanner every four hours
 and writes ``fleet.json`` plus one ``repos/<slug>.json`` per repo; this reads that
 output and turns one classification into a failing check.
 
@@ -41,7 +41,6 @@ import argparse
 import json
 import os
 import sys
-from typing import Optional
 
 # Mirrors conformance.renovate.models.BlockingReason. Kept as literals rather
 # than an import because this script runs as a bare `python3` on the runner,
@@ -50,7 +49,7 @@ EXPIRED = "bounded_lock_refusal_expired"
 STANDING = "bounded_lock_refusal_standing"
 
 
-def _load(path: str) -> Optional[dict]:
+def _load(path: str) -> dict | None:
     """Parse one JSON file, or None if it is missing or malformed."""
     try:
         with open(path, encoding="utf-8") as handle:
@@ -110,7 +109,7 @@ def _describe(pr: dict) -> str:
     )
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
         "--out-dir",

@@ -52,11 +52,7 @@ ls components/
 
 ### Step 3 (optional): Start an external Dapr + Temporal
 
-`run_dev_combined()` in Step 4 always starts its own embedded Dapr runtime and in-process Temporal server, so skip this step for it. You need it only for the manual `application-sdk --mode combined` approach below, which expects a standalone Temporal server and Dapr sidecar, as production has. It needs the Temporal CLI but not the Dapr CLI; see the [Setup Overview](../standards/setup.md).
-
-```bash
-uv run poe start-deps
-```
+`run_dev_combined()` in Step 4 always starts its own embedded Dapr runtime and in-process Temporal server, so skip this step for it. You need it only for the manual `application-sdk --mode combined` approach below, which expects a standalone Temporal server and Dapr sidecar, as production has. Start them as [Getting Started](../guides/getting-started.md#optional-run-against-external-dapr-temporal) describes: `temporal server start-dev` and the SDK-pinned `daprd`, each in its own terminal. It needs the Temporal CLI but not the Dapr CLI; see the [Setup Overview](../standards/setup.md).
 
 To provision credentials into the local vault without running the full app (useful for standalone handler tests):
 
@@ -108,11 +104,14 @@ This does everything automatically:
 ### Manual curl approach
 
 If you prefer to control each step, start Dapr + Temporal (Step 3), then start
-the app without credentials and use curl:
+the app without credentials and use curl. The app finds the sidecar only through
+`DAPR_HTTP_PORT` and `DAPR_GRPC_PORT` in its own environment, so set them on the
+command that starts it:
 
 ```bash
 # Start the app
-uv run application-sdk --mode combined --app app.connector:MyApp
+DAPR_HTTP_PORT=3500 DAPR_GRPC_PORT=50001 \
+  uv run application-sdk --mode combined --app app.connector:MyApp
 
 # Provision credentials (app must be running)
 curl -s -X POST http://localhost:8000/workflows/v1/dev/local-vault \
@@ -153,6 +152,12 @@ uv run poe test-integration
 
 # CI's own driver scripts (.github/scripts/tests, its own pytest.ini)
 uv run pytest .github/scripts/tests
+
+# Mutation smoke, as the nightly job runs it (~10 min): each seam in
+# .github/scripts/mutation_smoke_seams.json must make a unit test fail.
+# It edits source files in place and restores them; --only runs one entry.
+uv run poe mutation-smoke
+uv run poe mutation-smoke --only main-api-key
 ```
 
 Measure coverage with `--cov`, not `coverage run -m pytest`: `coverage run` traces only the parent process, so the xdist workers' coverage is lost. Leave out `--capture=no` and `--log-cli-level`: xdist ignores the first in its workers, and live logging cost 42% of the wall time. The exact per-leg command CI builds (socket guard, timeouts, durations) is `.github/scripts/unit_test_command.py`.

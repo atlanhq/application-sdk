@@ -286,23 +286,19 @@ def to_atlas_format_dict(asset: object) -> dict[str, Any] | None:
     """``pyatlan_v9.to_atlas_format(asset)``, or ``None`` if it doesn't apply.
 
     Returns ``None`` — rather than raising — when *asset* is not a
-    ``pyatlan_v9`` asset or the package is not installed, so the caller falls
-    through to :func:`flatten_envelope`. ``pyatlan_v9`` is an optional
-    dependency here, as it is everywhere else in this package.
+    ``pyatlan_v9`` asset, so the caller falls through to
+    :func:`flatten_envelope`.
 
     The import is function-level for the same reason as the rest of the repo:
     it keeps ``pyatlan_v9`` off the import path of an app that never
     transforms assets. After the first call it is a ``sys.modules`` hit.
     """
-    try:
-        from pyatlan_v9.model.assets import (  # noqa: PLC0415 — deferred: optional dep
-            Asset,
-        )
-        from pyatlan_v9.model.transform import (  # noqa: PLC0415 — deferred: optional dep
-            to_atlas_format,
-        )
-    except ImportError:
-        return None
+    from pyatlan_v9.model.assets import (  # noqa: PLC0415 — deferred: keeps pyatlan_v9 off the import path
+        Asset,
+    )
+    from pyatlan_v9.model.transform import (  # noqa: PLC0415 — deferred: keeps pyatlan_v9 off the import path
+        to_atlas_format,
+    )
 
     if not isinstance(asset, Asset):
         return None

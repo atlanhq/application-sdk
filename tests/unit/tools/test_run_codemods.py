@@ -170,3 +170,45 @@ class TestEndToEnd:
         root = tmp_path / "atlan-test-app"
         result = run_codemods(root, connector_type="sql_metadata")
         assert result.connector_type == "sql_metadata"
+
+
+# ---------------------------------------------------------------------------
+# File collection: skip rules apply only below the root
+# ---------------------------------------------------------------------------
+
+_ACTIVITIES_SOURCE = (
+    "from temporalio import activity\n\n"
+    "class MyActivities:\n"
+    "    @activity.defn\n"
+    "    async def fetch_databases(self, workflow_args):\n"
+    "        pass\n"
+)
+
+
+class TestCollectionUnderDottedAncestor:
+    def test_app_under_dotted_ancestor_is_migrated(self, tmp_path: Path) -> None:
+        # An app checked out under a dot-directory (e.g. .claude/worktrees/)
+        # must still be migrated: the skip rules apply to directories inside
+        # the root, never to the root's own ancestors.
+        _write(tmp_path, ".hidden/app/app/activities.py", _ACTIVITIES_SOURCE)
+        root = tmp_path / ".hidden" / "app"
+        result = run_codemods(root, dry_run=True)
+        assert result.errors == []
+        assert result.files_changed > 0
+        assert "app/activities.py" in result.changes_by_file
+
+    def test_skip_dirs_inside_root_are_still_skipped(self, tmp_path: Path) -> None:
+        root = tmp_path / ".hidden" / "app"
+        _write(root, "app/activities.py", _ACTIVITIES_SOURCE)
+        for skipped in (
+            ".venv",
+            "venv",
+            "site-packages",
+            ".git",
+            "node_modules",
+            "__pycache__",
+            ".cache",
+        ):
+            _write(root, f"{skipped}/pkg/activities.py", _ACTIVITIES_SOURCE)
+        result = run_codemods(root, dry_run=True)
+        assert list(result.changes_by_file) == ["app/activities.py"]

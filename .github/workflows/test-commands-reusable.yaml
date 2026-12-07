@@ -34,14 +34,19 @@ name: Test commands (reusable)
 #   * Everything uses the caller's GITHUB_TOKEN, scoped by the caller's
 #     `permissions:`. Comments posted with it start no workflow, so the bot's
 #     replies cannot re-trigger this file.
-#   * Except one call: a `/gate-check` dispatch is made as the fleet GitHub
-#     App (FLEET_APP_ID / FLEET_APP_PRIVATE_KEY, passed by the caller). GitHub
-#     starts no workflow from an event GITHUB_TOKEN caused, so a run it
-#     dispatched never fires the `workflow_run` that settles the verdict
-#     (FND-3934). The token is minted only after a read-only preflight has
-#     authorised the commenter (the same checks the command makes), for this
-#     one repository with `actions: write` only, and handed to the dispatch
-#     call alone; `/e2e` never mints one.
+#   * Except the `/gate-check` calls, made as the fleet GitHub App
+#     (FLEET_APP_ID / FLEET_APP_PRIVATE_KEY, passed by the caller):
+#       - the dispatch: GitHub starts no workflow from an event GITHUB_TOKEN
+#         caused, so a run it dispatched never fires the `workflow_run` that
+#         settles the verdict (FND-3934);
+#       - every `gate-check` status, the pending request and the verdict:
+#         Release Gate trusts only the App's rows, because any workflow a PR
+#         adds on its own branch posts as github-actions[bot] (FND-5707).
+#     The command's token is minted only after a read-only preflight has
+#     authorised the commenter (the same checks the command makes); each
+#     token is for this one repository with only the scopes listed at its
+#     mint, and is handed to those calls alone. `/e2e` never mints one.
+#     GITHUB_TOKEN only reads statuses here (`statuses: read`): it posts none.
 
 on:
   workflow_call:
@@ -71,7 +76,7 @@ jobs:
     permissions:
       contents: read # read the PR branch's workflow files through the API
       actions: write # workflow_dispatch, and reading runs on the head commit
-      statuses: write # the pending `gate-check` status
+      statuses: read # the head's statuses; the App token posts the request
       issues: write # the reply comment and the reaction
       pull-requests: write # the PR's head SHA, branch, fork status; the sticky comment
     env:
@@ -129,7 +134,8 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: ${{ github.repository_owner }}
           repositories: ${{ github.event.repository.name }}
-          permission-actions: write
+          permission-actions: write # the dispatch
+          permission-statuses: write # the pending `gate-check` request (FND-5707)
 
       - name: Run the command
         env:
@@ -162,8 +168,11 @@ jobs:
     permissions:
       contents: read
       actions: write # read the dispatched runs; re-run Release Gate
-      statuses: write # the final `gate-check` status
+      statuses: read # the `gate-check` history; the App token posts the verdict
       pull-requests: write # find the PR; edit its sticky `/gate-check` comment
+    env:
+      # `secrets` cannot appear in a step `if:`; this can.
+      HAS_FLEET_APP: ${{ secrets.FLEET_APP_ID != '' && secrets.FLEET_APP_PRIVATE_KEY != '' }}
     steps:
       - name: Check out application-sdk's command scripts (trusted code only)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -174,9 +183,29 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
+      # The verdict is posted as the fleet App, the only `gate-check` author
+      # Release Gate trusts (FND-5707). No preflight: this job runs only from
+      # the default branch on a dispatched run's completion, and the script
+      # settles only a request the App itself posted. A caller without the App
+      # secrets can have no such request (`/gate-check` is refused there), so a
+      # dispatched run's completion there, e.g. a hand-dispatched Tests on a
+      # bump branch, skips both steps instead of failing the mint.
+      - name: Mint the gate-check status token
+        id: app-token
+        if: env.HAS_FLEET_APP == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          app-id: ${{ secrets.FLEET_APP_ID }}
+          private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-statuses: write # the `gate-check` verdict
+
       - name: Settle the gate-check verdict
+        if: env.HAS_FLEET_APP == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
+          STATUS_TOKEN: ${{ steps.app-token.outputs.token }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
           HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}

@@ -728,14 +728,6 @@ class TestObserveWorkerPollState:
 class TestObserverFeedsHealthEventGate:
     """The observer is what closes the gate on token_refresh health events."""
 
-    @pytest.fixture(autouse=True)
-    def _clean_gate(self):
-        from application_sdk.execution._temporal.poll_state import worker_poll_state
-
-        worker_poll_state.reset()
-        yield
-        worker_poll_state.reset()
-
     async def _run_observer(
         self, monkeypatch: pytest.MonkeyPatch, reading: dict[str, float] | None
     ) -> None:

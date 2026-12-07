@@ -1,46 +1,52 @@
-# Update Renovate Dashboard — standalone scheduled workflow.
+# Renovate fleet scan — standalone scheduled workflow.
 #
-# Discovers every atlan-application-sdk consumer repo, gathers open and
-# recently-merged Renovate PRs across the scanned scope via a handful of paginated
-# GraphQL search queries (renovate_fleet_scan.py — not a per-repo `gh pr list` loop,
-# which used to be the dominant contributor to fleet-wide rate-limit pressure),
-# classifies them with the conformance `renovate-scan` CLI, and deploys per-repo +
-# fleet dashboard data to Kryptonite (k.atlan.dev/renovate-dashboard/).
+# Discovers every atlan-application-sdk consumer repo, gathers their open
+# Renovate PRs with a handful of paginated GraphQL search queries
+# (renovate_fleet_scan.py — not a per-repo `gh pr list` loop, which used to be
+# the dominant contributor to fleet-wide rate-limit pressure), and classifies
+# them with the conformance `renovate-scan` CLI. Three steps act on that
+# classification: re-arming auto-merge on green PRs that lost it, and two
+# alarms.
 #
-# Mirrors the conformance dashboard job in update-dashboard.yaml for the S3
-# deployment pattern. Discovery is discover_org_consumers.py — the same
-# deterministic script the self-hosted renovate.yaml runner uses, against the
-# same signal (repos whose renovate.json extends the shared preset). It runs
-# here with a wider `--name-pattern` than the runner does: see the discovery
-# step for why the dashboard covers application-sdk and the runner must not.
+# It also published the result to k.atlan.dev/renovate-dashboard/ until
+# FND-5745. That page lost its last reader when connector-pulse moved its
+# Freshness tab onto its own GitHub reads, so the publish, its AWS role, and
+# the 30-day merged-PR walk that only fed the page's auto-merge counts were
+# removed. The file and job keep the dashboard name because tests and other
+# workflows refer to them by it.
 #
 # Two modes:
 #   Full-fleet (schedule / workflow_dispatch without repo input):
-#     Discovers all consumer repos via discover_org_consumers.py and scans the
-#     whole fleet. Updates per-repo data, fleet.json aggregate, repos.json
-#     manifest, and all history JSONL files.
+#     Discovers all consumer repos via discover_org_consumers.py, scans the
+#     whole fleet, re-arms, and runs both alarms.
 #   Single-repo (workflow_dispatch with repo=<owner/name>):
-#     Scans only the specified repo. Skips fleet.json and fleet history so a
-#     partial scan never overwrites the full-fleet aggregate. Manual use only.
+#     Scans and re-arms only the specified repo. The alarms are fleet-wide
+#     verdicts, so they are skipped. Manual use only.
 #
-# HOURLY, NOT PUSH-BASED. renovate-auto-approve-reusable.yml used to dispatch a
-# single-repo run after every gate evaluation. The caller fires on four
-# workflow_run completions per Renovate push, and rebaseWhen=behind-base-branch
-# re-pushes every open Renovate PR whenever one merges, so a fleet sweep turned
-# into ~770 dispatches in one hour — each one REST call plus ~2 GraphQL points
-# against the atlan-app-fleet installation, the same hourly budget the Renovate
-# sweep itself needs (a sweep ran out of it at exactly that point). One
-# full-fleet run is ~85 REST + tens of GraphQL points, a fixed cost that no
-# longer scales with PR churn. The price is up to an hour of staleness;
-# dispatch this workflow by hand when you need it fresher.
+# Discovery is discover_org_consumers.py — the same deterministic script the
+# self-hosted renovate.yaml runner uses, against the same signal (repos whose
+# renovate.json extends the shared preset), with a wider `--name-pattern`: see
+# the discovery step.
+#
+# EVERY FOUR HOURS, NOT PUSH-BASED. renovate-auto-approve-reusable.yml used to
+# dispatch a single-repo run after every gate evaluation. The caller fires on
+# four workflow_run completions per Renovate push, and
+# rebaseWhen=behind-base-branch re-pushes every open Renovate PR whenever one
+# merges, so a fleet sweep turned into ~770 dispatches in one hour against the
+# atlan-app-fleet installation, the same hourly budget the Renovate sweep
+# itself needs. It then ran hourly until FND-5745: Renovate only changes the
+# fleet once per 4-hour sweep, so three runs in four re-read the same state,
+# and the hourly runs tripped the secondary rate limit on that same App
+# installation. Dispatch this workflow by hand for a fresher pass.
 #
 # :20 past, not :00: renovate.yaml sweeps at 0 */4 and takes ~15 minutes, so
-# :20 publishes that sweep's results instead of racing it for the budget.
-name: Update Renovate Dashboard
+# :20 acts on that sweep's results instead of racing it for the budget.
+
+name: Renovate fleet scan
 
 on:
   schedule:
-    - cron: "20 * * * *" # hourly, after the 0 */4 Renovate sweep settles
+    - cron: "20 */4 * * *" # after each 0 */4 Renovate sweep settles
   workflow_dispatch:
     inputs:
       repo:
@@ -53,19 +59,17 @@ on:
 
 permissions:
   contents: read
-  id-token: write  # required for OIDC auth in aws-actions/configure-aws-credentials
-  actions: read    # required to download workflow artifacts (parity with update-dashboard.yaml)
 
 # One run per scope at a time. A cron tick landing on a manual dispatch would
-# otherwise scan twice and race the two S3 syncs; queueing keeps the running
-# publish intact and GitHub holds only the newest pending run.
+# otherwise scan twice and re-arm the same PRs twice; queueing lets the running
+# pass finish and GitHub holds only the newest pending run.
 concurrency:
   group: renovate-dashboard-${{ inputs.repo || 'fleet' }}
   cancel-in-progress: false
 
 jobs:
   renovate-dashboard:
-    name: Update Renovate Dashboard
+    name: Renovate fleet scan
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -79,6 +83,15 @@ jobs:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
+          # contents: discover_org_consumers.py reads each renovate.json; write is
+          # what enablePullRequestAutoMerge (renovate_rearm_automerge.py) requires
+          permission-contents: write
+          # pull-requests: renovate_fleet_scan.py's GraphQL PR search and the
+          # re-arm's timeline read and enablePullRequestAutoMerge
+          permission-pull-requests: write
+          # checks + statuses: the scan reads each PR head's statusCheckRollup
+          permission-checks: read
+          permission-statuses: read
 
       # Single-repo mode: skip fleet discovery entirely. Split from
       # the full-fleet step so the mode branch lives in `if:` rather than inside
@@ -94,7 +107,7 @@ jobs:
           printf 'repos=["%s"]\n' "$SINGLE_REPO" >> "$GITHUB_OUTPUT"
 
       # Full-fleet mode uses the same deterministic discovery the Renovate
-      # runner does, so the dashboard lists the repos Renovate actually manages.
+      # runner does, so the scan covers the repos Renovate actually manages.
       #
       # This replaces a `gh search code` for the preset marker. That query only
       # ever returned 1 repo (application-sdk itself) HERE, under the fleet App's
@@ -110,18 +123,17 @@ jobs:
       # 30 to ~90 results across calls, dropping a real consumer). discover_org_
       # consumers.py lists with `gh repo list` and reads each renovate.json over
       # the API, which the App token can do, deterministically, and with
-      # `--no-archived` — keeping departed repos off the dashboard (FND-960).
+      # `--no-archived` — keeping departed repos out of the scan (FND-960).
       #
       # --name-pattern is WIDER than the runner's default. The runner excludes
       # application-sdk on purpose (it stays on the Mend-hosted app, which is
       # what keeps its action pins updated), but Mend still publishes Renovate
-      # PRs against it and this repo carries the lock-PR lane the dashboard
-      # exists to watch. Excluded from the fleet runner, in scope for the fleet
-      # view. The connectors-{sql,api,pipeline} mirrors stay out of both: they
-      # extend the preset but no engine opens PRs on them, so they would only
-      # ever render as empty rows.
+      # PRs against it and this repo carries the lock-PR lane the stale-lock
+      # alarm watches. Excluded from the fleet runner, in scope for the scan.
+      # The connectors-{sql,api,pipeline} mirrors stay out of both: they extend
+      # the preset but no engine opens PRs on them.
       #
-      # --fail-on-empty because the dashboard's entire publish scope comes from
+      # --fail-on-empty because the scan's entire scope comes from
       # this output, and a token that lost org read returns the same empty answer
       # as a fleet with no consumers.
       - name: Discover atlan-application-sdk consumers
@@ -144,11 +156,8 @@ jobs:
           SINGLE_REPO: ${{ inputs.repo }}
         run: |
           set -euo pipefail
-          mkdir -p /tmp/renovate-input/open /tmp/renovate-input/merged
+          mkdir -p /tmp/renovate-input/open
           printf '%s' "$REPOS" > /tmp/renovate-known-repos.json
-
-          # 30-day merged window — GNU date on the runner, BSD date as fallback.
-          SINCE=$(date -d '30 days ago' +%Y-%m-%d 2>/dev/null || date -v-30d +%Y-%m-%d)
 
           # A handful of paginated GraphQL search calls covers the whole scope (org or
           # single repo) at once, replacing what used to be two `gh pr list` REST calls
@@ -159,19 +168,16 @@ jobs:
           python3 .github/scripts/renovate_fleet_scan.py \
             --org atlanhq \
             --repo "$SINGLE_REPO" \
-            --since "$SINCE" \
             --open-dir /tmp/renovate-input/open \
-            --merged-dir /tmp/renovate-input/merged \
             --known-repos-file /tmp/renovate-known-repos.json \
             --repo-modes-file /tmp/renovate-repo-modes.json
 
-          echo "Open PR files:   $(ls /tmp/renovate-input/open   | wc -l)"
-          echo "Merged PR files: $(ls /tmp/renovate-input/merged | wc -l)"
+          echo "Open PR files: $(ls /tmp/renovate-input/open | wc -l)"
 
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
 
       - name: Run Renovate scanner
         id: scan
@@ -183,61 +189,12 @@ jobs:
           uv run --directory packages/conformance \
             atlan-application-sdk-conformance renovate-scan \
             --input /tmp/renovate-input/open \
-            --merged /tmp/renovate-input/merged \
             --out /tmp/renovate-output
-
-      - name: Setup AWS Credentials
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6
-        with:
-          aws-region: ap-south-1
-          role-to-assume: arn:aws:iam::733936409301:role/kryptonite-store_FullAccess
-
-      - name: Deploy to Kryptonite (renovate)
-        env:
-          SINGLE_REPO: ${{ inputs.repo }}
-        run: |
-          set -euo pipefail
-          PREFIX="renovate-dashboard"
-
-          # Two syncs and a local merge, rather than a cp per file. The previous
-          # loops issued ~1,644 sequential aws invocations at 548 repos (one
-          # upload per repo, plus a download and an upload per history file) and
-          # took 39m18s — overrunning the job's 45-minute ceiling and killing the
-          # run after a successful scan, so nothing published. `aws s3 sync`
-          # parallelises internally and transfers only what changed.
-
-          # Existing history down, so the merge is a local operation.
-          mkdir -p /tmp/existing-history
-          aws s3 sync "s3://kryptonite-store/${PREFIX}/history/" \
-            /tmp/existing-history/
-
-          # Build the exact tree to upload: repo summaries, merged histories, and
-          # fleet.json on full-fleet runs only. All branching lives in the script
-          # (docs/standards/ci.md), which is covered by .github/scripts/tests/.
-          python3 .github/scripts/renovate_dashboard_stage.py \
-            --output-dir /tmp/renovate-output \
-            --existing-history-dir /tmp/existing-history \
-            --stage-dir /tmp/renovate-stage \
-            --single-repo "${SINGLE_REPO:-}"
-
-          # Up in one pass, manifest included. No --delete: this prefix is
-          # additive, and a partial run must never remove another run's repo
-          # files.
-          #
-          # repos.json is staged by the script above (full-fleet runs only) and
-          # rides along in this sync. It used to be rebuilt here from an
-          # `aws s3 ls` of the prefix, which cannot express fleet membership on
-          # an additive prefix: every repo that ever published stayed listed
-          # forever. That left 619 entries against a fleet of 80 (FND-960).
-          aws s3 sync /tmp/renovate-stage/ "s3://kryptonite-store/${PREFIX}/"
-
-          echo "Renovate dashboard updated: https://k.atlan.dev/${PREFIX}/"
 
       # A merge_group failure turns GitHub auto-merge off and Renovate never
       # turns it back on, so a green PR ejected by one transient sits unmerged
       # forever (FND-2940). Re-arm what the scanner classified automerge_not_armed.
-      # After the deploy so the dashboard shows the state that was found, and
-      # before the alarm because the alarm can fail the job. Never fails the job
+      # Before the alarms, because they can fail the job. Never fails the job
       # itself: an unarmable PR is a warning, and PRs the queue keeps ejecting
       # are left for a human. All selection logic is in the script
       # (docs/standards/ci.md).
@@ -246,12 +203,14 @@ jobs:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
         run: |
           set -euo pipefail
+          # --period-hours is the cron interval above: the batch window moves
+          # once per scheduled pass. Not github.run_number, which single-repo
+          # dispatches also advance. A test pins the two together.
           python3 .github/scripts/renovate_rearm_automerge.py \
-            --out-dir /tmp/renovate-output
+            --out-dir /tmp/renovate-output \
+            --period-hours 4
 
-      # Last, and deliberately after the deploy: this step can fail the job, and
-      # a dashboard that stops publishing because it found something to report
-      # would take out the view someone needs to act on the report.
+      # After the re-arm, because this step can fail the job.
       #
       # Full-fleet runs only. A single-repo scan sees one repo's output, so a
       # fleet-wide health verdict does not belong there.

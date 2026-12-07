@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import inspect
 import json
-from typing import Optional
+import re
 
 import discover_org_consumers as doc
 import pytest
@@ -20,7 +20,7 @@ MARKER = doc.PRESET_MARKER
 NOT_FOUND = (1, "", "gh: Not Found (HTTP 404)")
 
 
-def _fake_gh(repo_list, renovate_json: dict, fails: Optional[dict] = None):
+def _fake_gh(repo_list, renovate_json: dict, fails: dict | None = None):
     """Build a `run` stub returning (returncode, stdout, stderr).
 
     `repo_list` is what `gh repo list` returns (as a JSON array of
@@ -97,6 +97,106 @@ def test_list_candidate_repos_filters_to_app_pattern():
     )
     got = doc.list_candidate_repos("atlanhq", doc.DEFAULT_NAME_PATTERN, run=run)
     assert got == ["atlanhq/atlan-mysql-app", "atlanhq/atlan-hello-world-app"]
+
+
+def test_list_candidate_repos_admits_the_allowlisted_template():
+    # FND-5596: the template extends the preset but fails the atlan-*-app
+    # pattern, so only the explicit allowlist brings it in. Its look-alikes and
+    # an unlisted non-pattern repo stay out.
+    run = _fake_gh(
+        [
+            "atlanhq/atlan-mysql-app",
+            "atlanhq/atlan-app-template",
+            "atlanhq/atlan-app-template-fork",
+            "atlanhq/some-unlisted-tool",
+            "other-org/atlan-app-template",
+        ],
+        {},
+    )
+    got = doc.list_candidate_repos("atlanhq", doc.DEFAULT_NAME_PATTERN, run=run)
+    assert got == ["atlanhq/atlan-mysql-app", "atlanhq/atlan-app-template"]
+
+
+def test_allowlist_holds_exactly_the_named_consumers():
+    # Every entry is a full owner/name the pattern cannot match, so the
+    # allowlist never duplicates or widens it.
+    assert doc.FLEET_REPO_ALLOWLIST == frozenset(
+        {
+            "atlanhq/app-runtime-test-suite",
+            "atlanhq/atlan-app-template",
+            "atlanhq/custom-agent-marketplace",
+            "atlanhq/global-marketplace",
+            "atlanhq/native-migration-app",
+            "atlanhq/service-now-frontend-app",
+        }
+    )
+    for repo in doc.FLEET_REPO_ALLOWLIST:
+        owner, name = repo.split("/")
+        assert owner == "atlanhq"
+        assert not re.match(doc.DEFAULT_NAME_PATTERN, name)
+
+
+def test_allowlisted_repo_without_the_preset_is_not_in_the_fleet():
+    # The allowlist only lifts the name filter; the preset is still required.
+    run = _fake_gh(
+        ["atlanhq/atlan-mysql-app", "atlanhq/global-marketplace"],
+        # global-marketplace has no renovate.json: absent here, a real 404.
+        {
+            "atlanhq/atlan-mysql-app": json.dumps(
+                {"extends": [f"github>atlanhq/{MARKER}"]}
+            )
+        },
+    )
+    got = doc.discover_fleet(
+        "atlanhq", doc.DEFAULT_NAME_PATTERN, doc.PRESET_MARKER, set(), run=run
+    )
+    assert got == ["atlanhq/atlan-mysql-app"]
+
+
+def test_allowlisted_template_is_not_injected_when_not_listed():
+    # Archived or renamed: absent from `gh repo list --no-archived`, so absent
+    # from the fleet. The allowlist widens the name test, it adds no repos.
+    run = _fake_gh(["atlanhq/atlan-mysql-app"], {})
+    got = doc.list_candidate_repos("atlanhq", doc.DEFAULT_NAME_PATTERN, run=run)
+    assert got == ["atlanhq/atlan-mysql-app"]
+
+
+def test_discover_fleet_includes_template_that_extends_the_preset():
+    preset = json.dumps({"extends": [f"github>atlanhq/{MARKER}"]})
+    run = _fake_gh(
+        ["atlanhq/atlan-mysql-app", "atlanhq/atlan-app-template"],
+        {"atlanhq/atlan-mysql-app": preset, "atlanhq/atlan-app-template": preset},
+    )
+    got = doc.discover_fleet(
+        "atlanhq", doc.DEFAULT_NAME_PATTERN, MARKER, set(), run=run
+    )
+    assert got == ["atlanhq/atlan-app-template", "atlanhq/atlan-mysql-app"]
+
+
+@pytest.mark.parametrize("config", [None, '{"extends": ["config:recommended"]}'])
+def test_discover_fleet_drops_template_that_does_not_extend_the_preset(config):
+    preset = json.dumps({"extends": [f"github>atlanhq/{MARKER}"]})
+    configs = {"atlanhq/atlan-mysql-app": preset}
+    if config is not None:
+        configs["atlanhq/atlan-app-template"] = config
+    run = _fake_gh(["atlanhq/atlan-mysql-app", "atlanhq/atlan-app-template"], configs)
+    got = doc.discover_fleet(
+        "atlanhq", doc.DEFAULT_NAME_PATTERN, MARKER, set(), run=run
+    )
+    assert got == ["atlanhq/atlan-mysql-app"]
+
+
+def test_is_fleet_name_reads_pattern_and_allowlist():
+    assert doc.is_fleet_name("atlanhq/atlan-mysql-app")
+    assert doc.is_fleet_name("atlanhq/atlan-app-template")
+    assert doc.is_fleet_name("atlanhq/custom-agent-marketplace")
+    assert not doc.is_fleet_name("atlanhq/some-unlisted-tool")
+    assert not doc.is_fleet_name("other-org/custom-agent-marketplace")
+    assert not doc.is_fleet_name("atlanhq/application-sdk")
+    # A caller's wider pattern still admits the allowlist.
+    assert doc.is_fleet_name(
+        "atlanhq/atlan-app-template", r"^(atlan-[a-z0-9-]+-app|application-sdk)$"
+    )
 
 
 def test_list_candidate_repos_warns_when_repo_list_hits_cap(monkeypatch, capsys):

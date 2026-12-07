@@ -18,11 +18,15 @@ at the class that wrote it, not again for every subclass that inherits it.
 from __future__ import annotations
 
 import re
-import warnings
 from collections.abc import Callable, Mapping
+from typing import TYPE_CHECKING
 
+from application_sdk import _deprecation
 from application_sdk.handler.contracts import PreflightGateMode
 from application_sdk.observability.logger_adaptor import get_logger
+
+if TYPE_CHECKING:
+    from application_sdk.app.base import App
 
 logger = get_logger(__name__)
 
@@ -39,7 +43,7 @@ _APP_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 
 _POSTURES = frozenset({"hard", "soft"})
 
-#: ``warnings.warn`` stacklevel that lands on the ``class X(App):`` statement
+#: ``warn_deprecated`` stacklevel that lands on the ``class X(App):`` statement
 #: for a direct ``App`` subclass: ``warn_config_problem`` →
 #: ``validate_app_config`` → ``App.__init_subclass__`` → ``ABCMeta.__new__`` → the
 #: class statement.
@@ -152,7 +156,7 @@ _CHECKS: tuple[tuple[str, Callable[[object], str]], ...] = (
 )
 
 
-def _check_warmup_probe_timeout(cls: type) -> str:
+def _check_warmup_probe_timeout(cls: type[App]) -> str:
     """The probe timeout is bounded by the *effective* ceiling, so it is
     re-checked when either of the two is declared on ``cls``."""
     from application_sdk.handler._warmup import (  # noqa: PLC0415 — only when the setting is declared
@@ -160,16 +164,14 @@ def _check_warmup_probe_timeout(cls: type) -> str:
         warmup_probe_timeout_seconds,
     )
 
-    ceiling, _ = warmup_ceiling_seconds(
-        getattr(cls, "preflight_warmup_ceiling_seconds", None)
-    )
+    ceiling, _ = warmup_ceiling_seconds(cls.preflight_warmup_ceiling_seconds)
     return _int_problem(
-        getattr(cls, "preflight_warmup_probe_timeout_seconds", None),
+        cls.preflight_warmup_probe_timeout_seconds,
         lambda raw: warmup_probe_timeout_seconds(raw, ceiling),
     )
 
 
-def config_problems(cls: type) -> list[tuple[str, object, str]]:
+def config_problems(cls: type[App]) -> list[tuple[str, object, str]]:
     """``(attribute, value, problem)`` for each bad setting ``cls`` declares itself."""
     own = cls.__dict__
     problems = [
@@ -181,22 +183,28 @@ def config_problems(cls: type) -> list[tuple[str, object, str]]:
     if probe in own or "preflight_warmup_ceiling_seconds" in own:
         problem = _check_warmup_probe_timeout(cls)
         if problem:
-            problems.append((probe, getattr(cls, probe, None), problem))
+            problems.append(
+                (probe, cls.preflight_warmup_probe_timeout_seconds, problem)
+            )
     return problems
 
 
-def warn_config_problem(cls: type, attr: str, value: object, problem: str) -> None:
+def warn_config_problem(cls: type[App], attr: str, value: object, problem: str) -> None:
     """Emit one class-definition complaint as a warning and a log line."""
-    message = (
-        f"{cls.__module__}.{cls.__qualname__}: {attr} = {value!r} {problem}. "
-        f"Declare a valid value instead; this warning will be an error in "
-        f"v{APP_CONFIG_ERROR_VERSION} (EntryPointDeclarationError)."
+    # The literals must match APP_CONFIG_ERROR_VERSION: conformance B002/B003
+    # read a removal version only from a literal argument.
+    message = _deprecation.warn_deprecated(
+        "An App configuration ClassVar declared with an invalid value",
+        "a valid value",
+        "4.0.0",
+        note=f"{cls.__module__}.{cls.__qualname__}: {attr} = {value!r} {problem}; "
+        "this warning will be an error in v4.0.0 (EntryPointDeclarationError)",
+        stacklevel=_STACKLEVEL,
     )
-    warnings.warn(message, DeprecationWarning, stacklevel=_STACKLEVEL)
     logger.warning("%s", message)
 
 
-def validate_app_config(cls: type) -> None:
+def validate_app_config(cls: type[App]) -> None:
     """Warn about each configuration ``ClassVar`` ``cls`` declares with a bad value.
 
     Never raises. The caller skips it inside the workflow sandbox, which

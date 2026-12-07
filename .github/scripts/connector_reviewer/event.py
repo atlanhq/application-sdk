@@ -12,6 +12,10 @@ connector-reviewer reviews only when asked — a push never spends money on its 
   approach check (the $ cap still holds — force cannot buy more budget).
   `/review verify-budget` (or `/review force verify-budget`) gives the verify call
   its larger output budget for that run; the run itself says when it is worth it.
+  `/review large-files` (with or without the others) reads, for that run only,
+  a file over the per-file line limit (1,500) in parts, up to 6,000 changed
+  lines. Never on by default: the run says when a file was left unread for size.
+  On a head already reviewed it reads only the files left unread.
 - `/review dismiss F-1a2b3c [F-…] <reason>`: close findings the team decided not to
   fix, with the reason on record. No model call. A blocking (critical/high) finding
   cannot be dismissed by the PR's own author: someone else has to agree.
@@ -31,7 +35,8 @@ connector-reviewer reviews only when asked — a push never spends money on its 
   budget, as on a round; a re-check that runs out says so and names it.
 - `/review waive <reason>`: set the reviewer's verdict aside for the current head
   commit, with who and why on record. No model call. Anyone who may ask may
-  waive, the PR author included; the reason is required.
+  waive except the PR author (`review.waive` refuses them, as `dismiss` does on
+  a blocking finding); the reason is required.
 - Any other word after `/review` (a typo of `force`, a command that does not
   exist) gets a usage reply and starts nothing: a full review costs money, and
   a mistyped command must not buy one. `force` and `verify-budget` may come in
@@ -45,10 +50,10 @@ connector-reviewer reviews only when asked — a push never spends money on its 
 
 Who may ask
 -----------
-lens trusts a comment's `author_association`. That is a relationship, not a
-role: `MEMBER` is any member of the organisation, even one with only Read on
-this repository. Here the commenter's LIVE permission on the repository
-decides, read from the collaborator-permission API (`can_push`): Write,
+Not the comment's `author_association`. That is a relationship, not a role:
+`MEMBER` is any member of the organisation, even one with only Read on this
+repository. The commenter's LIVE permission on the repository decides (lens
+does the same, lens/event.py), read from the collaborator-permission API (`can_push`): Write,
 Maintain or Admin. `.github/scripts/pr_test_command.py` does the same for
 `/e2e` and `/gate-check`, for the same reason. A failed lookup is a refusal:
 authorisation never fails open.
@@ -72,10 +77,11 @@ import http.client
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
+
+from reviewer_core.typed import EMPTY
 
 from .github import GitHubError
-from .typed import EMPTY
 
 COMMAND = "/review"
 REASON_KEEP = 300
@@ -93,8 +99,13 @@ class Decision:
     )  # finding ids to close, for `/review dismiss`
     dismiss_reason: str = ""
     actor: str = ""  # who asked
+    # Their numeric GitHub user id: a login can be renamed, an id cannot. Set
+    # for `/review waive`, which compares it with the PR author's (FND-5706).
+    actor_id: int = 0
     pr_author: str = ""
     verify_budget: bool = False  # `/review verify-budget`: the raised verify budget
+    # `/review large-files`: read files over the per-file line limit, in parts, this run.
+    large_files: bool = False
     recheck: list[str] = field(
         default_factory=list
     )  # finding ids to re-judge, for `/review recheck`
@@ -106,20 +117,27 @@ class Decision:
     reply: bool = False
 
 
+def user_id(user: object) -> int:
+    """A GitHub user's numeric id, or 0 when it is not a positive int."""
+    raw = cast("dict[str, object]", user).get("id") if isinstance(user, dict) else None
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 0
+
+
 _FINDING_ID = re.compile(r"^F-[0-9a-f]{6}$")
 _APP_SLUG = re.compile(r"^[a-z0-9][a-z0-9-]*$")
 VERIFY_BUDGET = "verify-budget"
+LARGE_FILES = "large-files"
 DISMISS_USAGE = "usage: `/review dismiss F-1a2b3c [F-…] <reason>` — at least one finding id and a reason"
 RECHECK_USAGE = "usage: `/review recheck [verify-budget] F-1a2b3c [F-…] [reason]` — at least one finding id"
 WAIVE_USAGE = "usage: `/review waive <reason>` — a reason is required"
 REVIEW_USAGE = (
-    "usage: `/review [force] [verify-budget]` to review, or "
+    "usage: `/review [force] [verify-budget] [large-files]` to review, or "
     "`/review dismiss|recheck|waive …` — that command is not one of these, "
     "so nothing was started"
 )
 USAGE_ERRORS = (DISMISS_USAGE, RECHECK_USAGE, WAIVE_USAGE, REVIEW_USAGE)
 # What may follow `/review` in a plain review request.
-REVIEW_OPTIONS = ("force", VERIFY_BUDGET)
+REVIEW_OPTIONS = ("force", VERIFY_BUDGET, LARGE_FILES)
 ROLE_REFUSAL = (
     "only people with the Write, Maintain or Admin role on this repository "
     "can ask for a review"
@@ -242,6 +260,7 @@ def decide(
         number = int(issue["number"])
         comment_id = int(comment.get("id") or 0)
         actor = str((comment.get("user") or EMPTY).get("login") or "")
+        actor_id = user_id(comment.get("user"))
         pr_author = str((issue.get("user") or EMPTY).get("login") or "")
         allowed, why_not, reply = _may_ask(comment, trusted_apps, can_push)
         if not allowed:
@@ -296,6 +315,7 @@ def decide(
                 waive=True,
                 waive_reason=reason[:REASON_KEEP],
                 actor=actor,
+                actor_id=actor_id,
                 pr_author=pr_author,
                 reply=not reason,
             )
@@ -321,6 +341,7 @@ def decide(
             force=force,
             comment_id=comment_id,
             verify_budget=VERIFY_BUDGET in options,
+            large_files=LARGE_FILES in options,
             actor=actor,
             pr_author=pr_author,
         )

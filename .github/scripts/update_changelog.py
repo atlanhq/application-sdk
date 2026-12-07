@@ -319,7 +319,7 @@ def update_changelog_file(
             f.write(changelog_content)
         return
 
-    with open(changelog_path, "r", encoding="utf-8") as f:
+    with open(changelog_path, encoding="utf-8") as f:
         existing_content = f.read()
 
     title_match = re.search(r"^# Changelog", existing_content, re.MULTILINE)

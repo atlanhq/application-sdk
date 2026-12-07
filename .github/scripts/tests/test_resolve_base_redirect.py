@@ -19,7 +19,6 @@ import sys
 import urllib.error
 import urllib.parse
 from pathlib import Path
-from typing import Optional
 
 import pytest
 
@@ -36,7 +35,7 @@ DIGEST_A = "sha256:" + "a" * 64
 DIGEST_B = "sha256:" + "b" * 64
 
 
-def digests(ghcr: Optional[str]):
+def digests(ghcr: str | None):
     """Build a ``resolve_digest`` stub returning a fixed GHCR digest.
 
     The public reference is served by the registry gateway from the same GHCR
@@ -44,7 +43,7 @@ def digests(ghcr: Optional[str]):
     put the gateway back in the build path. The stub fails if asked.
     """
 
-    def resolve(repo: str, _tag: str) -> Optional[str]:
+    def resolve(repo: str, _tag: str) -> str | None:
         assert repo != PUBLIC, "the public reference must not be resolved"
         return ghcr
 
@@ -313,7 +312,7 @@ def test_credentials_are_withheld_from_a_ghcr_lookalike_host(tmp_path, monkeypat
 
 
 def test_token_realm_on_another_host_does_not_receive_credentials(monkeypatch):
-    sent: list[tuple[str, Optional[str]]] = []
+    sent: list[tuple[str, str | None]] = []
 
     def fake_urlopen(request, timeout=None):
         host, path = route(request)

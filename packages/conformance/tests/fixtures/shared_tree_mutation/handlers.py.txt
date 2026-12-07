@@ -1,0 +1,63 @@
+"""Operators, comprehensions, closures and generators in plain helpers."""
+
+from __future__ import annotations
+
+import functools
+import json
+import subprocess
+from collections.abc import Callable, Iterator
+
+from application_sdk.handler import Handler
+
+THRESHOLD = 2**10 // 3 % 7
+
+
+def bits(a: int, b: int) -> int:
+    x = (a & b) | (a ^ b)
+    x <<= 1
+    x >>= 1
+    return ~x + +a - -b * (a @ b if False else 1) / max(b, 1)
+
+
+def make_counter() -> Callable[[], int]:
+    count = 0
+
+    def inc() -> int:
+        nonlocal count
+        count += 1
+        return count
+
+    return inc
+
+
+def chunks(items: list[int], size: int) -> Iterator[list[int]]:
+    for start in range(0, len(items), size):
+        yield items[start : start + size]
+    yield from ()
+
+
+def shapes(rows: list[dict[str, int]]) -> dict[str, object]:
+    keys = {k for row in rows for k in row}
+    totals = {k: sum(r.get(k, 0) for r in rows) for k in keys}
+    flags = [r for r in rows if r and not r.get("skip") or len(r) >= 3]
+    ordered = sorted(rows, key=lambda r: (r.get("rank", 0), -len(r)))
+    pair = first, *rest = ordered or [{}]
+    del rest
+    return {"keys": keys, "totals": totals, "flags": flags, "pair": pair, "first": first}
+
+
+@functools.lru_cache(maxsize=8)
+def compare(a: int, b: int) -> bool:
+    return a < b <= THRESHOLD and a != b and a is not b and a not in (b,) and a in {a, b} and a is a and a == a > -1 >= -2
+
+
+class SourceHandler(Handler):
+    async def test_auth(self, **kwargs: object) -> bool:
+        proc = subprocess.run(["true"], check=False, shell=False)
+        return proc.returncode == 0
+
+    async def preflight_check(self, payload: dict[str, object]) -> dict[str, object]:
+        data = json.loads(json.dumps(payload))
+        data["ok"] = True if data else False
+        data |= {"items": [*data.get("items", []), 1], **{"n": 1}}
+        return data

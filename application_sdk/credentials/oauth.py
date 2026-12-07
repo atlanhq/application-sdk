@@ -148,19 +148,7 @@ class OAuthTokenService:
         Returns ``None`` if no token has been acquired yet or the server
         did not return an ``expires_in`` field.
         """
-        if not self._current.expires_at:
-            return None
-        try:
-            expiry = datetime.fromisoformat(self._current.expires_at)
-            if expiry.tzinfo is None:
-                expiry = expiry.replace(tzinfo=UTC)
-            return expiry
-        except ValueError:
-            logger.warning(
-                "Failed to parse token expiry from ISO format; returning None",
-                exc_info=True,
-            )
-            return None
+        return self._current.expires_at
 
     @property
     def clock_offset_seconds(self) -> float:
@@ -237,7 +225,7 @@ class OAuthTokenService:
         """
         import httpx  # deferred: matches existing lazy-import pattern for optional heavy deps  # noqa: PLC0415 — circular: credentials/__init__.py loads sibling modules
 
-        from application_sdk.clients.ssl_utils import (  # noqa: PLC0415 — circular: credentials/__init__.py loads sibling modules
+        from application_sdk.common.ssl_utils import (  # noqa: PLC0415 — circular: credentials/__init__.py loads sibling modules
             get_ssl_context,
         )
 
@@ -284,17 +272,16 @@ class OAuthTokenService:
 
         expires_in = body.get("expires_in")
         exp_ts = _parse_jwt_exp(access_token)
+        expires_at: datetime | None
         if exp_ts is not None:
             # Prefer the server-issued exp claim: it is set by the OAuth server
             # using the server's own clock and is immune to container clock drift
             # (e.g. after a VM sleep/wake cycle).
-            expires_at = datetime.fromtimestamp(exp_ts, UTC).isoformat()
+            expires_at = datetime.fromtimestamp(exp_ts, UTC)
         elif expires_in is not None:
-            expires_at = (
-                datetime.now(UTC) + timedelta(seconds=int(expires_in))
-            ).isoformat()
+            expires_at = datetime.now(UTC) + timedelta(seconds=int(expires_in))
         else:
-            expires_at = ""
+            expires_at = None
 
         # Calibrate clock offset from JWT iat — best-effort, opaque tokens skipped.
         self._calibrate_clock_offset(access_token, t_before, t_after)

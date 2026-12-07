@@ -1,7 +1,8 @@
-"""The ``tests/conftest.py`` hook that fails an unconditional skip naming no ticket.
+"""The ``tests/conftest.py`` hook that fails an unconditional skip, or an
+unconditional strict xfail, naming no ticket.
 
 Run against an inner pytest session so the hook acts on real collection and
-setup, not on a hand-built item (FND-4286).
+setup, not on a hand-built item (FND-4286, FND-5241).
 """
 
 from __future__ import annotations
@@ -79,3 +80,78 @@ def test_a_module_level_skip_is_checked(pytester: pytest.Pytester) -> None:
     result = pytester.runpytest("-p", "no:randomly", "-p", "no:xdist")
 
     result.assert_outcomes(errors=1)
+
+
+_XFAIL_TESTS = """
+import pytest
+
+
+@pytest.mark.xfail(strict=True, reason="the adapter drops this field")
+def test_untracked():
+    assert False
+
+
+@pytest.mark.xfail(strict=True)
+def test_no_reason():
+    assert False
+
+
+@pytest.mark.xfail(strict=True, reason="pins the defect in FND-1234")
+def test_tracked():
+    assert False
+
+
+@pytest.mark.xfail(reason="flaky upstream")
+def test_not_strict():
+    assert False
+
+
+@pytest.mark.xfail(True, strict=True, reason="needs a platform this is not")
+def test_conditional():
+    assert False
+
+
+@pytest.mark.parametrize(
+    "x", [pytest.param(1, marks=pytest.mark.xfail(strict=True, reason="later"))]
+)
+def test_param(x):
+    assert False
+"""
+
+
+def test_unticketed_strict_xfails_fail_and_the_rest_xfail(
+    pytester: pytest.Pytester,
+) -> None:
+    pytester.makeconftest(_CONFTEST)
+    pytester.makepyfile(test_inner=_XFAIL_TESTS)
+
+    result = pytester.runpytest("-p", "no:randomly", "-p", "no:xdist", "-rA")
+
+    result.assert_outcomes(errors=3, xfailed=3)
+    result.stdout.fnmatch_lines(
+        [
+            "*ERROR*test_untracked - Failed: strict xfail reason*",
+            "*ERROR*test_no_reason - Failed: strict xfail reason*",
+            "*ERROR*test_param*1* - Failed: strict xfail reason*",
+        ]
+    )
+
+
+def test_xfail_strict_ini_makes_a_bare_xfail_strict(pytester: pytest.Pytester) -> None:
+    pytester.makeconftest(_CONFTEST)
+    pytester.makeini("[pytest]\nxfail_strict = true\n")
+    pytester.makepyfile(
+        test_inner=(
+            "import pytest\n"
+            "@pytest.mark.xfail(reason='broken')\n"
+            "def test_one():\n"
+            "    assert False\n"
+            "@pytest.mark.xfail(strict=False, reason='broken')\n"
+            "def test_opted_out():\n"
+            "    assert False\n"
+        )
+    )
+
+    result = pytester.runpytest("-p", "no:randomly", "-p", "no:xdist")
+
+    result.assert_outcomes(errors=1, xfailed=1)

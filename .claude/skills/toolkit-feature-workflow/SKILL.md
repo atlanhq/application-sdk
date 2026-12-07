@@ -21,7 +21,7 @@ affected generated surface against the relevant consumer class.
 
 ## Review Contract
 
-1. Read the PR, diff, changed files, and `contract-toolkit/AGENTS.md`.
+1. Read the PR, diff, changed files, and `contract-toolkit/CLAUDE.md` (`AGENTS.md` beside it is a generated pointer).
 2. Classify the changed surface:
    - workflow/setup UI: `Widgets.pkl`, `App.pkl` setup widgets/properties.
    - credentials: `FieldSpec`, `AuthOption`, `ConditionalFieldSpec`, credential config output.

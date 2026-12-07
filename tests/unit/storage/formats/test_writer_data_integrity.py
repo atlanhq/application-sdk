@@ -62,7 +62,7 @@ class TestWriterDataIntegrity:
 
         async def mock_upload(key, local_path, **kwargs):
             if os.path.exists(local_path):
-                with open(local_path, "r") as f:
+                with open(local_path) as f:
                     object_store[key] = f.readlines()
 
         with patch(
@@ -111,7 +111,7 @@ class TestWriterDataIntegrity:
 
         async def mock_upload(key, local_path, **kwargs):
             if os.path.exists(local_path):
-                with open(local_path, "r") as f:
+                with open(local_path) as f:
                     object_store[key] = f.readlines()
 
         with (

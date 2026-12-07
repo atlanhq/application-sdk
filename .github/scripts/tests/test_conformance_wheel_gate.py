@@ -14,8 +14,8 @@ from __future__ import annotations
 import ast
 import subprocess
 import tomllib
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence
 
 import conformance_wheel_gate as gate
 import pytest

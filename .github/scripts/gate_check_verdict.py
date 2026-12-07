@@ -27,8 +27,15 @@ failed jobs" on a dispatched run makes a new attempt of the same run, whose
 completion fires the same event; once every listed workflow's newest run has
 passed, the failure gives way to `success` and Release Gate is re-run, so one
 re-run leg clears the gate without a full `/gate-check force`. The request is
-read from the status history, and only a `pending` row github-actions[bot]
-posted counts — the identity Release Gate trusts (FND-3947).
+read from the status history, and only a `pending` row the fleet App posted
+counts — the identity Release Gate trusts (FND-3947, FND-5707).
+
+Every `gate-check` row is read and written as the fleet App
+(``connector_reviewer.github.bot_login``), never as github-actions[bot]: that
+is the identity of every GITHUB_TOKEN in the repository, including one a
+workflow added on a pull request's own branch, so a row it posted proves
+nothing. Only the App's key can post as the App (FND-5707). A row anyone else
+posted is skipped, so it can neither settle, mask nor stand in for the App's.
 
 The Release Gate re-run is idempotent and retried by every later callback:
 a Release Gate whose latest attempt started after the verdict was written has
@@ -38,8 +45,9 @@ instead of staying red. Callbacks for one commit are serialised by the
 caller's `concurrency:` group (test-commands.yaml); two that overlap anyway
 both see the same re-run and the second stands down.
 
-Re-runs and status writes need `actions: write` and `statuses: write`, which the
-calling workflow grants its GITHUB_TOKEN. The workflow runs from the default
+Re-runs need `actions: write`, which the calling workflow grants its
+GITHUB_TOKEN; the status is written with ``STATUS_TOKEN``, an App token the
+caller mints with `statuses: write` only. The workflow runs from the default
 branch on `workflow_run` and never checks out PR code.
 
 Tested in tests/test_gate_check_verdict.py.
@@ -48,21 +56,25 @@ Tested in tests/test_gate_check_verdict.py.
 from __future__ import annotations
 
 import argparse
+import os
 import sys
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Callable
+from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+from connector_reviewer.github import bot_login  # noqa: E402
 from pr_test_command import (  # noqa: E402
     GATE_CHECK_CONTEXT,
     GitHub,
     GitHubError,
     _notice,
     _ts,
+    gh_as,
     parse_gate_check_runs,
 )
 
@@ -128,13 +140,14 @@ def settle(
     branch: str = "",
     sleep: Callable[[float], None] = time.sleep,
 ) -> Verdict:
-    statuses = github.statuses(sha)
-    state, description = statuses.get(GATE_CHECK_CONTEXT, ("", ""))
+    current = newest_verdict_row(github.status_rows(sha)) or {}
+    state = current.get("state") or ""
+    description = current.get("description") or ""
     if state == "pending":
         verdict = _resolve_request(github, sha, *find_request(github.status_rows(sha)))
         if not verdict.final:
             return verdict
-        github.status(
+        github.app_status(
             sha,
             GATE_CHECK_CONTEXT,
             verdict.state,
@@ -150,36 +163,47 @@ def settle(
             verdict = recheck_failure(github, sha, branch) or verdict
     else:
         return Verdict(False, reason="no `gate-check` request on this commit")
-    verdict_at = github.status_created_at(sha, GATE_CHECK_CONTEXT)
+    written = newest_verdict_row(github.status_rows(sha)) or {}
+    verdict_at = _ts(written.get("created_at"))
     rerun_release_gate(github, sha, verdict_at, sleep=sleep)
     return verdict
 
 
 FINAL_STATES = ("success", "failure", "error")
 
-#: The identity the request and the verdict are posted as; the only one
-#: Release Gate trusts (FND-3947).
-VERDICT_CREATOR = "github-actions[bot]"
+_UNDATED = datetime.min.replace(tzinfo=UTC)
 
 
-_UNDATED = datetime.min.replace(tzinfo=timezone.utc)
+def verdict_creator() -> str:
+    """The identity the request and the verdict are posted as: the fleet App,
+    the only one Release Gate trusts (FND-3947, FND-5707). Not
+    github-actions[bot], which any workflow on a PR branch can post as."""
+    return bot_login()
+
+
+def _is_verdict_row(row: dict[str, Any]) -> bool:
+    return (
+        row.get("context") == GATE_CHECK_CONTEXT
+        and (row.get("creator") or {}).get("login") == verdict_creator()
+    )
+
+
+def newest_verdict_row(rows: list[dict[str, Any]]) -> dict[str, Any] | None:
+    """The newest `gate-check` row the App posted in ``rows`` (newest first)."""
+    return next((row for row in rows if _is_verdict_row(row)), None)
 
 
 def _is_request(row: dict) -> bool:
-    return (
-        row.get("context") == GATE_CHECK_CONTEXT
-        and row.get("state") == "pending"
-        and (row.get("creator") or {}).get("login") == VERDICT_CREATOR
-    )
+    return _is_verdict_row(row) and row.get("state") == "pending"
 
 
 def find_request(rows: list) -> tuple[dict | None, datetime | None]:
     """The newest `/gate-check` request in ``rows`` and the time it was made.
 
     ``rows`` is the commit's status history, newest first. Only a `pending`
-    `gate-check` row ``VERDICT_CREATOR`` posted is a request: anyone with write
-    access can post a status, and theirs must never be settled into a
-    bot-signed pass.
+    `gate-check` row ``verdict_creator()`` posted is a request: anyone with
+    write access, and any workflow on a PR branch, can post a status, and
+    theirs must never be settled into an App-signed pass.
 
     A request is identified by its link, the command run that made it, and
     dated by its FIRST row. ``recheck_failure`` re-posts a request it masked,
@@ -215,7 +239,7 @@ def recheck_failure(github: GitHub, sha: str, branch: str) -> Verdict | None:
     verdict = _resolve_request(github, sha, request, requested_at)
     if request is None or not (verdict.final and verdict.state == "success"):
         return None
-    github.status(
+    github.app_status(
         sha, GATE_CHECK_CONTEXT, verdict.state, verdict.description, verdict.target_url
     )
     # A `/gate-check force` (own concurrency group) may have landed since the
@@ -226,7 +250,7 @@ def recheck_failure(github: GitHub, sha: str, branch: str) -> Verdict | None:
     # an older request, never a newer request (lens F-f1a9c4).
     newer, _ = find_request(github.status_rows(sha))
     if newer is not None and newer.get("target_url") != request.get("target_url"):
-        github.status(
+        github.app_status(
             sha,
             GATE_CHECK_CONTEXT,
             "pending",
@@ -364,7 +388,7 @@ def rerun_release_gate(
     )
 
 
-def main(argv: list | None = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", required=True)
     parser.add_argument("--head-sha", required=True)
@@ -372,8 +396,18 @@ def main(argv: list | None = None) -> int:
         "--branch", default="", help="workflow_run.head_branch, to find the PR"
     )
     args = parser.parse_args(sys.argv[1:] if argv is None else argv)
+    status_token = os.environ.get("STATUS_TOKEN", "")
+    if not status_token:
+        # A verdict posted as github-actions[bot] is one Release Gate ignores.
+        print(
+            "::error::STATUS_TOKEN (the fleet App token) is not set, so the "
+            "gate-check verdict cannot be posted as the identity Release Gate trusts",
+            file=sys.stderr,
+        )
+        return 1
+    github = GitHub(args.repo, dispatch_run=gh_as(status_token))
     try:
-        verdict = settle(GitHub(args.repo), args.head_sha, branch=args.branch)
+        verdict = settle(github, args.head_sha, branch=args.branch)
     except GitHubError as error:
         print(f"::error::{error}", file=sys.stderr)
         return 1

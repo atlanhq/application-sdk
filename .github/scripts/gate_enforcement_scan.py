@@ -98,9 +98,9 @@ import json
 import re
 import subprocess
 import sys
-from datetime import datetime, timezone
+from collections.abc import Callable
+from datetime import UTC, datetime
 from pathlib import Path
-from typing import Callable, Optional
 
 sys.path.insert(0, str(Path(__file__).parent))
 
@@ -201,7 +201,7 @@ class GhError(RuntimeError):
     unreadable repo is reported as unreadable instead of guessed at.
     """
 
-    def __init__(self, message: str, status: Optional[int] = None) -> None:
+    def __init__(self, message: str, status: int | None = None) -> None:
         super().__init__(message)
         self.status = status
 
@@ -356,8 +356,8 @@ def evaluate_repo(
     repo: str,
     default_branch: str,
     rulesets: list,
-    arrival_samples: Optional[list],
-    has_tests_workflow_file: Optional[bool],
+    arrival_samples: list | None,
+    has_tests_workflow_file: bool | None,
     required_context: str,
     errors: list,
 ) -> dict:
@@ -578,7 +578,7 @@ def build_fleet(records: list, required_context: str) -> dict:
 
 
 def _now() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def list_fleet_repos(owner: str, name_pattern: str, run: RunFn = _run_gh) -> list[str]:
@@ -668,7 +668,7 @@ def fetch_has_tests_workflow_file(repo: str, run: RunFn = _run_gh) -> bool:
 
 def fetch_tests_workflow_change(
     repo: str, run: RunFn = _run_gh
-) -> tuple[Optional[str], Optional[str]]:
+) -> tuple[str | None, str | None]:
     """``(date, sha)`` of the last change to ``.github/workflows/tests.yaml``.
 
     Both are ``None`` when the path has never existed. ``sha`` is also ``None``
@@ -883,7 +883,7 @@ ARRIVAL_OVERFETCH = 3
 MAX_ARRIVAL_FETCH = 60
 
 
-def _expect_object(value, path: str, *, required: bool = False) -> Optional[dict]:
+def _expect_object(value, path: str, *, required: bool = False) -> dict | None:
     """The value at ``path`` as a dict, or ``None`` for a JSON null.
 
     GraphQL returns every field it was asked for, so a *null* is the schema's
@@ -1039,7 +1039,7 @@ def parse_arrival_nodes(payload: dict, required_context: str) -> list:
     return samples
 
 
-def _walk(oid: Optional[str], page: dict, key: str) -> dict:
+def _walk(oid: str | None, page: dict, key: str) -> dict:
     """One commit's paging state. ``key`` names the page field a sighting must
     appear in: ``names`` on the head, ``mergeGroupNames`` on the merge commit."""
     return {
@@ -1050,7 +1050,7 @@ def _walk(oid: Optional[str], page: dict, key: str) -> dict:
     }
 
 
-def _merge_commit_page(pr: dict, where: str) -> Optional[tuple]:
+def _merge_commit_page(pr: dict, where: str) -> tuple | None:
     """``(page, oid)`` for a merged pull request's merge commit, else ``None``.
 
     ``None`` when there is nothing to read: an open pull request (GitHub returns
@@ -1099,7 +1099,7 @@ def _parse_timestamp(value: str, what: str) -> datetime:
 
 def select_arrival_samples(
     samples: list,
-    stale_before: Optional[str],
+    stale_before: str | None,
     sample_size: int,
     repo: str = "",
     exempt: frozenset = frozenset(),
@@ -1167,7 +1167,7 @@ def select_arrival_samples(
 MERGE_GROUP_EVENT = "merge_group"
 
 
-def _run_event(ctx: dict, where: str) -> Optional[str]:
+def _run_event(ctx: dict, where: str) -> str | None:
     """The triggering event of the workflow run behind one check-run context.
 
     ``None`` for anything that is not an Actions check run — a StatusContext, or
@@ -1189,7 +1189,7 @@ def _run_event(ctx: dict, where: str) -> Optional[str]:
     return event
 
 
-def parse_contexts_page(contexts: Optional[dict], where: str) -> dict:
+def parse_contexts_page(contexts: dict | None, where: str) -> dict:
     """Read one page of a ``statusCheckRollup.contexts`` connection.
 
     Returns ``{"names", "mergeGroupNames", "count", "hasNextPage", "cursor"}``.
@@ -1329,7 +1329,7 @@ def fetch_arrival_samples(
     sample_size: int,
     required_context: str,
     run: RunFn = _run_gh,
-    stale_before: Optional[str] = None,
+    stale_before: str | None = None,
     exempt: frozenset = frozenset(),
 ) -> list:
     owner, _, name = repo.partition("/")
@@ -1557,8 +1557,8 @@ def scan_repo(
     errors: list = []
     default_branch = "main"
     rulesets: list = []
-    has_tests: Optional[bool] = None
-    samples: Optional[list] = None
+    has_tests: bool | None = None
+    samples: list | None = None
 
     try:
         default_branch = fetch_default_branch(repo, run=run)
@@ -1577,8 +1577,8 @@ def scan_repo(
         except GhError as exc:
             print(f"::warning::{repo}: {exc}", file=sys.stderr)
         if sample_size > 0:
-            stale_before: Optional[str] = None
-            change_sha: Optional[str] = None
+            stale_before: str | None = None
+            change_sha: str | None = None
             exempt: frozenset = frozenset()
             try:
                 stale_before, change_sha = fetch_tests_workflow_change(repo, run=run)
@@ -1671,7 +1671,7 @@ def write_outputs(records: list, fleet: dict, out_dir: Path) -> None:
         fh.write(json.dumps(fleet_entry) + "\n")
 
 
-def main(argv: Optional[list] = None) -> int:
+def main(argv: list | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

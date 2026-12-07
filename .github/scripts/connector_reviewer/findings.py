@@ -243,7 +243,7 @@ class PRState:
         return f"<!-- {STATE_MARKER}:{base64.b64encode(zlib.compress(raw, 9)).decode()} -->"
 
     @classmethod
-    def decode(cls, comment_body: str) -> "PRState | None":
+    def decode(cls, comment_body: str) -> PRState | None:
         # The reviewer appends the state block after everything else, so the
         # last match is the real one. Text earlier in the comment comes from
         # the model and the pull request, and must never be read as state.

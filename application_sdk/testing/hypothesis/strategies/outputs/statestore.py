@@ -6,7 +6,7 @@
     app's own credential and config models in its tests instead.
 """
 
-from typing import Any, Dict
+from typing import Any
 
 from hypothesis import strategies as st
 from hypothesis.strategies import composite
@@ -58,7 +58,7 @@ _config_int = st.integers(min_value=0, max_value=_MAX_CONFIG_INT)
 
 
 @composite
-def _credentials_strategy(draw) -> Dict[str, Any]:
+def _credentials_strategy(draw) -> dict[str, Any]:
     """Generate a dictionary of credentials with common keys."""
     # Always include username and password as they're most common. The
     # optional keys are drawn unique from the 17 above, so at most 17 of them.
@@ -80,7 +80,7 @@ def _credentials_strategy(draw) -> Dict[str, Any]:
 
 
 @composite
-def _configuration_strategy(draw) -> Dict[str, Any]:
+def _configuration_strategy(draw) -> dict[str, Any]:
     """Generate a configuration dictionary that might include nested structures."""
     # Generate base configuration with credentials
     config = draw(_credentials_strategy())
@@ -113,7 +113,7 @@ def _configuration_strategy(draw) -> Dict[str, Any]:
     "Will be removed in v4.0.0."
 )
 @composite
-def credentials_strategy(draw) -> Dict[str, Any]:
+def credentials_strategy(draw) -> dict[str, Any]:
     """Deprecated: build a strategy from your app's own credential model.
 
     .. deprecated:: 3.59.0
@@ -129,7 +129,7 @@ def credentials_strategy(draw) -> Dict[str, Any]:
     "Will be removed in v4.0.0."
 )
 @composite
-def configuration_strategy(draw) -> Dict[str, Any]:
+def configuration_strategy(draw) -> dict[str, Any]:
     """Deprecated: build a strategy from your app's own config model.
 
     .. deprecated:: 3.59.0

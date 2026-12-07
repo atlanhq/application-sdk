@@ -158,7 +158,7 @@ def resolve_activity_time_bounds(
     """Resolve one task's ``(start_to_close, schedule_to_close)`` pair.
 
     The single reader of ``TaskMetadata.schedule_to_close_seconds``, called by
-    the dispatch path (``app.base._create_task_activity_wrapper``) to build
+    the dispatch path (``execution._temporal.app_workflow._create_task_activity_wrapper``) to build
     the pair it hands Temporal.
 
     Two resolutions, and neither is a guess:
@@ -194,31 +194,44 @@ def resolve_activity_time_bounds(
     return min(timeout_seconds, schedule_to_close_seconds), schedule_to_close_seconds
 
 
-def _with_worker_evicted_non_retryable(non_retryable: list[str]) -> list[str]:
-    """Append ``WORKER_EVICTED_TYPE`` to a non-retryable-types list, idempotently.
+#: The ``ApplicationError`` type temporalio's worker gives a task that returned a
+#: result over the server's payload error limit (``TMPRL1103``, 2 MiB by
+#: default). The worker checks the encoded size before uploading, against the
+#: limit the server reports, so the SDK does not duplicate that threshold. It
+#: does make the failure final: the same task rerun on the same input returns
+#: the same oversized result, so every retry would recompute it only to fail
+#: again.
+_PAYLOADS_TOO_LARGE_TYPE = "PayloadsTooLarge"
 
-    The SDK enforces that Temporal never auto-retries activities terminated by
-    worker pod eviction: the workflow-side eviction loop owns that retry
-    decision and re-dispatches the activity as a fresh attempt without burning
-    the application-error retry budget. ``_to_temporal_retry_policy``, the one
-    builder of a Temporal ``RetryPolicy``, routes through this helper to keep
-    that invariant in one place.
+
+def _with_sdk_non_retryable(non_retryable: list[str]) -> list[str]:
+    """Append the error types the SDK never lets Temporal retry, idempotently.
+
+    - ``WORKER_EVICTED_TYPE``: the workflow-side eviction loop owns that retry
+      decision and re-dispatches the activity as a fresh attempt without burning
+      the application-error retry budget.
+    - ``_PAYLOADS_TOO_LARGE_TYPE``: a result over Temporal's payload limit is too
+      large on every attempt.
+
+    ``_to_temporal_retry_policy``, the one builder of a Temporal ``RetryPolicy``,
+    routes through this helper to keep the invariant in one place.
     """
     from application_sdk.errors.leaves import (  # noqa: PLC0415 — keep retry.py free of eager imports of error hierarchy
         WORKER_EVICTED_TYPE,
     )
 
     result = list(non_retryable)
-    if WORKER_EVICTED_TYPE not in result:
-        result.append(WORKER_EVICTED_TYPE)
+    for error_type in (WORKER_EVICTED_TYPE, _PAYLOADS_TOO_LARGE_TYPE):
+        if error_type not in result:
+            result.append(error_type)
     return result
 
 
 def _to_temporal_retry_policy(policy: RetryPolicy) -> _TemporalRetryPolicy:
     """Convert a framework :class:`RetryPolicy` to ``temporalio.common.RetryPolicy``.
 
-    The SDK always appends ``WorkerEvicted`` to ``non_retryable_error_types``
-    via :func:`_with_worker_evicted_non_retryable`.
+    The SDK always appends ``WorkerEvicted`` and ``PayloadsTooLarge`` to
+    ``non_retryable_error_types`` via :func:`_with_sdk_non_retryable`.
 
     Internal helper for the execution layer.  Not part of the public API.
     """
@@ -231,7 +244,7 @@ def _to_temporal_retry_policy(policy: RetryPolicy) -> _TemporalRetryPolicy:
         initial_interval=policy.initial_interval,
         maximum_interval=policy.max_interval,
         backoff_coefficient=policy.backoff_coefficient,
-        non_retryable_error_types=_with_worker_evicted_non_retryable(
+        non_retryable_error_types=_with_sdk_non_retryable(
             list(policy.non_retryable_errors)
         ),
     )

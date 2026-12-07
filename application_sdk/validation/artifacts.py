@@ -37,7 +37,7 @@ from __future__ import annotations
 import dataclasses
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Final, Literal, Union, final, get_args
+from typing import Final, Literal, TypeAlias, final, get_args
 
 import orjson
 
@@ -146,7 +146,7 @@ _ArtifactFieldTypeExtension = Literal[
     "decimal", "binary", "time", "array", "struct", "map"
 ]
 
-ArtifactFieldTypeExtended = Union[ArtifactFieldType, _ArtifactFieldTypeExtension]
+ArtifactFieldTypeExtended: TypeAlias = ArtifactFieldType | _ArtifactFieldTypeExtension
 """Additive extension. Declarations use this, so a member can be declared before
 every validator supports it — resolving to ``unsupported`` for a format rather
 than widening the floor above."""
@@ -213,7 +213,7 @@ class _ElementStep:
 ELEMENT_STEP: Final = _ElementStep()
 """The one :class:`_ElementStep`. Compare with ``is``."""
 
-FieldPathStep = Union[str, _ElementStep]
+FieldPathStep: TypeAlias = str | _ElementStep
 """One step of a parsed path: a member name, or :data:`ELEMENT_STEP`."""
 
 
@@ -353,7 +353,7 @@ class ModelDeclaration:
         return 0
 
 
-ArtifactDeclaration = Union[FieldMapDeclaration, ModelDeclaration]
+ArtifactDeclaration: TypeAlias = FieldMapDeclaration | ModelDeclaration
 """Tagged union of what a :class:`~application_sdk.validation.protocols.SchemaSource`
 resolves to. A union rather than one struct with optional halves, so a validator
 cannot silently treat "declared no fields" and "delegate to a model" as the same
@@ -517,7 +517,7 @@ def artifact_validation_mode(*, enforce: bool, enabled: bool = True) -> str:
 
 
 def artifact_enforcement(
-    report: "ArtifactValidationReport", *, enforce: bool
+    report: ArtifactValidationReport, *, enforce: bool
 ) -> ArtifactEnforcement:
     """What the app's posture does with one report — the single decision site.
 
@@ -557,6 +557,16 @@ is ever read (parquet)."""
 # ---------------------------------------------------------------------------
 # The report
 # ---------------------------------------------------------------------------
+
+_RETAINED_FAILURES: Final = ARTIFACT_VALIDATION_MAX_ITEMS_PER_AXIS
+"""How many failures :meth:`ArtifactValidationReport.add_failure` keeps as samples.
+
+Every later failure is only counted. The scan runs in the worker, so a drift that
+fails every record of a multi-million-row hand-off would otherwise hold one
+failure object per failing field per record, about 340 bytes each, in the pod
+until the activity ends. Both output surfaces list at most
+:data:`~application_sdk.constants.ARTIFACT_VALIDATION_MAX_ITEMS_PER_AXIS` rows by
+default, so keeping more would retain rows nothing renders."""
 
 
 @dataclass(frozen=True)
@@ -614,7 +624,15 @@ class ArtifactValidationReport:
     passed: int = 0
     """Units with no failure."""
     failures: list[ArtifactValidationFailure] = dataclasses.field(default_factory=list)
-    """Every failing unit. Unbounded: only the *output* surfaces are capped."""
+    """Sample failures, in scan order. When recorded through :meth:`add_failure`,
+    at most ``_RETAINED_FAILURES``; the rest are counted in
+    :attr:`dropped_failures`. Read :attr:`failure_count` or :attr:`failure_counts`
+    for totals, never ``len(failures)``.
+
+    Before FND-5657 the built-in validators kept every failure here. They now
+    keep a sample, and per-failure detail past it is not retained: a consumer
+    that iterated this list for totals must read :attr:`failure_count` or
+    :attr:`failure_counts` instead."""
     boundary: bool = False
     """Whether this hand-off sits on an entrypoint's public interface."""
     validator_broken: bool = False
@@ -632,6 +650,14 @@ class ArtifactValidationReport:
     """Short explanation, chiefly for the non-scan outcomes."""
     verdict: ArtifactValidationOutcome | None = None
     """Pinned non-scan outcome. ``None`` means "a scan ran; derive it"."""
+    dropped_failures: dict[ArtifactFailureKind, int] = dataclasses.field(
+        default_factory=dict
+    )
+    """Failures counted but not kept, by kind. Every count the report gives is the
+    samples plus these, so a validator that appends to :attr:`failures` directly
+    is still counted correctly.
+
+    Declared last so every earlier field keeps its positional slot."""
 
     # -- derived ---------------------------------------------------------
 
@@ -649,13 +675,39 @@ class ArtifactValidationReport:
         The non-scan outcomes are ``ok`` too: they are honest reports that no check
         ran, not verdicts against the artifact.
         """
-        return not self.failures
+        return self.failure_count == 0
+
+    @property
+    def failure_count(self) -> int:
+        """Every failure recorded, kept or not — the problem-row count."""
+        return len(self.failures) + sum(self.dropped_failures.values())
+
+    @property
+    def failure_counts(self) -> dict[ArtifactFailureKind, int]:
+        """Every failure recorded, kept or not, by kind."""
+        counts: dict[ArtifactFailureKind, int] = dict(self.dropped_failures)
+        for f in self.failures:
+            counts[f.kind] = counts.get(f.kind, 0) + 1
+        return counts
+
+    def add_failure(self, failure: ArtifactValidationFailure) -> None:
+        """Record one failure: kept as a sample while fewer than
+        ``_RETAINED_FAILURES`` are held, otherwise only counted.
+
+        Validators record through this rather than appending to :attr:`failures`,
+        so the memory a scan holds stays bounded however many units fail.
+        """
+        if len(self.failures) < _RETAINED_FAILURES:
+            self.failures.append(failure)
+            return
+        kind = failure.kind
+        self.dropped_failures[kind] = self.dropped_failures.get(kind, 0) + 1
 
     @property
     def failed(self) -> int:
         """Units that failed — ``total - passed``, never a row count.
 
-        A record can break on several fields at once, so ``len(failures)`` is a
+        A record can break on several fields at once, so :attr:`failure_count` is a
         problem-row count and can exceed this.
         """
         return self.total - self.passed
@@ -718,17 +770,17 @@ class ArtifactValidationReport:
     def undecodable(self) -> int:
         """Units that could not be parsed at all.
 
-        Derived from the failure list rather than tracked alongside it, so the two
-        cannot disagree.
+        Derived from the recorded failures rather than tracked alongside them, so
+        the two cannot disagree.
         """
-        return sum(1 for f in self.failures if f.kind == "undecodable")
+        return self.failure_counts.get("undecodable", 0)
 
     # -- non-scan constructors -------------------------------------------
 
     @classmethod
     def not_declared(
         cls, *, boundary: bool, reason: str = "no artifact schema declared"
-    ) -> "ArtifactValidationReport":
+    ) -> ArtifactValidationReport:
         """No declaration exists. A finding on the boundary, informational inside."""
         return cls(verdict=OUTCOME_NOT_DECLARED, boundary=boundary, reason=reason)
 
@@ -740,7 +792,7 @@ class ArtifactValidationReport:
         schema_source: str,
         reason: str,
         boundary: bool = False,
-    ) -> "ArtifactValidationReport":
+    ) -> ArtifactValidationReport:
         """This (format x source) cell cannot check the declaration it was given."""
         return cls(
             verdict=OUTCOME_UNSUPPORTED,
@@ -759,7 +811,7 @@ class ArtifactValidationReport:
         schema_source: str = "",
         boundary: bool = False,
         validator_broken: bool = False,
-    ) -> "ArtifactValidationReport":
+    ) -> ArtifactValidationReport:
         """The artifact or its declaration could not be read at all.
 
         ``validator_broken`` splits the one outcome across both classifications:
@@ -802,13 +854,18 @@ class ArtifactValidationReport:
             f"{self.passed}/{self.total} {unit}s passed, {self.failed} failed, "
             f"{self.undecodable} undecodable, {self.fields_declared} field(s) declared"
         ]
-        lines.extend(f"  {_failure_line(f)}" for f in self.failures[:max_items])
+        shown = self.failures[:max_items]
+        lines.extend(f"  {_failure_line(f)}" for f in shown)
         # Split the overflow by kind so a tail of undecodable records is never
-        # miscounted as type mismatches — matching the disjoint headline.
-        remaining = self.failures[max_items:]
-        for kind in sorted({f.kind for f in remaining}):
-            count = sum(1 for f in remaining if f.kind == kind)
-            lines.append(f"  ... and {count} more {kind}")
+        # miscounted as type mismatches — matching the disjoint headline. Counted
+        # from the totals, not the samples, so failures that were only counted
+        # still land in the overflow line.
+        remaining = self.failure_counts
+        for f in shown:
+            remaining[f.kind] -= 1
+        for kind in sorted(remaining):
+            if remaining[kind]:
+                lines.append(f"  ... and {remaining[kind]} more {kind}")
         return "\n".join(lines)
 
 

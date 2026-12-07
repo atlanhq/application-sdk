@@ -46,8 +46,8 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Callable, Sequence
 
 LOCK = "uv.lock"
 #: What the lock is resolved from: the root and any workspace member manifests.

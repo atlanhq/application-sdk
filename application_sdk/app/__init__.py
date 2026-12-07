@@ -4,11 +4,9 @@ Usage::
 
     from application_sdk.app import App, task, Input, Output
 
-    @dataclass
     class MyInput(Input):
         source: str
 
-    @dataclass
     class MyOutput(Output):
         count: int
 

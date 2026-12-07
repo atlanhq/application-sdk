@@ -4,9 +4,9 @@ from __future__ import annotations
 
 import base64
 from datetime import UTC, datetime
-from typing import Any, Protocol, runtime_checkable
+from typing import Annotated, Any, Protocol, runtime_checkable
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, BeforeValidator, ConfigDict
 
 from application_sdk._logging import get_logger
 
@@ -50,6 +50,55 @@ class Credential(Protocol):
         ...
 
 
+def _coerce_expires_at(value: object) -> datetime | None:
+    """Parse an expiry into a timezone-aware datetime.
+
+    Accepts ``None`` or ``""`` (no expiry known), a ``datetime`` or an ISO 8601
+    string. A naive value is read as UTC. Anything else raises, so an
+    unparsable expiry fails at parse time instead of reading as "never
+    expires" and leaving a token unrefreshed.
+    """
+    if value is None or value == "":
+        return None
+    if isinstance(value, datetime):
+        expiry = value
+    elif isinstance(value, str):
+        try:
+            expiry = datetime.fromisoformat(value)
+        except ValueError:
+            raise ValueError("expires_at must be an ISO 8601 datetime") from None
+    else:
+        raise ValueError(
+            f"expires_at must be an ISO 8601 string or a datetime, "
+            f"not {type(value).__name__}"
+        )
+    # A tzinfo whose utcoffset() is None is still naive to Python, and would
+    # make the comparison with datetime.now(UTC) raise TypeError.
+    if expiry.utcoffset() is None:
+        expiry = expiry.replace(tzinfo=UTC)
+    return expiry
+
+
+def _coerce_scopes(value: object) -> object:
+    """Accept scopes as a sequence, or as one space-delimited string (RFC 6749 §3.3).
+
+    ``None`` means no scopes are requested.
+    """
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        return tuple(value.split())
+    return value
+
+
+_ExpiresAt = Annotated[datetime | None, BeforeValidator(_coerce_expires_at)]
+_Scopes = Annotated[tuple[str, ...], BeforeValidator(_coerce_scopes)]
+
+
+def _is_past(expiry: datetime | None) -> bool:
+    return expiry is not None and datetime.now(UTC) >= expiry
+
+
 # ---------------------------------------------------------------------------
 # Built-in credential types
 # ---------------------------------------------------------------------------
@@ -58,7 +107,7 @@ class Credential(Protocol):
 class BasicCredential(BaseModel, frozen=True):
     """Username + password credential."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
 
     username: str
     password: str
@@ -93,7 +142,7 @@ class BasicCredential(BaseModel, frozen=True):
 class ApiKeyCredential(BaseModel, frozen=True):
     """API key credential."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
 
     api_key: str
     header_name: str = "X-API-Key"
@@ -123,10 +172,11 @@ class ApiKeyCredential(BaseModel, frozen=True):
 class BearerTokenCredential(BaseModel, frozen=True):
     """Bearer token credential."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
 
     token: str
-    expires_at: str = ""
+    expires_at: _ExpiresAt = None
+    """Token expiry (timezone-aware), or ``None`` when no expiry is known."""
 
     @property
     def credential_type(self) -> str:
@@ -139,22 +189,9 @@ class BearerTokenCredential(BaseModel, frozen=True):
     def is_expired(self) -> bool:
         """Check whether the token has expired.
 
-        Returns False if ``expires_at`` is empty (no expiry known).
+        Returns False if ``expires_at`` is ``None`` (no expiry known).
         """
-        if not self.expires_at:
-            return False
-
-        try:
-            expiry = datetime.fromisoformat(self.expires_at)
-            if expiry.tzinfo is None:
-                expiry = expiry.replace(tzinfo=UTC)
-            return datetime.now(UTC) >= expiry
-        except ValueError:
-            logger.warning(
-                "Failed to parse expires_at as ISO datetime; returning False",
-                exc_info=True,
-            )
-            return False
+        return _is_past(self.expires_at)
 
     async def validate(self) -> None:  # pyright: ignore[reportIncompatibleMethodOverride]
         from application_sdk.credentials.errors import (  # noqa: PLC0415 — circular: credentials/__init__.py loads sibling modules
@@ -171,15 +208,17 @@ class BearerTokenCredential(BaseModel, frozen=True):
 class OAuthClientCredential(BaseModel, frozen=True):
     """OAuth 2.0 client credential."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
 
     client_id: str
     client_secret: str
     token_url: str
-    scopes: tuple[str, ...] = ()
+    scopes: _Scopes = ()
+    """Requested scopes. A space-delimited string is split into its scopes."""
     access_token: str = ""
     refresh_token: str = ""
-    expires_at: str = ""
+    expires_at: _ExpiresAt = None
+    """Expiry of ``access_token`` (timezone-aware), or ``None`` when unknown."""
 
     @property
     def credential_type(self) -> str:
@@ -189,32 +228,24 @@ class OAuthClientCredential(BaseModel, frozen=True):
         """Return True if there is no valid access token."""
         if not self.access_token:
             return True
-        if not self.expires_at:
-            return False
-
-        try:
-            expiry = datetime.fromisoformat(self.expires_at)
-            if expiry.tzinfo is None:
-                expiry = expiry.replace(tzinfo=UTC)
-            return datetime.now(UTC) >= expiry
-        except ValueError:
-            logger.warning(
-                "Failed to parse expires_at as ISO datetime; returning False",
-                exc_info=True,
-            )
-            return False
+        return _is_past(self.expires_at)
 
     def with_new_token(
         self,
         access_token: str,
-        expires_at: str = "",
+        expires_at: datetime | str | None = "",
         refresh_token: str = "",
     ) -> OAuthClientCredential:
-        """Return a new instance with updated token fields."""
+        """Return a new instance with updated token fields.
+
+        ``expires_at`` takes a datetime or an ISO 8601 string; ``None`` or
+        ``""`` means no expiry is known. An unparsable value raises
+        ``ValueError``.
+        """
         return self.model_copy(
             update={
                 "access_token": access_token,
-                "expires_at": expires_at,
+                "expires_at": _coerce_expires_at(expires_at),
                 "refresh_token": refresh_token or self.refresh_token,
             }
         )
@@ -248,7 +279,7 @@ class OAuthClientCredential(BaseModel, frozen=True):
 class CertificateCredential(BaseModel, frozen=True):
     """Certificate-based credential (mTLS / client cert)."""
 
-    model_config = ConfigDict(frozen=True)
+    model_config = ConfigDict(frozen=True, hide_input_in_errors=True)
 
     cert_data: str = ""
     """PEM-encoded certificate data."""
@@ -285,7 +316,9 @@ class RawCredential(BaseModel, frozen=True):
     credential_type="unknown" and no registered parser is available.
     """
 
-    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+    model_config = ConfigDict(
+        frozen=True, arbitrary_types_allowed=True, hide_input_in_errors=True
+    )
 
     data: dict[str, Any]
 
@@ -324,20 +357,19 @@ def _parse_api_key(data: dict[str, Any]) -> ApiKeyCredential:
 def _parse_bearer_token(data: dict[str, Any]) -> BearerTokenCredential:
     return BearerTokenCredential(
         token=data.get("token", ""),
-        expires_at=data.get("expires_at", ""),
+        expires_at=data.get("expires_at"),
     )
 
 
 def _parse_oauth_client(data: dict[str, Any]) -> OAuthClientCredential:
-    scopes = data.get("scopes", [])
     return OAuthClientCredential(
         client_id=data.get("client_id", ""),
         client_secret=data.get("client_secret", ""),
         token_url=data.get("token_url", ""),
-        scopes=tuple(scopes) if isinstance(scopes, list) else tuple(),
+        scopes=data.get("scopes", ()),
         access_token=data.get("access_token", ""),
         refresh_token=data.get("refresh_token", ""),
-        expires_at=data.get("expires_at", ""),
+        expires_at=data.get("expires_at"),
     )
 
 

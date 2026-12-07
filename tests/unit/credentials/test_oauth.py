@@ -6,6 +6,7 @@ from datetime import UTC, datetime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from pydantic import ValidationError
 
 from application_sdk.credentials.oauth import OAuthTokenError, OAuthTokenService
 from application_sdk.credentials.types import OAuthClientCredential
@@ -253,10 +254,10 @@ def test_current_expires_at_parsed_correctly() -> None:
     assert abs((result - future).total_seconds()) < 1
 
 
-def test_current_expires_at_returns_none_on_bad_iso() -> None:
-    cred = _cred(access_token="tok", expires_at="not-a-date")
-    svc = OAuthTokenService(cred)
-    assert svc.current_expires_at is None
+def test_bad_iso_expiry_rejected_at_construction() -> None:
+    """An unparsable expiry no longer reads as 'never expires'."""
+    with pytest.raises(ValidationError, match="expires_at"):
+        _cred(access_token="tok", expires_at="not-a-date")
 
 
 # ---------------------------------------------------------------------------

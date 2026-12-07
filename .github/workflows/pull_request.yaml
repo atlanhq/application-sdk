@@ -56,6 +56,9 @@ jobs:
       #          the connector / sdr-k8s-e2e dispatch glue re-runs those jobs
       #          in the merge queue — otherwise workflow-only PRs merge blind.
       ci: ${{ steps.filter.outputs.ci }}
+      # 'allowlist' — the central CVE allowlist or its validator changed, so
+      #               Validate CVE Allowlist runs (FND-5244).
+      allowlist: ${{ steps.filter.outputs.allowlist }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -111,6 +114,9 @@ jobs:
               # exclusion is handled in the sdk-refine step below instead.
             ci:
               - '.github/workflows/pull_request.yaml'
+            allowlist:
+              - '.security/**'
+              - '.github/scripts/validate_allowlist.py'
             storage:
               - 'application_sdk/storage/**'
               - 'tests/integration/storage/**'
@@ -181,12 +187,40 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: ${{ github.event.repository.name }}
+          # trivy-container action: PRIVATE_REPO_ACCESS_TOKEN build secret, for a
+          # Dockerfile that clones private atlanhq repos
+          permission-contents: read
       - uses: "./.github/actions/trivy-container"
         with:
           chainguard-username: ${{ secrets.CHAINGUARD_USERNAME }}
           chainguard-password: ${{ secrets.CHAINGUARD_PASSWORD }}
           github-token: ${{ steps.app-token.outputs.token }}
           fail-on-vulns: 'true'
+
+  # The vuln-triage rover runs this same validator before it pushes an allowlist
+  # PR, and it checks every entry, not only the new one. A hand-written entry
+  # that breaks the policy (e.g. a HIGH expiring past the _expiry_policy window,
+  # or no case/ticket) would otherwise land unchecked and stall the rover's next
+  # run for every new finding. Fork PRs run it too: it needs no secrets. Not
+  # gated on the bump-PR opt-in (`opted_in`): it is a few seconds of python, and
+  # an allowlist change must be validated whichever branch carries it.
+  validate-allowlist:
+    name: Validate CVE Allowlist
+    needs: changes
+    if: needs.changes.outputs.allowlist == 'true'
+    runs-on: ubuntu-slim
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          sparse-checkout: |
+            .security
+            .github/scripts
+          persist-credentials: false
+      - name: Validate .security/base-allowlist.json
+        run: python3 .github/scripts/validate_allowlist.py
 
   # NOTE: SDK unit / integration / storage-emulator tests moved to
   # sdk-tests-reusable.yaml and now run under the composing sdk-gate.yaml.
@@ -335,6 +369,10 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): app-runtime-base and the other
+          # base images are org-level GHCR packages published with the PAT;
+          # github.token reaches only packages that grant this repo access, and
+          # the fleet App has only repo-level Packages permission.
           password: ${{ secrets.ORG_PAT_GITHUB }}
       - name: Log in to Chainguard Container Registry
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
@@ -350,6 +388,9 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: ${{ github.event.repository.name }}
+          # docker/build-push-action's github-token: only a git build context would
+          # use it (the GHCR login has its own credential)
+          permission-contents: read
       - name: Build, scan, and push PR base image
         uses: ./.github/actions/secure-build-push-apps
         with:
@@ -406,6 +447,10 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): app-runtime-base and the other
+          # base images are org-level GHCR packages published with the PAT;
+          # github.token reaches only packages that grant this repo access, and
+          # the fleet App has only repo-level Packages permission.
           password: ${{ secrets.ORG_PAT_GITHUB }}
       # Buildx for `imagetools`, which is a buildx subcommand.
       - name: Set up Docker Buildx
@@ -554,6 +599,9 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: ${{ matrix.repo_name }}
+          # e2e-apps: return-dispatch's createWorkflowDispatch on the connector repo,
+          # then poll_dispatched_run.py and the results-artifact download (actions read)
+          permission-actions: write
       # Checks token: same fleet App, scoped to THIS repo (application-sdk), so
       # the check run it creates is owned by the fleet App and the connector's
       # callback (same App) can complete it. Kept separate from the dispatch
@@ -567,6 +615,9 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: application-sdk
+          # e2e-apps callback mode: create_check_run.py (POST check-runs) and
+          # update_check_run_details_url.py (PATCH check-runs/{id}) on this repo
+          permission-checks: write
       - uses: "./.github/actions/e2e-apps"
         with:
           github-token: ${{ steps.app-token.outputs.token }}
@@ -636,6 +687,9 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: atlan-local-marketplace-app
+          # e2e-apps: return-dispatch's createWorkflowDispatch on the target repo,
+          # then poll_dispatched_run.py and the results-artifact download (actions read)
+          permission-actions: write
       - uses: "./.github/actions/e2e-apps"
         with:
           github-token: ${{ steps.app-token.outputs.token }}

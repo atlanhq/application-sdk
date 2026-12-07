@@ -84,7 +84,7 @@ def prepare() -> int:
     )
     # `gh run list --branch` matches the short headBranch, not the full ref.
     branch = _strip_prefix(_strip_prefix(dispatch_ref, "refs/heads/"), "refs/tags/")
-    before = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    before = datetime.datetime.now(datetime.UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
     dispatched = _bap.run(
         ["gh", "workflow", "run", workflow, "--repo", repo, "--ref", dispatch_ref]
     )

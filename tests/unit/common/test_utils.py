@@ -2,7 +2,7 @@ import json
 import os
 import re
 from pathlib import Path
-from unittest.mock import mock_open, patch
+from unittest.mock import patch
 
 import pytest
 from pydantic import BaseModel
@@ -20,7 +20,10 @@ from application_sdk.common.sql_filters import (
     prepare_query,
     read_sql_files,
 )
-from application_sdk.common.sql_filters_errors import InvalidSqlFilterError
+from application_sdk.common.sql_filters_errors import (
+    DuplicateSqlQueryKeyError,
+    InvalidSqlFilterError,
+)
 from application_sdk.common.utils import download_file_from_upload_response
 from application_sdk.handler.contracts import FileUploadResponse
 
@@ -523,103 +526,88 @@ class TestExtractDatabaseNamesFromExcludeRegex:
         assert result == "'^(db1)$'"
 
 
-def test_read_sql_files_with_multiple_files(tmp_path: Path):
-    """Test read_sql_files with multiple SQL files in different directories."""
-    mock_files = {
-        os.path.join("queries", "extraction", "table.sql"): "SELECT * FROM tables;",
-        os.path.join("queries", "schema.sql"): "SELECT * FROM schemas;",
-        os.path.join("queries", "views.sql"): "SELECT * FROM views;",
-    }
+def _write(root: Path, rel: str, text: str) -> None:
+    path = root / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
 
-    expected_result = {
+
+def test_read_sql_files_with_multiple_files(tmp_path: Path) -> None:
+    """Files in nested directories are all read, keyed by upper-cased stem."""
+    _write(tmp_path, "extraction/table.sql", "SELECT * FROM tables;")
+    _write(tmp_path, "schema.sql", "SELECT * FROM schemas;")
+    _write(tmp_path, "views.sql", "SELECT * FROM views;")
+    _write(tmp_path, "notes.txt", "not a query")
+
+    assert read_sql_files(str(tmp_path)) == {
         "TABLE": "SELECT * FROM tables;",
         "SCHEMA": "SELECT * FROM schemas;",
         "VIEWS": "SELECT * FROM views;",
     }
 
-    with (
-        patch("glob.glob") as mock_glob,
-        patch("builtins.open", new_callable=mock_open) as mock_file_open,
-    ):
-        # Configure glob to return our mock files
-        mock_glob.return_value = [
-            os.path.join("/mock/path", file_path) for file_path in mock_files
-        ]
 
-        # Configure file open to return different content for different files
-        mock_file = mock_file_open.return_value
-        mock_file.read.side_effect = list(mock_files.values())
-
-        result = read_sql_files("/mock/path")
-
-        # Verify the results
-        assert result == expected_result
-
-        # Verify glob was called correctly
-        mock_glob.assert_called_once_with(
-            os.path.join("/mock/path", "**/*.sql"), recursive=True
-        )
-
-        # Verify files were opened
-        assert mock_file_open.call_count == len(mock_files)
+def test_read_sql_files_with_empty_directory(tmp_path: Path) -> None:
+    """A directory with no SQL files gives an empty mapping."""
+    assert read_sql_files(str(tmp_path)) == {}
 
 
-def test_read_sql_files_with_empty_directory():
-    """Test read_sql_files when no SQL files are found."""
-    with (
-        patch("glob.glob", return_value=[]),
-    ):
-        result = read_sql_files("/mock/path")
-        assert result == {}
+def test_read_sql_files_with_whitespace(tmp_path: Path) -> None:
+    """Leading and trailing whitespace is stripped from each query."""
+    _write(tmp_path, "queries/test.sql", "\n    SELECT *\n    FROM tables;\n    ")
+
+    assert read_sql_files(str(tmp_path)) == {"TEST": "SELECT *\n    FROM tables;"}
 
 
-def test_read_sql_files_with_whitespace():
-    """Test read_sql_files handles whitespace in SQL content correctly."""
-    sql_content = """
-    SELECT *
-    FROM tables
-    WHERE id > 0;
-    """
+def test_read_sql_files_matches_extension_case_insensitively(tmp_path: Path) -> None:
+    """``.SQL`` and ``.Sql`` files load on every OS, not only where the
+    filesystem ignores case."""
+    _write(tmp_path, "queries/UPPER.SQL", "upper case")
+    _write(tmp_path, "queries/lower.sql", "lower case")
+    _write(tmp_path, "queries/Mixed.Sql", "mixed case")
+    _write(tmp_path, "queries/skip.sqlx", "not a query")
 
-    expected_content = "SELECT *\n    FROM tables\n    WHERE id > 0;"
-
-    with (
-        patch("glob.glob") as mock_glob,
-        patch("builtins.open", mock_open(read_data=sql_content)),
-    ):
-        mock_glob.return_value = ["/mock/path/queries/test.sql"]
-
-        result = read_sql_files("/mock/path")
-        assert result == {"TEST": expected_content.strip()}
-
-
-def test_read_sql_files_case_sensitivity():
-    """Test read_sql_files handles file names with different cases correctly."""
-    mock_files = {
-        os.path.join("queries", "UPPER.SQL"): "upper case",
-        os.path.join("queries", "lower.sql"): "lower case",
-        os.path.join("queries", "Mixed.Sql"): "mixed case",
-    }
-
-    expected_result = {
+    assert read_sql_files(str(tmp_path)) == {
         "UPPER": "upper case",
         "LOWER": "lower case",
         "MIXED": "mixed case",
     }
 
-    with (
-        patch("glob.glob") as mock_glob,
-        patch("builtins.open", new_callable=mock_open) as mock_file_open,
-    ):
-        mock_glob.return_value = [
-            os.path.join("/mock/path", file_path) for file_path in mock_files
-        ]
 
-        mock_file = mock_file_open.return_value
-        mock_file.read.side_effect = list(mock_files.values())
+def test_read_sql_files_strips_only_the_extension(tmp_path: Path) -> None:
+    """Only the trailing ``.sql`` is removed, so a ``.sql`` earlier in the name
+    neither changes the key nor lets one file overwrite another's query."""
+    _write(tmp_path, "fetch_views.sql", "SELECT generic")
+    _write(tmp_path, "mssql/fetch.sql_views.sql", "SELECT mssql")
+    _write(tmp_path, "extract_table.sqlserver.sql", "SELECT sqlserver")
 
-        result = read_sql_files("/mock/path")
-        assert result == expected_result
+    assert read_sql_files(str(tmp_path)) == {
+        "FETCH_VIEWS": "SELECT generic",
+        "FETCH.SQL_VIEWS": "SELECT mssql",
+        "EXTRACT_TABLE.SQLSERVER": "SELECT sqlserver",
+    }
+
+
+@pytest.mark.parametrize(
+    ("first", "second"),
+    [
+        ("a/fetch.sql", "b/fetch.sql"),
+        ("fetch.sql", "nested/FETCH.SQL"),
+    ],
+    ids=["same-name-in-two-folders", "names-differ-only-by-case"],
+)
+def test_read_sql_files_raises_on_duplicate_key(
+    tmp_path: Path, first: str, second: str
+) -> None:
+    """Two files that map to one key raise instead of one silently replacing
+    the other."""
+    _write(tmp_path, first, "SELECT 1")
+    _write(tmp_path, second, "SELECT 2")
+
+    with pytest.raises(DuplicateSqlQueryKeyError) as exc_info:
+        read_sql_files(str(tmp_path))
+
+    assert "'FETCH'" in str(exc_info.value)
+    assert isinstance(exc_info.value, ValueError)
 
 
 class TestParseFilterInput:
@@ -661,27 +649,51 @@ _KEY = "workflow_file_upload/abc123.csv"
 _DOWNLOAD = "application_sdk.storage.ops.download_file_chunked"
 
 
+@pytest.fixture
+def _private_base(tmp_path, monkeypatch) -> Path:
+    """Redirect TEMPORARY_PATH to tmp_path; the private per-call
+    directories' base is then ``tmp_path/credential_files``."""
+    from application_sdk.testing.fixtures import _redirect_temporary_path
+
+    _redirect_temporary_path(monkeypatch, str(tmp_path))
+    return tmp_path / "credential_files"
+
+
+def _assert_private_upload_path(result: str, base: Path, name: str = "abc123.csv"):
+    """*result* is ``<base>/<a new dir of its own>/<name>``."""
+    path = Path(result)
+    assert path.name == name
+    assert path.parent.parent == base
+    assert path.parent != base
+
+
 class TestDownloadFileFromUploadResponse:
     """download_file_from_upload_response accepts every shape the upload route yields."""
 
+    @pytest.fixture(autouse=True)
+    def _isolated_private_base(self, _private_base) -> None:
+        """No test here writes under the real TEMPORARY_PATH."""
+
     @patch(_DOWNLOAD)
-    async def test_download_with_dict_input(self, mock_download) -> None:
+    async def test_download_with_dict_input(self, mock_download, _private_base) -> None:
         result = await download_file_from_upload_response({"key": _KEY, "id": "abc"})
 
         mock_download.assert_called_once()
         assert mock_download.call_args[1]["key"] == _KEY
-        assert result.endswith(_KEY)
+        _assert_private_upload_path(result, _private_base)
 
     @patch(_DOWNLOAD)
-    async def test_download_with_string_input(self, mock_download) -> None:
+    async def test_download_with_string_input(
+        self, mock_download, _private_base
+    ) -> None:
         result = await download_file_from_upload_response(json.dumps({"key": _KEY}))
 
         assert mock_download.call_args[1]["key"] == _KEY
-        assert result.endswith(_KEY)
+        _assert_private_upload_path(result, _private_base)
 
     @patch(_DOWNLOAD)
     async def test_download_with_handler_file_upload_response(
-        self, mock_download
+        self, mock_download, _private_base
     ) -> None:
         """The handler's own return type was rejected with ResponseTypeError (FND-4692)."""
         response = FileUploadResponse(
@@ -691,7 +703,7 @@ class TestDownloadFileFromUploadResponse:
         result = await download_file_from_upload_response(response)
 
         assert mock_download.call_args[1]["key"] == _KEY
-        assert result.endswith(_KEY)
+        _assert_private_upload_path(result, _private_base)
 
     @patch(_DOWNLOAD)
     async def test_download_with_handler_response_parsed_from_wire(
@@ -796,3 +808,248 @@ class TestDownloadFileFromUploadResponse:
         ):
             reexported = common_utils.FileUploadResponse
         assert reexported is v2_models.FileUploadResponse
+
+
+class TestDownloadFileFromUploadResponseRunLifecycle:
+    """FND-5624: the file is the run's, not a shared fixed path under TEMPORARY_PATH."""
+
+    @pytest.fixture(autouse=True)
+    def _forget_tracked_runs(self):
+        """No test's registered directories leak into the next one's run."""
+        from application_sdk.execution._temporal import run_scope
+
+        yield
+        with run_scope._credential_dirs_lock:
+            run_scope._credential_dirs_by_run.clear()
+            run_scope._on_removed.clear()
+
+    @patch(_DOWNLOAD)
+    async def test_a_failed_download_leaves_nothing_behind(
+        self, mock_download, _private_base
+    ) -> None:
+        mock_download.side_effect = RuntimeError("store unreachable")
+        with pytest.raises(RuntimeError, match="store unreachable"):
+            await download_file_from_upload_response({"key": _KEY})
+        assert os.listdir(_private_base) == []
+
+    @pytest.mark.parametrize(
+        ("key", "name"),
+        [
+            ("workflow_file_upload/../../etc/passwd", "passwd"),
+            ("workflow_file_upload/..", "upload"),
+            ("workflow_file_upload/", "upload"),
+            ("abc123", "abc123"),
+        ],
+    )
+    @patch(_DOWNLOAD)
+    async def test_the_file_never_lands_outside_its_private_dir(
+        self, mock_download, key, name, _private_base
+    ) -> None:
+        """Before, the key was joined onto TEMPORARY_PATH as a path."""
+        result = await download_file_from_upload_response({"key": key})
+        _assert_private_upload_path(result, _private_base, name)
+
+    async def test_two_runs_get_distinct_paths_each_removed_by_its_runs_cleanup(
+        self, _private_base
+    ) -> None:
+        import obstore
+        from obstore.store import MemoryStore
+
+        from application_sdk.execution._temporal import run_scope
+        from application_sdk.infrastructure.context import (
+            InfrastructureContext,
+            set_infrastructure,
+        )
+
+        store = MemoryStore()
+        obstore.put(store, _KEY, b"a,b\n1,2\n")
+        set_infrastructure(InfrastructureContext(storage=store))  # type: ignore[arg-type]
+        run_a = ("example-workflow", "run-a")
+        run_b = ("example-workflow", "run-b")
+
+        with patch.object(run_scope, "_current_run_key", return_value=run_a):
+            path_a = await download_file_from_upload_response({"key": _KEY})
+        with patch.object(run_scope, "_current_run_key", return_value=run_b):
+            path_b = await download_file_from_upload_response({"key": _KEY})
+
+        assert path_a != path_b
+        for path in (path_a, path_b):
+            _assert_private_upload_path(path, _private_base)
+            assert open(path, "rb").read() == b"a,b\n1,2\n"
+            if os.name == "posix":
+                assert os.stat(path).st_mode & 0o777 == 0o600
+                assert os.stat(os.path.dirname(path)).st_mode & 0o777 == 0o700
+
+        assert await run_scope._remove_run_credential_dirs(run_a) == {
+            os.path.dirname(path_a): True
+        }
+        assert not os.path.lexists(path_a)
+        assert os.path.exists(path_b)
+
+        assert await run_scope._remove_run_credential_dirs(run_b) == {
+            os.path.dirname(path_b): True
+        }
+        assert not os.path.lexists(path_b)
+
+    async def test_every_attempt_of_a_run_gets_the_same_path_and_resumes(
+        self, _private_base
+    ) -> None:
+        """A failed attempt leaves its part file for the retry to resume."""
+        from application_sdk.common._listing import PARTIAL_DIRNAME
+        from application_sdk.execution._temporal import run_scope
+
+        seen_parts: list[bool] = []
+
+        async def interrupted_then_complete(*, key: str, local_path: str) -> None:
+            part = Path(local_path).parent / PARTIAL_DIRNAME / "abc123.csv.part"
+            seen_parts.append(part.exists())
+            if not seen_parts[1:]:
+                part.parent.mkdir()
+                part.write_bytes(b"first chunk")
+                raise RuntimeError("connection reset")
+            Path(local_path).write_bytes(b"whole file")
+
+        run = ("example-workflow", "run-a")
+        with (
+            patch.object(run_scope, "_current_run_key", return_value=run),
+            patch(_DOWNLOAD, side_effect=interrupted_then_complete) as mock_download,
+        ):
+            with pytest.raises(RuntimeError, match="connection reset"):
+                await download_file_from_upload_response({"key": _KEY})
+            path = await download_file_from_upload_response({"key": _KEY})
+
+        assert seen_parts == [False, True]
+        first, second = (c.kwargs["local_path"] for c in mock_download.call_args_list)
+        assert first == second == path
+        _assert_private_upload_path(path, _private_base)
+        if os.name == "posix":
+            assert os.stat(os.path.dirname(path)).st_mode & 0o777 == 0o700
+
+        assert await run_scope._remove_run_credential_dirs(run) == {
+            os.path.dirname(path): True
+        }
+        assert not os.path.lexists(os.path.dirname(path))
+
+    @pytest.mark.skipif(
+        os.name != "posix", reason="symlinks need privileges on Windows"
+    )
+    async def test_a_planted_symlink_at_the_run_dir_is_refused(
+        self, _private_base, tmp_path_factory
+    ) -> None:
+        from application_sdk.execution._temporal import run_scope
+
+        run = ("example-workflow", "run-a")
+        with patch.object(run_scope, "_current_run_key", return_value=run):
+            with patch(_DOWNLOAD):
+                path = await download_file_from_upload_response({"key": _KEY})
+        upload_dir = os.path.dirname(path)
+        await run_scope._remove_run_credential_dirs(run)
+        os.symlink(tmp_path_factory.mktemp("elsewhere"), upload_dir)
+
+        with patch.object(run_scope, "_current_run_key", return_value=run):
+            with patch(_DOWNLOAD) as mock_download:
+                with pytest.raises(PermissionError):
+                    await download_file_from_upload_response({"key": _KEY})
+        mock_download.assert_not_called()
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX ownership and modes")
+    async def test_a_base_others_can_write_to_is_tightened(self, _private_base) -> None:
+        """Another user who could write to the base could swap the
+        predictable directory for a symlink (lens F-0d008e)."""
+        from application_sdk.execution._temporal import run_scope
+
+        base = _private_base
+        base.mkdir()
+        os.chmod(base, 0o777)
+
+        run = ("example-workflow", "run-a")
+        with patch.object(run_scope, "_current_run_key", return_value=run):
+            with patch(_DOWNLOAD):
+                await download_file_from_upload_response({"key": _KEY})
+        assert os.stat(base).st_mode & 0o777 == 0o755
+        await run_scope._remove_run_credential_dirs(run)
+
+    @pytest.mark.skipif(
+        os.name != "posix", reason="symlinks need privileges on Windows"
+    )
+    async def test_a_symlinked_base_is_used_by_its_real_path(
+        self, _private_base, tmp_path_factory
+    ) -> None:
+        """Later operations use the resolved base, so swapping the symlink
+        after the check cannot redirect the download."""
+        from application_sdk.execution._temporal import run_scope
+
+        target = tmp_path_factory.mktemp("real-base")
+        os.symlink(target, _private_base)
+
+        run = ("example-workflow", "run-a")
+        with patch.object(run_scope, "_current_run_key", return_value=run):
+            with patch(_DOWNLOAD):
+                path = await download_file_from_upload_response({"key": _KEY})
+        assert Path(path).parent.parent == Path(os.path.realpath(target))
+
+    @pytest.mark.skipif(os.name != "posix", reason="POSIX ownership and modes")
+    async def test_an_ancestor_others_can_rename_in_falls_back_to_a_per_call_dir(
+        self, _private_base, monkeypatch
+    ) -> None:
+        """A world-writable, non-sticky ancestor lets another user swap the
+        base (lens F-d5db52): warn once, and download into a private per-call
+        directory under the system temp dir instead of refusing."""
+        import tempfile
+
+        from application_sdk.credentials import utils as credential_utils
+        from application_sdk.execution._temporal import run_scope
+        from application_sdk.testing.fixtures import _redirect_temporary_path
+
+        shared = _private_base.parent / "shared"
+        shared.mkdir()
+        os.chmod(shared, 0o777)
+        _redirect_temporary_path(monkeypatch, str(shared))
+        system_tmp = _private_base.parent / "system-tmp"
+        system_tmp.mkdir()
+        monkeypatch.setattr(tempfile, "tempdir", str(system_tmp))
+
+        run = ("example-workflow", "run-a")
+        with (
+            patch.object(run_scope, "_current_run_key", return_value=run),
+            patch.object(credential_utils.logger, "warning") as warning,
+            patch(_DOWNLOAD),
+        ):
+            first = await download_file_from_upload_response({"key": _KEY})
+            second = await download_file_from_upload_response({"key": _KEY})
+
+        assert first != second
+        for path in (first, second):
+            _assert_private_upload_path(path, system_tmp)
+            assert os.stat(os.path.dirname(path)).st_mode & 0o777 == 0o700
+        assert warning.call_count == 1
+        assert os.listdir(shared / "credential_files") == []
+
+    async def test_the_dir_is_tracked_before_it_is_made(self, _private_base) -> None:
+        """A cancellation while the directory is being made cannot strand it
+        outside the run's cleanup (lens F-12df3f)."""
+        import asyncio
+
+        from application_sdk.credentials import utils as credential_utils
+        from application_sdk.execution._temporal import run_scope
+
+        run = ("example-workflow", "run-a")
+
+        def made_then_cancelled(path: str) -> None:
+            os.mkdir(path, 0o700)
+            raise asyncio.CancelledError
+
+        with (
+            patch.object(run_scope, "_current_run_key", return_value=run),
+            patch.object(credential_utils, "_make_run_upload_dir", made_then_cancelled),
+            patch(_DOWNLOAD) as mock_download,
+        ):
+            with pytest.raises(asyncio.CancelledError):
+                await download_file_from_upload_response({"key": _KEY})
+        mock_download.assert_not_called()
+        [upload_dir] = os.listdir(_private_base)
+
+        assert await run_scope._remove_run_credential_dirs(run) == {
+            str(_private_base / upload_dir): True
+        }
+        assert os.listdir(_private_base) == []

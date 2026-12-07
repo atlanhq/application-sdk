@@ -79,9 +79,22 @@ import sys
 import tempfile
 import tomllib
 from collections import Counter
+from collections.abc import Mapping, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from pathlib import Path
-from typing import AbstractSet, Callable, Mapping, Sequence, cast
+from typing import cast
+
+# Run as a script, so its own directory is sys.path[0] and this resolves. The
+# base-revision git handling is shared with the other baseline gates (FND-5643).
+from _baseline_gate import (
+    BaseRevisionError,
+    Runner,
+    _git,
+    base_worktree,
+    read_base_baseline,
+    renamed_paths,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SCRIPTS_DIR = ".github/scripts"
@@ -92,8 +105,6 @@ SDK_BASELINE = REPO_ROOT / "pyright_baseline.json"
 #: (a push to main, a local run) means no base comparison.
 BASE_SHA_ENV = "PYRIGHT_BASELINE_BASE_SHA"
 _PYRIGHT_PIN_RE = re.compile(r"^pyright==(?P<version>\S+)$")
-#: A stalled fetch of the base must not hold the job until its timeout.
-GIT_TIMEOUT_S = 120
 #: Severities the scripts baseline tracks. ``information`` is not a finding.
 TRACKED_SEVERITIES = ("error", "warning")
 #: pyright exits 0 (clean) or 1 (diagnostics reported); anything else is fatal.
@@ -103,7 +114,6 @@ PYRIGHT_TIMEOUT_S = 600
 
 #: Per file, ``"<severity>:<rule>"`` -> count.
 Counts = dict[str, dict[str, int]]
-Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
 
 
 @dataclass(frozen=True)
@@ -191,10 +201,6 @@ class PyrightRunError(RuntimeError):
     """pyright did not produce a usable report."""
 
 
-class BaseRevisionError(RuntimeError):
-    """The base revision's baseline could not be read."""
-
-
 @dataclass(frozen=True)
 class Baseline:
     """A parsed ``pyright_baseline.json``."""
@@ -212,20 +218,6 @@ def _run(cmd: Sequence[str]) -> subprocess.CompletedProcess[str]:
         timeout=PYRIGHT_TIMEOUT_S,
         check=False,
     )
-
-
-def _git(cmd: Sequence[str]) -> subprocess.CompletedProcess[str]:
-    try:
-        return subprocess.run(
-            ["git", *cmd],
-            capture_output=True,
-            text=True,
-            cwd=REPO_ROOT,
-            timeout=GIT_TIMEOUT_S,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return subprocess.CompletedProcess(["git", *cmd], 124, "", "timed out")
 
 
 def pyright_settings(pyproject: Path) -> dict[str, object]:
@@ -461,82 +453,6 @@ def load_baseline(path: Path) -> Baseline:
     return parse_baseline(path.read_text(encoding="utf-8"))
 
 
-def _fetch_depth(git: Runner) -> list[str]:
-    """``--depth=1`` in a shallow checkout (CI), nothing in a full clone.
-
-    ``fetch --depth=1 <sha>`` in a full clone records ``<sha>`` in
-    ``.git/shallow`` as a history cut-off, which every worktree of the clone
-    shares (FND-4987). Only a clone that is already shallow may be kept so.
-
-    Fails closed: when git cannot say, neither fetch is safe (one may
-    re-shallow a full clone, the other may pull a shallow CI checkout's whole
-    history), so this raises instead of guessing.
-    """
-    probe = git(["rev-parse", "--is-shallow-repository"])
-    state = probe.stdout.strip() if probe.returncode == 0 else ""
-    if state == "true":
-        return ["--depth=1"]
-    if state == "false":
-        return []
-    raise BaseRevisionError(
-        f"could not tell whether this checkout is shallow: {probe.stderr.strip()}"
-    )
-
-
-def read_base_baseline(
-    base_sha: str, baseline_rel: str, git: Runner = _git
-) -> Baseline | None:
-    """The base revision's baseline, or None if the base has none.
-
-    Fails closed: only a base commit that is present and provably lacks the file
-    returns None. A missing SHA or a failed fetch raises.
-    """
-    if not base_sha:
-        raise BaseRevisionError("--base-sha was given but is empty")
-    if git(["cat-file", "-e", f"{base_sha}^{{commit}}"]).returncode != 0:
-        fetch = git(["fetch", "--no-tags", *_fetch_depth(git), "origin", base_sha])
-        if fetch.returncode != 0:
-            raise BaseRevisionError(
-                f"could not fetch base {base_sha}: {fetch.stderr.strip()}"
-            )
-    if git(["cat-file", "-e", f"{base_sha}^{{commit}}"]).returncode != 0:
-        raise BaseRevisionError(f"base {base_sha} is not a commit in this checkout")
-    # ``cat-file -e <sha>:<path>`` cannot tell "no such path" from "tree
-    # unreadable": both exit non-zero. ``ls-tree`` can: it exits 0 with no
-    # output only when the base's (readable) tree has no entry at the path.
-    listing = git(["ls-tree", "--full-tree", base_sha, "--", baseline_rel])
-    if listing.returncode != 0:
-        raise BaseRevisionError(
-            f"could not list {baseline_rel} at {base_sha}: {listing.stderr.strip()}"
-        )
-    if not listing.stdout.strip():
-        return None
-    show = git(["show", f"{base_sha}:{baseline_rel}"])
-    if show.returncode != 0:
-        raise BaseRevisionError(f"could not read {baseline_rel} at {base_sha}")
-    try:
-        return parse_baseline(show.stdout)
-    except ValueError as exc:
-        raise BaseRevisionError(
-            f"{baseline_rel} at {base_sha} is not a baseline: {exc}"
-        ) from exc
-
-
-def renamed_paths(
-    base_sha: str, git: Runner = _git, root: str = SCRIPTS_DIR
-) -> dict[str, str]:
-    """``{base path: head path}`` for files under ``root`` renamed since base."""
-    diff = git(["diff", "--name-status", "-M", base_sha, "HEAD", "--", root])
-    if diff.returncode != 0:
-        raise BaseRevisionError(f"could not diff against base {base_sha}")
-    renames: dict[str, str] = {}
-    for line in diff.stdout.splitlines():
-        parts = line.split("\t")
-        if len(parts) == 3 and parts[0].startswith("R"):
-            renames[parts[1]] = parts[2]
-    return renames
-
-
 def raised_since_base(
     base: Mapping[str, Mapping[str, int]],
     head: Mapping[str, Mapping[str, int]],
@@ -705,17 +621,8 @@ def base_tree_counts(
     """
     base_settings = read_base_pyright_settings(base_sha, git)
     overrides = {key: base_settings.get(key) for key in _COMMENT_SETTINGS}
-    with tempfile.TemporaryDirectory(prefix="pyright-base-") as tmp:
-        tree = Path(tmp) / "base"
-        add = git(["worktree", "add", "--detach", str(tree), base_sha])
-        if add.returncode != 0:
-            raise BaseRevisionError(
-                f"could not check out base {base_sha}: {add.stderr.strip()}"
-            )
-        try:
-            return run_pyright(repo_root, runner, scope, tree, overrides)
-        finally:
-            git(["worktree", "remove", "--force", str(tree)])
+    with base_worktree(base_sha, git, "pyright-base-") as tree:
+        return run_pyright(repo_root, runner, scope, tree, overrides)
 
 
 def _check_base(
@@ -730,7 +637,7 @@ def _check_base(
     """Print and return whether the PR's baseline rises above the base's."""
     baseline_rel = baseline_path.relative_to(repo_root).as_posix()
     try:
-        base_doc = read_base_baseline(base_sha, baseline_rel, git)
+        base_doc = read_base_baseline(base_sha, baseline_rel, parse_baseline, git)
         promoted: set[str] = set()
         base_source = f"the base revision's {baseline_rel}"
         if base_doc is None:

@@ -18,7 +18,7 @@ import re
 import string
 import threading
 import time
-from collections.abc import AsyncIterator, Callable, Iterator, Mapping
+from collections.abc import AsyncIterator, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, TypeVar, Union, cast
@@ -48,11 +48,15 @@ from application_sdk.clients.sql_errors import (
     SqlClientConfigError,
     SqlClientConnectTimeoutError,
     SqlClientConnectUnclassifiedError,
+    SqlClientDependencyMissingError,
     SqlClientSourceUnavailableError,
     SqlCredentialsParseError,
 )
 from application_sdk.clients.sql_errors import (
     SqlBindParameterError as _SqlBindParameterError,
+)
+from application_sdk.clients.sql_errors import (
+    SqlDuplicateColumnError as _SqlDuplicateColumnError,
 )
 from application_sdk.clients.sql_errors import (
     SqlPandasResultError as _SqlPandasResultError,
@@ -172,6 +176,68 @@ def _bound_params(
                 message=f"Bind parameter {name!r} is not referenced as a :name placeholder in the query"
             )
     return dict(params)
+
+
+def _unique_column_names(names: Iterable[str]) -> list[str]:
+    """``names`` as a list, or :class:`SqlDuplicateColumnError` if one repeats.
+
+    ``run_query`` keys each row dict by these names, so a repeated name would
+    keep only the last of its values and drop the rest without an error.
+    """
+    column_names = list(names)
+    if len(set(column_names)) != len(column_names):
+        duplicates = tuple(
+            sorted({name for name in column_names if column_names.count(name) > 1})
+        )
+        raise _SqlDuplicateColumnError(
+            message=(
+                "SQL query result has duplicate column names "
+                f"{', '.join(repr(name) for name in duplicates)}; alias them so "
+                "each row keeps every column"
+            ),
+            duplicate_columns=duplicates,
+        )
+    return column_names
+
+
+def _row_keys(names: Iterable[object]) -> list[str]:
+    """The dict keys ``run_query`` gives each row: column names, lower-cased.
+
+    Both clients key rows through this, so swapping ``sql_client_class``
+    between :class:`BaseSQLClient` and :class:`AsyncBaseSQLClient` cannot
+    change what ``row.get("database_name")`` finds. Lower-case is the contract
+    the SQL templates read by: a source that reports ``DATABASE_NAME`` would
+    otherwise make every such lookup return ``None`` and drop the row's value
+    without an error.
+
+    Raises:
+        SqlDuplicateColumnError: If two names are equal once lower-cased.
+    """
+    return _unique_column_names(str(name).lower() for name in names)
+
+
+@contextlib.contextmanager
+def _query_errors() -> Iterator[None]:
+    """The error policy both ``run_query`` implementations share.
+
+    A typed :class:`AppError` keeps its own type and retryability. A
+    cancellation is not a failure and passes through untouched. Any other
+    exception comes from the driver (connect, execute or fetch) and is
+    wrapped as :class:`SqlPandasResultError` with ``retryable=True``: the SDK
+    has not classified it, so it must not override the activity's declared
+    retry policy. A transient source-side condition (concurrent DDL, lock
+    contention, a dropped connection) is indistinguishable from a permanent
+    one here. See the SqlPandasResultError docstring.
+    """
+    try:
+        yield
+    except (AppError, concurrent.futures.CancelledError):
+        raise
+    # conformance: ignore[E004] exception re-raised immediately as typed SqlPandasResultError; cause chain preserved via `from e`
+    except Exception as e:
+        raise _SqlPandasResultError(
+            message="Error executing SQL query", cause=e, retryable=True
+        ) from e
 
 
 if TYPE_CHECKING:
@@ -685,17 +751,84 @@ def _load_budget_expired() -> SqlClientConnectTimeoutError:
     )
 
 
+_SQL_EXTRA = "atlan-application-sdk[sql]"
+
+
+def _missing_dependency(exc: Exception) -> SqlClientDependencyMissingError | None:
+    """The typed error for a ``load()`` that failed on a missing package, if it did.
+
+    Three packaging mistakes fail before anything is sent to the source: no
+    ``[sql]`` extra (``sqlalchemy`` does not import), no driver for the URL's
+    dialect (``create_engine`` cannot import ``psycopg``), or a dialect name
+    SQLAlchemy has no plugin for (``NoSuchModuleError``). Each used to reach the
+    author as an unclassified connect failure, pointing them at host, firewall
+    and credentials.
+
+    The message carries the module name and SQLAlchemy's plugin text, neither
+    of which holds the connection string.
+    """
+    if isinstance(exc, ImportError):
+        module = exc.name
+        if module is not None and module.partition(".")[0] == "sqlalchemy":
+            # ``from sqlalchemy.ext.asyncio import ...`` names the submodule.
+            module = "sqlalchemy"
+            message = (
+                "Python module 'sqlalchemy' is not installed: install the "
+                f"{_SQL_EXTRA} extra, which provides it"
+            )
+        elif module is not None:
+            message = (
+                f"Python module '{module}' needed to connect is not installed: "
+                "add the package that provides it (usually the database driver "
+                "the connection string names) to the app's dependencies, "
+                f"alongside the {_SQL_EXTRA} extra"
+            )
+        else:
+            message = (
+                f"An import needed to connect failed ({exc.msg}): check the "
+                f"app's dependencies and the {_SQL_EXTRA} extra"
+            )
+        return SqlClientDependencyMissingError(
+            message=message, missing_module=module, cause=exc
+        )
+    try:
+        from sqlalchemy.exc import (  # noqa: PLC0415 — optional dep: sqlalchemy
+            NoSuchModuleError,
+        )
+    except ImportError:
+        # No SQLAlchemy, yet the failure was not its ImportError: whatever it
+        # is, it is not a dialect lookup, so the caller classifies it.
+        return None
+    if isinstance(exc, NoSuchModuleError):
+        # args[0] is SQLAlchemy's own text ("Can't load plugin:
+        # sqlalchemy.dialects:<name>"), without the error-page suffix str() adds.
+        detail = exc.args[0] if exc.args else type(exc).__name__
+        return SqlClientDependencyMissingError(
+            message=(
+                f"SQLAlchemy has no dialect for the connection string ({detail}): "
+                "check the dialect name in DB_CONFIG.template, and install the "
+                "package that provides the dialect if it is not built in"
+            ),
+            cause=exc,
+        )
+    return None
+
+
 def _load_failure(exc: Exception) -> AppError:
     """Type a failed ``load()`` by its root cause instead of calling it auth.
 
-    Classified by the same reader ``SqlApp.prime_sql_auth`` uses. An
-    unrecognised failure is reported as pending classification, not as a
-    rejected password.
+    A missing package or unknown dialect is a packaging mistake, typed as
+    such. Anything else is classified by the same reader
+    ``SqlApp.prime_sql_auth`` uses. An unrecognised failure is reported as
+    pending classification, not as a rejected password.
 
     No message carries driver text: SQLAlchemy embeds the connection string,
     password included. The driver error rides ``cause``, which serialises
     sanitised.
     """
+    missing = _missing_dependency(exc)
+    if missing is not None:
+        return missing
     kind = classify_sql_exception(exc)
     if kind is SqlFailureKind.AUTH:
         return SqlClientAuthFailedError(cause=exc)
@@ -873,6 +1006,8 @@ class BaseSQLClient(ClientInterface):
                 (DNS, refused or filtered connection, TLS).
             SqlClientConnectTimeoutError: If the connect or login timed out, or
                 ``load()`` as a whole outran ``ATLAN_SQL_CLIENT_CONNECT_TIMEOUT_SECONDS``.
+            SqlClientDependencyMissingError: If SQLAlchemy, the database
+                driver, or the dialect could not be loaded.
             SqlClientConnectUnclassifiedError: If the failure matched none of
                 the above.
             AppError: Any typed error raised while connecting, unchanged — e.g.
@@ -1245,11 +1380,16 @@ class BaseSQLClient(ClientInterface):
 
         Yields:
             List[Dict[str, Any]]: Batches of query results, where each result is
-                a dictionary mapping column names to values.
+                a dictionary mapping lower-cased column names to values.
 
         Raises:
             EngineNotInitializedError: If engine is not initialized.
             SqlBindParameterError: If ``params`` does not match the query.
+            SqlDuplicateColumnError: If two result columns have the same
+                lower-cased name.
+            SqlPandasResultError: If the driver fails to connect, execute or
+                fetch. ``retryable=True``: the failure is unclassified, so the
+                activity's declared retry policy decides.
         """
         if not self.engine:
             raise _EngineNotInitializedError()
@@ -1273,7 +1413,7 @@ class BaseSQLClient(ClientInterface):
         in_use = threading.Lock()
         handle = CancelHandle()
         read = _CancellableRead(handle, self.cancel_cursor)
-        opened: list["Connection"] = []
+        opened: list[Connection] = []
 
         def _holding_connection(func: Callable[..., T]) -> Callable[..., T]:
             @functools.wraps(func)  # keeps the callee's name for run_in_thread's label
@@ -1296,37 +1436,43 @@ class BaseSQLClient(ClientInterface):
                 _invalidate_if_cancelled(connection, handle)
                 connection.close()
 
-        try:
-            connection = await run_in_thread(handle.bind(_holding_connection(_connect)))
-            if self.use_server_side_cursor:
-                connection = connection.execution_options(yield_per=batch_size)
+        with _query_errors():
+            try:
+                connection = await run_in_thread(
+                    handle.bind(_holding_connection(_connect))
+                )
+                if self.use_server_side_cursor:
+                    connection = connection.execution_options(yield_per=batch_size)
 
-            from sqlalchemy import text  # noqa: PLC0415 — optional dep: sqlalchemy
+                from sqlalchemy import text  # noqa: PLC0415 — optional dep: sqlalchemy
 
-            statement = text(_escape_colons_for_text(query, frozenset(bound or ())))
-            execute = handle.bind(_holding_connection(connection.execute))
-            cursor = await run_in_thread(execute, statement, bound)
-            if not cursor or not cursor.cursor:
-                raise _UnsupportedSqlCursorError()
-            column_names: list[str] = [
-                description.name.lower() for description in cursor.cursor.description
-            ]
+                statement = text(_escape_colons_for_text(query, frozenset(bound or ())))
+                execute = handle.bind(_holding_connection(connection.execute))
+                cursor = await run_in_thread(execute, statement, bound)
+                if not cursor or not cursor.cursor:
+                    raise _UnsupportedSqlCursorError()
+                # PEP 249: each description entry is a sequence whose first item
+                # is the column name. Some drivers return named tuples, but the
+                # stock sqlite3 driver returns plain tuples with no ``.name``.
+                column_names = _row_keys(
+                    description[0] for description in cursor.cursor.description
+                )
 
-            fetchmany = handle.bind(_holding_connection(cursor.fetchmany))
-            while True:
-                rows = await run_in_thread(fetchmany, batch_size)
-                if not rows:
-                    break
+                fetchmany = handle.bind(_holding_connection(cursor.fetchmany))
+                while True:
+                    rows = await run_in_thread(fetchmany, batch_size)
+                    if not rows:
+                        break
 
-                results = [dict(zip(column_names, row)) for row in rows]
-                yield results
-        except BaseException:
-            # Cancellation, an early aclose(), or a failure. A driver call may
-            # still be running, so closing here on the loop would block it on
-            # that call; hand the close to the pool to run once the call ends.
-            submit_in_thread(_holding_connection(_close))
-            raise
-        await run_in_thread(_holding_connection(_close))
+                    results = [dict(zip(column_names, row)) for row in rows]
+                    yield results
+            except BaseException:
+                # Cancellation, an early aclose(), or a failure. A driver call may
+                # still be running, so closing here on the loop would block it on
+                # that call; hand the close to the pool to run once the call ends.
+                submit_in_thread(_holding_connection(_close))
+                raise
+            await run_in_thread(_holding_connection(_close))
 
         logger.info("Query execution completed")
 
@@ -1577,6 +1723,8 @@ class AsyncBaseSQLClient(BaseSQLClient):
                 (DNS, refused or filtered connection, TLS).
             SqlClientConnectTimeoutError: If the connect or login timed out, or
                 ``load()`` as a whole outran ``ATLAN_SQL_CLIENT_CONNECT_TIMEOUT_SECONDS``.
+            SqlClientDependencyMissingError: If SQLAlchemy, the database
+                driver, or the dialect could not be loaded.
             SqlClientConnectUnclassifiedError: If the failure matched none of
                 the above.
             AppError: Any typed error raised while connecting, unchanged — e.g.
@@ -1681,10 +1829,16 @@ class AsyncBaseSQLClient(BaseSQLClient):
 
         Yields:
             List[Dict[str, Any]]: Batches of query results, where each result is
-                a dictionary mapping column names to values.
+                a dictionary mapping lower-cased column names to values.
 
         Raises:
             EngineNotInitializedError: If engine is not initialized.
+            SqlBindParameterError: If ``params`` does not match the query.
+            SqlDuplicateColumnError: If two result columns have the same
+                lower-cased name.
+            SqlPandasResultError: If the driver fails to connect, execute or
+                fetch (``retryable=True``), as for
+                :meth:`BaseSQLClient.run_query`.
         """
         if not self.engine:
             raise _EngineNotInitializedError()
@@ -1698,9 +1852,10 @@ class AsyncBaseSQLClient(BaseSQLClient):
         )
         use_server_side_cursor = self.use_server_side_cursor
 
-        # Use async context manager for automatic connection cleanup
-        async with self.engine.connect() as connection:
-            try:
+        # One policy with the sync client: connect, execute and fetch failures
+        # are wrapped the same way, and the connection closes on any exit.
+        with _query_errors():
+            async with self.engine.connect() as connection:
                 from sqlalchemy import text  # noqa: PLC0415 — optional dep: sqlalchemy
 
                 if use_server_side_cursor:
@@ -1715,7 +1870,7 @@ class AsyncBaseSQLClient(BaseSQLClient):
                     else await connection.execute(statement, bound)
                 )
 
-                column_names = list(result.keys())
+                column_names = _row_keys(result.keys())
 
                 while True:
                     rows = (
@@ -1728,20 +1883,6 @@ class AsyncBaseSQLClient(BaseSQLClient):
                     if not rows:
                         break
                     yield [dict(zip(column_names, row)) for row in rows]
-
-            except AppError:
-                raise
-            # conformance: ignore[E004] exception re-raised immediately as typed SqlPandasResultError; cause chain preserved via `from e`
-            except Exception as e:
-                # retryable=True: unclassified driver exception — do not override
-                # the activity's declared retry policy. A transient source-side
-                # condition (concurrent DDL, lock contention, dropped connection)
-                # is indistinguishable from a permanent one here.
-                # See SqlPandasResultError docstring.
-                raise _SqlPandasResultError(
-                    message="Error executing SQL query", cause=e, retryable=True
-                ) from e
-            # Async connection automatically closed by context manager
 
         logger.info("Query execution completed")
 

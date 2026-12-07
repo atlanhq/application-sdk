@@ -9,6 +9,13 @@ name: SDK Gate
 #   - Contract Toolkit (contract-toolkit-reusable.yaml)  — PKL generate / lint / docs
 #   - Docs             (docs.yaml)                       — mkdocs build --strict
 #
+# It also composes three PR-wide checks that are not path-filtered and run on
+# every PR and queue entry (FND-5739): Symbol Removal Check
+# (symbol-removal-check.yaml), CI script tests (scripts-tests.yaml) and DCO
+# (dco.yaml). Each was its own `pull_request` workflow, documented as required
+# but absent from the `main` ruleset, so a red run did not stop a merge. Their
+# results now decide this gate like any area's.
+#
 # Design:
 #   - Selective: each area is gated on a paths-filter output, so a PR that
 #     touches only docs / .claude / .agents / .vscode / .github-meta skips all
@@ -343,7 +350,7 @@ jobs:
       # `test` extra would see.
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
 
       - name: Check that uv.lock resolves
         env:
@@ -465,7 +472,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
 
       - name: Import every module of application_sdk in a fresh interpreter
         run: |
@@ -484,6 +491,34 @@ jobs:
     if: needs.changes.outputs.opted_in == 'true' && (needs.changes.outputs.docs == 'true' || needs.changes.outputs.force_all == 'true')
     uses: ./.github/workflows/docs.yaml
 
+  # ── PR-wide checks (FND-5739) ───────────────────────────────────────────────
+  # Not path-filtered and independent of `changes`: each runs on every PR and
+  # queue entry. Skipped only on a v* tag push, which has no PR to judge (the
+  # script baselines need a base SHA; DCO and the surface diff need the PR).
+  # Each handles a bump-version PR itself (a per-step or job-level skip), and a
+  # skip reads as a pass below.
+  symbol-removal-check:
+    name: Symbol Removal Check
+    if: github.event_name != 'push'
+    uses: ./.github/workflows/symbol-removal-check.yaml
+    permissions:
+      contents: read
+
+  scripts-tests:
+    name: CI script tests
+    if: github.event_name != 'push'
+    uses: ./.github/workflows/scripts-tests.yaml
+    permissions:
+      contents: read
+
+  dco:
+    name: DCO
+    if: github.event_name != 'push'
+    uses: ./.github/workflows/dco.yaml
+    permissions:
+      contents: read
+      pull-requests: read
+
   # ── The single required check ───────────────────────────────────────────────
   # Always runs and always concludes, so branch protection can require exactly
   # this one context for all three areas.  A reusable-workflow call that was
@@ -496,7 +531,7 @@ jobs:
     # ANDed with success(needs.changes), so if detection fails every area
     # skips — and skipped→pass would make this gate falsely green while
     # NOTHING ran. Fail closed on a non-success `changes` result.
-    needs: [changes, sdk-tests, conformance, toolkit, conformance-suite-tests, api-suite-tests, docs, import-isolation]
+    needs: [changes, sdk-tests, conformance, toolkit, conformance-suite-tests, api-suite-tests, docs, import-isolation, symbol-removal-check, scripts-tests, dco]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -523,6 +558,9 @@ jobs:
           API_PKG_RESULT: ${{ needs.api-suite-tests.result }}
           DOCS_RESULT: ${{ needs.docs.result }}
           IMPORT_ISOLATION_RESULT: ${{ needs.import-isolation.result }}
+          SYMBOL_REMOVAL_RESULT: ${{ needs.symbol-removal-check.result }}
+          SCRIPTS_TESTS_RESULT: ${{ needs.scripts-tests.result }}
+          DCO_RESULT: ${{ needs.dco.result }}
         run: |
           set -euo pipefail
           # Detection has no `if:`, so it always runs — anything other than
@@ -548,6 +586,9 @@ jobs:
           check "API Suite Tests"         "$API_PKG_RESULT"
           check "Docs"                    "$DOCS_RESULT"
           check "Import Isolation"        "$IMPORT_ISOLATION_RESULT"
+          check "Symbol Removal Check"    "$SYMBOL_REMOVAL_RESULT"
+          check "CI script tests"         "$SCRIPTS_TESTS_RESULT"
+          check "DCO"                     "$DCO_RESULT"
           if [[ "$ok" != "true" ]]; then
             echo "::error::SDK gate FAILED — one or more areas did not pass."
             exit 1

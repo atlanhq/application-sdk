@@ -102,6 +102,12 @@ paths:
     ignore:
       - 'property "workflow_sha" is not defined'
 
+  # Stale-branch deletion (FND-5676): the script runs from this workflow's own
+  # commit, not from the calling repo.
+  .github/workflows/stale.yml:
+    ignore:
+      - 'property "workflow_sha" is not defined'
+
   # FALSE POSITIVE — deliberate kill switch, not dead code left by accident.
   # The job body and its input are retained on purpose so callers that still
   # pass `unit_tests_workflow_file` keep validating; unit-test enforcement

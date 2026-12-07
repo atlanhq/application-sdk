@@ -451,3 +451,81 @@ def test_an_unrouted_path_reads_no_body(worker: TestClient) -> None:
         headers={"content-type": "application/json"},
     )
     assert response.status_code == 404
+
+
+# --- the route's own cap, at its edge ------------------------------------------
+
+
+def _json_of_size(size: int) -> bytes:
+    """A JSON object exactly *size* bytes long."""
+    shell = b'{"pad": ""}'
+    body = b'{"pad": "' + b"x" * (size - len(shell)) + b'"}'
+    assert len(body) == size
+    return body
+
+
+async def _drive_counting_reads(
+    app: FastAPI, path: str, body: bytes, content_length: int
+) -> tuple[int, int]:
+    """POST *body* declaring *content_length*; return (status, reads of the body)."""
+    reads = 0
+
+    async def receive() -> dict[str, Any]:
+        nonlocal reads
+        reads += 1
+        if reads == 1:
+            return {"type": "http.request", "body": body, "more_body": False}
+        return {"type": "http.disconnect"}
+
+    statuses: list[int] = []
+
+    async def send(message: dict[str, Any]) -> None:
+        if message["type"] == "http.response.start":
+            statuses.append(message["status"])
+
+    scope = {
+        "type": "http",
+        "asgi": {"version": "3.0"},
+        "http_version": "1.1",
+        "method": "POST",
+        "scheme": "http",
+        "path": path,
+        "raw_path": path.encode(),
+        "root_path": "",
+        "query_string": b"",
+        "headers": [
+            (b"content-type", b"application/json"),
+            (b"content-length", str(content_length).encode()),
+        ],
+        "client": ("testclient", 50000),
+        "server": ("testserver", 80),
+    }
+    await app(scope, receive, send)
+    return statuses[0], reads
+
+
+async def test_a_declared_length_over_the_routes_cap_is_refused_unread(
+    routed: TestClient,
+) -> None:
+    """Over the JSON cap but under the upload cap, so routing runs; the route's
+    own cap then refuses the declared length before one byte is read."""
+    assert isinstance(routed.app, FastAPI)
+    body = _json_of_size(_BODY_CAP + 1)
+    status, reads = await _drive_counting_reads(
+        routed.app, "/v1/memory/search", body, len(body)
+    )
+    assert status == 413
+    assert reads == 0
+
+
+@pytest.mark.parametrize(("size", "status"), [(_BODY_CAP, 200), (_BODY_CAP + 1, 413)])
+def test_a_streamed_body_is_capped_at_exactly_the_limit(
+    routed: TestClient, size: int, status: int
+) -> None:
+    """No Content-Length: the running count alone decides, at the byte."""
+    response = routed.post(
+        "/v1/memory/search",
+        content=_chunks(_json_of_size(size)),
+        headers={"content-type": "application/json"},
+    )
+    assert response.status_code == status

@@ -318,7 +318,7 @@ Now `application_sdk.observability.background_loop` owns one daemon thread
 (`atlan-observability-loop`) running one event loop, started on first use.
 Every sink starts its periodic flush through
 `AtlanObservability._start_periodic_flush()`, always on that loop, and the
-Segment sender runs there as a task. One `atexit` shutdown, bounded by
+Segment sender runs there as a task. One exit-time shutdown, bounded by
 `ATLAN_OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS` (default 10 s), cancels each
 started task once (its `CancelledError` handler makes the final flush or sends
 the last batch), awaits any other task on the loop without cancelling it
@@ -327,6 +327,22 @@ Tasks stop in stages: the periodic flushes first, then the Segment worker, so
 the metrics final flush drains the Segment queue through an HTTP client that
 is still open. A cancel that arrives before a task's first step is deferred
 until the task has started, so its final flush still runs.
+The shutdown is a threading-exit hook (`threading._register_atexit`), not
+`atexit`: interpreter exit closes every thread pool before `atexit` runs, and
+the final upload reads its file through `run_in_thread` (FND-5464). The OTel
+`MeterProvider`, whose object-store reader uploads its last export, is shut
+down from the same hook for the same reason.
+The hook's last step waits, for up to 1 second, until no thread is still inside
+`call_soon_threadsafe` on a loop the SDK created. obstore resolves each
+`*_async` call from a tokio thread through that call, and the call releases
+the GIL while it wakes the loop. If the interpreter finalizes before that
+thread takes the GIL back, Python 3.13 and earlier end the thread with
+`pthread_exit`, which can't unwind through Rust, so the process aborts
+silently (FND-5618). Each such loop also waits for its own calls when it
+closes, which covers a temporary loop that runs after the exit hook (an
+executor worker logging an error). The loops come from
+`asyncio.new_event_loop`, so a configured event-loop policy still applies;
+only the stdlib default loop is tracked.
 
 The metrics and sizing sinks each run one periodic flush per class, and so
 does the logs sink when the object-store sink is on

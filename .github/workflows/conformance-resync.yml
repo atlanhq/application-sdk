@@ -97,6 +97,13 @@ jobs:
           app-id: ${{ vars.CONFORMANCE_SYNC_APP_ID }}
           private-key: ${{ secrets.CONFORMANCE_SYNC_APP_PRIVATE_KEY }}
           owner: atlanhq
+          # conformance_resync.py. contents: clone and force-push the resync branch,
+          # delete stale refs. pull-requests: list, create, edit, close and merge
+          # PRs, and comment on them. workflows: the pushed bootstrap commit rewrites
+          # .github/workflows/*.
+          permission-contents: write
+          permission-pull-requests: write
+          permission-workflows: write
 
       - name: Assert the token is the conformance-sync App
         env:

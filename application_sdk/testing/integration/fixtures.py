@@ -179,6 +179,7 @@ if TYPE_CHECKING:
     from application_sdk.app.base import App
     from application_sdk.dev import EmbeddedRuntime
     from application_sdk.execution import TemporalExecutorBackend
+    from application_sdk.handler.base import Handler
     from application_sdk.infrastructure.context import InfrastructureContext
 
 logger = get_logger(__name__)
@@ -295,7 +296,7 @@ class AppExecutor:
             AppContext,
         )
         from application_sdk.execution.retry import (  # noqa: PLC0415 — deferred: keeps execution (and temporalio) off the conftest's import path
-            RetryPolicy,
+            NO_RETRY,
         )
 
         _verify_infrastructure(self.expected_infrastructure)
@@ -316,7 +317,13 @@ class AppExecutor:
             app_cls,
             input_data,
             context=context,
-            retry_policy=RetryPolicy(),
+            # One workflow attempt, as production: the handler routes start a
+            # workflow with no retry policy, which Temporal reads as "never
+            # retry the workflow". Retrying belongs to each task's own activity
+            # policy. A workflow-level retry here multiplied every activity
+            # budget — three workflow attempts of three activity attempts sent
+            # an unreachable source nine connect timeouts per test (FND-5677).
+            retry_policy=NO_RETRY,
             entry_point=entry_point,
         )
 
@@ -628,6 +635,39 @@ def integration_task_queue(integration_app_cls: type[App]) -> str:
     return task_queue_from_env() or f"{verify_registration(integration_app_cls)}-queue"
 
 
+HANDLER_MODULE_ENV = "ATLAN_HANDLER_MODULE"
+"""Explicit Handler path (``module:ClassName``), read as the worker entry point reads it."""
+
+
+@pytest.fixture(scope="session")
+def integration_handler(integration_app_cls: type[App]) -> Handler | None:
+    """The App's Handler, found the way a deployed worker finds it.
+
+    The worker hands this to the injected preflight gate, which calls its
+    ``preflight_check`` before extraction. Resolution is the worker entry
+    point's own: ``ATLAN_HANDLER_MODULE`` when set, otherwise
+    :func:`~application_sdk.discovery.load_handler_class` on the App's module.
+    ``None`` means the App ships no Handler, and the worker then falls back to
+    ``DefaultHandler`` exactly as production does.
+
+    Before this fixture the kit built its worker with no handler at all, so
+    every kit run's gate called ``DefaultHandler`` — which answers ``READY``
+    with no checks — and a ``HARD`` gate let extraction run against a source
+    the app's own preflight reported unreachable (FND-5677). Override this only
+    when the Handler lives somewhere discovery cannot find and the suite does
+    not set ``ATLAN_HANDLER_MODULE``.
+    """
+    from application_sdk.discovery import (  # noqa: PLC0415 — deferred: keeps discovery off the conftest's import path
+        load_handler_class,
+    )
+
+    handler_cls = load_handler_class(
+        f"{integration_app_cls.__module__}:{integration_app_cls.__qualname__}",
+        handler_module_path=os.environ.get(HANDLER_MODULE_ENV, "").strip() or None,
+    )
+    return handler_cls() if handler_cls is not None else None
+
+
 @pytest.fixture(scope="session")
 def integration_source() -> object:
     """Whatever this connector extracts from; ``None`` until overridden.
@@ -899,8 +939,13 @@ async def worker(
     integration_app_cls: type[App],
     integration_task_queue: str,
     integration_options: KitOptions,
+    integration_handler: Handler | None,
 ) -> AsyncIterator[None]:
-    """Run the App's worker in-process, with infrastructure already wired."""
+    """Run the App's worker in-process, with infrastructure already wired.
+
+    The worker gets the App's Handler (:func:`integration_handler`), as a
+    deployed worker does, so the preflight gate runs the app's real checks.
+    """
     from application_sdk.execution import (  # noqa: PLC0415 — deferred: keeps temporalio off the conftest's import path
         create_worker,
     )
@@ -915,6 +960,7 @@ async def worker(
         async with create_worker(
             temporal_client,
             task_queue=integration_task_queue,
+            handler=integration_handler,
             fail_run_on_nondeterminism=True,
         ):
             yield
@@ -962,6 +1008,7 @@ __all__ = [
     "http_fake_source_factory",
     "infrastructure",
     "integration_app_cls",
+    "integration_handler",
     "integration_options",
     "integration_secrets",
     "integration_source",

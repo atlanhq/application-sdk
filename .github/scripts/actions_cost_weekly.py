@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Weekly Actions billed-minutes report with a week-over-week regression alert.
+"""Weekly Actions billed-minutes report with week-over-week regressions.
 
 A template change once doubled the fleet's Actions bill and nobody noticed for
 two months, because nothing compared one week's minutes with the last. This
@@ -20,8 +20,8 @@ Doubling the window doubles the API calls. That is why the workflow scans a
 seeded sample rather than the whole fleet. A template change lands in every
 repo, so a sample still shows it.
 
-What alerts
------------
+What counts as a regression
+---------------------------
 A regression is any of:
 
 * the sample's total billed minutes grew more than ``--threshold`` (25%);
@@ -29,7 +29,7 @@ A regression is any of:
 
 The workflow check ignores a workflow whose current week is under
 ``--min-minutes``. Without that floor a workflow going from 4 minutes to 9
-(+125%) would alert every week. A workflow with no minutes last week and at
+(+125%) would be flagged every week. A workflow with no minutes last week and at
 least ``--min-minutes`` this week is a regression too: a new workflow is
 exactly how a template change adds cost.
 
@@ -42,14 +42,14 @@ Outputs (``--out-dir``)
 
 ``--report-dir`` re-renders from an earlier ``report/`` without API calls.
 
-Slack
------
-When there is a regression and the webhook env var (``--slack-webhook-env``)
-holds a ``https://hooks.slack.com/`` URL, the alert is posted there. The
-message carries aggregate minutes and workflow names only, never repo data
-beyond that. If there is a regression and no usable webhook, the script exits
-1 so the run goes red. Otherwise a regression nobody is told about would look
-the same as no regression.
+Regressions are reported, not alerted
+-------------------------------------
+Regressions go to ``summary.md``, ``fleet.json`` and a ``::warning::`` line
+each, and the script exits 0. It used to post to Slack and exit 1 when the
+post failed; the webhook was never provisioned, so the run went red in 5 of 8
+weeks and nobody saw it. At 25% the rule also fires most weeks, so an alert
+would be noise. The report is the Kryptonite dashboard. A non-zero exit means
+the scan itself failed.
 
 Usage:
     actions_cost_weekly.py --today 2026-10-12 --sample 12 --seed 3312 \\
@@ -63,15 +63,12 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import os
 import sys
-import urllib.request
 from collections import defaultdict
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Callable, Optional, Sequence
-from urllib.parse import urlparse
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -82,14 +79,8 @@ DEFAULT_THRESHOLD = 0.25
 
 # A workflow under this many billed minutes in the current week is never
 # flagged on its own. At the M1 sample's ~69k billed minutes a week this is
-# under 0.5% of the bill, below anything worth paging about.
+# under 0.5% of the bill, below anything worth flagging.
 DEFAULT_MIN_MINUTES = 300
-
-SLACK_HOST = "hooks.slack.com"
-SLACK_TIMEOUT_SECONDS = 10
-
-# (url, json body) -> HTTP status. Seam so tests never touch the network.
-PostFn = Callable[[str, dict], int]
 
 
 @dataclass(frozen=True)
@@ -112,7 +103,7 @@ class Delta:
     current: int
 
     @property
-    def change(self) -> Optional[float]:
+    def change(self) -> float | None:
         """Fractional growth; None when last week had nothing to grow from."""
         if self.previous == 0:
             return None
@@ -192,7 +183,7 @@ def is_regression(delta: Delta, threshold: float, min_minutes: int) -> bool:
 def find_regressions(
     total: Delta, workflows: list, threshold: float, min_minutes: int
 ) -> list:
-    """The deltas that alert: the total first, then workflows."""
+    """The regressions: the total first, then workflows."""
     found = []
     # The total has no floor: a sample whose whole bill grew 25% is news at
     # any size. A total that went from nothing to something is not a growth
@@ -230,7 +221,7 @@ def _delta_table(title: str, rows: list, top: int) -> list:
 class Comparison:
     weeks: Weeks
     repos: list
-    fleet_size: Optional[int]
+    fleet_size: int | None
     total: Delta
     workflows: list
     jobs: list
@@ -240,7 +231,7 @@ class Comparison:
     min_minutes: int
 
     @property
-    def fleet_factor(self) -> Optional[float]:
+    def fleet_factor(self) -> float | None:
         if not self.fleet_size or not self.repos:
             return None
         return self.fleet_size / len(self.repos)
@@ -250,7 +241,7 @@ def compare(
     runs: list,
     jobs: list,
     weeks: Weeks,
-    fleet_size: Optional[int],
+    fleet_size: int | None,
     threshold: float,
     min_minutes: int,
     selected: Sequence[str] = (),
@@ -421,72 +412,6 @@ def write_dashboard(c: Comparison, out_dir: Path, top: int, collected_at: str) -
     (out_dir / "history_fleet.jsonl").write_text(json.dumps(fleet_entry) + "\n")
 
 
-# ── Slack ───────────────────────────────────────────────────────────────────
-
-
-def slack_message(c: Comparison, run_url: Optional[str]) -> dict:
-    w = c.weeks
-    lines = [
-        f":rotating_light: *Actions billed minutes grew more than "
-        f"{c.threshold * 100:.0f}% week over week* "
-        f"({w.current_start} → {w.current_end} vs {w.previous_start} → "
-        f"{w.previous_end}, {len(c.repos)} repos sampled)",
-    ]
-    lines += [
-        f"• {d.name}: {d.previous:,} → {d.current:,} billed min ({_fmt_change(d)})"
-        for d in c.regressions
-    ]
-    if run_url:
-        lines.append(f"<{run_url}|Full report>")
-    return {"text": "\n".join(lines)}
-
-
-def valid_webhook(url: str) -> bool:
-    """Only an https hooks.slack.com URL is posted to. A misconfigured secret
-    pointing anywhere else must not receive the report."""
-    parsed = urlparse(url)
-    return parsed.scheme == "https" and parsed.hostname == SLACK_HOST
-
-
-def _post_json(url: str, body: dict) -> int:
-    request = urllib.request.Request(
-        url,
-        data=json.dumps(body).encode(),
-        headers={"Content-Type": "application/json"},
-        method="POST",
-    )
-    with urllib.request.urlopen(request, timeout=SLACK_TIMEOUT_SECONDS) as resp:
-        return int(resp.status)
-
-
-def notify(
-    c: Comparison, webhook: str, run_url: Optional[str], post: PostFn = _post_json
-) -> bool:
-    """Post the regression alert. True when Slack accepted it.
-
-    Never raises: a Slack outage must not hide the report, which is still in
-    the step summary. The caller turns False into a red run.
-    """
-    if not webhook:
-        print("::warning::Slack webhook not set — regression alert not sent")
-        return False
-    if not valid_webhook(webhook):
-        print(
-            f"::warning::Slack webhook is not an https://{SLACK_HOST}/ URL — "
-            "refusing to send"
-        )
-        return False
-    try:
-        status = post(webhook, slack_message(c, run_url))
-    except OSError as exc:
-        print(f"::warning::Slack post failed: {exc}")
-        return False
-    if status >= 300:
-        print(f"::warning::Slack post returned HTTP {status}")
-        return False
-    return True
-
-
 # ── entrypoint ──────────────────────────────────────────────────────────────
 
 
@@ -514,7 +439,7 @@ def _scan(args: argparse.Namespace, weeks: Weeks, report_dir: Path) -> int:
 
 def _finite_float(text: str) -> float:
     # NaN makes every `change > threshold` false, which would silently turn
-    # the regression alert off.
+    # regression detection off.
     value = float(text)
     if not math.isfinite(value):
         raise argparse.ArgumentTypeError(f"must be a finite number, got {text!r}")
@@ -522,8 +447,7 @@ def _finite_float(text: str) -> float:
 
 
 def main(
-    argv: Optional[list] = None,
-    post: PostFn = _post_json,
+    argv: list | None = None,
     scan: Callable[[argparse.Namespace, Weeks, Path], int] = _scan,
 ) -> int:
     parser = argparse.ArgumentParser(
@@ -550,17 +474,12 @@ def main(
         default=None,
         help="re-use an earlier 14-day scan instead of calling the API",
     )
-    parser.add_argument(
-        "--slack-webhook-env",
-        default="SLACK_ACTIONS_COST_WEBHOOK",
-        help="name of the env var holding the Slack incoming-webhook URL",
-    )
     args = parser.parse_args(argv)
     args.out_dir.mkdir(parents=True, exist_ok=True)
 
     report_dir = args.report_dir
     if report_dir is None:
-        today = args.today or datetime.now(timezone.utc).date()
+        today = args.today or datetime.now(UTC).date()
         report_dir = args.out_dir / "report"
         code = scan(args, weeks_before(today), report_dir)
         if code != 0:
@@ -587,25 +506,17 @@ def main(
         comparison,
         args.out_dir,
         args.top,
-        datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ"),
     )
 
-    if not comparison.regressions:
-        return 0
+    # Annotations on the run page; the run stays green. See the module
+    # docstring for why there is no alert.
     for d in comparison.regressions:
         print(
             f"::warning::{d.name}: {d.previous:,} → {d.current:,} billed minutes "
             f"({_fmt_change(d)})"
         )
-    run_url = None
-    if os.environ.get("GITHUB_RUN_ID"):
-        run_url = (
-            f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/"
-            f"{os.environ.get('GITHUB_REPOSITORY', '')}/actions/runs/"
-            f"{os.environ['GITHUB_RUN_ID']}"
-        )
-    webhook = os.environ.get(args.slack_webhook_env, "").strip()
-    return 0 if notify(comparison, webhook, run_url, post=post) else 1
+    return 0
 
 
 if __name__ == "__main__":

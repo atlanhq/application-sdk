@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from unittest import mock
 
 import pytest
@@ -17,12 +16,10 @@ from application_sdk.contracts.cleanup import (
 )
 
 
-@dataclass
 class _OCInput(Input, allow_unbounded_fields=True):
     value: str = ""
 
 
-@dataclass
 class _OCOutput(Output, allow_unbounded_fields=True):
     result: str = ""
 

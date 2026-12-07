@@ -43,7 +43,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from enum import StrEnum
-from typing import Any, Generic, TypeAlias, TypeVar, Union
+from typing import Any, Generic, TypeAlias, TypeVar
 
 from application_sdk.testing.harness._errors import (
     WaitExpiredError,
@@ -199,11 +199,11 @@ class Indeterminate(_Waited[T]):
 
 #: Every verdict a bounded wait can return.
 #:
-#: ``Union`` rather than ``|`` because this alias is generic: ``Outcome[T]`` has
-#: to stay subscriptable at runtime, and ``types.UnionType`` is not on 3.11.
-Outcome: TypeAlias = Union[
-    Settled[T], NeverStarted[T], Stalled[T], Expired[T], Indeterminate[T]
-]
+#: The members are generic aliases, so ``|`` builds a ``typing.Union`` (not a
+#: ``types.UnionType``) and ``Outcome[T]`` stays subscriptable at runtime on 3.11.
+Outcome: TypeAlias = (
+    Settled[T] | NeverStarted[T] | Stalled[T] | Expired[T] | Indeterminate[T]
+)
 
 
 def assert_settled(outcome: Outcome[T]) -> T:

@@ -6,7 +6,9 @@ Subcommands (each one is a former inline ``run:`` block):
 ``gitleaks``
     BLOCKING. Run from the app checkout: scan a pruned copy of the working
     tree (``tests/``, ``test/``, ``.github/`` removed, FND-678) with gitleaks
-    and fail on any finding. Writes finding locations only, never values.
+    and fail on any finding. Writes finding locations only, never values. An
+    app ``.gitleaks.toml`` is used only when it sets ``[extend] useDefault =
+    true``; any other app config blocks the publish (FND-5650).
 
 ``notify-gitleaks``
     Slack alert for a gitleaks block. Reads ``WEBHOOK``, ``REPO``, ``RUN_URL``.
@@ -33,6 +35,7 @@ import argparse
 import json
 import shutil
 import sys
+import tomllib
 from pathlib import Path
 from typing import cast
 
@@ -40,6 +43,7 @@ import _bap
 
 GITLEAKS_REPORT = "/tmp/gitleaks-report.json"  # noqa: S108 - runner scratch
 GITLEAKS_SCAN_DIR = "/tmp/gitleaks-scan"  # noqa: S108 - runner scratch
+APP_GITLEAKS_CONFIG = ".gitleaks.toml"
 VERDICT = "/tmp/leak-gate-verdict.json"  # noqa: S108 - runner scratch
 SCAN_PY = Path(__file__).resolve().parents[1] / "credential-leak-gate" / "scan.py"
 SLACK_PREFIX = "https://hooks.slack.com/"
@@ -151,6 +155,54 @@ def _webhook_or_none() -> str | None:
 # ── Layer 1: gitleaks (blocking) ──────────────────────────────────────────────
 
 
+def _app_config_problem(config: Path) -> str | None:
+    """Why ``config`` would weaken the gate, or None when it extends the defaults.
+
+    gitleaks treats a ``--config`` file as the *whole* config unless it sets
+    ``[extend] useDefault = true``: an ``[allowlist]``-only file defines zero
+    rules, every scan comes back empty, and the gate passes. So the app file is
+    only honoured when it provably keeps the default ruleset.
+    """
+    try:
+        data = tomllib.loads(config.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError) as exc:
+        return f"it cannot be read ({type(exc).__name__})"
+    except tomllib.TOMLDecodeError as exc:
+        return f"it is not valid TOML ({exc})"
+    extend = data.get("extend")
+    use_default = (
+        cast(JsonObject, extend).get("useDefault") if isinstance(extend, dict) else None
+    )
+    if use_default is not True:
+        return (
+            "it does not set `[extend] useDefault = true`, so gitleaks would use "
+            "it as the entire config and drop the default secret rules"
+        )
+    return None
+
+
+def _block_on_app_config(problem: str) -> int:
+    """Fail the gate on an app ``.gitleaks.toml`` that would disable detection."""
+    _bap.summary(
+        f"### ❌ Publish blocked — app `{APP_GITLEAKS_CONFIG}` rejected",
+        "",
+        f"The app's `{APP_GITLEAKS_CONFIG}` was not used because {problem}. "
+        "Add this table to the top of the file so the allowlist applies on top "
+        "of the default rules, then re-run:",
+        "",
+        "```toml",
+        "[extend]",
+        "useDefault = true",
+        "```",
+        "",
+        "See docs/standards/credential-leak-gate.md.",
+    )
+    print(
+        f"::error title=Publish blocked::app {APP_GITLEAKS_CONFIG} rejected: {problem}."
+    )
+    return 1
+
+
 def gitleaks(scan_dir: str = GITLEAKS_SCAN_DIR, report: str = GITLEAKS_REPORT) -> int:
     # Scan the working tree, not history: a publish checkout is one shallow
     # commit. Drop .git so gitleaks doesn't walk internals.
@@ -168,9 +220,16 @@ def gitleaks(scan_dir: str = GITLEAKS_SCAN_DIR, report: str = GITLEAKS_REPORT) -
             shutil.rmtree(target, ignore_errors=True)
 
     config_args: list[str] = []
-    if Path(scan_dir, ".gitleaks.toml").is_file():
-        print("Using app-level .gitleaks.toml allowlist")
-        config_args = ["--config", ".gitleaks.toml"]
+    app_config = Path(scan_dir, APP_GITLEAKS_CONFIG)
+    if app_config.is_file():
+        problem = _app_config_problem(app_config)
+        if problem is not None:
+            return _block_on_app_config(problem)
+        print(
+            f"Using app-level {APP_GITLEAKS_CONFIG} allowlist on top of the "
+            "default gitleaks rules"
+        )
+        config_args = ["--config", APP_GITLEAKS_CONFIG]
     # --redact keeps the raw secret off disk; only File/StartLine/RuleID are read.
     rc = _bap.run(
         [
@@ -229,11 +288,26 @@ def gitleaks(scan_dir: str = GITLEAKS_SCAN_DIR, report: str = GITLEAKS_REPORT) -
     return 1
 
 
-def notify_gitleaks(report: str = GITLEAKS_REPORT) -> int:
+def notify_gitleaks(
+    report: str = GITLEAKS_REPORT, scan_dir: str = GITLEAKS_SCAN_DIR
+) -> int:
     webhook = _webhook_or_none()
     if webhook is None:
         return 0
     count = _gitleaks_count(report)
+    app_config = Path(scan_dir, APP_GITLEAKS_CONFIG)
+    problem = _app_config_problem(app_config) if app_config.is_file() else None
+    if count is None and problem is not None:
+        # The gate refused the app config before scanning: say so, rather than
+        # reporting an unknown number of secrets that were never looked for.
+        _post_to_slack(
+            webhook,
+            f":no_entry: *Publish BLOCKED — app `{APP_GITLEAKS_CONFIG}` rejected*\n"
+            f"*App repo:* `{_bap.env('REPO')}`\n"
+            f"The hardcoded-secret scan did not run because {problem}.\n"
+            f"<{_bap.env('RUN_URL')}|View workflow run>",
+        )
+        return 0
     locations = "\n".join(
         f"• `{_bap.jq_str(f.get('File'))}:{_bap.jq_str(f.get('StartLine'))}`"
         f" — {_bap.jq_str(f.get('RuleID'))}"

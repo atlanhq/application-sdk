@@ -57,7 +57,7 @@ def _uploaded_rows(mock_push: Any) -> int:
     """Rows across every file the writer handed to the upload, which must exist."""
     rows = 0
     for call in mock_push.call_args_list:
-        local_file = call.args[1]
+        local_file = call.kwargs["local_path"]
         assert os.path.exists(local_file), f"uploaded {local_file} is not on disk"
         with open(local_file, "rb") as f:
             rows += sum(1 for line in f if line.strip())

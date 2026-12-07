@@ -208,3 +208,53 @@ def test_identity_is_a_classvar(cls: type[AppError]) -> None:
         "instance: class-level readers such as type(exc).audience will report "
         "the class value."
     )
+
+
+def _disputed_identity(cls: type[AppError]) -> list[str]:
+    """Identity attributes whose ``AppError`` bases disagree and the class does
+    not declare itself.
+
+    With two ``AppError`` parents the MRO picks the first base's value, so the
+    owner, category or retry default of the leaf silently follows base order:
+    swapping the bases in a refactor reroutes the failure with no other signal.
+    """
+    parents = [b for b in cls.__bases__ if issubclass(b, AppError)]
+    if len(parents) < 2:
+        return []
+    disputed = []
+    for name in _IDENTITY:
+        values = {getattr(b, name) for b in parents}
+        if len(values) > 1 and name not in vars(cls):
+            disputed.append(
+                f"`{name}` ("
+                + ", ".join(f"{b.__name__}={getattr(b, name)!r}" for b in parents)
+                + ")"
+            )
+    return disputed
+
+
+def test_discovery_finds_multi_parent_leaves() -> None:
+    multi = {
+        _qualified(c)
+        for c in _LEAVES
+        if sum(issubclass(b, AppError) for b in c.__bases__) >= 2
+    }
+    for anchor in (
+        "application_sdk.storage.errors.SdrStorageDiskFullError",
+        "application_sdk.infrastructure.secrets.AgentSecretReadError",
+    ):
+        assert anchor in multi, (
+            f"discovery missed {anchor}; the base-order guard would pass vacuously"
+        )
+
+
+@pytest.mark.parametrize("cls", _LEAVES, ids=_qualified)
+def test_disputed_identity_is_declared_on_the_class(cls: type[AppError]) -> None:
+    disputed = _disputed_identity(cls)
+    assert not disputed, (
+        f"{_qualified(cls)} inherits {', '.join(disputed)} from base-class order. "
+        "Its AppError parents disagree, so the first base silently wins and "
+        "reordering the bases would reroute the failure. Declare the value as a "
+        "ClassVar in the class body (docs/adr/0013-error-hierarchy-and-failure-"
+        "taxonomy.md)."
+    )

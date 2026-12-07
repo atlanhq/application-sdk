@@ -188,6 +188,47 @@ class TestShutdown:
         assert obs_loop.closed
         assert ran == []
 
+    def test_call_soon_threadsafe_runs_only_on_a_running_loop(self, obs_loop):
+        ran = threading.Event()
+        # Never started: refused, and not started by the call.
+        assert obs_loop.call_soon_threadsafe(ran.set) is False
+        assert obs_loop._thread is None
+        ready = obs_loop.submit(asyncio.sleep(0))
+        assert ready is not None
+        ready.result(5)
+        assert obs_loop.call_soon_threadsafe(ran.set) is True
+        assert ran.wait(5)
+        obs_loop.shutdown(timeout=5)
+        assert obs_loop.call_soon_threadsafe(ran.set) is False
+
+    def test_a_task_a_callback_creates_before_shutdown_is_drained(self, obs_loop):
+        """A callback scheduled before ``shutdown`` runs before its drain, so
+        the drain finds the task the callback creates and waits for it."""
+        gate = threading.Event()
+        blocking = threading.Event()
+
+        async def hold_the_loop() -> None:
+            blocking.set()
+            gate.wait(5)
+
+        log: list[str] = []
+
+        async def late_flush() -> None:
+            await asyncio.sleep(0.05)
+            log.append("flushed")
+
+        def spawn() -> None:
+            asyncio.get_running_loop().create_task(late_flush())
+
+        assert obs_loop.submit(hold_the_loop()) is not None
+        assert blocking.wait(5)
+        assert obs_loop.call_soon_threadsafe(spawn) is True
+        stopper = threading.Thread(target=obs_loop.shutdown, args=(5,))
+        stopper.start()
+        gate.set()
+        stopper.join(10)
+        assert log == ["flushed"]
+
     def test_a_cancel_racing_the_start_still_lands(self, obs_loop):
         """``cancel()`` called before the task is created on the loop."""
         gate = threading.Event()

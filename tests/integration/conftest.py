@@ -104,10 +104,18 @@ async def temporal_client(temporal_host):
     Connects via :func:`create_temporal_client` so the client keeps its
     production pydantic data converter — only the *host* comes from the
     shared embedded runtime.
+
+    ``enable_prometheus=False``, as the testing kit's ``KitOptions`` sets it:
+    the exporter binds the fixed ``TEMPORAL_PROMETHEUS_BIND_ADDRESS`` once per
+    process, so a second integration session on the same host would fail
+    every test at fixture setup with "Address already in use". No integration
+    test reads that exporter.
     """
     from application_sdk.execution._temporal.backend import create_temporal_client
 
-    return await create_temporal_client(temporal_host, connect_max_attempts=1)
+    return await create_temporal_client(
+        temporal_host, connect_max_attempts=1, enable_prometheus=False
+    )
 
 
 @pytest.fixture(autouse=True)
@@ -160,12 +168,18 @@ def run_worker(temporal_client, task_queue):
     the delay waits for have already landed; the production default was
     five idle seconds per test, about half the suite's wall time (FND-4305).
     A test that wants the delay can pass ``shutdown_drain_delay_seconds``.
+
+    ``fail_run_on_nondeterminism`` defaults to ``True``, as the shipped kit's
+    ``worker`` fixture sets it: a sandbox refusal in workflow code then fails
+    the run at once and names the offending call, where the production
+    default retries the workflow task until the test times out.
     """
     from application_sdk.execution._temporal.worker import create_worker
 
     @asynccontextmanager
     async def _ctx(**kwargs):
         kwargs.setdefault("shutdown_drain_delay_seconds", 0)
+        kwargs.setdefault("fail_run_on_nondeterminism", True)
         # No passthrough for "tests": the test modules that define the apps
         # are re-imported in the sandbox for every run, as a consumer app's
         # modules are in production, so workflow code here is checked too.
@@ -212,62 +226,3 @@ async def embedded_dapr_sidecar(tmp_path_factory):
         eventstore_root=str(root / "eventstore"),
     ) as dapr:
         yield dapr
-
-
-# =============================================================================
-# HTTP Integration Test Fixtures (connector integration testing framework)
-# =============================================================================
-
-
-@pytest.fixture(scope="session")
-def server_host() -> str:
-    """Get the application server host from environment.
-
-    Returns:
-        str: The server URL (default: http://localhost:8000).
-    """
-    return os.getenv("APP_SERVER_URL", "http://localhost:8000")
-
-
-@pytest.fixture(scope="session")
-def integration_test_config() -> dict:
-    """Get integration test configuration from environment.
-
-    Returns:
-        dict: Configuration dictionary with server_host, version, endpoint, timeout.
-    """
-    return {
-        "server_host": os.getenv("APP_SERVER_URL", "http://localhost:8000"),
-        "server_version": os.getenv("APP_SERVER_VERSION", "v1"),
-        "workflow_endpoint": os.getenv("WORKFLOW_ENDPOINT", "/start"),
-        "timeout": int(os.getenv("INTEGRATION_TEST_TIMEOUT", "30")),
-    }
-
-
-def load_credentials_from_env(prefix: str) -> dict:
-    """Load credentials from environment variables with a given prefix.
-
-    Collects all environment variables that start with ``{PREFIX}_``
-    and returns them as a dict with lowercase keys.
-
-    Args:
-        prefix: The environment variable prefix (e.g., "POSTGRES").
-
-    Returns:
-        dict: Credentials dictionary.
-    """
-    credentials: dict = {}
-    prefix_upper = prefix.upper()
-
-    for key, value in os.environ.items():
-        if key.startswith(f"{prefix_upper}_"):
-            cred_key = key[len(prefix_upper) + 1 :].lower()
-            credentials[cred_key] = value
-
-    return credentials
-
-
-@pytest.fixture
-def load_creds():
-    """Fixture returning the :func:`load_credentials_from_env` helper."""
-    return load_credentials_from_env

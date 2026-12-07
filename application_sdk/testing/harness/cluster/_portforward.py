@@ -108,7 +108,7 @@ async def _wait_for_port(
             writer.close()
             await writer.wait_closed()
             return
-        except (ConnectionRefusedError, OSError, asyncio.TimeoutError) as exc:
+        except (TimeoutError, ConnectionRefusedError, OSError) as exc:
             if attempt.is_last:
                 raise TimeoutError(
                     f"Port {port} did not become ready within {timeout}s "
@@ -372,7 +372,7 @@ class PortForward:
         proc.terminate()
         try:
             await asyncio.wait_for(proc.wait(), timeout=_TERMINATE_GRACE_SECONDS)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             proc.kill()
 
 

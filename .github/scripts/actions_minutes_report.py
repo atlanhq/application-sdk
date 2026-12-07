@@ -63,11 +63,11 @@ import subprocess
 import sys
 import time
 from collections import defaultdict
+from collections.abc import Callable, Iterable
 from dataclasses import asdict, dataclass, fields
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 from enum import Enum
 from pathlib import Path
-from typing import Callable, Iterable, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -76,7 +76,7 @@ import discover_org_consumers as discover  # noqa: E402
 # (args, stdin) -> (returncode, stdout, stderr). The same uninterpreting seam as
 # discover_org_consumers._run_gh, widened by stdin so a GraphQL body can be
 # passed with `--input -` instead of through argv.
-RunFn = Callable[[list, Optional[str]], tuple]
+RunFn = Callable[[list, str | None], tuple]
 
 # The runs endpoint returns at most this many results per query, however many
 # pages are requested; past it the pages come back empty while total_count
@@ -146,7 +146,7 @@ class JobRecord:
     billed_minutes: int
 
 
-def _run_gh(args: list, stdin: Optional[str] = None) -> tuple:
+def _run_gh(args: list, stdin: str | None = None) -> tuple:
     """Run `gh`, returning (returncode, stdout, stderr) uninterpreted.
 
     A call that outlives GH_TIMEOUT_SECONDS is reported as a failed call whose
@@ -208,8 +208,8 @@ def _is_primary_rate_limit(stderr: str) -> bool:
 def gh_json(
     args: list,
     run: RunFn,
-    stdin: Optional[str] = None,
-    sleep: Optional[Callable[[float], None]] = None,
+    stdin: str | None = None,
+    sleep: Callable[[float], None] | None = None,
     retries: int = GH_RETRIES,
     retry_gateway: bool = True,
 ):
@@ -256,14 +256,14 @@ def classify_lane(head_branch: str, actor: str) -> Lane:
 
 
 def parse_ts(value: str) -> datetime:
-    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
+    return datetime.strptime(value, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=UTC)
 
 
 def fmt_ts(value: datetime) -> str:
-    return value.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return value.astimezone(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
-def job_minutes(started_at: Optional[str], completed_at: Optional[str]) -> tuple:
+def job_minutes(started_at: str | None, completed_at: str | None) -> tuple:
     """(wall_seconds, billed_minutes) for one job.
 
     Billing rounds each job up to the next whole minute, so a 4-second job
@@ -292,7 +292,7 @@ def day_windows(since: date, until: date) -> list:
     windows = []
     day = since
     while day <= until:
-        start = datetime(day.year, day.month, day.day, tzinfo=timezone.utc)
+        start = datetime(day.year, day.month, day.day, tzinfo=UTC)
         windows.append((start, start + timedelta(days=1) - timedelta(seconds=1)))
         day += timedelta(days=1)
     return windows
@@ -487,7 +487,7 @@ def _job_record(owner: RunRecord, node: dict) -> JobRecord:
     )
 
 
-def select_repos(fleet: list, explicit: list, sample: Optional[int], seed: int) -> list:
+def select_repos(fleet: list, explicit: list, sample: int | None, seed: int) -> list:
     """The repos to scan: explicit list wins, else a seeded sample, else all."""
     if explicit:
         return sorted(explicit)
@@ -544,7 +544,7 @@ class Tally:
         return self.billed_minutes / self.wall_minutes if self.wall_seconds else 0.0
 
 
-def tally_by(runs: Optional[list], jobs: list, key: Callable) -> dict:
+def tally_by(runs: list | None, jobs: list, key: Callable) -> dict:
     """Tallies per key. With ``runs=None`` (a job-level key, which no run
     carries) the run count is the distinct runs among that key's jobs."""
     out: dict = defaultdict(Tally)
@@ -623,7 +623,7 @@ _HEADER = (
 )
 
 
-def _table(title: str, tallies: dict, total: int, top: Optional[int]) -> list:
+def _table(title: str, tallies: dict, total: int, top: int | None) -> list:
     ordered = sorted(tallies.items(), key=lambda kv: (-kv[1].billed_minutes, kv[0]))
     if top is not None:
         ordered = ordered[:top]
@@ -637,7 +637,7 @@ def render_summary(
     jobs: list,
     since: str,
     until: str,
-    fleet_size: Optional[int],
+    fleet_size: int | None,
     top: int,
 ) -> str:
     repos = sorted({r.repo for r in runs})
@@ -755,7 +755,7 @@ def _visibility_key(runs: list) -> Callable:
 # ── entrypoint ──────────────────────────────────────────────────────────────
 
 
-def main(argv: Optional[list] = None, run: RunFn = _run_gh) -> int:
+def main(argv: list | None = None, run: RunFn = _run_gh) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
