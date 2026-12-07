@@ -12,7 +12,8 @@ public interface:
   cache (``connection-cache``, ``concache``), read or not: the cache is being
   retired.
 
-A file under a ``joestar`` directory is JoeStar itself and is not scanned.  The
+A file under ``packages/joestar/`` is JoeStar itself and is not scanned; an
+app's own folder named ``joestar/`` is scanned like any other.  The
 shared discovery walk excludes ``tests/`` but not ``vendor/``, so a vendored copy
 of an old cache checker is scanned too.
 
@@ -43,9 +44,23 @@ SERIES = "P"
 __all__ = ["SERIES", "discover", "main", "scan_path", "scan_text"]
 
 
+_JOESTAR_SOURCE_ROOT = ("packages", "joestar")
+
+
+def _is_joestar_source(file: str) -> bool:
+    """Whether *file* is JoeStar's own source: under ``packages/joestar/`` in the repo that ships it.
+
+    Only that layout counts.  An app folder that merely happens to be named
+    ``joestar/`` (a vendored copy of JoeStar internals, say) is still scanned,
+    or copying internals into one would bypass P072.
+    """
+    parts = PurePosixPath(file.replace("\\", "/")).parts[:-1]
+    return any(parts[i : i + 2] == _JOESTAR_SOURCE_ROOT for i in range(len(parts) - 1))
+
+
 def scan_text(text: str, file: str) -> list[Finding]:
     """Scan a single Python source *text* for the catalog-seam findings (P071, P072, P073)."""
-    if "joestar" in PurePosixPath(file.replace("\\", "/")).parts[:-1]:
+    if _is_joestar_source(file):
         return []
     try:
         tree = ast.parse(text, filename=file)

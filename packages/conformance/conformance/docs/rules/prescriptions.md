@@ -3763,7 +3763,7 @@ The app finds an Atlan asset itself instead of asking JoeStar (`joestar.Catalog.
 Silent on reads that are not a lookup: writing a cache (`CREATE` / `INSERT INTO
 entities`), a `gold.assets` scan filtered by type, status, GUID or connection, an app's
 own lakehouse tables, docstrings and log prose that only mention a cache, and JoeStar's
-own source (any file under a `joestar` directory).  The app that owns a cache (publish,
+own source (any file under `packages/joestar/`).  The app that owns a cache (publish,
 for the publish cache) suppresses its own reads with a reason.
 
 Build the run's catalog once with `joestar.CatalogBuilder` and resolve through the
@@ -3773,6 +3773,10 @@ and outputs) needs neither: publish resolves them.
 
 Stays `WARN`: an accepted exception is recorded with `# conformance: ignore[P071]
 <reason>` and stays visible in SARIF.
+
+The connection-cache arm (`FROM entities`) is temporary: it is removed once the
+connection cache is retired (FND-5996).  The `gold.assets` and `publish-cache` arms
+stay.
 
 ---
 
@@ -3812,8 +3816,9 @@ JoeStar logic (the connector alias table), the logic belongs behind the public i
 as a proper argument (`joestar.partials.create_partial(..., connector="sybase")` stamps
 `connectorName` `sap-ase` itself).  Never copy an internal into the app.
 
-JoeStar's own source (any file under a `joestar` directory) is not scanned.  Attribute
-access to an internal (`catalog.resolver`) cannot be seen statically and is not flagged.
+JoeStar's own source (any file under `packages/joestar/`) is not scanned; an app's own
+folder named `joestar/` is scanned.  Attribute access to an internal
+(`catalog.resolver`) cannot be seen statically and is not flagged.
 
 `BLOCK`: a new internal import fails the PR.  The fix is always in the app: import from
 `joestar`, or ask JoeStar for a proper public argument.
@@ -3854,7 +3859,7 @@ or f-string (static parts, joined by `+`) that:
 No reader import is needed: listing keys, building keys and checking existence all
 count.  Reported once per string.  Silent on docstrings and comments, prose that says
 "connection cache" with a space, a `.sqlite` path not built from a cache name (scratch
-files), JoeStar's own source (any file under a `joestar` directory) and tests.
+files), JoeStar's own source (any file under `packages/joestar/`) and tests.
 
 The cache is being retired: resolve assets through JoeStar (`joestar.CatalogBuilder` /
 `Catalog`), and take connection names or IDs from the app's own configuration or inputs,
@@ -3863,5 +3868,8 @@ not from the cache's keys.
 `BLOCK`: a new reference fails the PR.  The app that owns the cache (publish builds and
 retires it) records each reference with `# conformance: ignore[P073] <reason>`, which
 stays visible in SARIF.
+
+Temporary: once the connection cache is retired, any app still reading it breaks and
+must migrate, and this rule has nothing left to catch.  It is removed then (FND-5996).
 
 ---

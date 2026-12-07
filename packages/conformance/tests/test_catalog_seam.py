@@ -214,10 +214,22 @@ def test_p072_silent_in_joestar_itself() -> None:
         _rule(
             "from joestar.snapshot import Snapshot\n",
             "P072",
-            file="src/joestar/interface.py",
+            file="packages/joestar/src/joestar/interface.py",
         )
         == []
     )
+
+
+def test_p072_fires_in_an_app_folder_named_joestar() -> None:
+    """Only JoeStar's own ``packages/joestar/`` tree is exempt; a vendored copy in an app is scanned."""
+    src = "from joestar.snapshot import Snapshot\n"
+    assert len(_rule(src, "P072", file="app/joestar/interface.py")) == 1
+    assert len(_rule(src, "P072", file="src/joestar/interface.py")) == 1
+
+
+def test_p073_fires_in_an_app_folder_named_joestar() -> None:
+    src = 'KEY = "connection-cache/x.sqlite"\n'
+    assert len(_rule(src, "P073", file="app/joestar/cache.py")) == 1
 
 
 def test_p072_suppressed_inline() -> None:

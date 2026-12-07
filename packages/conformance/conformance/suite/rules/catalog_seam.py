@@ -16,7 +16,8 @@ read the caches themselves drift from it, and from each other.
   ``joestar`` itself and ``joestar.partials``, the package's public interface.
 * ``P073`` ConnectionCacheReference — any string naming the connection cache
   (``connection-cache``, ``concache``), read or not.  The cache is being
-  retired and no app reads it itself.
+  retired and no app reads it itself.  ``P073`` and ``P071``'s connection-cache
+  arm are temporary and are removed once it is (FND-5996).
 
 ``P072`` and ``P073`` are ``BLOCK``: each is an exact match whose fix is always
 in the app's hands.  ``P071`` stays ``WARN``: it is a heuristic over what a
@@ -82,7 +83,7 @@ RULES: tuple[RuleDefinition, ...] = (
             "``INSERT INTO entities``), a ``gold.assets`` scan filtered by type, status,\n"
             "GUID or connection, an app's own lakehouse tables, docstrings and log\n"
             "prose that only mention a cache, and JoeStar's own source (any file under\n"
-            "a ``joestar`` directory).  The app that owns a cache (publish, for the\n"
+            "``packages/joestar/``).  The app that owns a cache (publish, for the\n"
             "publish cache) suppresses its own reads with a reason.\n"
             "\n"
             "Build the run's catalog once with ``joestar.CatalogBuilder`` and resolve\n"
@@ -92,6 +93,10 @@ RULES: tuple[RuleDefinition, ...] = (
             "\n"
             "Stays ``WARN``: an accepted exception is recorded with\n"
             "``# conformance: ignore[P071] <reason>`` and stays visible in SARIF.\n"
+            "\n"
+            "The connection-cache arm (``FROM entities``) is temporary: it is removed\n"
+            "once the connection cache is retired (FND-5996).  The ``gold.assets`` and\n"
+            "``publish-cache`` arms stay.\n"
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.GUIDE,
@@ -145,8 +150,8 @@ RULES: tuple[RuleDefinition, ...] = (
             "stamps ``connectorName`` ``sap-ase`` itself).  Never copy an internal into\n"
             "the app.\n"
             "\n"
-            "JoeStar's own source (any file under a ``joestar`` directory) is not\n"
-            "scanned.  Attribute access to an internal (``catalog.resolver``) cannot be\n"
+            "JoeStar's own source (any file under ``packages/joestar/``) is not\n"
+            "scanned; an app's own folder named ``joestar/`` is scanned.  Attribute access to an internal (``catalog.resolver``) cannot be\n"
             "seen statically and is not flagged.\n"
             "\n"
             "``BLOCK``: a new internal import fails the PR.  The fix is always in the\n"
@@ -199,7 +204,7 @@ RULES: tuple[RuleDefinition, ...] = (
             "existence all count.  Reported once per string.  Silent on docstrings and\n"
             'comments, prose that says "connection cache" with a space, a ``.sqlite``\n'
             "path not built from a cache name (scratch files), JoeStar's own source (any\n"
-            "file under a ``joestar`` directory) and tests.\n"
+            "file under ``packages/joestar/``) and tests.\n"
             "\n"
             "The cache is being retired: resolve assets through JoeStar\n"
             "(``joestar.CatalogBuilder`` / ``Catalog``), and take connection names or IDs\n"
@@ -208,6 +213,10 @@ RULES: tuple[RuleDefinition, ...] = (
             "``BLOCK``: a new reference fails the PR.  The app that owns the cache\n"
             "(publish builds and retires it) records each reference with\n"
             "``# conformance: ignore[P073] <reason>``, which stays visible in SARIF.\n"
+            "\n"
+            "Temporary: once the connection cache is retired, any app still reading it\n"
+            "breaks and must migrate, and this rule has nothing left to catch.  It is\n"
+            "removed then (FND-5996).\n"
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.GUIDE,
