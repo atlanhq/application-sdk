@@ -288,10 +288,10 @@ The warning does not fail evaluation and does not change generated output. A bun
 `App.pkl`'s `emitEntrypoints` is removed in 1.0.0 too. A contract that sets `emitEntrypoints = false` prints one line, the same way and with no change to generated output:
 
 ```text
-pkl: WARN: Method `com.atlan.app.contract.App#emitEntrypointsNotice` is deprecated: emitEntrypoints is removed in app-contract-toolkit 1.0.0; replace `emitEntrypoints = false` with `atlanYamlOverrides { ["entrypoints"] = null }` (…/App.pkl, line …)
+pkl: WARN: Method `com.atlan.app.contract.App#emitEntrypointsNotice` is deprecated: emitEntrypoints is removed in app-contract-toolkit 1.0.0; delete the `emitEntrypoints = false` line; the toolkit generates the entrypoints block. Set `packageId` / `marketplaceCard` only to keep the tile's current ID / visibility (see "Marketplace Tiles" in docs/reference.md) (…/App.pkl, line …)
 ```
 
-The override generates identical output. An explicit `emitEntrypoints = true` equals the default and prints nothing. Each remaining app moves to `App.pkl` with the `baseline-app` skill; conformance rules K001 and K002 flag every app still on a legacy module. Fix legacy behaviour here only for backward compatibility: `NativeApp.pkl` keeps its own frozen copy of the base-class field list and does not follow `SdkNames.pkl`.
+Deleting the line changes `atlan.yaml`: the toolkit renders the `entrypoints:` block, controlled by `packageId` and `marketplaceCard` (see "Marketplace Tiles" in `docs/reference.md`). An explicit `emitEntrypoints = true` equals the default and prints nothing. Each remaining app moves to `App.pkl` with the `baseline-app` skill; conformance rules K001 and K002 flag every app still on a legacy module. Fix legacy behaviour here only for backward compatibility: `NativeApp.pkl` keeps its own frozen copy of the base-class field list and does not follow `SdkNames.pkl`.
 
 | Module | Status |
 |---|---|
