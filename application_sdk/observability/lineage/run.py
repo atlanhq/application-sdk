@@ -233,6 +233,26 @@ def classify(
     )
 
 
+def _orphans(recorder: RecorderLike, unclaimed: set[str]) -> tuple[int, Counter[str]]:
+    """What was recorded under keys no asset claimed: how many of those keys
+    hold a reason for an asset, and every reason code with its count.
+
+    Only a lost asset reason is a warning: field reasons under a parent the
+    run doesn't hold are counted, since that parent may be out of scope.
+    """
+    asset_keys = 0
+    reasons: Counter[str] = Counter()
+    for key in unclaimed:
+        orphan = recorder.get(key)
+        if orphan is not None:
+            codes = _asset_codes(orphan)
+            asset_keys += bool(codes)
+            reasons.update(codes)
+            # Field reasons are held as counts.
+            reasons.update(orphan.field_missing)
+    return asset_keys, reasons
+
+
 def _usable_assessment(value: object) -> TypeGuard[Assessment]:
     """An Assessment whose verdict and reason are what a row can be built from."""
     if not isinstance(value, Assessment) or not isinstance(value.verdict, Verdict):
@@ -374,18 +394,7 @@ def write_coverage(
             )
             assets_out.write(b"\n")
             rows += 1
-    orphan_reasons: Counter[str] = Counter()
-    # Only a lost asset reason is a warning: field reasons under a parent the
-    # run doesn't hold are counted, since that parent may be out of scope.
-    orphan_asset_keys = 0
-    for key in unclaimed:
-        orphan = recorder.get(key)
-        if orphan is not None:
-            codes = _asset_codes(orphan)
-            orphan_asset_keys += bool(codes)
-            orphan_reasons.update(codes)
-            # Field reasons are held as counts.
-            orphan_reasons.update(orphan.field_missing)
+    orphan_asset_keys, orphan_reasons = _orphans(recorder, unclaimed)
     recorder_error = getattr(recorder, "error", None)
     skipped_calls = getattr(recorder, "skipped_calls", 0) or 0
     unreadable_parts = getattr(recorder, "unreadable_parts", 0) or 0
