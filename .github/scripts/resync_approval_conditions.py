@@ -730,7 +730,7 @@ ACCEPTED_DROPS: dict[str, frozenset[str]] = {
             # FND-5743 (#5349): tests-reusable stopped reading
             # `agent-name-override`, so the canonical tests.yaml dropped the
             # `agent_name_override` dispatch input and its `with:` pass-through.
-            # The input's body lines are in ACCEPTED_LINE_DROPS.
+            # The input's body lines are in ACCEPTED_BODY_DROPS.
             "agent_name_override",
             "agent-name-override",
         }
@@ -759,14 +759,20 @@ ACCEPTED_LINE_DROPS: dict[str, tuple[str, ...]] = {
         # RETIRED_TESTS_JOB_CONDITIONS in conformance.bootstrap.extract.
         "if: >-",
         "!startsWith(github.head_ref, 'bump-version')",
-        # FND-5743 (#5349): the body of the dropped `agent_name_override`
-        # dispatch input (its key is in ACCEPTED_DROPS; its description is
-        # never compared). Whole-line, so a repo that customised one of these
-        # values, or a second input that lost them, is still held.
-        "required: false",
-        'default: ""',
-        "type: string",
     ),
+}
+
+# Body lines of a dropped key from :data:`ACCEPTED_DROPS` that are common
+# elsewhere in the file (other inputs carry the same values). Accepted ONLY
+# when that key is itself among the lost lines: on their own they are an
+# unrelated input's loss, which must still hold the repo. Matched on the whole
+# line like :data:`ACCEPTED_LINE_DROPS`, each excusing one lost line.
+ACCEPTED_BODY_DROPS: dict[str, dict[str, tuple[str, ...]]] = {
+    ".github/workflows/tests.yaml": {
+        # FND-5743 (#5349): the dropped `agent_name_override` dispatch input
+        # (its description is never compared).
+        "agent_name_override": ("required: false", 'default: ""', "type: string"),
+    },
 }
 
 
@@ -780,13 +786,19 @@ def still_lost(path: str, lost: list[str]) -> list[str]:
 
     Each accepted key or line excuses ONE lost line: the canonical template
     carried it once. A second lost line with the same key, or a second copy of
-    the same line, is a repo's own and is still reported. ``lost`` must hold
-    one entry per lost occurrence, as :func:`lost_setting_lines` returns it.
+    the same line, is a repo's own and is still reported. A dropped key's
+    body lines (:data:`ACCEPTED_BODY_DROPS`) are excused only when that key is
+    lost too. ``lost`` must hold one entry per lost occurrence, as
+    :func:`lost_setting_lines` returns it.
     """
     accepted = ACCEPTED_DROPS.get(path, frozenset())
     accepted_lines = Counter(
         _normalise_for(path, x) for x in ACCEPTED_LINE_DROPS.get(path, ())
     )
+    lost_keys = {_setting_key(line) for line in lost}
+    for key, body in ACCEPTED_BODY_DROPS.get(path, {}).items():
+        if key in accepted and key in lost_keys:
+            accepted_lines.update(_normalise_for(path, x) for x in body)
     excused: set[str] = set()
     remaining: list[str] = []
     for line in lost:

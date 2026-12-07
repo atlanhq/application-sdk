@@ -957,6 +957,29 @@ def test_a_second_dropped_input_is_still_held_by_its_key_and_body():
     ]
 
 
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        ("required: false", "required: true"),
+        ('default: ""', 'default: "x"'),
+        ("type: string", "type: boolean"),
+    ],
+)
+def test_a_body_line_lost_without_the_dropped_input_is_still_held(old, new):
+    # A repo that never had `agent_name_override`: another input's body line
+    # changing is its own loss, not part of the retired input.
+    backup = _dispatch_tests_yaml()
+    changed = backup.replace(f"        {old}\n", f"        {new}\n", 1)
+    assert changed != backup
+    assert _lost(backup, changed) == [old]
+
+
+def test_body_drops_are_only_accepted_for_an_accepted_key():
+    assert (
+        set(resync.ACCEPTED_BODY_DROPS[TESTS_YAML]) <= resync.ACCEPTED_DROPS[TESTS_YAML]
+    )
+
+
 def test_a_repo_customised_agent_name_override_default_is_still_held():
     custom = AGENT_NAME_INPUT.replace('default: ""', 'default: "ci-fixed"')
     backup = _dispatch_tests_yaml(custom, AGENT_NAME_PASS_THROUGH)
