@@ -186,7 +186,7 @@ tests = [
     # starlette's TestClient (fastapi.testclient) transport. Apps' tests got it
     # through fastapi[standard]; without it TestClient falls back to httpx with
     # a deprecation warning, which fails a suite run with `-W error`.
-    "httpx2>=2.16.0,<3.0.0",
+    "httpx2>=2.18.0,<3.0.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
     # application_sdk.testing imports these at module top (testing/fixtures.py,
     # preflight.py, e2e/base.py, sdr/base.py; integration/fixtures.py for
     # pytest-asyncio), so the extra that ships those modules declares them
@@ -983,6 +983,7 @@ constraint-dependencies = [
     # red if grouping breaks. A lock-only constraint: the published `tests`
     # extra keeps `pytest<10` for consumer apps.
     "pytest<9.2",
+    "httpx2>=2.18.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
 ]
 
 # packages/conformance is a workspace member, so this uv.lock is the only lock
