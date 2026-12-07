@@ -58,6 +58,7 @@ Notes:
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable
 
 import orjson
 
@@ -162,7 +163,12 @@ def _to_patterns(filter_input: FilterInput, *, exact: bool) -> list[str]:
             if isinstance(parsed, (dict, list)):
                 return _to_patterns(parsed, exact=exact)
         tokens: list[str] = [stripped]
-    elif isinstance(filter_input, (list, tuple, set)):
+    elif isinstance(filter_input, Iterable) and not isinstance(
+        filter_input, (bytes, bytearray)
+    ):
+        # Any iterable, not only list/tuple/set: a frozenset, dict.keys() or
+        # generator stringified as one token would match nothing, silently
+        # emptying an include and disabling an exclude.
         tokens = [str(t).strip() for t in filter_input]
     else:
         tokens = [str(filter_input).strip()]
