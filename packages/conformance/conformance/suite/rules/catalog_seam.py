@@ -81,16 +81,20 @@ RULES: tuple[RuleDefinition, ...] = (
             "* any string containing ``publish-cache``, in any case: a path, a prefix, a\n"
             "  ``.gz`` tarball name, a log message;\n"
             '* ``gold.assets`` as a string, as the identifier ``("gold", "assets")``, or\n'
-            '  split into the bare constants ``"gold"`` and ``"assets"`` in one file\n'
-            "  (``load_table((ns, table))``).\n"
+            '  held in constants (``NS = "gold"``, ``TABLE = "assets"``) and combined\n'
+            '  where used: ``load_table((NS, TABLE))``, ``f"{NS}.{TABLE}"``,\n'
+            '  ``NS + "." + TABLE``.  The two constants alone, never combined, do not fire.\n'
             "\n"
             "And, in any app, on a SQL string reading a connection cache's ``entities``\n"
             "table (``... FROM entities ...``) in a file that imports ``sqlite3`` or\n"
-            "``duckdb``.\n"
+            "``duckdb``, when the table is the cache's: the SQL names a cache column\n"
+            "(``qual_name``, ``order_seq``) or the file names the cache\n"
+            "(``connection-cache``, ``concache``, ``CONNECTION_CACHE_ROOT``).\n"
             "\n"
             "Reads and writes count alike, and so does a scan by type, status or GUID.\n"
-            "Silent on docstrings and comments, writing a connection cache (``CREATE`` /\n"
-            "``INSERT INTO entities``), and JoeStar's own source (any file under\n"
+            "Silent on docstrings and comments, an app's own ``entities`` table, writing\n"
+            "a connection cache (``CREATE`` / ``INSERT INTO`` / ``DELETE FROM entities``),\n"
+            "and JoeStar's own source (any file under the repo root's\n"
             "``packages/joestar/``).\n"
             "\n"
             "Build the run's catalog once with ``joestar.CatalogBuilder`` and resolve\n"
@@ -158,8 +162,9 @@ RULES: tuple[RuleDefinition, ...] = (
             "stamps ``connectorName`` ``sap-ase`` itself).  Never copy an internal into\n"
             "the app.\n"
             "\n"
-            "JoeStar's own source (any file under ``packages/joestar/``) is not\n"
-            "scanned; an app's own folder named ``joestar/`` is scanned.  Attribute access to an internal (``catalog.resolver``) cannot be\n"
+            "JoeStar's own source (any file under the repo root's ``packages/joestar/``)\n"
+            "is not scanned; an app's own folder named ``joestar/``, or a vendored\n"
+            "``vendor/packages/joestar/``, is scanned.  Attribute access to an internal (``catalog.resolver``) cannot be\n"
             "seen statically and is not flagged.\n"
             "\n"
             "``BLOCK``: a new internal import fails the PR.  The fix is always in the\n"
@@ -212,7 +217,7 @@ RULES: tuple[RuleDefinition, ...] = (
             "existence all count.  Reported once per string.  Silent on docstrings and\n"
             'comments, prose that says "connection cache" with a space, a ``.sqlite``\n'
             "path not built from a cache name (scratch files), JoeStar's own source (any\n"
-            "file under ``packages/joestar/``) and tests.\n"
+            "file under the repo root's ``packages/joestar/``) and tests.\n"
             "\n"
             "The cache is being retired: resolve assets through JoeStar\n"
             "(``joestar.CatalogBuilder`` / ``Catalog``), and take connection names or IDs\n"

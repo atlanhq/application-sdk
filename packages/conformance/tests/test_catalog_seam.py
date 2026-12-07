@@ -91,7 +91,20 @@ def test_p071_fires_on_gold_and_assets_held_in_separate_constants() -> None:
         '_ASSETS_TABLE = "assets"\n'
         "assets_tbl = cat.load_table((_ASSETS_NS, _ASSETS_TABLE))\n"
     )
-    assert [f.line for f in _rule(src, "P071")] == [1]
+    assert [f.line for f in _rule(src, "P071")] == [3]
+
+
+def test_p071_fires_on_gold_and_assets_joined_from_constants() -> None:
+    src = (
+        "class Reader:\n"
+        '    ns = "gold"\n'
+        '    table: str = "assets"\n'
+        "    def a(self):\n"
+        '        return cat.load_table(f"{self.ns}.{self.table}")\n'
+        "    def b(self):\n"
+        '        return cat.load_table(self.ns + "." + self.table)\n'
+    )
+    assert [f.line for f in _rule(src, "P071")] == [5, 7]
 
 
 def test_p071_fires_on_gold_assets_in_sql() -> None:
@@ -126,10 +139,39 @@ def test_p071_suppressed_inline() -> None:
     src = (
         "import sqlite3\n"
         "# conformance: ignore[P071] profiler matches its own column statistics\n"
-        'conn.execute("SELECT * FROM entities")\n'
+        'conn.execute("SELECT * FROM entities WHERE qual_name = ?", (qn,))\n'
     )
     fs = _rule(src, "P071")
     assert len(fs) == 1 and fs[0].suppressed
+
+
+def test_p071_fires_on_entities_when_the_file_names_the_cache() -> None:
+    """No cache column in the SQL, but the database opened is the connection cache."""
+    src = (
+        "import sqlite3\n"
+        'conn = sqlite3.connect(f"{CONNECTION_CACHE_ROOT}/{qn}.sqlite")\n'
+        'conn.execute("SELECT name FROM entities")\n'
+    )
+    assert [f.line for f in _rule(src, "P071")] == [3]
+
+
+def test_p071_silent_on_an_apps_own_entities_table() -> None:
+    """An app's own SQLite ``entities`` table is not the connection cache."""
+    src = (
+        "import sqlite3\n"
+        'conn = sqlite3.connect("state.db")\n'
+        'conn.execute("SELECT id, kind FROM entities WHERE kind = ?", (k,))\n'
+    )
+    assert _rule(src, "P071", app_type="system") == []
+
+
+def test_p071_silent_on_deleting_cache_rows() -> None:
+    src = (
+        "import sqlite3\n"
+        'conn.execute("DELETE FROM entities WHERE qual_name LIKE ?", (prefix,))\n'
+        'conn.execute("delete\\n  from entities")\n'
+    )
+    assert _rule(src, "P071") == []
 
 
 def test_p071_silent_on_docstrings_and_comments() -> None:
@@ -148,6 +190,16 @@ def test_p071_silent_on_gold_or_assets_alone() -> None:
     assert (
         _rule('assets_dir = os.path.join(out, "transformed", "assets")\n', "P071") == []
     )
+
+
+def test_p071_silent_on_gold_and_assets_that_never_meet() -> None:
+    src = (
+        'tier = "gold"\n'
+        'output_subdir = "assets"\n'
+        'log.info("tier %s", tier)\n'
+        "path = os.path.join(out, output_subdir)\n"
+    )
+    assert _rule(src, "P071") == []
 
 
 def test_p071_silent_on_other_gold_tables_and_an_apps_own_tables() -> None:
@@ -243,6 +295,13 @@ def test_p072_fires_in_an_app_folder_named_joestar() -> None:
     assert len(_rule(src, "P072", file="src/joestar/interface.py")) == 1
 
 
+def test_vendored_packages_joestar_is_scanned() -> None:
+    """Only the repo root's ``packages/joestar/`` is exempt, not a nested copy of it."""
+    src = "from joestar.snapshot import Snapshot\n"
+    assert len(_rule(src, "P072", file="vendor/packages/joestar/internal.py")) == 1
+    assert _rule(src, "P072", file="./packages/joestar/internal.py") == []
+
+
 def test_p073_fires_in_an_app_folder_named_joestar() -> None:
     src = 'KEY = "connection-cache/x.sqlite"\n'
     assert len(_rule(src, "P073", file="app/joestar/cache.py")) == 1
@@ -293,6 +352,11 @@ def test_p073_silent_on_scratch_sqlite_beside_the_cache() -> None:
 
 def test_p073_fires_on_a_concatenated_prefix() -> None:
     assert len(_rule('p = "connection-cache/" + c\n', "P073")) == 1
+
+
+def test_p073_fires_once_on_a_name_split_across_a_plus() -> None:
+    fs = _rule('key = "connection-" + f"cache/{qn}.sqlite"\n', "P073")
+    assert len(fs) == 1 and fs[0].line == 1
 
 
 def test_p073_fires_on_the_word_in_any_string() -> None:

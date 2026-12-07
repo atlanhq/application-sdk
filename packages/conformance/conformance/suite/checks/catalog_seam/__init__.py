@@ -14,7 +14,7 @@ only through its public interface:
   cache (``connection-cache``, ``concache``), read or not: the cache is being
   retired.
 
-A file under ``packages/joestar/`` is JoeStar itself and is not scanned; an
+A file under the repo root's ``packages/joestar/`` is JoeStar itself and is not scanned; an
 app's own folder named ``joestar/`` is scanned like any other.  The
 shared discovery walk excludes ``tests/`` but not ``vendor/``, so a vendored copy
 of an old cache checker is scanned too.
@@ -52,14 +52,14 @@ _JOESTAR_SOURCE_ROOT = ("packages", "joestar")
 
 
 def _is_joestar_source(file: str) -> bool:
-    """Whether *file* is JoeStar's own source: under ``packages/joestar/`` in the repo that ships it.
+    """Whether *file* (root-relative) is JoeStar's own source: under the repo root's ``packages/joestar/``.
 
-    Only that layout counts.  An app folder that merely happens to be named
-    ``joestar/`` (a vendored copy of JoeStar internals, say) is still scanned,
-    or copying internals into one would bypass P072.
+    Only that layout, anchored at the root, counts.  An app folder that merely
+    happens to be named ``joestar/``, or a vendored ``vendor/packages/joestar/``
+    copy of JoeStar internals, is still scanned, or copying internals into one
+    would bypass P072.
     """
-    parts = PurePosixPath(file.replace("\\", "/")).parts[:-1]
-    return any(parts[i : i + 2] == _JOESTAR_SOURCE_ROOT for i in range(len(parts) - 1))
+    return PurePosixPath(file.replace("\\", "/")).parts[:2] == _JOESTAR_SOURCE_ROOT
 
 
 def scan_text(text: str, file: str, *, app_type: str | None = None) -> list[Finding]:

@@ -3771,15 +3771,20 @@ a connector, on:
 
 * any string containing `publish-cache`, in any case: a path, a prefix, a `.gz` tarball
   name, a log message;
-* `gold.assets` as a string, as the identifier `("gold", "assets")`, or split into the
-  bare constants `"gold"` and `"assets"` in one file (`load_table((ns, table))`).
+* `gold.assets` as a string, as the identifier `("gold", "assets")`, or held in
+  constants (`NS = "gold"`, `TABLE = "assets"`) and combined where used:
+  `load_table((NS, TABLE))`, `f"{NS}.{TABLE}"`, `NS + "." + TABLE`.  The two constants
+  alone, never combined, do not fire.
 
 And, in any app, on a SQL string reading a connection cache's `entities` table (`...
-FROM entities ...`) in a file that imports `sqlite3` or `duckdb`.
+FROM entities ...`) in a file that imports `sqlite3` or `duckdb`, when the table is the
+cache's: the SQL names a cache column (`qual_name`, `order_seq`) or the file names the
+cache (`connection-cache`, `concache`, `CONNECTION_CACHE_ROOT`).
 
 Reads and writes count alike, and so does a scan by type, status or GUID. Silent on
-docstrings and comments, writing a connection cache (`CREATE` / `INSERT INTO entities`),
-and JoeStar's own source (any file under `packages/joestar/`).
+docstrings and comments, an app's own `entities` table, writing a connection cache
+(`CREATE` / `INSERT INTO` / `DELETE FROM entities`), and JoeStar's own source (any file
+under the repo root's `packages/joestar/`).
 
 Build the run's catalog once with `joestar.CatalogBuilder` and resolve through the
 returned `Catalog`; a placeholder for a miss comes from
@@ -3832,9 +3837,10 @@ JoeStar logic (the connector alias table), the logic belongs behind the public i
 as a proper argument (`joestar.partials.create_partial(..., connector="sybase")` stamps
 `connectorName` `sap-ase` itself).  Never copy an internal into the app.
 
-JoeStar's own source (any file under `packages/joestar/`) is not scanned; an app's own
-folder named `joestar/` is scanned.  Attribute access to an internal
-(`catalog.resolver`) cannot be seen statically and is not flagged.
+JoeStar's own source (any file under the repo root's `packages/joestar/`) is not
+scanned; an app's own folder named `joestar/`, or a vendored `vendor/packages/joestar/`,
+is scanned.  Attribute access to an internal (`catalog.resolver`) cannot be seen
+statically and is not flagged.
 
 `BLOCK`: a new internal import fails the PR.  The fix is always in the app: import from
 `joestar`, or ask JoeStar for a proper public argument.
@@ -3875,7 +3881,8 @@ or f-string (static parts, joined by `+`) that:
 No reader import is needed: listing keys, building keys and checking existence all
 count.  Reported once per string.  Silent on docstrings and comments, prose that says
 "connection cache" with a space, a `.sqlite` path not built from a cache name (scratch
-files), JoeStar's own source (any file under `packages/joestar/`) and tests.
+files), JoeStar's own source (any file under the repo root's `packages/joestar/`) and
+tests.
 
 The cache is being retired: resolve assets through JoeStar (`joestar.CatalogBuilder` /
 `Catalog`), and take connection names or IDs from the app's own configuration or inputs,
