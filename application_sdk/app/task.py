@@ -3,9 +3,9 @@
 Tasks are operations with external side effects that need to be
 executed as Temporal activities for durability and retry support.
 
-Like Apps, Tasks follow the single-dataclass contract pattern:
-- One Input dataclass parameter (extending Input base class)
-- One Output dataclass return value (extending Output base class)
+Like Apps, Tasks follow the single-model contract pattern:
+- One Input parameter (a pydantic model extending the Input base class)
+- One Output return value (a pydantic model extending the Output base class)
 
 This ensures type safety, proper serialization, and backwards compatibility.
 
@@ -15,7 +15,6 @@ Tasks support heartbeating for long-running operations:
 - If heartbeats stop, Temporal restarts the activity (default: after 60s)
 """
 
-import inspect
 import math
 import re
 import warnings
@@ -28,11 +27,11 @@ from typing import (
     NoReturn,
     TypeVar,
     cast,
-    get_type_hints,
     overload,
 )
 
 from application_sdk import _deprecation
+from application_sdk.app._signature_validation import validate_contract_signature
 from application_sdk.common._env import env_int
 from application_sdk.contracts.base import Input, Output
 from application_sdk.errors import _legacy_codes
@@ -260,10 +259,10 @@ class TaskMetadata:
     """The original function/method."""
 
     input_type: type[Input]
-    """The Input dataclass type for this task."""
+    """The Input model type for this task."""
 
     output_type: type[Output]
-    """The Output dataclass type for this task."""
+    """The Output model type for this task."""
 
     app_name: str = ""
     """Parent app name (set by @app decorator)."""
@@ -375,94 +374,19 @@ def _validate_task_signature(
 ) -> tuple[type[Input], type[Output]]:
     """Validate and extract Input/Output types from a task method.
 
-    Tasks must follow the single-dataclass contract pattern:
-    - Exactly one parameter (besides self) extending Input
-    - Return type extending Output
-
-    Args:
-        fn: The task function to validate.
-
-    Returns:
-        Tuple of (input_type, output_type).
+    Thin caller of :func:`~application_sdk.app._signature_validation.validate_contract_signature`,
+    the single-model contract check shared with ``@entrypoint``.
 
     Raises:
-        TaskDeclarationError: If the signature is invalid.
+        TaskDeclarationError: If the method is not ``async def`` or the
+            signature is invalid.
     """
-    # Get function name safely (Callable doesn't guarantee __name__)
-    fn_name = getattr(fn, "__name__", repr(fn))
-
-    # Get function signature
-    sig = inspect.signature(fn)
-    params = list(sig.parameters.values())
-
-    # Remove 'self' parameter if present (method)
-    if params and params[0].name == "self":
-        params = params[1:]
-
-    # Must have exactly one parameter
-    if len(params) != 1:
-        raise TaskDeclarationError(
-            message=f"Task '{fn_name}' must have exactly one parameter (extending Input), "
-            f"got {len(params)} parameters. "
-            f"Wrap multiple values in a single Input dataclass."
-        )
-
-    # Get type hints.
-    # get_type_hints() resolves string annotations (from 'from __future__ import
-    # annotations' or explicit string literals) using the function's module globals.
-    # Fall back to fn.__annotations__ directly when that resolution fails — this
-    # handles the common case where Input/Output types are locally-scoped (e.g. inside
-    # a test function) and were never string-ified because 'from __future__' was NOT
-    # used; in that case __annotations__ already holds the real type objects.
-    # If the annotations are strings that cannot be resolved, raise a clear error.
-    try:
-        hints = get_type_hints(fn)
-    except NameError:
-        raw: dict[str, Any] = getattr(fn, "__annotations__", {})
-        unresolvable = [k for k, v in raw.items() if isinstance(v, str)]
-        if unresolvable:
-            raise UnresolvableTaskAnnotationsError(
-                message=(
-                    f"Task '{fn_name}' has unresolvable annotations for {unresolvable}. "
-                    "This usually happens when 'from __future__ import annotations' is "
-                    "used alongside Input/Output types that are not defined at module "
-                    "level. Move the type definitions to module scope (before the App "
-                    "class) or remove 'from __future__ import annotations'."
-                ),
-            ) from None
-        hints = raw
-
-    # Validate input type
-    param = params[0]
-    input_type = hints.get(param.name)
-    if input_type is None:
-        raise TaskDeclarationError(
-            message=f"Task '{fn_name}' parameter '{param.name}' must have a type annotation "
-            f"extending Input."
-        )
-
-    # Check input extends Input base class
-    if not (isinstance(input_type, type) and issubclass(input_type, Input)):
-        raise TaskDeclarationError(
-            message=f"Task '{fn_name}' parameter '{param.name}' must extend Input base class, "
-            f"got {input_type}. Define a dataclass that extends Input."
-        )
-
-    # Validate return type
-    output_type = hints.get("return")
-    if output_type is None:
-        raise TaskDeclarationError(
-            message=f"Task '{fn_name}' must have a return type annotation extending Output."
-        )
-
-    # Check output extends Output base class
-    if not (isinstance(output_type, type) and issubclass(output_type, Output)):
-        raise TaskDeclarationError(
-            message=f"Task '{fn_name}' return type must extend Output base class, "
-            f"got {output_type}. Define a dataclass that extends Output."
-        )
-
-    return input_type, output_type
+    return validate_contract_signature(
+        fn,
+        kind="Task",
+        declaration_error=TaskDeclarationError,
+        unresolvable_error=UnresolvableTaskAnnotationsError,
+    )
 
 
 def _warn_retry_overrides_ignored(task_name: str | None, overrides: list[str]) -> None:
@@ -538,9 +462,9 @@ def task(
 ) -> F | Callable[[F], F]:
     """Decorator to mark a method as a task (Temporal activity).
 
-    Tasks follow the single-dataclass contract pattern (like Apps):
-    - Exactly one Input parameter (dataclass extending Input)
-    - Exactly one Output return type (dataclass extending Output)
+    Tasks follow the single-model contract pattern (like Apps):
+    - Exactly one Input parameter (a pydantic model extending Input)
+    - Exactly one Output return type (a pydantic model extending Output)
 
     This ensures type safety, proper serialization, and backwards compatibility.
 
@@ -560,12 +484,10 @@ def task(
 
     Example::
 
-        @dataclass
         class FetchInput(Input):
             endpoint: str
             timeout: int = 30
 
-        @dataclass
         class FetchOutput(Output):
             data: dict[str, Any]
             status_code: int
@@ -754,7 +676,7 @@ def task(
     # Only touched when the author declared one of the two, which keeps the
     # `application_sdk.execution` import out of the SDK's own import-time
     # decorations in `app/base.py` — see _validate_watchdog_declaration.
-    resolved_watchdog: "ProgressWatchdogMode | None" = None
+    resolved_watchdog: ProgressWatchdogMode | None = None
     resolved_no_progress: float | None = None
     if progress_watchdog is not None or max_no_progress_seconds is not None:
         resolved_watchdog, resolved_no_progress = _validate_watchdog_declaration(

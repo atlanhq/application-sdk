@@ -75,7 +75,7 @@ import argparse
 import json
 import os
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -83,8 +83,9 @@ from typing import Any
 # `.github/scripts` (on the path as the working directory of `python -m`, and
 # in both reviewer checkouts of connector-reviewer-reusable.yaml).
 import _gha
+from reviewer_core.llm import Client, register_secret
 
-from . import gate, report, trace
+from . import gate, report
 from .config import load_config, validate
 from .event import FORK_REFUSAL, addressed, decide, is_fork
 from .finalize import (
@@ -95,7 +96,7 @@ from .finalize import (
     progress_with_head,
 )
 from .github import GitHub, GitHubError
-from .llm import Client, register_secret
+from .identity import IDENTITY, trace
 from .lock import BUSY_NOTE, WORKFLOW_FILE, older_active_run
 from .principles import (
     PrinciplesError,
@@ -160,6 +161,12 @@ def main(argv: list[str] | None = None) -> int:
         "--verify-budget",
         action="store_true",
         help="give the verify call its opt-in output budget (agent.verify_max_tokens_opt_in)",
+    )
+    r.add_argument(
+        "--large-files",
+        action="store_true",
+        help="read files over the per-file line limit, in parts, up to "
+        "select.LARGE_FILES_MAX_CHANGED_LINES (opt-in, this run only)",
     )
     r.add_argument("--dry-run", action="store_true")
     r.add_argument(
@@ -268,7 +275,7 @@ def main(argv: list[str] | None = None) -> int:
 
     # First thing with a key in reach: an error raised before a client exists is
     # masked too.
-    register_secret(os.environ.get("CONNECTOR_REVIEWER_GATEWAY_KEY", ""))
+    register_secret(os.environ.get(IDENTITY.gateway_key_env, ""))
     root = Path(args.root).resolve()
     cfg_dir = Path(args.config_dir).resolve() if args.config_dir else SHIPPED_CONFIG_DIR
     cfg = load_config(cfg_dir)
@@ -304,10 +311,12 @@ def main(argv: list[str] | None = None) -> int:
         waiving = d if d.waive else None
         args.pr, args.force, comment_id = d.pr, args.force or d.force, d.comment_id
         args.verify_budget = args.verify_budget or d.verify_budget
+        args.large_files = args.large_files or d.large_files
         trace.line(
             f"trigger: {args.event_name} on PR #{d.pr} by @{d.actor or '?'}"
             + (" (force)" if d.force else "")
             + (" (verify-budget)" if d.verify_budget else "")
+            + (" (large-files)" if d.large_files else "")
         )
     if not args.pr:
         ap.error("--pr or --event-name is required")
@@ -343,7 +352,7 @@ def main(argv: list[str] | None = None) -> int:
             args.pr,
             own_run,
             jobs_of=gh.run_jobs,
-            now=datetime.now(timezone.utc),
+            now=datetime.now(UTC),
         )
         if busy:
             print(
@@ -358,6 +367,7 @@ def main(argv: list[str] | None = None) -> int:
 
     def client_factory(ledger):
         client = Client(
+            identity=IDENTITY,
             model=cfg.model,
             price=cfg.price,
             ledger=ledger,
@@ -386,6 +396,7 @@ def main(argv: list[str] | None = None) -> int:
             args.pr,
             waiving.waive_reason,
             actor=waiving.actor,
+            actor_id=waiving.actor_id,
             post=live,
             run_url=run_url,
         )
@@ -467,6 +478,7 @@ def main(argv: list[str] | None = None) -> int:
             client_factory=client_factory,
             force=args.force,
             verify_budget=args.verify_budget,
+            large_files=args.large_files,
             post=live,
             run_url=run_url,
             on_pending=record_head,

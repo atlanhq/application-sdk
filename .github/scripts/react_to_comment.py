@@ -44,7 +44,8 @@ import re
 import subprocess
 import sys
 import time
-from typing import Callable, Protocol
+from collections.abc import Callable
+from typing import Protocol
 
 
 class Runner(Protocol):

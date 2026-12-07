@@ -333,31 +333,85 @@ Name it in the report rather than working around it.
 **Record every repo in the final candidate list verbatim.** The Phase C coverage table must
 account for every entry, even ones that turn out to have no SDK usage at all.
 
-### Shallow-clone the candidates
+### Resolve a clone for every candidate (peer first, `/tmp` fallback)
 
-Clone every candidate once, up front. Phases B and E read from these clones.
+Phase B reads from a local clone of each candidate. Reuse the developer's own clone when
+there is one; clone into `/tmp` only for the rest. Phase E never uses these clones: it
+makes its own throwaway clone per repo (E3).
+
+A **peer** is a directory next to the application-sdk checkout: `<parent>/<repo>`, where
+`<parent>` is the directory that holds application-sdk. Find it from the **main checkout**,
+never from the current directory: sessions usually run in a worktree at
+`application-sdk/.claude/worktrees/<name>`, whose parent is the wrong directory.
 
 ```bash
-rm -rf /tmp/audit-clones && mkdir -p /tmp/audit-clones && : > /tmp/audit-clone-fail.txt
+SDK_DIR=$(dirname "$(git rev-parse --path-format=absolute --git-common-dir)")
+export PEER_DIR=$(dirname "$SDK_DIR")
+rm -rf /tmp/audit-clones && mkdir -p /tmp/audit-clones
+: > /tmp/audit-clone-fail.txt && : > /tmp/audit-clone-paths.tsv
 xargs -P 12 -n 1 sh -c '
-  r="$1"; d="/tmp/audit-clones/${r#atlanhq/}"
-  GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 --filter=blob:limit=200k \
-      --no-checkout "https://github.com/$r.git" "$d" 2>/dev/null \
-    || echo "$r" >> /tmp/audit-clone-fail.txt
+  r="$1"; name="${r#atlanhq/}"; p="$PEER_DIR/$name"; d="/tmp/audit-clones/$name"
+  lname=$(printf %s "$name" | tr "[:upper:]" "[:lower:]")
+  if [ -e "$p/.git" ]; then
+    url=$(git -C "$p" remote get-url origin 2>/dev/null | tr "[:upper:]" "[:lower:]")
+    case "$url" in
+      https://github.com/atlanhq/"$lname"|https://github.com/atlanhq/"$lname".git|\
+      git@github.com:atlanhq/"$lname"|git@github.com:atlanhq/"$lname".git|\
+      ssh://git@github.com/atlanhq/"$lname"|ssh://git@github.com/atlanhq/"$lname".git)
+        br=$(GIT_TERMINAL_PROMPT=0 git -C "$p" ls-remote --symref origin HEAD 2>/dev/null \
+             | awk "\$1==\"ref:\" {sub(\"refs/heads/\", \"\", \$2); print \$2}")
+        ref="refs/remotes/origin/$br"
+        if [ -n "$br" ] \
+           && GIT_TERMINAL_PROMPT=0 git -C "$p" fetch --quiet --no-tags --no-write-fetch-head \
+                origin "+refs/heads/$br:$ref" 2>/dev/null \
+           && git -C "$p" rev-parse -q --verify "$ref^{commit}" >/dev/null; then
+          printf "%s\t%s\t%s\t%s\n" "$r" "$p" peer "$ref" >> /tmp/audit-clone-paths.tsv
+          exit 0
+        fi ;;
+    esac
+  fi
+  if GIT_TERMINAL_PROMPT=0 git clone -q --depth 1 --filter=blob:limit=200k \
+       --no-checkout "https://github.com/$r.git" "$d" 2>/dev/null; then
+    printf "%s\t%s\t%s\t%s\n" "$r" "$d" tmp-clone HEAD >> /tmp/audit-clone-paths.tsv
+  else
+    echo "$r" >> /tmp/audit-clone-fail.txt
+  fi
 ' _ < /tmp/audit-repos.txt
-wc -l < /tmp/audit-clone-fail.txt
+awk -F'\t' '{n[$3]++} END {printf "peer: %d  tmp-clone: %d  ", n["peer"], n["tmp-clone"]}' \
+    /tmp/audit-clone-paths.tsv
+echo "failed: $(wc -l < /tmp/audit-clone-fail.txt | tr -d ' ')"
 ```
 
-- **Every run starts from fresh clones.** `rm -rf` the directory first; never reuse a clone
-  from an earlier run. A leftover clone is frozen at its old `HEAD`, so usage added since then
-  would be reported as `analyzed-no-usage`. Re-cloning 120 shallow, blob-filtered repos takes
-  about a minute.
+`/tmp/audit-clone-paths.tsv` has one row per resolved repo: `repo`, `path`, `source`
+(`peer` or `tmp-clone`) and `ref`. Every later read of a repo looks up its row and reads
+`git -C <path> … <ref>`. Nothing reads `/tmp/audit-clones/<repo>` directly, and nothing reads
+a peer's `HEAD` or working tree. Keep the three counts for the run summary (Phase C).
 
+- **A peer must be the right repo.** `<parent>/<repo>` must be a repository root whose
+  `origin` is `atlanhq/<repo>` over HTTPS or SSH. Anything else, such as a fork, a
+  same-named repo from another org, or a plain directory, counts as not found and the repo
+  is cloned into `/tmp`.
+- **Fetch, never pull.** The only change made to a peer is the fetch, which updates the one
+  remote-tracking ref `refs/remotes/origin/<default-branch>`. Never check out, reset, pull,
+  stash, or create a branch in a peer: developers work in worktrees inside those clones.
+  The explicit refspec updates that ref even in a clone made with `--single-branch` for
+  another branch.
+- **Read the remote's default branch.** `ls-remote --symref origin HEAD` gives the branch a
+  fresh clone would check out, usually `main`. Reading `origin/<that branch>` after the fetch
+  gives the same tree a fresh clone's `HEAD` does.
+- **An unfetched peer is never trusted.** If the `ls-remote` or the fetch fails (an SSH
+  `origin` this environment cannot authenticate, a held lock, no network), the repo falls
+  back to a `/tmp` clone. A stale peer ref would report usage added since the developer's
+  last fetch as `analyzed-no-usage`.
+- **`rm -rf` touches only `/tmp/audit-clones`.** Every run starts the fallback directory
+  fresh, because a leftover `/tmp` clone is frozen at its old `HEAD`. Never delete, move or
+  clean a peer clone.
 - Clone over **HTTPS** with `GIT_TERMINAL_PROMPT=0`. `git@github.com:` clones have
   failed on every repo in this environment: the agent's SSH key signs commits but is not
   accepted for clone.
-- `--no-checkout` plus `--filter=blob:limit=200k` keeps all 120 clones to a few hundred MB.
-  Read files with `git grep … HEAD` and `git show HEAD:<path>`.
+- `--no-checkout` plus `--filter=blob:limit=200k` keeps the `/tmp` clones to a few hundred MB.
+  A peer may itself be shallow or partial: the fetch still works, and `git grep` on the ref
+  fetches missing blobs from `origin` on demand.
 - **Check `/tmp/audit-clone-fail.txt` before trusting any result.** A repo that failed to
   clone gets status `analyzed-error`. It is never `analyzed-no-usage`: a 100% clone-failure
   rate looks exactly like "no consumers".
@@ -446,23 +500,30 @@ Apply the gate decisions from Phase 0b after calling `compatible_majors`.
 
 ### Step 2 — Anchor check (local `git grep` on the Phase A clone)
 
+Look up the repo's `path` and `ref` in `/tmp/audit-clone-paths.tsv`. `ref` is
+`refs/remotes/origin/<default-branch>` for a peer and `HEAD` for a `/tmp` clone:
+
 ```bash
-git -C /tmp/audit-clones/<repo> grep -I -l -P '<anchor>' HEAD
+IFS="$(printf '\t')" read -r _ clone _ ref \
+  < <(awk -F'\t' -v r="atlanhq/<repo>" '$1 == r' /tmp/audit-clone-paths.tsv)
+git -C "$clone" grep -I -l -P '<anchor>' "$ref"
 ```
 
 Run this for each anchor pattern in the spec. Use the clone, not `gh search code --repo`,
-which misses connector repos (see Phase A). If all anchors return no files → status
-`analyzed-no-usage`. If the repo is in `/tmp/audit-clone-fail.txt` → status
-`analyzed-error`. Never silently drop.
+which misses connector repos (see Phase A). `git grep` exits 0 on a match, 1 on no match,
+and anything else on an error (for example, a partial peer that cannot fetch a missing
+blob): an error → status `analyzed-error`, never `analyzed-no-usage`. If all anchors return
+no files → status `analyzed-no-usage`. If the repo is in `/tmp/audit-clone-fail.txt` (it
+has no row in the map) → status `analyzed-error`. Never silently drop.
 
 ### Step 3 — Read anchored files
 
-Each anchor hit is printed as `HEAD:<path>`. Read the file from the clone, so no API call is
-needed. The clone holds the whole tree at `HEAD`, so cross-file analysis (e.g. subclass
-tracing) works too:
+Each anchor hit is printed as `<ref>:<file>`. Read the file from the clone at the same
+`ref`, so no API call is needed. The clone holds the whole tree at `ref`, so cross-file
+analysis (e.g. subclass tracing) works too:
 
 ```bash
-git -C /tmp/audit-clones/<repo> show HEAD:<path> > /tmp/audit-file.py
+git -C "$clone" show "${ref}:<file>" > /tmp/audit-file.py
 ```
 
 ### Step 4 — Run checks
@@ -485,7 +546,7 @@ Record every hit as an extended record:
 ```
 
 For checks with `require_anchor: false`, run the patterns against every Python file in the
-clone: `git -C /tmp/audit-clones/<repo> grep -n -P '<pattern>' HEAD -- '*.py'`.
+clone: `git -C "$clone" grep -n -P '<pattern>' "$ref" -- '*.py'`.
 
 ### Step 4b — Triage each finding
 
@@ -553,7 +614,8 @@ Write the report to the path specified by `--report` (or the default slug-based 
 
 **Audit date:** <ISO date>
 **Target SDK release:** <spec.target_release>
-**Audited by:** connector-pulse `repos.json` (N repos) + shallow clone and `git grep` per repo
+**Audited by:** connector-pulse `repos.json` (N repos) + `git grep` per repo
+**Clone sources:** N peer clones (fetched `origin/<default-branch>`) · N `/tmp` clones · N failed
 
 ---
 
@@ -646,7 +708,8 @@ A `no` answer continues to Phase D (or exits).
 
 After writing the report, always print to chat:
 
-1. The executive summary table.
+1. The executive summary table, then the clone-source counts: peer clones, `/tmp` clones,
+   failed.
 2. The Action summary table (only confirmed/needs-review repos).
 3. The top 3–5 highest-impact **confirmed** hits (definite-break first, then silent-break,
    then review), with file:line and recommendation inline.
@@ -714,6 +777,10 @@ git checkout -b sdk-audit/<spec-slug> origin/<default_branch>
 
 Depth 50 (not 1) — cheap on disk; gives reviewers blame context. If the local directory
 already exists (prior interrupted run), delete and re-clone — E2 already gates the remote.
+
+Always make this throwaway clone, even when Phase A used a peer clone for the repo. Phase E
+creates a branch and commits, and it must never do either in the developer's own checkout:
+no branch, worktree or commit is ever added to a peer clone.
 
 ### E4 — Per-repo generate fixes
 

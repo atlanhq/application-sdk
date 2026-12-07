@@ -38,8 +38,8 @@ from __future__ import annotations
 import asyncio
 import time
 import warnings
-from collections.abc import Awaitable, Callable, Iterable, Iterator
-from datetime import datetime, timedelta, timezone
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
+from datetime import UTC, datetime, timedelta
 from typing import TYPE_CHECKING, Any, NamedTuple
 
 import orjson
@@ -57,6 +57,11 @@ from application_sdk.infrastructure.credential_vault import (
 from application_sdk.infrastructure.secrets import SecretNotFoundError
 
 with workflow.unsafe.imports_passed_through():
+    from application_sdk.common.published_workflows import (
+        OtherPublishedWorkflows,
+        WorkflowListContractError,
+        other_published_workflows,
+    )
     from application_sdk.constants import (
         APP_ID,
         APPLICATION_VERSION,
@@ -192,6 +197,7 @@ with workflow.unsafe.imports_passed_through():
     from application_sdk.handler._warmup import (
         WARMUP_PROBE_TIMEOUT_DEFAULT_SECONDS,
         WARMUP_TERMINAL_CATEGORIES,
+        _abandon,
         bounded_warmup_probe,
         warmup_progress_line,
         warmup_unavailable_error,
@@ -617,6 +623,7 @@ def _prebuilt_credential_ref(input_data: object) -> CredentialRef | None:
 
 
 if TYPE_CHECKING:
+    from application_sdk.app.base import App
     from application_sdk.execution._temporal.preflight_transport import (
         PreflightTransport,
     )
@@ -1248,13 +1255,15 @@ def coerce_gate_mode(declared: object) -> PreflightGateMode:
     return PreflightGateMode.SOFT
 
 
-def resolve_gate_mode(app_cls: type | None) -> PreflightGateMode:
+def resolve_gate_mode(app_cls: type[App] | None) -> PreflightGateMode:
     """One app's gate posture, from its class alone.
 
     There is no deploy-time override: the worker bakes this into the activity
     and the workflow reads the same attribute, so the two frames cannot disagree.
     """
-    return coerce_gate_mode(getattr(app_cls, "preflight_gate_mode", None))
+    if app_cls is None:
+        return PreflightGateMode.SOFT
+    return coerce_gate_mode(app_cls.preflight_gate_mode)
 
 
 def gate_retry_policy(attempts: int | str | None) -> RetryPolicy:
@@ -1436,6 +1445,80 @@ def _unidentifiable_connection(snapshot: dict[str, Any]) -> PreflightOutput | No
     )
 
 
+ONE_WORKFLOW_CHECK_NAME = "one_workflow_per_connection"
+
+
+def _duplicate_workflow_error(
+    others: OtherPublishedWorkflows, slug: str | None, ae_app_name: str
+) -> AppError | None:
+    """Why the walk's answer blocks the run, or ``None`` when it may proceed.
+
+    The engine stamps the slug on every run it dispatches, so a run without one
+    (local or manual) is no published workflow and any match is another one.
+    The walk reads the whole list unless it finds two, so ``slugs`` holds every
+    match short of that.
+    """
+    if others.has_overlap if slug else others.slugs:
+        return PreconditionError(
+            message=(
+                "Another workflow of this app is published on this connection "
+                f"({', '.join(others.slugs)}). They share the connection's saved "
+                "state and corrupt it when they run together. Keep one and delete "
+                "the others."
+            ),
+            resource="workflow",
+        )
+    if not others.complete:
+        # The walk stops early only on an overlap, so a partial list with none
+        # is an answer this gate cannot read as "no others".
+        return WorkflowListContractError(
+            message=(
+                "The workflow list was not read to the end, so the check for "
+                "another workflow cannot be trusted"
+            ),
+            invariant="a no-overlap answer reads the whole list",
+        )
+    if slug and others.self_seen and not others.self_matched:
+        # This run's workflow is published, so a complete walk should match it.
+        # One that does not cannot recognise this app's workflows (the engine's
+        # record shape changed, or the app name or connection is wrong), and
+        # its "no overlap" would let every duplicate through. A workflow with
+        # no published version (a test run of a draft) is not on the list, so
+        # only a real match blocks it, as for a run without a slug.
+        return WorkflowListContractError(
+            message=(
+                f"The automation engine lists this run's own workflow ({slug}) "
+                f"as published but not as a workflow of {ae_app_name} on this "
+                "connection, so the check for another one cannot be trusted"
+            ),
+            invariant="a published workflow's own run matches it on the list",
+        )
+    return None
+
+
+def _one_workflow_block(error: AppError) -> PreflightOutput:
+    """The block verdict for ``App.one_workflow_per_connection``.
+
+    Carries either the duplicate finding (:class:`PreconditionError`) or the
+    failure to look (:class:`DependencyUnavailableError`) as the one failed
+    check, the same shape :func:`_unidentifiable_connection` returns.
+    """
+    details = error.to_failure_details()
+    return PreflightOutput(
+        status=PreflightStatus.NOT_READY,
+        checks=[
+            PreflightCheck(
+                name=ONE_WORKFLOW_CHECK_NAME,
+                passed=False,
+                message=details.message,
+                error=details,
+            )
+        ],
+        message=details.message,
+        error=details,
+    )
+
+
 def _build_block_error(
     result: PreflightOutput, app_name: str, attempt: int
 ) -> ApplicationError:
@@ -1482,7 +1565,7 @@ def _plumbing_error(
     serialised, which is why ``details[0]`` is built here and never left empty.
     ``status`` is ``None``: no verdict was reached and the run proceeds.
     """
-    from application_sdk.execution._temporal.activities import (  # noqa: PLC0415 — avoid import cycle at module load
+    from application_sdk.execution._temporal._failure_wire import (  # noqa: PLC0415 — keeps the gate's import list light at worker boot
         _to_application_error,
     )
     from application_sdk.execution.errors import ApplicationError  # noqa: PLC0415
@@ -1623,13 +1706,13 @@ def _attempt_is_live(beats: _Beats | None = None) -> bool:
     ):
         return True
     if started_time.tzinfo is None:
-        started_time = started_time.replace(tzinfo=timezone.utc)
+        started_time = started_time.replace(tzinfo=UTC)
     deadline = (
         started_time
         + start_to_close
         + timedelta(seconds=GATE_LIVENESS_CLOCK_GRACE_SECONDS)
     )
-    return datetime.now(timezone.utc) < deadline
+    return datetime.now(UTC) < deadline
 
 
 def _deprecated_fail_open_leaf(exc: BaseException) -> AppError | None:
@@ -1646,17 +1729,20 @@ def _deprecated_fail_open_leaf(exc: BaseException) -> AppError | None:
 
 
 def _warn_deprecated_fail_open(app_name: str, leaf: str, code: str) -> None:
-    message = (
-        f"{app_name}: preflight_check raised {leaf} ({code}). Raising this category "
-        "is deprecated; raise a retryable SourceUnavailableError "
-        "leaf instead, which the gate reports as an unverifiable source and a "
-        "hard gate retries, blocking only if it persists to the final attempt. "
-        "Its fail-open treatment is removed in "
-        f"v{DEPRECATED_FAIL_OPEN_REMOVED_IN}: from then this raise "
-        "is reported as an unverifiable source; it never blocks a hard gate."
+    # The literal must match DEPRECATED_FAIL_OPEN_REMOVED_IN: conformance
+    # B002/B003 read a removal version only from a literal argument.
+    message = _deprecation.warn_deprecated(
+        "Raising a fail-open category from preflight_check",
+        "a retryable SourceUnavailableError leaf",
+        "3.40.0",
+        note=f"{app_name}: preflight_check raised {leaf} ({code}). The gate "
+        "reports that leaf as an unverifiable source, and a hard gate retries, "
+        "blocking only if it persists to the final attempt. "
+        "The fail-open treatment is removed in v3.40.0: from then this raise "
+        "is reported as an unverifiable source; it never blocks a hard gate",
+        stacklevel=2,
     )
-    warnings.warn(message, DeprecationWarning, stacklevel=2)
-    logger.warning(message)
+    logger.warning("%s", message)
 
 
 def _is_definitive_credential_absence(exc: BaseException) -> bool:
@@ -2122,6 +2208,7 @@ def build_preflight_gate_activity(
     budget_seconds: float = GATE_TIMEOUT_DEFAULT_SECONDS,
     attempts: int = GATE_ATTEMPTS_DEFAULT,
     verify_storage: bool = False,
+    one_workflow_per_connection: Mapping[str, str] | None = None,
     enforce: bool | None = None,
 ) -> Callable[..., Awaitable[Any]]:
     """Build the injected preflight-gate activity (``{app}:preflight``).
@@ -2136,6 +2223,13 @@ def build_preflight_gate_activity(
     ``verify_storage`` is the per-app opt-in (``App.preflight_verify_storage``)
     to also probe the run's artifact object store(s) after the handler's source
     verdict — see :func:`_append_storage_checks`.
+
+    ``one_workflow_per_connection`` is ``App.one_workflow_per_connection``: the
+    entrypoints that refuse a second published workflow of the same app on the
+    run's connection, mapped to the automation engine's name for the app. Unlike
+    ``mode`` it blocks in every posture, and a failed look at the engine blocks
+    on the final attempt instead of failing open: the check guards the
+    connection's saved state from corruption, not the source's readiness.
 
     Registered unconditionally by the worker (independent of the SDR opt-out)
     because the gate is mandatory. Binds the same per-invocation handler context
@@ -2368,6 +2462,86 @@ def build_preflight_gate_activity(
 
         started = time.monotonic()
         budget = _effective_budget(budget_seconds)
+
+        async def _refuse_duplicate_workflow() -> None:
+            """Block when another workflow of this app is published on the connection.
+
+            Only for an entrypoint the app opted in, on a run that names a
+            connection, off a self-deployed runtime (the automation engine is
+            unreachable there). Blocks in every mode, like an unidentifiable
+            connection. A failed look is retried and, on the final attempt,
+            blocks too rather than failing open: two workflows saving the same
+            state corrupt it, so "could not check" must not read as "no
+            duplicates".
+            """
+            ae_app_name = (one_workflow_per_connection or {}).get(
+                input.entrypoint or ""
+            )
+            if not ae_app_name:
+                return
+            qualified_name = raw_connection_qualified_name(input.extraction_snapshot)
+            if not qualified_name:
+                return
+            infra = get_infrastructure()
+            if infra is not None and not infra.single_store:
+                logger.debug(
+                    "one_workflow_per_connection skipped: self-deployed runtime "
+                    "app_name=%s entrypoint=%s",
+                    app_name,
+                    entry,
+                )
+                return
+            error: AppError
+            slug = input.workflow_slug or None
+            try:
+                # Half the budget at most: a walk that outlives the activity's
+                # start-to-close ends the frame, which soft mode fails open. The
+                # walk has no deadline of its own, so this is its only bound. A
+                # "no overlap" answer costs two full reads of the list; an app
+                # that lowers the budget far below the 150s default can block
+                # large tenants on a timed-out look.
+                others = await asyncio.wait_for(
+                    other_published_workflows(
+                        qualified_name,
+                        ae_app_name,
+                        exclude_slug=slug,
+                    ),
+                    timeout=budget / 2,
+                )
+            except (DependencyUnavailableError, TimeoutError) as e:
+                if not _is_final_attempt(attempts):
+                    raise _plumbing_error(e, app_name, _current_attempt()) from e
+                error = DependencyUnavailableError(
+                    message=(
+                        "Could not check whether another workflow of this app is "
+                        "published on this connection, so the run cannot start "
+                        "safely. Try again."
+                    ),
+                    service="automation_engine",
+                    cause=e,
+                )
+            except WorkflowListContractError as e:
+                # The engine answered in a form the walk cannot trust. Retrying
+                # gets the same answer, so block now, on any attempt.
+                error = e
+            else:
+                found = _duplicate_workflow_error(others, slug, ae_app_name)
+                if found is None:
+                    return
+                error = found
+            verdict = _one_workflow_block(error)
+            block_error = _build_block_error(verdict, app_name, _current_attempt())
+            _emit_outcome(
+                PreflightRowOutcome.BLOCKED,
+                block_error.details[0].code,
+                verdict,
+                PreflightClassification.VERDICT,
+                primary=block_error.details[0],
+                audience=block_error.details[0].audience.value,
+                exc_info=block_error,
+            )
+            raise block_error
+
         # What the outcome row reports of tiers and the warmup, both decided by
         # the workflow. A run whose probe reported READY sends neither, so its
         # row is exactly the row it always was.
@@ -2423,6 +2597,8 @@ def build_preflight_gate_activity(
                     exc_info=block_error,
                 )
                 raise block_error
+
+            await _refuse_duplicate_workflow()
 
             # Resolve inside the activity (the workflow forwarded only references),
             # under the same deadline the handler gets: a hung vault must end at
@@ -2499,7 +2675,17 @@ def build_preflight_gate_activity(
                     check = asyncio.ensure_future(
                         handler.preflight_check(preflight_input)
                     )
-                    done, _ = await asyncio.wait({check}, timeout=handler_budget)
+                    try:
+                        done, _ = await asyncio.wait({check}, timeout=handler_budget)
+                    except asyncio.CancelledError:
+                        # The gate itself was cancelled (workflow cancel,
+                        # heartbeat timeout, worker shutdown). asyncio.wait
+                        # never cancels what it waits on, so without this the
+                        # handler's probe of the source runs on in the
+                        # background and the next attempt starts a second one
+                        # beside it. Same rule as bounded_warmup_probe.
+                        _abandon(check)
+                        raise
                     if done:
                         result = check.result()
                         warn_if_partial(result)
@@ -2509,13 +2695,9 @@ def build_preflight_gate_activity(
                         # check.cancel() still cannot interrupt a probe parked
                         # in run_in_executor: the gate classifies at the
                         # deadline, but the thread runs on until it returns.
-                        check.cancel()
-                        # Abandoning a task without awaiting leaves any exception it
-                        # later raises unretrieved, which asyncio logs on GC. Consume
-                        # it (same fire-and-forget idiom as _runtime/offload.py).
-                        check.add_done_callback(
-                            lambda f: None if f.cancelled() else f.exception()
-                        )
+                        # _abandon also consumes any exception it later raises,
+                        # which asyncio would otherwise log on GC.
+                        _abandon(check)
                         timed_out = True
             # conformance: ignore[E004] every path either re-raises the block or returns the typed NO_VERDICT result
             except Exception as e:

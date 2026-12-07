@@ -47,8 +47,8 @@ from __future__ import annotations
 import json
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass
-from typing import Mapping
 
 
 def _normalise(key: str) -> str:
@@ -119,7 +119,7 @@ class DataForgeSource:
         *,
         env_prefix: str = "",
         environ: Mapping[str, str] | None = None,
-    ) -> "DataForgeSource":
+    ) -> DataForgeSource:
         """Build from the process environment (or an explicit ``environ`` map).
 
         ``datasource`` is the connector's DataForge datasource name (``postgres``,

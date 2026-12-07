@@ -105,6 +105,11 @@ class PRState:
     pending_files: list[str] = field(
         default_factory=list
     )  # left unreviewed by a failure
+    # Changed source the review meant to read and could not: too large, or past
+    # the bundle cap (path -> why). Recomputed every round, since each such file rides
+    # along with the next review; while any is listed the review is incomplete:
+    # never green, never approved. A retry cannot help, so they are not pending.
+    unread: dict[str, str] = field(default_factory=dict)
     history: list[dict[str, Any]] = field(default_factory=list)
 
     def open_findings(self, severities: tuple[str, ...] = SEVERITIES) -> list[Finding]:
@@ -180,7 +185,7 @@ class PRState:
         return f"<!-- {STATE_MARKER}:{base64.b64encode(zlib.compress(raw, 9)).decode()} -->"
 
     @classmethod
-    def decode(cls, comment_body: str) -> "PRState | None":
+    def decode(cls, comment_body: str) -> PRState | None:
         # lens appends the state block after everything else, so the last
         # match is the real one. Text earlier in the comment comes from the
         # model and the pull request, and must never be read as state.

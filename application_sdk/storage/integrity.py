@@ -85,6 +85,7 @@ from typing import TYPE_CHECKING
 from application_sdk import _storage_classify
 from application_sdk._logging import get_logger
 from application_sdk._runtime.offload import raise_if_offload_abandoned, run_in_thread
+from application_sdk.storage._positional import keyword_only_after
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -277,6 +278,7 @@ async def read_expected_digest(
     return digest.lower()
 
 
+@keyword_only_after("key")
 async def write_digest_sidecar(
     store: BoundStore | ObjectStore | None,
     key: str,

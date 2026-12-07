@@ -243,9 +243,7 @@ def lock_upload_times(lock_text: str) -> dict[str, dt.datetime]:
                 parsed = dt.datetime.fromisoformat(raw.replace("Z", "+00:00"))
             except ValueError:
                 continue
-            stamps.append(
-                parsed if parsed.tzinfo else parsed.replace(tzinfo=dt.timezone.utc)
-            )
+            stamps.append(parsed if parsed.tzinfo else parsed.replace(tzinfo=dt.UTC))
         if stamps:
             times[normalise(name)] = max(stamps)
     return times
@@ -264,7 +262,7 @@ def retention_ceilings(
     ceilings: dict[str, str] = {}
     for name, uploaded in upload_times.items():
         if uploaded > cutoff:
-            admit = (uploaded + dt.timedelta(seconds=1)).astimezone(dt.timezone.utc)
+            admit = (uploaded + dt.timedelta(seconds=1)).astimezone(dt.UTC)
             ceilings[name] = admit.strftime("%Y-%m-%dT%H:%M:%SZ")
     return ceilings
 
@@ -500,7 +498,7 @@ def blocked_by_floor(uv_stderr: str, floors: set[str]) -> list[str]:
     return sorted(mentioned & floors)
 
 
-def _version_key(version: str) -> "Version | None":
+def _version_key(version: str) -> Version | None:
     """Parse a PEP 440 version, or None when it does not parse.
 
     Structural, not textual: a leading-digits prefix reads ``0.62b1`` as ``0.62``
@@ -539,7 +537,7 @@ def hold_ceilings(
     for name in holds:
         uploaded = upload_times.get(normalise(name))
         if uploaded is not None:
-            admit = (uploaded + dt.timedelta(seconds=1)).astimezone(dt.timezone.utc)
+            admit = (uploaded + dt.timedelta(seconds=1)).astimezone(dt.UTC)
             ceilings[normalise(name)] = admit.strftime("%Y-%m-%dT%H:%M:%SZ")
     return ceilings
 
@@ -594,8 +592,15 @@ def build_uv_command(
     exempt: list[str],
     ceilings: dict[str, str] | None = None,
     holds: dict[str, str] | None = None,
+    *,
+    upgrade: bool = True,
 ) -> list[str]:
     """The bounded resolve, plus one ceiling flag per package that needs one.
+
+    ``upgrade=False`` drops ``--upgrade``: uv then keeps every locked version
+    the manifest still admits and re-resolves only what a manifest change
+    forces. That is the shape of a Renovate range-bump branch (FND-5472), where
+    the lock should move by the bumped package's closure and nothing else.
 
     Exemptions win over a retention ceiling for the same package: an exempt
     package must be free to move forward, not merely be held where it is. Holds
@@ -604,7 +609,13 @@ def build_uv_command(
     flag, so precedence never rests on how uv treats a repeated name.
     """
     holds = holds or {}
-    command = ["uv", "lock", "--upgrade", "--exclude-newer", window]
+    command = [
+        "uv",
+        "lock",
+        *(["--upgrade"] if upgrade else []),
+        "--exclude-newer",
+        window,
+    ]
     exempt_normalised = {normalise(name) for name in exempt}
     for name, admit in sorted((ceilings or {}).items()):
         if name not in exempt_normalised and name not in holds:
@@ -792,6 +803,17 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--project-dir", default=".")
     parser.add_argument(
+        "--no-upgrade",
+        action="store_true",
+        help="Relock from the BASELINE lock without --upgrade, so only what the "
+        "manifest change forces moves (FND-5472). For a Renovate range-bump "
+        "branch, where Renovate rewrote a range in pyproject.toml and its "
+        "unbounded relock took the newest release in the new range, however "
+        "young. Without --upgrade every other package stays where the base "
+        "branch has it, and the bumped package's closure resolves inside the "
+        "window. Off for the lock-refresh lane, whose job is to move everything.",
+    )
+    parser.add_argument(
         "--caller-owns-commit",
         action="store_true",
         help="The caller controls what gets committed, so a bound that admits "
@@ -887,7 +909,7 @@ def main(argv: list[str] | None = None) -> int:
         )
 
     before = lock_versions(baseline)
-    cutoff = dt.datetime.now(dt.timezone.utc) - window
+    cutoff = dt.datetime.now(dt.UTC) - window
     upload_times = lock_upload_times(baseline)
     ceilings = retention_ceilings(upload_times, cutoff)
 
@@ -903,8 +925,17 @@ def main(argv: list[str] | None = None) -> int:
     held |= transitive
     holds = hold_ceilings(upload_times, [*args.hold, *sorted(transitive)])
 
+    upgrade = not args.no_upgrade
+    if args.no_upgrade and baseline:
+        # Renovate's unbounded relock is already in the tree, and without
+        # --upgrade uv keeps what a lock pins: start from the base branch's
+        # lock instead, or the bound would keep exactly the young release it
+        # exists to refuse.
+        lock_path.write_text(baseline)
+
     result = run_uv_lock(
-        build_uv_command(args.window, exempt, ceilings, holds), project_dir
+        build_uv_command(args.window, exempt, ceilings, holds, upgrade=upgrade),
+        project_dir,
     )
     admitted_early: list[str] = []
 
@@ -937,7 +968,9 @@ def main(argv: list[str] | None = None) -> int:
                 caller_owns_commit=args.caller_owns_commit,
             )
         result = run_uv_lock(
-            build_uv_command(args.window, exempt + admitted_early, ceilings, holds),
+            build_uv_command(
+                args.window, exempt + admitted_early, ceilings, holds, upgrade=upgrade
+            ),
             project_dir,
         )
         if result.returncode != 0:
@@ -1063,7 +1096,13 @@ def main(argv: list[str] | None = None) -> int:
     lines = [
         f"**Release-age bound applied:** `{args.window}` "
         f"(exempt: {', '.join(exempt) or 'none'}; "
-        f"held: {', '.join(args.hold) or 'none'})",
+        f"held: {', '.join(args.hold) or 'none'}"
+        + (
+            "; relocked from the base branch without --upgrade"
+            if args.no_upgrade
+            else ""
+        )
+        + ")",
         "",
         f"- {len(transitive)} transitive package(s) held at the base branch's "
         "version because the framework lane moves them"

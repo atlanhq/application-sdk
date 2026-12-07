@@ -8,10 +8,11 @@ only write this script makes, so most tests assert on whether it was sent.
 from __future__ import annotations
 
 import json
-from typing import Optional
+from pathlib import Path
 
 import pytest
 import renovate_rearm_automerge as rearm
+from _workflows import job, load_workflow, step_named, triggers
 
 try:  # Vocabulary pin: the literal must match the classifier's enum value.
     from conformance.renovate.models import BlockingReason as _BlockingReason
@@ -74,8 +75,8 @@ class FakeGitHub:
 
     def __init__(
         self,
-        state: Optional[dict] = None,
-        enable_response: Optional[dict] = None,
+        state: dict | None = None,
+        enable_response: dict | None = None,
         raise_on: str = "",
         raise_message: str = "GraphQL request failed: 502 Bad Gateway",
     ) -> None:
@@ -210,7 +211,7 @@ def test_graphql_errors_on_state_query_do_not_write() -> None:
     assert gh.mutations == []
 
 
-def test_candidates_selects_only_not_armed(tmp_path) -> None:
+def test_candidates_selects_only_not_armed(tmp_path: Path) -> None:
     _write_repo_report(
         tmp_path,
         "app-one",
@@ -224,7 +225,9 @@ def test_candidates_selects_only_not_armed(tmp_path) -> None:
     ]
 
 
-def test_candidates_survives_bad_reports(tmp_path, capsys) -> None:
+def test_candidates_survives_bad_reports(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
     repos = tmp_path / "repos"
     repos.mkdir()
     (repos / "broken.json").write_text("{not json", encoding="utf-8")
@@ -237,11 +240,13 @@ def test_candidates_survives_bad_reports(tmp_path, capsys) -> None:
     assert "repo report without a repo: norepo.json" in err
 
 
-def test_candidates_missing_dir_is_empty(tmp_path) -> None:
+def test_candidates_missing_dir_is_empty(tmp_path: Path) -> None:
     assert rearm.candidates(str(tmp_path / "absent")) == []
 
 
-def test_main_caps_per_run_and_exits_zero(tmp_path, monkeypatch, capsys) -> None:
+def test_main_caps_per_run_and_exits_zero(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setenv("GH_TOKEN", "t")
     _write_repo_report(tmp_path, "app-one", [_pr(n) for n in range(1, 6)])
     gh = FakeGitHub()
@@ -254,7 +259,7 @@ def test_main_caps_per_run_and_exits_zero(tmp_path, monkeypatch, capsys) -> None
 
 
 def test_main_warns_but_passes_on_errors_and_ejection_cap(
-    tmp_path, monkeypatch, capsys
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
     monkeypatch.setenv("GH_TOKEN", "t")
     _write_repo_report(tmp_path, "app-one", [_pr(1)])
@@ -270,7 +275,9 @@ def test_main_warns_but_passes_on_errors_and_ejection_cap(
     assert "::warning::could not re-arm atlanhq/app-one#1" in capsys.readouterr().out
 
 
-def test_main_requires_a_token_unless_dry_run(tmp_path, monkeypatch) -> None:
+def test_main_requires_a_token_unless_dry_run(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.delenv("GH_TOKEN", raising=False)
     _write_repo_report(tmp_path, "app-one", [_pr(1)])
     assert rearm.main(["--out-dir", str(tmp_path)], post=FakeGitHub()) == 2
@@ -311,7 +318,9 @@ def test_permission_403_stays_a_plain_error() -> None:
     assert rearm.rearm("t", _CANDIDATE, post=gh).outcome is rearm.Outcome.ERROR
 
 
-def test_main_stops_the_run_on_a_rate_limit(tmp_path, monkeypatch, capsys) -> None:
+def test_main_stops_the_run_on_a_rate_limit(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setenv("GH_TOKEN", "t")
     _write_repo_report(tmp_path, "app-one", [_pr(n) for n in range(1, 6)])
     gh = FakeGitHub(raise_on="state", raise_message=_SECONDARY_403)
@@ -322,7 +331,9 @@ def test_main_stops_the_run_on_a_rate_limit(tmp_path, monkeypatch, capsys) -> No
     assert "rate limit hit; stopping with 4 PR(s) left for the next run" in out
 
 
-def test_main_keeps_going_past_a_permission_error(tmp_path, monkeypatch) -> None:
+def test_main_keeps_going_past_a_permission_error(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     monkeypatch.setenv("GH_TOKEN", "t")
     _write_repo_report(tmp_path, "app-one", [_pr(n) for n in range(1, 4)])
     gh = FakeGitHub(raise_on="enable", raise_message="Resource not accessible")
@@ -360,7 +371,9 @@ def test_select_batch_sizes(n, cap, expected) -> None:
     assert len(rearm.select_batch(_cands(n), cap, 7)) == expected
 
 
-def test_negative_max_rearms_is_rejected(tmp_path, monkeypatch, capsys) -> None:
+def test_negative_max_rearms_is_rejected(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
     monkeypatch.setenv("GH_TOKEN", "t")
     gh = FakeGitHub()
     with pytest.raises(SystemExit) as exc:
@@ -373,3 +386,70 @@ def test_negative_max_rearms_is_rejected(tmp_path, monkeypatch, capsys) -> None:
 @pytest.mark.skipif(_BlockingReason is None, reason="conformance not importable")
 def test_not_armed_literal_matches_the_classifier() -> None:
     assert rearm.NOT_ARMED == _BlockingReason.AUTOMERGE_NOT_ARMED.value
+
+
+def test_a_step_of_more_than_one_would_pin_the_window() -> None:
+    """Why run_index is the schedule period (FND-5745).
+
+    With 50 candidates at cap 25, a window that moves by more than one per
+    scheduled run keeps starting at the same offset. The epoch hour steps by
+    four on a four-hourly cron. github.run_number steps by two when one
+    single-repo dispatch lands between two scheduled runs.
+    """
+    found = _cands(50)
+    for step in (2, 4):
+        starts = {
+            rearm.select_batch(found, 25, 7 + step * k)[0].number for k in range(4)
+        }
+        assert len(starts) == 1, step
+    by_period = {rearm.select_batch(found, 25, k)[0].number for k in range(2)}
+    assert by_period == {0, 25}
+
+
+_FOUR_HOURS = 4 * 3600
+# 2026-12-02 00:20 UTC, the first scheduled run of that day.
+_RUN_AT = 1_796_169_600.0 + 20 * 60
+
+
+def test_consecutive_scheduled_runs_are_consecutive_periods() -> None:
+    first = rearm.schedule_period(_RUN_AT, 4)
+    assert rearm.schedule_period(_RUN_AT + _FOUR_HOURS, 4) == first + 1
+    # A run GitHub starts hours late is still in its own period, as is any
+    # dispatch in between.
+    assert rearm.schedule_period(_RUN_AT + 3 * 3600, 4) == first
+
+
+def _handled(tmp_path: Path, at: float) -> list[int]:
+    gh = FakeGitHub()
+    argv = ["--out-dir", str(tmp_path), "--max-rearms", "2", "--period-hours", "4"]
+    assert rearm.main(argv, post=gh, clock=lambda: at) == 0
+    return sorted(
+        c["variables"]["number"]
+        for c in gh.calls
+        if "enablePullRequestAutoMerge" not in c["query"]
+    )
+
+
+def test_period_hours_moves_the_window_once_per_period(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("GH_TOKEN", "t")
+    _write_repo_report(tmp_path, "app-one", [_pr(n) for n in range(1, 5)])
+    first = _handled(tmp_path, _RUN_AT)
+    # Any number of runs inside one period hand out the same window, so a
+    # single-repo dispatch in between cannot shift the next scheduled run.
+    assert _handled(tmp_path, _RUN_AT + 3600) == first
+    second = _handled(tmp_path, _RUN_AT + _FOUR_HOURS)
+    assert sorted(first + second) == [1, 2, 3, 4]
+
+
+def test_the_workflow_period_matches_its_cron() -> None:
+    workflow = load_workflow("renovate-dashboard.yaml")
+    crons = [entry["cron"] for entry in triggers(workflow)["schedule"]]
+    assert crons == ["20 */4 * * *"]
+    step = step_named(
+        job(workflow, "renovate-dashboard"),
+        "Re-arm auto-merge on green PRs that lost it",
+    )
+    assert "--period-hours 4" in step["run"]
+    assert "run_number" not in json.dumps(step.get("env", {}))

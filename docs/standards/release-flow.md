@@ -114,7 +114,9 @@ calls `conformance-reusable.yaml` on its bump PRs and leaves the input off too (
 
 *The SDK repo* cannot use caller skips: SDK Gate and Connector Tests Gate are inline required
 jobs, and a skipped inline job files `skipped`, which reads as a pass. So both gates run and
-**fail fast** on an un-opted bump PR, and every job they compose skips. Only the Admin role
+**fail fast** on an un-opted bump PR, and every area job they compose skips. SDK Gate's three
+PR-wide checks (Symbol Removal Check, CI script tests, DCO) are not tied to the opt-in: they
+still start, and each passes a bump PR without doing its work (FND-5739). Only the Admin role
 may comment `/gate-check` here (app repos accept Write, Maintain or Admin, plus a plain
 `/gate-check` on a `bump-version*` PR from the release train's own App,
 `atlan-connectivity-release-train`, matched on the App name GitHub attributes the comment to
@@ -402,7 +404,7 @@ baked rather than the one the deployer stamped:
 | `worker_start` / `token_refresh` events | `app_version`, `commit_sha` | The point of the change. |
 | OTel `target_info` gauge (`observability/utils.py`) | `app.version` | Now the GM `version` string by construction, rather than whatever the deployer stamped. |
 | Preflight results store (`preflight_persist`) | `app_version` | Same. Its "as its catalog card carries it" contract holds more tightly, not less: `gm_version` **is** the string publish sends as `version`. |
-| `App started` / `App completed` log messages (`app/base.py`) | `app=`, `commit=` | A run's own exported logs name the app release that produced them, with `sdk=` alongside. Carried in the message rather than as attributes because that is the only field the run-logs path preserves end to end. See [Monitoring → Build identity in the App lifecycle messages](../concepts/monitoring.md#build-identity-in-the-app-lifecycle-messages). |
+| `App started` / `App completed` log messages (`execution/_temporal/app_workflow.py`) | `app=`, `commit=` | A run's own exported logs name the app release that produced them, with `sdk=` alongside. Carried in the message rather than as attributes because that is the only field the run-logs path preserves end to end. See [Monitoring → Build identity in the App lifecycle messages](../concepts/monitoring.md#build-identity-in-the-app-lifecycle-messages). |
 
 The two can only disagree when a deployer stamps something other than the GM
 version it deployed — which is the case this change exists to correct. A

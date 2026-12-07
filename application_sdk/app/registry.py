@@ -12,8 +12,10 @@ from typing_extensions import deprecated
 from application_sdk import _deprecation
 
 if TYPE_CHECKING:
+    from application_sdk.app.base import App
     from application_sdk.app.entrypoint import EntryPointMetadata
     from application_sdk.app.task import TaskMetadata
+    from application_sdk.contracts.base import Input, Output
 
 
 from application_sdk.app.entrypoint import build_workflow_type_index
@@ -54,9 +56,9 @@ class AppMetadata:
 
     name: str
     version: str
-    app_cls: type
-    input_type: type
-    output_type: type
+    app_cls: "type[App]"
+    input_type: "type[Input]"
+    output_type: "type[Output]"
     module_path: str = ""
     class_name: str = ""
     description: str = ""

@@ -135,3 +135,14 @@ def test_entry_schema_doc_key_is_ignored(tmp_path, monkeypatch):
     p.write_text(json.dumps(data))
     monkeypatch.setattr(validate_allowlist, "ALLOWLIST_PATH", str(p))
     assert validate_allowlist.main() == 0
+
+
+def test_missing_allowlist_fails_closed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # A PR that deletes the file must not pass: check_allowlist.py disables the
+    # fleet Trivy gate when base-allowlist.json is absent from main (FND-5244).
+    monkeypatch.setattr(
+        validate_allowlist, "ALLOWLIST_PATH", str(tmp_path / "base-allowlist.json")
+    )
+    assert validate_allowlist.main() == 1

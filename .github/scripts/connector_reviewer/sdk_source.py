@@ -52,7 +52,7 @@ from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
 from typing import TYPE_CHECKING, cast
 
-from .typed import EMPTY
+from reviewer_core.typed import EMPTY
 
 if TYPE_CHECKING:
     from .github import GitHub

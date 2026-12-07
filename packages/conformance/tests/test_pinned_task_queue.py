@@ -10,6 +10,8 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 from conformance.suite.checks.pinned_task_queue import discover, scan_all
 from conformance.suite.rules import get_rule
 from conformance.suite.schema.disposition import EnforcementTier, RuleScope
@@ -217,3 +219,47 @@ def test_contract_overrides_only_and_clean_yaml_is_empty(tmp_path: Path) -> None
     body = f"deploy {{\n  overrides {{\n    {_PIN_LINE}\n  }}\n}}\n"
     atlan = "name: x\ndeploy:\n  env:\n    OTHER: x\n"
     assert _scan(tmp_path, contracts=_pkl(body), atlan=atlan) == []
+
+
+# -- Pkl block forms ------------------------------------------------------------
+
+# Every way Pkl lets a contract open a block: an amend, and an object with an
+# inferred, a plain or a generic type.
+_OPENERS = {
+    "amend": "{",
+    "new-inferred": "= new {",
+    "new-typed": "= new T {",
+    "new-generic": "= new Mapping<String, String> {",
+}
+
+
+@pytest.mark.parametrize("opener", list(_OPENERS.values()), ids=list(_OPENERS))
+def test_deploy_env_block_forms_give_the_same_finding(
+    tmp_path: Path, opener: str
+) -> None:
+    body = f"deploy {opener}\n  env {opener}\n    {_PIN_LINE}\n  }}\n}}\n"
+    findings = _active(_scan(tmp_path, contracts=_pkl(body)))
+    assert [(f.file, f.line) for f in findings] == [("contract/app.pkl", 5)]
+
+
+@pytest.mark.parametrize("opener", list(_OPENERS.values()), ids=list(_OPENERS))
+@pytest.mark.parametrize("entry_opener", ["{", "= new {", "= new Pool {"])
+def test_pool_env_block_forms_give_the_same_finding(
+    tmp_path: Path, opener: str, entry_opener: str
+) -> None:
+    body = (
+        f"deploy {opener}\n"  # 3
+        f"  pools {opener}\n"  # 4
+        f'    ["default"] {entry_opener}\n'  # 5
+        f"      env {opener}\n"  # 6
+        f"        {_PIN_LINE}\n"  # 7
+        "      }\n    }\n  }\n}\n"
+    )
+    findings = _active(_scan(tmp_path, contracts=_pkl(body)))
+    assert [(f.file, f.line) for f in findings] == [("contract/app.pkl", 7)]
+
+
+@pytest.mark.parametrize("opener", list(_OPENERS.values()), ids=list(_OPENERS))
+def test_overrides_block_forms_are_not_a_pin(tmp_path: Path, opener: str) -> None:
+    body = f"deploy {opener}\n  overrides {opener}\n    {_PIN_LINE}\n  }}\n}}\n"
+    assert _scan(tmp_path, contracts=_pkl(body)) == []

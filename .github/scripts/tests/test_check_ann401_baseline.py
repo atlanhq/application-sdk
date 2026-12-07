@@ -13,14 +13,15 @@ import json
 import re
 import subprocess
 import tomllib
+from collections.abc import Callable, Sequence
 from pathlib import Path
-from typing import Callable, Sequence
 
 import check_ann401_baseline as cab
 import pytest
 import python_support_window as psw
 import yaml
-from check_pyright_baseline import BaseRevisionError
+from _baseline_gate import BaseRevisionError, Runner, read_base_baseline
+from _workflows import job, load_workflow, steps
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -229,13 +230,18 @@ class TestRaisedSinceBase:
         )
 
 
+def _read_base(base_sha: str, git: Runner) -> object:
+    """The script's base baseline, read the way its ``check_base`` reads it."""
+    return read_base_baseline(base_sha, cab.BASELINE_REL, cab.parse_baseline, git)
+
+
 class TestReadBaseBaseline:
     def test_empty_sha_fails_closed(self) -> None:
         with pytest.raises(BaseRevisionError):
-            cab.read_base_baseline("", _Git({}))
+            _read_base("", _Git({}))
 
     def test_missing_file_is_none(self) -> None:
-        assert cab.read_base_baseline("abc", _Git({"ls-tree": _git_result()})) is None
+        assert _read_base("abc", _Git({"ls-tree": _git_result()})) is None
 
     def test_reads_the_base_file(self) -> None:
         git = _Git(
@@ -244,7 +250,7 @@ class TestReadBaseBaseline:
                 "show": _git_result(stdout='{"a.py": 3}\n'),
             }
         )
-        assert cab.read_base_baseline("abc", git) == {"a.py": 3}
+        assert _read_base("abc", git) == {"a.py": 3}
 
     def test_unfetchable_base_fails_closed(self) -> None:
         git = _Git(
@@ -255,13 +261,13 @@ class TestReadBaseBaseline:
             }
         )
         with pytest.raises(BaseRevisionError, match="could not fetch"):
-            cab.read_base_baseline("abc", git)
+            _read_base("abc", git)
         assert ["fetch", "--no-tags", "--depth=1", "origin", "abc"] in git.calls
 
     def test_unreadable_listing_fails_closed(self) -> None:
         git = _Git({"ls-tree": _git_result(returncode=128, stderr="bad tree")})
         with pytest.raises(BaseRevisionError):
-            cab.read_base_baseline("abc", git)
+            _read_base("abc", git)
 
     def test_malformed_base_baseline_fails_closed(self) -> None:
         git = _Git(
@@ -271,7 +277,7 @@ class TestReadBaseBaseline:
             }
         )
         with pytest.raises(BaseRevisionError, match="not a baseline"):
-            cab.read_base_baseline("abc", git)
+            _read_base("abc", git)
 
 
 class TestCheckBase:
@@ -378,6 +384,33 @@ class TestMain:
         argv = ["--base-sha", "abc"]
         assert cab.main(argv, baseline, self._measure({"a.py": 2}), git) == 1
 
+    def test_base_sha_env_is_read_when_the_flag_is_absent(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # The pre-commit hook's arguments are fixed; CI passes the base this way.
+        baseline = tmp_path / "b.json"
+        baseline.write_text(cab.render_baseline({"a.py": 2}))
+        git = _Git(
+            {
+                "ls-tree": _git_result(stdout="100644 blob x\tpath\n"),
+                "show": _git_result(stdout='{"a.py": 1}\n'),
+            }
+        )
+        monkeypatch.setenv(cab.BASE_SHA_ENV, "abc")
+        assert cab.main([], baseline, self._measure({"a.py": 2}), git) == 1
+        assert any("abc" in " ".join(c) for c in git.calls)
+
+    def test_empty_base_sha_env_means_no_base_comparison(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # A push to main sets the variable to "": no base, so no git call.
+        baseline = tmp_path / "b.json"
+        baseline.write_text(cab.render_baseline({"a.py": 2}))
+        git = _Git({})
+        monkeypatch.setenv(cab.BASE_SHA_ENV, "")
+        assert cab.main([], baseline, self._measure({"a.py": 2}), git) == 0
+        assert git.calls == []
+
 
 # ── wiring ──────────────────────────────────────────────────────────────────
 
@@ -397,15 +430,28 @@ class TestWiring:
         ):
             assert files.search(path), path
 
-    def test_ci_holds_the_baseline_to_the_base_revision(self) -> None:
-        workflow = yaml.safe_load(
-            (REPO_ROOT / ".github/workflows/scripts-tests.yaml").read_text()
-        )
-        runs = [
-            step.get("run", "")
-            for job in workflow["jobs"].values()
-            for step in job["steps"]
+    def test_pre_commit_checks_passes_the_base_sha(self) -> None:
+        # FND-5740: the required `Pre-commit Checks` job is the only CI run of
+        # this check. Without the env var it never compares against the base,
+        # so a PR could raise the baseline to fit a new finding.
+        workflow = load_workflow("codeql.yaml")
+        (step,) = [
+            s
+            for s in steps(job(workflow, "lint"))
+            if str(s.get("uses", "")).startswith("pre-commit/action@")
         ]
-        assert any(
-            "check_ann401_baseline.py" in run and "--base-sha" in run for run in runs
+        assert step["env"][cab.BASE_SHA_ENV] == (
+            "${{ github.event.pull_request.base.sha || "
+            "github.event.merge_group.base_sha }}"
         )
+
+    def test_ci_script_tests_does_not_run_a_second_copy(self) -> None:
+        # The copy in `CI script tests` duplicated the hook (FND-5740).
+        workflow = load_workflow("scripts-tests.yaml")
+        runs = [
+            str(s.get("run", ""))
+            for name in workflow["jobs"]
+            for s in steps(job(workflow, name))
+        ]
+        assert runs
+        assert not [r for r in runs if "check_ann401_baseline.py" in r]

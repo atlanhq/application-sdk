@@ -874,12 +874,12 @@ def test_o001_prose_writes_the_exact_bytes_directive_only_in_strict_mode() -> No
 
 
 def test_a_suggest_only_guide_rule_still_gets_its_area_proposal() -> None:
-    """S001/S002 are migration rules so the loop never applies them, but their
+    """S001/S002/S003 are migration rules so the loop never applies them, but their
     guide is their own suggest-only area file: the person must still receive
     the concrete proposal, not a bare pointer (lens F-3c544e on #4369)."""
     from conformance.suite.rules import get_rule
 
-    for rule_id in ("S001", "S002"):
+    for rule_id in ("S001", "S002", "S003"):
         rule = get_rule(rule_id)
         ref = rule.remediation_reference
         assert rule.autofixable is False

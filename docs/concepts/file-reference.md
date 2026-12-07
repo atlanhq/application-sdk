@@ -875,7 +875,7 @@ async def run(self, input: RunInput) -> RunOutput:
     # Try to read the watermark from the previous run:
     watermark_key = f"persistent-artifacts/apps/{self._app_name}/watermark.json"
     try:
-        local_wm = await download_file(watermark_key, "/tmp/watermark.json")
+        local_wm = await download_file(watermark_key, local_path="/tmp/watermark.json")
         last_run = json.loads(Path("/tmp/watermark.json").read_text())["last_run"]
     except StorageNotFoundError:
         last_run = None   # first run

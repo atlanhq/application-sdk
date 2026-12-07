@@ -1,12 +1,39 @@
 # connector-reviewer is a fork of lens
 
 connector-reviewer (`.github/scripts/connector_reviewer/`) reviews pull requests in
-the connector app repos (`atlanhq/atlan-*-app`). It is a separate copy of lens
-(`.github/scripts/lens/`), the reviewer of application-sdk itself. The two do not
-share code, so a fix to lens does not reach this copy until someone ports it.
+the connector app repos (`atlanhq/atlan-*-app`). It began as a copy of lens
+(`.github/scripts/lens/`), the reviewer of application-sdk itself.
 
-This file lists every intentional difference from lens, so that a later lens fix
-can be ported knowingly. Update it in the same change as any new difference.
+## The shared engine (FND-5640)
+
+Both reviewers run one engine, `.github/scripts/reviewer_core/`: diff parsing
+(`diff`), the index (`index`), the base-side additions (`baseline`), triage
+(`triage`), file selection (`select`), bundling (`bundle`), the context builders
+(`context`), the approach check (`holistic`), the model client with its spend cap
+and secret redaction (`llm`), the job-log trace (`trace`), the typed JSON helpers
+(`typed`), and the parts of the tools both share (`tooling`: the secret paths,
+`parse_args`, and the `Workspace` and `Lookups` shapes). A fix there reaches both
+reviewers; nothing in it needs porting.
+
+What differs is passed in, never held as module state (both reviewers' tests run in
+one process):
+
+| What | Passed as | lens | connector-reviewer |
+|---|---|---|---|
+| Log, trace and comment prefix; User-Agent; prompt-cache key prefix; gateway key variable | `identity.Identity`, held in each reviewer's `identity.py` (`IDENTITY`, and its `trace`) | `lens`, `LENS_GATEWAY_KEY` | `connector-reviewer`, `CONNECTOR_REVIEWER_GATEWAY_KEY` |
+| Where the reviewed repo keeps its source (bundle clusters) and whether it is a public Python API | `bundle.Layout` (`LAYOUT` in `identity.py`) | `application_sdk/`, public: `context.public_api` flags a changed public symbol, and the approach check gets `<public_api>` | `app/` (and a `tests/app/` tier), `contract/` one cluster, root build files one cluster; no public API |
+| The approach check's prompt, lookups, names and layout | `holistic.Approach` (`review.APPROACH`), its prompt from `holistic.system_prompt` | no profile, "a public contract", the `<public_api>` rule | `prompts.CONNECTOR_PROFILE`, the Pkl and workflow contracts, no `<public_api>` rule |
+| Files never reviewed | `select.DEFAULT_EXCLUDE`, plus the reviewer's own | adds `docs/agents/sdk-capabilities.md` (`lens.config.DEFAULT_EXCLUDE`) | the shared list |
+
+The engine is connector-reviewer's copy of each module at the move, so it carries
+the typing below and `Triage.withheld` (FND-5316), which lens now reads too. `lock.py`
+stays in each reviewer: it imports that reviewer's own `github.py` transport.
+
+This file lists every intentional difference from lens outside the engine, so that a
+later lens fix to one of those modules can be ported knowingly. Update it in the same
+change as any new difference. `tests/test_reviewer_core_shared.py` fails when a
+`lens/` module and its `connector_reviewer/` namesake are 0.9 similar or more: such a
+module belongs in the engine.
 
 ## Fork point
 
@@ -15,12 +42,12 @@ can be ported knowingly. Update it in the same change as any new difference.
 | application-sdk `main` when the copy was made | `3dbd51f96589897bb17b1d50a22c580232476d98` |
 | Last commit that touched `.github/scripts/lens/` | `d5a10fc5dc3bc22e32ee450d31c09602f87e7412` |
 | Last commit that touched `.github/lens/config.toml` | `ebed442eed361a72d3ea25f4e72ebb655b60be14` |
-| Last commit that touched `.github/scripts/tests/test_lens.py` | `d58a4f90da6bd3deddcdc6abae111669a02890ce` |
+| Last commit that touched `.github/scripts/tests/test_lens.py` (split into `test_lens_*.py`, `_lens_support.py` and `_lens_fixtures.py` by FND-5651) | `d58a4f90da6bd3deddcdc6abae111669a02890ce` |
 
 To see what lens changed since the fork:
 
 ```bash
-git log 3dbd51f96589897bb17b1d50a22c580232476d98..origin/main -- .github/scripts/lens .github/lens .github/scripts/tests/test_lens.py
+git log 3dbd51f96589897bb17b1d50a22c580232476d98..origin/main -- .github/scripts/lens .github/lens .github/scripts/tests/test_lens.py '.github/scripts/tests/test_lens_*.py' '.github/scripts/tests/_lens_*.py'
 ```
 
 ## What was copied
@@ -30,6 +57,11 @@ git log 3dbd51f96589897bb17b1d50a22c580232476d98..origin/main -- .github/scripts
 | `.github/scripts/lens/` | `.github/scripts/connector_reviewer/` |
 | `.github/lens/config.toml` | `.github/connector-reviewer/config.toml` |
 | `.github/scripts/tests/test_lens.py` | `.github/scripts/tests/test_connector_reviewer.py` |
+
+FND-5651 split both test modules by area: `test_lens_<area>.py` and
+`test_connector_reviewer_<area>.py`, with what several of them share in
+`_lens_support.py` / `_connector_reviewer_support.py` and the shared fixtures in
+`_lens_fixtures.py` / `_connector_reviewer_fixtures.py`.
 
 Not copied: `.github/lens/rules.toml`, `.github/lens/cards/`, `.github/workflows/lens.yml`.
 There is no connector-reviewer workflow yet, so nothing triggers this package.
@@ -41,7 +73,7 @@ There is no connector-reviewer workflow yet, so nothing triggers this package.
 | What | lens | connector-reviewer |
 |---|---|---|
 | Python package | `lens` (`python -m lens`) | `connector_reviewer` (`python -m connector_reviewer`) |
-| Comment command | `/lens`, `/lens force`, `/lens dismiss …`, `/lens recheck …`, `/lens verify-budget` | `/review`, `/review force`, `/review dismiss …`, `/review recheck …`, `/review verify-budget` |
+| Comment command | `/lens`, `/lens force`, `/lens dismiss …`, `/lens recheck …`, `/lens verify-budget`, `/lens large-files` | `/review`, `/review force`, `/review dismiss …`, `/review recheck …`, `/review verify-budget`, `/review large-files` |
 | Commit status context | `lens` | `connector-reviewer` |
 | Summary comment marker | `<!-- lens-summary -->` | `<!-- connector-reviewer-summary -->` |
 | State marker | `lens-state` | `connector-reviewer-state` |
@@ -141,7 +173,7 @@ baseline entries lens has do not carry over. So the copy is pyright-clean where 
 is not, and `.github/scripts/pyright_baseline.json` is unchanged. None of this
 changes behaviour, with the two exceptions noted:
 
-- `typed.py` is new: `EMPTY`, a read-only typed empty mapping, and `objects()`, the
+- `typed.py` (now `reviewer_core/typed.py`) is new: `EMPTY`, a read-only typed empty mapping, and `objects()`, the
   JSON objects of an untrusted list (nothing for a value that is not a list, so a
   scalar where the model should send a list cannot raise). `(x.get("user") or {}).get("login")` in lens is
   `(x.get("user") or EMPTY).get("login")` here (`agent.py`, `event.py`, `github.py`,
@@ -240,7 +272,7 @@ connector profile. From here on the engine behaves differently, each on purpose.
 | Bots | Every bot is refused | A bot is honoured when it is a trusted App: `performed_via_github_app.slug` is on `[access] trusted_apps` in `config.toml` and the author is `<slug>[bot]` (`event.trusted_app`). It has the rights of a person with Write. Every other bot is refused with no reply. |
 | A refusal | Silent, except a usage error (the CLI answers a reason in `event.USAGE_ERRORS`) | `Decision.reply` says whether to answer: yes for a usage error and for a person without the role, no for a bot. Both answer an unknown word on the command's line with a usage reply (see "Fixed in both copies (FND-5314)"). |
 | A fork | Not checked | `event.is_fork`: the CLI refuses a pull request whose head is in another repository, with a short reply, whatever the command. |
-| Waive | No such command | `/review waive <reason>` (`review.waive`): no model call; `PRState.waiver` records who, why and the head sha; a history row; status `success` "waived by @login: reason" on that head; the summary says it was waived and that open findings were not resolved. Any real review clears it (`run`), so `/review force` on the same head puts the verdict back. `verdict_status` is green only for the head the waive names. The pull request's author may waive. |
+| Waive | No such command | `/review waive <reason>` (`review.waive`): no model call; `PRState.waiver` records who, why and the head sha; a history row; status `success` "waived by @login: reason" on that head; the summary says it was waived and that open findings were not resolved. Any real review clears it (`run`), so `/review force` on the same head puts the verdict back. `verdict_status` is green only for the head the waive names. The pull request's own author may not waive (FND-5706): `waive` refuses them, as `dismiss` does on a blocking finding, comparing numeric GitHub user ids (a login can be renamed), and records the waiver's `by_id`; Release Gate fails a waiver whose `by_id` is the author's, or that has no `by_id`. |
 | Dismiss | The author cannot dismiss a critical or high finding | The same rule, and it holds for a trusted App that authored the pull request. |
 | The reviewer triggering itself | Cannot happen: bots are refused | Its App is on the trusted list, so `github.safe_body` guards every comment it posts: none may open with `/review`. |
 | A stored reason (dismiss, waive) | As the comment wrote it | Through `event.plain`, which cannot open an HTML comment. (Both copies read the last state block in the comment, and neither summary can spell out a state marker: FND-5323.) |
@@ -290,9 +322,9 @@ was read and every finding is closed.
 | | lens | connector-reviewer |
 |---|---|---|
 | A nit | Keeps the status red | The same, now by decision: the design's verdict table puts "only medium or low open" at failure, "not ready". |
-| A changed file skipped for size (`over 1500 changed lines`) or past the bundle cap | Listed under "not reviewed"; the status can still go green | Unread source (`review.unread_skips`, by the reasons `UNREAD_REASONS`). `PRState.unread` (path -> why) holds them; while it is not empty the status is `error`. Each unread file rides along, whole, with every later review, so a later round re-decides and an incremental round never reviews only the slice the new commits touched. A retry cannot help, so they are not `pending_files`, and the summary says to split the change or waive, not to retry. Excluded, binary, deletion-only and secret-bearing files are skipped on purpose and are not unread, with one exception: a test file deleted outright that weakens an expectation, in a round with no line review at all (`review.WEAKENED_UNREVIEWED`). No prompt could carry its facts and it has no line to comment on, so it is unread until a person waives it, never a silent green. |
+| A changed file skipped for size (`over 1500 changed lines`, or `deleted, N lines` for a file deleted whole) or past the bundle cap | The same since FND-5647: `PRState.unread`, status `error`, approval withdrawn. The summary offers `/lens large-files` when it can help: it reads a file of up to 6,000 changed lines whole, for that run. A file still unread after that (over 6,000 lines, or past the bundle cap) needs a split or a person's code-owner review; lens has no `waive` | Unread source (`review.unread_skips`, by the reasons `UNREAD_REASONS`). `PRState.unread` (path -> why) holds them; while it is not empty the status is `error`. Each unread file rides along, whole, with every later review (followed through a rename), so a later round re-decides and an incremental round never reviews only the slice the new commits touched. A plain retry cannot help, so they are not `pending_files`; the summary offers `/review large-files` when it can help (a file of up to 6,000 changed lines, read whole for that run), and otherwise says to split the change or waive. A bundle that fails to read an unread file leaves it unread. Excluded, binary, deletion-only and secret-bearing files are skipped on purpose and are not unread, with one exception: a test file deleted outright that weakens an expectation, in a round with no line review at all (`review.WEAKENED_UNREVIEWED`). No prompt could carry its facts and it has no line to comment on, so it is unread until a person waives it, never a silent green. |
 | Past the bundle cap | Bundles sorted by their riskiest file and the rest set aside, "bundle cap (lowest-risk code, after re-packing)" | `review.plan_bundles` (FND-5316). A test file joins the cluster of the source it tests (`bundle._module_key`), so on a large pull request test tokens filled the bundles that held app code, and more bundles held app code than the cap allowed: app code could be cut while tests were read. Still over the cap after re-packing, the code the app ships (`risk_rank` below `tests/`: app, contract, build files, CI) and the rest (tests, then other files) are packed apart, shipped first, so the cap cuts tests and other files before any app code. Under the cap nothing changes. Each skip names what was not read (`review._cap_skips`): `bundle cap: not reviewed, past the N-bundle cap`, or for a file reviewed in parts `bundle cap: lines A-B, … not reviewed, the rest was`. The incomplete reason lists up to 20 unread files (was 5), the summary's list counts any past 50, and both say once what the cap reviews first (`CAP_NOTE`). A state written with the old reason still starts `bundle cap`, so it is still unread. On the replayed pull request every app file was already reviewed and part of one test file was still cut, so that review stays incomplete: whether capped tests should keep a review incomplete is not decided here. |
-| What the status reads | `res.incomplete` of the run | `review.incomplete_reasons`: the run's reasons plus the state's (`pending_files`, `unread`). A dismissal or a re-check builds a fresh result, so in lens dismissing the last finding could turn an incomplete review green; here it stays `error`. The run report and the CLI's reaction read the same list. |
+| What the status reads | `review.incomplete_reasons` since FND-5647: the run's reasons plus the state's `unread` (lens's `pending_files` still read from the run) | `review.incomplete_reasons`: the run's reasons plus the state's (`pending_files`, `unread`). A dismissal or a re-check builds a fresh result, so before FND-5647 dismissing the last finding in lens could turn an incomplete review green; in both it now stays `error` while a file is unread. The run report and the CLI's reaction read the same list. |
 | The round cap or a spent budget stops `/review` on a new head | No status on that head | `error` on that head (`_no_verdict`), "not reviewed — round cap …" or "review incomplete — PR budget … spent; `/review waive` …". A head already reviewed keeps its verdict. |
 | A crash, a cancel or a timeout | The `pending` status stays | `finalize.py`, new: `python -m connector_reviewer finalize` reads the latest `connector-reviewer` status (`GitHub.status_of`, read-only, paginated up to `STATUS_PAGES` pages of 100) of the pull request's current head and of the head this run set `pending` on, and turns each into `error` only when it is `pending` and links to this run (`GITHUB_RUN_ID`). It rewrites a progress note this run left behind into the failure note. Everything else is left alone, so it is safe after any outcome. The review's own crash handler calls it too, before it replaces the progress note. A push during the run moves the current head, so `review.run` calls `on_pending(head)` the moment it sets `pending`, and the CLI records that head on its progress note as a hidden marker (`finalize.progress_with_head`); finalize reads it only from a note the reviewer's App posted. Known limit: when the progress note could not be posted, only the current head is checked. |
 | A finding that names no principle | Kept | `agent.cite`, after placement and before the fact-check: `Finding.rule_id` (from the comment's new optional `principle` field, or an applicable id written in its title or content) stands only when it names a principle that applies to the finding's own file (a bundle can mix `app/` code and its tests, and FP01 does not apply to the test). A finding left without one is dropped unless its category is `bug` or `security` (`CONCRETE_CATEGORIES`). `BundleResult.uncited` and the run report count them. The tool schema has no per-bundle enum, so the cached prefix stays the same for every bundle. |
@@ -613,7 +645,7 @@ computed in code (`gate.py`).
 | Resync | A resync pull request is still exempt (`exempt.py`), with no gate check. Under `/review force` it is reviewed, and a resync whose files match the render raises no gate finding. |
 | The fact file | Read as untrusted data (`gate.load_fact`): schema 1, a 40-hex head, a release version, at most 100 plain repo-relative paths (no `.`, `..`, empty or absolute segment), both the mismatch and the unchecked maps present (a fact without them is unusable, never all clean), a mismatch only on a listed gate file and of a known kind, a diff cut at 2,000 characters, a reason stripped to plain characters. |
 
-Tests: `test_connector_reviewer.py` (the gate section at its end: the ref, the
+Tests: `test_connector_reviewer_gate.py` and `test_connector_reviewer_gate_fallback.py` (the ref, the
 pin, the isolated install, a check that cannot be made, the fact's validation,
 one finding per changed mismatched file, deletion and rename, head and version
 binding, `reconcile`, a two-round review, a forced resync, recheck refused, a
@@ -634,30 +666,27 @@ names no pull-request ref and installs nothing).
 Where a lens fix lands in this copy. "Names" means only the renames in the table
 above; "typing" means only the annotations described under Typing.
 
+`baseline`, `diff`, `index`, `triage`, `trace`, `select`, `bundle`, `llm`, `holistic`,
+`context` and `typed` are not here: they are the shared engine (`reviewer_core`, above),
+and a fix to them lands once.
+
 | Module | Against lens at the fork point |
 |---|---|
-| `baseline.py`, `diff.py`, `index.py` | Identical, byte for byte. A lens patch applies as it is. |
 | `lock.py` | Names. |
 | `report.py` | Names; bundle time, forced final turn and dropped uncited findings; the incomplete list from `incomplete_reasons`; the skeptic counts and checks (FND-5332); triage counts only withheld files, the `untraced_dropped` reasons, and a contested check marked "→ medium" (FND-5316); a bundle's `retried` and `unanswered`, and a malformed check marked "→ medium" too (`skeptic.CHANGES`) (FND-5316, third replay); a dropped check marked "→ dropped" (fourth replay). |
 | `findings.py` | Names; `PRState.waiver`, `exempt`, `unread`, `facts`; `Finding.contested`; `unique_ids` and the `salt` of `Finding.fingerprint`, `Finding.chain` (not stored), and `HARMS`, `OUTCOME_FLOOR` and `TEST_GAP` (FND-5316); the `rejection` harm, in `OUTCOME_FLOOR` (third replay); `Finding.retry` (not stored) (fourth replay). |
-| `triage.py` | Typing (one annotation); `Triage.withheld`, and `summary_lines` reads it (FND-5316). |
-| `tools.py` | Two description strings (`compatibility`, `search_code`), the comment's optional `principle` field, and `task_done`'s optional `regression` and `history`; the comment's optional `severity_case` and `severity_basis` (FND-5316); `SdkSource`, `Workspace.sdk` and the `sdk:` prefix in `read_file`, `search_code` and `find_symbol`, with the path checks factored into `_safe_rel` and `_read_inside` (FND-5331); `Workspace.sdk_pins` and `SdkSource.package` (FND-5316); the comment's required `causal_chain` (with `harm` and `normal_path`), `low` in `severity_case`, and a line in `SdkSource.prompt_block` that a step may cite an `sdk:` path (FND-5316); the chain's `outcome` and `harm` descriptions ask for the observable outcome at the consumer (third replay). |
-| `trace.py` | Names, typing. |
-| `select.py` | `DEFAULT_EXCLUDE`, and `excluded` (the pattern match, public for `review.changed_tests`). |
+| `tools.py` | The secret paths and `parse_args` are in the engine (`reviewer_core.tooling`), shared. Two description strings (`compatibility`, `search_code`), the comment's optional `principle` field, and `task_done`'s optional `regression` and `history`; the comment's optional `severity_case` and `severity_basis` (FND-5316); `SdkSource`, `Workspace.sdk` and the `sdk:` prefix in `read_file`, `search_code` and `find_symbol`, with the path checks factored into `_safe_rel` and `_read_inside` (FND-5331); `Workspace.sdk_pins` and `SdkSource.package` (FND-5316); the comment's required `causal_chain` (with `harm` and `normal_path`), `low` in `severity_case`, and a line in `SdkSource.prompt_block` that a step may cite an `sdk:` path (FND-5316); the chain's `outcome` and `harm` descriptions ask for the observable outcome at the consumer (third replay). |
 | `config.py` | Docstring, `raw_hash`, typing; the `[access]`, `[exempt]`, `[facts]` and `[skeptic]` tables. |
-| `bundle.py` | `_module_key` and the module docstring. |
-| `llm.py` | Names (the gateway key variable, the User-Agent, log text), typing. |
 | `github.py` | Names, typing, four methods removed with the approval step; `can_push`, `safe_body`, `status_of`, `pr_commit_messages`, `recent_commits`, `commit_patches` and `raw_file_at` (FND-5316) added; `set_status` records each verdict in the job's temp directory (`record_verdict`, `recorded_verdicts`), which `finalize` trusts over a lagging combined status (FND-5316). |
 | `event.py` | Rewritten around who may ask (FND-5310); the command grammar is lens's plus `waive`. The unknown-word check is the same in both, under each copy's own names: `REVIEW_USAGE` and `REVIEW_OPTIONS` here, `LENS_USAGE` and `LENS_OPTIONS` in lens. Two differences (FND-5314): here the subcommand (`dismiss`, `recheck`, `waive`) is read from the first line only, so a note on a later line that starts with one of those words still reviews (ids and reason may continue below a first line that names the subcommand), where lens reads the comment's second word wherever it is; and `force` counts in either order with `verify-budget`, where lens forces only when `force` comes first. |
-| `holistic.py` | The prompt's opening and one concern; no `<public_api>` block; typing. |
-| `context.py` | No `_public` / `public_api`; `build` returns a string. |
 | `advisory.py` | Rewritten as the empty extension point; holds `glob_match`, without lens's fnmatch fallback for a glob with no slash, and matched by walking the set of glob steps a path can be at instead of by a regex, so a repo-written principle glob such as `a*a*…a*z` costs at most len(path) * len(glob) steps and cannot backtrack exponentially (FND-5316). The semantics are lens's regex translation, checked against it on random globs and paths. |
 | `agent.py` | Names; principles where lens has rules; no released-surface block; typing; `cite`, the test-file cap, the per-bundle time limit (FND-5313); the facts blocks and the `task_done` answers (FND-5312); the `<sdk_source>` block (FND-5331) and the `<other_sdk_packages>` block (FND-5316); `grade_by_principle` (FND-5316); `unique_ids` before grading, and `locate_step`, `trace_chain`, `render_chain`, `traced` and `BundleResult.untraced`, and `principle_case` and `bound_by_outcome` (FND-5316); `_short_line_at` in `trace_chain`, the loop's tool calls factored into `_answer`, `_retry_final` with `review_bundle(retry_empty=…)`, `BundleResult.retried` and `unanswered`, and `AgentLimits.final_retry_max_tokens` (third replay); `BundleResult.retry_span` and the `Finding.retry` mark (fourth replay). |
 | `prompts.py` | The review prompt's opening, "Repository layout", "Principles" (with the Severity-line grading of FND-5316) and "Facts" sections; the causal-chain bullets of "Evidence", and the two-way principle grading and the outcome floor and cap in "Principles" and "Severity" (FND-5316); the observable-outcome bullet of "Evidence", the case judged at that outcome in "Principles", rejection in the floor, and `RETRY_FINAL` (third replay); the removals; typing. |
 | `review.py` | Names; the removals; `run`'s `gate_fact`, `RunResult.gate` and `resolved_gate`, `_model_findings`, the gate rows in `_principle`, `_details` and `_FIXED_BY`, and recheck refusing a gate finding (FND-5325); `RunResult.gate_covered` and `_gate_cover`, holding a file a gate finding covers out of the line review and the approach check (FND-5325); `RISKY_PREFIXES` as tiers; principles where lens has rules; typing; exempt and waive; the verdict rules and the approach check alongside the line review (FND-5313); `compute_facts` and the Regression and History lines (FND-5312), with `_whole_files` joining a file reviewed in parts back into one diff before its facts are computed; the skeptic pass, `SKEPTIC_SHARE` and the contested mark (FND-5332); `run`'s `sdk` and `sdk_note` (FND-5331); `run`'s `sdk_dir` and `sdk_head`, opening the SDK source against the reviewed head's lock, and `sdk_pins_block`, and `plan_bundles` packing the shipped code apart from tests past the cap, with `_cap_skips` naming the lines left unread (FND-5316); `unique_ids` across bundles before `merge_new`, and the mechanical box and scope trace from `Triage.withheld`, and the contested note's wording (FND-5316); the line review in two phases (`split_code_bundles`), `no_review_note`, `base_ref_output` and `base_checkout_note` (third replay); `skeptic_base` and `_drop_by_skeptic` (fourth replay). |
 | `__main__.py` | Names; no `approve` sub-command; the config directory default; `--principles-dir`; the `finalize` sub-command, and the crash handler calls it; the `sdk-ref` sub-command and `--sdk-source` (FND-5331), `sdk-ref` reading the pull request head's lock and writing that head, and `--sdk-head` (FND-5316); the `base-ref` sub-command and `--principles-root` (third replay); the `gate-ref`, `gate-base` and `gate-fact` sub-commands and `--gate-fact` (FND-5325); step outputs written through the repository's shared `.github/scripts/_gha.py` (`set_outputs`), which both reviewer checkouts of the workflow include. |
 | `__init__.py` | Docstring. |
-| `principles.py`, `typed.py`, `exempt.py`, `finalize.py`, `facts.py`, `skeptic.py`, `sdk_source.py`, `gate.py` | New here. |
+| `identity.py` | Each reviewer's own: its `Identity`, `trace` and `Layout`. |
+| `principles.py`, `exempt.py`, `finalize.py`, `facts.py`, `skeptic.py`, `sdk_source.py`, `gate.py` | New here. |
 | `gate_render.py` | New here, and not part of the engine: run only by the gate job's venv, it imports the conformance package (FND-5325). |
 | `approve.py`, `surface.py`, `rules.py` | Not here. |
 

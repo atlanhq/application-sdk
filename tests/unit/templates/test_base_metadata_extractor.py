@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import warnings
-from dataclasses import dataclass
 from unittest.mock import AsyncMock
 
 import pytest
@@ -21,12 +20,10 @@ from application_sdk.templates.contracts.base_metadata_extraction import (
 )
 
 
-@dataclass
 class _TestInput(Input):
     output_path: str = ""
 
 
-@dataclass
 class _TestOutput(Output):
     pass
 

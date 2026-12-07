@@ -16,6 +16,7 @@ import asyncio
 import logging
 import threading
 import time
+from collections.abc import Iterator
 from dataclasses import dataclass
 from unittest.mock import MagicMock, patch
 
@@ -33,7 +34,6 @@ from application_sdk.app.context import (
     ChildAppContext,
     TaskExecutionContext,
     _is_atlan_logger,
-    _is_in_workflow,
     _utc_now,
     _WorkflowSafeLogger,
 )
@@ -608,11 +608,18 @@ class TestWorkflowSafeLoggerWorkflowPath:
     - Stdlib logger fallback: kwargs packed into ``extra=`` to avoid TypeError.
     """
 
+    @pytest.fixture(autouse=True)
+    def _in_temporal_workflow(self) -> Iterator[None]:
+        # Workflow-ness is Temporal's own ContextVar (in_temporal_workflow),
+        # which only a real workflow sets; stand it in.
+        with patch(
+            "application_sdk.app.context.in_temporal_workflow", return_value=True
+        ):
+            yield
+
     def test_in_workflow_uses_workflow_logger_stdlib_fallback(
         self, reset_execution_context
     ) -> None:
-        # Simulate workflow execution context.
-        set_execution_context(ExecutionContext(execution_type="workflow"))
         # Build a stdlib-style logger (NO process/logger_name attrs).
         fake_wf_logger = MagicMock(spec=logging.Logger)
         # spec=Logger ensures hasattr(.., 'process') would normally be True,
@@ -638,7 +645,6 @@ class TestWorkflowSafeLoggerWorkflowPath:
     def test_in_workflow_uses_workflow_logger_atlan_path(
         self, reset_execution_context
     ) -> None:
-        set_execution_context(ExecutionContext(execution_type="workflow"))
         # AtlanLoggerAdapter shape: has both process and logger_name attrs.
         fake_atlan_logger = MagicMock()
         fake_atlan_logger.process = MagicMock()
@@ -657,7 +663,6 @@ class TestWorkflowSafeLoggerWorkflowPath:
         assert "extra" not in kwargs
 
     def test_in_workflow_stdlib_handles_exc_info(self, reset_execution_context) -> None:
-        set_execution_context(ExecutionContext(execution_type="workflow"))
         fake_wf_logger = MagicMock(spec=logging.Logger)
         if hasattr(fake_wf_logger, "logger_name"):
             del fake_wf_logger.logger_name
@@ -696,14 +701,37 @@ class TestModuleHelpers:
         assert _is_atlan_logger(NotAtlan()) is False
         assert _is_atlan_logger(object()) is False
 
-    def test_is_in_workflow_reads_execution_context(
+    def test_workflow_routing_follows_temporal_not_execution_context(
         self, reset_execution_context
     ) -> None:
-        assert _is_in_workflow() is False
+        """Routing reads Temporal's ContextVar, not the ExecutionContext one.
+
+        Workflow code that runs before ExecutionContextInterceptor sees no
+        ExecutionContext; it must still log through ``workflow.logger``. And a
+        stale ExecutionContext claiming "workflow" outside one must not.
+        """
+        fake_wf_logger = MagicMock()
+        fake_wf_logger.process = MagicMock()
+        fake_wf_logger.logger_name = "atlan"
+
+        # In a workflow, before the interceptor set the ExecutionContext.
+        with (
+            patch(
+                "application_sdk.app.context.in_temporal_workflow", return_value=True
+            ),
+            patch("application_sdk.app.context._workflow") as wf_mod,
+        ):
+            wf_mod.logger = fake_wf_logger
+            _WorkflowSafeLogger("n", "app", "run", "corr").info("pre-interceptor")
+        fake_wf_logger.info.assert_called_once()
+
+        # Outside a workflow, with an ExecutionContext that says "workflow".
+        fake_wf_logger.reset_mock()
         set_execution_context(ExecutionContext(execution_type="workflow"))
-        assert _is_in_workflow() is True
-        set_execution_context(ExecutionContext(execution_type="activity"))
-        assert _is_in_workflow() is False
+        with patch("application_sdk.app.context._workflow") as wf_mod:
+            wf_mod.logger = fake_wf_logger
+            _WorkflowSafeLogger("n", "app", "run", "corr").info("not a workflow")
+        fake_wf_logger.info.assert_not_called()
 
 
 # ---------------------------------------------------------------------------

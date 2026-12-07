@@ -17,6 +17,7 @@ import orjson
 
 from application_sdk._logging import get_logger
 from application_sdk.common.sql_filters_errors import (
+    DuplicateSqlQueryKeyError,
     InvalidSqlFilterError,
     InvalidSqlFilterValueError,
 )
@@ -868,17 +869,39 @@ def read_sql_files(
 
     Returns:
         Dictionary mapping SQL file names (uppercase, without extension) to contents.
+
+    Raises:
+        DuplicateSqlQueryKeyError: Two files under ``queries_prefix`` map to
+            the same key, for example ``a/fetch.sql`` and ``b/FETCH.sql``.
     """
-    sql_files: list[str] = glob.glob(
-        os.path.join(queries_prefix, "**/*.sql"),
-        recursive=True,
+    # Match the extension case-insensitively on every OS: ``glob`` is
+    # case-sensitive on Linux, so ``*.sql`` would skip ``QUERY.SQL`` there but
+    # not on macOS or Windows. Sorted so the result does not depend on the
+    # order the filesystem lists files in.
+    sql_files: list[str] = sorted(
+        path
+        for path in glob.glob(os.path.join(queries_prefix, "**", "*"), recursive=True)
+        if os.path.splitext(path)[1].lower() == ".sql" and os.path.isfile(path)
     )
 
     result: dict[str, str] = {}
+    sources: dict[str, str] = {}
     for file in sql_files:
-        with open(file, encoding="utf-8") as f:
-            result[os.path.basename(file).upper().replace(".SQL", "")] = (
-                f.read().strip()
+        # Drop only the trailing extension: a ``.sql`` earlier in the name
+        # must stay in the key, or two files can map to the same one.
+        name = os.path.splitext(os.path.basename(file))[0].upper()
+        if name in sources:
+            raise DuplicateSqlQueryKeyError(
+                message=(
+                    f"SQL files {sources[name]!r} and {file!r} both map to "
+                    f"query key {name!r}; rename one or load them from "
+                    "separate directories"
+                ),
+                component="read_sql_files",
+                invariant="one SQL file per query key",
             )
+        sources[name] = file
+        with open(file, encoding="utf-8") as f:
+            result[name] = f.read().strip()
 
     return result

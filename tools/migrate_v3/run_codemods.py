@@ -34,13 +34,14 @@ import argparse
 import subprocess
 import sys
 from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import libcst as cst
 import orjson
 
 from application_sdk.observability.logger_adaptor import get_logger
+from tools.migrate_v3 import iter_py_files
 from tools.migrate_v3.check_migration import _is_test_path
 from tools.migrate_v3.codemods import AddImportTransformer, BaseCodemod
 from tools.migrate_v3.codemods.remove_activities_cls import RemoveActivitiesClsCodemod
@@ -59,9 +60,6 @@ logger = get_logger(__name__)
 
 # Ordered codemod IDs — dependency order must be preserved.
 _CODEMOD_ORDER = ["A1", "A3", "A4", "A5", "A2", "A6", "A7"]
-
-# Directories to skip entirely.
-_SKIP_DIRS = frozenset({"__pycache__", ".venv", ".git", "node_modules", ".tox"})
 
 
 # ---------------------------------------------------------------------------
@@ -91,7 +89,7 @@ class RunResult:
         """Return a JSON-serialisable representation of the result."""
         d = asdict(self)
         d["todos_inserted"] = self.todos_inserted
-        d["generated_at"] = datetime.now(tz=timezone.utc).isoformat()
+        d["generated_at"] = datetime.now(tz=UTC).isoformat()
         return d
 
     def write_report(self, path: Path) -> None:
@@ -150,25 +148,6 @@ def _run_pyright(root: Path) -> list[str]:
             message = diag.get("message", "?")
             errors.append(f"{file_path}:{line + 1}: {message}")
     return errors
-
-
-# ---------------------------------------------------------------------------
-# App class name derivation
-# ---------------------------------------------------------------------------
-
-
-def _should_skip_dir(d: Path) -> bool:
-    return d.name in _SKIP_DIRS or d.name.startswith(".")
-
-
-def _collect_py_files(root: Path) -> list[Path]:
-    """Collect all .py files under *root*, skipping ignored directories."""
-    results: list[Path] = []
-    for path in sorted(root.rglob("*.py")):
-        if any(_should_skip_dir(p) for p in path.parents):
-            continue
-        results.append(path)
-    return results
 
 
 # ---------------------------------------------------------------------------
@@ -285,7 +264,7 @@ def run_codemods(
 
     result = RunResult(connector_type=ct, confidence=fp.confidence)
 
-    py_files = _collect_py_files(root) if root.is_dir() else [root]
+    py_files = iter_py_files(root)
 
     for path in py_files:
         # Skip test files for structural codemods (tests are handled by import rewriter only).

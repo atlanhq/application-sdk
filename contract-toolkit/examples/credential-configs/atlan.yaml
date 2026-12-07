@@ -13,7 +13,9 @@ entrypoints:
   display_name: Export
   icon_url: https://assets.atlan.com/assets/download.svg
   type: connector
+  marketplace_card: true
 - name: report
   display_name: Report
   icon_url: https://assets.atlan.com/assets/download.svg
   type: connector
+  marketplace_card: true

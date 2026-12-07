@@ -22,11 +22,42 @@ class ClientInterface(AbstractAsyncContextManager["ClientInterface"], ABC):
     """
 
     @abstractmethod
-    async def load(self, *args: Any, **kwargs: Any) -> None:
+    async def load(
+        self,
+        credentials: dict[str, Any] | None = None,
+        *args: Any,
+        **kwargs: Any,
+    ) -> None:
         """Establish the client connection.
 
-        This method should handle the initialization and connection setup
-        for the specific client implementation.
+        ``credentials`` is the one argument a client's ``load()`` takes. Write
+        an override with the same first parameter, falling back to the
+        credentials given to the constructor when it is ``None``::
+
+            async def load(self, credentials: dict[str, Any] | None = None) -> None:
+                credentials = credentials if credentials is not None else self.credentials
+                ...
+
+        and call it with ``credentials`` alone::
+
+            await client.load(credentials=credentials)
+
+        ``AzureClient`` takes exactly this. ``BaseSQLClient`` and
+        ``AsyncBaseSQLClient`` still require ``credentials``, and ``BaseClient``
+        still declares ``load(self, **kwargs)`` and reads
+        ``kwargs.get("credentials")``. Narrowing either now would make the
+        connector overrides written against them fail a type check, so both
+        follow in v4.0.0.
+
+        ``*args`` and ``**kwargs`` are deprecated and will be removed in
+        v4.0.0. They are kept only so that existing overrides written as
+        ``load(self, **kwargs)``, or with extra parameters, stay compatible
+        with this signature under a type checker. Pass connection settings
+        inside ``credentials``, or to the constructor, instead.
+
+        Args:
+            credentials: Connection credentials. ``None`` means use the
+                credentials given to the constructor.
 
         Raises:
             AbstractClientLoadError: If the subclass does not implement this method.

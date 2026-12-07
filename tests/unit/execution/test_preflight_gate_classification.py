@@ -1,25 +1,27 @@
 """Gate budget resolution and no-verdict classification (CNCT-99).
 
 Separate from ``test_preflight_gate_activity`` (verdict/credential plumbing) —
-this module covers the budget the gate enforces and what it does when it cannot
-reach a verdict at all.
+this module covers what the gate does when it cannot reach a verdict at all.
 
 The load-bearing rule: a failure the *source* or the handler caused (probe overran
 the budget, handler raised, credential absent) is ``source_unverifiable`` and is
 subject to gate mode (hard blocks only on ``GATE_BLOCKING_CATEGORIES``); a failure the *gate's own plumbing* caused (secret-store
 outage, store probe, no worker) is ``gate_broken`` and always fails open, in both
 modes. The line is drawn by who raised, never by the error's category.
+
+The budget itself and per-attempt behaviour live in
+``test_preflight_gate_classification_budget.py`` and
+``test_preflight_gate_classification_attempts.py``.
 """
 
 from __future__ import annotations
 
-import asyncio
 import warnings
-from datetime import timedelta
 from unittest import mock
 
 import pytest
 
+from application_sdk.app.base import App
 from application_sdk.common.env_warnings import _REMOVED_ENV_VARS
 from application_sdk.constants import PREFLIGHT_GATE_MODE_ENV
 from application_sdk.credentials.errors import CredentialNotFoundError
@@ -46,28 +48,17 @@ from application_sdk.execution._temporal.preflight_gate import (
     DEPRECATED_FAIL_OPEN_CATEGORIES,
     DEPRECATED_FAIL_OPEN_REMOVED_IN,
     FAILURE_AUDIENCE_KEY,
-    GATE_ATTEMPTS_DEFAULT,
-    GATE_ATTEMPTS_MAX,
-    GATE_ATTEMPTS_MIN,
     GATE_BLOCKING_CATEGORIES,
     GATE_OUTCOME_ROW_KEYS,
-    GATE_TIMEOUT_DEFAULT_SECONDS,
-    GATE_TIMEOUT_MAX_SECONDS,
-    GATE_TIMEOUT_MIN_SECONDS,
     PREFLIGHT_FAILED_ERROR_TYPE,
     PREFLIGHT_FALLBACK_CODE,
-    PREFLIGHT_NO_VERDICT_ERROR_TYPE,
     PREFLIGHT_POSTURE_EVENT,
     PreflightClassification,
     PreflightGateInput,
     PreflightRowOutcome,
     _is_definitive_credential_absence,
-    build_preflight_gate_activity,
     coerce_gate_mode,
-    gate_attempts,
-    gate_budget_seconds,
     gate_outcome_level,
-    gate_timeouts,
     log_gate_posture,
     resolve_gate_mode,
 )
@@ -93,79 +84,17 @@ from application_sdk.observability.logger_adaptor import (
     GATE_TIMEOUT_KEY,
     PREFLIGHT_SURFACE_KEY,
 )
+from tests.unit.execution._preflight_gate_classification_support import (
+    _GATE,
+    _gate,
+    _patched_resolution,
+    _primary_details,
+    _RaisingHandler,
+    _RecordingHandler,
+    _ReturningHandler,
+    _SlowHandler,
+)
 from tests.unit.infrastructure._credential_vault_fakes import binding_500, vault_sleep
-
-_GATE = "application_sdk.execution._temporal.preflight_gate"
-
-
-class _SlowHandler(DefaultHandler):
-    """Sleeps past the budget, so the gate's own wait_for fires."""
-
-    def __init__(self, sleep_for: float = 5.0) -> None:
-        self._sleep_for = sleep_for
-        self.completed = False
-
-    async def preflight_check(self, input: PreflightInput) -> PreflightOutput:
-        await asyncio.sleep(self._sleep_for)
-        self.completed = True
-        return PreflightOutput(status=PreflightStatus.READY, checks=[])
-
-
-class _RaisingHandler(DefaultHandler):
-    """Raises a caller-supplied exception from preflight_check."""
-
-    def __init__(self, exc: BaseException) -> None:
-        self._exc = exc
-
-    async def preflight_check(self, input: PreflightInput) -> PreflightOutput:
-        raise self._exc
-
-
-class _RecordingHandler(DefaultHandler):
-    """Records the budget it was handed."""
-
-    def __init__(self) -> None:
-        self.preflight_input: PreflightInput | None = None
-
-    async def preflight_check(self, input: PreflightInput) -> PreflightOutput:
-        self.preflight_input = input
-        return PreflightOutput(status=PreflightStatus.READY, checks=[])
-
-
-def _gate(handler, *, mode: PreflightGateMode, budget: float = 5):
-    # A fast handler must never have to beat the budget on a loaded runner;
-    # only the overrun tests pass a short one, because the overrun is the subject.
-    return build_preflight_gate_activity(
-        handler, app_name="myapp", mode=mode, budget_seconds=budget
-    )
-
-
-# Outcome rows are read through the shared ``capture_preflight_outcomes``
-# fixture and every other gate line through ``gate_records`` (both from the
-# execution conftest) — from the real sink, never from a stand-in logger.
-
-
-class _ReturningHandler(DefaultHandler):
-    """Returns a caller-supplied verdict."""
-
-    def __init__(self, output: PreflightOutput) -> None:
-        self._output = output
-
-    async def preflight_check(self, input: PreflightInput) -> PreflightOutput:
-        return self._output
-
-
-def _non_final_attempt():
-    info = mock.MagicMock()
-    info.attempt = 1
-    info.start_to_close_timeout = timedelta(seconds=30)
-    return mock.patch(f"{_GATE}.activity.info", return_value=info)
-
-
-def _primary_details(err: BaseException):
-    details = getattr(err, "details", ())
-    assert details, f"{type(err).__name__} left the gate without FailureDetails"
-    return details[0]
 
 
 class _Unserialisable(DependencyUnavailableError):
@@ -173,109 +102,6 @@ class _Unserialisable(DependencyUnavailableError):
 
     def to_failure_details(self):
         raise ValueError("evidence keys may not use secret-named fields")
-
-
-def _patched_resolution(*, raises: BaseException | None = None, sleep: float = 0.0):
-    async def _resolve(_input):
-        if sleep:
-            await asyncio.sleep(sleep)
-        if raises is not None:
-            raise raises
-        return [], {}
-
-    return mock.patch(f"{_GATE}._resolve_gate_credentials", _resolve)
-
-
-class TestBudgetResolution:
-    """The per-app budget is clamped once and the complaint travels with it.
-
-    Pure and silent: the worker logs the complaint once at boot, the workflow
-    discards it, and both land on the same number.
-    """
-
-    def test_default_when_unset(self) -> None:
-        assert gate_budget_seconds(None) == (GATE_TIMEOUT_DEFAULT_SECONDS, "")
-
-    def test_in_range_value_is_honoured(self) -> None:
-        assert gate_budget_seconds(60) == (60, "")
-
-    def test_numeric_string_is_accepted(self) -> None:
-        assert gate_budget_seconds("60") == (60, "")
-
-    @pytest.mark.parametrize(
-        ("raw", "expected"),
-        [(500, GATE_TIMEOUT_MAX_SECONDS), (2, GATE_TIMEOUT_MIN_SECONDS)],
-    )
-    def test_out_of_range_is_clamped_with_a_complaint(self, raw, expected) -> None:
-        budget, complaint = gate_budget_seconds(raw)
-        assert budget == expected
-        assert "outside the supported" in complaint
-
-    @pytest.mark.parametrize("raw", ["abc", "", [], {}, object(), True])
-    def test_garbage_falls_back_to_default_with_a_complaint(self, raw) -> None:
-        budget, complaint = gate_budget_seconds(raw)
-        assert budget == GATE_TIMEOUT_DEFAULT_SECONDS
-        assert complaint
-
-
-class TestTimeoutDerivation:
-    """start_to_close and schedule_to_close both derive from the one budget."""
-
-    def test_start_to_close_adds_headroom_for_classification(self) -> None:
-        # The activity's own wait_for must fire *before* Temporal's timeout,
-        # otherwise the activity never runs its except and the classification
-        # is lost — which is the whole CNCT-99 defect.
-        start_to_close, _ = gate_timeouts(25)
-        assert start_to_close.total_seconds() > 25
-
-    def test_schedule_to_close_fits_two_attempts(self) -> None:
-        # Otherwise the retry policy is cosmetic: the second attempt cannot start
-        # before the schedule cap fires.
-        for budget in (GATE_TIMEOUT_MIN_SECONDS, 25, GATE_TIMEOUT_MAX_SECONDS):
-            start_to_close, schedule_to_close = gate_timeouts(budget)
-            assert schedule_to_close.total_seconds() >= (
-                GATE_ATTEMPTS_DEFAULT * start_to_close.total_seconds()
-            )
-
-    def test_scales_with_budget(self) -> None:
-        small, _ = gate_timeouts(GATE_TIMEOUT_MIN_SECONDS)
-        large, _ = gate_timeouts(GATE_TIMEOUT_MAX_SECONDS)
-        assert large > small
-
-    @pytest.mark.parametrize("raw", [None, "abc", 10_000, -5, True])
-    def test_clamps_its_own_input_silently(self, raw, gate_records) -> None:
-        # The workflow sizes activity timeouts from this on every run, so it must
-        # land on the same number the activity was built with — without
-        # re-warning per run about a value the worker already complained about
-        # once at boot.
-        start_to_close, schedule_to_close = gate_timeouts(raw)
-        assert start_to_close.total_seconds() > GATE_TIMEOUT_MIN_SECONDS
-        assert schedule_to_close > start_to_close
-        assert gate_records("WARNING") == []
-
-    def test_agrees_with_the_worker_side_resolution(self) -> None:
-        # Two independent readers of the same ClassVar: the workflow (timeouts)
-        # and the worker (activity budget). If they diverged, Temporal's timeout
-        # could beat the activity's own and the classification would be lost.
-        for raw in (None, "abc", 10_000, 60):
-            budget, _ = gate_budget_seconds(raw)
-            from_workflow, _ = gate_timeouts(raw)
-            assert from_workflow.total_seconds() > budget
-
-
-class TestRemainingBudget:
-    """The handler is handed what is *left*, not the nominal budget."""
-
-    async def test_handler_receives_budget_minus_resolution(self) -> None:
-        handler = _RecordingHandler()
-        gate = _gate(handler, mode=PreflightGateMode.SOFT, budget=30)
-
-        with _patched_resolution(sleep=0.2):
-            await gate(PreflightGateInput())
-
-        assert handler.preflight_input is not None
-        # Strictly less than the nominal budget: resolution already spent some.
-        assert handler.preflight_input.timeout_seconds < 30
 
 
 class TestSourceUnverifiableAppliesMode:
@@ -393,71 +219,6 @@ class TestSourceUnverifiableAppliesMode:
         )
 
 
-class _CancellationSwallowingHandler(DefaultHandler):
-    """Catches the gate's cancellation and keeps going — the defensive-handler
-    shape that defeats ``asyncio.wait_for`` entirely."""
-
-    def __init__(self, *, then_return: bool) -> None:
-        self._then_return = then_return
-        self.finished = False
-
-    async def preflight_check(self, input: PreflightInput) -> PreflightOutput:
-        try:
-            await asyncio.sleep(5)
-        except BaseException:
-            if self._then_return:
-                # wait_for would hand this straight back as a real verdict.
-                return PreflightOutput(status=PreflightStatus.READY, checks=[])
-            await asyncio.sleep(5)  # ignores the cancel and keeps working
-        self.finished = True
-        return PreflightOutput(status=PreflightStatus.READY, checks=[])
-
-
-class TestUncooperativeHandlerCannotDefeatTheBudget:
-    """The budget must hold even when the handler does not cooperate.
-
-    ``asyncio.wait_for`` cancels the handler and then *awaits* it, so a handler
-    that swallows CancelledError either returns a value (enforcement silently
-    skipped) or runs past start_to_close (Temporal kills the activity and the
-    classification is lost — the original CNCT-99 defect through another door).
-    """
-
-    async def test_swallow_and_return_does_not_become_a_verdict(
-        self, capture_preflight_outcomes
-    ) -> None:
-        gate = _gate(
-            _CancellationSwallowingHandler(then_return=True),
-            mode=PreflightGateMode.HARD,
-            budget=0.3,
-        )
-        result = await gate(PreflightGateInput())
-        # The handler's READY never reaches the caller: the overrun is the
-        # verdict. TIMEOUT is reported, not blocked, in hard mode (FND-3040).
-        assert result.status is PreflightStatus.NOT_READY
-        event = capture_preflight_outcomes.one
-        assert event["outcome"] == "would_block"
-        assert event["reason"] == "TIMEOUT"
-        assert (
-            event[GATE_CLASSIFICATION_KEY]
-            == PreflightClassification.SOURCE_UNVERIFIABLE
-        )
-
-    async def test_ignoring_the_cancel_does_not_hold_the_activity_open(
-        self, capture_preflight_outcomes
-    ) -> None:
-        # The gate must classify at the deadline, not wait for the handler to
-        # unwind — otherwise it blows start_to_close and loses the verdict.
-        handler = _CancellationSwallowingHandler(then_return=False)
-        gate = _gate(handler, mode=PreflightGateMode.HARD, budget=0.3)
-        result = await gate(PreflightGateInput())
-        assert result.status is PreflightStatus.NOT_READY
-        assert capture_preflight_outcomes.one["reason"] == "TIMEOUT"
-        # The handler is still working off the cancel it swallowed: the gate
-        # returned without waiting for it. Asserted on the handler, not on
-        # elapsed time, which measured the runner (FND-4233).
-        assert not handler.finished, "gate waited for an uncooperative handler"
-
-
 class TestCollapsedPlumbingIsNotACredentialProblem:
     """The resolver collapses any unexpected vault error into
     ``CredentialNotFoundError``, so not-found alone cannot be trusted as a
@@ -546,7 +307,12 @@ class TestCollapsedPlumbingIsNotACredentialProblem:
                 assert result.status is PreflightStatus.NOT_READY
 
         assert client.invoke_binding.await_count == 4
-        assert [call.args[0] for call in sleep.await_args_list] == [2.0, 5.0, 10.0]
+        # The vault's re-read ladder is jittered (Backoff SPREAD): each delay
+        # sits within 0.5x-1.5x of its 2, 5, 10 s step.
+        delays = [call.args[0] for call in sleep.await_args_list]
+        assert len(delays) == 3
+        for delay, step in zip(delays, (2.0, 5.0, 10.0), strict=True):
+            assert 0.5 * step <= delay <= 1.5 * step
         client.close.assert_awaited_once()
         assert handler.preflight_input is None, "handler ran without a credential"
         row = capture_preflight_outcomes.one
@@ -771,7 +537,7 @@ class TestDeprecatedFailOpenTrain:
         assert "myapp" in text
         assert "ResourceExhaustedError" in text
         assert DEPRECATED_FAIL_OPEN_REMOVED_IN in text
-        assert "raise a retryable SourceUnavailableError leaf" in text
+        assert "use a retryable SourceUnavailableError leaf instead" in text
         assert "a hard gate retries, blocking only if it persists" in text
         assert "never blocks on." not in text
         logged = [r["message"] for r in gate_records("WARNING")]
@@ -823,122 +589,6 @@ class TestDeprecatedFailOpenTrain:
         assert not capture_preflight_outcomes.rows
 
 
-class TestVerdictOnAnyAttempt:
-    """A source fault is a verdict on the attempt it happens; nothing waits for a retry."""
-
-    async def test_first_attempt_overrun_is_reported_not_blocked_in_hard_mode(
-        self, capture_preflight_outcomes
-    ) -> None:
-        # Still a verdict on attempt 1 (no retry marker), but TIMEOUT is one a
-        # hard gate reports rather than blocks on (FND-3040).
-        gate = _gate(_SlowHandler(), mode=PreflightGateMode.HARD, budget=0.3)
-        with _non_final_attempt():
-            result = await gate(PreflightGateInput())
-        assert result.status is PreflightStatus.NOT_READY
-        row = capture_preflight_outcomes.one
-        assert row["outcome"] == "would_block"
-        assert row[GATE_MODE_KEY] == "hard"
-        assert row[GATE_ATTEMPTS_KEY] == 1
-
-    async def test_first_attempt_typed_source_fault_blocks_in_hard_mode(
-        self, capture_preflight_outcomes
-    ) -> None:
-        exc = AuthError(message="The source rejected the credential")
-        gate = _gate(_RaisingHandler(exc), mode=PreflightGateMode.HARD)
-        with _non_final_attempt():
-            with pytest.raises(ApplicationError) as excinfo:
-                await gate(PreflightGateInput())
-        err = excinfo.value
-        assert err.type == PREFLIGHT_FAILED_ERROR_TYPE
-        assert err.non_retryable is True
-        details = _primary_details(err)
-        assert details.category is FailureCategory.AUTH
-        assert details.audience is Audience.USER
-        assert details.app_name == "myapp"
-        assert err.details[1]["status"] == PreflightStatus.NOT_READY.value
-        (check,) = err.details[1]["checks"]
-        assert check["passed"] is False
-        assert capture_preflight_outcomes.one["outcome"] == "blocked"
-
-    async def test_first_attempt_source_fault_reports_in_soft_mode(
-        self, capture_preflight_outcomes
-    ) -> None:
-        exc = SourceUnavailableError(message="The source did not answer")
-        gate = _gate(_RaisingHandler(exc), mode=PreflightGateMode.SOFT)
-        with _non_final_attempt():
-            result = await gate(PreflightGateInput())
-        assert result.status is PreflightStatus.NOT_READY
-        assert capture_preflight_outcomes.one["outcome"] == "would_block"
-
-    async def test_store_probe_failure_on_a_non_final_attempt_still_retries(
-        self, capture_preflight_outcomes
-    ) -> None:
-        async def _fail_store(result: PreflightOutput, budget, started) -> bool:
-            result.checks.append(
-                PreflightCheck(
-                    name="objectStoreAccess:deployment",
-                    passed=False,
-                    error=DependencyUnavailableError(
-                        message="store relocated", service="objectstore"
-                    ).to_failure_details(),
-                )
-            )
-            return True
-
-        gate = build_preflight_gate_activity(
-            _ReturningHandler(PreflightOutput(status=PreflightStatus.READY, checks=[])),
-            app_name="myapp",
-            mode=PreflightGateMode.HARD,
-            budget_seconds=5,
-            verify_storage=True,
-        )
-        with (
-            _non_final_attempt(),
-            mock.patch(f"{_GATE}._append_storage_checks", _fail_store),
-        ):
-            with pytest.raises(ApplicationError) as excinfo:
-                await gate(PreflightGateInput())
-        err = excinfo.value
-        assert err.type == PREFLIGHT_NO_VERDICT_ERROR_TYPE
-        assert err.non_retryable is False
-        assert _primary_details(err).category is FailureCategory.DEPENDENCY_UNAVAILABLE
-        assert not capture_preflight_outcomes.rows
-
-    async def test_final_attempt_applies_mode(self, capture_preflight_outcomes) -> None:
-        # A blocking category, so the mode shows up as a block rather than the
-        # would_block row a non-blocking one shares with soft.
-        gate = _gate(
-            _RaisingHandler(AuthError(message="bad creds")), mode=PreflightGateMode.HARD
-        )
-        info = mock.MagicMock()
-        info.attempt = GATE_ATTEMPTS_DEFAULT
-        info.start_to_close_timeout = timedelta(seconds=30)
-        with (
-            mock.patch(f"{_GATE}.activity.info", return_value=info),
-        ):
-            with pytest.raises(ApplicationError, match="bad creds") as excinfo:
-                await gate(PreflightGateInput())
-
-        assert getattr(excinfo.value, "type", None) == PREFLIGHT_FAILED_ERROR_TYPE
-        assert capture_preflight_outcomes.one["outcome"] == "blocked"
-
-    async def test_missing_activity_context_treated_as_final(
-        self, capture_preflight_outcomes
-    ) -> None:
-        # Outside an activity (unit tests, direct calls) enforcement must not be
-        # silently skipped — default to producing the verdict.
-        gate = _gate(
-            _RaisingHandler(AuthError(message="bad creds")), mode=PreflightGateMode.HARD
-        )
-        with (
-            mock.patch(f"{_GATE}.activity.info", side_effect=RuntimeError("no ctx")),
-        ):
-            with pytest.raises(ApplicationError, match="bad creds") as excinfo:
-                await gate(PreflightGateInput())
-        assert getattr(excinfo.value, "type", None) == PREFLIGHT_FAILED_ERROR_TYPE
-        assert capture_preflight_outcomes.one["outcome"] == "blocked"
-
-
 class TestClassificationIsQueryable:
     def test_classification_key_reaches_otlp(self) -> None:
         # Unregistered kwargs are dropped by _build_extra_dict and never reach
@@ -962,10 +612,7 @@ class TestPostureEvent:
         log_gate_posture("myapp", mode=mode, budget_seconds=60)
         (record,) = gate_records("INFO")
         assert record["message"] == PREFLIGHT_POSTURE_EVENT
-        # No ``app_name`` pin: the logger adapter stamps its own context app name
-        # over the caller's ``app_name`` kwarg, so the sink never sees "myapp"
-        # here — see the strict xfail ``test_row_carries_the_gates_app_name`` in
-        # test_preflight_gate_activity.
+        assert record["extra"]["app_name"] == "myapp"
         assert record["extra"][GATE_MODE_KEY] == expected
         assert record["extra"][GATE_TIMEOUT_KEY] == 60
 
@@ -974,78 +621,6 @@ class TestPostureEvent:
         # only measurable if soft apps appear as well.
         log_gate_posture("softapp", mode=PreflightGateMode.SOFT, budget_seconds=25)
         assert len(gate_records("INFO")) == 1
-
-
-class TestAttemptResolution:
-    """Attempts are per-app, clamped, and never raise at boot."""
-
-    def test_default_when_unset(self) -> None:
-        assert gate_attempts(None) == (GATE_ATTEMPTS_DEFAULT, "")
-
-    def test_in_range_value_is_honoured(self) -> None:
-        assert gate_attempts(1) == (1, "")
-
-    @pytest.mark.parametrize(
-        ("raw", "expected"), [(0, GATE_ATTEMPTS_MIN), (9, GATE_ATTEMPTS_MAX)]
-    )
-    def test_out_of_range_is_clamped_with_a_complaint(self, raw, expected) -> None:
-        attempts, complaint = gate_attempts(raw)
-        assert attempts == expected
-        assert "outside the supported" in complaint
-
-    @pytest.mark.parametrize("raw", ["abc", [], object(), True])
-    def test_garbage_falls_back_to_default_with_a_complaint(self, raw) -> None:
-        attempts, complaint = gate_attempts(raw)
-        assert attempts == GATE_ATTEMPTS_DEFAULT
-        assert complaint
-
-
-class TestCeilingRaisedToThreeHundred:
-    """A source that genuinely needs two minutes must be declarable.
-
-    Measured p95 for one federated source sits near 124s, so the previous 120s
-    ceiling could not express a budget that source could actually meet.
-    """
-
-    def test_ceiling_is_three_hundred(self) -> None:
-        assert GATE_TIMEOUT_MAX_SECONDS == 300
-
-    def test_a_slow_source_budget_survives_resolution(self) -> None:
-        assert gate_budget_seconds(180)[0] == 180
-
-    def test_schedule_to_close_tracks_attempts(self) -> None:
-        # One attempt at the ceiling must not reserve the two-attempt window:
-        # that would hold a worker slot for twice as long as the owner asked.
-        _, one = gate_timeouts(GATE_TIMEOUT_MAX_SECONDS, attempts=1)
-        _, two = gate_timeouts(GATE_TIMEOUT_MAX_SECONDS, attempts=2)
-        assert one < two
-
-    def test_single_attempt_still_fits_its_own_attempt(self) -> None:
-        start_to_close, schedule_to_close = gate_timeouts(
-            GATE_TIMEOUT_MAX_SECONDS, attempts=1
-        )
-        assert schedule_to_close > start_to_close
-
-
-class TestFinalAttemptFollowsThePerAppPolicy:
-    """``_is_final_attempt`` must read the app's attempts, not a module default."""
-
-    async def test_single_attempt_app_reaches_a_verdict_on_attempt_one(
-        self, capture_preflight_outcomes
-    ) -> None:
-        # With attempts=1 there is no retry to wait for, so attempt 1 is final
-        # and the no-verdict must be applied rather than deferred.
-        gate = build_preflight_gate_activity(
-            _SlowHandler(5.0),
-            app_name="myapp",
-            mode=PreflightGateMode.SOFT,
-            budget_seconds=0.3,
-            attempts=1,
-        )
-        with mock.patch(f"{_GATE}.activity.info") as info:
-            info.return_value = mock.Mock(attempt=1, start_to_close_timeout=None)
-            await gate(PreflightGateInput())
-        assert capture_preflight_outcomes.one["outcome"] == "would_block"
 
 
 class TestMeasuredDurationIsEmitted:
@@ -1149,37 +724,6 @@ class TestEveryExitCarriesFailureDetails:
         assert details is not None
         assert details.category is FailureCategory.INTERNAL
         assert details.audience is Audience.APP_OWNER
-
-
-class TestResolutionRunsUnderTheBudget:
-    """Credential resolution shares the gate's deadline instead of having none."""
-
-    async def test_hung_resolution_ends_at_the_budget_as_plumbing(
-        self, capture_preflight_outcomes
-    ) -> None:
-        handler = _RecordingHandler()
-        gate = _gate(handler, mode=PreflightGateMode.HARD, budget=0.4)
-        with (
-            _patched_resolution(sleep=60),
-        ):
-            with pytest.raises(ApplicationError) as excinfo:
-                # Resolution hangs for 60s; a gate that waited on it past its
-                # own budget could not finish inside this bound.
-                await asyncio.wait_for(gate(PreflightGateInput()), 30)
-
-        assert excinfo.value.type == "DependencyUnavailableError"
-        details = _primary_details(excinfo.value)
-        assert details.category is FailureCategory.DEPENDENCY_UNAVAILABLE
-        assert "consumed the entire preflight budget" in details.message
-        assert handler.preflight_input is None
-        assert not capture_preflight_outcomes.rows
-
-    async def test_resolution_inside_the_budget_still_reaches_the_handler(self) -> None:
-        handler = _RecordingHandler()
-        gate = _gate(handler, mode=PreflightGateMode.HARD, budget=5)
-        with _patched_resolution(sleep=0.05):
-            await gate(PreflightGateInput())
-        assert handler.preflight_input is not None
 
 
 class TestBlockIsNotLostToPersistence:
@@ -1286,7 +830,9 @@ class TestGateModeResolution:
     def test_resolves_from_the_app_class(self) -> None:
         hard = type("Hard", (), {"preflight_gate_mode": "hard"})
         soft = type("Soft", (), {"preflight_gate_mode": PreflightGateMode.SOFT})
-        undeclared = type("Plain", (), {})
+        # An app that declares nothing inherits App's default; every App
+        # subclass has the attribute, so the double carries it too.
+        undeclared = type("Plain", (), {"preflight_gate_mode": App.preflight_gate_mode})
         assert resolve_gate_mode(hard) is PreflightGateMode.HARD
         assert resolve_gate_mode(soft) is PreflightGateMode.SOFT
         assert resolve_gate_mode(undeclared) is PreflightGateMode.SOFT
@@ -1331,244 +877,6 @@ class TestPlumbingPayloadNeverLosesItsPrimary:
         assert primary.category is FailureCategory.DEPENDENCY_UNAVAILABLE
         assert primary.app_name == "myapp"
         assert err.details[1] == {"status": None, "checks": [], "attempt": 1}
-
-
-class TestResolutionTimeoutIsOnlyExhaustionWhenTheClockAgrees:
-    """``asyncio.TimeoutError`` is the builtin ``TimeoutError``; a socket raises it too."""
-
-    async def test_a_quick_socket_timeout_is_not_reported_as_budget_exhaustion(
-        self,
-    ) -> None:
-        gate = _gate(_RecordingHandler(), mode=PreflightGateMode.HARD, budget=30)
-        with (
-            _patched_resolution(raises=TimeoutError("socket read timed out")),
-        ):
-            with pytest.raises(ApplicationError) as excinfo:
-                await gate(PreflightGateInput())
-        message = _primary_details(excinfo.value).message
-        assert "consumed the entire preflight budget" not in message
-        assert "socket read timed out" in message
-
-
-class TestHandlerIsCancelledAtTheAdvertisedBudget:
-    """The deadline the gate enforces is the number it hands the handler.
-
-    With storage verification opted in, a reserve is carved out of the
-    advertised ``timeout_seconds``. A handler that sizes its probes to that
-    field must be cancelled at that field, or the reserve is advisory and the
-    timeout message blames the handler for a deadline it was never given.
-    """
-
-    async def test_storage_reserve_is_enforced_not_just_advertised(
-        self, capture_preflight_outcomes
-    ) -> None:
-        handler = _SlowHandler(3.0)
-        gate = build_preflight_gate_activity(
-            handler,
-            app_name="myapp",
-            mode=PreflightGateMode.SOFT,
-            budget_seconds=5,
-            verify_storage=True,
-        )
-        result = await gate(PreflightGateInput())
-        assert result.status is PreflightStatus.NOT_READY
-        # Cancelled before its 3s of work completed, so at the advertised 2s,
-        # not at the 5s budget the reserve was carved from.
-        assert handler.completed is False
-        row = capture_preflight_outcomes.one
-        assert row["outcome"] == "would_block"
-        assert "2s budget" in result.checks[0].resolved_message
-
-
-class TestADeadAttemptSuppressesTheRowButNotTheBlock:
-    """Liveness guards the outcome row, never the hard-mode raise.
-
-    A genuinely dead attempt's raise is rejected by Temporal exactly like its
-    return, so raising costs nothing. A live attempt the local clocks misjudged
-    as dead would otherwise return ``NOT_READY`` as a successful completion,
-    the workflow would discard the value, and extraction would run against a
-    source the gate refused. The block carries the full payload into Temporal
-    history, so a block without a row is still a run with a record of why.
-    """
-
-    @staticmethod
-    def _not_ready() -> PreflightOutput:
-        return PreflightOutput(
-            status=PreflightStatus.NOT_READY,
-            checks=[PreflightCheck(name="auth", passed=False, message="bad creds")],
-        )
-
-    async def test_not_ready_verdict_on_a_dead_attempt_still_blocks(
-        self, capture_preflight_outcomes
-    ) -> None:
-        gate = _gate(_ReturningHandler(self._not_ready()), mode=PreflightGateMode.HARD)
-        with (
-            mock.patch(f"{_GATE}._attempt_is_live", return_value=False),
-        ):
-            with pytest.raises(ApplicationError) as excinfo:
-                await gate(PreflightGateInput())
-        assert excinfo.value.type == PREFLIGHT_FAILED_ERROR_TYPE
-        assert excinfo.value.details[1]["status"] == "not_ready"
-        assert not capture_preflight_outcomes.rows
-
-    async def test_handler_raise_on_a_dead_attempt_still_blocks(
-        self, capture_preflight_outcomes
-    ) -> None:
-        gate = _gate(
-            _RaisingHandler(AuthError(message="bad")), mode=PreflightGateMode.HARD
-        )
-        with (
-            mock.patch(f"{_GATE}._attempt_is_live", return_value=False),
-        ):
-            with pytest.raises(ApplicationError) as excinfo:
-                await gate(PreflightGateInput())
-        assert excinfo.value.type == PREFLIGHT_FAILED_ERROR_TYPE
-        assert _primary_details(excinfo.value).category is FailureCategory.AUTH
-        assert not capture_preflight_outcomes.rows
-
-    async def test_soft_mode_on_a_dead_attempt_returns_quietly(
-        self, capture_preflight_outcomes
-    ) -> None:
-        gate = _gate(_ReturningHandler(self._not_ready()), mode=PreflightGateMode.SOFT)
-        with (
-            mock.patch(f"{_GATE}._attempt_is_live", return_value=False),
-        ):
-            result = await gate(PreflightGateInput())
-        assert result.status is PreflightStatus.NOT_READY
-        assert not capture_preflight_outcomes.rows
-
-
-class TestAnAttemptThatStoppedBeatingIsDead:
-    """An attempt silent for longer than its heartbeat timeout has been timed out.
-
-    Reproduced live: a worker frozen mid-attempt and resumed saw its probe fail
-    in the first second back, before the heartbeat loop could learn from the
-    server that the attempt was gone, and emitted a second ``blocked`` row next
-    to the workflow's ``frame_lost`` row. The last send time is a local
-    monotonic reading, so no clocks have to agree.
-    """
-
-    @staticmethod
-    def _info(heartbeat_timeout: float | None) -> mock.MagicMock:
-        info = mock.MagicMock()
-        info.attempt = 1
-        info.started_time = None
-        info.start_to_close_timeout = timedelta(seconds=30)
-        info.heartbeat_timeout = (
-            timedelta(seconds=heartbeat_timeout) if heartbeat_timeout else None
-        )
-        return info
-
-    def test_overdue_heartbeat_means_dead(self) -> None:
-        from application_sdk.execution._temporal.preflight_gate import (
-            _attempt_is_live,
-            _Beats,
-        )
-
-        beats = _Beats()
-        beats.last_sent -= 5.0
-        with (
-            mock.patch(f"{_GATE}.activity.info", return_value=self._info(1.0)),
-            mock.patch(f"{_GATE}.activity.is_cancelled", return_value=False),
-        ):
-            assert _attempt_is_live(beats) is False
-
-    def test_overdue_within_the_clock_grace_stays_live(self) -> None:
-        """The server measures from receipt, the worker from send; the gap is
-        one-way latency plus the timeout sweep. Over-suppressing a live attempt
-        is the worse failure, so the heartbeat signal carries the same grace as
-        the deadline signal."""
-        from application_sdk.execution._temporal.preflight_gate import (
-            GATE_LIVENESS_CLOCK_GRACE_SECONDS,
-            _attempt_is_live,
-            _Beats,
-        )
-
-        beats = _Beats()
-        beats.last_sent -= 1.0 + GATE_LIVENESS_CLOCK_GRACE_SECONDS / 2
-        with (
-            mock.patch(f"{_GATE}.activity.info", return_value=self._info(1.0)),
-            mock.patch(f"{_GATE}.activity.is_cancelled", return_value=False),
-        ):
-            assert _attempt_is_live(beats) is True
-
-    def test_recent_heartbeat_means_live(self) -> None:
-        from application_sdk.execution._temporal.preflight_gate import (
-            _attempt_is_live,
-            _Beats,
-        )
-
-        with (
-            mock.patch(f"{_GATE}.activity.info", return_value=self._info(60.0)),
-            mock.patch(f"{_GATE}.activity.is_cancelled", return_value=False),
-        ):
-            assert _attempt_is_live(_Beats()) is True
-
-    def test_no_heartbeat_timeout_declared_stays_live(self) -> None:
-        from application_sdk.execution._temporal.preflight_gate import (
-            _attempt_is_live,
-            _Beats,
-        )
-
-        beats = _Beats()
-        beats.last_sent -= 500.0
-        with (
-            mock.patch(f"{_GATE}.activity.info", return_value=self._info(None)),
-            mock.patch(f"{_GATE}.activity.is_cancelled", return_value=False),
-        ):
-            assert _attempt_is_live(beats) is True
-
-    async def test_a_silent_attempt_emits_no_row_but_still_blocks(
-        self, capture_preflight_outcomes
-    ) -> None:
-        output = PreflightOutput(
-            status=PreflightStatus.NOT_READY,
-            checks=[PreflightCheck(name="auth", passed=False, message="bad creds")],
-        )
-        handler = _ReturningHandler(output)
-
-        async def _slow_return(input):
-            await asyncio.sleep(0.3)
-            return output
-
-        handler.preflight_check = _slow_return
-        gate = _gate(handler, mode=PreflightGateMode.HARD, budget=5)
-        with (
-            mock.patch(f"{_GATE}.activity.info", return_value=self._info(0.1)),
-            mock.patch(f"{_GATE}.activity.is_cancelled", return_value=False),
-            mock.patch(f"{_GATE}.GATE_LIVENESS_CLOCK_GRACE_SECONDS", 0),
-            mock.patch(f"{_GATE}.gate_heartbeat_timings", return_value=(60.0, 600.0)),
-        ):
-            with pytest.raises(ApplicationError) as excinfo:
-                await gate(PreflightGateInput())
-        assert excinfo.value.type == PREFLIGHT_FAILED_ERROR_TYPE
-        assert not capture_preflight_outcomes.rows
-
-
-class TestEveryGateErrorCarriesTheAttempt:
-    """``details[1].attempt`` on the block and the marker names the attempt that ran."""
-
-    async def test_block_carries_the_current_attempt(self) -> None:
-        gate = _gate(
-            _RaisingHandler(AuthError(message="bad")), mode=PreflightGateMode.HARD
-        )
-        info = mock.MagicMock()
-        info.attempt = 2
-        info.start_to_close_timeout = timedelta(seconds=30)
-        with (
-            mock.patch(f"{_GATE}.activity.info", return_value=info),
-        ):
-            with pytest.raises(ApplicationError) as excinfo:
-                await gate(PreflightGateInput())
-        assert excinfo.value.details[1]["attempt"] == 2
-
-    async def test_block_outside_an_activity_reports_attempt_one(self) -> None:
-        gate = _gate(
-            _RaisingHandler(AuthError(message="bad")), mode=PreflightGateMode.HARD
-        )
-        with pytest.raises(ApplicationError) as excinfo:
-            await gate(PreflightGateInput())
-        assert excinfo.value.details[1]["attempt"] == 1
 
 
 class TestOutcomeLevel:
@@ -1694,31 +1002,6 @@ class TestTheRowShapeIsOne:
         assert set(GATE_OUTCOME_ROW_KEYS) <= row.keys()
 
 
-class TestTheRowReportsTheBudgetTheHandlerGot:
-    """``gate_timeout`` on the row is the enforced budget, not the declared one.
-
-    ``_effective_budget`` clamps the declared budget under the ``start_to_close``
-    Temporal actually scheduled, which differs during a rolling deploy. A row
-    stamped with the declared number would make a consumer compute headroom
-    against a budget the handler never had.
-    """
-
-    async def test_a_clamped_budget_is_what_the_row_carries(
-        self, capture_preflight_outcomes
-    ) -> None:
-        info = mock.MagicMock()
-        info.attempt = 1
-        info.started_time = None
-        info.heartbeat_timeout = None
-        info.start_to_close_timeout = timedelta(seconds=10)
-        gate = _gate(_RecordingHandler(), mode=PreflightGateMode.SOFT, budget=300)
-        with (
-            mock.patch(f"{_GATE}.activity.info", return_value=info),
-        ):
-            await gate(PreflightGateInput())
-        assert capture_preflight_outcomes.one[GATE_TIMEOUT_KEY] == 5
-
-
 class TestALeafThatCannotSerialiseIsStillASourceFault:
     """A typed leaf whose ``FailureDetails`` cannot be built is still a source fault.
 
@@ -1763,35 +1046,3 @@ class TestALeafThatCannotSerialiseIsStillASourceFault:
         result = await gate(PreflightGateInput())
         assert result.status is PreflightStatus.NOT_READY
         assert capture_preflight_outcomes.one["outcome"] == "would_block"
-
-
-class TestDeadlineReachedTakesTheClockResolutionIntoAccount:
-    """asyncio fires a timer up to one clock resolution early.
-
-    A ``wait_for`` that expired on the loop's clock can read a hair short on a
-    fresh ``time.monotonic()`` reading, about 15 ms on Windows. Without the
-    tolerance a budget the loop did spend was reported as a socket timeout.
-    """
-
-    def test_exactly_at_the_deadline(self) -> None:
-        from application_sdk.execution._temporal.preflight_gate import _deadline_reached
-
-        assert _deadline_reached(0.4, 0.4) is True
-
-    def test_short_by_less_than_one_clock_resolution_counts_as_reached(self) -> None:
-        import time
-
-        from application_sdk.execution._temporal.preflight_gate import _deadline_reached
-
-        resolution = time.get_clock_info("monotonic").resolution
-        assert _deadline_reached(0.4 - resolution / 2, 0.4) is True
-
-    def test_well_short_is_not_reached(self) -> None:
-        from application_sdk.execution._temporal.preflight_gate import _deadline_reached
-
-        assert _deadline_reached(0.2, 0.4) is False
-
-    def test_a_socket_timeout_early_in_a_real_budget_is_not_exhaustion(self) -> None:
-        from application_sdk.execution._temporal.preflight_gate import _deadline_reached
-
-        assert _deadline_reached(2.0, 149.0) is False

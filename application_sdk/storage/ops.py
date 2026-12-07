@@ -20,7 +20,10 @@ Public helpers (small payloads)
 * ``upload_bytes(key, data)`` — the byte-put primitive: write bytes with the
   same integrity checks and ``.sha256`` sidecar as ``upload_file``
 * ``put_json(key, obj)`` — serialise to JSON and write (configs, metadata)
-* ``_get_bytes(key)``    — read bytes (sidecars, metadata, JSON configs)
+* ``get_bytes(key)``     — read a small object into memory, ``None`` on a
+  miss; refuses anything over ``max_bytes`` (8 MiB by default)
+* ``get_json(key)``      — the same read, parsed as JSON; the reader for
+  ``put_json``
 
 Internal helpers
 ----------------
@@ -41,10 +44,11 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import os
 import time
+from collections.abc import Iterator
+from dataclasses import dataclass
 from pathlib import Path, PurePosixPath
-from typing import TYPE_CHECKING, TypeVar
+from typing import TYPE_CHECKING, ClassVar, TypeVar
 
 import obstore
 import orjson
@@ -64,7 +68,7 @@ if TYPE_CHECKING:
 
     JsonValue = dict[str, Any] | list[Any] | str | int | float | bool | None
 
-from application_sdk import _env, _storage_classify
+from application_sdk import _deprecation, _env, _storage_classify
 from application_sdk._install import worker_only_missing
 from application_sdk._logging import get_logger
 
@@ -72,6 +76,9 @@ from application_sdk._logging import get_logger
 # but importable from this module in past releases (docs/standards/symbols.md).
 from application_sdk._runtime.offload import run_in_thread  # noqa: F401
 from application_sdk._runtime.progress import current_progress_tracker  # noqa: F401
+from application_sdk._storage_keys import (  # re-export: normalize_key's home is the obstore-free key module
+    normalize_key,
+)
 from application_sdk.common._listing import PARTIAL_DIRNAME  # noqa: F401
 from application_sdk.common.atomic import (  # noqa: F401
     disk_full_guard,
@@ -85,6 +92,7 @@ from application_sdk.common.backoff import (  # noqa: F401
     Jitter,
     retry_async,
 )
+from application_sdk.errors.leaves import NonJsonValueError
 
 # Transfer integrity validation (FND-306). ``integrity`` holds no top-level
 # storage-sibling imports — it reaches back into ``ops`` lazily — so this
@@ -116,6 +124,7 @@ from application_sdk.storage._ops_stream import (
     _stream_upload,
     _write_download,
 )
+from application_sdk.storage._positional import keyword_only_after
 
 # Back-compat re-export: the chunked/resumable download path lives in
 # storage/chunked.py (BLDX-1513 follow-up split); existing
@@ -132,9 +141,12 @@ __all__ = [
     "download_file_chunked",
     "exists",
     "GATEWAY_INVALID_CLIENT_CODE",
+    "get_bytes",
     "get_file_meta",
     "get_file_size",
+    "get_json",
     "normalize_key",
+    "ObjectMeta",
     "put_json",
     "upload_bytes",
     "upload_file",
@@ -144,6 +156,126 @@ __all__ = [
 logger = get_logger(__name__)
 
 _T = TypeVar("_T")
+
+
+@dataclass(frozen=True, slots=True)
+class ObjectMeta:
+    """One stored object's key, size and etag.
+
+    What :func:`get_file_meta` and
+    :func:`~application_sdk.storage.batch.list_keys_with_meta` return per
+    object; :class:`~application_sdk.storage.batch.DataObject`, from
+    :func:`~application_sdk.storage.batch.list_data_objects`, extends it with
+    ``has_sidecar``. Read the fields by name. It serialises as a JSON object
+    (orjson, Pydantic, Temporal's data converters).
+    """
+
+    key: str
+    #: Size in bytes.
+    size: int
+    #: ``None`` on stores that don't report one.
+    etag: str | None
+
+
+class _LegacyTupleAccess(ObjectMeta):
+    """An :class:`ObjectMeta` that still reads like the tuple it replaced.
+
+    ``get_file_meta`` returned ``(size, e_tag)`` and ``list_keys_with_meta``
+    ``(key, size, e_tag)`` until 3.63. These subclasses keep unpacking,
+    indexing, ``len()`` and comparing with such a tuple working for one
+    release, each with a ``DeprecationWarning`` that names the caller's line.
+    ``isinstance(result, tuple)`` is the one tuple behaviour they cannot keep.
+    Remove them in v4.0.0; the functions then return plain :class:`ObjectMeta`.
+
+    Equality and hashing follow the old tuple, so a result still finds, and
+    is found by, the equal tuple in a ``dict`` or ``set``. The price: until
+    v4.0.0 a result is not equal to a plain :class:`ObjectMeta` (or to another
+    function's result) with the same fields, because no single hash can match
+    both ``(size, etag)`` and ``ObjectMeta(key, size, etag)``. Compare fields.
+    """
+
+    __slots__ = ()
+
+    #: The old tuple's fields, in its order.
+    _LEGACY_FIELDS: ClassVar[tuple[str, ...]] = ()
+    #: The call whose result this is, for the warning.
+    _LEGACY_SOURCE: ClassVar[str] = ""
+
+    def _old_tuple(self) -> tuple[str | int | None, ...]:
+        """The old tuple, without a warning: for hashing, which old code never sees."""
+        return tuple(getattr(self, name) for name in self._LEGACY_FIELDS)
+
+    def _legacy_tuple(self) -> tuple[str | int | None, ...]:
+        """The old tuple, after warning the caller of the dunder that wants it."""
+        _deprecation.warn_deprecated(
+            f"Unpacking, indexing or tuple-comparing a {self._LEGACY_SOURCE} result",
+            "its fields by name ("
+            + ", ".join(f"obj.{name}" for name in self._LEGACY_FIELDS)
+            + ")",
+            "4.0.0",
+            # warn_deprecated -> _legacy_tuple -> the dunder -> the caller.
+            stacklevel=3,
+        )
+        return self._old_tuple()
+
+    def __iter__(self) -> Iterator[str | int | None]:
+        return iter(self._legacy_tuple())
+
+    def __getitem__(self, index: int | slice) -> object:
+        return self._legacy_tuple()[index]
+
+    def __len__(self) -> int:
+        return len(self._legacy_tuple())
+
+    def __bool__(self) -> bool:
+        # Without this, truthiness falls back to __len__ and ``if meta:``
+        # would warn. A tuple of two or three fields was always truthy.
+        return True
+
+    def __eq__(self, other: object) -> bool:
+        if isinstance(other, tuple):
+            return self._legacy_tuple() == other
+        if type(other) is type(self):
+            # Same function's result: every field, key included. Equal
+            # results have equal old tuples, so equal hashes.
+            return (self.key, self.size, self.etag) == (
+                other.key,
+                other.size,
+                other.etag,
+            )
+        return NotImplemented
+
+    def __hash__(self) -> int:
+        # The old tuple's hash: equal to the hash of every tuple this
+        # compares equal to (Python's dict/set contract).
+        return hash(self._old_tuple())
+
+
+if TYPE_CHECKING:
+    # What a type checker sees: an ObjectMeta that is also the old tuple, so
+    # code that unpacks or indexes a result keeps precise types (``key: str``,
+    # ``size: int``) and its own pyright run stays green through the
+    # deprecation. At runtime neither class is a tuple subclass.
+
+    class _LegacyFileMeta(ObjectMeta, tuple[int, str | None]): ...
+
+    class _LegacyListedObject(ObjectMeta, tuple[str, int, str | None]): ...
+
+else:
+
+    @dataclass(frozen=True, slots=True, eq=False)
+    class _LegacyFileMeta(_LegacyTupleAccess):
+        """:func:`get_file_meta`'s result; unpacks as ``(size, etag)``."""
+
+        _LEGACY_FIELDS = ("size", "etag")
+        _LEGACY_SOURCE = "get_file_meta()"
+
+    @dataclass(frozen=True, slots=True, eq=False)
+    class _LegacyListedObject(_LegacyTupleAccess):
+        """A :func:`list_keys_with_meta` item; unpacks as ``(key, size, etag)``."""
+
+        _LEGACY_FIELDS = ("key", "size", "etag")
+        _LEGACY_SOURCE = "list_keys_with_meta() / list_data_keys_with_meta()"
 
 
 class BoundStore:
@@ -175,56 +307,6 @@ class BoundStore:
     def put_attributes(self) -> dict[str, str] | None:
         """Per-write put attributes (e.g. ``{"Storage-Class": "STANDARD_IA"}``)."""
         return self._put_attributes
-
-
-def normalize_key(key: str) -> str:
-    """Normalise a local or object-store path into a clean object-store key.
-
-    Mirrors the behaviour of the deprecated ``ObjectStore.as_store_key()``
-    to provide a smooth v2 → v3 migration path.  Accepts any of:
-
-    * Local SDK staging paths (``./local/tmp/artifacts/...``) — the
-      ``TEMPORARY_PATH`` prefix is stripped so callers get
-      ``artifacts/...`` regardless of where the temp root is mounted.
-    * Absolute paths (``/data/output.parquet`` → ``data/output.parquet``).
-    * Already-relative store keys (``artifacts/foo/bar.jsonl``) — returned
-      unchanged (normalisation is a no-op for clean keys).
-
-    Backslashes are converted to forward slashes and leading/trailing slashes
-    are stripped so the result is always a clean relative key.  A drive
-    letter on a path outside the staging area (``C:\\Users\\...`` on Windows)
-    is dropped too: object-store keys are never anchored to a drive, and the
-    LocalStore backend cannot append one to its root.  ``splitdrive`` is a
-    no-op on POSIX.
-
-    This is the SDK's only local-path → store-key normaliser;
-    ``application_sdk.execution.get_object_store_prefix`` delegates here.
-
-    Args:
-        key: Raw key, local path, or staging path to normalise.
-
-    Returns:
-        Normalised object-store key, or empty string for empty input.
-    """
-    if not key:
-        return ""
-
-    abs_path = os.path.abspath(key)
-    abs_temp_path = os.path.abspath(_env.temporary_path())
-    try:
-        common_path = os.path.commonpath([abs_path, abs_temp_path])
-        if common_path == abs_temp_path:
-            # Path is inside the staging area — strip the staging prefix.
-            normalized = os.path.relpath(abs_path, abs_temp_path).replace(os.sep, "/")
-        else:
-            normalized = os.path.splitdrive(key)[1]
-    except ValueError:  # conformance: ignore[E009] os.path.commonpath raises on mixed Windows drives; simple-strip fallback
-        # os.path.commonpath raises on mixed Windows drives; fall back to simple strip.
-        normalized = os.path.splitdrive(key)[1]
-
-    normalized = normalized.replace("\\", "/").replace(os.sep, "/").strip("/")
-    # os.path.relpath resolves the staging root itself to "."; treat as store root.
-    return "" if normalized == "." else normalized
 
 
 def _safe_join_under(root: Path | str, rel: str) -> Path:
@@ -416,14 +498,15 @@ async def _finalize_upload_integrity(
             "upload",
             key,
             expected=bytes_sent,
-            actual=remote_meta[0],
+            actual=remote_meta.size,
             local_path=path,
         )
 
     if digest is not None and integrity.sidecar_writes_enabled(write_sidecar):
-        await integrity.write_digest_sidecar(store, key, digest)
+        await integrity.write_digest_sidecar(store, key, digest=digest)
 
 
+@keyword_only_after("key")
 async def upload_file(
     key: str,
     local_path: str | Path,
@@ -559,6 +642,7 @@ async def upload_file(
     return digest
 
 
+@keyword_only_after("key")
 async def download_file(
     key: str,
     local_path: str | Path,
@@ -734,17 +818,18 @@ async def get_file_size(
         StorageError: For non-404 errors.
         ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
     """
-    meta = await get_file_meta(key, store, normalize=normalize)
-    return None if meta is None else meta[0]
+    meta = await get_file_meta(key, store=store, normalize=normalize)
+    return None if meta is None else meta.size
 
 
+@keyword_only_after("key")
 async def get_file_meta(
     key: str,
     store: BoundStore | ObjectStore | None = None,
     *,
     normalize: bool = True,
-) -> tuple[int, str | None] | None:
-    """Return ``(size_bytes, e_tag)`` for *key*, or ``None`` if not found.
+) -> _LegacyFileMeta | None:
+    """Return the :class:`ObjectMeta` of *key*, or ``None`` if not found.
 
     Same single HEAD request as :func:`get_file_size`, but also surfaces the
     object's etag so callers can version-pin subsequent range GETs
@@ -761,7 +846,7 @@ async def get_file_meta(
         meta = await _past_gateway_no_route(
             "head", key, lambda: obstore.head_async(resolved, key)
         )
-        return int(meta["size"]), meta.get("e_tag")
+        return _LegacyFileMeta(key=key, size=int(meta["size"]), etag=meta.get("e_tag"))
     # conformance: ignore[E004] not-found returns None as documented API contract; other exceptions re-raised via StorageError chain
     except Exception as exc:
         if _is_not_found(exc):
@@ -771,33 +856,22 @@ async def get_file_meta(
         ) from exc
 
 
-async def _get_bytes(
+#: Default ``max_bytes`` of :func:`get_bytes` and :func:`get_json`. Those
+#: readers hold the whole object in memory, outside the transfer memory
+#: budget, so they refuse anything file-sized before reading its body.
+_SMALL_OBJECT_MAX_BYTES = 8 * 1024 * 1024
+
+
+async def _read_object(
     key: str,
-    store: BoundStore | ObjectStore | None = None,
+    store: BoundStore | ObjectStore | None,
     *,
-    normalize: bool = True,
+    normalize: bool,
+    max_bytes: int | None,
 ) -> bytes | None:
-    """Fetch the bytes stored at *key*, or ``None`` if the key does not exist.
+    """One GET into memory: ``None`` on a miss, refusing a body over *max_bytes*.
 
-    **Internal use only** — intended for small payloads (sidecars, metadata,
-    JSON configs).  For large files use :func:`download_file` instead.
-
-    When *store* is omitted the store is resolved from the current
-    infrastructure context (see :func:`_resolve_store`).
-
-    Args:
-        key: Object key / path.  Normalised by default (see :func:`normalize_key`).
-        store: An obstore-compatible store instance, or ``None`` to use the
-            store from the current infrastructure context.
-        normalize: When ``True`` (default), normalise *key* before use.
-            Pass ``False`` to use *key* exactly as supplied.
-
-    Returns:
-        Raw bytes, or ``None`` if the key was not found.
-
-    Raises:
-        StorageError: For non-404 errors (permission denied, I/O error, etc.).
-        ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
+    ``max_bytes=None`` reads any size; only the SDK's internal readers pass it.
     """
     resolved = _resolve_store(store)
     if normalize:
@@ -806,11 +880,16 @@ async def _get_bytes(
         result = await _past_gateway_no_route(
             "get", key, lambda: obstore.get_async(resolved, key)
         )
-        # The body is read with the async accessor: GetResult.bytes() would
-        # block the event loop (and every heartbeat on it) for as long as a
-        # slow store takes to send the body. Only the request is retried.
-        raw = await result.bytes_async()
-        return bytes(raw)
+        # The size comes from the response headers, so an oversized object is
+        # refused before its body is read: it is never held in memory.
+        size = int(result.meta["size"])
+        if max_bytes is None or size <= max_bytes:
+            # The body is read with the async accessor: GetResult.bytes()
+            # would block the event loop (and every heartbeat on it) for as
+            # long as a slow store takes to send the body. Only the request
+            # is retried.
+            raw = await result.bytes_async()
+            return bytes(raw)
     # conformance: ignore[E004] not-found returns None as documented API contract; other exceptions re-raised via StorageError chain
     except Exception as exc:
         if _is_not_found(exc):
@@ -818,6 +897,130 @@ async def _get_bytes(
         raise _storage_error_for(
             exc, key, f"Failed to get key '{key}'", resolved
         ) from exc
+    from application_sdk.storage.errors import (  # noqa: PLC0415 — circular: storage/__init__.py loads sibling modules
+        StorageObjectTooLargeError,
+    )
+
+    raise StorageObjectTooLargeError(
+        f"Object '{key}' is {size} bytes, over the {max_bytes}-byte max_bytes "
+        "of get_bytes/get_json, which hold the whole object in memory and are "
+        "for small objects (markers, configs). Download a file with "
+        "download_file(key, local_path=...), or download_file_chunked for "
+        "GB-class objects. Pass a larger max_bytes only if this object must "
+        "be read into memory.",
+        key=key,
+        size=size,
+        max_bytes=max_bytes,
+    )
+
+
+async def get_bytes(
+    key: str,
+    *,
+    store: BoundStore | ObjectStore | None = None,
+    normalize: bool = True,
+    max_bytes: int = _SMALL_OBJECT_MAX_BYTES,
+) -> bytes | None:
+    """Read a small object (8 MiB cap) into memory; for files use download_file.
+
+    Returns the bytes stored at *key*, or ``None`` if the key does not exist.
+    The reader for small payloads written with :func:`upload_bytes`, such as
+    markers, sidecars and configs. The whole object is held in memory,
+    outside the transfer memory budget, so an object over *max_bytes* is
+    refused before its body is read. To move a file, use
+    :func:`download_file` (or :func:`download_file_chunked` for GB-class
+    objects): they stream to disk and check the ``.sha256`` sidecar, which
+    this read does not.
+
+    A miss returns ``None``, as :func:`get_file_size` and
+    :func:`get_file_meta` do; every other failure raises. On S3, GCS and
+    Azure a missing bucket or container answers with the same 404 as a
+    missing object, so it also reads as ``None``.
+
+    Args:
+        key: Object key / path.  Normalised by default (see :func:`normalize_key`).
+        store: An obstore-compatible store instance, or ``None`` to use the
+            store from the current infrastructure context.
+        normalize: When ``True`` (default), normalise *key* before use.
+            Pass ``False`` to use *key* exactly as supplied.
+        max_bytes: Largest object, in bytes, the call reads. Defaults to
+            8 MiB. Raise it only for an
+            object that must be in memory; a file belongs on
+            :func:`download_file`.
+
+    Returns:
+        Raw bytes, or ``None`` if the key was not found.
+
+    Raises:
+        StorageObjectTooLargeError: If the object is larger than *max_bytes*;
+            raised before the body is read.
+        StorageError: For non-404 errors (permission denied, I/O error, etc.).
+        ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
+    """
+    return await _read_object(key, store, normalize=normalize, max_bytes=max_bytes)
+
+
+async def _get_bytes(
+    key: str,
+    store: BoundStore | ObjectStore | None = None,
+    *,
+    normalize: bool = True,
+) -> bytes | None:
+    """Fetch the bytes stored at *key*, of any size, or ``None`` if the key does not exist.
+
+    **Internal use only**: the SDK's own small reads (sidecars, manifests,
+    markers) and the tests that patch them go through this name. Unlike
+    :func:`get_bytes` it has no size cap and takes *store* positionally. App
+    code should call :func:`get_bytes`.
+
+    Raises:
+        StorageError: For non-404 errors (permission denied, I/O error, etc.).
+        ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
+    """
+    return await _read_object(key, store, normalize=normalize, max_bytes=None)
+
+
+async def get_json(
+    key: str,
+    *,
+    store: BoundStore | ObjectStore | None = None,
+    normalize: bool = True,
+    max_bytes: int = _SMALL_OBJECT_MAX_BYTES,
+) -> JsonValue | None:
+    """Read a small JSON object (8 MiB cap) written by put_json; ``None`` on a miss.
+
+    One GET through :func:`get_bytes`, then a JSON parse. The whole object is
+    held in memory, so an object over *max_bytes* is refused before its body
+    is read.
+
+    A stored JSON ``null`` also returns ``None``. When a caller must tell a
+    written ``null`` from a missing key, read with :func:`get_bytes`: a miss
+    is ``None`` and a stored ``null`` is ``b"null"``.
+
+    Args:
+        key: Object key / path.  Normalised by default (see :func:`normalize_key`).
+        store: An obstore-compatible store instance, or ``None`` to use the
+            store from the current infrastructure context.
+        normalize: When ``True`` (default), normalise *key* before use.
+        max_bytes: Largest object, in bytes, the call reads. Defaults to
+            8 MiB.
+
+    Returns:
+        The parsed JSON value, or ``None`` if the key was not found.
+
+    Raises:
+        orjson.JSONDecodeError: If the object is not valid JSON (a
+            ``ValueError`` subclass).
+        StorageObjectTooLargeError: If the object is larger than *max_bytes*;
+            raised before the body is read.
+        StorageError: For non-404 errors (permission denied, I/O error, etc.).
+        ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
+    """
+    raw = await get_bytes(key, store=store, normalize=normalize, max_bytes=max_bytes)
+    if raw is None:
+        return None
+    value: JsonValue = orjson.loads(raw)
+    return value
 
 
 async def _get_bytes_confirmed(
@@ -912,6 +1115,7 @@ async def _put(
         ) from exc
 
 
+@keyword_only_after("data")
 async def upload_bytes(
     key: str,
     data: bytes,
@@ -987,6 +1191,7 @@ async def upload_bytes(
     return digest
 
 
+@keyword_only_after("obj")
 async def put_json(
     key: str,
     obj: JsonValue,
@@ -1002,18 +1207,28 @@ async def put_json(
 
     Args:
         key: Object key / path.  Normalised by default (see :func:`normalize_key`).
-        obj: A JSON-serialisable value (dict, list, str, int, float, bool, or None).
+        obj: A JSON value: dict (str keys), list, str, int, finite float,
+            bool or None, nested freely. A tuple is written as an array and a
+            ``StrEnum``/``IntEnum`` member as its value. Anything else is
+            refused rather than changed on the way through: a ``datetime`` is
+            not written as a string, nor ``NaN`` as ``null``.
         store: An obstore-compatible store instance, or ``None`` to use the
             store from the current infrastructure context.
         normalize: When ``True`` (default), normalise *key* before use.
 
     Raises:
+        NonJsonValueError: If *obj* holds a non-JSON value (``datetime``,
+            ``Decimal``, ``NaN``...); raised before any write.
+            The same rule the state store's ``save`` and pub/sub ``publish``
+            apply.
         StorageError: If the write fails.
         ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
     """
+    NonJsonValueError.check(obj, target=key, operation="put_json")
     await _put(key, orjson.dumps(obj), store, normalize=normalize)
 
 
+@keyword_only_after("key")
 async def delete(
     key: str,
     store: BoundStore | ObjectStore | None = None,
@@ -1056,6 +1271,7 @@ async def delete(
         ) from exc
 
 
+@keyword_only_after("key")
 async def exists(
     key: str,
     store: BoundStore | ObjectStore | None = None,
@@ -1127,7 +1343,7 @@ async def _get_file_meta_confirmed(
     *,
     normalize: bool = True,
     listing_cache: dict[str, dict[str, tuple[int, str | None]]] | None = None,
-) -> tuple[int, str | None] | None:
+) -> ObjectMeta | None:
     """Like :func:`get_file_meta`, but confirm a miss with a listing.
 
     For callers where a miss is the exception and acting on a false one is
@@ -1168,10 +1384,14 @@ async def _get_file_meta_confirmed(
     resolved = _resolve_store(store)
     if normalize:
         key = normalize_key(key)
-    meta = await get_file_meta(key, resolved, normalize=False)
+    meta = await get_file_meta(key, store=resolved, normalize=False)
     if meta is not None:
         return meta
-    return await _confirm_head_miss(resolved, key, listing_cache)
+    found = await _confirm_head_miss(resolved, key, listing_cache)
+    if found is None:
+        return None
+    size, etag = found
+    return ObjectMeta(key=key, size=size, etag=etag)
 
 
 async def _exists_confirmed(

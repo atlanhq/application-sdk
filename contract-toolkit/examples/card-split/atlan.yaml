@@ -19,3 +19,4 @@ entrypoints:
   display_name: Extract Lineage
   icon_url: https://assets.atlan.com/assets/fullscreen-open.svg
   type: connector
+  marketplace_card: false

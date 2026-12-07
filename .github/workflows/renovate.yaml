@@ -121,6 +121,9 @@ jobs:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
+          # discover_org_consumers.py reads repos/{r}/contents/renovate.json on each
+          # candidate (`gh repo list` itself needs only metadata)
+          permission-contents: read
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
@@ -167,6 +170,29 @@ jobs:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
+          # Renovate's documented GitHub App set, with checks cut to read, less
+          # workflows (the App does not hold it) and actions/packages (Renovate
+          # calls neither).
+          # contents: clone, push branches, read presets and tags from other atlanhq
+          # repos, and the reaper's updateRefs branch delete
+          permission-contents: write
+          # pull-requests: open and update PRs, enablePullRequestAutoMerge, and the
+          # reaper's pulls, pulls/{n}/commits and pulls/{n}/files reads
+          permission-pull-requests: write
+          # issues: labels and comments on PRs, the dependency dashboard issue
+          permission-issues: write
+          # statuses: the renovate/* commit statuses (stability-days, artifacts)
+          permission-statuses: write
+          # checks: reads branch check runs before it automerges (it reports through
+          # commit statuses, never check runs, so read is enough)
+          permission-checks: read
+          # vulnerability-alerts: Renovate's vulnerabilityAlerts lookup
+          permission-vulnerability-alerts: read
+          # administration: classic branch-protection reads (GET branches/{b}/protection;
+          # rulesets and rules/branches/{b} need only metadata)
+          permission-administration: read
+          # members: resolving team reviewers
+          permission-members: read
 
       # application-sdk itself — provides the pkl-sync driver and the self-hosted
       # admin config. Renovate clones each target repo into its own base dir (a
@@ -221,7 +247,7 @@ jobs:
       # uv.lock AND by the driver's `uvx ruff` formatting of generated Python.
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
 
       # Version omitted deliberately — as it now is at every call site: the
       # action resolves the single pin in application_sdk/pkl_version.py, so no

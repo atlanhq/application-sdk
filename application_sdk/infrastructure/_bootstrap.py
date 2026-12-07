@@ -157,7 +157,7 @@ async def _log_dapr_components(
     for name, comp in registered.items():
         safe_meta = yaml_details.get(name, {})
         if safe_meta:
-            detail = ", ".join("%s=%s" % (k, v) for k, v in safe_meta.items())
+            detail = ", ".join(f"{k}={v}" for k, v in safe_meta.items())
             # conformance: ignore[L006] one-time startup enumeration over discovered dapr components (small, bounded set), not a hot loop; an existing test pins INFO
             logger.info(
                 "Dapr component: %s (type=%s, version=%s) — %s",

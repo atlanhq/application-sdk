@@ -19,8 +19,8 @@ __all__ = ["arrow_table_from_pandas"]
 
 
 def arrow_table_from_pandas(
-    dataframe: "pd.DataFrame", *, preserve_index: bool | None = False
-) -> "pa.Table":
+    dataframe: pd.DataFrame, *, preserve_index: bool | None = False
+) -> pa.Table:
     """Convert a DataFrame to Arrow with the Parquet schema pandas 2 produced.
 
     pandas 3 infers text columns as its ``str`` dtype, which pyarrow converts

@@ -61,13 +61,13 @@ window rather than the graduation gate the content checks need.
 
 from __future__ import annotations
 
-import warnings
 from dataclasses import dataclass
 from pathlib import Path
 from typing import TYPE_CHECKING, Annotated, Any, get_args, get_origin
 
 import orjson
 
+from application_sdk import _deprecation
 from application_sdk.common._generated_tree import (
     ARTIFACT_SCHEMAS_STEM,
     GeneratedLayout,
@@ -359,8 +359,14 @@ def warn_undeclared_artifact_schemas(
                             field_name,
                         )
                         continue
-                    message = (
-                        f"App '{app_name}' entry point '{ep_name}': "
+                    # The literals must match ARTIFACT_SCHEMA_REMOVAL_VERSION:
+                    # conformance B002/B003 read a removal version only from a
+                    # literal argument.
+                    message = _deprecation.warn_deprecated(
+                        "An entry-point FileReference field with no artifact schema",
+                        "an artifactSchemas entry in the app's pkl contract",
+                        "4.0.0",
+                        note=f"App '{app_name}' entry point '{ep_name}': "
                         f"{direction} contract '{contract.__name__}' declares a "
                         f"FileReference field '{field_name}' with no artifact "
                         f"schema. An entry point's contracts are a public "
@@ -372,9 +378,9 @@ def warn_undeclared_artifact_schemas(
                         f"docs/concepts/apps.md ('Declaring artifact schemas'). "
                         f"Internal @task contracts are exempt; entry-point "
                         f"contracts are not. This is a warning today and will "
-                        f"be an error in v{ARTIFACT_SCHEMA_REMOVAL_VERSION}."
+                        f"be an error in v4.0.0",
+                        stacklevel=3,
                     )
-                    warnings.warn(message, DeprecationWarning, stacklevel=3)
                     _logger.warning("%s", message)
     except Exception:
         _logger.warning(

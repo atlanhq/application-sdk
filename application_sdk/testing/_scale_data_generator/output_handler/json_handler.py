@@ -1,4 +1,4 @@
-from typing import Any, Dict
+from typing import Any
 
 import orjson
 
@@ -13,7 +13,7 @@ class JsonFormatHandler(OutputFormatHandler):
         self.file_handlers[table_name] = open(file_path, "w", encoding="utf-8")
 
     def write_record(
-        self, table_name: str, record: Dict[str, Any], is_last: bool = False
+        self, table_name: str, record: dict[str, Any], is_last: bool = False
     ) -> None:
         if table_name not in self.file_handlers:
             self.initialize_file(table_name)

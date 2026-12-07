@@ -166,11 +166,27 @@ runs:
     # here (see connector-unit-tests/action.yaml, which reads
     # connector-integration-tests' copy the same way). That copy is the only
     # one; sdr-e2e stashes it too.
+    #
+    # The re-lock resolves the app's private git deps (e.g. a git+ssh pin on
+    # another atlanhq repo) on the runner, which has no ssh key. Mirror them
+    # with git-token first, as setup-deps does, and lock through
+    # `git_auth.py run` so uv fetches from the mirrors without the token.
+    - name: Mirror private git dependencies (pre-build)
+      if: inputs.application-sdk-ref != '' && inputs.git-token != ''
+      shell: bash
+      env:
+        GIT_TOKEN: ${{ inputs.git-token }}
+        PRIVATE_GIT_DEPS: "true"
+      run: python3 "${{ github.action_path }}/../../scripts/git_auth.py" mirror
+
     - name: Pin application-sdk to dispatched ref (pre-build)
       if: inputs.application-sdk-ref != ''
       shell: bash
       env:
         SDK_REF: ${{ inputs.application-sdk-ref }}
+        # A private dep's repo may keep large files in Git LFS (e.g. the
+        # parser jars in atlan-query-intelligence-app); the package needs none.
+        GIT_LFS_SKIP_SMUDGE: "1"
       run: |
         "${{ github.action_path }}/../connector-integration-tests/repin-application-sdk.sh"
         if ! command -v uv >/dev/null 2>&1; then
@@ -180,7 +196,7 @@ runs:
           export PATH="$HOME/.local/bin:$PATH"
           echo "$HOME/.local/bin" >> "$GITHUB_PATH"
         fi
-        uv lock
+        python3 "${{ github.action_path }}/../../scripts/git_auth.py" run -- uv lock
 
     # Regenerate app/generated/** (incl. manifest.json — the AE DAG) from
     # contract/app.pkl BEFORE the image build, so the connector image bakes a

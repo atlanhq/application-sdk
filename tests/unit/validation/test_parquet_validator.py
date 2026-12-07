@@ -20,8 +20,8 @@ testing the fixture.
 from __future__ import annotations
 
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable
 from unittest.mock import patch
 
 import pytest
@@ -51,7 +51,7 @@ from application_sdk.validation.wrapper import validate_artifact  # noqa: E402
 # ---------------------------------------------------------------------------
 
 
-def _write_parquet(path: Path, schema: "pa.Schema", rows: int = 0) -> Path:
+def _write_parquet(path: Path, schema: pa.Schema, rows: int = 0) -> Path:
     """Write a real parquet file carrying ``schema``.
 
     ``rows`` exists so a test can prove the validator ignores row groups that are
@@ -143,7 +143,7 @@ class TestNoRowsAreRead:
         seen: list[Path] = []
         real_read_schema = pq.read_schema
 
-        def _spy(where: Path, *args: object, **kwargs: object) -> "pa.Schema":
+        def _spy(where: Path, *args: object, **kwargs: object) -> pa.Schema:
             seen.append(Path(where))
             return real_read_schema(where, *args, **kwargs)
 
@@ -225,7 +225,7 @@ class TestTheStringifiedTimestamp:
         ids=str,
     )
     def test_timestamp_holds_at_any_unit_tz_aware_or_not(
-        self, tmp_path: Path, arrow_type: "pa.DataType"
+        self, tmp_path: Path, arrow_type: pa.DataType
     ) -> None:
         """The load-bearing row of the ADR's mapping table.
 
@@ -306,7 +306,7 @@ class TestTheLogicalTypeMapping:
         ids=lambda value: str(value),
     )
     def test_declared_type_is_satisfied(
-        self, tmp_path: Path, declared: str, arrow_type: "pa.DataType"
+        self, tmp_path: Path, declared: str, arrow_type: pa.DataType
     ) -> None:
         artifact = _write_parquet(
             tmp_path / f"{declared}.parquet",
@@ -332,7 +332,7 @@ class TestTheLogicalTypeMapping:
         ids=lambda value: str(value),
     )
     def test_declared_type_is_not_satisfied(
-        self, tmp_path: Path, declared: str, arrow_type: "pa.DataType"
+        self, tmp_path: Path, declared: str, arrow_type: pa.DataType
     ) -> None:
         artifact = _write_parquet(
             tmp_path / f"{declared}.parquet",

@@ -39,10 +39,11 @@ break a real hand-off).
 from __future__ import annotations
 
 import functools
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from types import MappingProxyType
-from typing import ClassVar, Final, Mapping
+from typing import ClassVar, Final
 
 import orjson
 
@@ -365,7 +366,7 @@ def _parse_schemas(path: Path, raw_bytes: bytes) -> Mapping[str, FieldMapDeclara
     return MappingProxyType(declarations)
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _load_schemas(path: Path) -> Mapping[str, FieldMapDeclaration] | None:
     """Load and parse ``path``, or ``None`` when the app generated no such file.
 
@@ -479,7 +480,7 @@ class ContractSource:
 # ---------------------------------------------------------------------------
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _delegation_error(model: type) -> str:
     """Why ``model`` cannot be delegated to, or "" when it can.
 

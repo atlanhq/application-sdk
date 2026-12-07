@@ -36,13 +36,18 @@ nothing-changed short-circuit) and is therefore unit-tested in
 branching cannot be regression-tested.
 
 Safety contract — regeneration can never make a toolkit PR *worse* than a pure
-re-resolve:
+re-resolve, and a bump that cannot regenerate is held, never merged:
 
   * Opt-out: regeneration runs by default (``--regenerate true``); an app opts
     out with ``--regenerate false`` (e.g. hand-maintained generated config, or
     a layout this can't drive). Apps with no sync caller at all are unaffected.
-  * Non-fatal: a failed ``pkl eval`` logs a warning and degrades to a lock-only
-    sync rather than failing the job.
+  * Fatal when incomplete: a failed ``pkl eval``, a refused swap or a failed
+    ``contract/post-generate.sh`` still re-resolves (and, without
+    ``--no-commit``, commits) the lock, then exits 1. Under Renovate that fails
+    the postUpgradeTask, ``renovate/artifacts`` goes red, and the required Tests
+    Gate holds the PR (``require_renovate_artifacts.py``). It used to exit 0,
+    and platform automerge merged lock-only bumps whose contract no longer
+    evaluated.
   * Commit-gated: eval writes into a temp dir and is swapped into the working
     tree only after eval succeeds; the commit only happens after this
     function returns. So a failed/killed eval commits nothing and never
@@ -135,7 +140,7 @@ COMMIT_MESSAGE_LOCK_ONLY = (
 )
 
 
-def run(cmd: list[str], *, check: bool = False) -> "subprocess.CompletedProcess[str]":
+def run(cmd: list[str], *, check: bool = False) -> subprocess.CompletedProcess[str]:
     """Run a subprocess. Single seam so tests can stub pkl/ruff and let git run
     for real against a throwaway repo."""
     return subprocess.run(cmd, check=check, text=True)
@@ -143,7 +148,7 @@ def run(cmd: list[str], *, check: bool = False) -> "subprocess.CompletedProcess[
 
 def run_capture(
     cmd: list[str], *, check: bool = False
-) -> "subprocess.CompletedProcess[str]":
+) -> subprocess.CompletedProcess[str]:
     """Run a subprocess and capture its output: the seam for the git queries
     whose stdout or exit code the sync reads (snapshot, rollback, staging), so
     tests can stub or fault-inject them the same way they stub ``run``."""
@@ -211,7 +216,7 @@ def regenerate_multi_root(
     contract_dir: str,
     roots: list[Path],
     run_cmd: Runner | None = None,
-) -> RegenerationStatus:
+) -> tuple[RegenerationStatus, tuple[str, ...]]:
     """Regenerate an app whose contract has ONE ROOT PER ENTRYPOINT.
 
     Some apps (synapse: ``crawler.pkl`` + ``miner.pkl``) have no single
@@ -227,13 +232,16 @@ def regenerate_multi_root(
     here: no per-entrypoint root emits them, so anything at the repo root is
     hand-authored and must survive (a prior incident clobbered exactly that).
 
-    Returns "ok" iff at least one root regenerated. A root that fails eval or
-    whose swap refuses the layout is warned about and skipped — a partial
-    regeneration is still better than none, and the caller diffs the result.
-    A failed ``contract/post-generate.sh`` rolls every root back.
+    Returns ``(status, failed_roots)``. The status is "ok" iff at least one
+    root regenerated. A root that fails eval or whose swap refuses the layout
+    is warned about, skipped and named in *failed_roots*: its siblings' fresh
+    output is still placed, but the caller must not treat the tree as fully
+    regenerated (``Regeneration.complete``). A failed
+    ``contract/post-generate.sh`` rolls every root back.
     """
     snapshot = dirty_tree()
     placed = False
+    failed: list[str] = []
     for root in roots:
         tmp = Path(tempfile.mkdtemp())
         try:
@@ -242,6 +250,7 @@ def regenerate_multi_root(
                     f"::warning::pkl eval failed after {EVAL_MAX_ATTEMPTS} attempts "
                     f"for {root.name} — its artifacts are left unchanged."
                 )
+                failed.append(root.name)
                 continue
             target = f"{GENERATED_DIR}/{root.stem}"
             if swap_outputs(tmp, generated_dir=target):
@@ -249,15 +258,16 @@ def regenerate_multi_root(
                 print(f"Regenerated {target} from {root.name}.")
             else:
                 print(f"::warning::swap refused the output layout for {root.name}.")
+                failed.append(root.name)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
     if not placed:
-        return "eval-failed"
+        return "eval-failed", tuple(failed)
     if not run_post_generate(contract_dir):
         restore_tree(snapshot)
-        return "post-generate-failed"
+        return "post-generate-failed", tuple(failed)
     _format_generated(run_cmd)
-    return "ok"
+    return "ok", tuple(failed)
 
 
 RegenerationStatus = Literal[
@@ -273,15 +283,24 @@ class Regeneration:
     ``missing_root_files`` lists the root YAMLs the tree carries but this eval
     did not emit (single-root contracts only; see
     ``pkl_contract_layout.root_files_not_emitted``). ``formatted`` is False when
-    no ruff was available, so the generated Python is raw pkl output."""
+    no ruff was available, so the generated Python is raw pkl output.
+    ``failed_roots`` names the per-entrypoint roots of a multi-root contract
+    that did not regenerate while others did: ``placed`` is still True (the
+    siblings' output is in the tree), but ``complete`` is False."""
 
     status: RegenerationStatus
     missing_root_files: tuple[str, ...] = ()
     formatted: bool = True
+    failed_roots: tuple[str, ...] = ()
 
     @property
     def placed(self) -> bool:
         return self.status == "ok"
+
+    @property
+    def complete(self) -> bool:
+        """Every root regenerated: placed, with no root left stale."""
+        return self.placed and not self.failed_roots
 
 
 def regenerate_tree(
@@ -335,7 +354,8 @@ def regenerate_tree(
             f"::notice::No {app_pkl}; regenerating {len(roots)} per-entrypoint "
             f"root(s): {', '.join(r.name for r in roots)}."
         )
-        return Regeneration(regenerate_multi_root(contract_dir, roots, run_cmd))
+        status, failed_roots = regenerate_multi_root(contract_dir, roots, run_cmd)
+        return Regeneration(status, failed_roots=failed_roots)
 
     tmp = Path(tempfile.mkdtemp())
     try:
@@ -373,10 +393,12 @@ def regenerate_tree(
 
 def regenerate(contract_dir: str) -> bool:
     """``regenerate_tree`` with Renovate's settings, as a bool: True only when
-    the working tree was actually updated with fresh artifacts. Kept as the
-    stable entry point that the freshness gate imports, and that certify's
-    contract-drift check imports from FND-4244."""
-    return regenerate_tree(contract_dir).placed
+    every root's artifacts in the working tree are fresh. A multi-root contract
+    with a root that did not regenerate is False even though its siblings'
+    output was placed, so the freshness gate fails red instead of diffing a
+    stale root as clean. Kept as the stable entry point that the freshness gate
+    imports, and that certify's contract-drift check imports from FND-4244."""
+    return regenerate_tree(contract_dir).complete
 
 
 def _format_generated(run_cmd: Runner | None = None) -> bool:
@@ -601,18 +623,52 @@ def main(argv: list[str] | None = None) -> int:
 
     before = dirty_tree()
     resolve(args.contract_dir)
-    regenerated = regenerate(args.contract_dir) if regenerate_enabled else False
+    regeneration = regenerate_tree(args.contract_dir) if regenerate_enabled else None
+    regenerated = regeneration is not None and regeneration.placed
     changed = changed_since(before)
     warn_uncommitted_changes(changed)
+    exit_code = _hold_if_not_regenerated(regeneration)
     if args.no_commit:
         # Renovate commits the fileFilters matches itself; the driver only
         # generates. Leaving git untouched here also keeps the git identity /
         # commit-message concern entirely on the caller side.
         print("--no-commit: staging and commit left to the caller.")
-        return 0
+        return exit_code
     message = COMMIT_MESSAGE_REGEN if regenerated else COMMIT_MESSAGE_LOCK_ONLY
     stage_and_commit(message, changed)
-    return 0
+    return exit_code
+
+
+def _hold_if_not_regenerated(regeneration: Regeneration | None) -> int:
+    """1 when regeneration was asked for and did not place fresh artifacts.
+
+    A bump that pins a toolkit the contract cannot regenerate against must not
+    merge. The non-zero exit fails Renovate's postUpgradeTask, which turns
+    ``renovate/artifacts`` red, and ``require_renovate_artifacts`` fails the
+    required Tests Gate on that, so the PR (and any group it is in) is held
+    until someone fixes the contract. Before this, the sync degraded to a
+    lock-only bump with a green ``renovate/artifacts``, and platform automerge
+    merged it past a red, non-required freshness check.
+
+    ``no-contract`` (nothing to regenerate) and ``--regenerate false`` (opted
+    out) are not failures. A multi-root contract where some roots regenerated
+    and others did not is one: the failed roots' artifacts are stale."""
+    if regeneration is None or regeneration.status == "no-contract":
+        return 0
+    if regeneration.complete:
+        return 0
+    reason = regeneration.status
+    if regeneration.failed_roots:
+        reason = f"{reason}; not regenerated: {', '.join(regeneration.failed_roots)}"
+    print(
+        f"::error::Contract regeneration did not complete ({reason}): "
+        "the contract does not regenerate against the bumped app-contract-toolkit, "
+        "so this bump is held. The reason is logged above. Fix the contract on "
+        "this branch (or in a PR that also bumps the pin), regenerate with "
+        "'pkl eval --project-dir contract -m . contract/app.pkl', and commit the "
+        "output."
+    )
+    return 1
 
 
 if __name__ == "__main__":

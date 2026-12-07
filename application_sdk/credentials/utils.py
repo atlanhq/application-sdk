@@ -1,22 +1,30 @@
 """Credential parsing utilities."""
 
 import base64
+import hashlib
+import ntpath
 import os
 import shutil
+import stat
 import tempfile
 import threading
 import warnings
 from typing import Literal, overload
 
 import orjson
+from pydantic import BaseModel
 
-from application_sdk import _deprecation
+from application_sdk import _deprecation, constants
 from application_sdk._context_errors import ObjectStoreNotConfiguredError
 from application_sdk._install import api_only_install, worker_only_missing
 from application_sdk._logging import get_logger
 from application_sdk._runtime.offload import run_in_thread
-from application_sdk.common.utils import download_file_from_upload_response
-from application_sdk.constants import DEPLOYMENT_OBJECT_STORE_NAME, TEMPORARY_PATH
+from application_sdk._storage_keys import (
+    UnsafeRelativeKeyError,
+    has_unsafe_segment,
+    require_safe_relative_key,
+)
+from application_sdk.constants import DEPLOYMENT_OBJECT_STORE_NAME
 from application_sdk.credentials.extra import (  # re-exported; ships in the api distribution
     parse_credentials_extra,
 )
@@ -39,7 +47,13 @@ logger = get_logger(__name__)
 OBJECT_STORE_PREFIX = "objectstore://"
 
 
-_DEFAULT_CREDENTIAL_FILE_DIR = os.path.join(TEMPORARY_PATH, "credential_files")
+def _default_credential_file_dir() -> str:
+    """``<TEMPORARY_PATH>/credential_files``, read when called.
+
+    Read from ``constants`` on every call, not bound at import, so a test
+    that redirects ``TEMPORARY_PATH`` also moves the credential files.
+    """
+    return os.path.join(constants.TEMPORARY_PATH, "credential_files")
 
 
 #: Only :func:`credential_dir` holds this, so only it can make a CredentialDir.
@@ -116,7 +130,7 @@ def credential_dir(base_dir: str | None = None) -> CredentialDir:
     Returns:
         The new directory's path, as a :class:`CredentialDir`.
     """
-    base = base_dir if base_dir is not None else _DEFAULT_CREDENTIAL_FILE_DIR
+    base = base_dir if base_dir is not None else _default_credential_file_dir()
     os.makedirs(base, exist_ok=True)
     path = tempfile.mkdtemp(prefix="cred-", dir=base)
     with _issued_dirs_lock:
@@ -208,10 +222,8 @@ async def resolve_credential_file(
                   an ``objectstore://`` prefixed key, or a raw base64-encoded
                   string. Empty or whitespace-only means the field was
                   not supplied.
-        filename: Destination filename used for the base64 and ``objectstore://``
-                  branches (e.g. ``"keytab.keytab"``, ``"krb5.conf"``,
-                  ``"ca_cert.pem"``). Ignored for the Atlan upload branch —
-                  the filename there is derived from the upload key.
+        filename: Destination filename (e.g. ``"keytab.keytab"``,
+                  ``"krb5.conf"``, ``"ca_cert.pem"``), for every branch.
         dest_dir: Where the file goes. Every file lands in a private,
                   owner-only (0700) directory, so two connections resolving
                   the same ``filename`` never share a path:
@@ -237,7 +249,7 @@ async def resolve_credential_file(
 
     Returns:
         Path to the resolved file on disk, ``<private dir>/<filename>``, for
-        the ``objectstore://`` and base64 branches. Without a
+        every branch. Without a
         :class:`CredentialDir`, it is a different path on every call. The
         file is owner-only (0600) and appears at that path complete, never
         half-written. Inside a handler call the directory is removed when the
@@ -251,15 +263,18 @@ async def resolve_credential_file(
             whitespace only.
         CredentialParseError: ``raise_on_error`` and ``value`` is an invalid
             ``objectstore://`` key or not valid base64, or ``filename`` is not
-            a bare file name (it has a path separator, or is ``.``/``..``).
+            a bare file name (it has a path separator or a NUL, or is ``.``/``..``).
+            For an Atlan upload reference, a bad ``filename`` raises in
+            either mode.
         FileExistsError: ``raise_on_error`` and ``dest_dir`` is a
             :class:`CredentialDir` that already holds ``filename``.
         PermissionError: ``raise_on_error`` and ``dest_dir`` is a
             :class:`CredentialDir` that :func:`credential_dir` did not make
             in this process, or whose directory has already been removed
             (for example one forged around a shared path).
-        Exception: Failures downloading an Atlan upload reference propagate
-            in either mode, as they always have; with ``raise_on_error``,
+        Exception: Failures resolving an Atlan upload reference (a missing
+            ``key``, the download, ``FileExistsError``, ``PermissionError``)
+            propagate in either mode, as download failures always have; with ``raise_on_error``,
             failures downloading from the customer object store or writing
             the file propagate too, with their own types.
     """
@@ -294,9 +309,9 @@ async def resolve_credential_file(
         return None
 
     # 1. Atlan upload object store — JSON reference from the UI file picker.
-    #    Download failures here have always propagated, in both modes.
+    #    Failures here have always propagated, in both modes.
     if _is_upload_reference(value):
-        return await download_file_from_upload_response(value)
+        return await _resolve_upload_reference(value, filename, dest_dir)
 
     try:
         return await _resolve_credential_file_content(value.strip(), filename, dest_dir)
@@ -310,6 +325,130 @@ async def resolve_credential_file(
         return None
 
 
+async def download_file_from_upload_response(
+    response: dict | str | BaseModel,
+) -> str:
+    """Download a file that was uploaded via the /file endpoint.
+
+    Takes the upload response returned by the file upload endpoint (or its
+    dict/JSON representation) and downloads the file for processing in
+    workflows or activities.
+
+    The file is named after the last segment of the upload key
+    (``<id>.<ext>``) and lands in an owner-only (0700) directory. Inside a
+    task, that directory is the run's own for this upload: every attempt of
+    the run gets the same path, so a retry on the same worker (or on a
+    filesystem the workers share) resumes an interrupted download, and ``cleanup_files`` removes it when the run completes. If another OS user
+    could rename the directory's base or one of its ancestors, a warning is
+    logged and the call gets its own directory instead, so a retry does not
+    resume. Inside a handler
+    call, the directory is unique to the call and removed when the handler
+    returns. Anywhere else (a script) it is unique to the call and the caller
+    removes it. Use the file within that scope; do not hand the path to a
+    later run.
+
+    Args:
+        response: The upload response containing the object store key. Can be
+            a dict, a JSON string, or any pydantic model with a ``key`` field —
+            :class:`application_sdk.handler.contracts.FileUploadResponse` (what
+            the handler's ``POST /workflows/v1/file`` returns) or the deprecated
+            ``application_sdk.server.fastapi.models.FileUploadResponse``.
+
+    Returns:
+        The local file path where the file was downloaded,
+        ``<private dir>/<last segment of key>``.
+
+    Raises:
+        ValueError: If the input is a string that isn't valid JSON, or if
+            the ``key`` field is missing from the response.
+    """
+    key = _upload_response_key(response)
+    # Not os.path.join(TEMPORARY_PATH, key): no run's cleanup reached that
+    # shared path, and a key with dot segments could leave TEMPORARY_PATH
+    # (FND-5624, the gap FND-5453 left).
+    return await _download_upload_for_caller(key)
+
+
+def _upload_response_key(response: dict | str | BaseModel) -> str:
+    """The object-store key in an upload response, validated.
+
+    Raises:
+        JsonParseError: *response* is a string that isn't valid JSON.
+        ResponseKeyMissingError: The response has no (or an empty) ``key``.
+        ResponseTypeError: *response* is not a dict, JSON string, or a model
+            with a ``key`` field.
+    """
+    if isinstance(response, str):
+        try:
+            response = orjson.loads(response)
+        except orjson.JSONDecodeError as e:
+            from application_sdk.common.errors import JsonParseError  # noqa: PLC0415
+
+            raise JsonParseError(cause=e) from e
+
+    if isinstance(response, BaseModel):
+        # Read the declared field, not getattr: a model without one is a type
+        # error, not a model whose key happens to be missing.
+        if "key" not in type(response).model_fields:
+            from application_sdk.common.errors import ResponseTypeError  # noqa: PLC0415
+
+            raise ResponseTypeError(
+                message=f"Unsupported response type: {type(response).__name__}"
+            )
+        key = getattr(response, "key")  # BaseModel declares no ``key``; checked above
+        # handler.contracts.FileUploadResponse defaults ``key`` to "": an unset
+        # key is a missing key, not a request to download the temp directory.
+        if not key:
+            from application_sdk.common.errors import (  # noqa: PLC0415
+                ResponseKeyMissingError,
+            )
+
+            raise ResponseKeyMissingError()
+    elif isinstance(response, dict):
+        # Same rule as the model branch: the dict/JSON form of a handler
+        # response with no key carries ``"key": ""``.
+        if not response.get("key"):
+            from application_sdk.common.errors import (  # noqa: PLC0415
+                ResponseKeyMissingError,
+            )
+
+            raise ResponseKeyMissingError()
+        key = response["key"]
+    else:
+        from application_sdk.common.errors import ResponseTypeError  # noqa: PLC0415
+
+        raise ResponseTypeError(
+            message=f"Unsupported response type: {type(response).__name__}"
+        )
+
+    return key
+
+
+async def _download_upload(key: str, local_path: str) -> None:
+    """Download the uploaded file at *key* to *local_path*.
+
+    Raises:
+        ObjectStoreNotConfiguredError: On an api-only install, which has no
+            object store to read from.
+    """
+    try:
+        from application_sdk.storage.ops import (  # noqa: PLC0415 — lazy: storage.ops imports obstore (heavy Rust ext) at module load, and this module sits on the workflow-sandbox import chain (credentials → here); pinned by the preflight gate's import-hygiene test
+            download_file_chunked,
+        )
+    except ModuleNotFoundError as exc:
+        if not worker_only_missing(exc):
+            raise
+        # api-only install (the API host): there is no object store to read from.
+        raise ObjectStoreNotConfiguredError() from exc
+
+    # Chunk large uploads (user-supplied files are uncapped) so a big artifact
+    # survives slow egress; small files still stream in a single GET. (BLDX-1513)
+    await download_file_chunked(
+        key=key,
+        local_path=local_path,
+    )
+
+
 def _is_upload_reference(value: str) -> bool:
     """Whether *value* is an Atlan upload-store reference (JSON with a file key)."""
     try:
@@ -318,6 +457,221 @@ def _is_upload_reference(value: str) -> bool:
     except (orjson.JSONDecodeError, TypeError):
         return False
     return isinstance(parsed, dict) and ("key" in parsed or "fileKey" in parsed)
+
+
+async def _resolve_upload_reference(
+    value: str, filename: str, dest_dir: CredentialDir | str | None
+) -> str:
+    """Download an Atlan upload reference into this call's private directory.
+
+    The same lifecycle as the other two branches: the file lands at
+    ``<private dir>/<filename>``, owner-only, and the directory is tracked for
+    removal. Downloading to the upload key's own path under
+    ``TEMPORARY_PATH`` instead left every run's keytab in one shared,
+    world-readable place that no cleanup reached.
+
+    Raises:
+        CredentialParseError: ``filename`` is not a bare file name.
+        JsonParseError, ResponseKeyMissingError: *value* has no usable ``key``.
+    """
+    key = _upload_response_key(value)
+    _require_bare_filename(filename)
+    file_path = await _download_upload_into_private_dir(key, filename, dest_dir)
+    logger.info(
+        "Resolved credential file from upload store: key=%s path=%s",
+        key,
+        file_path,
+    )
+    return file_path
+
+
+async def _download_upload_into_private_dir(
+    key: str, filename: str, dest_dir: CredentialDir | str | None = None
+) -> str:
+    """Download the upload at *key* to ``<private dir>/<filename>``.
+
+    The directory is this call's own (or the caller's :class:`CredentialDir`),
+    owner-only, and tracked for removal by the enclosing handler call or run,
+    so two runs never share the file and it does not outlive its run. If the
+    download fails, whatever this call made is removed before the error
+    propagates. *filename* must already be a bare file name.
+    """
+    call_dir, file_path, owned = await _claim_file_path(dest_dir, filename)
+    try:
+        # download_file_chunked stages into an owner-only (0600) part file and
+        # publishes it over the reservation with os.replace, so the file is
+        # owner-only and never partial.
+        await _download_upload(key, file_path)
+    except BaseException:
+        await run_in_thread(_discard, call_dir, file_path, owned)
+        raise
+    return file_path
+
+
+async def _download_upload_for_caller(key: str) -> str:
+    """Download the upload at *key* for ``download_file_from_upload_response``.
+
+    Inside a task the file goes into one directory per (run, key), so a retry
+    of the run lands on the same path and ``download_file_chunked`` resumes
+    the chunks an interrupted attempt already wrote, when the retry runs on
+    the same worker (or the path is on a filesystem the workers share); on
+    another worker it starts afresh. Anywhere else (a handler
+    call, a script) there is no retry to resume, so the call gets its own
+    directory, as :func:`resolve_credential_file` does.
+    """
+    name = _upload_file_name(key)
+    run = _current_run()
+    if run is None:
+        return await _download_upload_into_private_dir(key, name)
+    base = await run_in_thread(_safe_run_upload_base)
+    if base is None:
+        # The base or an ancestor is one another OS user could rename, so a
+        # predictable directory in it could be swapped for a symlink. Fall
+        # back to a per-call directory under the system temp dir: the file
+        # is still private and cleaned up; only cross-attempt resume is lost.
+        return await _download_upload_into_private_dir(key, name, tempfile.gettempdir())
+    upload_dir = _run_upload_dir_path(base, run, key)
+    # Registered before it exists, so a cancellation while it is being made
+    # cannot strand it: cleanup skips a path that is not there. Idempotent:
+    # every attempt registers the same directory with the run, whose cleanup
+    # (or this worker's sweeper) removes it.
+    _track_call_dir(upload_dir)
+    await run_in_thread(_make_run_upload_dir, upload_dir)
+    file_path = os.path.join(upload_dir, name)
+    # A failed download keeps the directory: its part file and checkpoint are
+    # what the next attempt resumes from. Concurrent attempts on this worker
+    # are serialised by download_file_chunked's per-path lock.
+    await _download_upload(key, file_path)
+    return file_path
+
+
+def _current_run() -> tuple[str, str] | None:
+    """``(workflow_id, run_id)`` of the task this call runs in, or ``None``
+    in a handler call, a script, or on an api-only install."""
+    from application_sdk._context_errors import (  # noqa: PLC0415 — lazy: keeps the module-level import list unchanged for the api distribution
+        AppContextError,
+    )
+    from application_sdk.handler.context import (  # noqa: PLC0415 — lazy: the handler package is not needed to import this module
+        get_handler_context,
+    )
+
+    if get_handler_context() is not None:
+        return None
+    try:
+        from application_sdk.execution._temporal.run_scope import (  # noqa: PLC0415 — lazy: worker-only module, absent from the api distribution
+            _current_run_key,
+        )
+    # conformance: ignore[E008] api-only install (the API host): it has no tasks, so there is no run
+    except ModuleNotFoundError:
+        if not api_only_install():
+            raise
+        return None
+    try:
+        return _current_run_key()
+    # conformance: ignore[E002] not inside a task: the caller gets a per-call directory instead
+    except AppContextError:
+        return None
+
+
+def _run_upload_dir_path(base: str, run: tuple[str, str], key: str) -> str:
+    """The directory for *key* in *run* under *base*: named by a digest of
+    both, so every attempt of the run finds the same directory and no other
+    run or upload shares it."""
+    digest = hashlib.sha256("\0".join((*run, key)).encode()).hexdigest()[:32]
+    return os.path.join(base, f"upload-{digest}")
+
+
+#: Bases already reported unsafe in this process, so the warning is logged
+#: once per base rather than once per download.
+_warned_unsafe_bases: set[str] = set()
+
+
+def _safe_run_upload_base() -> str | None:
+    """The resolved credential base, if no other OS user can rename it or
+    any directory above it; else ``None`` (logged once per base).
+
+    The run directory's name is predictable, so the whole chain matters: a
+    user who could rename the base or an ancestor could swap in a symlink
+    after any check on the path below it. The base is resolved once and
+    every later operation uses that real path, so a symlink in the
+    configured path cannot be swapped either. The base is the SDK's own, so
+    group or world write on one this user owns is removed. Ancestors are
+    safe when owned by this user or root and not world-writable without the
+    sticky bit (``/tmp``). Group write is not counted, so a group-0 layout
+    still passes.
+    """
+    configured = _default_credential_file_dir()
+    os.makedirs(configured, exist_ok=True)
+    base = os.path.realpath(configured)
+    unsafe = _unsafe_ancestor(base)
+    if unsafe is None:
+        base_mode = os.lstat(base).st_mode
+        if base_mode & 0o022:
+            os.chmod(base, stat.S_IMODE(base_mode) & ~0o022)
+        return base
+    if base not in _warned_unsafe_bases:
+        _warned_unsafe_bases.add(base)
+        logger.warning(
+            "Upload base is in a directory another OS user can rename; "
+            "downloads use a per-call directory and a retry will not resume: "
+            "base=%s directory=%s",
+            base,
+            unsafe,
+        )
+    return None
+
+
+def _unsafe_ancestor(base: str) -> str | None:
+    """The first directory from *base* up that another OS user could rename
+    entries in, or ``None`` if there is none. *base* itself must be this
+    user's own directory."""
+    if not hasattr(os, "getuid"):
+        return None  # Windows: no POSIX owners or modes to check
+    uid = os.getuid()
+    st = os.lstat(base)
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != uid:
+        return base
+    path = os.path.dirname(base)
+    while True:
+        st = os.lstat(path)
+        world_writable = st.st_mode & 0o002 and not st.st_mode & stat.S_ISVTX
+        if st.st_uid not in (uid, 0) or world_writable:
+            return path
+        parent = os.path.dirname(path)
+        if parent == path:
+            return None
+        path = parent
+
+
+def _make_run_upload_dir(path: str) -> None:
+    """Create the owner-only directory *path* if absent. Its base has been
+    checked by :func:`_safe_run_upload_base`.
+
+    Raises:
+        PermissionError: *path* exists but is not a directory this OS user
+            owns (a symlink, a file, or another user's).
+    """
+    try:
+        os.mkdir(path, 0o700)
+    except FileExistsError:
+        st = os.lstat(path)
+        foreign = hasattr(os, "getuid") and st.st_uid != os.getuid()
+        if not stat.S_ISDIR(st.st_mode) or foreign:
+            raise PermissionError(
+                "Upload directory exists but is not this user's own directory"
+            ) from None
+
+
+def _upload_file_name(key: str) -> str:
+    """The local file name for the upload at *key*: its last segment.
+
+    The upload route names the object ``<uuid>.<ext>``, so this keeps the
+    extension that readers such as CSV loaders key on. A key whose last
+    segment is not a bare name (empty, a dot segment) gets a fixed name
+    instead: the directory is private to this call, so any name is safe.
+    """
+    name = key.replace("\\", "/").rsplit("/", 1)[-1]
+    return name if _is_bare_filename(name) else "upload"
 
 
 async def _resolve_credential_file_content(
@@ -334,25 +688,29 @@ async def _resolve_credential_file_content(
         CredentialParseError,
     )
 
-    # The file must land inside this call's own directory: a separator or a
-    # dot segment would write it beside, or above, where cleanup looks.
-    if not _is_bare_filename(filename):
-        raise CredentialParseError(
-            "Invalid credential file name (empty, '.', '..', or contains a "
-            "path separator)",
-            credential_name=filename,
-        )
+    _require_bare_filename(filename)
 
     # 2. Customer's DEPLOYMENT object store — explicit objectstore:// prefix.
     #    Intended for non-secret companion files (krb5.conf, public CA certs)
     #    bundled with the credential. See resolve_credential_file's docstring.
     if stripped.startswith(OBJECT_STORE_PREFIX):
         key = stripped[len(OBJECT_STORE_PREFIX) :]
-        # Reject empty keys, absolute paths, and path-traversal segments
-        if not key or key.startswith("/") or ".." in key.split("/"):
+        # Reject absolute keys, rooted or drive-qualified (normalize_key would
+        # silently drop the root or the drive and read a different object),
+        # and, judged after normalising as every caller-supplied key is,
+        # empty keys, dot segments and NUL. ntpath, not os.path: a drive is
+        # refused on every platform, not only on Windows workers.
+        try:
+            require_safe_relative_key(key, field="objectstore_key")
+            valid_key = (
+                not key.startswith(("/", "\\")) and not ntpath.splitdrive(key)[0]
+            )
+        except UnsafeRelativeKeyError:
+            valid_key = False
+        if not valid_key:
             raise CredentialParseError(
                 "Invalid object store key for credential file (empty, "
-                "absolute, or contains '..')",
+                "absolute, or contains '.' or '..')",
                 credential_name=filename,
             )
         try:
@@ -379,13 +737,12 @@ async def _resolve_credential_file_content(
             store = infra.storage
         else:
             store = create_store_from_binding(DEPLOYMENT_OBJECT_STORE_NAME)
-        call_dir, owned = _call_dir_for(dest_dir)
-        file_path = _reserve_file_path(call_dir, filename)
+        call_dir, file_path, owned = await _claim_file_path(dest_dir, filename)
         try:
             # download_file stages into an mkstemp (0600) file and publishes
             # it over the reservation with os.replace, so the file is
             # owner-only and never partial.
-            await download_file(key, file_path, store=store)
+            await download_file(key, local_path=file_path, store=store)
         except BaseException:
             await run_in_thread(_discard, call_dir, file_path, owned)
             raise
@@ -405,8 +762,7 @@ async def _resolve_credential_file_content(
             credential_name=filename,
             cause=exc,
         ) from exc
-    call_dir, owned = _call_dir_for(dest_dir)
-    file_path = _reserve_file_path(call_dir, filename)
+    call_dir, file_path, owned = await _claim_file_path(dest_dir, filename)
     try:
         _write_owner_only(call_dir, file_path, decoded_bytes)
     except BaseException:
@@ -420,9 +776,32 @@ async def _resolve_credential_file_content(
     return file_path
 
 
+def _require_bare_filename(filename: str) -> None:
+    """Refuse a *filename* that is a path.
+
+    The file must land inside this call's own directory: a separator or a
+    dot segment would write it beside, or above, where cleanup looks.
+
+    Raises:
+        CredentialParseError: *filename* is empty, ``.``/``..``, or has a
+            path separator.
+    """
+    if not _is_bare_filename(filename):
+        from application_sdk.credentials.errors import (  # noqa: PLC0415 — circular: credentials/__init__.py loads sibling modules
+            CredentialParseError,
+        )
+
+        raise CredentialParseError(
+            "Invalid credential file name (empty, '.', '..', or contains a "
+            "path separator)",
+            credential_name=filename,
+        )
+
+
 def _is_bare_filename(filename: str) -> bool:
-    """Whether *filename* names a file, not a path: no separator, no dot segment."""
-    if filename in ("", ".", ".."):
+    """Whether *filename* names a file, not a path: no separator, no dot
+    segment, and no NUL (which no filesystem accepts in a name)."""
+    if not filename or has_unsafe_segment(filename):
         return False
     separators = {"/", os.sep} | ({os.altsep} if os.altsep else set())
     return not any(sep in filename for sep in separators)
@@ -453,6 +832,31 @@ def _call_dir_for(dest_dir: CredentialDir | str | None) -> tuple[str, bool]:
     return credential_dir(dest_dir), True
 
 
+async def _claim_file_path(
+    dest_dir: CredentialDir | str | None, filename: str
+) -> tuple[str, str, bool]:
+    """This call's directory, its reserved ``filename`` in it, and whether
+    this call made the directory.
+
+    If the reservation fails, a directory this call made is removed before
+    the error propagates: the caller never got a path, so it cannot clean
+    up. A caller's :class:`CredentialDir` is left as it is, and so is any
+    file already in it.
+
+    Raises:
+        FileExistsError: The directory already holds ``filename``.
+        PermissionError: ``dest_dir`` is a CredentialDir not issued here.
+    """
+    call_dir, owned = _call_dir_for(dest_dir)
+    try:
+        file_path = _reserve_file_path(call_dir, filename)
+    except BaseException:
+        if owned:
+            await run_in_thread(_remove_owned_dir, call_dir)
+        raise
+    return call_dir, file_path, owned
+
+
 def _reserve_file_path(call_dir: str, filename: str) -> str:
     """Claim ``call_dir/filename`` atomically, as an empty 0600 file.
 
@@ -478,11 +882,16 @@ def _discard(call_dir: str, file_path: str, owned: bool) -> None:
     """Undo a failed resolution: its whole directory if this call made it,
     else just the name it reserved in the caller's directory."""
     if owned:
-        shutil.rmtree(call_dir, ignore_errors=True)
-        if not os.path.lexists(call_dir):
-            _forget_credential_dir(call_dir)
+        _remove_owned_dir(call_dir)
     elif os.path.lexists(file_path):
         os.remove(file_path)
+
+
+def _remove_owned_dir(call_dir: str) -> None:
+    """Remove a directory this call made, and forget it once it is gone."""
+    shutil.rmtree(call_dir, ignore_errors=True)
+    if not os.path.lexists(call_dir):
+        _forget_credential_dir(call_dir)
 
 
 def _write_owner_only(call_dir: str, file_path: str, data: bytes) -> None:
@@ -508,9 +917,10 @@ def _track_call_dir(call_dir: str) -> None:
 
     The narrowest scope wins. Inside a handler call (HTTP, SDR, the preflight
     gate) the handler context removes it when the handler returns. Otherwise,
-    inside a task, the run does, via ``cleanup_files``: ``app.base`` owns both
-    the run state and the task-context probe, so this module never touches
-    the execution runtime itself. Elsewhere (scripts) the caller owns it.
+    inside a task, the run does, via ``cleanup_files``: the registry and the
+    task-context probe live in ``execution._temporal.run_scope``, which this
+    module reaches only from inside a call. Elsewhere (scripts) the caller
+    owns it.
     """
     from application_sdk._context_errors import (  # noqa: PLC0415 — lazy: keeps the module-level import list unchanged for the api distribution
         AppContextError,
@@ -525,7 +935,7 @@ def _track_call_dir(call_dir: str) -> None:
         return
 
     try:
-        from application_sdk.app.base import (  # noqa: PLC0415 — lazy: worker-only module, and circular (app.base imports the credentials package)
+        from application_sdk.execution._temporal.run_scope import (  # noqa: PLC0415 — lazy: worker-only module, absent from the api distribution
             _track_credential_dir,
         )
     # conformance: ignore[E008] api-only install (the API host): it has no tasks, so there is no run to track the directory for
@@ -534,7 +944,7 @@ def _track_call_dir(call_dir: str) -> None:
             raise
         return
     try:
-        _track_credential_dir(call_dir)
+        _track_credential_dir(call_dir, _forget_credential_dir)
     # conformance: ignore[E002] not inside a task: the caller owns the directory, as documented on resolve_credential_file
     except AppContextError:
         return

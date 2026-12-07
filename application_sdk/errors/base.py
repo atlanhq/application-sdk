@@ -19,6 +19,7 @@ __all__ = [
     "AppError",
     "Audience",
     "FailureCategory",
+    "is_secret_name",
     "redact_and_cap",
     "redact_secrets",
     "redact_wire_value",
@@ -92,10 +93,15 @@ def _sub_userinfo(m: re.Match[str]) -> str:
 # failure. It also has no word boundary in this alternation, so it would match
 # the tail of ``run_guid=`` and ``correlation_uuid=`` — redacting the exact
 # correlation IDs an on-call needs.
-# A suffix-matching ``token`` is deliberately NOT here, for the same reason
-# ``uid`` is not: it would redact ``next_token=`` / ``page_token=`` /
-# ``continuation_token=``, the pagination cursors an on-call needs to see.
-# The list stays an enumeration of things that are only ever credentials.
+# ``token`` is matched bare and as a ``_token`` suffix (``oauth_token``,
+# ``github_token``, ``api_token``), except after the pagination prefixes in
+# :data:`_CURSOR_TOKEN_PREFIXES`: ``next_token=`` / ``page_token=`` /
+# ``continuation_token=`` are the cursors an on-call needs to see. The
+# exemption is an allowlist on purpose. An unlisted cursor name is masked, which
+# costs a log line some detail; an unlisted credential name left readable would
+# put the credential in the failure envelope, which :func:`is_secret_name` gates
+# on this same list. A letter or digit straight before ``token`` still stops the
+# match, so camelCase cursors (``nextToken``, ``nextPageToken``) stay readable.
 # ``signature`` and ``sig`` cover presigned object-store URLs, which object-store
 # errors quote verbatim in their message: AWS SigV4 ``X-Amz-Signature``, GCS
 # ``X-Goog-Signature``, and Azure SAS ``sig``. ``credential`` already matched
@@ -135,11 +141,32 @@ def _sub_userinfo(m: re.Match[str]) -> str:
 # ``AWSAccessKeyId`` — which end in ``id`` and so match nothing here; a
 # wrong-key error stays diagnosable. ``private_key_id``, ``client_email`` and
 # ``sse_kms_key_id`` are likewise identifiers and are not listed.
-_SECRET_NAMES = r"(?:api_key|apikey|api-key|access_token|auth_token|refresh_token|id_token|password|passwd|pwd|secret|credential|private_key|signature|sharedaccesskey|accountkey|account_key|access_key|accesskey|secret_key|sas_token|sastoken|sas_key|session_token|sessiontoken|security_token|bearer_token|encryption_key|(?<![a-z0-9_])(?:sig|token|auth))"
+# Pagination-cursor prefixes before ``_token``; see the ``token`` note above.
+_CURSOR_TOKEN_PREFIXES = (
+    "next",
+    "page",
+    "continuation",
+    "pagination",
+    "sync",
+    "delta",
+    "skip",
+    "resume",
+)
+# Names that may also appear plural (``credentials``, ``secrets``,
+# ``passwords``, ``api_keys``): a field or dict key holding several secrets is
+# as secret as one holding one.
+_SECRET_NAMES_PLURALISABLE = r"api_key|apikey|api-key|access_token|auth_token|refresh_token|id_token|password|passwd|pwd|secret|credential|private_key|signature|sharedaccesskey|accountkey|account_key|access_key|accesskey|secret_key|sas_token|sastoken|sas_key|session_token|sessiontoken|security_token|bearer_token|encryption_key|auth_header"
+_SECRET_NAMES = (
+    r"(?:(?:"
+    + _SECRET_NAMES_PLURALISABLE
+    + r")s?|(?<![a-z0-9_])(?:sig|auth)|(?<![a-z0-9])"
+    + "".join(f"(?<!{p}_)" for p in _CURSOR_TOKEN_PREFIXES)
+    + r"token)"
+)
 # A credential-bearing HTTP header. Matched as a suffix like the names above, so
 # ``proxy-authorization``, ``set-cookie``, ``x-api-key`` and ``x-auth-token``
 # are covered by ``authorization``, ``cookie``, ``api-key`` and ``auth-token``.
-_SECRET_HEADER_NAMES = r"(?:authorization|cookie|api-key|auth-token)"
+_SECRET_HEADER_NAMES = r"(?:(?:authorization|cookie|api-key|auth-token)s?)"
 # The first letters of every name in the two lists above. ``re`` cannot
 # prefilter an alternation that holds a lookbehind, so without this it tries
 # every name at every offset; the lookahead rejects most offsets in one step,
@@ -147,13 +174,26 @@ _SECRET_HEADER_NAMES = r"(?:authorization|cookie|api-key|auth-token)"
 # either list must start with one of these letters
 # (``test_every_secret_name_passes_the_first_letter_gate`` checks).
 _SECRET_NAME_START = r"(?=[abceiprst])"
-_SECRET_PARAM_RE = re.compile(
-    r"(?i)(" + _SECRET_NAME_START + _SECRET_NAMES + r"=)(?!(['\"])\*\*\*\2)"
-    r"(?:\*\*\*(?=['\"<>]?(?:[\s&,;#]|$))|\{[^}]*\}|[^\s&,;#]+)",
-)
 # An ``Authorization`` scheme, kept in front of the masked credential so the
 # line still says how the request authenticated.
 _AUTH_SCHEME = r"(?:(?:bearer|basic|token)\s+)?"
+# A bare ``name=value`` pair under a secret name or a credential header name
+# (``cookies=…``, ``authorization=Basic …``): every name :func:`is_secret_name`
+# matches is masked in this form too. An ``Authorization`` scheme stays in front
+# of the masked value, as in the header passes, so ``authorization=Basic x``
+# masks the credential rather than the word ``Basic``.
+_SECRET_PARAM_RE = re.compile(
+    r"(?i)("
+    + _SECRET_NAME_START
+    + "(?:"
+    + _SECRET_NAMES
+    + "|"
+    + _SECRET_HEADER_NAMES
+    + r")="
+    + _AUTH_SCHEME
+    + r")(?!(['\"])\*\*\*\2)"
+    r"(?:\*\*\*(?=['\"<>]?(?:[\s&,;#]|$))|\{[^}]*\}|[^\s&,;#]+)",
+)
 # Where a header name or ``Bearer`` may start: a token boundary, or just after
 # an escaped ``\n`` / ``\r`` / ``\t``. A message rendered through ``repr()``
 # (loguru's ``diagnose`` annotations, an exception repr) puts each header on
@@ -227,6 +267,31 @@ _QUERY_SEPARATOR_RE = re.compile(r"([&;])")
 # colour code ending in ``m`` glued to ``https://`` defeats the scheme-boundary
 # lookbehind, and a code inside a URL would end the match early.
 _ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]")
+# Substrings, one of which every name in :data:`_SECRET_NAMES`,
+# :data:`_SECRET_HEADER_NAMES` and the :data:`_SECRET_HEADER_LINE_RE` header list
+# contains (``test_every_secret_name_contains_a_prefilter_needle`` checks). A
+# name added to any of those lists must contain one of these, or the passes that
+# key on it are skipped for text that holds only that name.
+_SECRET_NAME_NEEDLES = (
+    "token",
+    "auth",
+    "sig",
+    "pass",
+    "pwd",
+    "secret",
+    "credential",
+    "cookie",
+    "api_key",
+    "apikey",
+    "api-key",
+    "private_key",
+    "access_key",
+    "accesskey",
+    "account_key",
+    "accountkey",
+    "sas_key",
+    "encryption_key",
+)
 
 
 # Query params whose value is kept. An allowlist, so an unknown name is redacted
@@ -260,6 +325,42 @@ def _sub_query_fragment(m: re.Match[str]) -> str:
     if hash_:
         query += "#***" if fragment else "#"
     return m.group(1) + query
+
+
+# A whole name that is, or ends in, a secret name: the suffix form of the names
+# :func:`redact_secrets` masks as quoted keys, so a name is masked in a log
+# line exactly when it is masked or refused in the envelope.
+_SECRET_NAME_RE = re.compile(
+    r"(?i)(?:" + _SECRET_NAMES + "|" + _SECRET_HEADER_NAMES + r")\Z"
+)
+
+
+def is_secret_name(name: str) -> bool:
+    """Whether a field, key or parameter called ``name`` holds a secret.
+
+    The one name rule shared by every place the SDK judges a name rather than
+    a value: :func:`redact_secrets` masks the value under such a name, the
+    ``FailureDetails`` envelope refuses it as an ``evidence`` key and masks it
+    in a nested evidence value, and ``Input._log_summary`` leaves it out. A
+    name matches when it is, or ends in, one of the credential names in this
+    module (case-insensitive), so ``client_secret``, ``db_password``,
+    ``aws_secret_access_key`` and ``credentials`` match. Identifiers that end
+    in ``id`` (``access_key_id``, ``private_key_id``, ``credential_guid``) do
+    not, nor do names that only contain a secret word (``author``,
+    ``object_key``, ``token_count``), nor pagination cursors
+    (``next_token``, ``page_token``).
+
+    Args:
+        name: The field, key or parameter name to judge.
+
+    Returns:
+        ``True`` when a value under ``name`` must be masked.
+
+    Example:
+        >>> is_secret_name("account_key"), is_secret_name("access_key_id")
+        (True, False)
+    """
+    return _SECRET_NAME_RE.search(name) is not None
 
 
 def redact_secrets(text: str) -> str:
@@ -315,12 +416,29 @@ def redact_secrets(text: str) -> str:
     """
     if "\x1b" in text:
         text = _ANSI_ESCAPE_RE.sub("", text)
-    text = _URL_USERINFO_RE.sub(_sub_userinfo, text)
-    text = _URL_QUERY_FRAGMENT_RE.sub(_sub_query_fragment, text)
-    text = _QUOTED_SECRET_RE.sub(r"\1***\3", text)
-    text = _SECRET_HEADER_LINE_RE.sub(r"\1***", text)
-    text = _BEARER_TOKEN_RE.sub(r"\1***", text)
-    text = _SECRET_PARAM_RE.sub(r"\1***", text)
+    if "://" in text:
+        text = _URL_USERINFO_RE.sub(_sub_userinfo, text)
+        text = _URL_QUERY_FRAGMENT_RE.sub(_sub_query_fragment, text)
+    # The remaining passes are case-insensitive and key on a literal name, so a
+    # substring scan of the lowered text says whether each can match at all —
+    # about 100x cheaper than the ~80 ns per character a pass costs even when
+    # nothing matches, and most log text (a secret-free traceback) holds no
+    # secret name. Non-ASCII text runs every pass: under ``re.IGNORECASE``
+    # ``ſ``, ``K``, ``ı`` and ``İ`` match ``s``, ``k`` and ``i``, which
+    # ``str.lower()`` does not reproduce, so skipping would change the output.
+    if text.isascii():
+        lowered = text.lower()
+        has_name = any(needle in lowered for needle in _SECRET_NAME_NEEDLES)
+        has_bearer = "bearer" in lowered
+    else:
+        has_name = has_bearer = True
+    if has_name:
+        text = _QUOTED_SECRET_RE.sub(r"\1***\3", text)
+        text = _SECRET_HEADER_LINE_RE.sub(r"\1***", text)
+    if has_bearer:
+        text = _BEARER_TOKEN_RE.sub(r"\1***", text)
+    if has_name:
+        text = _SECRET_PARAM_RE.sub(r"\1***", text)
     return text
 
 

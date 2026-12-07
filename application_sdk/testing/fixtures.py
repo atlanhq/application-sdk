@@ -177,9 +177,13 @@ def _redirect_temporary_path(patcher: pytest.MonkeyPatch, path: str) -> None:
     patching ``constants`` alone would miss every one already imported. This
     patches ``constants.TEMPORARY_PATH`` — which covers modules imported later —
     and then every already-imported ``application_sdk`` module carrying its own
-    binding of the old value. The scan matches by value, so a module that stored
-    a *derived* path at import time (say, a pre-computed abspath) would be
-    missed; no current consumer does that.
+    binding of the old value. The scan matches the name ``TEMPORARY_PATH`` and
+    its value, so a module that binds it under an alias (``import
+    TEMPORARY_PATH as _TEMPORARY_PATH``) or stored a *derived* path at import
+    time (say, a pre-computed abspath) would be missed. Such a module reads
+    ``constants.TEMPORARY_PATH`` when called instead, as ``credential_dir()``
+    and the SqlApp templates do. A unit test
+    (``test_temporary_path_redirect.py``) fails on any module that does not.
 
     Every patch goes through *patcher*, so ``patcher.undo()`` restores them all.
     """

@@ -417,6 +417,8 @@ def test_the_storage_package_serves_its_worker_names_lazily() -> None:
 _STORAGE_SETTINGS_ENV = {
     "ATLAN_TEMPORARY_PATH": "probe-staging/",
     "ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS": "7",
+    "ATLAN_FILE_REF_CHUNK_SIZE_BYTES": "8388608",
+    "ATLAN_FILE_REF_CHUNK_CONCURRENCY": "3",
     "ATLAN_STORAGE_PROGRESS_LOG_INTERVAL_SECONDS": "12.5",
     "ATLAN_STORAGE_LOCK_WAIT_PROGRESS_SECONDS": "400",
     "ATLAN_MAX_NO_PROGRESS_SECONDS": "800",
@@ -455,6 +457,8 @@ from application_sdk.storage import _settings, ops  # noqa: F401 — the host's 
 readers = {
     "TEMPORARY_PATH": _env.temporary_path,
     "MAX_CONCURRENT_STORAGE_TRANSFERS": _settings.max_concurrent_storage_transfers,
+    "FILE_REF_CHUNK_SIZE_BYTES": _settings.file_ref_chunk_size_bytes,
+    "FILE_REF_CHUNK_CONCURRENCY": _settings.file_ref_chunk_concurrency,
     "STORAGE_PROGRESS_LOG_INTERVAL_SECONDS": _settings.progress_log_interval_seconds,
     "STORAGE_LOCK_WAIT_PROGRESS_SECONDS": _settings.lock_wait_progress_seconds,
     "STORAGE_UPLOAD_PART_SIZE_BYTES": _settings.upload_part_size_bytes,

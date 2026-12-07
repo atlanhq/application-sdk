@@ -47,6 +47,10 @@ with workflow.unsafe.imports_passed_through():
 
     from application_sdk import constants
     from application_sdk._runtime.offload import run_in_thread
+    from application_sdk._storage_keys import (
+        UnsafeRelativeKeyError,
+        require_safe_relative_key,
+    )
     from application_sdk.contracts.base import Input, Output, SerializableEnum
     from application_sdk.contracts.types import MaxItems
     from application_sdk.execution._temporal import _store_records
@@ -56,7 +60,7 @@ with workflow.unsafe.imports_passed_through():
         _is_local_dir_collision,
         _is_not_found,
         _resolve_store,
-        normalize_key,
+        normalize_key,  # noqa: F401 — importable from here in past releases
     )
 
 logger = get_logger(__name__)
@@ -323,12 +327,16 @@ def resolve_assert_prefix(prefix: str) -> str:
         ValueError: The prefix escapes, is malformed, or is not strictly below
             an allowed root. The message names the rule, not the store.
     """
-    key = normalize_key(prefix)
+    malformed = (
+        "prefix must be a plain relative key with no empty, '.' or '..' segments"
+    )
+    try:
+        key = require_safe_relative_key(prefix, field="prefix")
+    except UnsafeRelativeKeyError:
+        raise ValueError(malformed) from None
     segments = key.split("/")
-    if not key or any(s in ("", ".", "..") for s in segments):
-        raise ValueError(
-            "prefix must be a plain relative key with no empty, '.' or '..' segments"
-        )
+    if "" in segments:
+        raise ValueError(malformed)
     for root in STORE_ASSERT_ROOTS:
         root_segments = root.split("/")
         if segments[: len(root_segments)] == root_segments and len(segments) > len(

@@ -48,8 +48,8 @@ every validator re-deciding it.
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from pathlib import Path
-from typing import Sequence
 
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.validation.artifacts import (

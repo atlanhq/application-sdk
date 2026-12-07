@@ -1,8 +1,15 @@
 name: Connector Reviewer
 # The reviewer finds an older review of the same pull request by this run name
-# (its lock), so keep the two in sync. Quoted: unquoted, YAML reads " #" as the
-# start of a comment and the pull request number is lost.
-run-name: "connector-reviewer #${{ github.event.issue.number || inputs.pr }}"
+# (its lock), so keep the two in sync. Every comment on a pull request starts a
+# run (the `/review` filter is the job's `if:`), so only a run whose job will
+# review carries the name: the condition here is the job's `if:`. A comment
+# run that is not a request is named otherwise, and the lock never yields to
+# it. A folded scalar: plain, YAML reads " #" as the start of a comment.
+run-name: >-
+  ${{ (github.event_name != 'issue_comment' ||
+  (github.event.issue.pull_request && startsWith(github.event.comment.body, '/review')))
+  && format('connector-reviewer #{0}', github.event.issue.number || inputs.pr)
+  || format('connector-reviewer: comment on #{0}, not a request', github.event.issue.number) }}
 
 # Managed shim (FND-5317). The connector reviewer is an AI review of a pull
 # request, judged against principles: application-sdk's fleet principles plus

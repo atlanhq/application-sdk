@@ -282,6 +282,23 @@ class TestEnvironmentSecretStore:
         assert "KEY1" in names
         assert "KEY2" in names
 
+    async def test_list_names_with_prefix_excludes_unprefixed_vars(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A prefixed store lists only its own names, never the rest of the environment."""
+        prefix = "FND5671PFX_"
+        for key in list(os.environ):
+            if key.startswith(prefix):
+                monkeypatch.delenv(key)
+        monkeypatch.setenv(f"{prefix}ONE", "v1")
+        monkeypatch.setenv(f"{prefix}TWO", "v2")
+        monkeypatch.setenv("FND5671_UNPREFIXED", "leak")
+        store = EnvironmentSecretStore(prefix=prefix)
+
+        names = await store.list_names()
+
+        assert sorted(names) == ["ONE", "TWO"]
+
     async def test_list_names_no_prefix_returns_all_env_keys(self) -> None:
         """Test that list_names without prefix returns all environment variable names."""
         store = EnvironmentSecretStore()
@@ -637,6 +654,18 @@ class TestGetDeploymentSecretRaiseOnError:
             result = await get_deployment_secret("DB_PASSWORD", raise_on_error=True)
 
         assert result == "pw"
+
+    async def test_multi_key_document_without_the_key_is_not_found(self) -> None:
+        # A secret named DB_PASSWORD holding two other keys: neither is the
+        # value of DB_PASSWORD, so the lookup must not return the first one.
+        client = _client(
+            _not_found("ATLAN_DEPLOYMENT_SECRETS"),
+            {"username": "admin", "password": "pw"},
+        )
+        with _patch_client(client), pytest.raises(SecretNotFoundError) as ei:
+            await get_deployment_secret("DB_PASSWORD", raise_on_error=True)
+
+        assert ei.value.secret_name == "DB_PASSWORD"
 
 
 @pytest.mark.usefixtures("_deployed")

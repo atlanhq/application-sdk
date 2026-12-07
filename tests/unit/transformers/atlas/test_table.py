@@ -1,6 +1,6 @@
 import json
 import os
-from typing import Any, Dict, List
+from typing import Any
 
 import pytest
 
@@ -44,13 +44,13 @@ def resources_dir():
 
 
 @pytest.fixture
-def raw_data(resources_dir: str) -> Dict[str, Any]:
+def raw_data(resources_dir: str) -> dict[str, Any]:
     with open(os.path.join(resources_dir, "raw_tables.json")) as f:
         return json.load(f)
 
 
 @pytest.fixture
-def expected_data(resources_dir: str) -> Dict[str, Any]:
+def expected_data(resources_dir: str) -> dict[str, Any]:
     with open(os.path.join(resources_dir, "transformed_tables.json")) as f:
         return json.load(f)
 
@@ -61,9 +61,9 @@ def transformer():
 
 
 def assert_attributes(
-    transformed_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
-    attributes: List[str],
+    transformed_data: dict[str, Any],
+    expected_data: dict[str, Any],
+    attributes: list[str],
     is_custom: bool = False,
 ):
     attr_type = "customAttributes" if is_custom else "attributes"
@@ -80,8 +80,8 @@ def assert_attributes(
 
 def test_table_transformation(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
+    raw_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ):
     """Test the transformation of regular tables"""
 
@@ -133,8 +133,8 @@ def test_table_transformation(
 
 def test_view_transformation(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
+    raw_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ):
     """Test the transformation of views"""
 
@@ -156,8 +156,8 @@ def test_view_transformation(
 
 def test_materialized_view_transformation(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
+    raw_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ):
     """Test the transformation of materialized views"""
 
@@ -179,8 +179,8 @@ def test_materialized_view_transformation(
 
 def test_table_variation_1_transformation(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
+    raw_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ):
     """Test the transformation of regular tables"""
 
@@ -218,8 +218,8 @@ def test_table_variation_1_transformation(
 
 def test_view_variation_1_transformation(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
+    raw_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ):
     """Test the transformation of regular tables"""
 
@@ -257,8 +257,8 @@ def test_view_variation_1_transformation(
 
 def test_materialized_view_variation_1_transformation(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
+    raw_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ):
     """Test the transformation of regular tables"""
 
@@ -296,8 +296,8 @@ def test_materialized_view_variation_1_transformation(
 
 def test_table_partition_transformation(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
-    expected_data: Dict[str, Any],
+    raw_data: dict[str, Any],
+    expected_data: dict[str, Any],
 ):
     """Test the transformation of regular tables"""
 
@@ -352,7 +352,7 @@ def test_table_partition_transformation(
 )
 def test_table_is_partition_flag_parsing(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
+    raw_data: dict[str, Any],
     is_partition_value: Any,
     expected_partition: bool,
 ):
@@ -395,7 +395,7 @@ def test_table_is_partition_flag_parsing(
 )
 def test_table_is_dynamic_flag_parsing(
     transformer: AtlasTransformer,
-    raw_data: Dict[str, Any],
+    raw_data: dict[str, Any],
     is_dynamic_value: Any,
     expected_dynamic: bool,
 ):

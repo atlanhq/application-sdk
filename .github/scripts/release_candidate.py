@@ -66,9 +66,9 @@ import tomllib
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Optional
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -193,7 +193,7 @@ class Registry:
         self.path = self.base.partition("/")[2]
         self.user = user or "x-access-token"
         self.token = token
-        self._bearer: Optional[str] = None
+        self._bearer: str | None = None
 
     def _url(self, reference: str) -> str:
         return (
@@ -227,7 +227,7 @@ class Registry:
                 raise
         raise CandidateError("unreachable")  # pragma: no cover
 
-    def get(self, reference: str) -> Optional[Manifest]:
+    def get(self, reference: str) -> Manifest | None:
         """Return the manifest at *reference* (tag or digest), or None on 404."""
         request = urllib.request.Request(self._url(reference), method="GET")
         request.add_header("Accept", rbr._ACCEPT)
@@ -250,7 +250,7 @@ class Registry:
 RegistryFactory = Callable[[str, str, str], Registry]
 
 
-def _require(manifest: Optional[Manifest], what: str) -> Manifest:
+def _require(manifest: Manifest | None, what: str) -> Manifest:
     if manifest is None:
         raise CandidateError(f"{what} is not in the registry")
     return manifest

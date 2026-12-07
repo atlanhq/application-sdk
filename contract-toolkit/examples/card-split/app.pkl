@@ -1,12 +1,13 @@
 /// Card-split example — demonstrates a multi-entrypoint app where only one
 /// entrypoint is a marketplace UI card.
 ///
-/// The primary entrypoint (`extract`) carries a `packageId`, which marks it as
-/// a marketplace card and pins its stable card ID. The secondary entrypoint
-/// (`extract-lineage`) has no `packageId` — it is routable via
-/// `?entrypoint=extract-lineage` but does not appear as a marketplace card.
+/// The primary entrypoint (`extract`) is a visible tile, and its `packageId`
+/// pins the tile's stable ID. The secondary entrypoint (`extract-lineage`)
+/// sets `marketplaceCard = false`: it is routable via
+/// `?entrypoint=extract-lineage` but shows no tile.
 ///
-/// This is the "Case B" pattern: routable ≠ card.
+/// This is the "Case B" pattern: routable ≠ card. `packageId` decides only a
+/// tile's ID and `marketplaceCard` only whether it is shown.
 amends "../../src/App.pkl"
 
 name = "card-split"
@@ -23,6 +24,7 @@ entrypoints {
   new Entrypoint {
     name = "extract-lineage"
     displayName = "Extract Lineage"
+    marketplaceCard = false
   }
 }
 

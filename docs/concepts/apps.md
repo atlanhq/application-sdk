@@ -77,7 +77,33 @@ Every entry point's contracts are a **public boundary**: a `FileReference` on on
 
 ### Dynamic manifest (compute_manifest)
 
-A static `manifest.json` is enough for most apps. A multi-entry-point app that must **compute** its manifest per submission (placeholder fill-in, SQL generation, full DAG rewrite) drops a `core.py` in its per-entry-point package exposing a `compute_manifest` hook:
+A static `manifest.json` is enough for most apps. An app that must **compute** its manifest per submission (placeholder fill-in, SQL generation, full DAG rewrite) overrides [`Handler.compute_manifest`](handlers.md#manifestinput-and-compute_manifest). The worker and the consolidated API host both call it; a multi-entry-point app branches on `input.entrypoint`.
+
+> **Deprecated: the `core.py` hook.** The per-entry-point `app/<segment>/core.py` `compute_manifest` hook below is deprecated and will be removed in v4.0.0. It runs only on the worker, so an app that has one serves a different manifest depending on which host answers. For each entry point with a generated setup form, the worker's handler service logs a WARNING and emits a `DeprecationWarning` for its hook at startup, and the API host logs a WARNING that it never runs it. Move the body into `Handler.compute_manifest` and branch on `input.entrypoint`.
+
+Migrating keeps the existing function: rename it so it is no longer discovered as a hook, and call it from the app's handler. `input.entrypoint` is the same entry point the hook was looked up for, so the worker serves the same manifest:
+
+```python
+# app/my_app.py, next to the App class, so the SDK discovers MyAppHandler
+from typing import Any
+
+from application_sdk.handler import DefaultHandler
+from application_sdk.handler.contracts import ManifestInput
+
+from app.asset_export_advanced.core import build_manifest as aea_manifest
+
+_MANIFEST_BUILDERS = {"asset-export-advanced": aea_manifest}
+
+
+class MyAppHandler(DefaultHandler):
+    async def compute_manifest(self, input: ManifestInput) -> dict[str, Any] | None:
+        build = _MANIFEST_BUILDERS.get(input.entrypoint)
+        return None if build is None else await build(input.manifest, input.fe_inputs)
+```
+
+Returning `None` serves the generated manifest. To serve the app from the consolidated API host as well, the handler's imports must also pass `gen_app_api.py check`.
+
+The deprecated hook is a module-level function in the entry point's package:
 
 ```python
 # app/asset_export_advanced/core.py
@@ -97,7 +123,7 @@ GET  /workflows/v1/manifest?entrypoint=<name>&fe_inputs=<url-encoded-json>      
 
 The `core.py` hook runs on the worker only: the consolidated API host serves the handler, not `core.py`, and `gen_app_api.py check` refuses an app that has one. An app served by the host computes the manifest in its handler instead, with [`Handler.compute_manifest`](handlers.md#manifestinput-and-compute_manifest), which both the worker and the host call (a `core.py` hook for the same entry point wins on the worker).
 
-The hook must be **`async def`** and return a `dict` — a sync `def` is not discovered and the route serves the static manifest unchanged. If the hook does CPU/IO-bound work (SQL generation, full DAG rewrite) it owns offloading that off the event loop via the SDK's `run_in_thread()` (never the shared default executor — see conformance rule P031). Exceptions are logged internally and surface as a generic `500` (no internals leaked). See [Entry Points — Per-entry-point handler and core modules](entry-points.md#per-entry-point-handler-and-core-modules) for the module-naming convention.
+The hook must be **`async def`** and return a `dict` — a sync `def` is not discovered and the route serves the static manifest unchanged (the worker names it in a startup WARNING when the entry point has a generated setup form). If the hook does CPU/IO-bound work (SQL generation, full DAG rewrite) it owns offloading that off the event loop via the SDK's `run_in_thread()` (never the shared default executor — see conformance rule P031). Exceptions are logged internally and surface as a generic `500` (no internals leaked). See [Entry Points — Per-entry-point handler and core modules](entry-points.md#per-entry-point-handler-and-core-modules) for the module-naming convention.
 
 > **Use `POST` when you send `fe_inputs`.** On `GET`, `fe_inputs` rides in the query string and is bounded by the request line. The SDK rejects a decoded `fe_inputs` larger than **8 KB** with `413 Payload Too Large`, *before* the hook runs, so oversize surfaces as a clear error instead of an opaque truncation. That cap is not conservative padding: past **~64 KB of request line** the URL is silently mangled by the HTTP parser — the app receives a fragment and answers `200` on a corrupt value — which is strictly worse than a rejection. A near-"select-all" asset-export-advanced submission decodes to ~11 KB and hit exactly this (CSA-539). `POST` puts the payload in the body, where neither limit applies. `GET` remains supported and uncapped for requests that send no `fe_inputs` at all — static manifest fetches, the app playground, and AE/marketplace registration probes.
 
@@ -143,6 +169,11 @@ You never register tasks or apps manually. When Python imports your `App` subcla
 2. Each task is registered in the global `TaskRegistry`.
 3. The `App` subclass itself is registered in `AppRegistry`.
 4. At startup, `create_worker()` reads both registries and configures the Temporal worker.
+
+Both registries key by name, so a name collision fails at class definition rather than letting one claimant silently replace the other:
+
+- Two distinct `@task` functions with the same task name raise `TaskDeclarationError` naming both methods. That includes a task of yours named like an inherited framework task (`upload`, `download`, `upload_refs`, `verify_refs`, `cleanup_files`, `cleanup_storage`, `merge_skipped_records`, `merge_fetch_failures`). Overriding an inherited task under its own method name is fine.
+- A second class that resolves to an already-registered app `name` and `version` raises `AppVersionAlreadyRegisteredError` naming both classes' module paths. Re-running the same class statement (a module reload, or one file imported as both `__main__` and its package name) re-registers it instead. Tasks are registered per app name, not per version, so a different class registering another version of the name raises `TaskDeclarationError` if it implements a task the first one also declares. A test subclass of your app inherits its `name`, so give it a `name` of its own.
 
 ## Templates
 
@@ -260,6 +291,11 @@ for files a run writes locally, instead of `tempfile.gettempdir()`:
   the workflow builds and passes to a task is the one the task writes to.
 - `cleanup_files` **removes it** when the run ends (the default `on_complete`), so
   nothing is left on the worker's disk. The system temp dir is never cleaned.
+  `cleanup_files` reaches only the worker it runs on, and does not run at all
+  when the run is terminated or times out, so every worker that ran one of the
+  run's tasks, even one whose attempts all failed, also removes its own copy
+  within about a minute of the run closing. A worker that shuts down removes
+  the copies of runs that have closed and keeps those of runs still open.
 - It is **safe in workflow code**: it is computed from the run's identity with
   string-only `os.path` calls. `tempfile` is refused by the workflow sandbox.
 - It sits under `TEMPORARY_PATH`, so a file under it maps to an object-store key
@@ -347,7 +383,7 @@ Both transfer tasks validate the bytes they move. An upload confirms the local f
   - `StorageTier.PERSISTENT` refs are always left untouched.
   - `StorageTier.RETAINED` refs under the run-scoped prefix are removed **only** when `input.include_prefix_cleanup=True` is set (opt-in); otherwise they are left untouched.
   - Tracked refs tagged `store=UPSTREAM` are skipped: their bytes are in the upstream store, and cleanup deletes only from the deployment store. The opt-in run-prefix sweep does not consult refs: every deployment key under the run's own prefix is the run's, including the deployment copy `App.upload` dual-writes in a two-store deployment.
-  - Keys under `persistent-artifacts/` or `connection-cache/` (`PROTECTED_STORAGE_PREFIXES`) are never deleted, whatever the tier.
+  - Keys under `persistent-artifacts/`, `connection-cache/` or `argo-artifacts/` (`PROTECTED_STORAGE_PREFIXES`) are never deleted, whatever the tier.
 
 Both are called automatically by the default `on_complete()` implementation. Do not call them directly from `run()` — the cleanup contract is tied to workflow completion, not mid-run state.
 
@@ -909,6 +945,24 @@ an INFO line per hard app at boot. Start soft, then flip to `hard` once connecto
 `would_block` rows show the checks track real workflow failures. See the `adopt-preflight-gate`
 skill for the full adoption flow.
 
+#### One published workflow per connection
+
+Two published workflows of the same app on one connection share that connection's saved state
+and corrupt it when they save together. An app whose entrypoint keeps such state declares it:
+
+```python
+class MyMiner(App):
+    one_workflow_per_connection = {"miner": "my-miner"}  # entrypoint -> automation-engine app name
+```
+
+For a listed entrypoint the gate asks the automation engine for the connection's other published
+workflows of that app and blocks the run if there is one, naming it. Unlike the posture above this
+blocks in **every** `preflight_gate_mode`, and a failed look at the engine is retried and then
+blocks on the final attempt rather than failing open: the check guards data, not source readiness.
+It is skipped on a self-deployed runtime and for a run that names no connection. The setup
+dialog's check is not covered, since `PreflightInput` carries neither a slug nor a connection name;
+an app that wants a dialog row calls `other_published_workflows` from its handler.
+
 ### Skipping a Record on Purpose (`skip_record`)
 
 When an app decides not to emit a record — for example, a qualifiedName input is blank and would
@@ -1407,7 +1461,9 @@ calls = controller.get_heartbeat_calls()
 
 `app_state` is in-memory state scoped to the current run (`workflow_id`, `run_id`) **on the current worker**. Use it to cache values between tasks on the same worker without encoding them in task contracts: a client, a lookup table.
 
-It is process-local. A task that Temporal schedules on another worker (another replica, a `pool=` queue, a restarted pod) sees an empty slot, so never rely on it for data a later task *needs*; pass that in the task contracts. Once the run has closed, every worker that holds a slot for it releases the slot within about a minute, and closes each value that has `aclose()` or `close()`. A cached client is therefore closed for you; do not store an object another run still uses. Whatever is left is released when the worker shuts down.
+It is process-local. A task that Temporal schedules on another worker (another replica, a `pool=` queue, a restarted pod) sees an empty slot, so never rely on it for data a later task *needs*; pass that in the task contracts. Once the run has closed, every worker that ran any of its tasks releases what it holds for the run within about a minute: it deletes the run's [scratch directory](#run-scratch-directory-selfrun_scratch_dir) on that worker (unless the run started with cleanup off), and closes each value in the slot that has `aclose()` or `close()`. A worker waits until nothing of the run still runs there, neither an attempt of a terminated run nor a thread such an attempt left running in `run_in_thread`. A cached client is therefore closed for you; do not store an object another run still uses. Whatever is left is released when the worker shuts down.
+
+State that must outlive the worker goes through the state store: `self.context.save_state(key, value)` and `load_state(key)`. The value must be a JSON value (dicts with `str` keys, lists, strings, 64-bit ints, finite floats, booleans, `None`); tuples are written as arrays and `StrEnum` / `IntEnum` members as their value. A `datetime`, `Decimal` or `NaN` raises `NonJsonValueError` before anything is sent; it is not retried and routes to the app owner, because the same value fails the same way every time. Pub/sub `publish` and `storage.put_json` apply the same rule.
 
 ```python
 class MyConnector(App):

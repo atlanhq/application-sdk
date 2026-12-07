@@ -83,6 +83,11 @@ jobs:
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
+          # sync_dapr_version.py. contents: pushes chore/sync-daprd-*. pull-requests:
+          # gh pr list and gh pr create. issues: the `dependencies` label.
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -160,6 +165,9 @@ jobs:
       - name: Approve as atlan-ci and add to merge queue
         if: steps.open-pr.outputs.pr_number != ''
         env:
+          # atlan-ci PAT, not github.token or the fleet App (FND-5623): the
+          # approval must come from atlan-ci, the CODEOWNER, and GitHub Apps
+          # cannot be code owners.
           GH_TOKEN: ${{ secrets.ORG_PAT_GITHUB }}
           PR_NUMBER: ${{ steps.open-pr.outputs.pr_number }}
           REPO: ${{ github.repository }}

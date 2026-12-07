@@ -23,10 +23,10 @@ from collections.abc import Callable
 from datetime import datetime, timedelta
 from typing import Any
 
-from .github import GitHubError
+from .github import ACTIVE_RUN_STATUSES, GitHubError
 
 WORKFLOW_FILE = "lens.yml"
-ACTIVE = {"queued", "in_progress", "waiting", "requested", "pending"}
+ACTIVE = frozenset(ACTIVE_RUN_STATUSES)
 # Must match `timeout-minutes:` of the review job in .github/workflows/lens.yml.
 JOB_TIMEOUT = timedelta(minutes=45)
 

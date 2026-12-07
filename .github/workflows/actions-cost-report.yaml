@@ -3,9 +3,10 @@
 # A template change once doubled the fleet's Actions bill and went unnoticed
 # for two months. This runs the billed-minutes report
 # (actions_minutes_report.py) once a week, compares the week that just ended
-# with the one before, publishes the top workflows and jobs with their deltas,
-# and posts to Slack when the total or any single workflow grew more than 25%.
-# See actions_cost_weekly.py for the exact rule.
+# with the one before, and publishes the top workflows and jobs with their
+# deltas. Growth over 25% in the total or any single workflow is listed as a
+# regression in the summary and the dashboard and annotated as a warning; the
+# run stays green (FND-5746: there is no alert). See actions_cost_weekly.py.
 #
 # Weekly, not daily. The comparison is week over week, and a daily run would
 # re-scan six of the same seven days each time. Monday 03:10 UTC reports the
@@ -70,14 +71,11 @@ jobs:
           permission-checks: read
           permission-contents: read
 
-      # Exits 1 when there is a regression and the Slack alert could not be
-      # sent, so a regression nobody heard about turns the run red. The
-      # dashboard files are written before that, so the publish below still
-      # runs. Slack receives aggregate minutes and workflow names only.
+      # Exits non-zero only when the scan itself fails. Regressions are
+      # warnings on a green run.
       - name: Scan and compare week over week
         env:
           GH_TOKEN: ${{ steps.app-token.outputs.token }}
-          SLACK_ACTIONS_COST_WEBHOOK: ${{ secrets.SLACK_ACTIONS_COST_WEBHOOK }}
         run: |
           set -euo pipefail
           python3 .github/scripts/actions_cost_weekly.py \
@@ -86,8 +84,8 @@ jobs:
             --seed 3312 \
             --out-dir actions-cost-out
 
-      # A separate step so the report still reaches the run page when the
-      # step above exits 1 on a failed Slack alert; the job stays red.
+      # A separate step so whatever report was written still reaches the run
+      # page if the step above fails partway.
       - name: Publish step summary
         if: ${{ !cancelled() && hashFiles('actions-cost-out/summary.md') != '' }}
         run: cat actions-cost-out/summary.md >> "$GITHUB_STEP_SUMMARY"
@@ -104,7 +102,7 @@ jobs:
 
       - name: Setup AWS Credentials
         if: ${{ !cancelled() && hashFiles('actions-cost-out/fleet.json') != '' }}
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
         with:
           aws-region: ap-south-1
           role-to-assume: arn:aws:iam::733936409301:role/kryptonite-store_FullAccess

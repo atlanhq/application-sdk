@@ -1,8 +1,8 @@
 """Mock wrappers with call-tracking for unit tests."""
 
 import uuid
-from collections.abc import Awaitable
-from typing import Any, Callable
+from collections.abc import Awaitable, Callable
+from typing import Any
 
 import orjson
 from typing_extensions import deprecated
@@ -19,6 +19,7 @@ from application_sdk.credentials.ref import (
     git_token_ref,
     oauth_client_ref,
 )
+from application_sdk.errors.leaves import NonJsonValueError
 from application_sdk.execution.heartbeat import NoopHeartbeatController
 from application_sdk.infrastructure.bindings import BindingResponse
 from application_sdk.infrastructure.pubsub import Message
@@ -36,6 +37,8 @@ class MockStateStore:
         self._list_keys_calls: list[str] = []
 
     async def save(self, key: str, value: dict[str, Any]) -> None:
+        # Same rule as DaprStateStore.save, so a test catches a non-JSON value.
+        NonJsonValueError.check(value, target=key, operation="save")
         self._save_calls.append((key, value))
         self._data[key] = value
 
@@ -181,6 +184,8 @@ class MockPubSub:
         *,
         metadata: dict[str, str] | None = None,
     ) -> None:
+        # Same rule as DaprPubSub.publish, so a test catches a non-JSON value.
+        NonJsonValueError.check(data, target=topic, operation="publish")
         self._publish_calls.append((topic, data, metadata or {}))
         message = Message(
             data=data,

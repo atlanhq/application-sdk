@@ -42,7 +42,7 @@ import os
 import subprocess
 import time
 from dataclasses import dataclass
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 # Transport retry budget (transient curl / 5xx). Kept identical to the lease.
 _TRANSPORT_ATTEMPTS = 3
@@ -95,14 +95,21 @@ class Holder:
     run_id: int
     attempt: int
     acquired_at: float | None
+    #: The repo the holding run belongs to, when it is not the repo the ref
+    #: lives in: a lease shared by several repos' runs (FND-5377).
+    repo: str = ""
 
-    def is_me(self, run_id: int, attempt: int) -> bool:
-        return self.run_id == run_id and self.attempt == attempt
+    def is_me(self, run_id: int, attempt: int, repo: str = "") -> bool:
+        """Is this holder the given run? *repo* is the run's repo when it is
+        not the repo the ref lives in, "" otherwise, the same form ``repo``
+        is recorded in. Run ids are scoped to a repository, so on a lease shared
+        by several repos' runs the same id and attempt can name two runs."""
+        return self.run_id == run_id and self.attempt == attempt and self.repo == repo
 
     def run_url(self, repo: str) -> str:
         """Where to look at the holding run. Derived from its identity, so it is
         a property of the holder rather than of what a caller does with it."""
-        return f"https://github.com/{repo}/actions/runs/{self.run_id}"
+        return f"https://github.com/{self.repo or repo}/actions/runs/{self.run_id}"
 
 
 @dataclass(frozen=True)
@@ -190,6 +197,7 @@ def gh_request(
     *,
     headers: dict[str, str] | None = None,
     sleep=None,
+    token: str | None = None,
 ) -> Response:
     """Call the GitHub API, returning the status rather than raising on 4xx.
 
@@ -208,6 +216,9 @@ def gh_request(
     ``sleep`` resolves from ``time`` at call time, not as a default argument: a
     default is bound once at import, so a test that stubs ``time.sleep`` would
     still back off for real.
+
+    ``token`` replaces ``GH_TOKEN`` for this one call, for a read in another
+    repo than the one the job's token is scoped to.
     """
     sleep = sleep or time.sleep
     extra_headers = dict(headers or {})
@@ -216,7 +227,7 @@ def gh_request(
             "gh_request sends the token itself, on stdin; an Authorization "
             "header in `headers` would put a credential on argv"
         )
-    token = os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
+    token = token or os.environ.get("GH_TOKEN") or os.environ.get("GITHUB_TOKEN")
     if not token:
         raise TransportError("GH_TOKEN (or GITHUB_TOKEN) must be set")
 
@@ -451,8 +462,28 @@ def _timestamp(value: object) -> float | None:
     except ValueError:
         return None
     if stamp.tzinfo is None:
-        stamp = stamp.replace(tzinfo=timezone.utc)
+        stamp = stamp.replace(tzinfo=UTC)
     return stamp.timestamp()
+
+
+def _unreadable_holder_is_live(
+    holder: Holder, *, ttl_seconds: int, now: float, why: str
+) -> bool:
+    if ttl_seconds > 0 and holder.acquired_at is not None:
+        held_for = now - holder.acquired_at
+        if held_for > ttl_seconds:
+            print(
+                f"::warning::run {holder.run_id} has held the lease for "
+                f"{int(held_for)}s, past the {ttl_seconds}s TTL, and its run "
+                f"cannot be read ({why}) — breaking it."
+            )
+            return False
+    print(
+        f"::warning::run {holder.run_id} holds this lease from {holder.repo}, "
+        f"and its run cannot be read ({why}); treating its lease as still held "
+        "until the TTL."
+    )
+    return True
 
 
 def holder_is_live(
@@ -467,13 +498,38 @@ def holder_is_live(
     Errs towards True: reading a transient API failure as 'dead' would break a
     live holder's lease, whereas erring live only costs the waiter/pauser one more
     cycle. A completed run, a deleted run, or a hold past the TTL backstop is dead.
+
+    A holder from another repo (``holder.repo``) is read with
+    ``GH_RUNS_TOKEN``, which can read that repo's runs. Without that token, or
+    when that token gets a 404, the run is unreadable rather than deleted: the
+    token may simply not cover that repo. An unreadable run is live until its
+    own ``acquired_at`` passes the TTL backstop.
     """
-    response = gh_request("GET", f"repos/{repo}/actions/runs/{holder.run_id}")
+    runs_repo, token = repo, None
+    if holder.repo and holder.repo != repo:
+        runs_repo, token = holder.repo, os.environ.get("GH_RUNS_TOKEN")
+        if not token:
+            return _unreadable_holder_is_live(
+                holder,
+                ttl_seconds=ttl_seconds,
+                now=now,
+                why=f"GH_RUNS_TOKEN is not set to read {holder.repo}",
+            )
+    response = gh_request(
+        "GET", f"repos/{runs_repo}/actions/runs/{holder.run_id}", token=token
+    )
+    if response.status == 404 and token is not None:
+        return _unreadable_holder_is_live(
+            holder,
+            ttl_seconds=ttl_seconds,
+            now=now,
+            why=f"GH_RUNS_TOKEN got a 404 for it in {runs_repo}",
+        )
     if response.status == 404:
         return False
     if response.status >= 400 or not isinstance(response.body, dict):
         print(
-            f"::warning::could not read run {holder.run_id} in {repo} "
+            f"::warning::could not read run {holder.run_id} in {runs_repo} "
             f"(HTTP {response.status}); treating its lease as still held."
         )
         return True

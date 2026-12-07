@@ -65,6 +65,7 @@ from application_sdk.storage._local_marker import (
     read_local_marker,
     trusted_digest,
 )
+from application_sdk.storage._positional import keyword_only_after
 from application_sdk.storage.reference import _write_local_sidecar
 
 if TYPE_CHECKING:
@@ -320,6 +321,68 @@ def _materialize_key(ref: FileReference) -> str:
     return f"{ref.store.value}:{ref.storage_path}"
 
 
+async def _discard_persisted(
+    store: ObjectStore,
+    persisted: list[tuple[FileReference, FileReference]],
+    max_concurrency: int,
+) -> None:
+    """Best-effort delete what a failed persist pass's finished refs uploaded.
+
+    Each pair is ``(ephemeral ref, durable ref persist returned)``. Only refs
+    whose key the SDK generated are deleted: that key is a fresh UUID, so the
+    objects under it are this attempt's alone, and no retry overwrites them.
+    A pinned ``storage_path`` is left alone: a retry writes the same key
+    again, and a ``PERSISTENT`` pin is shared across runs by design.
+
+    Every failure is logged and swallowed, so the caller re-raises the
+    persist failure itself, not a cleanup error.
+    """
+    from application_sdk.storage.batch import (  # noqa: PLC0415 — circular: storage/__init__.py loads sibling modules
+        delete_prefix,
+    )
+    from application_sdk.storage.ops import (  # noqa: PLC0415 — circular: storage/__init__.py loads sibling modules
+        delete,
+    )
+
+    async def _discard(path: str, manifest_path: str | None) -> None:
+        try:
+            if path.endswith("/"):
+                await delete_prefix(path, store=store, normalize=False)
+            else:
+                await delete(path, store=store, normalize=False)
+                await delete(f"{path}.sha256", store=store, normalize=False)
+            if manifest_path is not None:
+                await delete(manifest_path, store=store, normalize=False)
+        except Exception:
+            logger.warning(
+                "Could not delete FileReference '%s', uploaded before a "
+                "sibling ref's persist failed; its objects stay in the store, "
+                "named by no task result",
+                path,
+                exc_info=True,
+            )
+
+    targets = [
+        (durable.storage_path, durable.manifest_path)
+        for source, durable in persisted
+        # Falsy, not None: persist reads "" as no pin, as it does here.
+        if not source.storage_path
+        and durable.is_durable
+        and durable.storage_path is not None
+    ]
+    if not targets:
+        return
+    logger.info(
+        "Deleting %d FileReference(s) this attempt uploaded before a sibling "
+        "ref's persist failed",
+        len(targets),
+    )
+    await _run_bounded(
+        (_discard(path, manifest) for path, manifest in targets),
+        max_concurrency,
+    )
+
+
 async def _replace_refs(
     data: object,
     store: ObjectStore,
@@ -340,14 +403,17 @@ async def _replace_refs(
     - **Pass 2 (execute)**: run all unique coroutines concurrently, at most
       ``MAX_CONCURRENT_STORAGE_TRANSFERS`` at a time. The first failure
       cancels the rest and waits for them, threads included, before it
-      propagates (see ``_run_bounded``).
+      propagates (see ``_run_bounded``). In persist mode it then deletes,
+      best effort, what the refs that finished first uploaded under keys the
+      SDK generated, since no result will name them (see
+      ``_discard_persisted``).
     - **Pass 3 (scatter)**: rebuild the tree synchronously via ``model_copy``
       for frozen ``BaseModel`` parents, writing results from the dict.
       Subsequent refs sharing a ``storage_path`` adopt the winner's
       ``local_path`` and emit a ``file_ref.materialize.dedup_hit`` debug event.
 
     Args:
-        data: Input dataclass, list, tuple, dict, or scalar.
+        data: Input model, list, tuple, dict, or scalar.
         store: obstore store used for upload/download.
         mode: ``"persist"`` or ``"materialize"``.
         output_path: Run-scoped base prefix passed through to
@@ -471,17 +537,32 @@ async def _replace_refs(
         # which tells an operator the interceptor was moving typed I/O rather
         # than the app being mid-transfer on one file.
         current_progress_tracker().mark_progress(f"file_ref.{mode}")
+        if mode == "persist":
+            # Recorded with no await after the upload, so a sibling's failure
+            # cannot cancel this task between the two.
+            _persisted.append((_winners[key], result))
         return key, result
 
     # Not asyncio.gather: it leaves siblings running after the first failure,
     # still holding their path locks, transfer-budget bytes and threads, so
     # Temporal's retry on this worker queues behind them. The first failure
     # here cancels the rest and drains their threads before it propagates.
-    pairs = await _run_bounded(
-        (_run(k, f) for k, f in _factories.items()),
-        MAX_CONCURRENT_STORAGE_TRANSFERS,
-        unwrap_lone_failure=True,
-    )
+    _persisted: list[tuple[FileReference, FileReference]] = []
+    try:
+        pairs = await _run_bounded(
+            (_run(k, f) for k, f in _factories.items()),
+            MAX_CONCURRENT_STORAGE_TRANSFERS,
+            unwrap_lone_failure=True,
+        )
+    except Exception:
+        # The failed attempt returns no result, so nothing will ever name
+        # what the finished siblings uploaded, and a retry uploads them again
+        # under new keys (FND-5450).
+        if _persisted:
+            await _discard_persisted(
+                store, _persisted, MAX_CONCURRENT_STORAGE_TRANSFERS
+            )
+        raise
     _results: dict[str, FileReference] = dict(pairs)
 
     # ── Pass 3: scatter results back through the tree ─────────────────────────
@@ -552,6 +633,7 @@ async def persist_file_refs(
 async def persist_file_refs(
     store: ObjectStore, data: object, output_path: str | None = None
 ) -> object: ...
+@keyword_only_after("data")
 async def persist_file_refs(
     store: ObjectStore, data: object, output_path: str | None = None
 ) -> object:

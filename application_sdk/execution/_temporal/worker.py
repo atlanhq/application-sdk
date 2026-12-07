@@ -10,8 +10,9 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import os
+from collections.abc import Callable
 from datetime import timedelta
-from typing import TYPE_CHECKING, Callable
+from typing import TYPE_CHECKING
 
 from pydantic import ValidationError
 from temporalio.client import Client
@@ -64,6 +65,9 @@ from application_sdk.execution._temporal.interceptors import (
 )
 from application_sdk.execution._temporal.interceptors.events import EventInterceptor
 from application_sdk.execution._temporal.interceptors.outputs import OutputInterceptor
+from application_sdk.execution._temporal.interceptors.run_hold import (
+    _RunHoldInterceptor,
+)
 from application_sdk.execution._temporal.run_flags import RunFlagsInterceptor
 from application_sdk.execution._temporal.workflows import get_all_app_workflows
 from application_sdk.execution.sandbox import SandboxConfig, host_library_modules
@@ -382,7 +386,7 @@ class AppWorker:
             with contextlib.suppress(asyncio.CancelledError):
                 await sweeper
         try:
-            await release_all_runs()
+            await release_all_runs(self._worker.client)
         # conformance: ignore[E004] shutdown path; a failed removal is logged and must not block shutdown
         except Exception:
             logger.warning("Releasing run state at shutdown failed", exc_info=True)
@@ -713,6 +717,10 @@ def build_interceptors(
             events=interceptor_settings.enable_event_interceptor,
             cleanup=interceptor_settings.enable_cleanup_interceptor,
         ),
+        # The outermost activity interceptor (RunFlagsInterceptor intercepts
+        # workflows only): holds the attempt's run until every inner one is
+        # done, so the run's scratch directory is not swept from under it.
+        _RunHoldInterceptor(),
         LogInterceptor(),
         MetricsInterceptor(),
         TraceInterceptor(),
@@ -991,7 +999,7 @@ def create_worker(
 
         mode = resolve_gate_mode(app_cls)
         budget_seconds, budget_complaint = gate_budget_seconds(
-            getattr(app_cls, "preflight_gate_timeout_seconds", None)
+            None if app_cls is None else app_cls.preflight_gate_timeout_seconds
         )
         if budget_complaint:
             logger.warning(
@@ -1000,7 +1008,7 @@ def create_worker(
                 budget_seconds,
             )
         attempts, attempts_complaint = gate_attempts(
-            getattr(app_cls, "preflight_gate_max_attempts", None)
+            None if app_cls is None else app_cls.preflight_gate_max_attempts
         )
         if attempts_complaint:
             logger.warning(
@@ -1028,7 +1036,7 @@ def create_worker(
                 budget_seconds,
             )
         ceiling, ceiling_complaint = warmup_ceiling_seconds(
-            getattr(app_cls, "preflight_warmup_ceiling_seconds", None)
+            None if app_cls is None else app_cls.preflight_warmup_ceiling_seconds
         )
         if ceiling_complaint:
             logger.warning(
@@ -1037,7 +1045,8 @@ def create_worker(
                 ceiling,
             )
         probe_timeout, probe_complaint = warmup_probe_timeout_seconds(
-            getattr(app_cls, "preflight_warmup_probe_timeout_seconds", None), ceiling
+            None if app_cls is None else app_cls.preflight_warmup_probe_timeout_seconds,
+            ceiling,
         )
         if probe_complaint:
             logger.warning(
@@ -1053,6 +1062,9 @@ def create_worker(
                 budget_seconds=budget_seconds,
                 attempts=attempts,
                 verify_storage=_resolve_verify_storage(app_cls),
+                one_workflow_per_connection=(
+                    None if app_cls is None else app_cls.one_workflow_per_connection
+                ),
             )
         )
         gate_activities.append(
@@ -1068,9 +1080,9 @@ def create_worker(
     task_activities = [*task_activities, *gate_activities]
 
     # SDR (the control-plane test_auth/preflight_check/fetch_metadata workflows)
-    # requires a REAL handler — never the bare DefaultHandler sentinel. Both the
-    # worker path (passes None) and the combined path (passes DefaultHandler() to
-    # also serve HTTP) fall back for handler-less apps; binding that to SDR would
+    # requires a REAL handler — never the bare DefaultHandler sentinel. main.py
+    # passes DefaultHandler() for handler-less apps in worker and combined mode,
+    # and a direct caller may pass None; binding either to SDR would
     # expose sdr:test_auth returning unconditional SUCCESS — a fake green on the
     # Sage "Check". Exact-type check, not isinstance: a DefaultHandler *subclass*
     # with real overrides is a real handler and does get SDR. The gate above uses
@@ -1378,7 +1390,10 @@ def _resolve_gate_enforcement(app_cls: type | None) -> bool:
         return declared_env.strip().lower() == "hard"
 
     from application_sdk.execution._temporal.preflight_gate import (  # noqa: PLC0415 — lazy: mirrors create_worker's gate import, avoids a module cycle
-        resolve_gate_mode,
+        coerce_gate_mode,
     )
 
-    return resolve_gate_mode(app_cls).enforces
+    # Not ``resolve_gate_mode(app_cls)``: that one takes ``type[App]`` and reads
+    # the attribute directly, while this shim keeps 3.35's tolerance of any
+    # class (consumer tests pass bare ``type(...)`` doubles).
+    return coerce_gate_mode(getattr(app_cls, "preflight_gate_mode", None)).enforces

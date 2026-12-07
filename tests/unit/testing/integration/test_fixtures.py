@@ -114,6 +114,95 @@ class TestExecutorShim:
         )
         assert backend.calls[0]["context"].execution_id_prefix == "run-7"
 
+    async def test_the_workflow_is_attempted_once_as_in_production(self) -> None:
+        """The handler routes start workflows with no retry policy — one attempt.
+
+        A workflow-level retry multiplies every activity's own budget: with the
+        default three-attempt policy, an unreachable source took nine connect
+        timeouts per test (FND-5677).
+        """
+        backend = _RecordingBackend(calls=[])
+        await AppExecutor(backend=backend).execute_app(_FakeApp, {})  # type: ignore[arg-type]
+        assert backend.calls[0]["retry_policy"].max_attempts == 1
+
+
+def _handler_probe_module(
+    monkeypatch: pytest.MonkeyPatch, *, with_handler: bool
+) -> tuple[type, type | None]:
+    """An importable module holding an App-shaped class and, optionally, its Handler."""
+    from application_sdk.handler.base import DefaultHandler
+
+    module = types.ModuleType("kit_handler_probe")
+    app_cls = type("ProbeApp", (), {"__module__": module.__name__})
+    module.ProbeApp = app_cls  # type: ignore[attr-defined]
+    handler_cls: type | None = None
+    if with_handler:
+        handler_cls = type(
+            "ProbeAppHandler", (DefaultHandler,), {"__module__": module.__name__}
+        )
+        module.ProbeAppHandler = handler_cls  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, module.__name__, module)
+    return app_cls, handler_cls
+
+
+class TestIntegrationHandler:
+    """The gate runs the App's real Handler, not ``DefaultHandler`` (FND-5677)."""
+
+    def test_finds_the_apps_handler_by_convention(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv(fixtures.HANDLER_MODULE_ENV, raising=False)
+        app_cls, handler_cls = _handler_probe_module(monkeypatch, with_handler=True)
+        handler = _fn(fixtures.integration_handler)(app_cls)
+        assert type(handler) is handler_cls
+
+    def test_none_when_the_app_ships_no_handler(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``None`` lets ``create_worker`` fall back to ``DefaultHandler``, as production."""
+        monkeypatch.delenv(fixtures.HANDLER_MODULE_ENV, raising=False)
+        app_cls, _ = _handler_probe_module(monkeypatch, with_handler=False)
+        assert _fn(fixtures.integration_handler)(app_cls) is None
+
+    def test_the_explicit_env_path_wins_over_discovery(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``ATLAN_HANDLER_MODULE`` is what a deployed worker honours first."""
+        from application_sdk.handler.base import DefaultHandler
+
+        app_cls, _ = _handler_probe_module(monkeypatch, with_handler=True)
+        module = sys.modules["kit_handler_probe"]
+        explicit = type("Explicit", (DefaultHandler,), {"__module__": module.__name__})
+        module.Explicit = explicit  # type: ignore[attr-defined]
+        monkeypatch.setenv(fixtures.HANDLER_MODULE_ENV, "kit_handler_probe:Explicit")
+        assert type(_fn(fixtures.integration_handler)(app_cls)) is explicit
+
+    async def test_the_worker_hands_the_handler_to_create_worker(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Without ``handler=`` the gate calls ``DefaultHandler``: READY, no checks."""
+        import application_sdk.execution as execution
+        from application_sdk.app.registry import AppRegistry
+
+        monkeypatch.setattr(AppRegistry, "get_instance", lambda: _FakeRegistry())
+        monkeypatch.delenv(fixtures.APPLICATION_NAME_ENV, raising=False)
+        seen: dict[str, Any] = {}
+
+        @contextlib.asynccontextmanager
+        async def _recording_create_worker(client: Any, **kwargs: Any) -> Any:
+            seen.update(kwargs)
+            yield
+
+        monkeypatch.setattr(execution, "create_worker", _recording_create_worker)
+        handler = object()
+        gen = _fn(fixtures.worker)(
+            object(), object(), _FakeApp, "queue", KitOptions(), handler
+        )
+        await gen.__anext__()
+        with contextlib.suppress(StopAsyncIteration):
+            await gen.__anext__()
+        assert seen["handler"] is handler
+
 
 class TestPreconditions:
     def test_env_set_after_import_is_a_loud_failure(
@@ -245,6 +334,7 @@ class TestOverrideFixtures:
     def test_star_import_exposes_every_fixture_and_override(self) -> None:
         for name in (
             "integration_app_cls",
+            "integration_handler",
             "integration_task_queue",
             "integration_source",
             "integration_secrets",

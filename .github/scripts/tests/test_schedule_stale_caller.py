@@ -71,6 +71,31 @@ def test_detects_a_dry_run_or_closing_caller(with_: Doc) -> None:
     assert stale_caller_problems({"uses": REUSABLE, "with": with_}, reusable)
 
 
+def test_branch_deletion_is_opt_in_and_on_only_for_the_sdk() -> None:
+    """FND-5676: the fleet must see no change; application-sdk opts in."""
+    reusable = load_workflow(WORKFLOWS / "stale.yml")
+    inputs = _inputs(reusable)
+    assert inputs["delete-stale-branches"]["default"] is False
+    deleter = job(reusable, "delete-stale-branches")
+    assert deleter["if"] == "${{ inputs.delete-stale-branches }}"
+    caller = job(load_workflow(WORKFLOWS / "schedule.yaml"), "stale")
+    assert caller["with"]["delete-stale-branches"] is True
+
+
+def test_branch_deletion_job_asks_the_caller_for_nothing() -> None:
+    """A reusable job that requests more than a caller grants fails that
+    caller at startup, even when skipped. Any grant requested here would break
+    fleet callers that never opt in; everything goes through the App token."""
+    deleter = job(load_workflow(WORKFLOWS / "stale.yml"), "delete-stale-branches")
+    assert deleter["permissions"] == {}
+    checkout = next(
+        s
+        for s in deleter["steps"]
+        if str(s.get("uses", "")).startswith("actions/checkout@")
+    )
+    assert checkout["with"]["token"] == "${{ steps.app-token.outputs.token }}"
+
+
 def test_detects_a_reusable_default_that_closes() -> None:
     reusable = load_workflow(WORKFLOWS / "stale.yml")
     _inputs(reusable)["days-before-close"]["default"] = 30

@@ -1,8 +1,8 @@
 """Tests for .github/scripts/actions_cost_weekly.py.
 
 The scan is replaced through the `scan` seam by a function that writes the
-same runs.csv / jobs.csv / meta.json the real report writes, and Slack through
-the `post` seam, so nothing touches the network.
+same runs.csv / jobs.csv / meta.json the real report writes, so nothing
+touches the network.
 """
 
 from __future__ import annotations
@@ -80,31 +80,14 @@ def _write_report(
     (report_dir / "meta.json").write_text(json.dumps(meta))
 
 
-class FakeSlack:
-    def __init__(self, status: int = 200, error: Exception = None):
-        self.status = status
-        self.error = error
-        self.posts = []
-
-    def __call__(self, url: str, body: dict) -> int:
-        self.posts.append((url, body))
-        if self.error:
-            raise self.error
-        return self.status
-
-
-WEBHOOK = "https://hooks.slack.com/services/T000/B000/placeholder"
-
-
 @pytest.fixture(autouse=True)
 def _no_ambient_env(monkeypatch):
-    for name in ("SLACK_ACTIONS_COST_WEBHOOK", "GITHUB_RUN_ID"):
-        monkeypatch.delenv(name, raising=False)
+    monkeypatch.delenv("GITHUB_RUN_ID", raising=False)
 
 
 def test_seams_default_to_real_implementations():
     params = inspect.signature(acw.main).parameters
-    assert params["post"].default is acw._post_json
+    assert "post" not in params
     assert params["scan"].default is acw._scan
 
 
@@ -279,44 +262,6 @@ def test_dashboard_layout_matches_publish_fleet_dashboard(tmp_path):
     }
 
 
-# ── Slack ───────────────────────────────────────────────────────────────────
-
-
-@pytest.mark.parametrize(
-    "url",
-    [
-        "http://hooks.slack.com/services/x",
-        "https://hooks.slack.com.attacker.example/services/x",
-        "https://example.com/hooks.slack.com",
-        "",
-    ],
-)
-def test_non_slack_webhook_is_never_posted_to(url):
-    c = _compare({(PREV_DAY, "Tests", REPO): 1000, (CUR_DAY, "Tests", REPO): 2000})
-    slack = FakeSlack()
-    assert acw.notify(c, url, None, post=slack) is False
-    assert slack.posts == []
-
-
-def test_slack_message_lists_regressions_and_run_link():
-    c = _compare({(PREV_DAY, "Tests", REPO): 1000, (CUR_DAY, "Tests", REPO): 2000})
-    slack = FakeSlack()
-    assert acw.notify(c, WEBHOOK, "https://github.com/o/r/actions/runs/1", post=slack)
-    text = slack.posts[0][1]["text"]
-    assert "Tests: 1,000 → 2,000 billed min (+100.0%)" in text
-    assert "<https://github.com/o/r/actions/runs/1|Full report>" in text
-    # Aggregates only — the repo name stays in the step summary.
-    assert REPO not in text
-
-
-@pytest.mark.parametrize(
-    "slack", [FakeSlack(status=500), FakeSlack(error=OSError("connection reset"))]
-)
-def test_slack_failure_is_reported_not_raised(slack):
-    c = _compare({(PREV_DAY, "Tests", REPO): 1000, (CUR_DAY, "Tests", REPO): 2000})
-    assert acw.notify(c, WEBHOOK, None, post=slack) is False
-
-
 # ── main ────────────────────────────────────────────────────────────────────
 
 
@@ -330,55 +275,47 @@ def _scan_writing(spec: dict, seen: list):
     return scan
 
 
-def test_main_quiet_week_exits_zero_without_posting(tmp_path):
+def test_main_quiet_week_exits_zero(tmp_path):
     seen: list = []
-    slack = FakeSlack()
     code = acw.main(
         ["--today", TODAY.isoformat(), "--out-dir", str(tmp_path)],
-        post=slack,
         scan=_scan_writing(
             {(PREV_DAY, "Tests", REPO): 1000, (CUR_DAY, "Tests", REPO): 1000}, seen
         ),
     )
     assert code == 0
-    assert slack.posts == []
     assert seen == [acw.weeks_before(TODAY)]
     assert (tmp_path / "summary.md").exists()
     assert (tmp_path / "fleet.json").exists()
 
 
-def test_main_regression_posts_to_slack(tmp_path, monkeypatch):
-    monkeypatch.setenv("SLACK_ACTIONS_COST_WEBHOOK", WEBHOOK)
-    slack = FakeSlack()
+def test_main_regression_warns_and_exits_zero(tmp_path, monkeypatch, capsys):
+    # No alert channel: a regression is a warning on a green run, and the
+    # dashboard files are written for the publish step. A stray webhook in
+    # the environment changes nothing.
+    monkeypatch.setenv(
+        "SLACK_ACTIONS_COST_WEBHOOK", "https://hooks.slack.com/services/T0/B0/x"
+    )
     code = acw.main(
         ["--today", TODAY.isoformat(), "--out-dir", str(tmp_path)],
-        post=slack,
         scan=_scan_writing(
             {(PREV_DAY, "Tests", REPO): 1000, (CUR_DAY, "Tests", REPO): 2000}, []
         ),
     )
     assert code == 0
-    assert len(slack.posts) == 1
-
-
-def test_main_regression_without_webhook_fails_the_run(tmp_path):
-    # An alert nobody receives must not look like a quiet week.
-    code = acw.main(
-        ["--today", TODAY.isoformat(), "--out-dir", str(tmp_path)],
-        post=FakeSlack(),
-        scan=_scan_writing(
-            {(PREV_DAY, "Tests", REPO): 1000, (CUR_DAY, "Tests", REPO): 2000}, []
-        ),
-    )
-    assert code == 1
-    # The dashboard files are still written for the publish step.
-    assert (tmp_path / "fleet.json").exists()
+    out = capsys.readouterr().out
+    assert "::warning::Tests: 1,000 → 2,000 billed minutes (+100.0%)" in out
+    assert "Slack" not in out
+    fleet = json.loads((tmp_path / "fleet.json").read_text())
+    assert [r["name"] for r in fleet["regressions"]] == [
+        "Total billed minutes",
+        "Tests",
+    ]
 
 
 def test_main_scan_failure_propagates(tmp_path):
     code = acw.main(
         ["--today", TODAY.isoformat(), "--out-dir", str(tmp_path)],
-        post=FakeSlack(),
         scan=lambda args, weeks, report_dir: 1,
     )
     assert code == 1
@@ -394,7 +331,6 @@ def test_main_report_dir_rerenders_without_scanning(tmp_path):
 
     code = acw.main(
         ["--report-dir", str(tmp_path / "report"), "--out-dir", str(tmp_path / "o")],
-        post=FakeSlack(),
         scan=no_scan,
     )
     assert code == 0
@@ -421,7 +357,6 @@ def test_main_rejects_non_finite_threshold(tmp_path, threshold):
     with pytest.raises(SystemExit) as exc:
         acw.main(
             ["--threshold", threshold, "--out-dir", str(tmp_path)],
-            post=FakeSlack(),
             scan=_scan_writing(
                 {(PREV_DAY, "Tests", REPO): 1000, (CUR_DAY, "Tests", REPO): 2000}, []
             ),
@@ -436,7 +371,6 @@ def test_main_counts_sampled_repos_with_no_runs(tmp_path):
 
     code = acw.main(
         ["--report-dir", str(tmp_path / "report"), "--out-dir", str(tmp_path / "o")],
-        post=FakeSlack(),
     )
 
     assert code == 0

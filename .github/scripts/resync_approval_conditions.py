@@ -547,40 +547,91 @@ def _unquote_yaml_scalar(value: str) -> str:
     return inner
 
 
-def _strip_yaml_comment(value: str) -> str:
-    """``value`` without a trailing ``# ...`` comment.
+_YAML_BLANK = frozenset(" \t")
+_YAML_ENDS_TOKEN = frozenset(("", " ", "\t"))
+_YAML_FLOW_INDICATORS = frozenset(",[]{}")
 
-    As in YAML, a comment starts at a ``#`` preceded by whitespace, outside a
-    quoted scalar. A quote opens a scalar only where one can start: at the
-    beginning of ``value`` or after a flow indicator (``[{,:``). Anything this
-    cannot read as a closed quote is left as is, so a misread only ever keeps
-    a comment (a false hold), never drops a value.
+
+def _strip_yaml_comment(value: str) -> str:
+    """``value`` without a trailing ``# ...`` comment, right-stripped.
+
+    A port of ``strip_yaml_comment`` in the conformance package
+    (``conformance/suite/checks/_ast_common/_yaml.py``): this script runs
+    under bare ``python3`` and cannot import it, so a parity test in
+    ``tests/test_resync_approval_conditions.py`` runs both over one table.
+    Change the two together.
+
+    The rules are YAML's own. ``#`` starts a comment only at the start of
+    ``value`` or after a blank, outside a quoted scalar. A quote opens a quoted
+    scalar only where a scalar can start: at the start, after a ``key:`` or
+    ``- `` indicator, after a flow indicator (``[{,``), or after an anchor
+    (``&a``) or tag (``!!str``). Inside double quotes a backslash escapes the
+    next character; inside single quotes ``''`` is an escaped quote. So
+    ``&a 'q # x' # c`` keeps ``&a 'q # x'`` whole: a value is never cut short,
+    so a change after a quoted ``#`` is never hidden from the comparison.
     """
     quote = ""
-    prev = ""  # last non-blank character outside a quote
+    flow_depth = 0
+    can_start = True  # a scalar may begin at the next non-blank character
+    after_quoted = False  # the last token was a closed quoted scalar
     i = 0
-    while i < len(value):
-        c = value[i]
+    n = len(value)
+    while i < n:
+        ch = value[i]
+        nxt = value[i + 1 : i + 2]
         if quote == "'":
-            if c == "'":
-                if value[i + 1 : i + 2] == "'":
+            if ch == "'":
+                if nxt == "'":
                     i += 2
                     continue
                 quote = ""
-        elif quote == '"':
-            if c == "\\":
+                after_quoted = True
+            i += 1
+            continue
+        if quote == '"':
+            if ch == "\\":
                 i += 2
                 continue
-            if c == '"':
+            if ch == '"':
                 quote = ""
-        elif c in "\"'" and prev in ("", "[", "{", ",", ":"):
-            quote = c
-        elif c == "#" and (i == 0 or value[i - 1] in " \t"):
+                after_quoted = True
+            i += 1
+            continue
+
+        if ch in _YAML_BLANK:
+            i += 1
+            continue
+        if ch == "#" and (i == 0 or value[i - 1] in _YAML_BLANK):
             return value[:i].rstrip()
-        if not c.isspace():
-            prev = c
+
+        closed, after_quoted = after_quoted, False
+        if ch in ("'", '"') and can_start:
+            quote = ch
+            can_start = False
+        elif ch in "[{" and (can_start or flow_depth):
+            flow_depth += 1
+            can_start = True
+        elif ch in "]}" and flow_depth:
+            flow_depth -= 1
+            can_start = False
+        elif ch == "," and flow_depth:
+            can_start = True
+        elif ch == ":" and (
+            nxt in _YAML_ENDS_TOKEN
+            or closed
+            or (flow_depth and nxt in _YAML_FLOW_INDICATORS)
+        ):
+            can_start = True
+        elif ch in "-?" and can_start and nxt in _YAML_ENDS_TOKEN:
+            pass  # sequence entry or complex key; a scalar may still follow
+        elif ch in "&!" and can_start:
+            while i < n and value[i] not in _YAML_BLANK:
+                i += 1
+            continue  # anchor or tag; a scalar may still follow
+        else:
+            can_start = False
         i += 1
-    return value
+    return value.rstrip()
 
 
 def _normalise_for(path: str, line: str, literal: bool = False) -> str:

@@ -7,6 +7,9 @@ run without the SDK installed.
 
 from __future__ import annotations
 
+import os
+from pathlib import Path
+
 #: The SDK's ``App``-family bases: ``App`` plus ``application_sdk.templates.__all__``.
 #: A class extending one of these is a v3 app. Equal to conformance's
 #: ``SDK_APP_BASE_NAMES`` (``conformance/suite/checks/_ast_common/_sdk_app.py``);
@@ -26,3 +29,33 @@ SDK_APP_BASE_NAMES: frozenset[str] = frozenset(
 HANDLER_BASE_NAMES: frozenset[str] = frozenset(
     {"BaseHandler", "Handler", "DefaultHandler", "BaseSQLHandler", "HandlerInterface"}
 )
+
+
+#: Directory names no migration tool descends into. Any other dot-directory
+#: (``.venv`` under another name, ``.mypy_cache``, ...) is skipped too.
+SKIP_DIR_NAMES: frozenset[str] = frozenset(
+    {"__pycache__", ".venv", "venv", ".git", "node_modules", ".tox", "site-packages"}
+)
+
+
+def _should_skip_dir(name: str) -> bool:
+    return name in SKIP_DIR_NAMES or name.startswith(".")
+
+
+def iter_py_files(root: Path) -> list[Path]:
+    """Return the app's own ``.py`` files under *root*, sorted.
+
+    A synced virtualenv, VCS metadata and caches are pruned, so third-party
+    code is never scanned or rewritten. Only the directories between *root*
+    and a file are tested; *root*'s own ancestors are not, so an app checked
+    out under a dot-directory (such as ``.claude/worktrees/``) is still
+    collected. A *root* that is a file is returned as the only entry.
+    """
+    if not root.is_dir():
+        return [root]
+    results: list[Path] = []
+    for dirpath, dirnames, filenames in os.walk(root):
+        dirnames[:] = [d for d in dirnames if not _should_skip_dir(d)]
+        base = Path(dirpath)
+        results.extend(base / f for f in filenames if f.endswith(".py"))
+    return sorted(results)

@@ -23,7 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from _gh import GhError, gh, gh_paginated
 
@@ -31,7 +31,7 @@ MAX_SUMMARY_CHARS = 60_000
 
 
 def now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    return datetime.now(UTC).strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
 def list_check_runs(repo: str, sha: str) -> list[dict]:

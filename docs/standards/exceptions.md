@@ -236,7 +236,9 @@ When reviewing code, check for:
       ResourceExhaustedError, DataIntegrityError, InternalError,
       UnimplementedError, AppPermissionDeniedError, CancelledError,
       # Specialized subtypes of the leaves above, e.g. DiskFullError
-      # (ResourceExhaustedError; a local write hit ENOSPC/EDQUOT),
+      # (ResourceExhaustedError; a local write hit ENOSPC/EDQUOT — raised by
+      # the SDK's writers, and classified at the activity boundary for a
+      # write under the app's own write roots that they do not wrap),
       # LocalVolumeUnwritableError (ResourceExhaustedError; a local write hit
       # EROFS/EACCES/EPERM under the app's own write roots — classified at the
       # activity boundary, not raised by hand),

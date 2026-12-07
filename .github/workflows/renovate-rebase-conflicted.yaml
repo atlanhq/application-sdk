@@ -47,6 +47,11 @@ jobs:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
+          # renovate_rebase_conflicted.py only reads with this token: the org-wide
+          # PR search (pull-requests) and each repo's renovate.json (contents).
+          # The dispatch runs on GITHUB_TOKEN.
+          permission-contents: read
+          permission-pull-requests: read
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 

@@ -15,7 +15,9 @@ Exercises:
 
 from __future__ import annotations
 
+import asyncio
 import os
+import threading
 import time
 import tracemalloc
 import types
@@ -172,6 +174,170 @@ class TestRollingFileWriterFlush:
 
         assert len(calls) == 1
         assert calls[0][0] == [{"id": 1}]
+
+
+class TestRollingFileWriterFailure:
+    """A failing block or flush must surface the real error and leave no partial chunk."""
+
+    async def test_block_raising_propagates_original_and_writes_no_chunk(
+        self, base: str
+    ) -> None:
+        """The block's own exception propagates; the buffer is never flushed."""
+
+        def _flush_enospc(batches: list[Any], path: str) -> None:
+            with open(path, "w") as f:
+                f.write("partial")
+            raise OSError(28, "No space left on device")
+
+        writer = RollingFileWriter(
+            base, ".jsonl", _flush_enospc, scoped_subdir_name="run"
+        )
+        with pytest.raises(ConnectionError, match="source dropped"):
+            async with writer:
+                await writer.append({"id": 1})
+                raise ConnectionError("source dropped")
+
+        assert os.listdir(writer.output_dir) == []
+        assert writer.chunk_count == 0
+        from application_sdk.storage.rolling_errors import RollingWriterClosedError
+
+        with pytest.raises(RollingWriterClosedError):
+            await writer.append({"id": 2})
+
+    async def test_block_raising_keeps_chunks_rolled_before_it(self, base: str) -> None:
+        flush_fn, calls = _make_flush_fn()
+        writer = RollingFileWriter(base, ".json", flush_fn, scoped_subdir_name="run")
+        with pytest.raises(ValueError, match="boom"):
+            async with writer:
+                await writer.append({"id": 1})
+                await writer.flush()
+                await writer.append({"id": 2})
+                raise ValueError("boom")
+
+        assert [c[0] for c in calls] == [[{"id": 1}]]
+        assert os.listdir(writer.output_dir) == ["chunk-0.json"]
+
+    async def test_cancelled_block_does_not_flush(self, base: str) -> None:
+        flush_fn, calls = _make_flush_fn()
+        writer = RollingFileWriter(base, ".json", flush_fn)
+
+        async def _body() -> None:
+            async with writer:
+                await writer.append({"id": 1})
+                await asyncio.Event().wait()
+
+        task = asyncio.create_task(_body())
+        await asyncio.sleep(0)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+        assert calls == []
+        assert os.listdir(writer.output_dir) == []
+
+    async def test_cancel_during_flush_does_not_start_a_second_write(
+        self, base: str
+    ) -> None:
+        """A flush cancelled mid-write must not be repeated on exit.
+
+        A sync ``flush_fn`` runs in a thread that keeps writing after the
+        awaiting task is cancelled. Flushing again on exit would write the same
+        buffer to the same ``chunk-N`` path from a second thread, concurrently
+        with the first.
+        """
+        writing, release = threading.Event(), threading.Event()
+        paths: list[str] = []
+
+        def _flush(batches: list[Any], path: str) -> None:
+            paths.append(path)
+            if len(paths) == 1:
+                writing.set()
+                release.wait(5)
+
+        writer = RollingFileWriter(
+            base, ".json", _flush, rollover_policy=CountPolicy(max_records=1)
+        )
+
+        async def _body() -> None:
+            async with writer:
+                await writer.append([{"id": 1}])  # rolls over: blocks in _flush
+
+        task = asyncio.create_task(_body())
+        try:
+            await asyncio.to_thread(writing.wait, 5)
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            assert len(paths) == 1
+        finally:
+            release.set()
+
+    @pytest.mark.parametrize("is_async", [False, True])
+    async def test_failing_flush_fn_leaves_no_partial_chunk(
+        self, base: str, is_async: bool
+    ) -> None:
+        """flush_fn writes part of the chunk, then raises: the file is removed."""
+
+        def _write_then_fail(path: str) -> None:
+            with open(path, "w") as f:
+                f.write("partial")
+            raise OSError(28, "No space left on device")
+
+        if is_async:
+
+            async def _flush(batches: list[Any], path: str) -> None:
+                _write_then_fail(path)
+
+        else:
+
+            def _flush(batches: list[Any], path: str) -> None:
+                _write_then_fail(path)
+
+        writer = RollingFileWriter(base, ".jsonl", _flush, scoped_subdir_name="run")
+        await writer.append({"id": 1})
+        with pytest.raises(OSError, match="No space left"):
+            await writer.flush()
+
+        assert os.listdir(writer.output_dir) == []
+        assert writer.chunk_count == 0
+
+    async def test_partial_chunk_unlink_runs_off_the_event_loop(
+        self, base: str
+    ) -> None:
+        """A slow filesystem on the failure path must not hold the loop."""
+
+        def _flush(batches: list[Any], path: str) -> None:
+            raise RuntimeError("serialise failed")
+
+        unlink_threads: list[int] = []
+
+        def _record_unlink(path: str, missing_ok: bool = False) -> None:
+            unlink_threads.append(threading.get_ident())
+
+        writer = RollingFileWriter(base, ".jsonl", _flush)
+        await writer.append({"id": 1})
+        with patch(
+            "application_sdk.storage.rolling.SafeFileOps.unlink",
+            side_effect=_record_unlink,
+        ):
+            with pytest.raises(RuntimeError, match="serialise failed"):
+                await writer.flush()
+
+        assert len(unlink_threads) == 1
+        assert unlink_threads[0] != threading.get_ident()
+
+    async def test_failed_cleanup_does_not_replace_flush_error(self, base: str) -> None:
+        def _flush(batches: list[Any], path: str) -> None:
+            raise RuntimeError("serialise failed")
+
+        writer = RollingFileWriter(base, ".jsonl", _flush)
+        await writer.append({"id": 1})
+        with patch(
+            "application_sdk.storage.rolling.SafeFileOps.unlink",
+            side_effect=PermissionError("denied"),
+        ):
+            with pytest.raises(RuntimeError, match="serialise failed"):
+                await writer.flush()
 
 
 class TestRollingFileWriterRollover:
@@ -495,6 +661,38 @@ class TestRollingFileWriterDefaults:
         # With only TimePolicy left (no Size, no Count), the AnyOfPolicy
         # collapses to just TimePolicy.
         assert isinstance(writer.rollover_policy, TimePolicy)
+
+    def test_chunk_interval_none_disables_time_policy(self, base: str) -> None:
+        flush_fn, _ = _make_flush_fn()
+        writer = RollingFileWriter(base, ".json", flush_fn, chunk_interval_seconds=None)
+        assert isinstance(writer.rollover_policy, SizePolicy)
+
+    def test_chunk_interval_none_with_records_only(self, base: str) -> None:
+        flush_fn, _ = _make_flush_fn()
+        writer = RollingFileWriter(
+            base,
+            ".json",
+            flush_fn,
+            chunk_interval_seconds=None,
+            max_buffer_bytes=None,
+            max_buffer_records=10,
+        )
+        assert isinstance(writer.rollover_policy, CountPolicy)
+
+    def test_rejects_all_limits_disabled(self, base: str) -> None:
+        """With no limit set the buffer would be unbounded, so it is refused."""
+        from application_sdk.storage.rolling_errors import InvalidRolloverPolicyError
+
+        flush_fn, _ = _make_flush_fn()
+        with pytest.raises(InvalidRolloverPolicyError) as exc_info:
+            RollingFileWriter(
+                base,
+                ".json",
+                flush_fn,
+                chunk_interval_seconds=None,
+                max_buffer_bytes=None,
+            )
+        assert exc_info.value.field == "chunk_interval_seconds"
 
     def test_max_buffer_records_optin_adds_count_policy(self, base: str) -> None:
         flush_fn, _ = _make_flush_fn()

@@ -17,9 +17,9 @@ To run an app against a standalone Temporal server and a Dapr sidecar, as produc
 
 | Tool | Version | Used by |
 |---|---|---|
-| [Temporal CLI](https://docs.temporal.io/cli#install) | latest | `uv run poe start-deps` / `poe start-temporal`, and the external-infrastructure section of [Getting Started](../guides/getting-started.md#optional-run-against-external-dapr-temporal) |
+| [Temporal CLI](https://docs.temporal.io/cli#install) | latest | The external-infrastructure section of [Getting Started](../guides/getting-started.md#optional-run-against-external-dapr-temporal) |
 
-You do not need the Dapr CLI or `dapr init`. `poe start-dapr` runs the SDK-pinned `daprd` binary directly, the same way production does.
+You do not need the Dapr CLI or `dapr init`. That section runs the SDK-pinned `daprd` binary directly, the same way production does.
 
 ## OS-Specific Setup Guides
 

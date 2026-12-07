@@ -46,9 +46,10 @@ quiet, are both worse than saying so.
 from __future__ import annotations
 
 import dataclasses
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Final, Iterator, Mapping, Sequence
+from typing import Final
 
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.validation.artifacts import (
@@ -149,7 +150,7 @@ class ParquetFooterValidator:
     Units are **columns**
     (:data:`~application_sdk.validation.artifacts.UNIT_COLUMN`): one unit per
     declared field per part read. ``total``/``passed`` therefore describe the whole
-    artifact including every part, and ``len(failures)`` equals ``failed`` exactly —
+    artifact including every part, and ``failure_count`` equals ``failed`` exactly —
     unlike the streaming formats, a column cannot fail twice.
 
     A directory is validated part by part, matching the ``**/*.parquet`` shape SDK
@@ -261,9 +262,10 @@ class ParquetFooterValidator:
                 # could not be judged, not a unit that passed.
                 first_read_error = first_read_error or f"{type(exc).__name__}: {exc}"
                 report.total += len(declaration.fields)
-                report.failures.extend(
-                    _undecodable_failures(declaration.fields, file=file, detail=exc)
-                )
+                for failure in _undecodable_failures(
+                    declaration.fields, file=file, detail=exc
+                ):
+                    report.add_failure(failure)
                 continue
 
             readable += 1
@@ -273,7 +275,7 @@ class ParquetFooterValidator:
                     field, schema, arrow_types, file=file, notes=notes
                 )
                 if failure is not None:
-                    report.failures.append(failure)
+                    report.add_failure(failure)
 
         if readable == 0:
             # Nothing was readable at all. That is a statement about the artifact,
@@ -283,7 +285,7 @@ class ParquetFooterValidator:
                 reason=f"no readable parquet footer at {path}: {first_read_error}",
             )
 
-        report.passed = report.total - len(report.failures)
+        report.passed = report.total - report.failure_count
         report.reason = notes.reason()
         return report
 
@@ -430,7 +432,7 @@ def _undecodable_failures(
     """One ``undecodable`` unit per declared column of an unreadable part.
 
     Per-column rather than per-part so ``total - passed`` stays equal to
-    ``len(failures)``: every declared column in that part genuinely went unchecked.
+    ``failure_count``: every declared column in that part genuinely went unchecked.
 
     ``fields`` is never empty — a zero-field declaration is rejected as
     ``unsupported`` before any part is opened — so a corrupt part always yields at

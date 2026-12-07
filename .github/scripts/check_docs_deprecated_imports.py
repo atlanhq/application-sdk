@@ -41,9 +41,9 @@ from __future__ import annotations
 import ast
 import subprocess
 import sys
+from collections.abc import Iterator, Sequence
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Iterator, Sequence
 
 from _doc_blocks import CodeBlock, bare_markers, iter_code_blocks
 from conformance.suite.checks.deprecation import scan_consumer

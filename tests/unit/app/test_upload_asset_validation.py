@@ -30,6 +30,8 @@ from __future__ import annotations
 import asyncio
 import faulthandler
 import json
+import os
+import shutil
 import time
 import tracemalloc
 from pathlib import Path
@@ -38,14 +40,15 @@ from unittest.mock import MagicMock, patch
 import pytest
 from pyatlan_v9.model.assets import Column, Database, Schema, Table
 
-from application_sdk.app import base as base_module
-from application_sdk.app.base import (
-    ASSET_VALIDATION_EVENT,
-    _warn_on_invalid_transformed_assets,
-)
+from application_sdk.observability.events import ASSET_VALIDATION_EVENT
 from application_sdk.observability.logger_adaptor import (
     ASSET_VALIDATION_MATRIX_KEY,
     ASSET_VALIDATION_SUMMARY_KEY,
+)
+from application_sdk.storage import _app_tasks as base_module
+from application_sdk.storage._app_tasks import (
+    _remove_spill_dir,
+    _warn_on_invalid_transformed_assets,
 )
 from application_sdk.validation import AssetCreationRules
 
@@ -79,6 +82,67 @@ def _segfault(path, source, **kwargs):
 
 def _hang(path, source, **kwargs):
     time.sleep(3600)
+
+
+def _spill_then_hang(path, source, **kwargs):
+    # What a referential scan holds when it times out: two open spill stores.
+    # Record where they are next to the batch so the parent can check them after
+    # the kill, then hang past the timeout.
+    from application_sdk.common.spillable_dict import SpillableDict
+
+    stores = [SpillableDict(), SpillableDict()]
+    for store in stores:
+        store["k"] = "v"
+    ready = Path(path).parent / "spill_dirs.json"
+    ready.write_text(json.dumps([store._temp_dir for store in stores]))
+    time.sleep(3600)
+
+
+def _spill_then_finish(path, source, **kwargs):
+    # A scan whose caller is cancelled mid-run: it opens and closes its stores
+    # as a real referential pass does, after the parent stopped waiting, and
+    # returns normally. It holds its stores until the test writes the release
+    # file (after the cancel), so the test decides when the scan finishes
+    # rather than racing a fixed sleep. The deadline only stops a broken test
+    # from leaving the child running for good.
+    from application_sdk.common.spillable_dict import SpillableDict
+    from application_sdk.validation import ArtifactValidationReport
+
+    stores = [SpillableDict(), SpillableDict()]
+    ready = Path(path).parent / "spill_dirs.json"
+    ready.write_text(json.dumps([store._temp_dir for store in stores]))
+    release = Path(path).parent / "release"
+    deadline = time.monotonic() + 60
+    while not release.exists() and time.monotonic() < deadline:
+        time.sleep(0.01)
+    for store in stores:
+        store.close()
+    return ArtifactValidationReport.absent(reason="test")
+
+
+def _warm_child(path, source, **kwargs):
+    # A throwaway scan that leaves a pool child warm: the spawn, the SDK import
+    # and rocksdict's load are paid here, so a timed call after it reaches its
+    # body in well under a second.
+    from application_sdk.common.spillable_dict import SpillableDict
+    from application_sdk.validation import ArtifactValidationReport
+
+    SpillableDict().close()
+    return ArtifactValidationReport.absent(reason="warm-up")
+
+
+async def _warm_isolation_pool(base: Path) -> None:
+    """Leave the validation pool with a warm, idle child.
+
+    The next call reuses it: a spawn pool starts a new child only when none is
+    idle, and an idle pool is kept for FAULT_ISOLATION_IDLE_SECONDS (30 s).
+    """
+    with (
+        patch.object(base_module, "logger") as logger,
+        patch("application_sdk.validation.validate_artifact", _warm_child),
+    ):
+        await _warn_on_invalid_transformed_assets(str(base), APP)
+    assert "produced no counts" in logger.warning.call_args.args[0]
 
 
 def _absent_report(path, source, **kwargs):
@@ -177,7 +241,7 @@ class TestWarnOnInvalidTransformedAssets:
 
     async def test_disabled_flag_is_noop(self, tmp_path: Path) -> None:
         _valid_hierarchy(tmp_path)
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             with patch("application_sdk.constants.VALIDATE_ASSETS_ON_UPLOAD", False):
                 await _warn_on_invalid_transformed_assets(str(tmp_path), APP)
             # Nothing validated -> no event, no denominator noise, no warning.
@@ -187,13 +251,13 @@ class TestWarnOnInvalidTransformedAssets:
     async def test_non_transformed_dir_is_noop(self, tmp_path: Path) -> None:
         # A directory with no transformed/ subtree — e.g. a raw upload.
         (tmp_path / "raw").mkdir()
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             await _warn_on_invalid_transformed_assets(str(tmp_path), APP)
             logger.warning.assert_not_called()
             logger.info.assert_not_called()
 
     async def test_empty_path_is_noop(self) -> None:
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             await _warn_on_invalid_transformed_assets("", APP)
             logger.warning.assert_not_called()
             logger.info.assert_not_called()
@@ -205,7 +269,7 @@ class TestWarnOnInvalidTransformedAssets:
         raw_file = tmp_path / "raw" / "data.json"
         raw_file.parent.mkdir(parents=True, exist_ok=True)
         raw_file.write_bytes(_invalid_table().to_nested_bytes() + b"\n")
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             await _warn_on_invalid_transformed_assets(str(raw_file), APP)
             logger.warning.assert_not_called()
             logger.info.assert_not_called()
@@ -216,7 +280,7 @@ class TestWarnOnInvalidTransformedAssets:
         # Emit-always: a clean batch still emits the structured event (the
         # denominator) but logs no human WARNING.
         _valid_hierarchy(tmp_path)
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             await _warn_on_invalid_transformed_assets(str(tmp_path), APP)
             logger.warning.assert_not_called()
             ev = _outcome_event(logger)
@@ -234,7 +298,7 @@ class TestWarnOnInvalidTransformedAssets:
         self, tmp_path: Path
     ) -> None:
         _write_transformed(tmp_path, "Table", [_invalid_table()])
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             await _warn_on_invalid_transformed_assets(str(tmp_path), APP)
             # human WARNING for flagged batches still fires
             logger.warning.assert_called_once()
@@ -268,10 +332,10 @@ class TestWarnOnInvalidTransformedAssets:
                 )
             ],
         )
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             await _warn_on_invalid_transformed_assets(str(tmp_path), APP)
             assert _outcome_event(logger)["outcome"] == "clean"
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             await _warn_on_invalid_transformed_assets(
                 str(tmp_path),
                 APP,
@@ -302,7 +366,7 @@ class TestWarnOnInvalidTransformedAssets:
                 )
             ],
         )
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             # Must not raise.
             await _warn_on_invalid_transformed_assets(str(tmp_path), APP)
             logger.warning.assert_called_once()
@@ -338,7 +402,7 @@ class TestWarnOnInvalidTransformedAssets:
             str(tmp_path / "transformed" / entity / "entities.json")
             for entity in ("Database", "Schema", "Table", "Column")
         ]
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             await _warn_on_invalid_transformed_assets(parts, APP)
             logger.warning.assert_not_called()
             ev = _outcome_event(logger)
@@ -358,7 +422,7 @@ class TestWarnOnInvalidTransformedAssets:
         # the false positive; per-asset validation of the local parts still runs.
         _write_transformed(tmp_path, "Table", [_invalid_table()])
         parts = [str(tmp_path / "transformed" / "Table" / "entities.json")]
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             await _warn_on_invalid_transformed_assets(
                 parts, APP, not_local=["run/transformed/Schema/entities.json"]
             )
@@ -375,7 +439,7 @@ class TestWarnOnInvalidTransformedAssets:
     ) -> None:
         # Every declared part was written on another pod: there is nothing local
         # to scan, and that must be said rather than skipped without a trace.
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             await _warn_on_invalid_transformed_assets(
                 [],
                 APP,
@@ -392,7 +456,7 @@ class TestWarnOnInvalidTransformedAssets:
     async def test_remote_raw_parts_do_not_warn(self) -> None:
         # Only transformed parts make an asset batch incomplete; a raw part
         # delivered by the same declaration is not an asset file.
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             await _warn_on_invalid_transformed_assets(
                 [], APP, not_local=["run/raw/table/chunk-0.json"]
             )
@@ -405,7 +469,7 @@ class TestWarnOnInvalidTransformedAssets:
         # local_path IS the transformed/ dir (not its parent). The "transformed"
         # in root.parts branch must still target and scan it.
         _write_transformed(tmp_path, "Table", [_invalid_table()])
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             await _warn_on_invalid_transformed_assets(
                 str(tmp_path / "transformed"), APP
             )
@@ -416,7 +480,7 @@ class TestWarnOnInvalidTransformedAssets:
         # local_path is a single file whose path contains a transformed/ segment.
         _write_transformed(tmp_path, "Table", [_invalid_table()])
         entities = tmp_path / "transformed" / "Table" / "entities.json"
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             await _warn_on_invalid_transformed_assets(str(entities), APP)
             logger.warning.assert_called_once()
             assert _outcome_event(logger)["outcome"] == "flagged"
@@ -427,7 +491,7 @@ class TestWarnOnInvalidTransformedAssets:
         # runs in a spawn child, so the failing double is a picklable module-level
         # function, not a MagicMock.
         _valid_hierarchy(tmp_path)
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             with patch(
                 "application_sdk.validation.validate_artifact",
                 _raise_runtime_error,
@@ -445,7 +509,7 @@ class TestWarnOnInvalidTransformedAssets:
         # child (FND-4088), so what can still fail in this process is the log
         # call itself.
         _valid_hierarchy(tmp_path)
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             logger.info.side_effect = RuntimeError("emit boom")
             await _warn_on_invalid_transformed_assets(str(tmp_path), APP)
             logger.warning.assert_called_once()
@@ -458,7 +522,7 @@ class TestWarnOnInvalidTransformedAssets:
         # The projection runs in the child alongside the scan, so a raise there
         # reaches run_best_effort like any scan error: warn, no event, no raise.
         _valid_hierarchy(tmp_path)
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             with patch(
                 "application_sdk.validation.validate_artifact",
                 _report_whose_projection_raises,
@@ -476,7 +540,7 @@ class TestWarnOnInvalidTransformedAssets:
         # asset-vocabulary counts. Emitting zeros there would put a fabricated
         # denominator on the board, so the hook names the skip and emits nothing.
         _valid_hierarchy(tmp_path)
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             with patch(
                 "application_sdk.validation.validate_artifact",
                 _absent_report,
@@ -492,7 +556,7 @@ class TestWarnOnInvalidTransformedAssets:
         # the worker. run_best_effort logs and the handoff proceeds; the scan
         # produced no report, so no outcome event is emitted.
         _valid_hierarchy(tmp_path)
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             with patch("application_sdk.validation.validate_artifact", _segfault):
                 await _warn_on_invalid_transformed_assets(str(tmp_path), APP)
             logger.warning.assert_called_once()
@@ -505,7 +569,7 @@ class TestWarnOnInvalidTransformedAssets:
         # Warn-only validation must not be able to stall a handoff: a hung scan
         # is killed at the timeout and the upload proceeds; no report, no event.
         _valid_hierarchy(tmp_path)
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             with (
                 patch("application_sdk.validation.validate_artifact", _hang),
                 patch("application_sdk.constants.VALIDATE_ASSETS_TIMEOUT_SECONDS", 1.0),
@@ -513,6 +577,79 @@ class TestWarnOnInvalidTransformedAssets:
                 await _warn_on_invalid_transformed_assets(str(tmp_path), APP)
             logger.warning.assert_called_once()
             assert "timed out" in logger.warning.call_args.args[0]
+            logger.info.assert_not_called()
+
+    async def test_killed_scan_leaves_no_spill_dirs(self, tmp_path: Path) -> None:
+        # FND-5452: a scan killed on timeout runs no close(), finally or
+        # finalizer, so its two RocksDB stores used to stay in the system temp
+        # dir for the pod's life. They now live in a per-call dir the parent
+        # removes after the kill.
+        data = tmp_path / "data"
+        _valid_hierarchy(data)
+        scratch = tmp_path / "sdk-tmp"
+        with patch("application_sdk.constants.TEMPORARY_PATH", str(scratch)):
+            # The timeout below must outlast the child opening both stores. A
+            # cold spawn can take seconds, so a timeout sized for it would be
+            # waited out in full on every run; warm the child first instead.
+            await _warm_isolation_pool(data)
+            with (
+                patch.object(base_module, "logger") as logger,
+                patch("application_sdk.validation.validate_artifact", _spill_then_hang),
+                patch("application_sdk.constants.VALIDATE_ASSETS_TIMEOUT_SECONDS", 1.5),
+            ):
+                await _warn_on_invalid_transformed_assets(str(data), APP)
+            assert "timed out" in logger.warning.call_args.args[0]
+        spill_dirs = json.loads((data / "spill_dirs.json").read_text())
+        assert len(spill_dirs) == 2
+        # The child opened its stores under the per-call dir, not the system tmp.
+        for spill_dir in spill_dirs:
+            assert Path(spill_dir).resolve().is_relative_to(scratch.resolve())
+            assert not os.path.exists(spill_dir)
+        assert not list(scratch.glob("**/atlan_spillable_dict_*"))
+        assert not list(scratch.glob("atlan_validation_spill_*"))
+
+    async def test_cancelled_scan_leaves_no_spill_dir(self, tmp_path: Path) -> None:
+        # FND-5717: a cancelled caller's child is killed (run_fault_isolated),
+        # so the parent removes the per-call dir in its finally before the
+        # cancellation propagates. The child never gets the release file, so
+        # only the parent's removal can clear the dir.
+        data = tmp_path / "data"
+        _valid_hierarchy(data)
+        scratch = tmp_path / "sdk-tmp"
+        ready = data / "spill_dirs.json"
+        with (
+            patch("application_sdk.validation.validate_artifact", _spill_then_finish),
+            patch("application_sdk.constants.TEMPORARY_PATH", str(scratch)),
+            patch("application_sdk.constants.VALIDATE_ASSETS_TIMEOUT_SECONDS", 60.0),
+        ):
+            task = asyncio.create_task(
+                _warn_on_invalid_transformed_assets(str(data), APP)
+            )
+            deadline = time.monotonic() + 30
+            while not ready.exists():
+                assert time.monotonic() < deadline, "child never opened its stores"
+                await asyncio.sleep(0.05)
+            # The per-call dir exists while the child runs.
+            assert list(scratch.glob("atlan_validation_spill_*"))
+            task.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+        assert not list(scratch.glob("atlan_validation_spill_*"))
+        assert not list(scratch.glob("**/atlan_spillable_dict_*"))
+
+    async def test_spill_dir_failure_skips_the_scan(self, tmp_path: Path) -> None:
+        # Creating the per-call dir is part of a warn-only hook: a failure
+        # (full or read-only scratch volume) skips validation, never the upload.
+        _valid_hierarchy(tmp_path)
+
+        def _fail(root: str) -> str:
+            raise OSError("read-only file system")
+
+        with patch.object(base_module, "logger") as logger:
+            with patch.object(base_module, "_make_validation_spill_dir", _fail):
+                await _warn_on_invalid_transformed_assets(str(tmp_path), APP)
+            logger.warning.assert_called_once()
+            assert "could not create its spill dir" in logger.warning.call_args.args[0]
             logger.info.assert_not_called()
 
     async def test_concurrent_uploads_both_survive_timeouts(
@@ -529,7 +666,7 @@ class TestWarnOnInvalidTransformedAssets:
         dir_b = tmp_path / "b"
         for base in (dir_a, dir_b):
             _valid_hierarchy(base)
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             with (
                 patch("application_sdk.validation.validate_artifact", _hang),
                 patch("application_sdk.constants.VALIDATE_ASSETS_TIMEOUT_SECONDS", 1.0),
@@ -582,7 +719,7 @@ class TestWarnOnInvalidTransformedAssets:
             _valid_hierarchy_wide(batch_dir)
             dirs.append(batch_dir)
 
-        with patch.object(base_module, "_task_logger") as logger:
+        with patch.object(base_module, "logger") as logger:
             results = await asyncio.gather(
                 *(_warn_on_invalid_transformed_assets(str(d), APP) for d in dirs)
             )
@@ -597,7 +734,7 @@ class TestWarnOnInvalidTransformedAssets:
         # The parent process survived the concurrent burst: a fresh real
         # validation still works. (Pre-fix, a segfault in a worker thread would
         # have killed the whole worker, and there would be no "after".)
-        with patch.object(base_module, "_task_logger") as logger_after:
+        with patch.object(base_module, "logger") as logger_after:
             await _warn_on_invalid_transformed_assets(str(dirs[0]), APP)
             logger_after.warning.assert_not_called()
 
@@ -618,7 +755,7 @@ class TestWarnOnInvalidTransformedAssets:
 
         tracemalloc.start()
         try:
-            with patch.object(base_module, "_task_logger") as logger:
+            with patch.object(base_module, "logger") as logger:
                 await _warn_on_invalid_transformed_assets(str(tmp_path), APP)
             _, peak = tracemalloc.get_traced_memory()
         finally:
@@ -628,3 +765,35 @@ class TestWarnOnInvalidTransformedAssets:
         assert event["assets_total"] == records
         assert event["assets_undeserializable"] == records
         assert peak < 50 * 1024 * 1024, f"worker peak {peak / 2**20:.1f} MiB"
+
+
+class TestRemoveSpillDir:
+    """FND-5452: a killed child's files can stay locked briefly (Windows)."""
+
+    def test_retries_until_the_locked_files_are_released(self, tmp_path: Path) -> None:
+        spill_dir = tmp_path / "spill"
+        spill_dir.mkdir()
+        attempts: list[str] = []
+
+        def _locked_twice(path: str, ignore_errors: bool = False) -> None:
+            # What Windows does while the killed child is still exiting: the
+            # delete fails (silently, under ignore_errors) and the dir remains.
+            attempts.append(path)
+            if len(attempts) > 2:
+                shutil.rmtree(path, ignore_errors=ignore_errors)
+
+        assert _remove_spill_dir(str(spill_dir), rmtree=_locked_twice)
+        assert len(attempts) == 3
+        assert not spill_dir.exists()
+
+    def test_gives_up_after_the_grace_period(self, tmp_path: Path) -> None:
+        spill_dir = tmp_path / "spill"
+        spill_dir.mkdir()
+
+        def _always_locked(path: str, ignore_errors: bool = False) -> None:
+            return None
+
+        assert not _remove_spill_dir(
+            str(spill_dir), grace_seconds=0.2, rmtree=_always_locked
+        )
+        assert spill_dir.exists()
