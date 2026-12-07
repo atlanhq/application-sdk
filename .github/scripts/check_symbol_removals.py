@@ -1764,9 +1764,21 @@ def override_changes(base: Symbol, head: Symbol) -> list[tuple[str, tuple[str, .
     compared; with overloads present each line says which of them it applies
     to, so #5379's change reads as one line naming the implementation and
     both overloads.
+
+    Raises :class:`ValueError` when either method symbol has no shape: a
+    snapshot written before this check (FND-6011) carries none, and reading
+    that as "no change" would pass the #5379 break (F-47d0a4). A *head*
+    symbol that is no longer a method has no shape either; that is a kind
+    change the removal side reports, so it yields no override lines.
     """
-    if base.shape is None or head.shape is None:
+    if head.kind != SymbolKind.METHOD:
         return []
+    if base.shape is None or head.shape is None:
+        raise ValueError(
+            f"{base.key} has no signature shape in the snapshot; it was written "
+            "before the override check (FND-6011). Rebuild both snapshots "
+            "with this script, or drop --override-config"
+        )
     where: dict[str, list[str]] = {}
     needs: dict[str, tuple[str, ...]] = {}
 
@@ -1953,14 +1965,6 @@ def compare(
             and member != "__init__"
             and not base_symbol.is_private_name
         ):
-            if base_symbol.shape is None or (
-                head_symbol.kind == SymbolKind.METHOD and head_symbol.shape is None
-            ):
-                raise ValueError(
-                    f"{key} has no signature shape in the snapshot; it was written "
-                    "before the override check (FND-6011). Rebuild both snapshots "
-                    "with this script, or drop --override-config"
-                )
             changes = override_changes(base_symbol, head_symbol)
             if changes:
                 texts = tuple(c for c, _ in changes)

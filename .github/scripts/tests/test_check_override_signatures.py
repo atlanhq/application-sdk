@@ -420,6 +420,13 @@ def test_a_name_only_migration_note_stays_blocking():
     assert found[0].detail.endswith("does not name follow_redirects")
 
 
+def test_the_review_example_of_a_name_only_note_stays_blocking():
+    """F-daddae's exact example: the method named, nothing to act on."""
+    text = "feat!: x\n\n## Migration\n\nexecute_http_get_request changes.\n"
+    found = overrides(_GET_3_62, _GET_3_63, commit_subject=text)
+    assert [f.blocking for f in found] == [True]
+
+
 def test_the_bare_method_name_does_not_document_the_break():
     """F-b8ba68: ``close`` alone would also match BaseSQLClient.close."""
     text = _MIGRATION.replace(
@@ -545,6 +552,14 @@ def test_an_old_snapshot_without_shapes_stops_the_override_check():
     as "no override breaks" would pass the #5379 change, so the gate refuses."""
     with pytest.raises(ValueError, match="no signature shape"):
         mod.compare(_legacy(_GET_3_62), snap(_GET_3_63), override_classes=(CLIENT,))
+
+
+def test_override_changes_rejects_a_symbol_without_a_shape():
+    key = f"{CLIENT}.execute_http_get_request"
+    with pytest.raises(ValueError, match="no signature shape"):
+        mod.override_changes(
+            _legacy(_GET_3_62).symbols[key], snap(_GET_3_63).symbols[key]
+        )
 
 
 def test_an_old_snapshot_is_fine_without_the_override_check():
