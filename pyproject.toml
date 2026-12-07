@@ -179,6 +179,9 @@ mcp = [
     # email-validator. Not core: the SDK never imports it, and only this extra
     # installs it.
     "dnspython>=2.9.2",  # CVE-2026-128089
+    # Published CVE floor: arrives via fastmcp (its HTTP client), so apps that
+    # install [mcp] carry it at runtime, not only in tests.
+    "httpx2>=2.18.0,<3.0.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
 ]
 tests = [
     "pandera[io]>=0.36.0,<0.37.0",
@@ -257,7 +260,7 @@ test = [
     # starlette's TestClient (fastapi.testclient) is built on httpx2 and only
     # falls back to httpx with a deprecation warning. fastapi[standard] used to
     # bring it in; the SDK's tests and .github/scripts probes still need it.
-    "httpx2>=2.16.0,<3.0.0",
+    "httpx2>=2.18.0,<3.0.0",
     # pytest-cov, not bare `coverage run -m pytest`: `coverage run` only traces
     # the parent process, so every xdist worker's coverage is lost and the
     # --fail-under gate reads a number less than half the real one (measured on

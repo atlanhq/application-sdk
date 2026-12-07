@@ -314,6 +314,7 @@ incremental = [
 mcp = [
     { name = "dnspython" },
     { name = "fastmcp" },
+    { name = "httpx2" },
 ]
 pandas = [
     { name = "pandas" },
@@ -401,6 +402,7 @@ requires-dist = [
     { name = "httpx", specifier = ">=0.29.0,<1" },
     { name = "httpx", marker = "extra == 'tests'", specifier = ">=0.29.0,<1" },
     { name = "httpx-retries", specifier = ">=0.6.0,<1" },
+    { name = "httpx2", marker = "extra == 'mcp'", specifier = ">=2.18.0,<3.0.0" },
     { name = "httpx2", marker = "extra == 'tests'", specifier = ">=2.18.0,<3.0.0" },
     { name = "kubernetes", marker = "extra == 'harness'", specifier = ">=36.0.3,<38.0.0" },
     { name = "loguru", specifier = ">=0.8.0,<0.9.0" },
@@ -459,7 +461,7 @@ docs = [
 ]
 test = [
     { name = "coverage", specifier = ">=7.6.1,<8.0.0" },
-    { name = "httpx2", specifier = ">=2.16.0,<3.0.0" },
+    { name = "httpx2", specifier = ">=2.18.0,<3.0.0" },
     { name = "hypothesis", specifier = ">=6.114.0,<7.0.0" },
     { name = "mock", specifier = ">=5.1.0,<6.0.0" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2.7,<4.0.0" },
