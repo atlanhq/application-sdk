@@ -238,9 +238,7 @@ def test_a_dismissal_is_labelled_as_one(repo: Path):
         client_factory=_factory(_review_script()),
     )
     fid = state_of(first).findings[0].id
-    review_mod.dismiss(
-        gh, 1, [fid], "tracked separately", actor="reviewer", pr_author="author"
-    )
+    review_mod.dismiss(gh, 1, [fid], "tracked separately", actor="reviewer")
     assert gh.posted[-1].startswith(
         "✅ **connector-reviewer · dismissal after round 1 · " + fid + " by @reviewer**"
     )
@@ -630,9 +628,7 @@ def test_a_dismissal_keeps_the_location_links(repo: Path):
         client_factory=_factory(script),
     )
     low = next(f for f in state_of(first).findings if f.severity == "low")
-    review_mod.dismiss(
-        gh, 1, [low.id], "tracked separately", actor="reviewer", pr_author="author"
-    )
+    review_mod.dismiss(gh, 1, [low.id], "tracked separately", actor="reviewer")
     body = gh.comments[0]["body"]
     assert "https://github.com/o/r/blob/h1/app/storage/fetch.py#L4" in body
 

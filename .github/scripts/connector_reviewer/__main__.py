@@ -429,7 +429,6 @@ def main(argv: list[str] | None = None) -> int:
             dismissal.dismiss,
             dismissal.dismiss_reason,
             actor=dismissal.actor,
-            pr_author=dismissal.pr_author,
             post=live,
             run_url=run_url,
         )
