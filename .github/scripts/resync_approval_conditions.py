@@ -724,7 +724,16 @@ def _only_description(line: str) -> bool:
 # this mapping, so there is one copy.
 ACCEPTED_DROPS: dict[str, frozenset[str]] = {
     ".github/workflows/tests.yaml": frozenset(
-        {"container-health-timeout-seconds", "e2e-clouds"}
+        {
+            "container-health-timeout-seconds",
+            "e2e-clouds",
+            # FND-5743 (#5349): tests-reusable stopped reading
+            # `agent-name-override`, so the canonical tests.yaml dropped the
+            # `agent_name_override` dispatch input and its `with:` pass-through.
+            # The input's body lines are in ACCEPTED_LINE_DROPS.
+            "agent_name_override",
+            "agent-name-override",
+        }
     ),
 }
 
@@ -750,6 +759,13 @@ ACCEPTED_LINE_DROPS: dict[str, tuple[str, ...]] = {
         # RETIRED_TESTS_JOB_CONDITIONS in conformance.bootstrap.extract.
         "if: >-",
         "!startsWith(github.head_ref, 'bump-version')",
+        # FND-5743 (#5349): the body of the dropped `agent_name_override`
+        # dispatch input (its key is in ACCEPTED_DROPS; its description is
+        # never compared). Whole-line, so a repo that customised one of these
+        # values, or a second input that lost them, is still held.
+        "required: false",
+        'default: ""',
+        "type: string",
     ),
 }
 
