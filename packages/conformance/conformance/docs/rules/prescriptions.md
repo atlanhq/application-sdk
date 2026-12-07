@@ -84,7 +84,7 @@ reassigned.
 | [P068](#p068) | `SqlAppRunOverrideUnverified` | `warn` | `app` | `orchestration-seam` | — | 0.62.0 |
 | [P069](#p069) | `ImportInWorkflow` | `warn` | `both` | `determinism` | — | 0.63.0 |
 | [P070](#p070) | `SmallObjectReadWrittenToFile` | `warn` | `app` | `storage-seam` | — | 0.65.0 |
-| [P071](#p071) | `CatalogLookupOutsideJoeStar` | `warn` | `app` | `catalog-seam` | — | 0.65.0 |
+| [P071](#p071) | `CatalogStoreOutsideJoeStar` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
 | [P072](#p072) | `JoeStarInternalImport` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
 | [P073](#p073) | `ConnectionCacheReference` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
 
@@ -3738,16 +3738,21 @@ materialised as-is with an inline `# conformance: ignore[P070] <reason>`.
 
 ---
 
-## P071 — `CatalogLookupOutsideJoeStar` {#p071}
+## P071 — `CatalogStoreOutsideJoeStar` {#p071}
 
-**Tier:** `warn` · **Scope:** `app` · **Category:** `catalog-seam` · **Autofixable:** — · **Since:** 0.65.0
+**Tier:** `block` · **Scope:** `app` · **Category:** `catalog-seam` · **Autofixable:** — · **Since:** 0.65.0
 
-> Asset lookup in a connection cache, the publish cache or gold.assets instead of through JoeStar
+> Reference to the publish cache or gold.assets, or a connection-cache query, outside JoeStar
 
-**Rationale:** JoeStar is the one resolver from a source name to an Atlan asset. An app that queries a
-connection cache, reads the publish cache or filters gold.assets by name re-derives case
-folding, twin (Table/View) ordering, connector aliases and the lakehouse-then-cache
-fallback, and its answers drift from every other app's.
+**Rationale:** JoeStar is the one way an app reaches Atlan's catalog. The publish cache is publish's
+private state and gold.assets is the catalog's lakehouse mirror; an app that reads
+either re-derives case folding, twin (Table/View) ordering, connector aliases and the
+lakehouse-then-cache fallback, and one that writes either corrupts state other apps rely
+on. Customer impact: an app reading these stores resolves a source table to a different
+asset than every other app, or breaks when publish changes its cache layout or the
+lakehouse changes its schema, so the customer sees wrong or missing lineage; an app
+writing them changes what publish diffs against, which can delete or duplicate the
+customer's assets.
 
 ### What correct looks like
 
@@ -3757,31 +3762,29 @@ fallback, and its answers drift from every other app's.
   JoeStar.
 - **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
 
-The app finds an Atlan asset itself instead of asking JoeStar (`joestar.Catalog.resolve`
-/ `exact` / `suffix` / `find`).  Fires on:
+No app reads or writes the publish cache or `gold.assets`; it goes through JoeStar
+(`joestar.Catalog.resolve` / `exact` / `suffix` / `find`). No reader import is needed.
+Fires on:
 
+* any string containing `publish-cache`, in any case: a path, a prefix, a `.gz` tarball
+  name, a log message;
+* `gold.assets` as a string, as the identifier `("gold", "assets")`, or split into the
+  bare constants `"gold"` and `"assets"` in one file (`load_table((ns, table))`);
 * a SQL string reading a connection cache's `entities` table (`... FROM entities ...`)
-  in a file that imports `sqlite3` or `duckdb`;
-* a `publish-cache` path (`.../publish-cache-v2/...`) in a file that imports a reader
-  (`pyarrow`, `duckdb`, `pandas`, `polars`, `sqlite3`, `pyiceberg`);
-* a read of `gold.assets` (or `("gold", "assets")`) filtered by an asset's name — a
-  `pyiceberg` `EqualTo` / `In` / `StartsWith` on `asset_qualified_name` or `asset_name`
-  (bare or as `term=Reference(...)`), or SQL comparing `asset_qualified_name` /
-  `asset_name` with `=`, `IN` or `LIKE`.
+  in a file that imports `sqlite3` or `duckdb`.
 
-Silent on reads that are not a lookup: writing a cache (`CREATE` / `INSERT INTO
-entities`), a `gold.assets` scan filtered by type, status, GUID or connection, an app's
-own lakehouse tables, docstrings and log prose that only mention a cache, and JoeStar's
-own source (any file under `packages/joestar/`).  The app that owns a cache (publish,
-for the publish cache) suppresses its own reads with a reason.
+Reads and writes count alike, and so does a scan by type, status or GUID. Silent on
+docstrings and comments, writing a connection cache (`CREATE` / `INSERT INTO entities`),
+and JoeStar's own source (any file under `packages/joestar/`).
 
 Build the run's catalog once with `joestar.CatalogBuilder` and resolve through the
 returned `Catalog`; a placeholder for a miss comes from
 `joestar.partials.create_partial`.  An app that only emits references (BIProcess inputs
 and outputs) needs neither: publish resolves them.
 
-Stays `WARN`: an accepted exception is recorded with `# conformance: ignore[P071]
-<reason>` and stays visible in SARIF.
+`BLOCK`: a new reference fails the PR.  The app that owns a store (publish, for the
+publish cache) records each reference with `# conformance: ignore[P071] <reason>`, which
+stays visible in SARIF.
 
 The connection-cache arm (`FROM entities`) is temporary: it is removed once the
 connection cache is retired (FND-5996).  The `gold.assets` and `publish-cache` arms

@@ -1,26 +1,19 @@
-"""P071 CatalogLookupOutsideJoeStar, P072 JoeStarInternalImport and P073 ConnectionCacheReference.
+"""P071 CatalogStoreOutsideJoeStar, P072 JoeStarInternalImport and P073 ConnectionCacheReference.
 
-P071 is a heuristic in the shape of P019: a file-level gate (the file imports a
-reader) plus a static marker of a lookup.  Three markers:
+P071 blocks any app reading or writing the publish cache or ``gold.assets``.
+No reader import is needed: naming the store is enough.  Three markers:
 
-* connection cache — SQL text reading the cache's ``entities`` table
-  (``SELECT ... FROM entities``) in a file importing ``sqlite3`` or ``duckdb``.
-  Writing a cache (``CREATE TABLE entities``, ``INSERT INTO entities``) has no
-  ``FROM entities`` and stays silent.
-* publish cache — a path naming ``publish-cache`` (``.../publish-cache-v2/...``,
-  or the bare ``"publish-cache-v2"`` segment) in a file importing a reader.  Prose
-  that mentions the cache (a log message) has no path and stays silent.
-* ``gold.assets`` — named as ``"gold.assets"`` or ``("gold", "assets")``, and
-  only when the file also filters by an asset's name: a ``pyiceberg``
-  ``EqualTo`` / ``In`` / ``StartsWith`` whose column (first argument or
-  ``term=``, bare or wrapped in ``Reference``) is ``asset_qualified_name`` or
-  ``asset_name``, or SQL
-  comparing ``asset_qualified_name`` / ``asset_name`` with ``=``, ``IN`` or
-  ``LIKE``.  A scan filtered by type, status, GUID or connection is not a lookup
-  by partial information and stays silent.
+* publish cache — any string containing ``publish-cache`` (a path, a prefix, a
+  ``.gz`` tarball name, a log message).
+* ``gold.assets`` — the string ``gold.assets``, the identifier tuple
+  ``("gold", "assets")``, or the two parts held apart as the bare constants
+  ``"gold"`` and ``"assets"`` in one file (``load_table((ns, table))``).
+* connection cache (temporary, removed with the cache) — SQL text reading the
+  cache's ``entities`` table in a file importing ``sqlite3`` or ``duckdb``.
+  Writing a cache has no ``FROM entities`` and stays silent.
 
-Docstrings are not markers.  A marker built entirely at runtime is an accepted
-false negative.
+Docstrings and comments are not markers.  A name built entirely at runtime is
+an accepted false negative.
 
 P073 needs no reader import: any string naming the connection cache's object-store
 location counts, whether the app reads it, lists its keys or only builds one —
@@ -37,27 +30,14 @@ import re
 from conformance.suite.checks._ast_common import _IgnoreDirective, make_finding
 from conformance.suite.schema.findings import Finding
 
-# Modules whose import lets a file read a cache or a lakehouse table.
-_READERS: frozenset[str] = frozenset(
-    {"sqlite3", "duckdb", "pyarrow", "pandas", "polars", "pyiceberg"}
-)
 _SQL_READERS: frozenset[str] = frozenset({"sqlite3", "duckdb"})
 
 _ENTITIES_READ = re.compile(r"\bFROM\s+entities\b", re.IGNORECASE)
-_PUBLISH_CACHE = re.compile(
-    r"publish-cache[\w.-]*/|^/?publish-cache(?:-v\d+)?(?:\.gz)?/?$"
-)
+_PUBLISH_CACHE = re.compile(r"publish-cache", re.IGNORECASE)
 _CACHE_WORD = re.compile(r"connection-cache|concache", re.IGNORECASE)
 # A variable or attribute naming the cache, e.g. `CONNECTION_CACHE_ROOT`, `self.concache_prefix`.
 _CACHE_IDENTIFIER = re.compile(r"conn(?:ection)?_?cache|concache", re.IGNORECASE)
 _GOLD_ASSETS = re.compile(r"\bgold\.assets\b", re.IGNORECASE)
-
-# pyiceberg row filters that look an asset up by a value, and the columns that name an asset.
-_ICEBERG_FILTERS: frozenset[str] = frozenset({"EqualTo", "In", "StartsWith"})
-_NAME_COLUMNS: frozenset[str] = frozenset({"asset_qualified_name", "asset_name"})
-_SQL_NAME_FILTER = re.compile(
-    r"\b(?:asset_qualified_name|asset_name)\s*(?:=|\bIN\b|\bI?LIKE\b)", re.IGNORECASE
-)
 
 # JoeStar's public modules, and the names ``joestar.__all__`` exports.  ``from joestar
 # import snapshot`` imports a submodule, so a name outside ``__all__`` is an internal too.
@@ -128,101 +108,70 @@ def _strings(tree: ast.AST) -> list[tuple[ast.expr, str]]:
     return found
 
 
-def _call_name(node: ast.Call) -> str:
-    """The called name: ``EqualTo`` for ``EqualTo(...)`` and ``expressions.EqualTo(...)``."""
-    func = node.func
-    if isinstance(func, ast.Name):
-        return func.id
-    if isinstance(func, ast.Attribute):
-        return func.attr
-    return ""
-
-
-def _filter_column(node: ast.Call) -> str:
-    """The column a ``pyiceberg`` filter call tests: its first argument or ``term=``, unwrapping ``Reference``."""
-    term = (
-        node.args[0]
-        if node.args
-        else next((kw.value for kw in node.keywords if kw.arg == "term"), None)
-    )
-    if isinstance(term, ast.Call) and _call_name(term) == "Reference" and term.args:
-        term = term.args[0]
-    return _static_str(term) if term is not None else ""
-
-
-def _names_gold_assets(tree: ast.AST, strings: list[tuple[ast.expr, str]]) -> bool:
-    """Whether the file names ``gold.assets``: as a string, or as the tuple ``("gold", "assets")``."""
-    if any(_GOLD_ASSETS.search(text) for _, text in strings):
-        return True
+def _gold_assets_nodes(
+    tree: ast.AST, strings: list[tuple[ast.expr, str]]
+) -> list[ast.AST]:
+    """Nodes naming ``gold.assets``: the string, the ``("gold", "assets")`` tuple, or a split ``"gold"`` constant."""
+    nodes: list[ast.AST] = [node for node, text in strings if _GOLD_ASSETS.search(text)]
+    in_tuple: set[int] = set()
     for node in ast.walk(tree):
         if isinstance(node, (ast.Tuple, ast.List)) and len(node.elts) == 2:
             if [_static_str(e).lower() for e in node.elts] == ["gold", "assets"]:
-                return True
-    return False
-
-
-def _name_filters(tree: ast.AST, strings: list[tuple[ast.expr, str]]) -> list[ast.AST]:
-    """Row filters on an asset's name: ``pyiceberg`` filter calls and SQL comparisons."""
-    filters: list[ast.AST] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call) and _call_name(node) in _ICEBERG_FILTERS:
-            if _filter_column(node) in _NAME_COLUMNS:
-                filters.append(node)
-    filters.extend(node for node, text in strings if _SQL_NAME_FILTER.search(text))
-    return filters
+                nodes.append(node)
+                in_tuple.update(id(e) for e in node.elts)
+    bare = {
+        id(node): text.lower() for node, text in strings if id(node) not in in_tuple
+    }
+    if "assets" in bare.values():
+        nodes.extend(node for node, _ in strings if bare.get(id(node)) == "gold")
+    return nodes
 
 
 _P071_FIX = (
-    "Resolve through JoeStar instead: build the run's catalog once with joestar.CatalogBuilder and "
-    "look up with Catalog.resolve / exact / suffix / find. If this read is not a lookup, or is an "
-    "accepted exception, justify it with '# conformance: ignore[P071] <reason>'."
+    "No app reads or writes the publish cache or gold.assets: resolve assets through JoeStar "
+    "(joestar.CatalogBuilder, then Catalog.resolve / exact / suffix / find). The app that owns a "
+    "store records each reference with '# conformance: ignore[P071] <reason>'."
 )
+
+
+def _p071(
+    filename: str, node: ast.AST, what: str, directives: dict[int, _IgnoreDirective]
+) -> Finding:
+    """One P071 finding for *node*, naming the store it touches."""
+    return make_finding(
+        filename=filename,
+        rule_id="P071",
+        node=node,
+        message=f"{what} outside JoeStar. {_P071_FIX}",
+        directives=directives,
+    )
 
 
 def check_p071(
     tree: ast.AST, filename: str, directives: dict[int, _IgnoreDirective]
 ) -> list[Finding]:
-    """Emit P071 for asset lookups in a connection cache, the publish cache or ``gold.assets``."""
-    roots = _imported_roots(tree)
-    if not roots & _READERS:
-        return []
+    """Emit P071 for any reference to the publish cache or ``gold.assets``, and for connection-cache queries."""
+    sql_reader = bool(_imported_roots(tree) & _SQL_READERS)
     strings = _strings(tree)
     findings: list[Finding] = []
     for node, text in strings:
-        if roots & _SQL_READERS and _ENTITIES_READ.search(text):
-            message = "Query of a connection cache's entities table — an asset lookup outside JoeStar. "
+        if _PUBLISH_CACHE.search(text):
             findings.append(
-                make_finding(
-                    filename=filename,
-                    rule_id="P071",
-                    node=node,
-                    message=message + _P071_FIX,
-                    directives=directives,
+                _p071(filename, node, "Reference to the publish cache", directives)
+            )
+        elif sql_reader and _ENTITIES_READ.search(text):
+            findings.append(
+                _p071(
+                    filename,
+                    node,
+                    "Query of a connection cache's entities table",
+                    directives,
                 )
             )
-        elif _PUBLISH_CACHE.search(text):
-            message = "Read of the publish cache — an asset lookup outside JoeStar. "
-            findings.append(
-                make_finding(
-                    filename=filename,
-                    rule_id="P071",
-                    node=node,
-                    message=message + _P071_FIX,
-                    directives=directives,
-                )
-            )
-    if _names_gold_assets(tree, strings):
-        for node in _name_filters(tree, strings):
-            message = "gold.assets read filtered by an asset's name — an asset lookup outside JoeStar. "
-            findings.append(
-                make_finding(
-                    filename=filename,
-                    rule_id="P071",
-                    node=node,
-                    message=message + _P071_FIX,
-                    directives=directives,
-                )
-            )
+    findings.extend(
+        _p071(filename, node, "Reference to gold.assets", directives)
+        for node in _gold_assets_nodes(tree, strings)
+    )
     return findings
 
 

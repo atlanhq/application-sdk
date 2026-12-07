@@ -1070,26 +1070,28 @@ class docstring in `application_sdk/templates/sql_app.py`.
   `# conformance: ignore[P068] <reason>` only when the override verifies its
   output another way, and name that way in the reason.
 
-**Catalog-seam rules (P071/P072/P073)** — suggest-only, scope=app, WARN-tier;
-`classification` is always `"judgment"`.  No rule is ever promoted to
-block.  Read the whole function around `finding.line`, and every caller that
+**Catalog-seam rules (P071/P072/P073)** — suggest-only, scope=app, BLOCK-tier
+(only a new finding fails a PR); `classification` is always `"judgment"`.  Read the whole function around `finding.line`, and every caller that
 consumes what it returns, before drafting.  For the human reading the brief:
 `packages/joestar/README.md` in `atlanhq/atlan-query-intelligence-app`.
 
-- **P071 CatalogLookupOutsideJoeStar** — the app finds an Atlan asset itself:
-  SQL reading a connection cache's `entities` table, a read of the publish
-  cache, or a `gold.assets` read filtered by an asset's name.  Draft: build the
-  run's catalog once with `joestar.CatalogBuilder` (scoped to the connections
-  the run needs) and replace the read with `Catalog.resolve` / `exact` /
-  `suffix` / `find`; a miss that needs a placeholder takes
+- **P071 CatalogStoreOutsideJoeStar** — the app reads or writes the publish
+  cache or `gold.assets` (any string naming either, the `("gold", "assets")`
+  identifier, or split `"gold"` / `"assets"` constants), or queries a
+  connection cache's `entities` table.  Draft: if the app resolves assets,
+  build the run's catalog once with `joestar.CatalogBuilder` (scoped to the
+  connections the run needs) and replace the read with `Catalog.resolve` /
+  `exact` / `suffix` / `find`; a miss that needs a placeholder takes
   `joestar.partials.create_partial`.  An app that only emits references
   (BIProcess inputs and outputs) needs no lookup at all — propose deleting the
-  read and emitting the reference.  State in the brief where the old lookup's
-  rules (case folding, Table/View preference, connector aliases) differ from
-  JoeStar's: those are the behaviour changes the developer must accept.
-  Propose `# conformance: ignore[P071] <reason>` only when the read is not a
-  lookup by partial information (a scan by type, status or GUID the detector
-  could not tell apart), and name what it reads for in the reason.
+  read and emitting the reference.  If the app reads the store for something
+  JoeStar does not offer yet (a scan by GUID, a diff, an attribute export),
+  name the JoeStar capability it needs in the brief rather than keeping the
+  read.  State where the old lookup's rules (case folding, Table/View
+  preference, connector aliases) differ from JoeStar's: those are the
+  behaviour changes the developer must accept.  Propose
+  `# conformance: ignore[P071] <reason>` only in the app that owns the store
+  (publish, for the publish cache).
 - **P072 JoeStarInternalImport** — the app imports a JoeStar module other than
   `joestar` and `joestar.partials`.  Do not duplicate JoeStar's rules in the
   caller.  Prefer the existing public interface: the lookups an internal offers
@@ -1104,8 +1106,8 @@ consumes what it returns, before drafting.  For the human reading the brief:
   `joestar.profiles`.  Draft that change to JoeStar's interface, never a copy
   of the internal in the app.  If neither is possible, propose
   `# conformance: ignore[P072] <reason>` naming what the caller still needs.
-- **P073 ConnectionCacheReference** — the app names the connection cache's
-  object-store location (`connection-cache/…`, `concache/…`, or an f-string
+- **P073 ConnectionCacheReference** — the app names the connection cache
+  (any string containing `connection-cache` or `concache`, or an f-string
   interpolating a cache name), whether or not it reads the file.  The cache is being
   retired.  Draft: move connection identity (names, IDs) to the app's own
   configuration or workflow inputs, and asset resolution to JoeStar

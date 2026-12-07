@@ -1,11 +1,11 @@
 """P-series catalog-seam check — AST-based.
 
-Asset lookups go through JoeStar (``joestar.Catalog``), and only through its
-public interface:
+Atlan's catalog stores are reached through JoeStar (``joestar.Catalog``), and
+only through its public interface:
 
-* ``P071`` CatalogLookupOutsideJoeStar (app) — a query of a connection cache's
-  ``entities`` table, a publish-cache read, or a ``gold.assets`` read filtered by
-  an asset's name.
+* ``P071`` CatalogStoreOutsideJoeStar (app) — any reference to the publish
+  cache or ``gold.assets``, read or write, or a query of a connection cache's
+  ``entities`` table.
 * ``P072`` JoeStarInternalImport (app) — an import of ``joestar.<module>`` other
   than ``joestar.partials``.
 * ``P073`` ConnectionCacheReference (app) — any string naming the connection

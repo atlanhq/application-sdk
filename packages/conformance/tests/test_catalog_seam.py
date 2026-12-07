@@ -1,11 +1,11 @@
 """Meta-tests for the P-series catalog-seam check (P071, P072, P073).
 
-P073 flags any string naming the connection cache; P071 flags an app that looks an Atlan asset up itself — a connection cache's
-``entities`` table, the publish cache, or ``gold.assets`` filtered by name —
-instead of through JoeStar; P072 flags imports of JoeStar internals.  Both are
-heuristics, so they are tested to stay silent on what is not a lookup: writing a
-cache, a ``gold.assets`` scan by type, status or GUID, an app's own tables, and
-JoeStar's own source.
+P071 blocks any reference to the publish cache or ``gold.assets`` (read or
+write) and a query of a connection cache's ``entities`` table; P072 blocks
+imports of JoeStar internals; P073 blocks any string naming the connection
+cache.  Each is tested to fire on the real shapes found in apps and to stay
+silent on docstrings, comments, writing a connection cache, and JoeStar's own
+source.
 """
 
 from __future__ import annotations
@@ -45,47 +45,51 @@ def test_p071_fires_on_a_duckdb_entities_query() -> None:
     assert len(_rule(src, "P071")) == 1
 
 
-def test_p071_fires_on_a_publish_cache_read() -> None:
-    src = 'import pyarrow.parquet as pq\npq.read_table(f"{base}/{qn}/publish-cache-v2/{active}/part.parquet")\n'
+def test_p071_fires_on_a_publish_cache_path_without_a_reader_import() -> None:
+    src = 'await store.download(f"{base}/{qn}/publish-cache-v2/{active}/part.parquet", local)\n'
     assert len(_rule(src, "P071")) == 1
 
 
-def test_p071_fires_on_gold_assets_filtered_by_qualified_name() -> None:
+def test_p071_fires_on_publish_cache_in_a_tarball_name_and_a_log() -> None:
     src = (
-        "from pyiceberg.expressions import EqualTo\n"
+        'TARBALL = f"persistent-artifacts/apps/atlan-publish-app/state/{cqn}/publish-cache-v2.gz"\n'
+        'log.info("Seeded staging from the Publish-Cache")\n'
+    )
+    assert sorted(f.line for f in _rule(src, "P071")) == [1, 2]
+
+
+def test_p071_fires_on_gold_assets_scanned_by_type_status_or_guid() -> None:
+    src = (
+        "from pyiceberg.expressions import And, EqualTo, In\n"
         'table = catalog.load_table("gold.assets")\n'
-        'table.scan(row_filter=EqualTo("asset_qualified_name", qn))\n'
+        'table.scan(row_filter=And(In("asset_type", types), EqualTo("status", "ACTIVE")))\n'
     )
     fs = _rule(src, "P071")
-    assert len(fs) == 1 and fs[0].line == 3
+    assert len(fs) == 1 and fs[0].line == 2
 
 
-def test_p071_fires_on_gold_assets_filtered_by_name_list() -> None:
-    src = (
-        "import pyiceberg.expressions as ex\n"
-        'GOLD = "gold.assets"\n'
-        'scan = catalog.load_table(GOLD).scan(row_filter=ex.In("asset_name", names))\n'
-    )
+def test_p071_fires_on_a_gold_assets_write() -> None:
+    src = 'catalog.load_table("gold.assets").append(rows)\n'
     assert len(_rule(src, "P071")) == 1
 
 
-def test_p071_fires_on_gold_assets_sql_filtered_by_name() -> None:
-    src = "import duckdb\nduckdb.sql(\"SELECT guid FROM gold.assets WHERE asset_qualified_name LIKE '%/ORDERS'\")\n"
-    assert len(_rule(src, "P071")) == 1
-
-
-def test_p071_fires_on_a_keyword_reference_filter_over_a_gold_assets_tuple() -> None:
-    src = (
-        "from pyiceberg.expressions import Reference, StartsWith\n"
-        'table = catalog.load_table(("gold", "assets"))\n'
-        'table.scan(row_filter=StartsWith(term=Reference("asset_qualified_name"), value=literal(p)))\n'
-    )
+def test_p071_fires_on_the_identifier_tuple() -> None:
+    src = 'table = self._catalog.load_table(("gold", "assets"))\n'
     fs = _rule(src, "P071")
-    assert len(fs) == 1 and fs[0].line == 3
+    assert len(fs) == 1 and fs[0].line == 1
 
 
-def test_p071_fires_on_a_bare_publish_cache_path_segment() -> None:
-    src = 'import os\nimport pyarrow\npointer = os.path.join(unpacked, "publish-cache-v2", "_pointer.json")\n'
+def test_p071_fires_on_gold_and_assets_held_in_separate_constants() -> None:
+    src = (
+        '_ASSETS_NS = "gold"\n'
+        '_ASSETS_TABLE = "assets"\n'
+        "assets_tbl = cat.load_table((_ASSETS_NS, _ASSETS_TABLE))\n"
+    )
+    assert [f.line for f in _rule(src, "P071")] == [1]
+
+
+def test_p071_fires_on_gold_assets_in_sql() -> None:
+    src = "duckdb.sql(\"SELECT guid FROM gold.assets WHERE asset_type = 'Table'\")\n"
     assert len(_rule(src, "P071")) == 1
 
 
@@ -102,59 +106,8 @@ def test_p071_silent_on_writing_a_cache() -> None:
     assert _rule(src, "P071") == []
 
 
-def test_p071_silent_on_docstrings_and_log_prose() -> None:
-    src = (
-        '"""Read Kotlin\'s connection-cache rows from Iceberg gold.assets; SELECT * FROM entities."""\n'
-        "import sqlite3\n"
-        "from pyiceberg.expressions import EqualTo\n"
-        "def seed():\n"
-        '    """Seed the per-run publish-cache/ staging copy."""\n'
-        '    log.info("Skipping legacy v1 publish-cache migration for %s", ns)\n'
-        '    scan(EqualTo("asset_qualified_name", qn))\n'
-    )
-    assert _rule(src, "P071") == []
-
-
-def test_p071_silent_on_a_cache_path_without_a_reader() -> None:
-    src = 'KEY = "connection-cache/{qn}.sqlite"\nawait store.download(KEY.format(qn=qn), local)\n'
-    assert _rule(src, "P071") == []
-
-
 def test_p071_silent_on_entities_sql_without_a_sql_reader() -> None:
     src = 'import pyarrow\nDOC = "SELECT * FROM entities is what the old checker ran"\n'
-    assert _rule(src, "P071") == []
-
-
-def test_p071_silent_on_gold_assets_scanned_by_type_status_and_guid() -> None:
-    src = (
-        "from pyiceberg.expressions import And, EqualTo, In\n"
-        'table = catalog.load_table("gold.assets")\n'
-        'table.scan(row_filter=And(In("asset_type", types), EqualTo("status", "ACTIVE")))\n'
-        'duckdb.sql("SELECT a.guid, a.asset_qualified_name FROM gold_assets a SEMI JOIN needed n ON a.guid = n.guid")\n'
-    )
-    assert _rule(src, "P071") == []
-
-
-def test_p071_silent_on_gold_assets_by_connector_qualified_name() -> None:
-    src = (
-        "from pyiceberg.expressions import EqualTo\n"
-        'table = catalog.load_table("gold.assets")\n'
-        'table.scan(row_filter=EqualTo("connector_qualified_name", conn))\n'
-    )
-    assert _rule(src, "P071") == []
-
-
-def test_p071_silent_on_a_generic_name_column_beside_gold_assets() -> None:
-    src = (
-        "from pyiceberg.expressions import EqualTo\n"
-        'GOLD = "gold.assets"\n'
-        'catalog.load_table("app.jobs").scan(row_filter=EqualTo("name", job))\n'
-    )
-    assert _rule(src, "P071") == []
-
-
-def test_p071_silent_on_a_name_filter_without_gold_assets() -> None:
-    src = 'from pyiceberg.expressions import EqualTo\ncatalog.load_table("app.usage").scan(row_filter=EqualTo("name", n))\n'
     assert _rule(src, "P071") == []
 
 
@@ -171,6 +124,33 @@ def test_p071_suppressed_inline() -> None:
     )
     fs = _rule(src, "P071")
     assert len(fs) == 1 and fs[0].suppressed
+
+
+def test_p071_silent_on_docstrings_and_comments() -> None:
+    src = (
+        '"""Reads gold.assets and the publish-cache-v2 tarball."""\n'
+        "def seed():\n"
+        '    """Seed the per-run publish-cache/ staging copy from gold.assets."""\n'
+        "    # publish-cache and gold.assets are publish's\n"
+        "    return 1\n"
+    )
+    assert _rule(src, "P071") == []
+
+
+def test_p071_silent_on_gold_or_assets_alone() -> None:
+    assert _rule('TIER = "gold"\n', "P071") == []
+    assert (
+        _rule('assets_dir = os.path.join(out, "transformed", "assets")\n', "P071") == []
+    )
+
+
+def test_p071_silent_on_other_gold_tables_and_an_apps_own_tables() -> None:
+    src = (
+        'catalog.load_table("gold.relational_asset_details_x")\n'
+        'catalog.load_table("app.usage")\n'
+        'catalog.load_table(("gold", "assets_history"))\n'
+    )
+    assert _rule(src, "P071") == []
 
 
 # ── P072 — fires / silent ────────────────────────────────────────────────────
@@ -288,13 +268,13 @@ def test_p073_fires_on_the_word_in_any_string() -> None:
     assert sorted(f.line for f in _rule(src, "P073")) == [1, 2, 3]
 
 
-def test_tiers_block_the_exact_rules_and_warn_the_heuristic() -> None:
+def test_all_three_rules_block() -> None:
     from conformance.suite.rules.catalog_seam import RULES
     from conformance.suite.schema.disposition import EnforcementTier
 
     tiers = {r.id: r.tier for r in RULES}
     assert tiers == {
-        "P071": EnforcementTier.WARN,
+        "P071": EnforcementTier.BLOCK,
         "P072": EnforcementTier.BLOCK,
         "P073": EnforcementTier.BLOCK,
     }

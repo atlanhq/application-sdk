@@ -9,9 +9,9 @@ otherwise re-derives: case folding, a Table and a View at one path, connector
 aliases, routine containers, and the lakehouse-then-cache fallback.  Apps that
 read the caches themselves drift from it, and from each other.
 
-* ``P071`` CatalogLookupOutsideJoeStar — an app looks an asset up itself: a
-  query of a connection cache's ``entities`` table, a read of the publish
-  cache, or a ``gold.assets`` read filtered by an asset's name.
+* ``P071`` CatalogStoreOutsideJoeStar — an app reads or writes the publish
+  cache or ``gold.assets`` (any reference to either), or queries a connection
+  cache's ``entities`` table.
 * ``P072`` JoeStarInternalImport — an app imports a JoeStar module other than
   ``joestar`` itself and ``joestar.partials``, the package's public interface.
 * ``P073`` ConnectionCacheReference — any string naming the connection cache
@@ -19,11 +19,9 @@ read the caches themselves drift from it, and from each other.
   retired and no app reads it itself.  ``P073`` and ``P071``'s connection-cache
   arm are temporary and are removed once it is (FND-5996).
 
-``P072`` and ``P073`` are ``BLOCK``: each is an exact match whose fix is always
-in the app's hands.  ``P071`` stays ``WARN``: it is a heuristic over what a
-query means.  Reads that are not a lookup stay silent: writing a cache,
-a ``gold.assets`` scan filtered by type, status, GUID or connection, an app's
-own lakehouse tables, and JoeStar's own source.
+All three are ``BLOCK``: each names a store or a module, and the fix is always
+in the app's hands.  The app that owns a store (publish, for the publish cache)
+records each reference with a reason.  JoeStar's own source is not scanned.
 """
 
 from __future__ import annotations
@@ -48,51 +46,54 @@ RULES: tuple[RuleDefinition, ...] = (
             "resolver resolves them through JoeStar."
         ),
         scope=RuleScope.APP,
-        name="CatalogLookupOutsideJoeStar",
-        tier=EnforcementTier.WARN,
+        name="CatalogStoreOutsideJoeStar",
+        tier=EnforcementTier.BLOCK,
         category="catalog-seam",
         autofixable=False,
         orthogonal_gate="tests",
         since="0.65.0",
         rationale=(
-            "JoeStar is the one resolver from a source name to an Atlan asset. An app that "
-            "queries a connection cache, reads the publish cache or filters gold.assets by "
-            "name re-derives case folding, twin (Table/View) ordering, connector aliases and "
-            "the lakehouse-then-cache fallback, and its answers drift from every other app's."
+            "JoeStar is the one way an app reaches Atlan's catalog. The publish cache is "
+            "publish's private state and gold.assets is the catalog's lakehouse mirror; an app "
+            "that reads either re-derives case folding, twin (Table/View) ordering, connector "
+            "aliases and the lakehouse-then-cache fallback, and one that writes either corrupts "
+            "state other apps rely on. "
+            "Customer impact: an app reading these stores resolves a source table to a "
+            "different asset than every other app, or breaks when publish changes its cache "
+            "layout or the lakehouse changes its schema, so the customer sees wrong or missing "
+            "lineage; an app writing them changes what publish diffs against, which can delete "
+            "or duplicate the customer's assets."
         ),
         short_description=(
-            "Asset lookup in a connection cache, the publish cache or gold.assets "
-            "instead of through JoeStar"
+            "Reference to the publish cache or gold.assets, or a connection-cache "
+            "query, outside JoeStar"
         ),
         full_description=(
-            "The app finds an Atlan asset itself instead of asking JoeStar\n"
-            "(``joestar.Catalog.resolve`` / ``exact`` / ``suffix`` / ``find``).  Fires on:\n"
+            "No app reads or writes the publish cache or ``gold.assets``; it goes through\n"
+            "JoeStar (``joestar.Catalog.resolve`` / ``exact`` / ``suffix`` / ``find``).\n"
+            "No reader import is needed.  Fires on:\n"
             "\n"
+            "* any string containing ``publish-cache``, in any case: a path, a prefix, a\n"
+            "  ``.gz`` tarball name, a log message;\n"
+            '* ``gold.assets`` as a string, as the identifier ``("gold", "assets")``, or\n'
+            '  split into the bare constants ``"gold"`` and ``"assets"`` in one file\n'
+            "  (``load_table((ns, table))``);\n"
             "* a SQL string reading a connection cache's ``entities`` table\n"
-            "  (``... FROM entities ...``) in a file that imports ``sqlite3`` or ``duckdb``;\n"
-            "* a ``publish-cache`` path (``.../publish-cache-v2/...``) in a file that\n"
-            "  imports a reader (``pyarrow``, ``duckdb``, ``pandas``, ``polars``,\n"
-            "  ``sqlite3``, ``pyiceberg``);\n"
-            '* a read of ``gold.assets`` (or ``("gold", "assets")``) filtered by an\n'
-            "  asset's name — a ``pyiceberg`` ``EqualTo`` / ``In`` / ``StartsWith`` on\n"
-            "  ``asset_qualified_name`` or ``asset_name`` (bare or as\n"
-            "  ``term=Reference(...)``), or SQL comparing\n"
-            "  ``asset_qualified_name`` / ``asset_name`` with ``=``, ``IN`` or ``LIKE``.\n"
+            "  (``... FROM entities ...``) in a file that imports ``sqlite3`` or ``duckdb``.\n"
             "\n"
-            "Silent on reads that are not a lookup: writing a cache (``CREATE`` /\n"
-            "``INSERT INTO entities``), a ``gold.assets`` scan filtered by type, status,\n"
-            "GUID or connection, an app's own lakehouse tables, docstrings and log\n"
-            "prose that only mention a cache, and JoeStar's own source (any file under\n"
-            "``packages/joestar/``).  The app that owns a cache (publish, for the\n"
-            "publish cache) suppresses its own reads with a reason.\n"
+            "Reads and writes count alike, and so does a scan by type, status or GUID.\n"
+            "Silent on docstrings and comments, writing a connection cache (``CREATE`` /\n"
+            "``INSERT INTO entities``), and JoeStar's own source (any file under\n"
+            "``packages/joestar/``).\n"
             "\n"
             "Build the run's catalog once with ``joestar.CatalogBuilder`` and resolve\n"
             "through the returned ``Catalog``; a placeholder for a miss comes from\n"
             "``joestar.partials.create_partial``.  An app that only emits references\n"
             "(BIProcess inputs and outputs) needs neither: publish resolves them.\n"
             "\n"
-            "Stays ``WARN``: an accepted exception is recorded with\n"
-            "``# conformance: ignore[P071] <reason>`` and stays visible in SARIF.\n"
+            "``BLOCK``: a new reference fails the PR.  The app that owns a store (publish,\n"
+            "for the publish cache) records each reference with\n"
+            "``# conformance: ignore[P071] <reason>``, which stays visible in SARIF.\n"
             "\n"
             "The connection-cache arm (``FROM entities``) is temporary: it is removed\n"
             "once the connection cache is retired (FND-5996).  The ``gold.assets`` and\n"
