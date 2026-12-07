@@ -9,9 +9,10 @@ otherwise re-derives: case folding, a Table and a View at one path, connector
 aliases, routine containers, and the lakehouse-then-cache fallback.  Apps that
 read the caches themselves drift from it, and from each other.
 
-* ``P071`` CatalogStoreOutsideJoeStar — an app reads or writes the publish
-  cache or ``gold.assets`` (any reference to either), or queries a connection
-  cache's ``entities`` table.
+* ``P071`` CatalogStoreOutsideJoeStar — a connector app reads or writes the
+  publish cache or ``gold.assets`` (any reference to either), or any app
+  queries a connection cache's ``entities`` table.  System and field apps
+  (analytics, exports, lineage walks) may read the lakehouse.
 * ``P072`` JoeStarInternalImport — an app imports a JoeStar module other than
   ``joestar`` itself and ``joestar.partials``, the package's public interface.
 * ``P073`` ConnectionCacheReference — any string naming the connection cache
@@ -53,33 +54,39 @@ RULES: tuple[RuleDefinition, ...] = (
         orthogonal_gate="tests",
         since="0.65.0",
         rationale=(
-            "JoeStar is the one way an app reaches Atlan's catalog. The publish cache is "
-            "publish's private state and gold.assets is the catalog's lakehouse mirror; an app "
-            "that reads either re-derives case folding, twin (Table/View) ordering, connector "
+            "JoeStar is the one way a connector reaches Atlan's catalog. The publish cache is "
+            "publish's private state and gold.assets is the catalog's lakehouse mirror; a "
+            "connector that reads either re-derives case folding, twin (Table/View) ordering, connector "
             "aliases and the lakehouse-then-cache fallback, and one that writes either corrupts "
             "state other apps rely on. "
-            "Customer impact: an app reading these stores resolves a source table to a "
+            "Customer impact: a connector reading these stores resolves a source table to a "
             "different asset than every other app, or breaks when publish changes its cache "
             "layout or the lakehouse changes its schema, so the customer sees wrong or missing "
-            "lineage; an app writing them changes what publish diffs against, which can delete "
+            "lineage; a connector writing them changes what publish diffs against, which can delete "
             "or duplicate the customer's assets."
         ),
         short_description=(
-            "Reference to the publish cache or gold.assets, or a connection-cache "
-            "query, outside JoeStar"
+            "Connector reference to the publish cache or gold.assets, or any "
+            "connection-cache query, outside JoeStar"
         ),
         full_description=(
-            "No app reads or writes the publish cache or ``gold.assets``; it goes through\n"
-            "JoeStar (``joestar.Catalog.resolve`` / ``exact`` / ``suffix`` / ``find``).\n"
-            "No reader import is needed.  Fires on:\n"
+            "No connector app reads or writes the publish cache or ``gold.assets``; it goes\n"
+            "through JoeStar (``joestar.Catalog.resolve`` / ``exact`` / ``suffix`` /\n"
+            "``find``).  A connector is a repo whose ``atlan.yaml`` declares\n"
+            "``type: connector``.  System and field apps (``system``, ``utility``, or no\n"
+            "``atlan.yaml``) may read both: they run bulk SQL (counts, exports, lineage\n"
+            "walks) that JoeStar's API does not cover.  No reader import is needed.\n"
+            "Fires, in a connector, on:\n"
             "\n"
             "* any string containing ``publish-cache``, in any case: a path, a prefix, a\n"
             "  ``.gz`` tarball name, a log message;\n"
             '* ``gold.assets`` as a string, as the identifier ``("gold", "assets")``, or\n'
             '  split into the bare constants ``"gold"`` and ``"assets"`` in one file\n'
-            "  (``load_table((ns, table))``);\n"
-            "* a SQL string reading a connection cache's ``entities`` table\n"
-            "  (``... FROM entities ...``) in a file that imports ``sqlite3`` or ``duckdb``.\n"
+            "  (``load_table((ns, table))``).\n"
+            "\n"
+            "And, in any app, on a SQL string reading a connection cache's ``entities``\n"
+            "table (``... FROM entities ...``) in a file that imports ``sqlite3`` or\n"
+            "``duckdb``.\n"
             "\n"
             "Reads and writes count alike, and so does a scan by type, status or GUID.\n"
             "Silent on docstrings and comments, writing a connection cache (``CREATE`` /\n"

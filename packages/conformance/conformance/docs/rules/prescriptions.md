@@ -3742,17 +3742,17 @@ materialised as-is with an inline `# conformance: ignore[P070] <reason>`.
 
 **Tier:** `block` · **Scope:** `app` · **Category:** `catalog-seam` · **Autofixable:** — · **Since:** 0.65.0
 
-> Reference to the publish cache or gold.assets, or a connection-cache query, outside JoeStar
+> Connector reference to the publish cache or gold.assets, or any connection-cache query, outside JoeStar
 
-**Rationale:** JoeStar is the one way an app reaches Atlan's catalog. The publish cache is publish's
-private state and gold.assets is the catalog's lakehouse mirror; an app that reads
-either re-derives case folding, twin (Table/View) ordering, connector aliases and the
-lakehouse-then-cache fallback, and one that writes either corrupts state other apps rely
-on. Customer impact: an app reading these stores resolves a source table to a different
-asset than every other app, or breaks when publish changes its cache layout or the
-lakehouse changes its schema, so the customer sees wrong or missing lineage; an app
-writing them changes what publish diffs against, which can delete or duplicate the
-customer's assets.
+**Rationale:** JoeStar is the one way a connector reaches Atlan's catalog. The publish cache is
+publish's private state and gold.assets is the catalog's lakehouse mirror; a connector
+that reads either re-derives case folding, twin (Table/View) ordering, connector aliases
+and the lakehouse-then-cache fallback, and one that writes either corrupts state other
+apps rely on. Customer impact: a connector reading these stores resolves a source table
+to a different asset than every other app, or breaks when publish changes its cache
+layout or the lakehouse changes its schema, so the customer sees wrong or missing
+lineage; a connector writing them changes what publish diffs against, which can delete
+or duplicate the customer's assets.
 
 ### What correct looks like
 
@@ -3762,16 +3762,20 @@ customer's assets.
   JoeStar.
 - **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
 
-No app reads or writes the publish cache or `gold.assets`; it goes through JoeStar
-(`joestar.Catalog.resolve` / `exact` / `suffix` / `find`). No reader import is needed.
-Fires on:
+No connector app reads or writes the publish cache or `gold.assets`; it goes through
+JoeStar (`joestar.Catalog.resolve` / `exact` / `suffix` / `find`).  A connector is a
+repo whose `atlan.yaml` declares `type: connector`.  System and field apps (`system`,
+`utility`, or no `atlan.yaml`) may read both: they run bulk SQL (counts, exports,
+lineage walks) that JoeStar's API does not cover.  No reader import is needed. Fires, in
+a connector, on:
 
 * any string containing `publish-cache`, in any case: a path, a prefix, a `.gz` tarball
   name, a log message;
 * `gold.assets` as a string, as the identifier `("gold", "assets")`, or split into the
-  bare constants `"gold"` and `"assets"` in one file (`load_table((ns, table))`);
-* a SQL string reading a connection cache's `entities` table (`... FROM entities ...`)
-  in a file that imports `sqlite3` or `duckdb`.
+  bare constants `"gold"` and `"assets"` in one file (`load_table((ns, table))`).
+
+And, in any app, on a SQL string reading a connection cache's `entities` table (`...
+FROM entities ...`) in a file that imports `sqlite3` or `duckdb`.
 
 Reads and writes count alike, and so does a scan by type, status or GUID. Silent on
 docstrings and comments, writing a connection cache (`CREATE` / `INSERT INTO entities`),

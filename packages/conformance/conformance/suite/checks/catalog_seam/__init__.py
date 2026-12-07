@@ -3,9 +3,11 @@
 Atlan's catalog stores are reached through JoeStar (``joestar.Catalog``), and
 only through its public interface:
 
-* ``P071`` CatalogStoreOutsideJoeStar (app) — any reference to the publish
-  cache or ``gold.assets``, read or write, or a query of a connection cache's
-  ``entities`` table.
+* ``P071`` CatalogStoreOutsideJoeStar (app) — in a connector app, any reference
+  to the publish cache or ``gold.assets``, read or write; in any app, a query of
+  a connection cache's ``entities`` table.  A connector is a repo whose
+  ``atlan.yaml`` declares ``type: connector``; the runner reads it per repo, and
+  the standalone CLI (no ``atlan.yaml`` context) leaves the connector arms off.
 * ``P072`` JoeStarInternalImport (app) — an import of ``joestar.<module>`` other
   than ``joestar.partials``.
 * ``P073`` ConnectionCacheReference (app) — any string naming the connection
@@ -27,7 +29,8 @@ from __future__ import annotations
 
 import ast
 import sys
-from pathlib import PurePosixPath
+from functools import lru_cache
+from pathlib import Path, PurePosixPath
 
 from conformance.suite.checks._ast_common import (
     _parse_directives,
@@ -35,6 +38,7 @@ from conformance.suite.checks._ast_common import (
     make_cli_main,
     make_scan_path,
 )
+from conformance.suite.checks.e2e_system_app_base import _declared_type
 from conformance.suite.schema.findings import Finding
 
 from ._lookups import check_p071, check_p072, check_p073
@@ -58,8 +62,12 @@ def _is_joestar_source(file: str) -> bool:
     return any(parts[i : i + 2] == _JOESTAR_SOURCE_ROOT for i in range(len(parts) - 1))
 
 
-def scan_text(text: str, file: str) -> list[Finding]:
-    """Scan a single Python source *text* for the catalog-seam findings (P071, P072, P073)."""
+def scan_text(text: str, file: str, *, app_type: str | None = None) -> list[Finding]:
+    """Scan a single Python source *text* for the catalog-seam findings (P071, P072, P073).
+
+    *app_type* is ``atlan.yaml``'s top-level ``type``; only ``connector`` turns on P071's
+    ``gold.assets`` and publish-cache arms.  None (no ``atlan.yaml``) leaves them off.
+    """
     if _is_joestar_source(file):
         return []
     try:
@@ -68,13 +76,26 @@ def scan_text(text: str, file: str) -> list[Finding]:
         return []
     directives = _parse_directives(text)
     return [
-        *check_p071(tree, file, directives),
+        *check_p071(
+            tree,
+            file,
+            directives,
+            connector=(app_type or "").strip().lower() == "connector",
+        ),
         *check_p072(tree, file, directives),
         *check_p073(tree, file, directives),
     ]
 
 
-scan_path = make_scan_path(scan_text)
+@lru_cache(maxsize=8)
+def _app_type(root: Path) -> str | None:
+    """``atlan.yaml``'s ``type`` for the repo at *root*, read once per run."""
+    return _declared_type(root)
+
+
+scan_path = make_scan_path(
+    scan_text, context=lambda _path, root: {"app_type": _app_type(root)}
+)
 
 
 main = make_cli_main(

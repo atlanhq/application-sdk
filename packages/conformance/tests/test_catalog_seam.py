@@ -1,7 +1,7 @@
 """Meta-tests for the P-series catalog-seam check (P071, P072, P073).
 
-P071 blocks any reference to the publish cache or ``gold.assets`` (read or
-write) and a query of a connection cache's ``entities`` table; P072 blocks
+P071 blocks a connector's reference to the publish cache or ``gold.assets``
+(read or write) and any app's query of a connection cache's ``entities`` table; P072 blocks
 imports of JoeStar internals; P073 blocks any string naming the connection
 cache.  Each is tested to fire on the real shapes found in apps and to stay
 silent on docstrings, comments, writing a connection cache, and JoeStar's own
@@ -10,12 +10,18 @@ source.
 
 from __future__ import annotations
 
-from conformance.suite.checks.catalog_seam import SERIES, scan_text
+from pathlib import Path
+
+import pytest
+
+from conformance.suite.checks.catalog_seam import SERIES, scan_path, scan_text
 
 
-def _rule(src: str, rule_id: str, file: str = "app/x.py") -> list:
-    """Findings of a single rule from a per-file scan of *src* at path *file*."""
-    return [f for f in scan_text(src, file) if f.rule_id == rule_id]
+def _rule(
+    src: str, rule_id: str, file: str = "app/x.py", app_type: str | None = "connector"
+) -> list:
+    """Findings of a single rule from a per-file scan of *src* at path *file* in an app of *app_type*."""
+    return [f for f in scan_text(src, file, app_type=app_type) if f.rule_id == rule_id]
 
 
 def test_series_letter() -> None:
@@ -151,6 +157,36 @@ def test_p071_silent_on_other_gold_tables_and_an_apps_own_tables() -> None:
         'catalog.load_table(("gold", "assets_history"))\n'
     )
     assert _rule(src, "P071") == []
+
+
+@pytest.mark.parametrize("app_type", ["system", "utility", "Utility", None])
+def test_p071_lets_system_and_field_apps_read_gold_assets_and_the_publish_cache(
+    app_type: str | None,
+) -> None:
+    src = (
+        'table = catalog.load_table("gold.assets")\n'
+        'state = f"persistent-artifacts/apps/atlan-publish-app/state/{cqn}/publish-cache-v2"\n'
+        '_NS = "gold"\n_TABLE = "assets"\n'
+    )
+    assert _rule(src, "P071", app_type=app_type) == []
+
+
+def test_p071_still_flags_a_connection_cache_query_in_a_system_app() -> None:
+    src = 'import sqlite3\nconn.execute("SELECT * FROM entities WHERE qual_name = ?", (qn,))\n'
+    assert len(_rule(src, "P071", app_type="system")) == 1
+
+
+def test_scan_path_reads_the_app_type_from_atlan_yaml(tmp_path: Path) -> None:
+    src = 'table = catalog.load_table("gold.assets")\n'
+    for app_type, expected in (("connector", 1), ("utility", 0)):
+        root = tmp_path / app_type
+        (root / "app").mkdir(parents=True)
+        (root / "atlan.yaml").write_text(f"name: x\ntype: {app_type}\n")
+        (root / "app" / "x.py").write_text(src)
+        found = [
+            f for f in scan_path(root / "app" / "x.py", root) if f.rule_id == "P071"
+        ]
+        assert len(found) == expected, app_type
 
 
 # ── P072 — fires / silent ────────────────────────────────────────────────────

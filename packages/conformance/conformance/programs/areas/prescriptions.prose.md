@@ -1075,10 +1075,11 @@ class docstring in `application_sdk/templates/sql_app.py`.
 consumes what it returns, before drafting.  For the human reading the brief:
 `packages/joestar/README.md` in `atlanhq/atlan-query-intelligence-app`.
 
-- **P071 CatalogStoreOutsideJoeStar** — the app reads or writes the publish
-  cache or `gold.assets` (any string naming either, the `("gold", "assets")`
-  identifier, or split `"gold"` / `"assets"` constants), or queries a
-  connection cache's `entities` table.  Draft: if the app resolves assets,
+- **P071 CatalogStoreOutsideJoeStar** — a connector app (`atlan.yaml`
+  `type: connector`) reads or writes the publish cache or `gold.assets` (any
+  string naming either, the `("gold", "assets")` identifier, or split
+  `"gold"` / `"assets"` constants), or any app queries a connection cache's
+  `entities` table.  System and field apps may read the lakehouse.  Draft: if the app resolves assets,
   build the run's catalog once with `joestar.CatalogBuilder` (scoped to the
   connections the run needs) and replace the read with `Catalog.resolve` /
   `exact` / `suffix` / `find`; a miss that needs a placeholder takes

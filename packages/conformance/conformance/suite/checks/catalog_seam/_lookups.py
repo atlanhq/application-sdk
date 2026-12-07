@@ -1,11 +1,12 @@
 """P071 CatalogStoreOutsideJoeStar, P072 JoeStarInternalImport and P073 ConnectionCacheReference.
 
-P071 blocks any app reading or writing the publish cache or ``gold.assets``.
-No reader import is needed: naming the store is enough.  Three markers:
+P071 blocks a connector app (``atlan.yaml`` ``type: connector``) reading or
+writing the publish cache or ``gold.assets``, and any app querying a connection
+cache.  No reader import is needed: naming the store is enough.  Three markers:
 
-* publish cache — any string containing ``publish-cache`` (a path, a prefix, a
+* publish cache (connectors only) — any string containing ``publish-cache`` (a path, a prefix, a
   ``.gz`` tarball name, a log message).
-* ``gold.assets`` — the string ``gold.assets``, the identifier tuple
+* ``gold.assets`` (connectors only) — the string ``gold.assets``, the identifier tuple
   ``("gold", "assets")``, or the two parts held apart as the bare constants
   ``"gold"`` and ``"assets"`` in one file (``load_table((ns, table))``).
 * connection cache (temporary, removed with the cache) — SQL text reading the
@@ -148,14 +149,21 @@ def _p071(
 
 
 def check_p071(
-    tree: ast.AST, filename: str, directives: dict[int, _IgnoreDirective]
+    tree: ast.AST,
+    filename: str,
+    directives: dict[int, _IgnoreDirective],
+    *,
+    connector: bool,
 ) -> list[Finding]:
-    """Emit P071 for any reference to the publish cache or ``gold.assets``, and for connection-cache queries."""
+    """Emit P071 for connection-cache queries in any app, and, in a connector, any reference to the publish cache or ``gold.assets``.
+
+    System and field apps (analytics, exports) may read the lakehouse and publish state; connectors may not.
+    """
     sql_reader = bool(_imported_roots(tree) & _SQL_READERS)
     strings = _strings(tree)
     findings: list[Finding] = []
     for node, text in strings:
-        if _PUBLISH_CACHE.search(text):
+        if connector and _PUBLISH_CACHE.search(text):
             findings.append(
                 _p071(filename, node, "Reference to the publish cache", directives)
             )
@@ -168,10 +176,11 @@ def check_p071(
                     directives,
                 )
             )
-    findings.extend(
-        _p071(filename, node, "Reference to gold.assets", directives)
-        for node in _gold_assets_nodes(tree, strings)
-    )
+    if connector:
+        findings.extend(
+            _p071(filename, node, "Reference to gold.assets", directives)
+            for node in _gold_assets_nodes(tree, strings)
+        )
     return findings
 
 
