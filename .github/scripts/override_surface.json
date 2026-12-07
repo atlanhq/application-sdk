@@ -1,0 +1,14 @@
+{
+  "$comment": "Classes connector apps subclass and override methods of (FND-6011). check_symbol_removals.py fails a PR that changes the signature of any public method (not __init__) such a class has in the last release, inherited methods included, unless the PR title declares the break and the PR body's Migration section names the method. Each value is the evidence the fleet subclasses the class. Add a class when apps start overriding its methods; the gate exits 2 if a listed class stops existing at HEAD. See docs/standards/symbols.md#overridable-methods.",
+  "classes": {
+    "application_sdk.clients.base:BaseClient": "34 connector apps subclass it; mode and tableau override execute_http_get_request with its signature and broke on the 3.63.0 follow_redirects change",
+    "application_sdk.clients.sql:BaseSQLClient": "14 connector apps subclass it; overrides of load, run_query, get_results, close",
+    "application_sdk.handler.base:Handler": "66 connector apps subclass it; nearly all override test_auth, preflight_check and fetch_metadata",
+    "application_sdk.handler.base:DefaultHandler": "6 connector apps subclass it; overrides of preflight_check",
+    "application_sdk.app.base:App": "48 connector apps subclass it; overrides of run and the lifecycle hooks",
+    "application_sdk.templates.base_metadata_extractor:BaseMetadataExtractor": "14 connector apps subclass it; overrides of run, extract_metadata, transform_data",
+    "application_sdk.templates.sql_metadata_extractor:SqlMetadataExtractor": "7 connector apps subclass it; overrides of fetch_databases, fetch_schemas, fetch_tables, fetch_columns, transform_data",
+    "application_sdk.templates.sql_app:SqlApp": "6 connector apps subclass it; overrides of map_database, map_schema, map_table, map_column",
+    "application_sdk.transformers.query:QueryBasedTransformer": "17 connector apps subclass it"
+  }
+}
