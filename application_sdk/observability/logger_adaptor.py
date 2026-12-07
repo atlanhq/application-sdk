@@ -1,11 +1,13 @@
 import asyncio
 import atexit
+import concurrent.futures
 import logging
 import sys
 import threading
 import time
 import traceback as tb_module
-from typing import Any, Callable, ClassVar
+from collections.abc import Callable
+from typing import Any, ClassVar
 
 from loguru import logger
 from opentelemetry import trace as otel_trace
@@ -31,6 +33,7 @@ from application_sdk.constants import (
     LOG_FLUSH_INTERVAL_SECONDS,
     LOG_LEVEL,
     LOG_SOURCE_APP_LABEL,
+    OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS,
     OTEL_BATCH_DELAY_MS,
     OTEL_BATCH_SIZE,
     OTEL_EXPORTER_OTLP_ENDPOINT,
@@ -47,6 +50,9 @@ from application_sdk.constants import (
 from application_sdk.errors.base import redact_secrets
 from application_sdk.observability.background_loop import (  # noqa: F401 — re-exported (named here before FND-4918)
     BackgroundTask,
+    _new_event_loop,
+    observability_loop,
+    register_after_fork,
 )
 from application_sdk.observability.console_sink import (
     console_writer,
@@ -159,7 +165,7 @@ PREFLIGHT_SURFACE_KEY = "preflight_surface"
 _CONSOLE_FLUSH_TIMEOUT_SECONDS = 1.0
 
 # Transformed-asset validation outcome-event key, shared with the emitter
-# (``application_sdk.app.base._warn_on_invalid_transformed_assets``) so a rename
+# (``application_sdk.storage._app_tasks._warn_on_invalid_transformed_assets``) so a rename
 # is a single edit that keeps the emit call-site and the allowlist below in sync.
 # The compact per-failure matrix lands as one JSON string LogAttributes value in
 # ClickHouse (JSONExtract-able); the scalar counts sit alongside it as their own
@@ -378,6 +384,18 @@ _KNOWN_EXTRA_KEYS = frozenset(
     }
 )
 
+# The console format callable (``get_log_format``) writes these display strings
+# into ``record["extra"]``, and loguru hands that same dict to every sink, so
+# the store/OTLP sink registered after the console sinks sees them on every
+# record. They are rendering scratch, not fields: ``_build_extra_dict`` skips
+# them rather than counting three false drops per line on the metric below.
+_TRACE_ID_DISPLAY_KEY = "_trace_id_str"
+_CORRELATION_ID_DISPLAY_KEY = "_correlation_id_str"
+_SOURCE_DISPLAY_KEY = "_source_str"
+_CONSOLE_DISPLAY_KEYS = frozenset(
+    {_TRACE_ID_DISPLAY_KEY, _CORRELATION_ID_DISPLAY_KEY, _SOURCE_DISPLAY_KEY}
+)
+
 # Every literal kwarg an SDK log call passes must be in ``_KNOWN_EXTRA_KEYS`` or
 # carry a passthrough prefix; ``tests/unit/observability/test_log_extra_allowlist.py``
 # scans the package for that. Keys that still get dropped (an app's dynamic
@@ -582,7 +600,7 @@ def _build_extra_dict(
     """Build a dict of structured log extra fields from a loguru record's extra dict."""
     extra: dict[str, Any] = {}
     for k, v in record_extra.items():
-        if k == "logger_name":
+        if k == "logger_name" or k in _CONSOLE_DISPLAY_KEYS:
             continue
         if k in _KNOWN_EXTRA_KEYS:
             extra[k] = _normalize_log_extra_value(k, v)
@@ -1103,6 +1121,13 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
     # in; every other adapter's buffer stays empty.
     _sink_owner: ClassVar["AtlanLoggerAdapter | None"] = None
 
+    # The flush ``_sync_flush`` requested from a worker thread, while one is
+    # pending or running (see :meth:`_request_flush`); it completes when that
+    # flush ends. Set per instance and guarded by ``_buffer_lock``. A forked
+    # child drops it (``_drop_flush_request_after_fork``).
+    _flush_request: "concurrent.futures.Future[None] | None" = None
+    _flush_rerun: bool = False
+
     @classmethod
     def _reset_for_testing(cls) -> None:
         """Reset initialization state for test isolation.
@@ -1198,7 +1223,7 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
             """
             # Build trace_id display string (only trace_id is printed, atlan-* go to OTEL)
             trace_id = record["extra"].get("trace_id", "")
-            record["extra"]["_trace_id_str"] = (
+            record["extra"][_TRACE_ID_DISPLAY_KEY] = (
                 f" trace_id={trace_id}" if trace_id else ""
             )
             record["extra"].setdefault("logger_name", "")
@@ -1206,7 +1231,7 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
             # Build correlation_id display string from extra (set by the v3
             # CorrelationContextInterceptor bridge or bound directly).
             correlation_id = record["extra"].get("correlation_id", "")
-            record["extra"]["_correlation_id_str"] = (
+            record["extra"][_CORRELATION_ID_DISPLAY_KEY] = (
                 f" correlation_id={correlation_id}" if correlation_id else ""
             )
 
@@ -1214,7 +1239,7 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
             # console reader can tell SDK / app / dapr / dependency lines
             # apart without parsing module paths.
             source = record["extra"].get("source", "")
-            record["extra"]["_source_str"] = f" [{source}]" if source else ""
+            record["extra"][_SOURCE_DISPLAY_KEY] = f" [{source}]" if source else ""
 
             if colorize:
                 return (
@@ -1348,7 +1373,7 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
             dict[str, Any]: Standardized dictionary representation of the log record.
 
         Raises:
-            ValueError: If the record format is not supported.
+            UnsupportedLogRecordError: If the record format is not supported.
         """
         # Handle loguru message format
         if hasattr(record, "record"):
@@ -1453,7 +1478,11 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         - Adds correlation context if available
         """
         kwargs["logger_name"] = self.logger_name
-        kwargs["app_name"] = _context_app_name() or APPLICATION_NAME
+        # An explicit ``app_name`` (the preflight gate's outcome row names the
+        # app it gated) wins over the context default, as on the stdlib bridge.
+        # An empty one is no answer, so it still gets the default.
+        if not kwargs.get("app_name"):
+            kwargs["app_name"] = _context_app_name() or APPLICATION_NAME
         kwargs["deployment_name"] = DEPLOYMENT_NAME
         # Provenance (CNCT-106): stamp the record's origin automatically so
         # every line answers "who emitted this" (sdk / <app name> / ae /
@@ -1671,12 +1700,18 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         from any other logger would find nothing to write. Works in three
         contexts:
 
-        - Async context (running event loop in this thread): schedules a task.
-        - Sync context (no running loop): creates a temporary loop to flush,
-          then waits up to ``_CONSOLE_FLUSH_TIMEOUT_SECONDS`` for queued
-          console lines to be written.
-        - Thread context (loop running in another thread, e.g. Temporal
-          activity in ThreadPoolExecutor): skips, periodic flush handles it.
+        - Async context (running event loop in this thread): schedules a task
+          in the owner's ``_flush_tasks``, so ``flush_all`` waits for it.
+        - Worker thread with no running loop (a sync activity or a
+          ``run_in_thread`` body): requests one flush on the loop that runs
+          the owner's periodic flush and returns without waiting for it (see
+          :meth:`_request_flush`). Requests made while one is pending or
+          running coalesce into it, so a burst of errors costs one or two
+          uploads, not one per line. Then waits for the console, as below.
+        - Main thread with no running loop (a short script), or a worker
+          thread when no periodic flush is running: creates a temporary loop
+          to flush, then waits up to ``_CONSOLE_FLUSH_TIMEOUT_SECONDS`` for
+          queued console lines to be written.
 
         No-op inside a Temporal workflow. ``get_running_loop()`` there returns
         Temporal's deterministic workflow loop, so the async branch would spawn
@@ -1691,23 +1726,129 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         owner = AtlanLoggerAdapter._sink_owner or self
         try:
             try:
-                loop = asyncio.get_running_loop()
-                # We're in an async context — schedule non-blocking flush
-                loop.create_task(owner._flush_buffer())
+                asyncio.get_running_loop()
+                # We're in an async context: schedule a non-blocking flush,
+                # tracked so ``flush_all`` waits for the records it took.
+                with owner._buffer_lock:
+                    owner._create_flush_task_locked(owner._flush_buffer())
             except RuntimeError:
-                # No running loop in this thread. Safe to create one.
-                loop = asyncio.new_event_loop()
-                try:
-                    loop.run_until_complete(owner._flush_buffer())
-                finally:
-                    loop.close()
+                # No running loop in this thread. Off the main thread, hand
+                # the flush to the periodic flush's loop: a new loop and a
+                # blocking upload per error line cost a worker thread an
+                # object-store round trip each (FND-5656).
+                on_main_thread = threading.current_thread() is threading.main_thread()
+                if on_main_thread or not owner._request_flush():
+                    loop = _new_event_loop()
+                    try:
+                        loop.run_until_complete(owner._flush_buffer())
+                    finally:
+                        loop.close()
                 # Also safe to block here, briefly, so the error line reaches
                 # the console before the caller continues. Async callers skip
                 # this: the writer thread drains the queue without help, and
                 # waiting would stall the loop, which is what FND-4075 removed.
-                flush_console_logs(_CONSOLE_FLUSH_TIMEOUT_SECONDS)
+                flush_console_logs(timeout_seconds=_CONSOLE_FLUSH_TIMEOUT_SECONDS)
         except Exception:
             self_failure_logger.warning("Error during sync flush", exc_info=True)
+
+    def _request_flush(self) -> bool:
+        """Ask the observability loop to flush this sink's buffer soon.
+
+        Called from a thread with no running loop. Returns at once, without
+        waiting for the flush. A request made while an earlier one is pending
+        coalesces into it; one made while it runs makes it flush once more
+        when it finishes, so the records logged during an upload still go out
+        promptly, in one more upload rather than one per call.
+
+        Returns ``False`` when no periodic flush runs for this sink (stubbed
+        in tests) or the observability loop is not running (shut down at
+        exit); the caller then flushes synchronously. The request is
+        scheduled under the loop's lock (see
+        :meth:`ObservabilityLoop.call_soon_threadsafe`), so one accepted
+        before shutdown is always found by the shutdown drain.
+        """
+        if self._periodic_flush_task is None:
+            return False
+        with self._buffer_lock:
+            if self._flush_request is not None:
+                self._flush_rerun = True
+                return True
+            request: concurrent.futures.Future[None] = concurrent.futures.Future()
+            self._flush_request = request
+            self._flush_rerun = False
+        if observability_loop.call_soon_threadsafe(
+            self._start_requested_flush, request
+        ):
+            return True
+        self._end_flush_request(request)
+        return False
+
+    def _start_requested_flush(
+        self, request: "concurrent.futures.Future[None]"
+    ) -> None:
+        """Start the requested flush as a task; runs on the observability loop.
+
+        The task joins ``_flush_tasks``, so the loop's shutdown drain waits
+        for it and test resets cancel it, as they do the batch flushes
+        ``add_record`` starts. *request* completes when the task ends, however
+        it ends, which is what :meth:`_await_flush_tasks` waits on from other
+        loops.
+        """
+        with self._buffer_lock:
+            task = self._create_flush_task_locked(self._run_requested_flush(request))
+        task.add_done_callback(lambda _task: self._end_flush_request(request))
+
+    async def _run_requested_flush(
+        self, request: "concurrent.futures.Future[None]"
+    ) -> None:
+        """Flush the buffer, then again for as long as new requests came in."""
+        while True:
+            with self._buffer_lock:
+                self._flush_rerun = False
+            try:
+                await self._flush_buffer()
+            except Exception:
+                self_failure_logger.warning("Error in requested flush", exc_info=True)
+            with self._buffer_lock:
+                if not self._flush_rerun:
+                    # Cleared here, under the lock that saw no rerun, so a
+                    # request arriving from now on starts a new flush instead
+                    # of asking this finishing one to rerun.
+                    if self._flush_request is request:
+                        self._flush_request = None
+                    return
+
+    def _end_flush_request(self, request: "concurrent.futures.Future[None]") -> None:
+        """Retire *request*, if still current, and tell its waiters it is over."""
+        with self._buffer_lock:
+            if self._flush_request is request:
+                self._flush_request = None
+        if not request.done():
+            request.set_result(None)
+
+    async def _await_flush_tasks(self) -> None:
+        """Also wait for a requested flush, which runs on the observability loop.
+
+        The base class waits only for flushes on the caller's loop. A flush
+        ``error()`` requested from a worker thread runs on the observability
+        loop and may hold records it took from the buffer, so ``flush_all``
+        on any other loop (a worker's shutdown) waits for it too, within
+        ``OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS``.
+        """
+        await super()._await_flush_tasks()
+        with self._buffer_lock:
+            request = self._flush_request
+        if request is None:
+            return
+        try:
+            await asyncio.wait_for(
+                asyncio.wrap_future(request), OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS
+            )
+        except TimeoutError:
+            self_failure_logger.warning(
+                "A requested log flush did not finish within %ss",
+                OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS,
+            )
 
     def tracing(self, msg: str, *args: Any, **kwargs: Any) -> None:
         """Log at the custom TRACING level (DEBUG severity), tagged ``log_type=trace``."""
@@ -1788,6 +1929,24 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
 # Create a singleton instance of the logger
 _logger_instances: dict[str, AtlanLoggerAdapter] = {}
 
+
+def _drop_flush_request_after_fork() -> None:
+    """Forget a requested log flush inherited from a forked parent.
+
+    The flush it names was scheduled on the parent's observability loop and
+    never runs in the child, where it would otherwise make every later
+    request coalesce into it. No lock is taken: the observability package
+    replaces ``_buffer_lock`` after this runs, since a parent thread may have
+    held it at the fork.
+    """
+    owner = AtlanLoggerAdapter._sink_owner
+    if owner is not None:
+        owner._flush_request = None
+        owner._flush_rerun = False
+
+
+register_after_fork(_drop_flush_request_after_fork)
+
 # Guards shutdown_otlp_logs idempotence: atexit fires it once at interpreter
 # exit, but callers (tests, explicit shutdown paths) may also invoke it.
 _otlp_shutdown_done = threading.Event()
@@ -1799,14 +1958,16 @@ _otlp_flusher: threading.Thread | None = None
 _otlp_flusher_lock = threading.Lock()
 
 
-def flush_otlp_logs(timeout_millis: int = 5000) -> None:
+def flush_otlp_logs(
+    timeout_millis: int | None = None, *, timeout_seconds: float = 5.0
+) -> None:
     """Force-flush any buffered OTLP log records (CNCT-107).
 
     Drains the BatchLogRecordProcessor queue so records emitted in the last
     ``OTEL_BATCH_DELAY_MS`` window reach the collector. Safe to call from
     shutdown paths; a no-op when OTLP export is disabled.
 
-    Returns within ``timeout_millis``. ``BatchProcessor.force_flush`` ignores
+    Returns within ``timeout_seconds``. ``BatchProcessor.force_flush`` ignores
     its timeout (opentelemetry-python#4568) and exports until the queue is
     empty, which against a dead collector costs one exporter timeout per
     batch. The flush runs on a daemon thread and is abandoned at the bound;
@@ -1817,7 +1978,24 @@ def flush_otlp_logs(timeout_millis: int = 5000) -> None:
     new one only if it finished; otherwise the running flush is already
     draining the queue, and this call returns at the bound without adding a
     thread.
+
+    Args:
+        timeout_millis: Deprecated: pass ``timeout_seconds``. The bound in
+            milliseconds; when passed, it is used in place of
+            ``timeout_seconds``. A positional value is read as this parameter,
+            so ``flush_otlp_logs(5)`` still waits 5 ms until it is removed.
+        timeout_seconds: The bound, in seconds, like ``flush_console_logs``.
     """
+    if timeout_millis is not None:
+        _deprecation.warn_deprecated(
+            "flush_otlp_logs(timeout_millis=...)",
+            "flush_otlp_logs(timeout_seconds=...)",
+            "4.0.0",
+            note="timeout_seconds is in seconds, timeout_millis was in milliseconds",
+        )
+        timeout_seconds = timeout_millis / 1000
+    # The OTel SDK's force_flush takes milliseconds.
+    force_flush_millis = int(timeout_seconds * 1000)
     providers = [
         adapter.logger_provider
         for adapter in list(_logger_instances.values())
@@ -1829,7 +2007,7 @@ def flush_otlp_logs(timeout_millis: int = 5000) -> None:
     def _flush() -> None:
         for provider in providers:
             try:
-                provider.force_flush(timeout_millis=timeout_millis)
+                provider.force_flush(timeout_millis=force_flush_millis)
             except Exception:  # noqa: S110, BLE001 — teardown-only; losing the tail beats crashing shutdown; best-effort shutdown drain; a failed flush must never break shutdown
                 pass
 
@@ -1848,7 +2026,7 @@ def flush_otlp_logs(timeout_millis: int = 5000) -> None:
             current.start()
             return current, True
 
-    deadline = time.monotonic() + timeout_millis / 1000
+    deadline = time.monotonic() + timeout_seconds
     flusher, started = _current_or_new()
     flusher.join(max(0.0, deadline - time.monotonic()))
     if started or flusher.is_alive():

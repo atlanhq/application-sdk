@@ -252,7 +252,7 @@ on:
         required: false
         type: string
         default: ""
-        description: Override agent-name for the e2e job (default ci-<run_id>).
+        description: "Deprecated, ignored (FND-5743): nothing has read it since 2026-07-14; the e2e job always uses agent-name ci-<run_id>. Still declared so a caller that passes it keeps validating (a reusable rejects an undeclared input at startup). The bootstrap template no longer forwards it."
       distinct-id:
         required: false
         type: string
@@ -671,8 +671,10 @@ on:
       ORG_PAT_GITHUB:
         required: false
         description: |
-          Org PAT used for the GHCR push and the connector image build's
-          private git dependency. Never handed to the runner's `uv sync`.
+          Org PAT. No step in this file reads it (FND-5623); it reaches the
+          called tiers through `secrets: inherit`, where e2e-tests-reusable.yaml
+          uses it for the org-level GHCR packages that neither github.token nor
+          the fleet App can write. Never handed to the runner's `uv sync`.
       FLEET_APP_ID:
         required: false
         description: |
@@ -832,8 +834,10 @@ jobs:
         # endpoint is readable by anyone who can read the repo (an
         # unauthenticated GET against a public repo returns the full ruleset
         # list, 200). So `contents: read` above is expected to be sufficient on a
-        # private consumer repo, and ORG_PAT_GITHUB is preferred only as the
-        # token least likely to be scope-limited.
+        # private consumer repo. Rulesets need only metadata access, which
+        # github.token always has. ORG_PAT_GITHUB is deliberately NOT used: its
+        # rate limit is shared across the fleet, and a 403 there made detection
+        # fail open, running integration on PRs of repos that have a queue.
         #
         # If that expectation is ever wrong, the failure is safe and loud rather
         # than silent: detection fails open (⇒ integration also runs on the PR,
@@ -849,7 +853,7 @@ jobs:
         # would execute as code, and wrapping it in double quotes does not stop
         # command substitution. A `"$BASE_REF"` expansion cannot.
         env:
-          GH_TOKEN: ${{ secrets.ORG_PAT_GITHUB || github.token }}
+          GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
           BASE_REF: ${{ github.event.pull_request.base.ref }}
           DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
@@ -1121,7 +1125,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          echo "::error::the tenant-install path is on (the default since FND-128) but E2E_TENANT_MATRIX_JSON is not available to this repository, so no tenant ID can be resolved and a release cannot be scoped to any tenant. GM matches allowed_tenants EXACTLY against the tenant's vcluster instance name (e.g. 'markeznp37') — not its hostname — and the legacy single-tenant fallback (SDR_TEST_TENANT) has no matrix entry to carry that value, so there is nothing to fall back to. Either share E2E_TENANT_MATRIX_JSON with this repository, with a 'tenant_id' field on each cloud's entry (see docs/standards/connector-ci-e2e.md), or set 'install-app-to-tenant: false' in this repo's tests.yaml and use the E2E Tenant Install workflow, whose tenant_id input covers the one-off case. Failing at discovery rather than at prepare-tenant so this costs seconds instead of two image builds."
+          echo "::error::the tenant-install path is on (the default since FND-128) but E2E_TENANT_MATRIX_JSON is not available to this repository, so no tenant ID can be resolved and a release cannot be scoped to any tenant. GM matches allowed_tenants EXACTLY against the tenant's vcluster instance name (e.g. 'markeznp37') — not its hostname — and the legacy single-tenant fallback (SDR_TEST_TENANT) has no matrix entry to carry that value, so there is nothing to fall back to. Either share E2E_TENANT_MATRIX_JSON with this repository, with a 'tenant_id' field on each cloud's entry (see docs/standards/connector-ci-e2e.md), or set 'install-app-to-tenant: false' in this repo's tests.yaml. Failing at discovery rather than at prepare-tenant so this costs seconds instead of two image builds."
           exit 1
 
       # ── Claim the commit's e2e verdict (FND-3650) ─────────────────────────
@@ -1636,6 +1640,10 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: application-sdk
+          # contents: the two sparse checkouts of application-sdk; checks:
+          # complete_check_run.py's GET commits/{sha}/check-runs, PATCH and POST check-runs
+          permission-contents: read
+          permission-checks: write
 
       # Pinned to the exact SHA that dispatched this run (not `main`): that
       # SHA is what created the check run we're about to complete, so a PR
@@ -1882,7 +1890,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
           enable-cache: true
 
       # The SDK's arg builder and the discovery driver. `ref: job.workflow_sha`
@@ -1890,8 +1898,9 @@ jobs:
       # pulled at the workflow's own SHA is testable on the branch that changes
       # it, whereas an action pinned @main cannot see a change until it lands.
       # `repository:` stays hardcoded so the executed payload's provenance is
-      # pinned; application-sdk is public, so the caller's default token reads it
-      # when ORG_PAT_GITHUB is not shared.
+      # pinned; application-sdk is public, so the run's own token reads it from
+      # any caller, private ones included. Never the org PAT: it would only burn
+      # the fleet-wide rate limit on a public read (FND-5623).
       - name: Fetch SDK CI scripts
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1902,7 +1911,7 @@ jobs:
             .github/actions/discover-e2e-suites
           sparse-checkout-cone-mode: false
           path: application-sdk-scripts
-          token: ${{ secrets.ORG_PAT_GITHUB || github.token }}
+          token: ${{ github.token }}
           persist-credentials: false
 
       # Both downloads are best-effort: unit always uploads its artifact, but
@@ -2194,6 +2203,33 @@ jobs:
           sparse-checkout-cone-mode: false
           persist-credentials: false
 
+      # The credential for the three sibling-run repairs below, which re-run a
+      # workflow run or job (POST actions/runs/{id}/rerun,
+      # actions/runs/{id}/rerun-failed-jobs, actions/jobs/{id}/rerun) and so
+      # need `actions: write`. This job's GITHUB_TOKEN cannot be raised to it:
+      # a called workflow may only equal or narrow its caller's grant, the
+      # scaffolded callers grant `actions: read`, and asking for more is a hard
+      # workflow error in every consumer. So mint the fleet App for this one
+      # repository with `actions: write` and nothing else (the
+      # test-commands-reusable.yaml precedent), not the org PAT (FND-5623).
+      # Soft: a caller without FLEET_APP_ID/FLEET_APP_PRIVATE_KEY (no
+      # `secrets: inherit`) leaves the token empty, the repairs fall back to the
+      # read-only github.token, and the re-run is a logged no-op, exactly as
+      # before. Same gate as the checkout above.
+      - name: Mint the sibling-run repair token
+        id: repair-token
+        if: >-
+          always() && (github.event_name == 'pull_request' ||
+          (github.event_name == 'workflow_dispatch' && inputs.application-sdk-ref == ''))
+        continue-on-error: true
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3
+        with:
+          app-id: ${{ secrets.FLEET_APP_ID }}
+          private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ github.event.repository.name }}
+          permission-actions: write
+
       # ── Hold this gate to the commit's e2e verdict (FND-3650) ────────────
       #
       # A run started by an unrelated label skips e2e (FND-48), and a skipped
@@ -2237,8 +2273,10 @@ jobs:
             --head-sha "$HEAD_SHA" \
             --awaiting-label-run "$AWAITING_LABEL_RUN" >> "$GITHUB_OUTPUT"
 
+      # Skipped on a fork or Dependabot PR: its GITHUB_TOKEN is read-only, so the post
+      # cannot succeed (FND-5897).
       - name: Post unified test-summary comment on PR
-        if: always() && github.event_name == 'pull_request'
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false && github.event.pull_request.user.login != 'dependabot[bot]'
         uses: mshick/add-pr-comment@ec328af66588ab8f77cdeb2c264f14aba45bbf59 # v3.12.0
         with:
           message-id: tests-summary
@@ -2291,18 +2329,16 @@ jobs:
         # rather than redden it; the driver also exits 0 on every error path.
         continue-on-error: true
         shell: bash
-        # Re-running needs `actions: write`. This job cannot ask for it: a called
-        # workflow may only equal or narrow its caller's grant, the scaffolded
-        # callers grant `actions: read`, and requesting more is a hard workflow
-        # error in every consumer at once. So the PAT does the write, and its
-        # absence degrades to a logged no-op.
+        # Re-running needs `actions: write`, which the repair token minted above
+        # carries; without it the step falls back to the read-only github.token
+        # and the re-run degrades to a logged no-op.
         #
         # Event-derived values are routed through env and referenced as shell
         # variables rather than interpolated: `${{ }}` is substituted textually
         # before bash parses the script, so a value carrying `$(...)` would
         # execute as code.
         env:
-          GH_TOKEN: ${{ secrets.ORG_PAT_GITHUB || github.token }}
+          GH_TOKEN: ${{ steps.repair-token.outputs.token || github.token }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SELF_RUN_ID: ${{ github.run_id }}
@@ -2380,8 +2416,8 @@ jobs:
       # A newer run on this commit may have given up waiting for the verdict
       # just recorded, and as the newest suite its red gate owns the required
       # context. Re-running its failed jobs re-runs only that gate, which now
-      # reads the final status. Fail-open and PAT-backed for the same reasons
-      # as the evicted-run repair above.
+      # reads the final status. Fail-open and backed by the repair token for the
+      # same reasons as the evicted-run repair above.
       - name: Re-run a newer gate that gave up waiting for this verdict
         if: >-
           always() && github.event_name == 'pull_request' &&
@@ -2389,7 +2425,7 @@ jobs:
         continue-on-error: true
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.ORG_PAT_GITHUB || github.token }}
+          GH_TOKEN: ${{ steps.repair-token.outputs.token || github.token }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
           SELF_RUN_ID: ${{ github.run_id }}
@@ -2431,8 +2467,8 @@ jobs:
       # e2e was even requested, or red after giving up on `pending`. Re-run
       # just that gate job when it disagrees with the verdict; it holds to the
       # `e2e` status, so the re-run reads what this run recorded (FND-3839).
-      # Waits (bounded) for a PR run still in flight. Fail-open and
-      # PAT-backed for the same reasons as the repairs above.
+      # Waits (bounded) for a PR run still in flight. Fail-open and backed by
+      # the repair token for the same reasons as the repairs above.
       - name: Reconcile the PR run's gate with this verdict
         if: >-
           always() && needs.discover-e2e.result != 'skipped' &&
@@ -2441,7 +2477,7 @@ jobs:
         timeout-minutes: 11
         shell: bash
         env:
-          GH_TOKEN: ${{ secrets.ORG_PAT_GITHUB || github.token }}
+          GH_TOKEN: ${{ steps.repair-token.outputs.token || github.token }}
           REPO: ${{ github.repository }}
           HEAD_SHA: ${{ github.sha }}
           SELF_RUN_ID: ${{ github.run_id }}

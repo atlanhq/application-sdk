@@ -42,17 +42,17 @@ facts {
     systemTriggers.output.files["app/generated/feed/manifest.json"].text.contains("\"events\"")
   }
 
-  ["Refuses a metadata marketplace_card other than false"] {
-    for (v in List(true, "yes")) {
+  ["Refuses metadata marketplace_card on a system entrypoint (use marketplaceCard)"] {
+    for (v in List(true, false, "yes")) {
       module.catch(() -> bundleOf(new Listing {
         (nightlyEp) { metadata { ["marketplace_card"] = v } }
-      }).output.files).contains("set metadata marketplace_card to a value other than false")
+      }).output.files.toMap().mapValues((_, f) -> f.text)).contains("set metadata[\"marketplace_card\"] or metadata[\"package_id\"]")
     }
   }
 
-  ["An explicit metadata marketplace_card = false renders once"] {
+  ["An explicit marketplaceCard = false renders once"] {
     bundleOf(new Listing {
-      (nightlyEp) { metadata { ["marketplace_card"] = false } }
+      (nightlyEp) { marketplaceCard = false }
     }).output.files["atlan.yaml"].text.split("marketplace_card: false").length == 2
   }
 

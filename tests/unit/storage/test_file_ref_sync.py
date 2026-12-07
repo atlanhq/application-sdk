@@ -30,9 +30,14 @@ from tests.unit._doubles import SiblingProbe
 # ---------------------------------------------------------------------------
 
 
-def _make_local_file(content: bytes = b"hello") -> str:
-    """Write *content* to a temp file and return the path."""
-    fd, path = tempfile.mkstemp()
+def _make_local_file(directory: Path, content: bytes = b"hello") -> str:
+    """Write *content* to a new file under *directory* and return the path.
+
+    *directory* is the test's ``tmp_path``: persisting a file writes a
+    ``.sha256`` sidecar beside it, which a test that deletes only its own file
+    would otherwise leave in the system temp dir (FND-5664).
+    """
+    fd, path = tempfile.mkstemp(dir=directory)
     try:
         os.write(fd, content)
     finally:
@@ -59,8 +64,8 @@ class TestHasRefsToPersist:
         output = _TaskOutput(name="test")
         assert has_refs_to_persist(output) is False
 
-    def test_returns_true_for_ephemeral_ref(self) -> None:
-        path = _make_local_file()
+    def test_returns_true_for_ephemeral_ref(self, tmp_path: Path) -> None:
+        path = _make_local_file(tmp_path)
         try:
             output = _TaskOutput(ref=FileReference(local_path=path, is_durable=False))
             assert has_refs_to_persist(output) is True
@@ -109,14 +114,16 @@ class TestHasRefsToMaterialize:
         )
         assert has_refs_to_materialize(inp) is True
 
-    def test_returns_false_for_durable_ref_with_valid_sidecar(self) -> None:
+    def test_returns_false_for_durable_ref_with_valid_sidecar(
+        self, tmp_path: Path
+    ) -> None:
         import hashlib
 
         from application_sdk.storage._local_marker import file_fingerprint
         from application_sdk.storage.reference import _write_local_sidecar
 
         content = b"verified content"
-        fd, path = tempfile.mkstemp()
+        fd, path = tempfile.mkstemp(dir=tmp_path)
         try:
             os.write(fd, content)
             os.close(fd)
@@ -142,10 +149,10 @@ class TestHasRefsToMaterialize:
 
 
 class TestPersistAndMaterialize:
-    async def test_persist_uploads_file(self) -> None:
+    async def test_persist_uploads_file(self, tmp_path: Path) -> None:
         store = create_memory_store()
         content = b"payload data"
-        path = _make_local_file(content)
+        path = _make_local_file(tmp_path, content)
         try:
             output = _TaskOutput(ref=FileReference(local_path=path, is_durable=False))
             persisted = await persist_file_refs(store, output)
@@ -156,10 +163,10 @@ class TestPersistAndMaterialize:
         finally:
             os.unlink(path)
 
-    async def test_materialize_downloads_file(self) -> None:
+    async def test_materialize_downloads_file(self, tmp_path: Path) -> None:
         store = create_memory_store()
         content = b"round-trip content"
-        path = _make_local_file(content)
+        path = _make_local_file(tmp_path, content)
         try:
             output = _TaskOutput(ref=FileReference(local_path=path, is_durable=False))
             persisted = await persist_file_refs(store, output)
@@ -194,11 +201,11 @@ class TestPersistAndMaterialize:
         result = await materialize_file_refs(store, inp)
         assert result.ref.local_path == "/tmp/local"
 
-    async def test_materialize_fast_path_skips_download(self) -> None:
+    async def test_materialize_fast_path_skips_download(self, tmp_path: Path) -> None:
         """Local file intact + sidecar match → no re-download."""
         store = create_memory_store()
         content = b"fast path data"
-        path = _make_local_file(content)
+        path = _make_local_file(tmp_path, content)
         try:
             output = _TaskOutput(ref=FileReference(local_path=path, is_durable=False))
             persisted = await persist_file_refs(store, output)
@@ -331,11 +338,11 @@ class _MultiRefInput(Input, allow_unbounded_fields=True):
 
 
 class TestMaterializeDedup:
-    async def test_same_storage_path_downloaded_once(self) -> None:
+    async def test_same_storage_path_downloaded_once(self, tmp_path: Path) -> None:
         """Three refs sharing a storage_path → one download, all get local_path."""
         store = create_memory_store()
         content = b"shared payload"
-        path = _make_local_file(content)
+        path = _make_local_file(tmp_path, content)
         try:
             output = _TaskOutput(ref=FileReference(local_path=path, is_durable=False))
             persisted = await persist_file_refs(store, output)
@@ -379,13 +386,15 @@ class TestMaterializeDedup:
             assert os.path.exists(local), f"{field_name}.local_path does not exist"
             assert open(local, "rb").read() == content
 
-    async def test_different_storage_paths_both_downloaded(self) -> None:
+    async def test_different_storage_paths_both_downloaded(
+        self, tmp_path: Path
+    ) -> None:
         """Two refs with different storage_paths → two independent downloads."""
         store = create_memory_store()
         content_a = b"payload A"
         content_b = b"payload B"
-        path_a = _make_local_file(content_a)
-        path_b = _make_local_file(content_b)
+        path_a = _make_local_file(tmp_path, content_a)
+        path_b = _make_local_file(tmp_path, content_b)
         try:
             p_a = await persist_file_refs(
                 store,
@@ -419,11 +428,11 @@ class TestMaterializeDedup:
 
 
 class TestMaterializeConcurrency:
-    async def test_concurrent_downloads_complete(self) -> None:
+    async def test_concurrent_downloads_complete(self, tmp_path: Path) -> None:
         """Multiple distinct refs complete when run concurrently."""
 
         store = create_memory_store()
-        paths = [_make_local_file(f"content {i}".encode()) for i in range(4)]
+        paths = [_make_local_file(tmp_path, f"content {i}".encode()) for i in range(4)]
         storage_paths = []
         try:
             for p in paths:
@@ -469,11 +478,11 @@ class _LazyInput(Input, allow_unbounded_fields=True):
 
 
 class TestLazyMaterialization:
-    async def test_lazy_field_not_downloaded(self) -> None:
+    async def test_lazy_field_not_downloaded(self, tmp_path: Path) -> None:
         """Eager field is materialized; Lazy-marked field is left as durable ref."""
         store = create_memory_store()
         content = b"lazy test payload"
-        path = _make_local_file(content)
+        path = _make_local_file(tmp_path, content)
         try:
             from application_sdk.storage.file_ref_sync import persist_file_refs
 
@@ -508,12 +517,12 @@ class TestLazyMaterialization:
         assert result.lazy.storage_path == storage_path
 
     async def test_lazy_field_stays_durable_when_sibling_downloads_same_path(
-        self,
+        self, tmp_path: Path
     ) -> None:
         """Even when eager sibling downloads the same storage_path, lazy field stays durable."""
         store = create_memory_store()
         content = b"shared lazy sibling payload"
-        path = _make_local_file(content)
+        path = _make_local_file(tmp_path, content)
         try:
             from application_sdk.storage.file_ref_sync import persist_file_refs
 
@@ -913,3 +922,148 @@ class TestFirstFailureStopsSiblings:
 
         assert len(rehash_tasks) == 1, "refs naming one path share one rehash"
         assert rehash_tasks[0].done(), "shared rehash still running after raise"
+
+
+# ---------------------------------------------------------------------------
+# A failed persist leaves nothing it uploaded behind (FND-5450)
+# ---------------------------------------------------------------------------
+
+
+class _TwoRefOutput(Output, allow_unbounded_fields=True):
+    a: FileReference = Field(default_factory=FileReference)
+    b: FileReference = Field(default_factory=FileReference)
+
+
+async def _stored_keys(store) -> list[str]:
+    import obstore
+
+    return sorted(str(item["path"]) for batch in obstore.list(store) for item in batch)
+
+
+def _fail_b_after_a(monkeypatch, failing_local_path: str) -> None:
+    """Make the persist of *failing_local_path* raise once every other ref's
+    real upload has finished, so the siblings are done, not cancelled."""
+    from application_sdk.storage import reference as _ref_mod
+
+    real_persist = _ref_mod.persist_file_reference
+    others_done = asyncio.Event()
+
+    async def _persist(store, ref, **kwargs):
+        if ref.local_path == failing_local_path:
+            await asyncio.wait_for(others_done.wait(), 5.0)
+            raise StorageError("upload of b failed")
+        result = await real_persist(store, ref, **kwargs)
+        others_done.set()
+        return result
+
+    monkeypatch.setattr(_ref_mod, "persist_file_reference", _persist)
+
+
+class TestFailedPersistDiscardsFinishedSiblings:
+    async def test_two_file_refs_second_fails_leaves_store_empty(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        a = tmp_path / "a.json"
+        a.write_bytes(b"rows of a")
+        b = tmp_path / "b.json"
+        b.write_bytes(b"rows of b")
+        _fail_b_after_a(monkeypatch, str(b))
+        store = create_memory_store()
+        output = _TwoRefOutput(
+            a=FileReference(local_path=str(a)), b=FileReference(local_path=str(b))
+        )
+
+        # Two attempts, as a Temporal retry would make: before the fix each
+        # left a's object and sidecar under a fresh UUID key.
+        for _ in range(2):
+            with pytest.raises(StorageError, match="upload of b failed"):
+                await persist_file_refs(store, output)
+
+        assert await _stored_keys(store) == []
+
+    async def test_empty_storage_path_counts_as_unpinned(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        """Persist reads ``storage_path=""`` as no pin and generates a key, so
+        that key is this attempt's alone and is deleted too."""
+        a = tmp_path / "a.json"
+        a.write_bytes(b"rows of a")
+        b = tmp_path / "b.json"
+        b.write_bytes(b"rows of b")
+        _fail_b_after_a(monkeypatch, str(b))
+        store = create_memory_store()
+        output = _TwoRefOutput(
+            a=FileReference(local_path=str(a), storage_path=""),
+            b=FileReference(local_path=str(b)),
+        )
+
+        with pytest.raises(StorageError, match="upload of b failed"):
+            await persist_file_refs(store, output)
+
+        assert await _stored_keys(store) == []
+
+    async def test_directory_sibling_and_its_manifest_are_deleted(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        a = tmp_path / "a"
+        (a / "sub").mkdir(parents=True)
+        (a / "one.json").write_bytes(b"1")
+        (a / "sub" / "two.json").write_bytes(b"2")
+        b = tmp_path / "b.json"
+        b.write_bytes(b"rows of b")
+        _fail_b_after_a(monkeypatch, str(b))
+        store = create_memory_store()
+        output = _TwoRefOutput(
+            a=FileReference(local_path=str(a)), b=FileReference(local_path=str(b))
+        )
+
+        with pytest.raises(StorageError, match="upload of b failed"):
+            await persist_file_refs(store, output)
+
+        assert await _stored_keys(store) == []
+
+    async def test_pinned_sibling_is_kept(self, monkeypatch, tmp_path) -> None:
+        """A pinned key is rewritten in place by the retry, and a PERSISTENT
+        pin is shared across runs, so it is not this attempt's to delete."""
+        a = tmp_path / "a.json"
+        a.write_bytes(b"rows of a")
+        b = tmp_path / "b.json"
+        b.write_bytes(b"rows of b")
+        _fail_b_after_a(monkeypatch, str(b))
+        store = create_memory_store()
+        output = _TwoRefOutput(
+            a=FileReference(local_path=str(a), storage_path="pinned/a.json"),
+            b=FileReference(local_path=str(b)),
+        )
+
+        with pytest.raises(StorageError, match="upload of b failed"):
+            await persist_file_refs(store, output)
+
+        assert await _stored_keys(store) == ["pinned/a.json", "pinned/a.json.sha256"]
+
+    async def test_delete_failure_does_not_replace_the_persist_error(
+        self, monkeypatch, tmp_path
+    ) -> None:
+        from application_sdk.storage import ops as _ops_mod
+
+        a = tmp_path / "a.json"
+        a.write_bytes(b"rows of a")
+        b = tmp_path / "b.json"
+        b.write_bytes(b"rows of b")
+        _fail_b_after_a(monkeypatch, str(b))
+
+        attempted: list[str] = []
+
+        async def _delete(key, *args, **kwargs):
+            attempted.append(key)
+            raise StorageError("delete denied")
+
+        monkeypatch.setattr(_ops_mod, "delete", _delete)
+        output = _TwoRefOutput(
+            a=FileReference(local_path=str(a)), b=FileReference(local_path=str(b))
+        )
+
+        with pytest.raises(StorageError, match="upload of b failed"):
+            await persist_file_refs(create_memory_store(), output)
+
+        assert len(attempted) == 1 and attempted[0].startswith("file_refs/")

@@ -92,17 +92,22 @@ def warn_deprecated(
     *,
     note: str | None = None,
     stacklevel: int = 2,
-) -> None:
+) -> str:
     """Emit a ``DeprecationWarning`` in the SDK's one notice format.
 
     *stacklevel* means what it means to :func:`warnings.warn` called from the
     same place: the default ``2`` points at the caller of the function that
     calls this.
 
+    Returns:
+        The notice it emitted, for a caller that also logs it.
+
     Raises:
         ValueError: *remove_in* is not a ``major.minor.patch`` version.
     """
-    _emit(deprecation_message(name, replacement, remove_in, note=note), stacklevel + 1)
+    message = deprecation_message(name, replacement, remove_in, note=note)
+    _emit(message, stacklevel + 1)
+    return message
 
 
 def _import_dotted(path: str) -> object:

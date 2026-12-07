@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 from unittest.mock import patch
@@ -47,7 +47,7 @@ def _vuln(vid: str, severity: str = "CRITICAL", pkg: str = "libfoo") -> dict[str
 # that clock for every test and derive expiries from the same instant, so a
 # midnight rollover between the test's "today" and the gate's cannot turn
 # ``_past(1)`` into today (_frozen_clock).
-_NOW = datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc)
+_NOW = datetime(2026, 6, 15, 12, 0, tzinfo=UTC)
 
 
 @pytest.fixture(autouse=True)

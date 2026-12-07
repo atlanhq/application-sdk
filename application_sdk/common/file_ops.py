@@ -2,7 +2,7 @@ import os
 import shutil
 from contextlib import contextmanager
 from pathlib import Path
-from typing import Any, List, Optional, Union
+from typing import Any
 
 from application_sdk.common.path import convert_to_extended_path
 
@@ -15,17 +15,17 @@ class SafeFileOps:
     """Safe file operations with Windows extended-length path support."""
 
     @staticmethod
-    def rename(src: Union[str, Path], dst: Union[str, Path]) -> None:
+    def rename(src: str | Path, dst: str | Path) -> None:
         """Safely rename a file or directory, supporting long paths on Windows."""
         os.rename(convert_to_extended_path(src), convert_to_extended_path(dst))
 
     @staticmethod
-    def remove(path: Union[str, Path]) -> None:
+    def remove(path: str | Path) -> None:
         """Safely remove a file, supporting long paths on Windows."""
         os.remove(convert_to_extended_path(path))
 
     @staticmethod
-    def unlink(path: Union[str, Path], missing_ok: bool = False) -> None:
+    def unlink(path: str | Path, missing_ok: bool = False) -> None:
         """Safely unlink a file, supporting long paths on Windows."""
         try:
             os.unlink(convert_to_extended_path(path))
@@ -34,40 +34,38 @@ class SafeFileOps:
                 raise
 
     @staticmethod
-    def makedirs(
-        name: Union[str, Path], mode: int = 0o777, exist_ok: bool = False
-    ) -> None:
+    def makedirs(name: str | Path, mode: int = 0o777, exist_ok: bool = False) -> None:
         """Safely create directories, supporting long paths on Windows."""
         os.makedirs(convert_to_extended_path(name), mode=mode, exist_ok=exist_ok)
 
     @staticmethod
-    def mkdir(path: Union[str, Path], mode: int = 0o777) -> None:
+    def mkdir(path: str | Path, mode: int = 0o777) -> None:
         """Safely create a directory, supporting long paths on Windows."""
         os.mkdir(convert_to_extended_path(path), mode=mode)
 
     @staticmethod
-    def rmdir(path: Union[str, Path]) -> None:
+    def rmdir(path: str | Path) -> None:
         """Safely remove a directory, supporting long paths on Windows."""
         os.rmdir(convert_to_extended_path(path))
 
     @staticmethod
-    def exists(path: Union[str, Path]) -> bool:
+    def exists(path: str | Path) -> bool:
         """Safely check if a path exists, supporting long paths on Windows."""
         return os.path.exists(convert_to_extended_path(path))
 
     @staticmethod
-    def isfile(path: Union[str, Path]) -> bool:
+    def isfile(path: str | Path) -> bool:
         """Safely check if a path is a file, supporting long paths on Windows."""
         return os.path.isfile(convert_to_extended_path(path))
 
     @staticmethod
-    def isdir(path: Union[str, Path]) -> bool:
+    def isdir(path: str | Path) -> bool:
         """Safely check if a path is a directory, supporting long paths on Windows."""
         return os.path.isdir(convert_to_extended_path(path))
 
     @staticmethod
     def rmtree(
-        path: Union[str, Path],
+        path: str | Path,
         ignore_errors: bool = False,
     ) -> None:
         """Safely remove a directory tree, supporting long paths on Windows."""
@@ -75,8 +73,8 @@ class SafeFileOps:
 
     @staticmethod
     def copy(
-        src: Union[str, Path], dst: Union[str, Path], follow_symlinks: bool = True
-    ) -> Union[str, Path]:
+        src: str | Path, dst: str | Path, follow_symlinks: bool = True
+    ) -> str | Path:
         """Safely copy a file, supporting long paths on Windows."""
         return shutil.copy(
             convert_to_extended_path(src),
@@ -85,21 +83,21 @@ class SafeFileOps:
         )
 
     @staticmethod
-    def move(src: Union[str, Path], dst: Union[str, Path]) -> Union[str, Path]:
+    def move(src: str | Path, dst: str | Path) -> str | Path:
         """Safely move a file or directory, supporting long paths on Windows."""
         return shutil.move(convert_to_extended_path(src), convert_to_extended_path(dst))
 
     @staticmethod
     @contextmanager
     def open(
-        file: Union[str, Path],
+        file: str | Path,
         mode: str = "r",
         buffering: int = -1,
-        encoding: Optional[str] = None,
-        errors: Optional[str] = None,
-        newline: Optional[str] = None,
+        encoding: str | None = None,
+        errors: str | None = None,
+        newline: str | None = None,
         closefd: bool = True,
-        opener: Optional[Any] = None,
+        opener: Any | None = None,
     ):
         """Safely open a file, supporting long paths on Windows.
 
@@ -128,6 +126,6 @@ class SafeFileOps:
             f.close()
 
     @staticmethod
-    def listdir(path: Union[str, Path]) -> List[str]:
+    def listdir(path: str | Path) -> list[str]:
         """Safely list directory contents, supporting long paths on Windows."""
         return os.listdir(convert_to_extended_path(path))

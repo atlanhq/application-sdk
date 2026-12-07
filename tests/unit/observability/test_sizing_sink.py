@@ -68,6 +68,11 @@ def sink(tmp_path):
         data_dir=str(tmp_path),
         file_name=SIZING_FILE_NAME,
     )
+    # The constructor starts the periodic flush on the background loop, whose
+    # first act is ``_flush_buffer()``. On a starved runner that call lands
+    # after a test patches ``_flush_buffer``, and is counted as the test's own.
+    # Stop it, and wait for it, before any test sees the sink.
+    SizingObservabilitySink._stop_class_flushes_for_testing()
     yield s
     sizing_sink._reset_for_testing()
 

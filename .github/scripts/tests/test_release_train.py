@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import dataclasses
 import subprocess
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -268,7 +268,7 @@ class TestFormatBlock:
         at = freeze_clock(
             monkeypatch,
             release_train,
-            datetime(2026, 6, 15, 12, 0, tzinfo=timezone.utc),
+            datetime(2026, 6, 15, 12, 0, tzinfo=UTC),
         )
         block = release_train.format_block("1.2.3", _empty_cats())
         assert f"## [1.2.3] - {at.date().isoformat()}" in block

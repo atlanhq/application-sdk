@@ -40,7 +40,7 @@ tree can.
 
 Usage:
     python .github/scripts/check_ann401_baseline.py                  # check (local)
-    python .github/scripts/check_ann401_baseline.py --base-sha SHA   # check (CI)
+    python .github/scripts/check_ann401_baseline.py --base-sha SHA   # check vs a base (CI: $ANN401_BASELINE_BASE_SHA)
     python .github/scripts/check_ann401_baseline.py --update         # rewrite baseline
 """
 
@@ -48,26 +48,36 @@ from __future__ import annotations
 
 import argparse
 import json
-import shutil
-import subprocess
+import os
 import sys
 import tempfile
 from collections import Counter
+from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import Callable, Mapping, Sequence, cast
+from typing import cast
 
 # Run as a script, so its own directory is sys.path[0] and this resolves. The
-# base-revision git handling is shared so a fix to it (FND-4987: never
-# re-shallow a full clone) reaches both ratchets.
-from check_pyright_baseline import (
+# base-revision git handling and the ruff runner are shared, so a fix to them
+# reaches every baseline gate (FND-5643).
+from _baseline_gate import (
     BaseRevisionError,
-    _fetch_depth,
+    RuffRunError,
+    Runner,
     _git,
+    base_worktree,
+    read_base_baseline,
     renamed_paths,
+    ruff_findings,
+    run_ruff,
 )
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 BASELINE_REL = ".github/scripts/ann401_baseline.json"
+#: Read when ``--base-sha`` is not given, so the pre-commit hook (whose arguments
+#: are fixed) is still held to the base revision's baseline in CI's required
+#: ``Pre-commit Checks`` job. Empty (a push to main, a local run) means no base
+#: comparison.
+BASE_SHA_ENV = "ANN401_BASELINE_BASE_SHA"
 SOURCE_DIR = "application_sdk"
 RULE = "ANN401"
 #: ``--isolated`` reads no config, so the target version is passed explicitly.
@@ -75,8 +85,6 @@ RULE = "ANN401"
 TARGET_VERSION = "py311"
 #: A signature ANN401 must flag twice (parameter and return).
 CANARY = "from typing import Any\n\n\ndef f(x: Any) -> Any:\n    return x\n"
-#: ruff over the package takes a few seconds; a hang must not hold the runner.
-RUFF_TIMEOUT_S = 300
 UPDATE_COMMAND = (
     "uv run --frozen python .github/scripts/check_ann401_baseline.py --update"
 )
@@ -85,16 +93,6 @@ UPDATE_COMMAND = (
 Counts = dict[str, int]
 #: (file, line, column, message) for one finding.
 Violation = tuple[str, int, int, str]
-Runner = Callable[[Sequence[str]], "subprocess.CompletedProcess[str]"]
-
-
-class RuffRunError(RuntimeError):
-    """ruff could not be run, or its output could not be read."""
-
-
-def _ruff_cmd() -> list[str]:
-    exe = shutil.which("ruff")
-    return [exe] if exe else [sys.executable, "-m", "ruff"]
 
 
 def measure(tree: Path = REPO_ROOT) -> tuple[Counts, list[Violation]]:
@@ -102,47 +100,17 @@ def measure(tree: Path = REPO_ROOT) -> tuple[Counts, list[Violation]]:
 
     ``--isolated``: no config file can suppress, exclude or re-scope a finding.
     """
-    try:
-        proc = subprocess.run(
-            [
-                *_ruff_cmd(),
-                "check",
-                "--no-cache",
-                "--exit-zero",
-                "--isolated",
-                "--ignore-noqa",
-                f"--target-version={TARGET_VERSION}",
-                "--output-format=json",
-                f"--select={RULE}",
-                SOURCE_DIR,
-            ],
-            cwd=tree,
-            capture_output=True,
-            text=True,
-            timeout=RUFF_TIMEOUT_S,
-            check=False,
-        )
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise RuffRunError(f"could not run ruff: {exc}") from exc
-    if proc.returncode != 0:
-        raise RuffRunError(f"ruff exited {proc.returncode}: {proc.stderr.strip()}")
-    return parse_report(proc.stdout, tree)
+    stdout = run_ruff(
+        tree, [f"--target-version={TARGET_VERSION}", f"--select={RULE}", SOURCE_DIR]
+    )
+    return parse_report(stdout, tree)
 
 
 def parse_report(stdout: str, tree: Path) -> tuple[Counts, list[Violation]]:
     """ruff's ``--output-format=json`` -> per-file counts and the findings."""
-    try:
-        items = json.loads(stdout)
-    except json.JSONDecodeError as exc:
-        raise RuffRunError(f"ruff did not print JSON: {exc}") from exc
-    if not isinstance(items, list):
-        raise RuffRunError("ruff's JSON report is not a list")
     root = tree.resolve()
     violations: list[Violation] = []
-    for raw in cast("list[object]", items):
-        if not isinstance(raw, dict):
-            raise RuffRunError("ruff's JSON report has a non-object entry")
-        item = cast("dict[str, object]", raw)
+    for item in ruff_findings(stdout):
         if item.get("code") != RULE:
             continue
         location = cast("dict[str, int]", item["location"])
@@ -211,56 +179,14 @@ def raised_since_base(
     ]
 
 
-def read_base_baseline(base_sha: str, git: Runner = _git) -> Counts | None:
-    """The base revision's baseline, or None when the base provably has none.
-
-    Fails closed: a missing commit, a failed fetch or an unreadable tree raises.
-    """
-    if not base_sha:
-        raise BaseRevisionError("--base-sha was given but is empty")
-    if git(["cat-file", "-e", f"{base_sha}^{{commit}}"]).returncode != 0:
-        fetch = git(["fetch", "--no-tags", *_fetch_depth(git), "origin", base_sha])
-        if fetch.returncode != 0:
-            raise BaseRevisionError(
-                f"could not fetch base {base_sha}: {fetch.stderr.strip()}"
-            )
-    if git(["cat-file", "-e", f"{base_sha}^{{commit}}"]).returncode != 0:
-        raise BaseRevisionError(f"base {base_sha} is not a commit in this checkout")
-    listing = git(["ls-tree", "--full-tree", base_sha, "--", BASELINE_REL])
-    if listing.returncode != 0:
-        raise BaseRevisionError(
-            f"could not list {BASELINE_REL} at {base_sha}: {listing.stderr.strip()}"
-        )
-    if not listing.stdout.strip():
-        return None
-    show = git(["show", f"{base_sha}:{BASELINE_REL}"])
-    if show.returncode != 0:
-        raise BaseRevisionError(f"could not read {BASELINE_REL} at {base_sha}")
-    try:
-        return parse_baseline(show.stdout)
-    except ValueError as exc:
-        raise BaseRevisionError(
-            f"{BASELINE_REL} at {base_sha} is not a baseline: {exc}"
-        ) from exc
-
-
 def base_tree_counts(
     base_sha: str,
     git: Runner = _git,
     measure_tree: Callable[[Path], tuple[Counts, list[Violation]]] = measure,
 ) -> Counts:
     """ANN401 on the base revision's own tree, for a base with no baseline."""
-    with tempfile.TemporaryDirectory(prefix="ann401-base-") as tmp:
-        tree = Path(tmp) / "base"
-        add = git(["worktree", "add", "--detach", str(tree), base_sha])
-        if add.returncode != 0:
-            raise BaseRevisionError(
-                f"could not check out base {base_sha}: {add.stderr.strip()}"
-            )
-        try:
-            return measure_tree(tree)[0]
-        finally:
-            git(["worktree", "remove", "--force", str(tree)])
+    with base_worktree(base_sha, git, "ann401-base-") as tree:
+        return measure_tree(tree)[0]
 
 
 def check_base(
@@ -271,7 +197,7 @@ def check_base(
 ) -> bool:
     """Print and return whether the PR's baseline rises above the base's."""
     try:
-        base = read_base_baseline(base_sha, git)
+        base = read_base_baseline(base_sha, BASELINE_REL, parse_baseline, git)
         source = f"the base revision's {BASELINE_REL}"
         if base is None:
             print(
@@ -316,7 +242,10 @@ def main(
     )
     parser.add_argument(
         "--base-sha",
-        help="base revision whose baseline this PR's baseline may not exceed",
+        help=(
+            "base revision whose baseline this PR's baseline may not exceed "
+            f"(default: ${BASE_SHA_ENV}, when set and non-empty)"
+        ),
     )
     args = parser.parse_args(argv)
 
@@ -338,8 +267,11 @@ def main(
 
     baseline = parse_baseline(baseline_path.read_text(encoding="utf-8"))
     failed = False
-    if args.base_sha is not None:
-        failed = check_base(args.base_sha, baseline, git, measure_tree)
+    base_sha: str | None = args.base_sha
+    if base_sha is None:
+        base_sha = os.environ.get(BASE_SHA_ENV) or None
+    if base_sha is not None:
+        failed = check_base(base_sha, baseline, git, measure_tree)
     above, below = compare(baseline, actual)
     print(
         f"{RULE} in {SOURCE_DIR}/: {sum(actual.values())} sites "

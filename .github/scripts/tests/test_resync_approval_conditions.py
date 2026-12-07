@@ -17,6 +17,7 @@ from pathlib import Path
 import pytest
 import renovate_approval_conditions as gate
 import resync_approval_conditions as resync
+from conformance.suite.checks._ast_common._yaml import strip_yaml_comment
 
 REPO = "atlanhq/atlan-example-app"
 HEAD = "h" * 40
@@ -418,6 +419,50 @@ def test_yaml_quoting_alone_is_not_a_lost_setting():
 )
 def test_yaml_quotes_that_change_the_value_still_count_as_lost(old, new):
     assert resync.lost_setting_lines(old + "\n", new + "\n", TESTS_YAML) == [old]
+
+
+# One table for both copies of the YAML comment stripper: the script's port
+# and the conformance package's ``strip_yaml_comment`` it was ported from.
+STRIP_YAML_COMMENT_CASES = [
+    ("plain # c", "plain"),
+    ("plain", "plain"),
+    ("ref@v1#frag", "ref@v1#frag"),
+    ("'a # b' # c", "'a # b'"),
+    ('"a # b" # c', '"a # b"'),
+    ("'it''s # here' # c", "'it''s # here'"),
+    ('"a \\" # b" # c', '"a \\" # b"'),
+    ("Bob's app # note", "Bob's app"),
+    ('echo "step # 1"', 'echo "step'),
+    ("&anc 'q # x' # c", "&anc 'q # x'"),
+    ("!!str 'a # b' # c", "!!str 'a # b'"),
+    ('&anc !!str "q # x" # c', '&anc !!str "q # x"'),
+    ("- 'a # b' # c", "- 'a # b'"),
+    ("['a # b', 'c # d'] # e", "['a # b', 'c # d']"),
+    ('{"key":"a # b"} # c', '{"key":"a # b"}'),
+    ("a:'b # c'", "a:'b"),
+    ("# only a comment", ""),
+]
+
+
+@pytest.mark.parametrize("value, expected", STRIP_YAML_COMMENT_CASES)
+def test_strip_yaml_comment_matches_the_conformance_copy(value: str, expected: str):
+    assert resync._strip_yaml_comment(value) == expected
+    assert strip_yaml_comment(value) == expected
+
+
+@pytest.mark.parametrize(
+    "old, new",
+    [
+        ("key: &anc 'q # x' # c", "key: &anc 'q # y'"),
+        ("key: !!str 'a # b' # c", "key: !!str 'a # z'"),
+    ],
+)
+def test_yaml_anchored_or_tagged_quoted_value_is_kept_whole(old: str, new: str):
+    # A ``#`` inside an anchored or tagged quoted value is text: a change
+    # after it is a changed setting, not a dropped comment.
+    assert resync.lost_setting_lines(old + "\n", new + "\n", TESTS_YAML) == [old]
+    unchanged = old.rsplit(" # c", 1)[0]
+    assert resync.lost_setting_lines(old + "\n", unchanged + "\n", TESTS_YAML) == []
 
 
 def test_yaml_inline_comment_alone_is_not_a_lost_setting():

@@ -264,7 +264,7 @@ class TestActivityExceptionHandlerDeepChain:
             async def deep_fail(self, input: _DeepIn) -> _DeepOut:
                 raise deep_err
 
-            async def run(self, input: _DeepIn) -> _DeepOut:  # type: ignore[override]
+            async def run(self, input: _DeepIn) -> _DeepOut:
                 return await self.deep_fail(input)
 
         task_registry = TaskRegistry.get_instance()
@@ -326,7 +326,7 @@ class TestActivityExceptionHandlerDeepChain:
             async def deep_fail(self, input: _DeepIn) -> _DeepOut:
                 raise deep_err
 
-            async def run(self, input: _DeepIn) -> _DeepOut:  # type: ignore[override]
+            async def run(self, input: _DeepIn) -> _DeepOut:
                 return await self.deep_fail(input)
 
         task_registry = TaskRegistry.get_instance()

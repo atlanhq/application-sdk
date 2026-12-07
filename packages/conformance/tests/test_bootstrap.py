@@ -2425,6 +2425,25 @@ def test_dep_cooldown_workflow_is_retired() -> None:
     assert "dep-cooldown.yml" in RETIRED_WORKFLOWS
 
 
+def test_other_pr_reviewer_workflows_are_retired() -> None:
+    """The connector reviewer is the one reviewer every app runs, so the
+    hand-added mothership, Claude and Codex reviewers are removed on resync."""
+    for name in (
+        "security-review.yml",
+        "security-review-agent.yml",
+        "code-review-agent.yml",
+        "claude-review.yml",
+        "claude-code-review.yml",
+        "codex-review.yml",
+    ):
+        assert name in RETIRED_WORKFLOWS
+    # The connector reviewer's own shim is managed, never retired, and the
+    # general @claude assistant is not a reviewer.
+    assert "connector-reviewer.yaml" in MANAGED_WORKFLOWS
+    assert "connector-reviewer.yaml" not in RETIRED_WORKFLOWS
+    assert "claude.yml" not in RETIRED_WORKFLOWS
+
+
 def test_marketplace_playwright_e2e_shims_are_retired() -> None:
     """The dev-tenant Playwright callers post a permanently pending status and
     no app repo triggers them; the managed tests.yaml e2e tier replaces them."""
@@ -3515,7 +3534,6 @@ def test_every_reusable_input_has_a_slot_or_a_documented_reason() -> None:
         "distinct-id",
         "run-e2e",
         "base-image-ref",
-        "agent-name-override",
         "e2e-clouds",
         "head-sha",
         "pr-number",
@@ -3527,6 +3545,7 @@ def test_every_reusable_input_has_a_slot_or_a_documented_reason() -> None:
         "skip-on-bump-pr",
         # Policy drop, not a slot — see redundant_install_app_to_tenant.
         "install-app-to-tenant",
+        *extract_mod.RETIRED_TESTS_YAML_KEYS,  # ignored; resync drops them
     }
     assert declared - slotted == set(), (
         f"tests-reusable.yaml inputs with no slot in the bootstrap template: "

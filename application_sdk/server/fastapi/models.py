@@ -13,8 +13,9 @@ now takes any pydantic model with a ``key`` field instead
 handler returns).
 """
 
+from collections.abc import Callable, Coroutine
 from enum import Enum
-from typing import Any, Callable, Coroutine, Dict, Optional, Union
+from typing import Any
 
 from pydantic import BaseModel, Field, RootModel
 from typing_extensions import deprecated
@@ -46,8 +47,8 @@ __all__ = [
     "application_sdk.server.fastapi.models.TestAuthRequest is deprecated; use application_sdk.handler.contracts.AuthInput instead "
     "— will be removed in v4.0."
 )
-class TestAuthRequest(RootModel[Dict[str, Any]]):
-    root: Dict[str, Any] = Field(
+class TestAuthRequest(RootModel[dict[str, Any]]):
+    root: dict[str, Any] = Field(
         ..., description="Root JSON object containing database credentials"
     )
 
@@ -75,8 +76,8 @@ class MetadataType(str, Enum):
     "application_sdk.server.fastapi.models.FetchMetadataRequest is deprecated; use application_sdk.handler.contracts.MetadataInput instead "
     "— will be removed in v4.0."
 )
-class FetchMetadataRequest(RootModel[Dict[str, Any]]):
-    root: Dict[str, Any] = Field(
+class FetchMetadataRequest(RootModel[dict[str, Any]]):
+    root: dict[str, Any] = Field(
         ..., description="Root JSON object containing the metadata and credentials"
     )
 
@@ -115,10 +116,10 @@ class PreflightCheckRequest(BaseModel):
         }
     }
 
-    credentials: Dict[str, Any] = Field(
+    credentials: dict[str, Any] = Field(
         ..., description="Required JSON field containing database credentials"
     )
-    metadata: Dict[str, Any] = Field(
+    metadata: dict[str, Any] = Field(
         ...,
         description="Required JSON field containing form data for filtering and configuration",
     )
@@ -144,7 +145,7 @@ class PreflightCheckResponse(BaseModel):
     success: bool = Field(
         ..., description="Indicates if the overall operation was successful"
     )
-    data: Dict[str, Any] = Field(..., description="Response data")
+    data: dict[str, Any] = Field(..., description="Response data")
 
 
 @deprecated(
@@ -152,7 +153,7 @@ class PreflightCheckResponse(BaseModel):
     "(an application_sdk.contracts.base.Input subclass, which the handler's "
     "/workflows/v1 routes accept) — will be removed in v4.0."
 )
-class WorkflowRequest(RootModel[Dict[str, Any]]):
+class WorkflowRequest(RootModel[dict[str, Any]]):
     model_config = {
         "json_schema_extra": {
             "example": {
@@ -175,7 +176,7 @@ class WorkflowRequest(RootModel[Dict[str, Any]]):
         }
     }
 
-    root: Dict[str, Any] = Field(
+    root: dict[str, Any] = Field(
         ..., description="Root JSON object containing workflow configuration"
     )
 
@@ -261,8 +262,8 @@ class EventWorkflowResponse(_WorkflowResponseFields):
     "(an application_sdk.contracts.base.Input subclass, which the handler's "
     "/workflows/v1 routes accept) — will be removed in v4.0."
 )
-class WorkflowConfigRequest(RootModel[Dict[str, Any]]):
-    root: Dict[str, Any] = Field(
+class WorkflowConfigRequest(RootModel[dict[str, Any]]):
+    root: dict[str, Any] = Field(
         ..., description="Root JSON object containing workflow configuration"
     )
 
@@ -296,7 +297,7 @@ class WorkflowConfigResponse(BaseModel):
     message: str = Field(
         ..., description="Message describing the result of the operation"
     )
-    data: Dict[str, Any] = Field(..., description="Workflow configuration")
+    data: dict[str, Any] = Field(..., description="Workflow configuration")
 
 
 @deprecated(
@@ -328,7 +329,7 @@ class ConfigMapResponse(BaseModel):
     message: str = Field(
         ..., description="Message describing the result of the operation"
     )
-    data: Dict[str, Any] = Field(..., description="Configuration map object")
+    data: dict[str, Any] = Field(..., description="Configuration map object")
 
 
 @deprecated(
@@ -389,11 +390,11 @@ class Subscription(BaseModel):
     component_name: str
     topic: str
     route: str
-    handler: Union[
-        Callable[[Any], Any], Callable[[Any], Coroutine[Any, Any, Any]]
-    ]  # Required callback function (sync or async)
-    bulk_config: Optional[BulkConfig] = None
-    dead_letter_topic: Optional[str] = None
+    handler: (
+        Callable[[Any], Any] | Callable[[Any], Coroutine[Any, Any, Any]]
+    )  # Required callback function (sync or async)
+    bulk_config: BulkConfig | None = None
+    dead_letter_topic: str | None = None
 
 
 @deprecated(

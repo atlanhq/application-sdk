@@ -15,14 +15,16 @@ import pytest
 from hypothesis import settings
 from loguru import logger as _loguru_logger
 
+# Re-export shared fixtures so all unit tests can use them without explicit
+# per-file imports (pytest discovers fixtures via the conftest chain).
+from application_sdk._runtime import run_holds
 from application_sdk._runtime.progress import (
     ClosedHold,
     ProgressTracker,
     bind_progress_tracker,
 )
+from application_sdk.app import base as app_base
 
-# Re-export shared fixtures so all unit tests can use them without explicit
-# per-file imports (pytest discovers fixtures via the conftest chain).
 # ``restore_logger_init_flags`` is autouse: the import is what applies it.
 from application_sdk.testing.fixtures import (  # noqa: F401
     clean_app_registry,
@@ -143,6 +145,24 @@ def _no_post_drain_exit_deadline(monkeypatch):
     # A grace declared in the developer's shell would re-derive every shutdown
     # bound a test reads; tests that want one set it themselves.
     monkeypatch.delenv("ATLAN_SHUTDOWN_GRACE_SECONDS", raising=False)
+
+
+@pytest.fixture(autouse=True)
+def _reset_run_tracking() -> Iterator[None]:
+    """Forget, after every unit test, the runs this process tracks.
+
+    Every test that drives the real activity wrapper records its run in
+    ``app.base._runs_on_worker``, and ``run_holds`` keeps a per-run count. Both
+    are process globals, so a run left behind by one test would be released
+    by a later test's worker shutdown: an extra Temporal status call and event
+    loop turns that test never asked for.
+    """
+    yield
+    with app_base._app_state_lock:
+        app_base._runs_on_worker.clear()
+    with run_holds._lock:
+        run_holds._holds.clear()
+        run_holds._generations.clear()
 
 
 @pytest.fixture(autouse=True)

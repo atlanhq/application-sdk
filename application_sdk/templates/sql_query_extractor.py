@@ -103,7 +103,7 @@ class SqlQueryExtractor(BaseMetadataExtractor):
             operation="fetch_queries",
         )
 
-    async def run(self, input: QueryExtractionInput) -> QueryExtractionOutput:  # pyright: ignore[reportIncompatibleMethodOverride]
+    async def run(self, input: QueryExtractionInput) -> QueryExtractionOutput:
         """Orchestrate the full query extraction pipeline.
 
         Default orchestration:

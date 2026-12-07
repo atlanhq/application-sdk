@@ -16,6 +16,12 @@ name: CI script tests
 #     — see docs/standards/ci.md).
 #   * test_composite_action_invokes_this_script_at_a_real_path resolves the
 #     script paths inside .github/actions/*/action.yaml.
+#   * test_module_size.py holds every test root (tests/unit, .github/scripts/tests,
+#     packages/conformance/tests) to the module line limit. It lives here, not
+#     in tests/unit, so a PR touching only one root still runs it (FND-5877).
+#     The module-size job runs it with no bump-version skip;
+#     test_this_guard_runs_on_every_pr fails if this workflow gains a filter
+#     or that job gains an `if:`.
 #
 # A filter would have to enumerate every file those guards inspect and stay in
 # sync with every call site added later — which is precisely the bookkeeping the
@@ -23,27 +29,28 @@ name: CI script tests
 # the change it was written to catch. The suite is a sub-minute pytest run, so
 # running it unconditionally is cheaper than getting that list wrong.
 #
-# Both jobs conclude on every PR (no path filter), so both can be required
-# checks on the `main` ruleset without the always-concluding-gate wrapper that
-# path-filtered ones need (see sdk-gate.yaml). Required contexts (FND-4245):
-#   * "pytest .github/scripts/tests"
-#   * "pyright .github/scripts"
+# Called by sdk-gate.yaml (FND-5739), on every PR to main and every merge-queue
+# entry, with no path filter. The gate's required `SDK Gate` check fails when any of
+# its jobs fails, so the suite blocks a merge without its own ruleset context. It
+# was a standalone `pull_request` workflow until then, and nothing required it
+# (FND-4245 meant to). Its check runs are named
+# "CI script tests / pytest .github/scripts/tests" and
+# "CI script tests / test module size".
 #
-# The pyright job exists because [tool.pyright] excludes .github/**, so the
-# pre-commit pyright hook never sees these scripts. It holds pyright's findings
-# to .github/scripts/pyright_baseline.json, per file and per rule, and fails if
-# a count rises (a new finding) or falls without the baseline being lowered
-# (unlocked slack). See docs/standards/ci.md.
+# The shrink-only baselines (pyright on .github/scripts, ANN401, C901/PLR0915)
+# do not run here. Their pre-commit hooks run in the required `Pre-commit
+# Checks` job (codeql.yaml), which passes each one the PR's base SHA through
+# an env var. This workflow ran a second copy of each until FND-5740;
+# test_check_ann401_baseline.py, test_check_complexity_baseline.py and
+# test_check_pyright_baseline.py fail if a copy comes back.
 
 on:
-  pull_request:
+  # Only through sdk-gate.yaml, whose concurrency group cancels a superseded
+  # PR run. The `github` context (event, head_ref, base SHAs) is the caller's.
+  workflow_call:
 
 permissions:
   contents: read
-
-concurrency:
-  group: scripts-tests-${{ github.ref }}
-  cancel-in-progress: true
 
 jobs:
   pytest:
@@ -61,7 +68,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
 
       # pytest comes from the locked `test` group (a default group, as is
       # `dev`, which carries the conformance workspace package several of these
@@ -71,43 +78,22 @@ jobs:
       - name: Run script tests
         run: uv run --frozen --extra workflows python -m pytest .github/scripts/tests -q
 
-      # `Any` in an application_sdk signature is held to a per-file baseline
-      # that only shrinks (FND-4301). The pre-commit hook checks the counts;
-      # --base-sha also fails a PR that raises the baseline to fit a new one.
-      - name: Check ANN401 against the base revision's baseline
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: uv run --frozen python .github/scripts/check_ann401_baseline.py --base-sha "$BASE_SHA"
-
-      # Over-limit functions (C901 / PLR0915) in application_sdk are named in a
-      # baseline that only shrinks (FND-4266). --base-sha also fails a PR that
-      # adds a function to the baseline instead of splitting it.
-      - name: Check function size against the base revision's baseline
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: uv run --frozen python .github/scripts/check_complexity_baseline.py --base-sha "$BASE_SHA"
-
-  pyright:
-    name: pyright .github/scripts
-    # Same reasoning as the pytest job: a bump-version PR never touches
-    # .github/scripts, and a skip reports as a pass.
-    if: ${{ !startsWith(github.head_ref, 'bump-version') }}
+  # The module-size guard, again, with no bump-version skip (FND-5877). The
+  # pytest job above runs it too, but skips bump-version branches, and nothing
+  # stops such a branch from touching a test root. This job costs one runner
+  # and a sub-second test, so every PR runs the guard.
+  # test_module_size.py::test_this_guard_runs_on_every_pr fails if this job
+  # gains an `if:`.
+  module-size:
+    name: test module size
     runs-on: ubuntu-latest
-    # pyright over .github/scripts takes well under a minute.
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
 
-      # pyright is the exact pin in the locked `dev` group, equal to the
-      # pre-commit hook's rev. `--extra workflows` installs what the scripts
-      # import, so pyright resolves them instead of reporting missing imports.
-      # --base-sha also holds the PR's baseline to the base revision's, so a PR
-      # cannot add a finding and raise the baseline to match in one change.
-      - name: Check pyright findings against the baseline
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-        run: uv run --frozen --extra workflows python .github/scripts/check_pyright_baseline.py --base-sha "$BASE_SHA"
+      - name: Check test module sizes
+        run: uv run --frozen --extra workflows python -m pytest .github/scripts/tests/test_module_size.py -q

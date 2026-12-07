@@ -24,8 +24,8 @@ Safety properties, shared with ``rerun_evicted_tests_run.py``:
   failure) is not this driver's to retry.
 * **One attempt.** A run already on attempt > 1 is left alone.
 
-``GH_TOKEN`` needs ``actions: write`` (``ORG_PAT_GITHUB``), for the reason the
-evicted-run driver documents. Without it the re-run is a logged no-op.
+``GH_TOKEN`` needs ``actions: write`` (the gate job's fleet App repair token),
+for the reason the evicted-run driver documents. Without it the re-run is a logged no-op.
 
 Unit-tested in tests/test_rerun_deferred_gate.py.
 """
@@ -171,7 +171,7 @@ def repair(
     ):
         _warn(
             f"could not re-run run {newest_id}. Re-running needs `actions: write`, "
-            "which only ORG_PAT_GITHUB carries here. Re-run its failed jobs by hand "
+            "which only the fleet App repair token carries here. Re-run its failed jobs by hand "
             "to pick up the e2e verdict."
         )
         return False
@@ -310,7 +310,7 @@ def reconcile(
     if not run(["api", "-X", "POST", f"repos/{repo}/actions/jobs/{job['id']}/rerun"]):
         _warn(
             f"could not re-run the Tests Gate of run {newest['id']}. Re-running needs "
-            "`actions: write` (ORG_PAT_GITHUB). Re-run it by hand to pick up the "
+            "`actions: write` (the fleet App repair token). Re-run it by hand to pick up the "
             "e2e verdict."
         )
         return False

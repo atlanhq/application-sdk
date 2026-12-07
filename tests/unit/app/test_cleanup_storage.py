@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
 from typing import Any
 from unittest import mock
 
@@ -18,12 +17,10 @@ from application_sdk.storage.factory import create_memory_store
 from application_sdk.storage.ops import _put
 
 
-@dataclass
 class _CSInput(Input, allow_unbounded_fields=True):
     value: str = ""
 
 
-@dataclass
 class _CSOutput(Output, allow_unbounded_fields=True):
     result: str = ""
 
@@ -117,15 +114,12 @@ class TestCleanupStorage:
             return_value=_RUN,
         ):
             with mock.patch(
-                "application_sdk.storage.ops._resolve_store", return_value=store
+                "application_sdk.storage._app_tasks.delete", side_effect=_mock_delete
             ):
                 with mock.patch(
-                    "application_sdk.storage.ops.delete", side_effect=_mock_delete
+                    "obstore.list", side_effect=lambda *a, **k: _stream([])
                 ):
-                    with mock.patch(
-                        "obstore.list", side_effect=lambda *a, **k: _stream([])
-                    ):
-                        result = await app.cleanup_storage(StorageCleanupInput())
+                    result = await app.cleanup_storage(StorageCleanupInput())
 
         assert "file_refs/abc123.parquet" in deleted_keys
         assert "file_refs/abc123.parquet.sha256" in deleted_keys
@@ -160,13 +154,51 @@ class TestCleanupStorage:
             return_value=_RUN,
         ):
             with mock.patch(
-                "application_sdk.storage.ops._resolve_store", return_value=store
+                "application_sdk.storage._app_tasks.delete", side_effect=_mock_delete
             ):
-                with mock.patch(
-                    "application_sdk.storage.ops.delete", side_effect=_mock_delete
-                ):
-                    result = await app.cleanup_storage(StorageCleanupInput())
+                result = await app.cleanup_storage(StorageCleanupInput())
 
+        assert result.skipped_count == 1
+        assert result.deleted_count == 0
+
+    async def test_skips_transient_ref_under_connection_current_state(
+        self,
+    ) -> None:
+        """``argo-artifacts/<qn>/current-state`` is the snapshot the next
+        incremental run diffs against: a default-tier (TRANSIENT) ref a task
+        returned from it must survive cleanup."""
+        from unittest.mock import MagicMock
+
+        from application_sdk.app.context import AppContext
+
+        store = MagicMock()
+        app = _make_app()
+        ctx = AppContext(app_name="test", app_version="0.1.0", run_id="r1")
+        ctx._storage = store
+        app._context = ctx
+
+        ref = FileReference(
+            storage_path="argo-artifacts/default/snowflake/123/current-state/table.json"
+        )
+        assert ref.tier == StorageTier.TRANSIENT
+        _seed_tracked_refs([ref])
+
+        deleted_keys: list[str] = []
+
+        async def _mock_delete(key: str, store: Any, normalize: bool = True) -> bool:
+            deleted_keys.append(key)
+            return True
+
+        with mock.patch(
+            "application_sdk.app.base._current_run_key",
+            return_value=_RUN,
+        ):
+            with mock.patch(
+                "application_sdk.storage._app_tasks.delete", side_effect=_mock_delete
+            ):
+                result = await app.cleanup_storage(StorageCleanupInput())
+
+        assert deleted_keys == []
         assert result.skipped_count == 1
         assert result.deleted_count == 0
 
@@ -199,12 +231,9 @@ class TestCleanupStorage:
             return_value=_RUN,
         ):
             with mock.patch(
-                "application_sdk.storage.ops._resolve_store", return_value=store
+                "application_sdk.storage._app_tasks.delete", side_effect=_mock_delete
             ):
-                with mock.patch(
-                    "application_sdk.storage.ops.delete", side_effect=_mock_delete
-                ):
-                    result = await app.cleanup_storage(StorageCleanupInput())
+                result = await app.cleanup_storage(StorageCleanupInput())
 
         assert result.skipped_count == 1
         assert result.deleted_count == 0
@@ -234,12 +263,9 @@ class TestCleanupStorage:
             return_value=_RUN,
         ):
             with mock.patch(
-                "application_sdk.storage.ops._resolve_store", return_value=store
+                "application_sdk.storage._app_tasks.delete", side_effect=_mock_delete
             ):
-                with mock.patch(
-                    "application_sdk.storage.ops.delete", side_effect=_mock_delete
-                ):
-                    result = await app.cleanup_storage(StorageCleanupInput())
+                result = await app.cleanup_storage(StorageCleanupInput())
 
         assert result.skipped_count == 1
         assert result.deleted_count == 0
@@ -273,22 +299,19 @@ class TestCleanupStorage:
             return_value=_RUN,
         ):
             with mock.patch(
-                "application_sdk.storage.ops._resolve_store", return_value=store
+                "application_sdk.storage._app_tasks.delete", side_effect=_mock_delete
             ):
                 with mock.patch(
-                    "application_sdk.storage.ops.delete", side_effect=_mock_delete
+                    "application_sdk.execution.build_output_path",
+                    return_value="artifacts/apps/test/workflows/wf1/run1",
                 ):
                     with mock.patch(
-                        "application_sdk.execution.build_output_path",
-                        return_value="artifacts/apps/test/workflows/wf1/run1",
+                        "obstore.list",
+                        side_effect=lambda *a, **k: _stream([batch_items]),
                     ):
-                        with mock.patch(
-                            "obstore.list",
-                            side_effect=lambda *a, **k: _stream([batch_items]),
-                        ):
-                            result = await app.cleanup_storage(
-                                StorageCleanupInput(include_prefix_cleanup=True)
-                            )
+                        result = await app.cleanup_storage(
+                            StorageCleanupInput(include_prefix_cleanup=True)
+                        )
 
         assert "artifacts/apps/test/workflows/wf1/run1/output.parquet" in deleted_keys
         assert result.deleted_count >= 1
@@ -318,11 +341,8 @@ class TestCleanupStorage:
             "application_sdk.app.base._current_run_key",
             return_value=_RUN,
         ):
-            with mock.patch(
-                "application_sdk.storage.ops._resolve_store", return_value=store
-            ):
-                with mock.patch("obstore.list", side_effect=_tracking_list):
-                    result = await app.cleanup_storage(StorageCleanupInput())
+            with mock.patch("obstore.list", side_effect=_tracking_list):
+                result = await app.cleanup_storage(StorageCleanupInput())
 
         # No list calls for run-scoped prefix when include_prefix_cleanup=False
         assert not any("artifacts/apps/" in c for c in list_calls), (
@@ -366,15 +386,12 @@ class TestCleanupStorage:
             return_value=_RUN,
         ):
             with mock.patch(
-                "application_sdk.storage.ops._resolve_store", return_value=store
+                "application_sdk.storage._app_tasks.delete", side_effect=_flaky_delete
             ):
                 with mock.patch(
-                    "application_sdk.storage.ops.delete", side_effect=_flaky_delete
+                    "obstore.list", side_effect=lambda *a, **k: _stream([])
                 ):
-                    with mock.patch(
-                        "obstore.list", side_effect=lambda *a, **k: _stream([])
-                    ):
-                        result = await app.cleanup_storage(StorageCleanupInput())
+                    result = await app.cleanup_storage(StorageCleanupInput())
 
         # aaa → 2 errors (key + .sha256), bbb → 2 successes
         assert result.error_count == 2
@@ -413,16 +430,13 @@ class TestCleanupStorage:
             return_value=_RUN,
         ):
             with mock.patch(
-                "application_sdk.storage.ops._resolve_store", return_value=store
+                "application_sdk.storage._app_tasks.delete", side_effect=_mock_delete
             ):
                 with mock.patch(
-                    "application_sdk.storage.ops.delete", side_effect=_mock_delete
+                    "obstore.list",
+                    side_effect=lambda *a, **k: _stream([batch_items]),
                 ):
-                    with mock.patch(
-                        "obstore.list",
-                        side_effect=lambda *a, **k: _stream([batch_items]),
-                    ):
-                        result = await app.cleanup_storage(StorageCleanupInput())
+                    result = await app.cleanup_storage(StorageCleanupInput())
 
         assert "file_refs/dir123/part-0.parquet" in deleted_keys
         assert "file_refs/dir123/part-1.parquet" in deleted_keys
@@ -457,8 +471,9 @@ async def _run_cleanup_capturing_deletes(
             "application_sdk.app.base._current_run_key",
             return_value=_RUN,
         ),
-        mock.patch("application_sdk.storage.ops._resolve_store", return_value=store),
-        mock.patch("application_sdk.storage.ops.delete", side_effect=_mock_delete),
+        mock.patch(
+            "application_sdk.storage._app_tasks.delete", side_effect=_mock_delete
+        ),
         mock.patch("obstore.list", side_effect=lambda *a, **k: _stream(listing or [])),
         mock.patch(
             "application_sdk.execution.build_output_path",

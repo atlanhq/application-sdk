@@ -26,10 +26,13 @@ import dataclasses
 import logging
 import os
 import re
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Mapping
+from typing import TYPE_CHECKING
 
+from application_sdk import _deprecation
+from application_sdk.common.logger import lazy_logger
 from application_sdk.storage.errors import (
     StorageBindingBrokenError,
     StorageBindingNotFoundError,
@@ -49,8 +52,6 @@ __all__ = [
     "set_fetched_binding_secrets",
 ]
 
-
-logger = logging.getLogger(__name__)
 
 if TYPE_CHECKING:
     from obstore.store import ObjectStore
@@ -152,18 +153,23 @@ _AZURE_AUTHORITY_HOSTS: dict[str, str] = {
 }
 
 # Lazy logger — deferred to break circular import (observability ↔ storage).
-_logger = None
+_get_logger = lazy_logger(__name__)
 
+#: name -> (replacement, why). ``logger`` was a stdlib logger this module
+#: logged one line through; it now logs through the SDK logger only.
+_DEPRECATED_CONSTANTS: dict[str, tuple[str, str]] = {
+    "logger": (
+        "application_sdk.common.logger.get_logger",
+        "this module no longer logs through a stdlib logger",
+    ),
+}
 
-def _get_logger():
-    global _logger
-    if _logger is None:
-        from application_sdk.observability.logger_adaptor import (  # noqa: PLC0415
-            get_logger,
-        )
-
-        _logger = get_logger(__name__)
-    return _logger
+__getattr__ = _deprecation.deprecated_module_getattr(
+    __name__,
+    _DEPRECATED_CONSTANTS,
+    remove_in="4.0.0",
+    resolve=lambda _name: logging.getLogger(__name__),
+)
 
 
 # ---------------------------------------------------------------------------
@@ -437,8 +443,9 @@ def _build_s3_config(
         credential_provider = make_s3_assume_role_provider(
             role_arn=meta["assumeRoleArn"],
             session_name=_nonempty(meta, "sessionName") or "atlan-application-sdk",
-            # No region: see cloud.py's identical fix — resolved_region is for
-            # the data-plane config, not the STS session.
+            # resolved_region is a fallback STS endpoint, not the session
+            # region: see cloud.py and make_s3_assume_role_provider.
+            fallback_region=resolved_region or None,
             base_access_key=access_key or None,
             base_secret_key=secret_key or None,
             base_session_token=session_token or None,
@@ -796,10 +803,9 @@ def _create_store_core(
         broken_fields = _find_broken_metadata_fields(raw_metadata, effective_secrets)
         if broken_fields:
             raise StorageBindingBrokenError(
-                "Dapr component '%s' has unresolvable metadata "
+                f"Dapr component '{name}' has unresolvable metadata "
                 "(template placeholders, or secretKeyRef entries absent from "
-                "both the fetched secret store and the environment): %s"
-                % (name, ", ".join(broken_fields)),
+                f"both the fetched secret store and the environment): {', '.join(broken_fields)}",
                 binding_name=name,
                 broken_fields=broken_fields,
             )
@@ -809,7 +815,7 @@ def _create_store_core(
     # Never log the resolved endpoint/accountName: on the secure k8s path that
     # value comes from the secret store and would leak to INFO logs.
     endpoint = meta.get("endpoint", meta.get("accountName", ""))
-    logger.info(
+    _get_logger().info(
         "create_store_from_binding: name=%r type=%r store_kind=%r endpoint_configured=%s",
         name,
         binding_type,

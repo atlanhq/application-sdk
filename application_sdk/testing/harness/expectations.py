@@ -113,7 +113,7 @@ class Unreadable:
 
 
 #: One per-type count, or the fact that it could not be read.
-CountRead: TypeAlias = Union[int, Unreadable]
+CountRead: TypeAlias = int | Unreadable
 
 
 @dataclass(frozen=True, slots=True)
@@ -165,7 +165,7 @@ def sampled_qualified_names(sample: Sequence[str | LocatedName]) -> list[str]:
 #: One per-type sample of qualified names, or the fact that it could not be
 #: read. ``Sequence`` rather than ``list`` so a caller may pass a tuple. A bare
 #: ``str`` is a name with no ancestors read.
-SampleRead: TypeAlias = Union[Sequence[Union[str, LocatedName]], Unreadable]
+SampleRead: TypeAlias = Sequence[str | LocatedName] | Unreadable
 
 
 # ---------------------------------------------------------------------------
@@ -228,7 +228,7 @@ class AssetAttributes:
 
 #: One per-type sample of asset attributes, or the fact that it could not be
 #: read. Same shape and same reason as :data:`SampleRead`.
-AttributeSampleRead: TypeAlias = Union[Sequence[AssetAttributes], Unreadable]
+AttributeSampleRead: TypeAlias = Sequence[AssetAttributes] | Unreadable
 
 
 # ---------------------------------------------------------------------------
@@ -276,7 +276,7 @@ class LineageEdgeCounts:
 
 
 #: The lineage-edge read, or the fact that it could not be taken.
-LineageEdgeRead: TypeAlias = Union[LineageEdgeCounts, Unreadable]
+LineageEdgeRead: TypeAlias = LineageEdgeCounts | Unreadable
 
 
 @dataclass(frozen=True, slots=True, kw_only=True)

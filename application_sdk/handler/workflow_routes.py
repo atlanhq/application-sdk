@@ -41,6 +41,7 @@ from application_sdk.common.dispatch import (
     canonical_workflow_type,
     resolve_dispatch_workflow_id,
 )
+from application_sdk.common.errors import InvalidWorkflowIdError
 from application_sdk.handler.request_contract import (
     RequestContractError,
     read_json_object,
@@ -325,6 +326,10 @@ def _resolve_app_entrypoint(
 # ---------------------------------------------------------------------------
 
 
+_ABSENT_WORKFLOW_ID = object()
+"""Sentinel: the ``/start`` body has no ``workflow_id`` key (unlike ``null``)."""
+
+
 class _StartRequest(NamedTuple):
     """A ``/start`` body resolved to its entry point and validated input."""
 
@@ -356,7 +361,17 @@ async def _parse_start_request(
         raise HTTPException(status_code=503, detail="App class not provided.")
 
     body = await read_json_object(request)
-    explicit_workflow_id: str | None = body.pop("workflow_id", None)
+    # The workflow ID identifies the run, so a supplied value that is not a
+    # string (null, 0, false included) is a 400, never read as "mint one".
+    # Only a missing key is absent; the resolver checks the string's segments.
+    raw_workflow_id: object = body.pop("workflow_id", _ABSENT_WORKFLOW_ID)
+    explicit_workflow_id: str | None
+    if raw_workflow_id is _ABSENT_WORKFLOW_ID:
+        explicit_workflow_id = None
+    elif isinstance(raw_workflow_id, str):
+        explicit_workflow_id = raw_workflow_id
+    else:
+        raise InvalidWorkflowIdError()
     # ?entrypoint= query param is the canonical selector; fall back to the
     # legacy body field 'workflow_type' for backward compatibility.
     entrypoint_param: str | None = request.query_params.get("entrypoint")
@@ -486,18 +501,30 @@ async def _start_workflow(
         parsed = await _parse_start_request(
             request, app_name, source.workflow_config, source.normalize
         )
-        workflow_id = parsed.explicit_workflow_id or workflow_id
-        client = await source.temporal_client()
         # workflow_id is resolved and stamped by the shared dispatch helper,
         # the same one the executor backend uses, so the two dispatch paths
         # cannot drift. The caller's value (popped from the body before
-        # validation) is used only when provided.
+        # validation) is used only when provided. Resolved before the
+        # Temporal client is touched, so a refused ID is a 400 whether or not
+        # Temporal is reachable.
         workflow_id = resolve_dispatch_workflow_id(
             parsed.input_data,
             app_name,
-            explicit_workflow_id=parsed.explicit_workflow_id or "",
+            # Only an omitted ID maps to "": any supplied value, falsey or
+            # not, reaches the resolver's check.
+            explicit_workflow_id=(
+                ""
+                if parsed.explicit_workflow_id is None
+                else parsed.explicit_workflow_id
+            ),
         )
+        client = await source.temporal_client()
         return await _dispatch_start(source, client, parsed, workflow_id)
+    except InvalidWorkflowIdError as e:
+        # The caller's ID would resolve the run's paths out of its own tree.
+        # The detail is the error's fixed message; the value is not echoed.
+        # Not logged, like the other caller-error 400s on this route.
+        raise HTTPException(status_code=400, detail=e.message) from None
     except (HTTPException, RequestContractError):
         # A body that does not fit the entry point's input contract escapes
         # as RequestContractError, which the app-level handler answers as a

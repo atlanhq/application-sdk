@@ -1,6 +1,6 @@
 [project]
 name = "atlan-application-sdk"
-version = "3.60.0"
+version = "3.63.1"
 description = "Atlan Application SDK is a Python library for developing applications on the Atlan Platform"
 license = "Apache-2.0"
 authors = [
@@ -21,13 +21,16 @@ classifiers = [
 ]
 keywords = ["atlan", "sdk", "platform", "app", "development"]
 dependencies = [
-    "atlan-application-sdk-api==3.60.0",
+    "atlan-application-sdk-api==3.63.1",
     # The OTLP gRPC exporters only, not the opentelemetry-exporter-otlp meta
     # package: that also pulls the HTTP exporter, which nothing imports.
     "opentelemetry-exporter-otlp-proto-grpc>=1.45.0,<2.0.0",
     # Imported directly (opentelemetry.sdk / .trace / .metrics / ._logs), so
     # declared directly rather than left to arrive through the exporter.
-    "opentelemetry-api>=1.45.0,<2.0.0",
+    # Capped below 1.46: its get_logger() breaks FastAPI 0.165's native
+    # telemetry, so every request answers 500 (FND-5913). Lift with a
+    # compatible FastAPI or opentelemetry release.
+    "opentelemetry-api>=1.45.0,<1.46.0",
     "opentelemetry-sdk>=1.45.0,<2.0.0",
     "opentelemetry-exporter-prometheus>=0.66b0,<0.67",
     "opentelemetry-instrumentation-fastapi>=0.66b0,<0.67",
@@ -39,15 +42,15 @@ dependencies = [
     # was never imported and shipped in every connector image.
     "fastapi>=0.165.0,<0.166.0",
     "uvicorn[standard]>=0.30.0,<1.0.0",
-    "pyatlan>=11.9.0,<12",  # floor carries authlib~=1.9.1 (CVE-2026-96760) to consumers
-    "httpx>=0.27.0,<0.29.0",
-    "httpx-retries>=0.6.0,<0.7.0",
+    "pyatlan>=11.10.0,<12",  # floor carries authlib~=1.9.1 (CVE-2026-96760) to consumers
+    "httpx>=0.29.0,<1",
+    "httpx-retries>=0.6.0,<1",
     # Published floor (not just [tool.uv] constraint-dependencies, which only
     # pins this repo's own lock) so connector apps inherit it on SDK upgrade.
     "certifi>=2026.10.19",  # GHSA-6q48-6c7w-9gw2
     # Arrives via pyatlan (~=1.9.1 on Python >=3.10). Published as well so the
     # api wheel's pyatlan extra can carry the same pin (test_api_distribution).
-    "authlib>=1.9.9,<2",  # CVE-2026-96760; GHSA-9qr6-8289-9j56, GHSA-f3fg-34g9-v7jx, GHSA-gp2m-377p-m4j3; GHSA-f7j6-p4qx-gq99; GHSA-cg3f-7pqx-v33v
+    "authlib>=1.9.11,<2",  # CVE-2026-96760; GHSA-9qr6-8289-9j56, GHSA-f3fg-34g9-v7jx, GHSA-gp2m-377p-m4j3; GHSA-f7j6-p4qx-gq99; GHSA-cg3f-7pqx-v33v; GHSA-2c3j-qwxw-7hg9, GHSA-7j7q-pr24-2r3f, GHSA-j9px-qhmf-w8c3, GHSA-vg67-6p2g-mfhc
     # Transitive runtime deps, published for the same reason as certifi:
     # protobuf arrives via temporalio / opentelemetry-proto, pyjwt via
     # azure-identity -> msal.
@@ -167,7 +170,11 @@ distributed_lock = [
     "redis[hiredis]>=5.2.0,<9.0.0",
 ]
 mcp = [
-    "fastmcp>=3.2.0,<4.0.0",
+    # The <5 cap is a review gate, not a pin: a fastmcp major changes what apps
+    # using [mcp] serve, so Renovate raises it as a reviewed major PR. That PR
+    # can pass checks/dep-cooldown because renovate-lock-cooldown.yaml bounds
+    # its relock (FND-5472); before that, the 3.x cap sat 83 days unliftable.
+    "fastmcp>=4.2.3,<5.0.0",
     # Published CVE floor: arrives via fastmcp -> pydantic[email] ->
     # email-validator. Not core: the SDK never imports it, and only this extra
     # installs it.
@@ -175,7 +182,7 @@ mcp = [
 ]
 tests = [
     "pandera[io]>=0.36.0,<0.37.0",
-    "httpx>=0.27.0,<0.29.0",
+    "httpx>=0.29.0,<1",
     # starlette's TestClient (fastapi.testclient) transport. Apps' tests got it
     # through fastapi[standard]; without it TestClient falls back to httpx with
     # a deprecation warning, which fails a suite run with `-W error`.
@@ -297,8 +304,11 @@ start-dapr = """python -c "import subprocess, sys; from application_sdk.dev._dap
 # before running the task.
 
 start-temporal = "temporal server start-dev --db-filename ./temporal.db"
-# Export Dapr ports before backgrounding so `uv run main.py` (run separately)
-# sees them. Without this, devs must manually `export DAPR_HTTP_PORT=3500`.
+# SDK-repo convenience only: apps do not get these tasks. The `export` below
+# lives in poe's child shell and never reaches a later `uv run` in yours, so
+# an app run against this sidecar still needs DAPR_HTTP_PORT=3500 and
+# DAPR_GRPC_PORT=50001 in its own environment. App authors follow
+# docs/guides/getting-started.md (run_dev_combined, or daprd directly).
 start-deps.shell = "export DAPR_HTTP_PORT=3500 DAPR_GRPC_PORT=50001 && poe start-dapr & poe start-temporal &"
 stop-deps.shell = "lsof -ti:3000,3500,7233,8233,50001 | xargs kill -9 2>/dev/null || true"
 # Temporal and Dapr are provisioned in-process by the integration suite's
@@ -310,6 +320,9 @@ test-integration = "pytest tests/integration/ -m integration -v --timeout=120"
 # only as a 64 MiB nightly smoke (schedule.yaml); volume runs are manual.
 # Size via ATLAN_LOAD_TEST_SIZE_MIB (default 1024; 51200 = 50 GiB). See tests/load/README.md.
 load-test-storage = "pytest tests/load -m load -v -s --timeout=0"
+# Must-kill mutations of runtime-critical seams (FND-5484); CI runs it nightly
+# (schedule.yaml). Extra args pass through: `--only <id>`, `--list`.
+mutation-smoke = "python .github/scripts/mutation_smoke.py"
 # Re-render the golden fixtures built from a toolkit contract; the freshness
 # test fails with this command when the checked-in copy is stale (FND-4680).
 regen-test-fixtures = "python -m tests.regen_fixtures"
@@ -388,7 +401,9 @@ exclude = [
     "application_sdk/_runtime/cgroup.py",
     "application_sdk/_runtime/offload.py",
     "application_sdk/_runtime/progress.py",
+    "application_sdk/_runtime/run_holds.py",
     "application_sdk/_storage_classify.py",
+    "application_sdk/_storage_keys.py",
     "application_sdk/clients/__init__.py",
     "application_sdk/clients/_interface.py",
     "application_sdk/clients/_sql_failure_classifier.py",
@@ -418,11 +433,9 @@ exclude = [
     "application_sdk/common/ssl_utils.py",
     "application_sdk/common/task_queue.py",
     "application_sdk/common/types.py",
-    "application_sdk/common/utils.py",
     "application_sdk/constants.py",
     "application_sdk/contracts/__init__.py",
     "application_sdk/contracts/base.py",
-    "application_sdk/contracts/events.py",
     "application_sdk/contracts/types.py",
     "application_sdk/contracts/types_errors.py",
     "application_sdk/credentials/__init__.py",
@@ -454,9 +467,6 @@ exclude = [
     "application_sdk/handler/request_contract.py",
     "application_sdk/handler/routes.py",
     "application_sdk/handler/service_errors.py",
-    "application_sdk/server/__init__.py",
-    "application_sdk/server/fastapi/__init__.py",
-    "application_sdk/server/fastapi/models.py",
     "application_sdk/storage/__init__.py",
     "application_sdk/storage/_budget.py",
     "application_sdk/storage/_classify.py",
@@ -466,6 +476,7 @@ exclude = [
     "application_sdk/storage/_ops_listing.py",
     "application_sdk/storage/_ops_seam.py",
     "application_sdk/storage/_ops_stream.py",
+    "application_sdk/storage/_positional.py",
     "application_sdk/storage/_settings.py",
     "application_sdk/storage/_telemetry.py",
     "application_sdk/storage/chunked.py",
@@ -531,11 +542,23 @@ pythonpath = ["."]
 # `load`; each `xdist_group` runs on a single worker. "procpool" marks the tests
 # that spawn run_fault_isolated's process-pool children, so one worker owns them
 # instead of every worker spawning its own and starving timing-sensitive tests
-# of CPU (FND-4237). Inert without -n.
+# of CPU (FND-4237). Inert without -n. pytest 9.2 breaks the grouping with
+# pytest-xdist 3.8, hence the `pytest<9.2` constraint under [tool.uv]; the
+# guard is tests/unit/test_xdist_loadgroup.py (FND-5243).
+# --max-worker-restart=0: a crashed worker ends the run instead of being
+# replaced. pytest-xdist 3.8.0's loadgroup scheduler requeues every work unit
+# the dead worker ever held, finished ones included, and hands one to the
+# replacement as an empty batch; no worker then reports again and the run
+# idles until the job's timeout, as `cancelled`, naming no test. A per-test
+# --timeout-method=thread timeout is a worker crash too, so it hung the same
+# way. Stopping instead fails in seconds with "worker 'gwN' crashed while
+# running '<test>'". Fixed upstream (pytest-dev/pytest-xdist#1323, #1327) but
+# not released after 3.8.0; drop this with a release that has the fix. The
+# guard is tests/unit/test_xdist_loadgroup.py (FND-5898).
 # --strict-markers: an unregistered mark is a collection error, so a typo such
 # as `@pytest.mark.integraton` cannot slip past the -m filter and run a
 # Temporal-bound test in the unit legs. Register new marks in `markers` below.
-addopts = "-m 'not integration and not e2e and not s3_integration and not azure_integration and not gcs_integration and not storage_emulator and not load and not perf' --dist loadgroup --strict-markers"
+addopts = "-m 'not integration and not e2e and not s3_integration and not azure_integration and not gcs_integration and not storage_emulator and not load and not perf' --dist loadgroup --max-worker-restart=0 --strict-markers"
 # A DeprecationWarning attributed to an application_sdk module (the usual
 # stacklevel=2 attribution when SDK code calls a deprecated third-party or
 # stdlib API) fails the test, so a deprecation lands on the PR that reaches it,
@@ -673,7 +696,12 @@ extend-select = [
     "DTZ",     # naive datetime: now()/fromtimestamp()/strptime() without a tz read host-local time (FND-5226)
     "B017",    # `pytest.raises(Exception)`: passes whatever went wrong (FND-5483)
     "PT011",   # `pytest.raises(ValueError)` etc. with no `match=`: passes on the wrong ValueError (FND-5483)
+    "UP",      # pyupgrade: syntax older than requires-python (`Optional`, `typing.List`, `%`-format, ...) (FND-5249)
+    "B006",    # mutable argument default: one dict shared by every call that takes the default (FND-5249)
 ]
+# UP042 (`class X(str, Enum)` -> `StrEnum`) changes what str() and format()
+# return for a member, and those strings reach the wire. Not a syntax upgrade.
+ignore = ["UP042"]
 # ANN401 (`typing.Any` in a signature) is deliberately NOT selected here: ~490
 # existing sites would make every run red. .github/scripts/check_ann401_baseline.py
 # holds application_sdk/ to .github/scripts/ann401_baseline.json, per file, and
@@ -706,6 +734,9 @@ extend-select = [
 # for PLC0415) made F841 stricter on tuple unpacking and codemod tests
 # routinely capture-and-discard return values for assertion staging.
 "tests/**" = ["G004", "PLC0415", "F841"]
+# canonical_type_str is tested against every spelling an app can write, the
+# `typing` aliases included; rewriting them would test the PEP 604/585 forms twice.
+"tests/unit/contracts/test_compat.py" = ["UP006", "UP007", "UP035", "UP045"]
 "tools/**" = ["T201", "PLC0415"]
 "application_sdk/tools/**" = ["T201", "PLC0415"]
 "contract-toolkit/scripts/**" = ["T201", "PLC0415"]
@@ -755,7 +786,6 @@ extend-select = [
 ".github/scripts/git_auth.py" = ["RUF100"]
 ".github/scripts/lens/__main__.py" = ["RUF100"]
 ".github/scripts/lens/github.py" = ["RUF100"]
-".github/scripts/lens/llm.py" = ["RUF100"]
 ".github/scripts/lens/review.py" = ["RUF100"]
 ".github/scripts/poll_check_runs_gate.py" = ["RUF100"]
 ".github/scripts/poll_dispatched_run.py" = ["RUF100"]
@@ -824,7 +854,6 @@ extend-select = [
 ".github/scripts/tests/test_import_smoke.py" = ["RUF100"]
 ".github/scripts/tests/test_install_apt_packages.py" = ["RUF100"]
 ".github/scripts/tests/test_label_trigger_gates.py" = ["RUF100"]
-".github/scripts/tests/test_lens.py" = ["RUF100"]
 ".github/scripts/tests/test_main_push_build_gate.py" = ["RUF100"]
 ".github/scripts/tests/test_marketplace_publish_body.py" = ["RUF100"]
 ".github/scripts/tests/test_no_bot_pr_labels.py" = ["RUF100"]
@@ -847,7 +876,6 @@ extend-select = [
 ".github/scripts/tests/test_renovate_artifact_gate.py" = ["RUF100"]
 ".github/scripts/tests/test_renovate_auto_approve_fanin.py" = ["RUF100"]
 ".github/scripts/tests/test_renovate_concurrency.py" = ["RUF100"]
-".github/scripts/tests/test_renovate_dashboard_stage.py" = ["RUF100"]
 ".github/scripts/tests/test_renovate_fleet_scan.py" = ["RUF100"]
 ".github/scripts/tests/test_renovate_reap_refused_locks.py" = ["RUF100"]
 ".github/scripts/tests/test_renovate_rearm_automerge.py" = ["RUF100"]
@@ -902,14 +930,14 @@ extend-select = [
 "tests/unit/errors/test_app_subclassing.py" = ["BLE001"]
 "tests/unit/errors/test_back_compat.py" = ["BLE001"]
 "tests/unit/errors/test_http.py" = ["BLE001"]
-"tests/unit/execution/test_preflight_gate_classification.py" = ["BLE001"]
+"tests/unit/execution/test_preflight_gate_classification_budget.py" = ["BLE001"]
 "tests/unit/execution/test_progress_telemetry_exposition.py" = ["BLE001"]
 "tests/unit/execution/test_stall_failure.py" = ["RUF100"]
 "tests/unit/execution/test_worker.py" = ["RUF100"]
 "tests/unit/handler/test_import_boundary.py" = ["RUF100"]
 "tests/unit/infrastructure/test_pubsub.py" = ["RUF100"]
 "tests/unit/observability/test_background_loop.py" = ["RUF100"]
-"tests/unit/observability/test_logger_adaptor.py" = ["BLE001"]
+"tests/unit/observability/test_logger_adaptor_otlp.py" = ["BLE001"]
 "tests/unit/observability/test_objectstore_metric_exporter.py" = ["BLE001", "RUF100"]
 "tests/unit/observability/test_observability_cleanup.py" = ["RUF100"]
 "tests/unit/observability/test_prometheus_enrichment.py" = ["BLE001"]
@@ -941,12 +969,20 @@ default-groups = ["dev", "test"]
 constraint-dependencies = [
     "python-multipart>=0.0.26",  # CVE-2026-24486, CVE-2026-40347
     "protobuf>=6.33.5",          # CVE-2026-0994
-    "authlib>=1.9.9",  # CVE-2026-96760 (signature bypass), CVE-2026-28802, GHSA-jj8c-mmj3-mmgv, GHSA-9qr6-8289-9j56, GHSA-f3fg-34g9-v7jx, GHSA-gp2m-377p-m4j3, GHSA-f7j6-p4qx-gq99, GHSA-cg3f-7pqx-v33v
+    "authlib>=1.9.11",  # CVE-2026-96760 (signature bypass), CVE-2026-28802, GHSA-jj8c-mmj3-mmgv, GHSA-9qr6-8289-9j56, GHSA-f3fg-34g9-v7jx, GHSA-gp2m-377p-m4j3, GHSA-f7j6-p4qx-gq99, GHSA-cg3f-7pqx-v33v, GHSA-2c3j-qwxw-7hg9, GHSA-7j7q-pr24-2r3f, GHSA-j9px-qhmf-w8c3, GHSA-vg67-6p2g-mfhc
     "pyjwt>=2.12.0",             # CVE-2026-32597
     "python-dotenv>=1.2.2",      # CVE-2026-28684 (symlink file overwrite)
     "certifi>=2026.10.19",  # GHSA-6q48-6c7w-9gw2
     "filelock>=4.2.1",           # ReadWriteLock SQLite symlink/journal overwrite (dev/test only)
     "dnspython>=2.9.2",          # CVE-2026-128089
+    # Not a CVE floor. pytest 9.2 ignores the `_nodeid` rewrite pytest-xdist
+    # 3.8 uses to tag `xdist_group` tests, so `--dist loadgroup` silently runs
+    # like `load` and the procpool group spreads over every worker (FND-5243).
+    # Lift once a pytest-xdist release after 3.8.0 ships the fix
+    # (pytest-dev/pytest-xdist#1388); tests/unit/test_xdist_loadgroup.py goes
+    # red if grouping breaks. A lock-only constraint: the published `tests`
+    # extra keeps `pytest<10` for consumer apps.
+    "pytest<9.2",
 ]
 
 # packages/conformance is a workspace member, so this uv.lock is the only lock

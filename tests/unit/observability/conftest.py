@@ -26,3 +26,16 @@ def non_utc_host(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     finally:
         monkeypatch.undo()
         time.tzset()
+
+
+@pytest.fixture
+def logger_adapter():
+    """Fixture for non-hypothesis tests (the ``test_logger_adaptor*.py`` modules)."""
+    # Imported here so collecting the other observability tests does not
+    # import the logger adaptor.
+    from tests.unit.observability._logger_adaptor_support import (
+        create_logger_adapter,
+    )
+
+    with create_logger_adapter() as adapter:
+        yield adapter

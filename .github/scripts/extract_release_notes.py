@@ -30,7 +30,7 @@ def extract_release_notes(version, changelog_file="CHANGELOG.md"):
     version has two headings, the first (newest) one wins;
     ``lint_changelog.py`` stops the release workflow from writing a second.
     """
-    with open(changelog_file, "r", encoding="utf-8") as f:
+    with open(changelog_file, encoding="utf-8") as f:
         content = f.read()
 
     section = find_section(content, version)

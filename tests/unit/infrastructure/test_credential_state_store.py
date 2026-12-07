@@ -57,19 +57,19 @@ class TestDaprRequiredStartup:
             await _create_infrastructure()
         assert exc_info.value.code == "DEPENDENCY_UNAVAILABLE_DAPR_SIDECAR"
 
-    async def test_error_message_includes_poe_command(self, monkeypatch):
-        """Error message tells developer how to fix it."""
+    async def test_error_message_names_the_local_dev_recipe(self, monkeypatch):
+        """Error message tells developer how to fix it, with tools an app has."""
         from application_sdk.main_errors import DaprNotDetectedError
 
         monkeypatch.delenv("DAPR_HTTP_PORT", raising=False)
 
         from application_sdk.infrastructure._bootstrap import _create_infrastructure
 
-        try:
+        with pytest.raises(DaprNotDetectedError) as exc_info:
             await _create_infrastructure()
-        except DaprNotDetectedError as e:
-            assert "poe start-deps" in e.message
-            assert "DAPR_HTTP_PORT" in e.message
+        assert "run_dev_combined" in exc_info.value.message
+        assert "DAPR_HTTP_PORT" in exc_info.value.message
+        assert "start-deps" not in exc_info.value.message
 
 
 class TestMockPubSubSelfContained:

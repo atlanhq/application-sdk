@@ -83,7 +83,7 @@ on:
         description: "Marketplace API base URL (Heracles gateway)"
         required: false
         type: string
-        default: "https://home.atlan.com"
+        default: "https://marketplace-partner.atlan.com"
       release_tag:
         description: "Git tag of the release (e.g. v1.2.3) — when set, pushes a version-tag ladder to GHCR in addition to the standard branch tags. Pass github.event.release.tag_name for release events."
         required: false
@@ -150,6 +150,9 @@ on:
       APP_PUBLISH_TOKEN:
         required: false
         description: "API token for marketplace publish — required when publish=true"
+      TWINGATE_SHARED_KEY:
+        required: false
+        description: "Twingate service-account key (org secret, via `secrets: inherit`). The publish job always dials Twingate with it, so the marketplace call leaves from the VPN egress Cloudflare admits. Effectively required when publish=true: an unset key fails the publish job before the POST."
       SLACK_LEAK_SCAN_WEBHOOK:
         required: false
         description: "Slack incoming-webhook URL (hooks.slack.com) for credential-leak (creds-into-logs) WARNINGS. Org-level secret, passed via `secrets: inherit` — same convention as SLACK_DEP_COOLDOWN_WEBHOOK. Warnings are non-blocking; when unset the Slack ping is skipped. Never receives secret values — only file:line locations."
@@ -448,7 +451,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
 
       # Before `uv sync`: a dependency that builds a native extension (hive's
       # pykerberos needs libkrb5-dev) cannot install without its headers, and
@@ -591,7 +594,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
 
       # ── 1. v3 shape ─────────────────────────────────────────────────────────
       # check_migration is stdlib only, so it runs on the runner's python3
@@ -776,6 +779,8 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: application-sdk
+          # only the sparse checkout of application-sdk's .github/scripts below
+          permission-contents: read
 
       - name: Checkout SDK gate assets
         # Pull only the vendored scanner + ruleset from the SDK at main, so the
@@ -996,6 +1001,10 @@ jobs:
         id: base_redirect
         if: ${{ inputs.use_ghcr_base }}
         env:
+          # PAT, not github.token (FND-5623): resolves the SDK base image's
+          # digest from its org-level GHCR package (app-runtime-base), which
+          # github.token and the fleet App (repo-level Packages only) cannot
+          # reach.
           GHCR_TOKEN: ${{ secrets.ORG_PAT_GITHUB }}
           GHCR_USER: ${{ github.actor }}
         run: |
@@ -1057,6 +1066,10 @@ jobs:
           REPO: ${{ github.event.repository.name }}
           RELEASE_TAG: ${{ inputs.release_tag }}
           GHCR_USER: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): reads the release-candidate tags
+          # of this app's org-level GHCR package, which is PAT-published and not
+          # readable by github.token or the fleet App (repo-level Packages
+          # only).
           GHCR_TOKEN: ${{ secrets.ORG_PAT_GITHUB }}
         run: python3 .sdk-entrypoint/.github/scripts/release_candidate.py lookup
 
@@ -1099,6 +1112,9 @@ jobs:
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): connector images are org-level
+          # GHCR packages, several PAT-published, that the run's github.token
+          # and the fleet App (repo-level Packages only) cannot write.
           password: ${{ secrets.ORG_PAT_GITHUB }}
 
       - name: Bake build identity into the image
@@ -1248,13 +1264,16 @@ jobs:
 
       - name: Install Cosign
         if: needs.prepare.outputs.enable_sdr == 'true'
-        uses: sigstore/cosign-installer@756fe2d284c7292c4e9b62c8a28f1e5629c59532 # v4.1.3
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
 
       - name: Log in to GHCR
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): connector images are org-level
+          # GHCR packages, several PAT-published, that the run's github.token
+          # and the fleet App (repo-level Packages only) cannot write.
           password: ${{ secrets.ORG_PAT_GITHUB }}
 
       - name: Log in to Docker Hub
@@ -1306,6 +1325,9 @@ jobs:
             ${{ needs.prepare.outputs.ghcr_branch_tag }}
             ${{ needs.prepare.outputs.release_tags }}
           GHCR_USER: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): connector images are org-level
+          # GHCR packages, several PAT-published, that the run's github.token
+          # and the fleet App (repo-level Packages only) cannot write.
           GHCR_TOKEN: ${{ secrets.ORG_PAT_GITHUB }}
         run: python3 .sdk-entrypoint/.github/scripts/release_candidate.py promote
 
@@ -1318,6 +1340,9 @@ jobs:
         env:
           IMAGE: ${{ needs.prepare.outputs.ghcr_image }}
           GHCR_USER: ${{ github.actor }}
+          # PAT, not github.token (FND-5623): connector images are org-level
+          # GHCR packages, several PAT-published, that the run's github.token
+          # and the fleet App (repo-level Packages only) cannot write.
           GHCR_TOKEN: ${{ secrets.ORG_PAT_GITHUB }}
         run: python3 .sdk-entrypoint/.github/scripts/release_candidate.py pin
 
@@ -1449,6 +1474,8 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: atlan-apps-deployment
+          # peter-evans/repository-dispatch: POST repos/{r}/dispatches
+          permission-contents: write
 
       - name: Repository Dispatch
         uses: peter-evans/repository-dispatch@28959ce8df70de7be546dd1250a005dd32156697 # v4.0.1
@@ -1467,7 +1494,9 @@ jobs:
     name: Publish to Marketplace
     needs: [prepare, merge, security-scan, certify]
     if: ${{ !failure() && !cancelled() && needs.prepare.result == 'success' && needs.merge.result == 'success' && needs.security-scan.result == 'success' && needs.certify.result == 'success' && inputs.publish }}
-    runs-on: ubuntu-slim
+    # The Twingate client needs systemd, apt and a tun device, which the
+    # ubuntu-slim container runner does not provide.
+    runs-on: ubuntu-latest
     timeout-minutes: 15
 
     steps:
@@ -1483,8 +1512,17 @@ jobs:
           repository: atlanhq/application-sdk
           ref: main
           path: .sdk-entrypoint
-          sparse-checkout: .github/scripts
+          sparse-checkout: |
+            .github/scripts
+            .github/actions/twingate-connect
           sparse-checkout-cone-mode: false
+
+      - name: Connect to Twingate (marketplace egress)
+        timeout-minutes: 8
+        uses: ./.sdk-entrypoint/.github/actions/twingate-connect
+        with:
+          service-key: ${{ secrets.TWINGATE_SHARED_KEY }}
+          mothership-url: ${{ inputs.base_url }}
 
       # Resolve who GM attributes the release to. Branching logic lives in a
       # tested script per docs/standards/ci.md — see the module docstring for

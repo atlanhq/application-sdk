@@ -68,6 +68,7 @@ from application_sdk._env import (
     env_float,
     env_int,
     env_str,
+    max_no_progress_seconds,
     warn_rejected,
 )
 
@@ -346,6 +347,16 @@ PREFLIGHT_RESULTS_ENDPOINT = env_str(
 PREFLIGHT_RESULTS_TIMEOUT_SECONDS = env_float(
     "ATLAN_PREFLIGHT_RESULTS_TIMEOUT_SECONDS", 30.0
 )
+#: The tenant automation engine's workflow-list route, read by
+#: ``other_published_workflows``. The whole URL, path included, for the same
+#: reason as ``PREFLIGHT_RESULTS_ENDPOINT``: the route belongs to the automation
+#: engine, so the SDK must not compose it from a base address and a path of its
+#: own. Overridable so the SDK can point at a stub off-cluster.
+AE_WORKFLOWS_ENDPOINT = env_str(
+    "ATLAN_AE_WORKFLOWS_ENDPOINT",
+    "http://automation-engine.automation-engine-app.svc.cluster.local:8000"
+    "/api/v1/workflows",
+)
 #: Bound on a SQL client's ``load()``: building the connection string (an STS
 #: AssumeRole for IAM-role auth) plus the first connect. Also handed to drivers
 #: with no connect timeout of their own, so a hung connect frees its thread.
@@ -424,9 +435,16 @@ CLEANUP_BASE_PATHS = [
 TRACKED_FILE_REFS_KEY = "_tracked_file_refs"
 
 # Object-store prefixes that must never be deleted by cleanup_storage.
-# These store cross-run persistent state (connection configs, incremental markers, etc.)
+# These store cross-run persistent state (connection configs, incremental markers,
+# each connection's published current state under argo-artifacts/<qn>/current-state)
 # and platform-owned objects an app may read but never owns (the connection cache).
-PROTECTED_STORAGE_PREFIXES = ("persistent-artifacts/", "connection-cache/")
+# The root of every SDK ``*_PREFIX_TEMPLATE`` outside the run tree (``artifacts/``)
+# must be here; tests/unit/handler/test_object_routes_host.py fails when one is missing.
+PROTECTED_STORAGE_PREFIXES = (
+    "persistent-artifacts/",
+    "connection-cache/",
+    "argo-artifacts/",
+)
 
 # State Store Constants
 #: Path template for state store files.
@@ -711,7 +729,9 @@ PROMETHEUS_PUSHGATEWAY_SHUTDOWN_DELETE_DELAY_SECONDS = env_float(
 # REMOVED: MAX_CONCURRENT_ACTIVITIES — unused, see ExecutionSettings.max_concurrent_activities
 
 #: Maximum concurrent object-store transfers (uploads / downloads)
-MAX_CONCURRENT_STORAGE_TRANSFERS = env_int("ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS", 4)
+MAX_CONCURRENT_STORAGE_TRANSFERS = env_int(
+    "ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS", 4, minimum=1
+)
 
 # FileReference chunked-download configuration
 #: File size threshold above which downloads use parallel range GETs (default 32 MiB)
@@ -719,9 +739,11 @@ FILE_REF_CHUNKED_THRESHOLD_BYTES = env_int(
     "ATLAN_FILE_REF_CHUNKED_THRESHOLD_BYTES", 32 * 1024 * 1024
 )
 #: Size of each range-GET chunk in a chunked download (default 16 MiB)
-FILE_REF_CHUNK_SIZE_BYTES = env_int("ATLAN_FILE_REF_CHUNK_SIZE_BYTES", 16 * 1024 * 1024)
+FILE_REF_CHUNK_SIZE_BYTES = env_int(
+    "ATLAN_FILE_REF_CHUNK_SIZE_BYTES", 16 * 1024 * 1024, minimum=1
+)
 #: Maximum concurrent range-GET chunks per file (default 4)
-FILE_REF_CHUNK_CONCURRENCY = env_int("ATLAN_FILE_REF_CHUNK_CONCURRENCY", 4)
+FILE_REF_CHUNK_CONCURRENCY = env_int("ATLAN_FILE_REF_CHUNK_CONCURRENCY", 4, minimum=1)
 
 #: Interval (seconds) between in-progress heartbeat logs during a long upload or
 #: download. A GB-class transfer at slow egress can run for minutes; without a
@@ -746,7 +768,7 @@ def _load_storage_lock_wait_progress_seconds() -> float:
         1.0,
         min(
             env_float("ATLAN_STORAGE_LOCK_WAIT_PROGRESS_SECONDS", 30.0),
-            env_float("ATLAN_MAX_NO_PROGRESS_SECONDS", 900.0) / 4.0,
+            max_no_progress_seconds() / 4.0,
         ),
     )
 
@@ -1313,7 +1335,13 @@ OTEL_QUEUE_SIZE = env_int("OTEL_QUEUE_SIZE", 2048)
 AWS_SESSION_NAME = env_str("AWS_SESSION_NAME", "temp-session")
 
 # Log batching configuration
-LOG_BATCH_SIZE = env_int("ATLAN_LOG_BATCH_SIZE", 100)
+# A flush writes and uploads one gzip object per hour partition its records
+# span (almost always one). The batch size is a ceiling for
+# bursts, sized so the flush interval, not the record count, decides at normal
+# volume: 2000 records per 10 s is 200 lines per second before the size trigger
+# fires. At the old default of 100, a chatty pod made one tiny (~1 KiB) upload
+# per second per signal.
+LOG_BATCH_SIZE = env_int("ATLAN_LOG_BATCH_SIZE", 2000)
 LOG_FLUSH_INTERVAL_SECONDS = env_int("ATLAN_LOG_FLUSH_INTERVAL_SECONDS", 10)
 #: Minimum seconds between repeated INFO summaries for the Cloudflare 504
 #: long-poll suppression filter (TFKB ERROR-NET-001).  Increase for very
@@ -1336,7 +1364,8 @@ LOG_FILE_NAME = env_str("ATLAN_LOG_FILE_NAME", "log.parquet")
 # REMOVED: ENABLE_HIVE_PARTITIONING — unused.
 
 # Metrics batching / sink configuration
-METRICS_BATCH_SIZE = env_int("ATLAN_METRICS_BATCH_SIZE", 100)
+# Same reasoning as LOG_BATCH_SIZE: let the interval decide at normal volume.
+METRICS_BATCH_SIZE = env_int("ATLAN_METRICS_BATCH_SIZE", 2000)
 METRICS_FLUSH_INTERVAL_SECONDS = env_int("ATLAN_METRICS_FLUSH_INTERVAL_SECONDS", 10)
 # Same signal-discriminator convention as LOG_FILE_NAME above — not a real file name.
 METRICS_FILE_NAME = env_str("ATLAN_METRICS_FILE_NAME", "metrics.parquet")

@@ -74,11 +74,11 @@ raw type in an opaque SDK type) that no import edit can perform.  All four draft
 proposal for human review and never auto-apply.  (These rules are backed by a
 separate, test-scanning `suite.checks.orchestration` check — see its module docs.)
 
-The storage-seam rules (P008–P012, P044) are also P-series and suggest-only: they
+The storage-seam rules (P008–P012, P044, P070) are also P-series and suggest-only: they
 describe structural workflow refactors (data-flow topology, store-routing
 contracts, durability-field ownership) that no local import rewrite can perform,
 and the orthogonal gate is non-protective for structural regressions not yet
-covered by tests.  All five draft a proposal for human review.  (These rules are
+covered by tests.  All of them draft a proposal for human review.  (These rules are
 backed by `suite.checks.prescriptions` alongside P001–P003.)
 
 The client-seam rule (P019, BLDX-1430) is also P-series and suggest-only: the fix
@@ -618,7 +618,7 @@ is always `"judgment"`:
   stop re-exporting it) — a public-contract refactor. Route to residue with that
   guidance. Do not attempt a mechanical edit.
 
-**Storage-seam rules (P008–P012, P044)** — all suggest-only, scope=app,
+**Storage-seam rules (P008–P012, P044, P070)** — all suggest-only, scope=app,
 WARN-tier;
 `classification` is always `"judgment"`.  Read the full function/class context
 around `finding.line` before drafting any proposal.
@@ -703,6 +703,27 @@ around `finding.line` before drafting any proposal.
   no contract boundary exists.  Do not propose a fix that merely moves the
   prefix call to a different module — the finding is about the level of the
   abstraction, not its location.
+
+- **P070 SmallObjectReadWrittenToFile** — the result of `get_bytes` /
+  `get_json` (or `CloudStore.get_bytes`) is written straight into a local
+  file: a file download done through memory.  Those readers are for small
+  objects; they hold the whole object in memory, outside the transfer budget,
+  and skip the `.sha256` sidecar check.  Draft a replacement of the read and
+  the write with one `await download_file(key, local_path=<the same path>)`
+  (`download_file_chunked` for GB-class objects).  For a `CloudStore`, use
+  `await store.download(key=..., output_dir=<its directory>)`: it returns a
+  `list[Path]`, one entry for a single key, named after the key's last
+  segment, so take `paths[0]` (and move it if the original wrote to a
+  different file name) before using it as a path.  Keep the original's
+  handling of a missing key.  The module-level `get_bytes` / `get_json`
+  return `None` on a miss while `download_file` raises
+  `StorageNotFoundError`, so a `None` check there becomes a typed `except`.
+  `CloudStore.get_bytes` already raises `StorageNotFoundError` on a miss, so
+  existing handling of that error around it carries over unchanged.  If the
+  written file only feeds another task in the run, say it is a hand-off and
+  propose a `FileReference` instead (same pattern as P011/P012).  Propose
+  `# conformance: ignore[P070] <reason>` only for a small payload that must
+  be materialised as-is, and state its size bound.
 
 **Typed-boundary / contract-modeling rules (P013–P015, P059)** — migration rules
 (`autofixable = false`), scope=app; `classification` is always `"judgment"`.

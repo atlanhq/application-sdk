@@ -10,6 +10,7 @@ import pytest
 from application_sdk.app.registry import AppRegistry, _running_app_name
 from application_sdk.constants import WORKFLOW_OUTPUT_PATH_TEMPLATE, _run_prefix
 from application_sdk.execution._temporal import activity_utils
+from application_sdk.execution._temporal._activity_errors import WorkflowIdError
 
 
 def test_run_prefix_fills_the_template() -> None:
@@ -68,3 +69,25 @@ def test_template_reexport_is_a_deprecated_alias() -> None:
     with pytest.warns(DeprecationWarning, match="WORKFLOW_OUTPUT_PATH_TEMPLATE"):
         value = activity_utils.WORKFLOW_OUTPUT_PATH_TEMPLATE
     assert value == WORKFLOW_OUTPUT_PATH_TEMPLATE
+
+
+class TestGetWorkflowId:
+    """``get_workflow_id`` is the one reader of the activity's workflow ID."""
+
+    def test_returns_the_activity_workflow_id(self) -> None:
+        info = mock.MagicMock(workflow_id="wf-1")
+        with mock.patch.object(activity_utils.activity, "info", return_value=info):
+            assert activity_utils.get_workflow_id() == "wf-1"
+
+    @pytest.mark.parametrize("missing", [None, ""])
+    def test_missing_or_empty_id_raises(self, missing: str | None) -> None:
+        info = mock.MagicMock(workflow_id=missing)
+        with (
+            mock.patch.object(activity_utils.activity, "info", return_value=info),
+            pytest.raises(WorkflowIdError),
+        ):
+            activity_utils.get_workflow_id()
+
+    def test_outside_an_activity_raises(self) -> None:
+        with pytest.raises(WorkflowIdError):
+            activity_utils.get_workflow_id()

@@ -616,7 +616,7 @@ async def persist_activity_skips(sink: SkippedRecordSink) -> None:
         )
 
         key = f"{build_output_path()}/{SKIPPED_RECORDS_PARTS_DIR}/{sink.object_name}"
-        await upload_file(key, sink.path)
+        await upload_file(key, local_path=sink.path)
     # conformance: ignore[E004] fail-open by design (FND-4881): logged at ERROR and counted in skipped-records-unpersisted
     except Exception:
         # conformance: ignore[L022] the persist failed and these records are lost from the run's file; fail-open keeps the run going (FND-4881)
@@ -724,11 +724,11 @@ async def merge_run_log(
         if room <= 0:
             break
         local_part = work / f"part-{index}.ndjson"
-        await download_file(part_key, local_part)
+        await download_file(part_key, local_path=local_part)
         kept += await run_in_thread(_append_capped, local_part, merged, room)
 
     key = f"{run_prefix}/{layout.file_name}"
-    await upload_file(key, merged)
+    await upload_file(key, local_path=merged)
     get_outputs().add_artifact(
         Artifact(name=layout.artifact, path=key, display_name=layout.display_name)
     )

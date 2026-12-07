@@ -28,18 +28,19 @@ on:
   workflow_call:
     inputs:
       dashboard_path:
-        description: "S3 path for dashboard deployment"
+        description: "Deprecated, ignored: the dashboard jobs that read it are gone (FND-3462). Still declared so an unresynced shim that passes it keeps validating."
         required: false
         type: string
         default: "security-dashboard"
       scan_workflow:
-        description: "Name of the scan workflow file to download artifacts from"
+        description: "Deprecated, ignored: the dashboard jobs that read it are gone (FND-3462). Still declared so an unresynced shim that passes it keeps validating."
         required: false
         type: string
         default: "vulnerability-scan.yml"
     secrets:
       ORG_PAT_GITHUB:
         required: false
+        description: "Unused since FND-5623: the only reader was the public SDK-scripts checkout, which now uses github.token. Still declared so a caller that passes it explicitly keeps working (a reusable rejects an undeclared secret)."
       FLEET_APP_ID:
         required: false
         description: "atlan-app-fleet App ID (org secret). Not passed explicitly by any current caller — auto-available via 'secrets: inherit'. Declared here so the contract is self-documenting."
@@ -71,7 +72,8 @@ jobs:
           ref: main
           path: _sdk
           sparse-checkout: .github/scripts
-          token: ${{ secrets.ORG_PAT_GITHUB || secrets.GITHUB_TOKEN }}
+          # application-sdk is public: the run's own token reads it (FND-5623).
+          token: ${{ github.token }}
 
       - name: Discover latest Tests run
         id: discover
@@ -162,7 +164,7 @@ jobs:
 
       - name: Setup AWS Credentials
         if: hashFiles('scorecard-dl/test-readiness.json') != ''
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6
+        uses: aws-actions/configure-aws-credentials@dc15517bef6b1d2dbba9c6871a971c61ecfbc08e # v6
         with:
           aws-region: ap-south-1
           role-to-assume: arn:aws:iam::733936409301:role/kryptonite-store_FullAccess

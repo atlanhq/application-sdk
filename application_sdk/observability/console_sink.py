@@ -18,6 +18,12 @@ and runs its own unbounded queue.
 When the queue is full, the oldest record is dropped. Each drop is counted, and
 a rate-limited WARNING line goes to the console once the stream accepts writes
 again.
+
+At interpreter exit the writer is stopped: it drains the queue and its thread
+ends. A record logged after that, by a later ``atexit`` handler or a thread it
+runs, is written on the logging thread. Otherwise the daemon writer could
+still be inside ``stdout.write`` when the interpreter finalizes, and CPython
+aborts the process (exit 134) on the stream's held lock (FND-5722).
 """
 
 from __future__ import annotations
@@ -27,7 +33,10 @@ import os
 import threading
 import time
 from collections import deque
-from typing import Callable, TextIO
+from collections.abc import Callable
+from typing import TextIO
+
+from application_sdk import _deprecation
 
 __all__ = [
     "console_log_drop_count",
@@ -77,6 +86,8 @@ class ConsoleWriter:
         self._dropped_reported = 0
         self._last_drop_warning = float("-inf")
         self._thread: threading.Thread | None = None
+        # Set by stop(). From then on put() writes on the caller's thread.
+        self._stopped = False
 
     @property
     def dropped(self) -> int:
@@ -98,10 +109,22 @@ class ConsoleWriter:
         return _write
 
     def put(self, stream: TextIO, text: str) -> None:
-        """Queue *text* for *stream* without blocking. When full, drop the oldest record."""
+        """Queue *text* for *stream* without blocking. When full, drop the oldest record.
+
+        After :meth:`stop`, write *text* on the calling thread instead.
+        """
         if self._pid != os.getpid():
             # A forked child inherits the queue and lock but not the thread.
             self._init_state()
+        with self._cond:
+            stopped = self._stopped
+            if not stopped:
+                self._enqueue(stream, text)
+        if stopped:
+            # Outside the lock: a stalled stream blocks only this caller.
+            self._write(stream, text)
+
+    def _enqueue(self, stream: TextIO, text: str) -> None:
         with self._cond:
             # max_records >= 1 is enforced in __init__, so a full queue is never empty here.
             if len(self._queue) >= self._max_records:
@@ -138,10 +161,35 @@ class ConsoleWriter:
                 self._cond.wait(remaining)
         return True
 
+    def stop(self, timeout_seconds: float) -> bool:
+        """Drain the queue and end the writer thread, within *timeout_seconds*.
+
+        Later records are written on the thread that logs them. Returns
+        ``True`` when the thread ended, so nothing is left writing in the
+        background. Returns ``False`` when *timeout_seconds* passed first, for
+        example on a stalled stream: the thread is then still inside a write,
+        and nothing can end it. Never call this on an event loop's thread.
+        """
+        if self._pid != os.getpid():
+            # A forked child inherits the queue but not the thread. Reset, then
+            # stop, so a record logged later in the child is written on its own
+            # thread rather than starting a new writer at exit.
+            self._init_state()
+        with self._cond:
+            self._stopped = True
+            thread = self._thread
+            self._cond.notify_all()
+        if thread is None:
+            return True
+        thread.join(timeout_seconds)
+        return not thread.is_alive()
+
     def _run(self) -> None:
         while True:
             with self._cond:
                 while not self._queue:
+                    if self._stopped:
+                        return
                     self._cond.wait()
                 stream, text = self._queue.popleft()
                 self._in_flight = 1
@@ -198,16 +246,37 @@ def console_log_drop_count() -> int:
     return console_writer.dropped
 
 
-def flush_console_logs(timeout: float = 5.0) -> bool:
-    """Wait up to *timeout* seconds for queued console records to be written.
+def flush_console_logs(
+    timeout: float | None = None, *, timeout_seconds: float = 5.0
+) -> bool:
+    """Wait up to *timeout_seconds* for queued console records to be written.
 
     Safe for shutdown paths and for threads without a running event loop.
     Returns ``True`` when everything was written.
+
+    Args:
+        timeout: Deprecated: pass ``timeout_seconds``. Also in seconds; when
+            passed, it is used in place of ``timeout_seconds``.
+        timeout_seconds: How long to wait, in seconds.
     """
-    return console_writer.flush(timeout)
+    if timeout is not None:
+        _deprecation.warn_deprecated(
+            "flush_console_logs(timeout=...)",
+            "flush_console_logs(timeout_seconds=...)",
+            "4.0.0",
+            note="the value is in seconds either way",
+        )
+        timeout_seconds = timeout
+    return console_writer.flush(timeout_seconds)
 
 
-# Interpreter exit stops daemon threads where they stand, so give the writer a
-# bounded window to empty the queue first. A stalled stream can't hold exit
-# open past the timeout.
-atexit.register(flush_console_logs, 2.0)
+def _stop_at_exit() -> None:
+    console_writer.stop(timeout_seconds=_EXIT_STOP_TIMEOUT_SECONDS)
+
+
+# Interpreter exit freezes daemon threads where they stand. A writer frozen
+# inside stdout.write holds the stream's lock, and the final flush of stdout
+# then aborts the process. So drain the queue and end the thread, within a
+# bound: a stalled stream can't hold exit open past it.
+_EXIT_STOP_TIMEOUT_SECONDS = 2.0
+atexit.register(_stop_at_exit)

@@ -61,7 +61,7 @@ import asyncio
 import threading
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass, field
-from datetime import timedelta, timezone
+from datetime import UTC, timedelta
 from types import TracebackType
 from typing import TypeVar
 
@@ -850,7 +850,7 @@ def _poller_info(entry: WirePollerInfo, queue_type: TaskQueueType) -> PollerInfo
     )
     return PollerInfo(
         identity=entry.identity,
-        last_access=entry.last_access_time.ToDatetime(tzinfo=timezone.utc),
+        last_access=entry.last_access_time.ToDatetime(tzinfo=UTC),
         task_queue_type=queue_type,
         build_id=build_id,
         deployment_name=_non_empty(entry.deployment_options.deployment_name),

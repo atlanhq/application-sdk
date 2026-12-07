@@ -50,6 +50,7 @@ __all__ = [
     "eligible_form_configmaps",
     "entrypoint_dirs",
     "form_configmap",
+    "form_entrypoints",
     "generated_layout",
     "is_form_configmap",
     "names_entrypoint",
@@ -183,6 +184,29 @@ def eligible_form_configmaps(directory: Path) -> list[Path]:
         for candidate in sorted(directory.glob("*.json"))
         if is_form_configmap(candidate.stem)
     ]
+
+
+def form_entrypoints(generated: Path) -> list[str]:
+    """The entry points the generated tree serves a setup form for.
+
+    Each subdirectory of *generated* holding an eligible form is one entry
+    point (the multi-entry-point layout), sorted. With none, a flat form makes
+    the app's single entry point, reported as ``""`` (the app-level handler).
+    No tree, or no form anywhere, yields ``[]``.
+
+    Args:
+        generated: The generated directory, usually ``app/generated``.
+    """
+    if not generated.is_dir():
+        return []
+    nested = sorted(
+        d.name
+        for d in generated.iterdir()
+        if d.is_dir() and eligible_form_configmaps(d)
+    )
+    if nested:
+        return nested
+    return [""] if eligible_form_configmaps(generated) else []
 
 
 def choose_form_configmap(candidates: Sequence[Path], entrypoint: str) -> Path | None:

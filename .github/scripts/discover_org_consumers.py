@@ -10,7 +10,8 @@ extends ``application-sdk//renovate-config/default.json``. Repos that have not
 adopted the preset are left out (the runner also sets ``onboarding=false``, so an
 un-adopted repo is never onboarded even if it slipped in).
 
-The atlan-*-app name filter naturally excludes ``application-sdk`` and the
+SDK consumers the pattern cannot name (atlan-app-template and a few others) are
+admitted through ``FLEET_REPO_ALLOWLIST``. The atlan-*-app name filter naturally excludes ``application-sdk`` and the
 read-only connector mirror monorepos (``connectors-sql`` / ``-api`` /
 ``-pipeline``), which also extend the preset but must not be managed here;
 ``--exclude`` is kept as a belt-and-suspenders override.
@@ -36,7 +37,7 @@ import os
 import re
 import subprocess
 import sys
-from typing import Callable, Optional
+from collections.abc import Callable
 
 # (args) -> (returncode, stdout, stderr). Same seam shape as
 # sweep_dashboard_repos.py. The exit code is part of the contract: a discovery
@@ -53,6 +54,31 @@ PRESET_MARKER = "application-sdk//renovate-config/default.json"
 # excludes application-sdk and the connector mirror monorepos, none of which
 # match the pattern.
 DEFAULT_NAME_PATTERN = r"^atlan-[a-z0-9-]+-app$"
+
+# Fleet repos the name pattern cannot express, admitted in addition to it. Each
+# entry is a full 'owner/name' and still has to pass every other test: it must
+# come back from `gh repo list` (so an archived or renamed repo drops out on its
+# own) and its renovate.json must extend the preset. An allowlist rather than a
+# wider pattern, so admitting one repo cannot sweep in its look-alikes.
+#
+# atlan-app-template extends the preset but is not named atlan-*-app, so before
+# its entry fleet Renovate never ran there and its contract toolkit fell twelve
+# minors behind the fleet (FND-5596).
+#
+# The other entries are SDK consumers that do not extend the preset yet. Their
+# entries do nothing until they do; listing them now means adopting the preset
+# is the only step a repo needs to join the fleet, not a second edit here that
+# is easy to miss.
+FLEET_REPO_ALLOWLIST = frozenset(
+    {
+        "atlanhq/app-runtime-test-suite",
+        "atlanhq/atlan-app-template",
+        "atlanhq/custom-agent-marketplace",
+        "atlanhq/global-marketplace",
+        "atlanhq/native-migration-app",
+        "atlanhq/service-now-frontend-app",
+    }
+)
 
 # `gh repo list` returns at most --limit repos, ordered most-recently-pushed
 # first, so a cap below the org's repo count would silently drop an
@@ -142,12 +168,24 @@ def list_candidate_repos(
             "consumer silently dropped. Raise REPO_LIST_LIMIT.",
             file=sys.stderr,
         )
-    pat = re.compile(name_pattern)
     names = [str(r) for r in all_repos]
-    return [r for r in names if pat.match(r.split("/", 1)[-1])]
+    return [r for r in names if is_fleet_name(r, name_pattern)]
 
 
-def read_renovate_config(repo: str, run: RunFn = _run_gh) -> Optional[str]:
+def is_fleet_name(repo: str, name_pattern: str = DEFAULT_NAME_PATTERN) -> bool:
+    """True if 'owner/name' `repo` is fleet-shaped by name: its bare name matches
+    `name_pattern`, or it is on FLEET_REPO_ALLOWLIST.
+
+    A name check only. Membership also needs the repo to be listed and to extend
+    the preset; callers apply those. Shared so every fleet-wide script draws the
+    name line in the same place.
+    """
+    if repo in FLEET_REPO_ALLOWLIST:
+        return True
+    return re.match(name_pattern, repo.split("/", 1)[-1]) is not None
+
+
+def read_renovate_config(repo: str, run: RunFn = _run_gh) -> str | None:
     """The repo's default-branch renovate.json as text, or None if it has none.
 
     A 404 is a real "no renovate.json" and returns None. Every other failure
@@ -233,9 +271,9 @@ def discover_fleet_with_modes(
     owner: str,
     name_pattern: str,
     marker: str,
-    excludes: set,
+    excludes: set[str],
     run: RunFn = _run_gh,
-) -> tuple:
+) -> tuple[list[str], dict[str, str]]:
     """(sorted fleet, {repo: automerge_mode}) from ONE renovate.json read each.
 
     The mode rides along on the read membership already pays for — see
@@ -243,8 +281,8 @@ def discover_fleet_with_modes(
     unreadable repo aborts the whole discovery rather than shrinking the fleet.
     """
     candidates = list_candidate_repos(owner, name_pattern, run=run)
-    fleet = []
-    modes = {}
+    fleet: list[str] = []
+    modes: dict[str, str] = {}
     for repo in candidates:
         if repo in excludes:
             continue
@@ -260,9 +298,9 @@ def discover_fleet(
     owner: str,
     name_pattern: str,
     marker: str,
-    excludes: set,
+    excludes: set[str],
     run: RunFn = _run_gh,
-) -> list:
+) -> list[str]:
     """The sorted list of 'owner/name' repos matching the name pattern, not
     excluded, and extending the preset.
 
@@ -275,7 +313,7 @@ def discover_fleet(
     return fleet
 
 
-def main(argv: Optional[list] = None, run: RunFn = _run_gh) -> int:
+def main(argv: list | None = None, run: RunFn = _run_gh) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

@@ -24,6 +24,7 @@ from conformance.suite.checks._entrypoint_contract_fields import (
     _canonical_type,
     recanonicalize,
 )
+from conformance.suite.checks.deprecation import _contract_compat as compat_mod
 from conformance.suite.checks.deprecation._contract_compat import scan_contract_compat
 from conformance.suite.checks.deprecation._ledger_schema import (
     ContractField,
@@ -1447,14 +1448,27 @@ def test_b005_plain_name_alias_is_not_expanded(tmp_path: Path) -> None:
     assert "`X = <name>`" in terminal_state
 
 
-def test_b005_dense_alias_chain_stays_bounded(tmp_path: Path) -> None:
-    import time
+def test_b005_dense_alias_chain_stays_bounded(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A16 doubles at each of 16 levels: unbounded, it expands 2**17 - 1 times.
 
+    The bound is on expansion steps, not on wall-clock time: each step spends
+    at least one node of the budget, so the budget caps the step count.
+    """
+    expand = compat_mod._AliasExpander._expand
+    steps = 0
+
+    def counted(self: compat_mod._AliasExpander, name: str, args: list[ast.expr]):
+        nonlocal steps
+        steps += 1
+        return expand(self, name, args)
+
+    monkeypatch.setattr(compat_mod._AliasExpander, "_expand", counted)
     lines = ["A0 = dict[str, str]"]
     lines += [f"A{i} = dict[A{i - 1}, A{i - 1}]" for i in range(1, 17)]
-    start = time.monotonic()
     findings = _scan_aliased(tmp_path, "\n".join(lines), "A16", "dict[str, Any]")
-    assert time.monotonic() - start < 2.0
+    assert 0 < steps <= compat_mod._ALIAS_EXPANSION_BUDGET + 1
     assert "B005" in active_ids(findings)
 
 

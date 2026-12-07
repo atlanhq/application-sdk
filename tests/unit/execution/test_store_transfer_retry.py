@@ -26,13 +26,16 @@ from application_sdk.app.base import (
     _STORE_TRANSFER_INITIAL_INTERVAL_SECONDS,
     _STORE_TRANSFER_MAX_ATTEMPTS,
     _STORE_TRANSFER_MAX_INTERVAL_SECONDS,
-    _wrap_instance_tasks,
 )
 from application_sdk.app.task import get_task_metadata
 from application_sdk.contracts.base import Input, Output
+from application_sdk.execution._temporal.app_workflow import (
+    _wrap_instance_tasks,
+)
+from application_sdk.execution.retry import _PAYLOADS_TOO_LARGE_TYPE
 
 _EVICTION_RETRY_PATH = (
-    "application_sdk.execution._temporal.eviction_retry."
+    "application_sdk.execution._temporal.app_workflow."
     "execute_activity_with_eviction_retry"
 )
 
@@ -48,7 +51,9 @@ class _Out(Output):
 async def _wrapper_dispatch_kwargs(**wrapper_kwargs: object) -> dict[str, object]:
     """Kwargs the workflow-side wrapper hands Temporal for one dispatch."""
     with patch(_EVICTION_RETRY_PATH, new_callable=AsyncMock) as mock_exec:
-        from application_sdk.app.base import _create_task_activity_wrapper
+        from application_sdk.execution._temporal.app_workflow import (
+            _create_task_activity_wrapper,
+        )
 
         mock_exec.return_value = MagicMock()
         wrapper = _create_task_activity_wrapper(
@@ -104,7 +109,10 @@ class TestRetryInitialIntervalOnTheWrapperPath:
         rp = kwargs["retry_policy"]
         assert rp.maximum_attempts == 3
         assert rp.maximum_interval == timedelta(seconds=30)
-        assert rp.non_retryable_error_types == [WORKER_EVICTED_TYPE]
+        assert rp.non_retryable_error_types == [
+            WORKER_EVICTED_TYPE,
+            _PAYLOADS_TOO_LARGE_TYPE,
+        ]
 
     async def test_full_policy_reaches_temporal_field_for_field(self) -> None:
         from application_sdk.errors.leaves import WORKER_EVICTED_TYPE
@@ -124,7 +132,11 @@ class TestRetryInitialIntervalOnTheWrapperPath:
         assert rp.initial_interval == timedelta(seconds=2)
         assert rp.maximum_interval == timedelta(seconds=42)
         assert rp.backoff_coefficient == 3.0
-        assert rp.non_retryable_error_types == ["ValueError", WORKER_EVICTED_TYPE]
+        assert rp.non_retryable_error_types == [
+            "ValueError",
+            WORKER_EVICTED_TYPE,
+            _PAYLOADS_TOO_LARGE_TYPE,
+        ]
 
     async def test_wrap_instance_tasks_forwards_the_declaration(self) -> None:
         """End to end: `@task` declaration → wrapper → Temporal.

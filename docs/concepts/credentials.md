@@ -45,6 +45,10 @@ All factory functions accept an optional `store_name` keyword argument (default:
 
 All credential types are frozen Pydantic models.
 
+`expires_at` (bearer, OAuth and their subclasses) is a timezone-aware `datetime`, or `None` when no expiry is known. It accepts an ISO 8601 string or a `datetime` (a naive value is read as UTC); an unparsable value raises when the credential is built, rather than reading as "never expires". `scopes` accepts a list or one space-delimited string.
+
+The two entry points raise different exceptions. Resolving a credential (`resolve_credential()`, or the registry's `parse()`) raises `CredentialParseError`; its message names each failing field and the reason, never the stored value, and it chains no cause. Constructing a model directly, such as `BearerTokenCredential(token="t", expires_at="garbage")`, raises pydantic's `ValidationError`, which the built-in models keep free of input values (`hide_input_in_errors`).
+
 ```python
 from application_sdk.credentials import (
     BasicCredential,
@@ -407,7 +411,7 @@ keytab_path = await resolve_credential_file(
 )
 ```
 
-For the `objectstore://` and base64 formats, every file lands in its own **private directory**: new, owner-only (0700), with the file itself 0600.
+Whatever the format, every file lands at `<private directory>/<filename>`: the directory new and owner-only (0700), the file itself 0600. An Atlan upload reference used to land at a fixed path under the temp directory, named after the upload key and shared by every run; it now gets the same private directory, `filename` and cleanup as the other formats.
 
 - **What it protects against:** other OS users on the host reading the file, and two connections that resolve the same `filename` overwriting each other's file.
 - **What it doesn't:** code running as the same OS user, such as another connection handled by the same worker process, can still list the directory and open the file. Separating connections from each other at that level needs OS-level isolation (separate users or containers), which this utility doesn't provide.
@@ -430,7 +434,7 @@ For the `objectstore://` and base64 formats, every file lands in its own **priva
 
   Only `credential_dir()` makes a `CredentialDir`. Constructing one directly raises `TypeError`, and `resolve_credential_file` honours one only if `credential_dir()` made that path in this process and it hasn't been removed yet; anything else raises `PermissionError`. A shared path can't pass as private on any platform.
 - **A plain-string `dest_dir` is deprecated.** It still works, but the file goes into a new private directory *inside* it, not into `dest_dir` itself, and a `DeprecationWarning` is emitted. Plain strings are rejected in v4.0. Apps that need a fixed, shared directory switch to `credential_dir()`.
-- **`filename` is a bare name.** A name that is empty, `.`, `..`, or contains a path separator raises `CredentialParseError`.
+- **`filename` is a bare name.** A name that is empty, `.`, `..`, or contains a path separator or a NUL raises `CredentialParseError`. For an Atlan upload reference it raises even with `raise_on_error=False`: failures in that format have always propagated in either mode.
 - **Owner-only and never half-written.** Each file is 0600. It is written to a temp file and renamed into place, so a reader never sees a partial keytab.
 - **Removed with its scope.** Every private directory is registered with the narrowest scope that will remove it:
   - **A handler call** (`test_auth`, `preflight_check`, `fetch_metadata`, over HTTP, SDR or the preflight gate): deleted when the handler returns, so a long-lived server doesn't accumulate a directory of secrets per request. Don't keep a resolved path past the handler call.

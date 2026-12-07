@@ -16,8 +16,9 @@ import json
 from pathlib import Path
 from typing import Any
 
+from reviewer_core.llm import redact
+
 from . import skeptic
-from .llm import redact
 from .review import (
     RunResult,
     incomplete_reasons,

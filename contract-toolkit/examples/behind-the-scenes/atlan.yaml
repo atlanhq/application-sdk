@@ -13,3 +13,5 @@ entrypoints:
   display_name: Behind the Scenes Example
   icon_url: https://assets.atlan.com/assets/fullscreen-exit.svg
   type: connector
+  package_id: '@atlan/behind-the-scenes'
+  marketplace_card: false

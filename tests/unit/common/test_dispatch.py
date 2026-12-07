@@ -16,7 +16,9 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from application_sdk.common.dispatch import (
     StampFailurePolicy,
     resolve_dispatch_workflow_id,
+    validate_workflow_id,
 )
+from application_sdk.common.errors import InvalidWorkflowIdError
 
 
 class _WfInput:
@@ -155,4 +157,90 @@ class TestStampFailurePolicy:
                 _WfInput(),
                 "my-app",
                 on_stamp_failure="Warn",  # type: ignore[arg-type]
+            )
+
+
+_ESCAPING_IDS = [
+    "../../x/workflows/y",
+    "..",
+    ".",
+    "wf/..",
+    "a/./b",
+    "..\\..\\x",
+    "a\\.\\b",
+]
+
+
+class TestValidateWorkflowId:
+    """FND-5449: a caller's ID never moves the run out of its own tree."""
+
+    @pytest.mark.parametrize("workflow_id", _ESCAPING_IDS)
+    def test_a_dot_segment_is_refused(self, workflow_id: str) -> None:
+        with pytest.raises(InvalidWorkflowIdError) as excinfo:
+            validate_workflow_id(workflow_id)
+        if len(workflow_id) > 2:  # "." and ".." are in the fixed message
+            assert workflow_id not in str(excinfo.value)
+
+    @pytest.mark.parametrize(
+        "workflow_id", ["wf-123", "a/b", "a..b", "..a", "a.", "v1.2.3", "a//b"]
+    )
+    def test_ids_without_a_dot_segment_pass_unchanged(self, workflow_id: str) -> None:
+        """Only a whole ``.``/``..`` segment climbs; a ``/`` alone only nests."""
+        assert validate_workflow_id(workflow_id) == workflow_id
+
+    def test_a_non_string_is_refused(self) -> None:
+        with pytest.raises(InvalidWorkflowIdError):
+            validate_workflow_id(123)
+
+    @pytest.mark.parametrize("workflow_id", _ESCAPING_IDS)
+    def test_resolve_refuses_an_explicit_id_before_stamping(
+        self, workflow_id: str
+    ) -> None:
+        inp = _WfInput()
+        with pytest.raises(InvalidWorkflowIdError):
+            resolve_dispatch_workflow_id(
+                inp, "my-app", explicit_workflow_id=workflow_id
+            )
+        assert inp.workflow_id == ""
+
+    def test_resolve_refuses_an_input_carried_id(self) -> None:
+        """The backend path supplies the ID on the input; it is checked too."""
+        inp = _WfInput()
+        inp.workflow_id = "../../x/workflows/y"
+        with pytest.raises(InvalidWorkflowIdError):
+            resolve_dispatch_workflow_id(
+                inp, "my-app", on_stamp_failure=StampFailurePolicy.WARN
+            )
+
+    @pytest.mark.parametrize("workflow_id", [0, False, 0.0, [], {}])
+    def test_resolve_refuses_a_falsey_non_string_explicit_id(
+        self, workflow_id: object
+    ) -> None:
+        """A falsey non-string is a supplied value, not an absent one."""
+        inp = _WfInput()
+        with pytest.raises(InvalidWorkflowIdError):
+            resolve_dispatch_workflow_id(
+                inp,
+                "my-app",
+                explicit_workflow_id=workflow_id,  # type: ignore[arg-type]
+            )
+        assert inp.workflow_id == ""
+
+    def test_resolve_refuses_a_falsey_non_string_input_id(self) -> None:
+        inp = _WfInput()
+        inp.workflow_id = 0  # type: ignore[assignment]
+        with pytest.raises(InvalidWorkflowIdError):
+            resolve_dispatch_workflow_id(inp, "my-app")
+
+    def test_a_none_id_is_refused_not_minted(self) -> None:
+        """The ID identifies the run: a null is refused, not read as absent."""
+        inp = _WfInput()
+        inp.workflow_id = None  # type: ignore[assignment]
+        with pytest.raises(InvalidWorkflowIdError):
+            resolve_dispatch_workflow_id(inp, "my-app")
+        with pytest.raises(InvalidWorkflowIdError):
+            resolve_dispatch_workflow_id(
+                _WfInput(),
+                "my-app",
+                explicit_workflow_id=None,  # type: ignore[arg-type]
             )

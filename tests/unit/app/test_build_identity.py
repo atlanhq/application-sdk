@@ -15,7 +15,6 @@ it.
 from __future__ import annotations
 
 import pathlib
-from dataclasses import dataclass
 from unittest import mock
 
 import pytest
@@ -71,12 +70,10 @@ def test_the_value_is_not_frozen_at_import(monkeypatch: pytest.MonkeyPatch) -> N
     assert build_identity() == "second"
 
 
-@dataclass
 class _StampInput(Input):
     value: str = ""
 
 
-@dataclass
 class _StampOutput(Output):
     result: str = ""
 
@@ -303,7 +300,9 @@ class TestBuildIdentityInLifecycleMessage:
         # Start alone is not enough: a run whose logs are truncated from the top
         # still has to answer which build produced it, and a failed run may
         # never reach the end. Both boundaries carry the same marker.
-        source = pathlib.Path("application_sdk/app/base.py").read_text()
+        source = pathlib.Path(
+            "application_sdk/execution/_temporal/app_workflow.py"
+        ).read_text()
         assert 'f"App started {_BUILD_IDENTITY}"' in source
         assert 'f"App completed {_BUILD_IDENTITY}"' in source
 

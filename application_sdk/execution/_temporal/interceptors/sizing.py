@@ -8,7 +8,7 @@ import asyncio
 import concurrent.futures
 import threading
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any
 
 from temporalio import activity
@@ -90,7 +90,7 @@ _WALKS = _WalkTracker()
 
 def _utc(moment: datetime) -> datetime:
     """Temporal's times are UTC; treat a naive one as UTC rather than fail on it."""
-    return moment if moment.tzinfo is not None else moment.replace(tzinfo=timezone.utc)
+    return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
 
 
 def _walk_budget_seconds(info: Any, now: datetime) -> float:
@@ -275,7 +275,7 @@ class _SizingActivityInboundInterceptor(ActivityInboundInterceptor):
         set is still the one it reads.
         """
         input_data = input.args[1] if len(input.args) > 1 else None
-        budget = _walk_budget_seconds(info, datetime.now(timezone.utc))
+        budget = _walk_budget_seconds(info, datetime.now(UTC))
         if budget <= 0:
             logger.warning(
                 "No time left before activity %s's deadline to size its input; "

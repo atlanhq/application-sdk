@@ -22,9 +22,11 @@ import json
 import select
 import subprocess
 import sys
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
+import e2e_tenant_lease as lease_mod
 import pytest
 
 # The transport is shared with the DataForge refcount and lives in one module
@@ -42,6 +44,7 @@ from _gh_refs import (
     try_create_ref,
 )
 from e2e_tenant_lease import (
+    _parse_holder,
     acquire,
     acquire_ordered,
     create_identity_blob,
@@ -77,7 +80,7 @@ class FakeHTTP:
     def __init__(self) -> None:
         self.routes: dict[tuple[str, str], list[tuple[int, object]]] = {}
         self.calls: list[tuple[str, str]] = []
-        self.payloads: list[dict] = []
+        self.payloads: list[dict[str, Any]] = []
         # Full argv per call, so the credential-exposure canary can assert the
         # token never reaches curl's command line.
         self.cmds: list[list[str]] = []
@@ -124,10 +127,17 @@ def http(monkeypatch: pytest.MonkeyPatch) -> FakeHTTP:
     return fake
 
 
-def _holder_blob(run_id: int, attempt: int = 1, acquired_at: float | None = 1000.0):
-    record = {"run_id": run_id, "attempt": attempt}
+def _holder_blob(
+    run_id: int,
+    attempt: int = 1,
+    acquired_at: float | None = 1000.0,
+    repo: str = "",
+):
+    record: dict[str, object] = {"run_id": run_id, "attempt": attempt}
     if acquired_at is not None:
         record["acquired_at"] = acquired_at
+    if repo:
+        record["repo"] = repo
     encoded = base64.b64encode(json.dumps(record).encode()).decode()
     return {"content": encoded, "encoding": "base64"}
 
@@ -254,6 +264,37 @@ def test_identity_blob_records_the_run_and_its_acquisition_time(
     assert create_identity_blob(REPO, 42, 2, 1234.0) == BLOB
     record = json.loads(http.payloads[0]["content"])
     assert record == {"run_id": 42, "attempt": 2, "acquired_at": 1234.0}
+
+
+def test_identity_blob_records_the_holders_repo_for_a_shared_lease(
+    http: FakeHTTP,
+) -> None:
+    # FND-5377: a waiter from another repo reads the holding run in its own repo.
+    http.route("POST", "/git/blobs", (201, {"sha": BLOB}))
+    create_identity_blob(REPO, 42, 2, 1234.0, "atlanhq/other-app")
+    create_identity_blob(REPO, 42, 2, 1234.0, REPO)
+    shared, own = (json.loads(p["content"]) for p in http.payloads)
+    assert shared == {
+        "run_id": 42,
+        "attempt": 2,
+        "acquired_at": 1234.0,
+        "repo": "atlanhq/other-app",
+    }
+    assert own == {"run_id": 42, "attempt": 2, "acquired_at": 1234.0}
+
+
+def test_the_holders_repo_is_read_back_from_its_record() -> None:
+    for record, repo in (
+        (
+            {"run_id": 42, "attempt": 2, "acquired_at": 1.0, "repo": "atlanhq/x"},
+            "atlanhq/x",
+        ),
+        ({"run_id": 42, "attempt": 2}, ""),
+        ({"run_id": 42, "attempt": 2, "repo": 5}, ""),
+    ):
+        holder = _parse_holder(record)
+        assert holder is not None
+        assert holder.repo == repo
 
 
 def test_the_lease_ref_points_at_the_identity_blob(http: FakeHTTP) -> None:
@@ -395,7 +436,7 @@ def _live(status: str = "in_progress", created_at: str | None = None):
 #: A run that started at POSIX 900, i.e. just before the holders below acquire at
 #: 1000. Spelled as the ISO string GitHub actually returns.
 _RUN_STARTED_900 = (
-    datetime.fromtimestamp(900, tz=timezone.utc).isoformat().replace("+00:00", "Z")
+    datetime.fromtimestamp(900, tz=UTC).isoformat().replace("+00:00", "Z")
 )
 
 
@@ -502,7 +543,7 @@ def test_a_run_with_an_unparseable_start_time_disables_the_ttl(
 
 
 def _acquire(**kwargs):
-    defaults = dict(
+    defaults: dict[str, Any] = dict(
         wait_seconds=60,
         poll_seconds=30,
         ttl_seconds=0,
@@ -663,6 +704,57 @@ def test_acquire_treats_its_own_existing_lease_as_held(http: FakeHTTP) -> None:
     http.route("GET", "/git/ref/", (200, _ref_body()))
     http.route("GET", "/git/blobs/", (200, _holder_blob(100, 1)))
     assert _acquire() == ("acquired", None)
+
+
+# Run ids are scoped to a repository, so on a lease shared by several repos'
+# runs (the common-app-server lease, FND-5377) the same id and attempt can name
+# two different runs. Ownership must compare the holder's repo too.
+_OTHER_APP = "atlanhq/other-app"
+_THIS_APP = "atlanhq/this-app"
+
+
+def test_acquire_does_not_take_another_repos_run_with_the_same_id_as_its_own(
+    http: FakeHTTP,
+) -> None:
+    http.route("GET", "/git/ref/", (200, _ref_body()))
+    http.route("GET", "/git/blobs/", (200, _holder_blob(100, 1, repo=_OTHER_APP)))
+    state, blocker = _acquire(
+        wait_seconds=30, poll_seconds=30, holder_repo=_THIS_APP, ttl_seconds=0
+    )
+    assert state == "timeout"
+    assert blocker is not None and blocker.repo == _OTHER_APP
+
+
+def test_acquire_recognises_its_own_cross_repo_holder(http: FakeHTTP) -> None:
+    http.route("GET", "/git/ref/", (200, _ref_body()))
+    http.route("GET", "/git/blobs/", (200, _holder_blob(100, 1, repo=_THIS_APP)))
+    assert _acquire(holder_repo=_THIS_APP) == ("acquired", None)
+
+
+def test_a_same_repo_holder_is_not_a_cross_repo_runs(http: FakeHTTP) -> None:
+    # A holder with no recorded repo belongs to the ref's own repo.
+    http.route("GET", "/git/ref/", (200, _ref_body()))
+    http.route("GET", "/git/blobs/", (200, _holder_blob(100, 1)))
+    assert verify_held(REPO, REF, 100, 1, _THIS_APP) is False
+    assert verify_held(REPO, REF, 100, 1, REPO) is True
+
+
+def test_release_and_verify_leave_another_repos_run_with_the_same_id_alone(
+    http: FakeHTTP,
+) -> None:
+    http.route("GET", "/git/ref/", (200, _ref_body()))
+    http.route("GET", "/git/blobs/", (200, _holder_blob(100, 1, repo=_OTHER_APP)))
+    assert verify_held(REPO, REF, 100, 1, _THIS_APP) is False
+    assert release(REPO, REF, 100, 1, _THIS_APP) is False
+    assert http.count("DELETE", "/git/refs/") == 0
+
+
+def test_release_gives_back_its_own_cross_repo_lease(http: FakeHTTP) -> None:
+    http.route("GET", "/git/ref/", (200, _ref_body()))
+    http.route("GET", "/git/blobs/", (200, _holder_blob(100, 1, repo=_THIS_APP)))
+    http.route("DELETE", "/git/refs/", (204, None))
+    assert verify_held(REPO, REF, 100, 1, _THIS_APP) is True
+    assert release(REPO, REF, 100, 1, _THIS_APP) is True
 
 
 def test_acquire_retries_when_the_holder_is_unreadable(http: FakeHTTP) -> None:
@@ -1317,6 +1409,31 @@ def test_main_rejects_a_negative_ttl(monkeypatch: pytest.MonkeyPatch) -> None:
         main(_argv("acquire", "--ttl-seconds", "-1"))
 
 
+@pytest.mark.parametrize(
+    ("extra", "ttl"),
+    [
+        ((), lease_mod.DEFAULT_TTL_SECONDS),
+        (("--hosted", "false"), lease_mod.DEFAULT_TTL_SECONDS),
+        (("--hosted", "true"), lease_mod.HOSTED_TTL_SECONDS),
+        (("--hosted", "true", "--ttl-seconds", "60"), 60),
+    ],
+)
+def test_main_picks_the_ttl_by_hosted(
+    monkeypatch: pytest.MonkeyPatch, extra: tuple[str, ...], ttl: int
+) -> None:
+    monkeypatch.setenv("GH_TOKEN", "x")
+    seen: dict[str, object] = {}
+
+    def fake_acquire(*args: object, **kwargs: object) -> tuple[str, None]:
+        seen.update(kwargs)
+        return "acquired", None
+
+    monkeypatch.setattr(lease_mod, "acquire", fake_acquire)
+    monkeypatch.setattr(lease_mod, "write_outputs", lambda *a, **k: None)
+    main(_argv("acquire", *extra))
+    assert seen["ttl_seconds"] == ttl
+
+
 def test_main_validates_before_touching_the_api(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -1347,7 +1464,7 @@ def _path_of(ref: str) -> str:
 
 
 def _ordered(clouds: list[str], **kwargs):
-    defaults = dict(
+    defaults: dict[str, Any] = dict(
         wait_seconds=60,
         poll_seconds=30,
         ttl_seconds=0,
@@ -1532,7 +1649,9 @@ def test_release_all_attempts_every_ref_even_when_one_release_fails(
     is re-raised so the job still goes red."""
     attempted: list[str] = []
 
-    def failing_release(repo: str, ref: str, run_id: int, attempt: int) -> bool:
+    def failing_release(
+        repo: str, ref: str, run_id: int, attempt: int, holder_repo: str = ""
+    ) -> bool:
         attempted.append(ref)
         if ref == _ref_for("gcp"):
             raise SystemExit("::error::curl retries exhausted")

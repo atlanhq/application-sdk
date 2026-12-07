@@ -114,6 +114,11 @@ jobs:
         with:
           app-id: ${{ secrets.FLEET_APP_ID }}
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
+          # reconcile_allowlist.py: contents: pushes the allowlist branch through the
+          # checkout's credential; pull-requests + issues: gh pr create and its label
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
 
       # ref: main (not the release tag) so the fresh scan reflects main and the
       # allowlist-removal PR bases cleanly on main. Releases are cut from main,
@@ -141,9 +146,12 @@ jobs:
 
       - name: Reconcile resolved CVEs (on release)
         env:
-          # atlan-ci PAT: the actions: read the debounce window needs. (The branch
-          # is pushed with the checkout token — the fleet App.)
-          GH_TOKEN: ${{ secrets.ORG_PAT_GITHUB }}
+          # The run's own token, with the workflow-level `actions: read`: the
+          # debounce window only lists and downloads THIS repo's scan runs
+          # (`gh run list`, `gh run download`), which needs no PAT (FND-5623).
+          # The branch is pushed with the checkout token and the PR opened with
+          # PR_AUTHOR_TOKEN, both the fleet App.
+          GH_TOKEN: ${{ github.token }}
           # Used ONLY for `gh pr create`, so the removal PR is authored by the
           # fleet App and stays approvable by atlan-ci (see the token step above).
           PR_AUTHOR_TOKEN: ${{ steps.fleet-token.outputs.token }}

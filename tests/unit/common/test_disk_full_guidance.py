@@ -13,7 +13,12 @@ from unittest.mock import MagicMock, patch
 import pytest
 
 from application_sdk import constants
-from application_sdk.common.atomic import disk_full_guard, ensure_free_space
+from application_sdk.common import atomic
+from application_sdk.common.atomic import (
+    classify_disk_full_oserror,
+    disk_full_guard,
+    ensure_free_space,
+)
 from application_sdk.errors import DiskFullError, SdrDiskFullError
 from application_sdk.errors.categories import Audience, FailureCategory
 from application_sdk.execution._temporal.interceptors.log import (
@@ -157,3 +162,16 @@ def test_a_storage_rewrap_of_a_hosted_disk_full_stays_platform(
 
     assert type(wrapped) is StorageDiskFullError
     assert type(wrapped).audience is Audience.PLATFORM
+
+
+def test_a_disk_full_typed_at_the_activity_boundary_routes_like_the_guard(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The boundary classifier picks the owner the same way the write guard does."""
+    exc = OSError(errno.ENOSPC, "No space left on device", f"{atomic.TEMPORARY_PATH}/x")
+
+    monkeypatch.setattr(constants, "ENABLE_ATLAN_UPLOAD", True)
+    assert type(classify_disk_full_oserror(exc)) is SdrDiskFullError
+
+    monkeypatch.setattr(constants, "ENABLE_ATLAN_UPLOAD", False)
+    assert type(classify_disk_full_oserror(exc)) is DiskFullError

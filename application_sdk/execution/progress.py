@@ -26,6 +26,7 @@ Keeping it here is also what lets the substrate stay free of any
 
 import os
 
+from application_sdk._env import max_no_progress_seconds
 from application_sdk._runtime.progress import (
     DEFAULT_MAX_NO_PROGRESS_SECONDS,
     ClosedHold,
@@ -36,7 +37,6 @@ from application_sdk._runtime.progress import (
     declared_hold_active,
     holding_progress,
 )
-from application_sdk.common._env import env_int
 from application_sdk.contracts.base import SerializableEnum
 from application_sdk.observability.logger_adaptor import get_logger
 
@@ -136,6 +136,10 @@ def _load_watchdog_mode() -> ProgressWatchdogMode:
     return ProgressWatchdogMode.WARN
 
 
+def _report_rejected_allowance(message: str) -> None:
+    logger.warning("Ignoring env var: %s", message)
+
+
 def _load_max_no_progress_seconds() -> float:
     """Read the fleet-wide no-progress allowance, in seconds.
 
@@ -147,20 +151,11 @@ def _load_max_no_progress_seconds() -> float:
 
     Never raises, and never yields an unusable allowance: zero or negative would
     make every attempt stall on its first tick, which in an enforcing app turns
-    one typo into a fleet-wide kill switch.
+    one typo into a fleet-wide kill switch. Parsed by
+    :func:`application_sdk._env.max_no_progress_seconds`, the reader the storage
+    lock-wait cadence also uses, so the two never disagree on the value.
     """
-    raw = env_int("ATLAN_MAX_NO_PROGRESS_SECONDS", 0)
-    if raw > 0:
-        return float(raw)
-    if raw < 0:
-        logger.warning(
-            "Ignoring ATLAN_MAX_NO_PROGRESS_SECONDS=%d: a no-progress allowance "
-            "must be positive. Falling back to %.0fs — set ATLAN_PROGRESS_WATCHDOG "
-            "to 'off' to disable the watchdog deliberately",
-            raw,
-            DEFAULT_MAX_NO_PROGRESS_SECONDS,
-        )
-    return DEFAULT_MAX_NO_PROGRESS_SECONDS
+    return max_no_progress_seconds(report=_report_rejected_allowance)
 
 
 #: The fleet-wide watchdog mode, read once at import so it is stable for the

@@ -52,9 +52,10 @@ import collections
 import functools
 import re
 import typing
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Callable, Final, Iterator, Sequence
+from typing import Final
 
 import msgspec
 import orjson
@@ -73,17 +74,18 @@ from application_sdk.observability.logger_adaptor import (
     ASSET_VALIDATION_SUMMARY_KEY,
     get_logger,
 )
+from application_sdk.validation._ndjson_walk import iter_ndjson_lines
 from application_sdk.validation.artifacts import (
     OUTCOME_ABSENT,
     ArtifactValidationFailure,
     ArtifactValidationReport,
     ModelDeclaration,
+    _location,
 )
 from application_sdk.validation.asset_rules import (
     AssetCreationRules,
     creation_rule_errors,
 )
-from application_sdk.validation.ndjson import iter_ndjson_lines
 
 __all__ = [
     "asset_validation_event_fields",
@@ -261,14 +263,6 @@ class AssetValidationReport:
         return "\n".join(lines)
 
 
-def _location(file: str, line: int) -> str:
-    if file and line:
-        return f" ({file}:{line})"
-    if file:
-        return f" ({file})"
-    return ""
-
-
 # ---------------------------------------------------------------------------
 # Compound-key encoding + generic relationship discovery
 # ---------------------------------------------------------------------------
@@ -306,7 +300,7 @@ def _annotation_is_relationship(annotation: object) -> bool:
     return any(_annotation_is_relationship(arg) for arg in typing.get_args(annotation))
 
 
-@functools.lru_cache(maxsize=None)
+@functools.cache
 def _relationship_field_names(cls: type) -> tuple[str, ...]:
     """Relationship-typed field names for a concrete asset class (cached per class).
 

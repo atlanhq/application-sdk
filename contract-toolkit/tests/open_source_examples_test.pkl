@@ -238,24 +238,21 @@ facts {
     !minimalAtlanYaml.contains("tags:")
   }
 
-  ["packageId drives marketplace card: auto-derived for single-entrypoint, explicit for multi"] {
-    // Single-entrypoint apps auto-derive "@atlan/{name}" as their packageId.
+  ["Single-entrypoint apps derive package_id \"@atlan/{name}\"; bundles set it per entrypoint"] {
     minimalAtlanYaml.contains("package_id: '@atlan/minimal'")
     minimalAtlanYaml.contains("marketplace_card: true")
     fullAtlanYaml.contains("package_id: '@atlan/full-featured'")
     fullAtlanYaml.contains("marketplace_card: true")
-    // Multi-entrypoint: explicit packageId on one entrypoint; route-only has neither field.
     cardSplitAtlanYaml.contains("package_id: '@atlan/card-split'")
-    cardSplitAtlanYaml.contains("marketplace_card: true")
-    !cardSplitAtlanYaml.contains("marketplace_card: false")
+    cardSplitAtlanYaml.split("package_id:").length == 2
   }
 
-  ["marketplaceCard = false suppresses package_id and marketplace_card for single-entrypoint apps"] {
+  ["marketplaceCard = false hides a single-entrypoint app's tile and keeps its package_id"] {
     // Entrypoints block still emitted (app remains routable).
     behindTheScenesAtlanYaml.contains("entrypoints:")
-    // Neither card field appears — opt-out is honoured.
-    !behindTheScenesAtlanYaml.contains("package_id:")
-    !behindTheScenesAtlanYaml.contains("marketplace_card:")
+    behindTheScenesAtlanYaml.contains("package_id: '@atlan/behind-the-scenes'")
+    behindTheScenesAtlanYaml.contains("marketplace_card: false")
+    !behindTheScenesAtlanYaml.contains("marketplace_card: true")
   }
 
   ["deploy block absent from atlan.yaml when deploy is not configured"] {
@@ -404,11 +401,10 @@ facts {
     // Two distinct entrypoints present
     cardSplitAtlanYaml.contains("name: extract")
     cardSplitAtlanYaml.contains("name: extract-lineage")
-    // extract has packageId → emits package_id + marketplace_card: true
-    cardSplitAtlanYaml.contains("package_id: '@atlan/card-split'")
-    cardSplitAtlanYaml.contains("marketplace_card: true")
-    // extract-lineage has no packageId → no package_id, no marketplace_card
-    !cardSplitAtlanYaml.contains("marketplace_card: false")
+    // extract: visible tile with a pinned package ID
+    cardSplitAtlanYaml.contains("package_id: '@atlan/card-split'\n  marketplace_card: true\n")
+    // extract-lineage: marketplaceCard = false → hidden, no package ID
+    cardSplitAtlanYaml.contains("type: connector\n  marketplace_card: false\n")
   }
 
   ["Card-split example: no deploy block, no workflow config (no-pipeline app)"] {

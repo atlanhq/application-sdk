@@ -4,9 +4,9 @@
 - New code should target 85% coverage per `docs/standards/review-checklist.md` (the tooling threshold in `pyproject.toml` is 85% — CI fails below it). The same floor applies to each top-level `application_sdk` subpackage on its own, except those listed with a different floor in `[tool.application-sdk.coverage.package-floors]`; the coverage leg uploads `coverage.xml` and `htmlcov/` as the `sdk-unit-test-coverage` artifact (14 days).
 - Current tests live in `tests/unit/`, which mirrors `application_sdk/`: `application_sdk/a/b/c.py` → `tests/unit/a/b/test_c.py` (so `_runtime/` → `tests/unit/_runtime/`, `execution/_temporal/interceptors/` → `tests/unit/execution/_temporal/interceptors/`). `tests/unit/test_unit_tree_mirrors_package.py` fails a test directory with no package counterpart; a deliberate exception goes in its `_NOT_MIRRORED` with what it tests instead.
 - Before writing a local double, look for a shared one. `tests/unit/_doubles.py` holds `FakeClock` (an injected monotonic clock with `advance`), `StaticHandler` (a `Handler` whose entry points succeed empty), `SiblingProbe` (fan-out first-failure), `loaded_after_importing` / `loaded_after_running` (fresh-interpreter import probes), `record_connect_params` (SQLAlchemy `do_connect` recorder) and the Temporal interceptor inputs; `MockSecretStore` records `get_optional` calls (`get_get_optional_calls()`), so a store that only records or answers from a dict is a `MockSecretStore`. Directory fixtures live in the nearest `conftest.py`: `store` in `tests/unit/storage/` (memory) and `tests/integration/` (local), `mock_next` in `tests/unit/execution/_temporal/interceptors/`, and the emulator guards `require_minio` / `require_azurite` / `require_testbench` in `tests/integration/storage/` (opt in with `pytestmark = pytest.mark.usefixtures("require_minio")`). A double used by one module stays in it; move it to `_doubles.py` when a second module needs it.
-- Keep a test module under 1,500 lines. When one grows past that, split it by the area it covers and move shared handlers and factories into a support module beside it — `tests/unit/handler/test_service_*.py` share `_service_support.py`.
+- Keep a test module under 1,500 lines. When one grows past that, split it by the area it covers and move shared handlers and factories into a support module beside it — `tests/unit/handler/test_service_*.py` share `_service_support.py`. `.github/scripts/tests/test_module_size.py` fails any `.py` file under `tests/unit`, `.github/scripts/tests` or `packages/conformance/tests` over 1,500 lines, support modules included; the files that were already over it are listed in its `_BASELINE` and may not grow. It runs in the CI script tests, which run on every PR, so a PR touching only one test root still runs it.
 - A unit test that takes ≥10s on its own (a throughput comparison, a 100k-key scale probe) gets `@pytest.mark.perf`. `addopts` excludes it from the 12-leg matrix; the `Unit Perf Tests` job runs it once, in one process, with `uv run pytest tests/unit -m perf`. Every other unit test runs under a 120s per-test `--timeout` in CI, and only the ubuntu 3.12 leg measures coverage.
-- An unconditional `@pytest.mark.skip` must name its ticket in the reason (`reason="waits on FND-1234"`); the hook in `tests/conftest.py` fails the test otherwise (FND-4286). Fix or delete a broken test instead of skipping it. `skipif` is not checked.
+- An unconditional `@pytest.mark.skip`, or an unconditional strict `@pytest.mark.xfail` (`strict=True`, or `xfail_strict` set in the ini), must name its ticket in the reason (`reason="waits on FND-1234"`); the hook in `tests/conftest.py` fails the test otherwise (FND-4286, FND-5241). Fix or delete a broken test instead of skipping it. `skipif`, a conditional `xfail` and a non-strict `xfail` are not checked.
 - For how a *consumer app's* tests should be laid out, read `docs/agents/canonical-apps.md` and then the app itself — not an arbitrary `atlan-*-app`, which may be mid-migration or carry deprecated patterns.
 - When a fixture stands in for a **generated artifact** (`app/generated/**`, `atlan.yaml`, a served API envelope), build it from a real one and say in a comment which repo it was read from. A fixture with the shape inverted still passes — for a reason unrelated to its claim — and it flatters the code under test, which is APP-TESTS-001's self-certifying PR arriving through the fixture rather than the assertion. FND-1667 shipped one: a credential template written as `{"id": ...}` with no `config`, where the toolkit emits `config` and no `id`. Nothing caught it until someone ran the selector against a real tree.
 - When the generated artifact can be rendered here, render it instead of copying it. Each fixture listed in `tests/regen_fixtures.py` (today `tests/unit/handler/fixtures/generated_bigquery_credentials/`, rendered from `fixtures/bigquery_contract/app.pkl`) is toolkit output; `tests/unit/test_rendered_fixtures.py` renders each one again with the pinned pkl and fails when a copy is stale. To add one, write its contract and add an entry to `FIXTURES`. After changing a contract or `contract-toolkit/src`, run `uv run poe regen-test-fixtures` and review the diff. The Linux unit legs install pkl and set `SDK_TESTS_REQUIRE_PKL`, so the check cannot pass there by skipping. `tests/unit/validation/resources/artifact_schemas.json` is held to its toolkit example the same way, by `test_fixture_is_the_generated_example`.
@@ -62,8 +62,11 @@ or a hang.
   the step that hangs: `test_source_probes.py`'s `_cut_off("tcp")` keeps DNS and
   TLS generous while cutting TCP short.
 - `pytest.mark.timeout` counts fixture setup too, and on Windows its thread
-  method calls `os._exit`, killing the whole xdist worker — a "worker crashed"
-  red with no FAILED line. Use it only as a hang guard (`timeout(30)`).
+  method calls `os._exit`, killing the whole xdist worker. The root `addopts`
+  pass `--max-worker-restart=0`, so that ends the run with
+  `worker 'gwN' crashed while running '<test>'` rather than replacing the
+  worker, which hangs `--dist loadgroup` on pytest-xdist 3.8.0 (FND-5898).
+  Use it only as a hang guard (`timeout(30)`).
 - Prove "did not wait" or "did not block the loop" structurally, not with a
   wall-clock upper bound: record the budget at the seam that would wait
   (`test_restart_marker.py`'s `idle` fixture), or assert that a blocked call has
@@ -92,8 +95,8 @@ and one matrix leg goes red at random (FND-4233). Assert the property instead:
   A ratio of two millisecond timings swings past any bar under load, even
   fastest-of-five.
 
-`tests/unit/test_no_wall_clock_asserts.py` fails on any new ordered assertion
-over a clock delta or a value named `elapsed`/`lag`/`ticks`/`gap(s)`/`took`.
+`tests/unit/test_no_wall_clock_asserts.py` fails on any new ordered assertion,
+in any of those three test roots, over a clock delta or a value named `elapsed`/`lag`/`ticks`/`gap(s)`/`took`.
 
 ## A "Must Not Raise" Test Asserts the Failure Was Reached
 

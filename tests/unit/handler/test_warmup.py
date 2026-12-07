@@ -6,7 +6,6 @@ import asyncio
 import math
 import sys
 import types
-from dataclasses import dataclass
 from pathlib import Path
 from typing import ClassVar
 from unittest import mock
@@ -164,12 +163,10 @@ class _SlowWarmupHandler(_TieredHandler):
         return WarmupObservation(state=WarmupState.READY)
 
 
-@dataclass
 class _WarmInput(Input, allow_unbounded_fields=True):
     name: str = ""
 
 
-@dataclass
 class _WarmOutput(Output, allow_unbounded_fields=True):
     result: str = ""
 

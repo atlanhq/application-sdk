@@ -56,8 +56,13 @@ def main() -> int:
         with open(ALLOWLIST_PATH) as f:
             data = json.load(f)
     except FileNotFoundError:
-        print(f"No {ALLOWLIST_PATH} found — nothing to validate.")
-        return 0
+        # Fail closed: check_allowlist.py turns the fleet Trivy gate off when this
+        # file is absent from main, so a PR that deletes it must not pass here.
+        print(
+            f"❌ {ALLOWLIST_PATH} not found — the fleet Trivy gate reads it from "
+            "main and stops blocking without it. Restore the file."
+        )
+        return 1
     except json.JSONDecodeError as e:
         print(f"❌ {ALLOWLIST_PATH} is not valid JSON: {e}")
         return 1

@@ -30,8 +30,8 @@ from __future__ import annotations
 import argparse
 import subprocess
 import sys
+from collections.abc import Sequence
 from pathlib import Path, PurePosixPath
-from typing import Sequence
 
 GUIDE = "CLAUDE.md"
 POINTER = "AGENTS.md"

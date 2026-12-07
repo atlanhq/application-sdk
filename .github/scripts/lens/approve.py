@@ -62,6 +62,7 @@ def decision_for(res: Any) -> dict[str, Any]:
         not res.failed
         and not res.incomplete
         and not st.pending_files
+        and not st.unread  # source too large to read: needs a person's review
         and not st.open_findings()  # every level, nits included
     )
     if ready:

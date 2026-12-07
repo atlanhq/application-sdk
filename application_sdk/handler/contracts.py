@@ -488,7 +488,7 @@ class AuthOutput(BaseModel):
         return value
 
     @model_validator(mode="after")
-    def _error_message_wins(self) -> "AuthOutput":
+    def _error_message_wins(self) -> AuthOutput:
         if self.error is not None and not self.status.is_success:
             self.message = self.error.message
         return self

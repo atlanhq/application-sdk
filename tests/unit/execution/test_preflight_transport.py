@@ -7,7 +7,6 @@ reached around the seam (``transport.handler``, an ``isinstance`` check, a
 
 from __future__ import annotations
 
-from dataclasses import dataclass
 from typing import Any
 from unittest import mock
 
@@ -122,12 +121,10 @@ class TestTheInProcessTransport:
         assert _as_transport(DefaultHandler()) is not None
 
 
-@dataclass
 class _In(Input, allow_unbounded_fields=True):
     x: str = ""
 
 
-@dataclass
 class _Out(Output, allow_unbounded_fields=True):
     y: str = ""
 

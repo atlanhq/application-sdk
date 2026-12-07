@@ -100,22 +100,6 @@ def _sse_json(body: str) -> dict[str, Any]:
     raise AssertionError(f"no SSE data frame in response: {body!r}")
 
 
-@pytest.fixture(autouse=True)
-def _reset_service_globals() -> Iterator[None]:
-    """Keep the handler service's module globals from leaking across tests."""
-    from application_sdk.handler import service as svc
-
-    def _reset() -> None:
-        svc._temporal_client = None
-        svc._workflow_config = svc.WorkflowClientConfig()
-        svc._secret_store = None
-        svc._storage = None
-
-    _reset()
-    yield
-    _reset()
-
-
 @pytest.fixture
 def session(probe: ProbeApp, monkeypatch: pytest.MonkeyPatch) -> Iterator[McpSession]:
     """An initialized MCP session against the mounted handler service."""

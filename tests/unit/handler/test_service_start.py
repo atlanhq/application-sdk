@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import warnings
-from dataclasses import dataclass
 from unittest.mock import patch
 
 import pytest
@@ -217,11 +216,9 @@ class TestStartWorkflowEndpoint:
     ) -> None:
         from application_sdk.app.base import App
 
-        @dataclass
         class _StartInput(Input, allow_unbounded_fields=True):
             name: str = ""
 
-        @dataclass
         class _StartOutput(Output, allow_unbounded_fields=True):
             result: str = ""
 

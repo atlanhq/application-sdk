@@ -19,7 +19,7 @@ import sys
 import threading
 import time
 from dataclasses import dataclass, field
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from application_sdk._runtime.offload import run_in_thread
@@ -87,7 +87,7 @@ class StaticHandler(Handler):
 # ---------------------------------------------------------------------------
 
 #: When a :class:`WorkflowInfo` run started, in workflow (history) time.
-WORKFLOW_START = datetime(2026, 1, 1, tzinfo=timezone.utc)
+WORKFLOW_START = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 @dataclass
@@ -136,8 +136,8 @@ class ActivityInfo:
     workflow_type: str = "TestWorkflow"
     attempt: int = 1
     namespace: str = "ns"
-    started_time: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
-    scheduled_time: datetime = field(default_factory=lambda: datetime.now(timezone.utc))
+    started_time: datetime = field(default_factory=lambda: datetime.now(UTC))
+    scheduled_time: datetime = field(default_factory=lambda: datetime.now(UTC))
     start_to_close_timeout: timedelta | None = None
     schedule_to_close_timeout: timedelta | None = None
     heartbeat_timeout: timedelta | None = None
