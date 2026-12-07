@@ -58,7 +58,7 @@ Notes:
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 
 import orjson
 
@@ -107,7 +107,7 @@ def _to_patterns(filter_input: FilterInput, *, exact: bool) -> list[str]:
     if filter_input is None:
         return []
 
-    if isinstance(filter_input, dict):
+    if isinstance(filter_input, Mapping):
         if not filter_input:
             return []  # empty map ⇒ no constraint (match-all for include)
         # Validate + normalise PER KEY so a single malformed key is caught, not
