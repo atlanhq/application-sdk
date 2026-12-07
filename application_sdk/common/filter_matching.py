@@ -70,6 +70,12 @@ from application_sdk.errors import InvalidInputValueError
 # JSON encoding of either, or nothing.
 FilterInput = str | list[str] | dict[str, object] | None
 
+# What the matcher accepts: the wire shapes above, plus any other iterable of
+# tokens (``frozenset``, ``dict.keys()``, a generator) or read-only mapping.
+# Kept separate from ``FilterInput`` so the contract-facing alias, which the
+# conformance suite expands in app contracts, does not change.
+_FilterArg = FilterInput | Iterable[str] | Mapping[str, object]
+
 __all__ = ["FilterPattern", "filter_matches"]
 
 
@@ -86,7 +92,7 @@ def _compile(pattern: str, flags: int) -> re.Pattern[str]:
         ) from exc
 
 
-def _to_patterns(filter_input: FilterInput, *, exact: bool) -> list[str]:
+def _to_patterns(filter_input: _FilterArg, *, exact: bool) -> list[str]:
     """Normalise any supported filter shape into a list of regex pattern strings.
 
     * ``None`` / empty (``""``, ``{}``, ``[]``, and their JSON-string forms
@@ -199,8 +205,8 @@ class FilterPattern:
     @classmethod
     def from_filters(
         cls,
-        include_filter: FilterInput = None,
-        exclude_filter: FilterInput = None,
+        include_filter: _FilterArg = None,
+        exclude_filter: _FilterArg = None,
         *,
         exact: bool = False,
         flags: int = 0,
@@ -251,8 +257,8 @@ class FilterPattern:
 
 def filter_matches(
     candidate: str,
-    include_filter: FilterInput = None,
-    exclude_filter: FilterInput = None,
+    include_filter: _FilterArg = None,
+    exclude_filter: _FilterArg = None,
     *,
     exact: bool = False,
     flags: int = 0,

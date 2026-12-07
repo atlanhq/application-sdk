@@ -258,14 +258,14 @@ class TestOtherIterables:
     def test_frozenset_include_matches_its_members(self):
         assert filter_matches(
             "sales",
-            include_filter=frozenset({"sales"}),  # type: ignore[arg-type]
+            include_filter=frozenset({"sales"}),
             exact=True,
         )
 
     def test_dict_keys_include_matches_its_members(self):
         selected = {"sales": 1, "hr": 2}
         pattern = FilterPattern.from_filters(
-            include_filter=selected.keys(),  # type: ignore[arg-type]
+            include_filter=selected.keys(),
             exact=True,
         )
         assert pattern.matches("sales") is True
@@ -274,7 +274,7 @@ class TestOtherIterables:
     def test_generator_include_matches_its_members(self):
         assert filter_matches(
             "sales",
-            include_filter=(s for s in ["sales"]),  # type: ignore[arg-type]
+            include_filter=(s for s in ["sales"]),
             exact=True,
         )
 
@@ -282,7 +282,7 @@ class TestOtherIterables:
         # The scope leak: an excluded id must stay out of scope.
         assert not filter_matches(
             "sales",
-            exclude_filter=frozenset({"sales"}),  # type: ignore[arg-type]
+            exclude_filter=frozenset({"sales"}),
             exact=True,
         )
 
@@ -291,7 +291,7 @@ class TestOtherIterables:
         # plain iterable it would yield only its keys (^sales$), dropping the
         # schema constraint and widening scope to every schema in the db.
         pattern = FilterPattern.from_filters(
-            include_filter=MappingProxyType({"^sales$": ["^public$"]})  # type: ignore[arg-type]
+            include_filter=MappingProxyType({"^sales$": ["^public$"]})
         )
         assert pattern.matches("sales.public") is True
         assert pattern.matches("sales.private") is False
@@ -299,7 +299,7 @@ class TestOtherIterables:
     def test_non_dict_mapping_with_bad_key_raises(self):
         with pytest.raises(ValueError, match="produced no patterns"):
             FilterPattern.from_filters(
-                include_filter=MappingProxyType({"^sales$": "^public$"})  # type: ignore[arg-type]
+                include_filter=MappingProxyType({"^sales$": "^public$"})
             )
 
     def test_scalar_is_still_one_token(self):
