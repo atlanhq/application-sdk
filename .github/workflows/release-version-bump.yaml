@@ -105,6 +105,12 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: ${{ github.event.repository.name }}
+          # contents: the checkout, git fetch, and update_changelog.py's compare and
+          # commits reads (this job pushes nothing). pull-requests + issues:
+          # bump_pr_opt_in.py's gh pr list, gh pr edit --remove-label, gh label create.
+          permission-contents: read
+          permission-pull-requests: write
+          permission-issues: write
 
       - name: Checkout
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -135,7 +141,7 @@ jobs:
       - name: Install uv
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
 
       - name: Get current version
         id: versions
@@ -304,6 +310,12 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: ${{ github.event.repository.name }}
+          # contents: force-pushes bump-version-<branch> through the checkout's
+          # credential. pull-requests + issues: upsert_release_pr.py's gh pr
+          # list/create/edit and the release label.
+          permission-contents: write
+          permission-pull-requests: write
+          permission-issues: write
 
       - name: Checkout the base the bump was built on
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

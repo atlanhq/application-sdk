@@ -1,7 +1,7 @@
 import logging
 import threading
 import time
-from typing import Any, Dict, Optional
+from typing import Any
 
 from opentelemetry import trace
 from opentelemetry.exporter.otlp.proto.grpc.trace_exporter import OTLPSpanExporter
@@ -49,11 +49,11 @@ _module_logger = get_logger(__name__)
 # The process-wide provider: the one this module installed as the OTel
 # global, or the one it found already installed. Guarded by the lock so
 # concurrent callers (run_main, TraceInterceptor, the adapter) agree on one.
-_tracer_provider: Optional[trace.TracerProvider] = None
+_tracer_provider: trace.TracerProvider | None = None
 _tracer_provider_lock = threading.Lock()
 
 
-def setup_tracer_provider() -> Optional[trace.TracerProvider]:
+def setup_tracer_provider() -> trace.TracerProvider | None:
     """Install the process-wide OpenTelemetry tracer provider, once.
 
     Temporal's ``TracingInterceptor`` (behind ``TraceInterceptor``) emits spans
@@ -178,8 +178,8 @@ class AtlanTracesAdapter(AtlanObservability[TraceRecord]):
             data_dir=get_observability_dir(),
             file_name=TRACES_FILE_NAME,
         )
-        self.tracer_provider: Optional[trace.TracerProvider] = None
-        self.tracer: Optional[trace.Tracer] = None
+        self.tracer_provider: trace.TracerProvider | None = None
+        self.tracer: trace.Tracer | None = None
         if ENABLE_OTLP_TRACES:
             self._setup_otel_traces()
 
@@ -210,7 +210,7 @@ class AtlanTracesAdapter(AtlanObservability[TraceRecord]):
         except Exception:
             self_failure_logger.warning("Error adding trace record", exc_info=True)
 
-    def process_record(self, record: Any) -> Dict[str, Any]:
+    def process_record(self, record: Any) -> dict[str, Any]:
         """Convert a trace record into a plain dictionary.
 
         Args:
@@ -367,11 +367,11 @@ class AtlanTracesAdapter(AtlanObservability[TraceRecord]):
         span_id: str,
         kind: str,
         status_code: str,
-        attributes: Dict[str, Any],
-        parent_span_id: Optional[str] = None,
-        status_message: Optional[str] = None,
-        events: Optional[list[Dict[str, Any]]] = None,
-        duration_ms: Optional[float] = None,
+        attributes: dict[str, Any],
+        parent_span_id: str | None = None,
+        status_message: str | None = None,
+        events: list[dict[str, Any]] | None = None,
+        duration_ms: float | None = None,
     ) -> None:
         """Record one operation that has just finished.
 
@@ -415,7 +415,7 @@ class AtlanTracesAdapter(AtlanObservability[TraceRecord]):
 
 
 # Create a singleton instance of the traces adapter
-_traces_instance: Optional[AtlanTracesAdapter] = None
+_traces_instance: AtlanTracesAdapter | None = None
 
 
 def get_traces() -> AtlanTracesAdapter:

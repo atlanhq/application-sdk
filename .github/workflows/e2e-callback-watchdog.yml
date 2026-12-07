@@ -67,6 +67,10 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: application-sdk
+          # timeout_stale_check_runs.py. checks: GET commits/{sha}/check-runs and
+          # PATCH check-runs/{id}. pull-requests: GET pulls?state=open.
+          permission-checks: write
+          permission-pull-requests: read
 
       - name: Sweep for stale check runs
         env:

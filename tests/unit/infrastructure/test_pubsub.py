@@ -1,7 +1,10 @@
 """Unit tests for MockPubSub."""
 
+from datetime import UTC, datetime
+
 import pytest
 
+from application_sdk.errors.leaves import NonJsonValueError
 from application_sdk.infrastructure.pubsub import Message, PubSubError
 from application_sdk.testing.mocks import MockPubSub
 
@@ -268,3 +271,10 @@ class TestDeprecatedSubscribeSurface:
 
         with pytest.raises(AttributeError):
             pubsub.NoSuchName  # noqa: B018
+
+
+async def test_mock_publish_refuses_non_json_value_like_dapr() -> None:
+    """The mock applies the Dapr implementation's rule, so an app's unit test
+    catches a value production would refuse (FND-5458)."""
+    with pytest.raises(NonJsonValueError):
+        await MockPubSub().publish("orders", {"t": datetime(2026, 1, 1, tzinfo=UTC)})

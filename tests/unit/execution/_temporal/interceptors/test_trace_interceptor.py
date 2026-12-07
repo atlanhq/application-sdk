@@ -136,17 +136,3 @@ class TestTraceInterceptorEnabled:
         result = interceptor.intercept_activity(mock_next)
         mock_instance.intercept_activity.assert_called_once_with(mock_next)
         assert result is expected_interceptor
-
-
-class TestTraceInterceptorImportError:
-    def test_graceful_fallback_on_import_error(self, enable_traces):
-        # Removing the module from sys.modules forces a fresh import that we
-        # can make fail by temporarily replacing it with None.
-        original = sys.modules.pop("temporalio.contrib.opentelemetry", None)
-        try:
-            with patch.dict(sys.modules, {"temporalio.contrib.opentelemetry": None}):
-                interceptor = TraceInterceptor()
-            assert interceptor._delegate is None
-        finally:
-            if original is not None:
-                sys.modules["temporalio.contrib.opentelemetry"] = original

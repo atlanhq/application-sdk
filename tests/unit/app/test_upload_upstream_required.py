@@ -57,7 +57,8 @@ class TestUploadRequiresUpstreamWhenAtlanUploadEnabled:
         with (
             mock.patch("application_sdk.constants.ENABLE_ATLAN_UPLOAD", True),
             mock.patch(
-                "application_sdk.storage.transfer.upload", new_callable=mock.AsyncMock
+                "application_sdk.storage._app_tasks._upload",
+                new_callable=mock.AsyncMock,
             ) as mock_upload,
             pytest.raises(UpstreamObjectStoreNotConfiguredError),
         ):
@@ -75,7 +76,7 @@ class TestUploadRequiresUpstreamWhenAtlanUploadEnabled:
         with (
             mock.patch("application_sdk.constants.ENABLE_ATLAN_UPLOAD", False),
             mock.patch(
-                "application_sdk.storage.transfer.upload",
+                "application_sdk.storage._app_tasks._upload",
                 new_callable=mock.AsyncMock,
                 return_value=UploadOutput(),
             ) as mock_upload,
@@ -99,7 +100,7 @@ class TestUploadRequiresUpstreamWhenAtlanUploadEnabled:
                 False,
             ),
             mock.patch(
-                "application_sdk.storage.transfer.upload",
+                "application_sdk.storage._app_tasks._upload",
                 new_callable=mock.AsyncMock,
                 return_value=UploadOutput(),
             ) as mock_upload,
@@ -131,7 +132,7 @@ class TestUploadRequiresUpstreamWhenAtlanUploadEnabled:
                 True,
             ),
             mock.patch(
-                "application_sdk.storage.transfer.upload",
+                "application_sdk.storage._app_tasks._upload",
                 new_callable=mock.AsyncMock,
                 return_value=UploadOutput(),
             ) as mock_upload,
@@ -156,7 +157,8 @@ class TestUploadRequiresUpstreamWhenAtlanUploadEnabled:
         with (
             mock.patch("application_sdk.constants.ENABLE_ATLAN_UPLOAD", True),
             mock.patch(
-                "application_sdk.storage.transfer.upload", new_callable=mock.AsyncMock
+                "application_sdk.storage._app_tasks._upload",
+                new_callable=mock.AsyncMock,
             ),
             pytest.raises(UpstreamObjectStoreNotConfiguredError) as exc,
         ):
@@ -180,7 +182,7 @@ class TestAliasedStoreMovesNoBytes:
 
     This exercises the real ``transfer.upload`` against a real in-memory store,
     so it proves the whole path rather than the App layer's call shape.
-    ``tests/unit/storage/test_transfer.py::…::test_same_store_identity_skips_reconcile``
+    ``tests/unit/storage/test_transfer_source_store.py::…::test_same_store_identity_skips_reconcile``
     pins the same gate from the transfer side.
     """
 
@@ -222,7 +224,7 @@ class TestAliasedStoreMovesNoBytes:
                 True,
             ),
             mock.patch(
-                "application_sdk.app.base._warn_on_invalid_transformed_assets",
+                "application_sdk.storage._app_tasks._warn_on_invalid_transformed_assets",
                 new_callable=mock.AsyncMock,
             ),
             # The reconcile branch's real call site (``list_data_objects``

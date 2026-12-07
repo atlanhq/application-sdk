@@ -18,23 +18,32 @@ from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 from temporalio import activity
-from temporalio.exceptions import FailureError
 from typing_extensions import deprecated
 
 from application_sdk._runtime.progress import ProgressTracker, bind_progress_tracker
-from application_sdk.app.base import _app_state, _app_state_lock
+from application_sdk.app.base import _app_state, _app_state_lock, _note_run_on_worker
 from application_sdk.app.context import AppContext, TaskExecutionContext
 from application_sdk.app.registry import AppRegistry, TaskRegistry, _running_app_name
 from application_sdk.app.task import TaskMetadata
-from application_sdk.common.atomic import classify_unwritable_oserror
+from application_sdk.common._env import env_bool
+from application_sdk.common.atomic import (
+    classify_disk_full_oserror,
+    classify_unwritable_oserror,
+)
 from application_sdk.common.build_identity import build_identity
 from application_sdk.constants import LOCAL_WORKFLOW_ID, TRACKED_FILE_REFS_KEY
 from application_sdk.contracts.base import Input, Output
 from application_sdk.contracts.types import FileReference
 from application_sdk.errors.base import AppError as _AppError
-from application_sdk.errors.base import redact_and_cap
 from application_sdk.errors.leaves import WORKER_EVICTED_TYPE
 from application_sdk.errors.leaves import InternalError as _InternalError
+from application_sdk.execution._temporal._failure_wire import (
+    _MAX_CHAIN_DEPTH,  # noqa: F401 — read by tests/unit/execution/test_cause_chain_guard.py
+    _redacted_cause_chain,
+    _sever_cause_chain,
+    _to_application_error,
+)
+from application_sdk.execution._temporal.run_flags import CLEANUP_ENV
 from application_sdk.execution.progress import (
     ProgressWatchdogMode,
     resolve_max_no_progress_seconds,
@@ -58,8 +67,8 @@ from application_sdk.validation.interceptor import (
 )
 
 if TYPE_CHECKING:
-    from application_sdk.errors.base import AppError
-    from application_sdk.execution.errors import ApplicationError
+    from temporalio.client import Client
+
     from application_sdk.execution.heartbeat import (
         NoopHeartbeatController,
         TemporalHeartbeatController,
@@ -67,18 +76,6 @@ if TYPE_CHECKING:
 
 logger = get_logger(__name__)
 
-# Temporal's failure serializer (_error_to_failure) recurses into __cause__ /
-# __context__ chains without a depth bound.  A deep or cyclic chain hits
-# Python's recursion limit and the serializer's own crash replaces the real
-# error with "Failed building exception result: maximum recursion depth
-# exceeded" (BLDX-1512).  We sever the chain at this depth before raising
-# ApplicationError so the serializer can always complete safely.
-#
-# Safety maths: serializer uses 2 call frames per level; baseline async call
-# stack is ~30–50 frames; at depth 50 we reach ~150 frames total vs. Python's
-# default limit of 1000.  Each stack trace is typically 1–5 KB, so 50 levels ≈
-# 50–250 KB — well inside Temporal's default 2 MB payload limit.
-_MAX_CHAIN_DEPTH = 50
 
 #: Tick interval for the stall-watchdog loop on an attempt that has heartbeating
 #: disabled. The loop there exists only to run the watchdog — the heartbeat
@@ -89,159 +86,143 @@ _MAX_CHAIN_DEPTH = 50
 _WATCHDOG_ONLY_TICK_SECONDS = 20
 
 
-def _sever_cause_chain(exc: BaseException) -> None:
-    """Sever the __cause__/__context__ chain at _MAX_CHAIN_DEPTH.
+#: The Temporal server's default ``limit.blobSize.error`` (2 MiB), used when the
+#: namespace does not report its own limit or cannot be asked: an older server
+#: leaves ``NamespaceInfo.limits`` unset, and a task run outside a Temporal
+#: activity has no client to ask.
+_DEFAULT_PAYLOAD_ERROR_LIMIT_BYTES = 2 * 1024 * 1024
 
-    Walks the chain iteratively (safe against deep stacks) and cuts the link
-    once we hit the depth cap or detect a cycle via object identity.  Mutates
-    the exception objects in place — safe because this is called immediately
-    before we raise a fresh ApplicationError that will own the chain.
+#: Room, per ephemeral ``FileReference``, for the fields persist adds to it: a
+#: ``storage_path`` and a ``manifest_path`` (each a key under the run prefix
+#: plus ``/file_refs/<uuid hex><suffix>``) and the counts beside them. An upper
+#: bound, not an estimate, so a result that passes still fits once persisted:
+#: measured growth is 78-241 bytes per ref under a 68-character run prefix,
+#: against a bound of 530 there.
+_PERSISTED_KEY_TAIL_BYTES = 128
+_PERSISTED_FIELDS_BYTES = 128
 
-    At the cut point both ``__cause__`` and ``__context__`` are nulled out so
-    that neither link re-opens the chain.  Any un-traversed alternate link
-    (e.g. a ``__context__`` branch not followed because ``__cause__`` was
-    taken) is also discarded — this is a deliberate trade-off to guarantee
-    termination; the primary causal path up to the depth cap is preserved.
-    """
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    depth = 0
-    while current is not None and id(current) not in seen:
-        seen.add(id(current))
-        depth += 1
-        nxt = current.__cause__ or (
-            current.__context__ if not current.__suppress_context__ else None
-        )
-        if nxt is not None and (depth >= _MAX_CHAIN_DEPTH or id(nxt) in seen):
-            current.__cause__ = None
-            current.__context__ = None
-            break
-        current = nxt
+#: The server-reported payload error limit, per (frontend endpoint, namespace):
+#: two workers in one process can talk to different clusters that share a
+#: namespace name. A namespace's limit is server configuration, so one
+#: ``DescribeNamespace`` per key per worker process is enough. Concurrent first
+#: callers share the one lookup in flight. A failed lookup is dropped, so the
+#: next call asks again.
+_payload_error_limits: dict[tuple[str, str], asyncio.Future[int | None]] = {}
 
 
-def _redacted_cause_chain(exc: BaseException) -> BaseException:
-    """Mirror ``exc``'s cause chain as ``ApplicationError``s with redacted messages.
-
-    Raise a translated failure ``from`` this, never ``from`` the original
-    exception. Temporal's failure converter serialises every link it walks
-    into workflow history as ``str(link)`` verbatim, and many
-    ``AppError.__str__`` overrides append ``{type(cause).__name__}: {cause}``
-    without redaction — so redacting only the top-level message leaves each
-    cause's credentials one level down.
-
-    The mirror has the shape Temporal would record for the original: each link
-    keeps its class name as the wire ``type`` and its traceback, and only its
-    message changes (redacted and capped by :func:`redact_and_cap`). The walk
-    follows the converter's own rule — ``__cause__`` for a plain exception,
-    ``__cause__`` then an unsuppressed ``__context__`` for a ``FailureError``
-    — stops at ``_MAX_CHAIN_DEPTH`` links, and stops at a revisited link, so a
-    cyclic chain terminates.
-
-    Args:
-        exc: The head of the chain, usually the exception the activity caught.
-            Not mutated.
-
-    Returns:
-        The head of the mirrored chain, to pass to ``raise ... from``.
-    """
-    from application_sdk.execution.errors import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
-        ApplicationError,
+async def _describe_payload_error_limit(client: Client) -> int | None:
+    """Ask the namespace for its payload limit; ``None`` when the call fails."""
+    from temporalio.api.workflowservice.v1 import (  # noqa: PLC0415 — cold path: once per namespace per process
+        DescribeNamespaceRequest,
     )
 
-    head: BaseException | None = None
-    tail: BaseException | None = None
-    seen: set[int] = set()
-    current: BaseException | None = exc
-    while (
-        current is not None and id(current) not in seen and len(seen) < _MAX_CHAIN_DEPTH
-    ):
-        seen.add(id(current))
-        try:
-            text = str(current)
-        except Exception:  # noqa: BLE001 — a broken __str__ must not replace the real failure
-            text = f"<unprintable {type(current).__name__}>"
-        mirror = ApplicationError(redact_and_cap(text), type=type(current).__name__)
-        mirror.__traceback__ = current.__traceback__
-        mirror.__suppress_context__ = True
-        if tail is None:
-            head = mirror
-        else:
-            tail.__cause__ = mirror
-        tail = mirror
-        nxt = current.__cause__
-        if (
-            nxt is None
-            and isinstance(current, FailureError)
-            and not current.__suppress_context__
-        ):
-            nxt = current.__context__
-        current = nxt
-    assert head is not None  # exc is not None, so the loop ran at least once
-    return head
-
-
-def _to_application_error(e: AppError) -> ApplicationError:
-    """Translate a typed :class:`AppError` into the ``ApplicationError`` we raise.
-
-    Shared by every site in this module that fails an activity with a typed
-    error — the stall branch of the cancellation handler and the general
-    ``AppError`` branch — because all three things it does are easy to get
-    subtly different in a second copy, and each one silently degrades a failure
-    that a human has to read later:
-
-    - the ``FailureDetails`` guard, so non-serialisable evidence costs the
-      structured details rather than replacing the real error with a secondary
-      one;
-    - ``_sever_cause_chain``, so Temporal's failure serializer can always
-      complete (BLDX-1512);
-    - ``non_retryable=not e.effective_retryable``, so the error's own retry
-      policy reaches Temporal instead of the default;
-    - ``redact_and_cap`` on the message, so the free text written to workflow
-      history is redacted and length-capped like the ``details`` envelope
-      beside it.
-
-    Args:
-        e: The typed error to translate. Mutated by the cause-chain severing,
-            which is safe because the caller raises the returned
-            ``ApplicationError`` immediately.
-
-    Returns:
-        The ``ApplicationError`` to raise, with the error's class name as its
-        wire ``type``. Callers ``raise ... from _redacted_cause_chain(<caught>)``,
-        not ``from <caught>``: the message is redacted here, and the cause
-        chain must be too, because Temporal serialises every link of it.
-    """
-    from application_sdk.execution.errors import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
-        ApplicationError,
-    )
-
-    # Guard FailureDetails construction: evidence fields may contain
-    # non-serialisable values; fall back to details-free ApplicationError
-    # rather than letting a secondary error mask the original.
     try:
-        details: tuple[Any, ...] = (e.to_failure_details(),)
+        response = await client.workflow_service.describe_namespace(
+            DescribeNamespaceRequest(namespace=client.namespace)
+        )
     except Exception:
+        # The check is a pre-flight: temporalio still enforces the real limit
+        # at completion, so a failed lookup only means the default stands in.
         logger.warning(
-            "Failed to build FailureDetails for %s; raising without structured details",
-            type(e).__name__,
+            "Could not read the payload limit of namespace %s; checking task "
+            "results against the server default of %d bytes",
+            client.namespace,
+            _DEFAULT_PAYLOAD_ERROR_LIMIT_BYTES,
             exc_info=True,
         )
-        details = ()
+        return None
+    reported = response.namespace_info.limits.blob_size_limit_error
+    return reported if reported > 0 else _DEFAULT_PAYLOAD_ERROR_LIMIT_BYTES
 
-    # Sever deep / cyclic __cause__ / __context__ chains before Temporal's
-    # failure serializer walks them (BLDX-1512).
-    _sever_cause_chain(e)
 
-    # The message sits in workflow history beside the redacted ``details``
-    # envelope, so it gets the same treatment: many ``AppError.__str__``
-    # overrides append ``{type(cause).__name__}: {cause}`` verbatim, and a
-    # driver's cause can carry a connection string. Redact and cap at this one
-    # seam rather than in each ``__str__`` copy.
-    return ApplicationError(
-        redact_and_cap(str(e)),
-        *details,
-        type=type(e).__name__,
-        non_retryable=not e.effective_retryable,
+async def _payload_error_limit(client: Client) -> int:
+    """The payload size, in bytes, over which Temporal refuses a task result.
+
+    The limit the namespace reports (``NamespaceInfo.limits.blob_size_limit_error``),
+    which is what temporalio's worker checks a result against before it
+    completes the activity. Falls back to the server default when the
+    namespace reports none or cannot be asked.
+    """
+    key = (client.service_client.config.target_host, client.namespace)
+    lookup = _payload_error_limits.get(key)
+    if lookup is None:
+        lookup = asyncio.ensure_future(_describe_payload_error_limit(client))
+        _payload_error_limits[key] = lookup
+    # Shielded: one caller's cancellation must not cancel the shared lookup.
+    limit = await asyncio.shield(lookup)
+    if limit is None:
+        if _payload_error_limits.get(key) is lookup:
+            del _payload_error_limits[key]
+        return _DEFAULT_PAYLOAD_ERROR_LIMIT_BYTES
+    return limit
+
+
+async def _ensure_result_fits_payload_limit(
+    result: object,
+    refs_to_persist: int,
+    output_path: str | None,
+) -> None:
+    """Fail the task, before persist, when its result is over the payload limit.
+
+    temporalio checks a result's encoded size against the server's limit only
+    when the activity completes, after persist has uploaded the result's
+    ephemeral FileReferences. A result it refuses is never recorded, so those
+    uploads would stay in the store named by no result (FND-5737). Checking
+    first prevents the upload rather than adding a delete path for it.
+
+    The result is encoded as the worker will encode it, with the data
+    converter of the activity's client (payload converter, then codec), and
+    compared against the limit less the room persist needs to add each ref's
+    storage paths. A converter with external storage is not checked: it
+    offloads a large payload instead of failing it, and encoding through it
+    here would upload.
+
+    Raises:
+        ApplicationError: Of type ``PayloadsTooLarge``, non-retryable, as
+            temporalio's own check raises it: the same task on the same input
+            returns the same oversized result.
+    """
+    from application_sdk.execution._temporal.converter import (  # noqa: PLC0415 — circular: converter imports app modules that import execution
+        create_data_converter,
+    )
+    from application_sdk.execution.errors import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
+        ApplicationError,
+    )
+    from application_sdk.execution.retry import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules
+        _PAYLOADS_TOO_LARGE_TYPE,
+    )
+
+    try:
+        client: Client | None = activity.client()
+    except RuntimeError:
+        # Not in a Temporal activity, or one with no client: no server to ask,
+        # and the SDK's converter is the one a worker would use.
+        client = None
+    converter = client.data_converter if client is not None else create_data_converter()
+    if converter.external_storage is not None:
+        return
+    payloads = converter.payload_converter.to_payloads([result])
+    if converter.payload_codec is not None:
+        payloads = await converter.payload_codec.encode(payloads)
+    size = sum(payload.ByteSize() for payload in payloads)
+    growth = refs_to_persist * (
+        2 * (len(output_path or "") + _PERSISTED_KEY_TAIL_BYTES)
+        + _PERSISTED_FIELDS_BYTES
+    )
+    limit = (
+        await _payload_error_limit(client)
+        if client is not None
+        else _DEFAULT_PAYLOAD_ERROR_LIMIT_BYTES
+    )
+    if size + growth <= limit:
+        return
+    raise ApplicationError(
+        f"Task result is {size} bytes, and {growth} more once its "
+        f"{refs_to_persist} FileReference(s) are persisted, over Temporal's "
+        f"payload limit of {limit} bytes. Nothing was uploaded. Return large "
+        "data as a FileReference rather than inline in the result.",
+        type=_PAYLOADS_TOO_LARGE_TYPE,
+        non_retryable=True,
     )
 
 
@@ -309,6 +290,16 @@ class TaskContext:
     ``get_heartbeat_details()`` keeps resuming from the last checkpoint across
     pod shutdowns. ``None`` (the default, and for runs dispatched by a workflow
     that predates this field) means nothing to carry."""
+
+    cleanup_enabled: bool | None = None
+    """The run's pinned end-of-run cleanup flag (``run_flags``), as the
+    dispatching workflow read it.
+
+    The worker that releases the run's state reads it to decide whether to
+    delete the run's scratch directory, so a run started with cleanup off keeps
+    its files on every pod, whatever that pod's own setting. ``None`` (a run
+    whose flags were not pinned, or a workflow that predates this field) means
+    the worker's own ``APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR`` decides."""
 
 
 def _evicted_heartbeat_details(
@@ -520,6 +511,21 @@ def create_activity_from_task(
         # owns the activity-wide scope (it resets the name with its token).
         _running_app_name.set(context.app_name)
 
+        # Record the run on this worker before the body runs, so the run-state
+        # sweeper releases it, scratch directory and all, once the run closes —
+        # also when every attempt here fails or is cut off. The worker's
+        # run-hold interceptor keeps the sweeper off it while the attempt, or a
+        # thread it offloaded, still runs.
+        _note_run_on_worker(
+            _state_run_key(context),
+            context.app_name,
+            cleanup=(
+                context.cleanup_enabled
+                if context.cleanup_enabled is not None
+                else env_bool(CLEANUP_ENV, True)
+            ),
+        )
+
         # Create heartbeat controller based on configuration
         carried_details = tuple(context.evicted_heartbeat_details or ())
         if context.heartbeat_timeout_seconds is not None:
@@ -668,6 +674,7 @@ def create_activity_from_task(
                     )
 
                 from application_sdk.storage.file_ref_sync import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
+                    _find_file_refs,
                     has_refs_to_materialize,
                     has_refs_to_persist,
                     materialize_file_refs,
@@ -737,6 +744,15 @@ def create_activity_from_task(
                     from application_sdk.execution._temporal.activity_utils import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
                         build_output_path,
                     )
+                    from application_sdk.execution._temporal.interceptors.outputs import (  # noqa: PLC0415 — circular: interceptors import app/storage modules that import execution
+                        _ensure_result_decodes,
+                    )
+
+                    # Before persist, not only in the output interceptor after
+                    # it: the check needs no persisted paths, and a result that
+                    # fails it is never recorded, so anything persist uploaded
+                    # first would be named by no result (FND-5629).
+                    _ensure_result_decodes(result, output_type)
 
                     try:
                         output_path: str | None = build_output_path()
@@ -746,15 +762,27 @@ def create_activity_from_task(
                             exc_info=True,
                         )
                         output_path = None
+
+                    # Same reasoning for the size limit temporalio enforces at
+                    # completion: a result over it is never recorded either
+                    # (FND-5737).
+                    await _ensure_result_fits_payload_limit(
+                        result,
+                        refs_to_persist=sum(
+                            1
+                            for ref in _find_file_refs(result)
+                            if ref.local_path is not None
+                            and not ref.is_durable
+                            # persist skips these: the app owns their lifecycle
+                            and ref.auto_materialize
+                        ),
+                        output_path=output_path,
+                    )
                     result = await persist_file_refs(
                         store, result, output_path=output_path
                     )
 
                 # Track all FileReference local paths for on_complete() cleanup.
-                from application_sdk.storage.file_ref_sync import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
-                    _find_file_refs,
-                )
-
                 all_refs = _find_file_refs(input_data) + _find_file_refs(result)
                 if all_refs:
                     _track_file_refs(_state_run_key(context), *all_refs)
@@ -869,12 +897,15 @@ def create_activity_from_task(
                             invariant="RecordSkipped is caught by the @task loop",
                         )
                     ) from _redacted_cause_chain(e)
-                # A read-only / permission-denied local-write OSError (the
-                # artifact-filesystem pattern family) otherwise re-raises here
-                # untyped and re-files as a fresh unclassifiable pattern. Type it
-                # once, at this boundary — atomic.py's disk-full guard stays narrow.
+                # A local-write OSError on the app's own volume — read-only /
+                # permission-denied (the artifact-filesystem pattern family), or
+                # disk-full from a write disk_full_guard does not wrap — otherwise
+                # re-raises here untyped and re-files as a fresh unclassifiable
+                # pattern. Type it once, at this boundary.
 
-                _typed = classify_unwritable_oserror(e)
+                _typed: _AppError | None = classify_unwritable_oserror(e)
+                if _typed is None:
+                    _typed = classify_disk_full_oserror(e)
                 if _typed is not None:
                     raise _to_application_error(_typed) from _redacted_cause_chain(e)
                 raise
@@ -934,7 +965,7 @@ def get_activity_options(task_metadata: TaskMetadata) -> dict[str, Any]:
 
     .. deprecated:: 3.59
         Not on any dispatch path: a ``@task`` method's options are built by
-        ``app.base._create_task_activity_wrapper``. Declare them on
+        ``execution._temporal.app_workflow._create_task_activity_wrapper``. Declare them on
         ``@task(...)``. Will be removed in v4.0.0.
 
     Args:

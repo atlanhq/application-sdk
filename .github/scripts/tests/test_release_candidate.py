@@ -7,7 +7,6 @@ import io
 import json
 import urllib.error
 from pathlib import Path
-from typing import Optional
 
 import pytest
 import release_candidate as rc
@@ -36,7 +35,7 @@ class FakeRegistry(rc.Registry):
         self.store[tag] = manifest
         self.store[manifest.digest] = manifest
 
-    def get(self, reference: str) -> Optional[rc.Manifest]:
+    def get(self, reference: str) -> rc.Manifest | None:
         return self.store.get(reference)
 
     def put(self, tag: str, manifest: rc.Manifest) -> None:
@@ -252,7 +251,7 @@ def test_lookup_rebuilds_when_the_release_tag_is_not_the_baked_version(
 
 def test_lookup_fails_open_on_a_registry_error(tmp_path: Path) -> None:
     class Broken(FakeRegistry):
-        def get(self, reference: str) -> Optional[rc.Manifest]:
+        def get(self, reference: str) -> rc.Manifest | None:
             raise OSError("network down")
 
     out = rc.cmd_lookup(
@@ -343,7 +342,7 @@ class _Response:
     def read(self) -> bytes:
         return self._body
 
-    def __enter__(self) -> "_Response":
+    def __enter__(self) -> _Response:
         return self
 
     def __exit__(self, *exc: object) -> None:
@@ -353,7 +352,7 @@ class _Response:
 def test_registry_get_authenticates_with_push_scope_and_404_is_none(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    seen: list[tuple[str, str, Optional[str]]] = []
+    seen: list[tuple[str, str, str | None]] = []
 
     def urlopen(request, timeout=None):
         url = request.full_url

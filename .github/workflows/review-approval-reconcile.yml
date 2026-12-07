@@ -124,6 +124,15 @@ jobs:
           private-key: ${{ secrets.FLEET_APP_PRIVATE_KEY }}
           owner: atlanhq
           repositories: application-sdk
+          # pull-requests: PR, review and file reads, and lens/approve.py's review
+          # dismissal. statuses + checks: the lens status, statusCheckRollup and
+          # gh pr checks --required. issues: PR comment reads. contents: the PR
+          # head/ref reads. The APPROVE itself runs on APPROVER_TOKEN.
+          permission-pull-requests: write
+          permission-statuses: read
+          permission-checks: read
+          permission-issues: read
+          permission-contents: read
 
       - name: Reconcile lost approvals
         env:

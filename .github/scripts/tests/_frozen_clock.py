@@ -13,7 +13,7 @@ untouched, so ``fromisoformat``, arithmetic and comparisons behave as usual.
 
 from __future__ import annotations
 
-from datetime import date, datetime, timezone
+from datetime import UTC, date, datetime
 from types import ModuleType
 
 import pytest
@@ -42,7 +42,7 @@ def freeze_clock(
 
         @classmethod
         def utcnow(cls):
-            return at.astimezone(timezone.utc).replace(tzinfo=None)
+            return at.astimezone(UTC).replace(tzinfo=None)
 
     class _FrozenDate(date):
         @classmethod

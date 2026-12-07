@@ -636,6 +636,9 @@ class BaseE2ETest(_E2EAssetsMixin):
                 message carries who *is* polling the queue rather than only the
                 inference.
         """
+        # EventStartedE2ETest._run_full_dag_async replaces this sequence rather
+        # than calling it (it sends an event instead of submitting). A step
+        # added here that the event-started path needs must be added there too.
         slug = await self._bootstrap_workflow()
         # Cleared first so a previous run's substitutions can never stand in
         # for this one's, under a ``_build_ae_payload`` override that does not

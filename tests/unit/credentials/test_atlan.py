@@ -18,6 +18,7 @@ pyatlan_v9 is mocked via ``sys.modules`` injection — never instantiated.
 from __future__ import annotations
 
 import sys
+from datetime import UTC, datetime
 from types import ModuleType
 from unittest.mock import AsyncMock, MagicMock
 
@@ -260,7 +261,7 @@ class TestAtlanOAuthClientProperties:
         assert isinstance(updated, AtlanOAuthClient)
         assert updated.access_token == "new"
         assert updated.refresh_token == "r1"  # preserved when not provided
-        assert updated.expires_at == "2099-01-01T00:00:00Z"
+        assert updated.expires_at == datetime(2099, 1, 1, tzinfo=UTC)
         assert updated.base_url == "https://t.atlan.com"
 
     def test_with_new_token_overrides_refresh_token_when_given(self):
@@ -343,13 +344,13 @@ class TestParseAtlanApiToken:
             }
         )
         assert cred.token == "tok"
-        assert cred.expires_at == "2099-01-01T00:00:00Z"
+        assert cred.expires_at == datetime(2099, 1, 1, tzinfo=UTC)
         assert cred.base_url == "https://t.atlan.com"
 
     def test_uses_defaults_for_missing_keys(self):
         cred = _parse_atlan_api_token({})
         assert cred.token == ""
-        assert cred.expires_at == ""
+        assert cred.expires_at is None
         assert cred.base_url == ""
 
 

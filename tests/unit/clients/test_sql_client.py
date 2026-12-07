@@ -21,6 +21,7 @@ from application_sdk.clients.sql_errors import (
     SqlClientAuthFailedError,
     SqlClientConfigError,
     SqlCredentialsParseError,
+    SqlDuplicateColumnError,
     SqlPandasResultError,
     UnsupportedSqlCursorError,
 )
@@ -30,7 +31,6 @@ from application_sdk.testing.hypothesis.strategies.clients.sql import (
     sql_error_strategy,
     sqlalchemy_connect_args_strategy,
 )
-from tests.unit._doubles import FakeClock, StopConnect, record_connect_params
 
 
 def _make_sql_client() -> BaseSQLClient:
@@ -45,6 +45,12 @@ def _make_sql_client() -> BaseSQLClient:
     )
     client.get_sqlalchemy_connection_string = lambda: "test_connection_string"
     return client
+
+
+def _column(name: str) -> tuple[Any, ...]:
+    """A ``cursor.description`` entry as PEP 249 specifies it: a plain 7-tuple
+    whose first item is the column name, with no ``.name`` attribute."""
+    return (name, None, None, None, None, None, None)
 
 
 @pytest.fixture
@@ -206,13 +212,7 @@ async def test_run_query(
     # Mock the connection execute and cursor
     mock_cursor = MagicMock()
 
-    col1 = MagicMock()
-    col1.name = "COL1"
-
-    col2 = MagicMock()
-    col2.name = "COL2"
-
-    mock_cursor.cursor.description = [col1, col2]
+    mock_cursor.cursor.description = [_column("COL1"), _column("COL2")]
     mock_cursor.fetchmany = MagicMock(
         side_effect=[
             [row1, row2],  # First batch
@@ -269,13 +269,7 @@ async def test_run_query_with_error(
     # Mock the connection execute and cursor
     mock_cursor = MagicMock()
 
-    col1 = MagicMock()
-    col1.name = "COL1"
-
-    col2 = MagicMock()
-    col2.name = "COL2"
-
-    mock_cursor.cursor.description = [col1, col2]
+    mock_cursor.cursor.description = [_column("COL1"), _column("COL2")]
 
     # Mock engine.connect() to return the connection
     mock_engine.connect.return_value = mock_connection
@@ -288,11 +282,14 @@ async def test_run_query_with_error(
         Exception("Simulated query failure"),  # Simulate error from `fetchmany`
     ]
 
-    # Run run_query and collect all results
+    # A driver failure is wrapped as the async client wraps it (FND-5236):
+    # retryable, with the driver error as its cause.
     results: list[dict[str, str]] = []
-    with pytest.raises(Exception, match="Simulated query failure"):
+    with pytest.raises(SqlPandasResultError) as exc_info:
         async for batch in sql_client.run_query(query):
             results.extend(batch)
+    assert str(exc_info.value.__cause__) == "Simulated query failure"
+    assert exc_info.value.effective_retryable is True
 
 
 @given(connection_string=sql_connection_string_strategy)
@@ -363,12 +360,7 @@ async def test_run_query_property_based(batches: list[list[tuple[str, ...]]]):
     ):
         mock_connection = MagicMock()
         mock_cursor = MagicMock()
-        descriptions = []
-        for name in _COLUMN_NAMES:
-            description = MagicMock()
-            description.name = name
-            descriptions.append(description)
-        mock_cursor.cursor.description = descriptions
+        mock_cursor.cursor.description = [_column(name) for name in _COLUMN_NAMES]
 
         mock_run_in_thread.side_effect = [
             mock_connection,  # engine.connect
@@ -410,7 +402,7 @@ async def test_run_query_error_property_based(
 
         # Create mock cursor
         mock_cursor = MagicMock()
-        mock_cursor.cursor.description = [MagicMock(name="col1")]
+        mock_cursor.cursor.description = [_column("col1")]
 
         # Mock engine.connect() to return the connection
         mock_engine.connect.return_value = mock_connection
@@ -422,10 +414,12 @@ async def test_run_query_error_property_based(
             Exception(f"Simulated {error_type}"),
         ]
 
-        # Run run_query and expect it to raise an exception
-        with pytest.raises(Exception, match=f"Simulated {error_type}"):
+        # Every driver error is wrapped the same way, whatever its kind
+        with pytest.raises(SqlPandasResultError) as exc_info:
             async for _ in sql_client.run_query(query):
                 pass
+        assert str(exc_info.value.__cause__) == f"Simulated {error_type}"
+        assert exc_info.value.effective_retryable is True
 
 
 @pytest.fixture
@@ -839,6 +833,59 @@ async def test_run_query_raises_when_cursor_unsupported(
             pass
 
 
+# ---------- row keys on a real driver (FND-5456) ----------
+
+
+def _sqlite_client() -> BaseSQLClient:
+    """A client on the stock sqlite3 driver, whose ``cursor.description``
+    entries are plain PEP 249 tuples. run_query connects and executes on SDK
+    pool threads, so the one in-memory connection is shared across threads."""
+    from sqlalchemy import create_engine
+    from sqlalchemy.pool import StaticPool
+
+    client = _make_sql_client()
+    client.engine = create_engine(
+        "sqlite://",
+        connect_args={"check_same_thread": False},
+        poolclass=StaticPool,
+    )
+    return client
+
+
+async def test_run_query_reads_tuple_descriptions_on_stock_sqlite3():
+    """sqlite3 describes columns as plain tuples with no ``.name``; run_query
+    reads the name positionally and keys rows by it, lower-cased."""
+    client = _sqlite_client()
+
+    rows = [
+        row
+        async for batch in client.run_query("SELECT 1 AS Id, 'x' AS Name")
+        for row in batch
+    ]
+
+    assert rows == [{"id": 1, "name": "x"}]
+
+
+async def test_run_query_raises_on_duplicate_column_names():
+    """Two columns named ``name`` (and ``Id``/``ID``, which lower-case to one
+    key) would collapse into one dict key and lose a value; run_query raises a
+    typed, non-retryable error naming them instead of yielding short rows."""
+    client = _sqlite_client()
+    query = "SELECT 't1' AS name, 'c1' AS name, 1 AS Id, 2 AS ID, 3 AS other"
+
+    with pytest.raises(SqlDuplicateColumnError) as exc_info:
+        async for _ in client.run_query(query):
+            pass
+
+    assert exc_info.value.duplicate_columns == ("id", "name")
+    assert "'id', 'name'" in exc_info.value.message
+    assert exc_info.value.effective_retryable is False
+    assert exc_info.value.to_failure_details().evidence["duplicate_columns"] == (
+        "id",
+        "name",
+    )
+
+
 # ---------- get_supported_sqlalchemy_url ----------
 
 
@@ -998,9 +1045,7 @@ async def test_run_query_escapes_colons(
     sql_client.engine.connect.return_value = connection
 
     cursor = MagicMock()
-    col = MagicMock()
-    col.name = "a"
-    cursor.cursor.description = [col]
+    cursor.cursor.description = [_column("a")]
 
     # run_in_thread is called once for connect, once for execute (returns the
     # cursor), once per fetchmany batch — an empty batch ends the loop — and
@@ -1288,256 +1333,3 @@ async def test_get_results_invariant_violation_stays_non_retryable(
 def test_sql_pandas_result_error_class_default_is_non_retryable():
     """The INTERNAL class default is unchanged; retryability is per-instance."""
     assert SqlPandasResultError.default_retryable is False
-
-
-# --- RDS IAM token refresh on new connections ---------------------------------
-
-
-def _connect_params(engine: Any) -> dict[str, Any]:
-    seen = record_connect_params(engine)
-    with pytest.raises(StopConnect):
-        engine.raw_connection()
-    from sqlalchemy import event
-
-    for fn in list(engine.dialect.dispatch.do_connect):
-        if getattr(fn, "__name__", "") == "_record":
-            event.remove(engine, "do_connect", fn)
-    return seen[0]
-
-
-def _url(token: str) -> str:
-    return f"postgresql+psycopg2://iam_user:{token}@127.0.0.1:1/db"
-
-
-class _Tokens:
-    """A connection-string builder that issues a new token on every call."""
-
-    def __init__(self) -> None:
-        self.calls = 0
-
-    def __call__(self) -> str:
-        self.calls += 1
-        return _url(f"token-{self.calls}")
-
-
-class TestFreshIamToken:
-    @pytest.fixture(autouse=True)
-    def _psycopg2(self) -> None:
-        pytest.importorskip("psycopg2")
-
-    def _engine(self, connect_args: dict[str, Any] | None = None) -> Any:
-        from sqlalchemy import create_engine
-
-        return create_engine(_url("token-0"), connect_args=connect_args or {})
-
-    def _listen(self, engine: Any, tokens: _Tokens, clock: FakeClock) -> None:
-        from sqlalchemy import event
-
-        from application_sdk.clients.sql import _FreshIamToken
-
-        event.listen(
-            engine,
-            "do_connect",
-            _FreshIamToken(tokens, _url("token-0"), clock.now, clock=clock),
-        )
-
-    def test_keeps_the_engine_token_while_it_is_fresh(self) -> None:
-        engine, tokens, clock = self._engine(), _Tokens(), FakeClock()
-        self._listen(engine, tokens, clock)
-        clock.now += 9 * 60
-
-        assert _connect_params(engine)["password"] == "token-0"
-        assert tokens.calls == 0
-
-    def test_a_connect_after_the_token_ages_gets_a_new_one(self) -> None:
-        engine, tokens, clock = self._engine(), _Tokens(), FakeClock()
-        self._listen(engine, tokens, clock)
-        clock.now += 10 * 60
-
-        params = _connect_params(engine)
-
-        assert params["password"] == "token-1"
-        # Everything else is as the engine URL set it.
-        assert params["user"] == "iam_user"
-        assert params["host"] == "127.0.0.1"
-        assert params["dbname"] == "db"
-
-    def test_the_new_token_is_reused_until_it_ages_too(self) -> None:
-        engine, tokens, clock = self._engine(), _Tokens(), FakeClock()
-        self._listen(engine, tokens, clock)
-        clock.now += 11 * 60
-        assert _connect_params(engine)["password"] == "token-1"
-
-        clock.now += 9 * 60
-        assert _connect_params(engine)["password"] == "token-1"
-        assert tokens.calls == 1
-
-        clock.now += 60
-        assert _connect_params(engine)["password"] == "token-2"
-
-    def test_a_connect_args_password_is_left_alone(self) -> None:
-        engine, tokens, clock = (
-            self._engine({"password": "from-connect-args"}),
-            _Tokens(),
-            FakeClock(),
-        )
-        self._listen(engine, tokens, clock)
-        clock.now += 11 * 60
-
-        assert _connect_params(engine)["password"] == "from-connect-args"
-
-    def test_a_failed_build_fails_the_connect(self) -> None:
-        engine, clock = self._engine(), FakeClock()
-
-        def _fail() -> str:
-            raise SqlAwsCredentialsError(message="no role")
-
-        from sqlalchemy import event
-
-        from application_sdk.clients.sql import _FreshIamToken
-
-        event.listen(
-            engine,
-            "do_connect",
-            _FreshIamToken(_fail, _url("token-0"), clock.now, clock=clock),
-        )
-        clock.now += 11 * 60
-        with pytest.raises(SqlAwsCredentialsError):
-            engine.raw_connection()
-
-
-def test_concurrent_connects_share_one_refresh() -> None:
-    """Connects that find a refresh in flight wait for it instead of calling STS again."""
-    pytest.importorskip("psycopg2")
-    import threading
-
-    from sqlalchemy import create_engine, event
-
-    from application_sdk.clients.sql import _FreshIamToken
-
-    clock = FakeClock()
-    started, release = threading.Event(), threading.Event()
-    calls: list[int] = []
-
-    def _build() -> str:
-        calls.append(1)
-        started.set()
-        assert release.wait(10)
-        return _url("token-1")
-
-    engine = create_engine(_url("token-0"))
-    event.listen(
-        engine,
-        "do_connect",
-        _FreshIamToken(_build, _url("token-0"), clock.now, clock=clock),
-    )
-    seen = record_connect_params(engine)
-    clock.now += 11 * 60
-
-    def _connect() -> None:
-        with pytest.raises(StopConnect):
-            engine.raw_connection()
-
-    first = threading.Thread(target=_connect)
-    first.start()
-    assert started.wait(10)
-    second = threading.Thread(target=_connect)
-    second.start()
-    release.set()
-    first.join(10)
-    second.join(10)
-
-    assert len(calls) == 1
-    assert [p["password"] for p in seen] == ["token-1", "token-1"]
-
-
-def test_a_connect_waiting_on_a_failed_refresh_tries_itself() -> None:
-    pytest.importorskip("psycopg2")
-    from sqlalchemy import create_engine, event
-
-    from application_sdk.clients.sql import _FreshIamToken
-
-    clock = FakeClock()
-    outcomes = iter([SqlAwsCredentialsError(message="sts down"), _url("token-1")])
-
-    def _build() -> str:
-        outcome = next(outcomes)
-        if isinstance(outcome, Exception):
-            raise outcome
-        return outcome
-
-    engine = create_engine(_url("token-0"))
-    event.listen(
-        engine,
-        "do_connect",
-        _FreshIamToken(_build, _url("token-0"), clock.now, clock=clock),
-    )
-    clock.now += 11 * 60
-    with pytest.raises(SqlAwsCredentialsError):
-        engine.raw_connection()
-    assert _connect_params(engine)["password"] == "token-1"
-
-
-class _IamClient(BaseSQLClient):
-    DB_CONFIG = DatabaseConfig(template="unused://{host}", required=["host"])
-
-    def __init__(self) -> None:
-        super().__init__()
-        self.tokens = _Tokens()
-
-    def get_sqlalchemy_connection_string(self) -> str:
-        return self.tokens()
-
-
-def _refresh_listener(engine: Any) -> Any:
-    from application_sdk.clients.sql import _FreshIamToken
-
-    found = [
-        fn
-        for fn in engine.dialect.dispatch.do_connect
-        if isinstance(fn, _FreshIamToken)
-    ]
-    return found[0] if found else None
-
-
-async def _load_without_ping(
-    client: BaseSQLClient, credentials: dict[str, Any]
-) -> None:
-    """``load()`` with a real engine, building the URL but skipping the ping's socket."""
-
-    async def _run(fn: Any, *args: Any) -> Any:
-        return fn(*args) if fn == client.get_sqlalchemy_connection_string else None
-
-    with patch("application_sdk.clients.sql.run_in_thread", side_effect=_run):
-        await client.load(credentials)
-
-
-@pytest.mark.parametrize("auth_type", ["iam_user", "iam_role"])
-async def test_load_refreshes_an_aged_iam_token_on_new_connections(
-    auth_type: str,
-) -> None:
-    pytest.importorskip("psycopg2")
-    client = _IamClient()
-    await _load_without_ping(client, {"host": "h", "authType": auth_type})
-    engine = client.engine
-    assert engine is not None
-    listener = _refresh_listener(engine)
-    assert listener is not None
-
-    assert _connect_params(engine)["password"] == "token-1"
-    # Age the token load() baked into the engine URL past the refresh point.
-    listener._issued_at -= 11 * 60
-    assert _connect_params(engine)["password"] == "token-2"
-    await client.close()
-
-
-@pytest.mark.parametrize(
-    "credentials", [{"host": "h"}, {"host": "h", "authType": "basic"}]
-)
-async def test_load_leaves_non_iam_auth_alone(credentials: dict[str, Any]) -> None:
-    pytest.importorskip("psycopg2")
-    client = _IamClient()
-    await _load_without_ping(client, credentials)
-    assert client.engine is not None
-    assert _refresh_listener(client.engine) is None
-    await client.close()

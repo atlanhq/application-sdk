@@ -121,8 +121,19 @@ def extract_all_from_init(pkg_path: Path) -> list[str]:
                             if isinstance(elt, ast.Constant)
                             and isinstance(elt.value, str)
                             and elt.value not in shimmed
+                            and not _is_private_name(elt.value)
                         ]
     return []
+
+
+def _is_private_name(name: str) -> bool:
+    """``_helper`` and ``__helper`` are private; ``__version__`` and other dunders are not.
+
+    An ``_`` name carries no compatibility promise (``docs/standards/symbols.md``),
+    so listing it in ``__all__`` does not make it API. The manifest must not print
+    an "Import:" line for it: conformance B008 flags an app that imports one.
+    """
+    return name.startswith("_") and not (name.startswith("__") and name.endswith("__"))
 
 
 def _deprecated_constant_names(tree: ast.Module) -> frozenset[str]:

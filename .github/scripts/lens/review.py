@@ -32,12 +32,10 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from . import advisory, baseline, holistic, prompts, surface, trace
-from .agent import AgentLimits, BundleResult, review_bundle, suspect_paths
-from .baseline import PRAdditions
-from .bundle import Bundle, group
-from .config import Config
-from .diff import (
+from reviewer_core import baseline, holistic
+from reviewer_core.baseline import PRAdditions
+from reviewer_core.bundle import Bundle, group
+from reviewer_core.diff import (
     FileDiff,
     Hunk,
     Line,
@@ -47,6 +45,22 @@ from .diff import (
     parse_unified_diff,
     snippet_in_text,
 )
+from reviewer_core.index import Index, Symbol, build_index, index_source
+from reviewer_core.inert import inert, tag_pattern
+from reviewer_core.llm import BudgetExhausted, Client, Ledger, LLMError
+from reviewer_core.select import (
+    DEFAULT_MAX_CHANGED_LINES,
+    LARGE_FILES_MAX_CHANGED_LINES,
+    excluded,
+    model_visible,
+    select_files,
+)
+from reviewer_core.tooling import Lookups, parse_args, secret_diff, secret_path
+from reviewer_core.triage import Triage, triage
+
+from . import advisory, prompts, surface
+from .agent import AgentLimits, BundleResult, review_bundle, suspect_paths
+from .config import DEFAULT_EXCLUDE, Config
 from .findings import (
     BLOCKING,
     BODY_KEEP,
@@ -59,12 +73,19 @@ from .findings import (
     quote_stored,
 )
 from .github import GitHub, bot_login
-from .index import Index, Symbol, build_index, index_source
-from .llm import BudgetExhausted, Client, Ledger, LLMError
+from .identity import IDENTITY, LAYOUT, trace
 from .rules import RuleSet
-from .select import DEFAULT_EXCLUDE, excluded, model_visible, select_files
-from .tools import Workspace, parse_args, secret_diff, secret_path
-from .triage import Triage, triage
+from .tools import TOOL_SCHEMAS, Workspace, run_tool
+
+# What lens brings to the shared approach check (`reviewer_core.holistic`).
+APPROACH = holistic.Approach(
+    identity=IDENTITY,
+    system=holistic.system_prompt(
+        profile="", contract="a public contract", public_api=True
+    ),
+    lookups=Lookups(TOOL_SCHEMAS, run_tool),
+    layout=LAYOUT,
+)
 
 SUMMARY_MARKER = "<!-- lens-summary -->"
 COMMENT_LIMIT = 64_000  # GitHub's cap is 65,536 characters; keep a margin
@@ -459,6 +480,7 @@ def run(
     client_factory: Any,
     force: bool = False,
     verify_budget: bool = False,
+    large_files: bool = False,
     post: bool = True,
     run_url: str = "",
 ) -> RunResult:
@@ -495,11 +517,13 @@ def run(
     same_reviewer = state.model == cfg.model
     # A head already reviewed is skipped — unless part of it was left unreviewed by a
     # failure, in which case only those files are retried (never the whole PR again).
+    # `/lens large-files` on such a head reads the files left unread for size the
+    # same way: only those, never the whole PR again.
     retry_only = (
         state.reviewed_head == head
         and same_reviewer
         and not force
-        and bool(state.pending_files)
+        and bool(state.pending_files or (large_files and state.unread))
     )
     head_unchanged = (
         state.reviewed_head == head and same_reviewer and not force and not retry_only
@@ -560,16 +584,22 @@ def run(
     mode_label = describe_mode(
         mode=mode,
         reviewed_head=state.reviewed_head,
-        pending=len(state.pending_files),
+        # A `large-files` retry reads the files left unread for size too.
+        pending=len(
+            set(state.pending_files) | (set(state.unread) if large_files else set())
+        ),
         force=force,
         model_changed=bool(state.model) and state.model != cfg.model,
         ancestry=ancestry,
     )
+    # Files left unread last round (too large) ride along with every review,
+    # whole, so each round decides afresh whether they can be read.
+    carried = set(state.pending_files) | set(state.unread)
     # After a base merge, the author's own range diff of each file verify must see.
     verify_range: dict[str, FileDiff] = {}
     if retry_only:
         full_files = parse_unified_diff(gh.diff(base, head))
-        all_files = [fd for fd in full_files if fd.path in set(state.pending_files)]
+        all_files = [fd for fd in full_files if fd.path in carried]
         range_base = base
     else:
         range_base = state.reviewed_head if incremental else base
@@ -591,7 +621,7 @@ def run(
                 for p, fd in author_files_in_range(
                     all_files, full_files, {f.path for f in state.open_findings()}
                 ).items()
-                if p not in state.pending_files
+                if p not in carried
             }
             all_files, merged_paths, merged_lines = only_pr_changes(
                 all_files, full_files
@@ -605,12 +635,21 @@ def run(
             # No merge: every change since the last review is the author's, a
             # restoration of base lines and a pure deletion included.
             trace.line("no base-branch merge since the last review")
-        # Files a previous run failed to review ride along with the new commits.
+        # Files a previous run failed to review ride along with the new commits, and
+        # so do files it could not read; an unread file comes whole, never as the
+        # slice of it the new commits touched.
+        # A carried file renamed since is carried under its new name: matched by
+        # path alone, a rename with no changed line would drop it unread.
+        renamed = {fd.old_path: fd.path for fd in all_files if fd.old_path}
+        carried |= {renamed[p] for p in carried if p in renamed}
+        all_files = [
+            fd
+            for fd in all_files
+            if fd.path not in state.unread and fd.old_path not in state.unread
+        ]
         have = {fd.path for fd in all_files}
         all_files += [
-            fd
-            for fd in full_files
-            if fd.path in set(state.pending_files) and fd.path not in have
+            fd for fd in full_files if fd.path in carried and fd.path not in have
         ]
     # Whether a change may hold secrets is judged against the whole PR's diff:
     # a later round's range shows a file renamed from `.env` as an ordinary one.
@@ -668,7 +707,20 @@ def run(
     _close_findings_in_excluded_files(state, exclude_patterns(cfg), round_no, res)
 
     # ---- scope -----------------------------------------------------------
-    sel = select_files(all_files, exclude=tuple(DEFAULT_EXCLUDE) + tuple(cfg.exclude))
+    # Opt-in only (`/lens large-files`), for this run: a file over the default
+    # limit is read in parts, up to a bounded ceiling.
+    max_lines = (
+        LARGE_FILES_MAX_CHANGED_LINES if large_files else DEFAULT_MAX_CHANGED_LINES
+    )
+    if large_files:
+        trace.line(
+            f"large-files: files up to {max_lines:,} changed lines are read, in parts"
+        )
+    sel = select_files(
+        all_files,
+        exclude=tuple(DEFAULT_EXCLUDE) + tuple(cfg.exclude),
+        max_changed_lines_per_file=max_lines,
+    )
     res.skipped_files = sel.skipped
 
     # Mechanical change is proven and set aside before any model call (triage.py):
@@ -682,6 +734,15 @@ def run(
     )
 
     bundles = plan_bundles(res.triage.reviewed, cfg, res)
+    # Source that was meant to be read and was not can never be green or approved.
+    # What was unread before this run: a file it fails to read stays unread.
+    prior_unread = dict(state.unread)
+    state.unread = dict(unread_skips(res.skipped_files))
+    if state.unread:
+        trace.line(
+            f"unread: {len(state.unread)} file(s) the review could not read — the verdict "
+            "is incomplete until they are read or a person reviews them"
+        )
     with trace.group("2 · scope: files, triage, bundles"):
         for fd in sel.reviewed:
             trace.line(
@@ -689,10 +750,18 @@ def run(
             )
         for path, why in sel.skipped:
             trace.line(f"skipped   {path}: {why}")
+        withheld = res.triage.withheld()
         for reason, paths in res.triage.mechanical.items():
-            trace.line(
-                f"mechanical ({reason}): {', '.join(paths[:10])}{' …' if len(paths) > 10 else ''}"
-            )
+            whole = withheld.get(reason, [])
+            part = [p for p in paths if p not in whole]
+            for label, ps in (
+                ("mechanical, not sent", whole),
+                ("mechanical hunks set aside; substantive diff remains", part),
+            ):
+                if ps:
+                    trace.line(
+                        f"{label} ({reason}): {', '.join(ps[:10])}{' …' if len(ps) > 10 else ''}"
+                    )
         for dup, rep_path in res.triage.duplicate_of.items():
             trace.line(f"duplicate {dup}: same change as {rep_path} (reviewed once)")
         if res.triage.renames:
@@ -874,6 +943,7 @@ def run(
                 ws,
                 full_files if incremental else sel.reviewed,
                 pr_meta,
+                APPROACH,
                 exclude=exclude_patterns(cfg),
             )
             if ac.ran:
@@ -1001,6 +1071,14 @@ def run(
         elif b.stop in ("llm_error", "fatal", "budget"):
             res.incomplete.append(f"{b.label}: {b.stop} — {b.error[:200]}")
             failed_paths.extend(bundle_paths.get(b.label, []))
+        elif b.unanswered:
+            # No answer at all, the retry included: no model read its files to
+            # a conclusion, so its 0 findings must not approve them. The review
+            # is incomplete and the next `/lens` retries them.
+            note = no_review_note(b, bundles, "/lens")
+            trace.line(note)
+            res.incomplete.append(note)
+            failed_paths.extend(bundle_paths.get(b.label, []))
         elif b.shallow:
             # Stopped by the context ceiling before it could read the code
             # around its diff (FND-5316): not a review of its files.
@@ -1009,6 +1087,14 @@ def run(
             res.incomplete.append(note)
             failed_paths.extend(bundle_paths.get(b.label, []))
     res.retried = list(state.pending_files) if retry_only else []
+    # A file left unread that a failed bundle was to read is still unread: a
+    # failed `/lens large-files` retry must not clear it. Its head may already
+    # count as reviewed, so the marker is also what lets the next request retry it.
+    # An unanswered bundle's files are in `failed_paths` too: nothing shows they
+    # were read, and their 0 findings must not approve them.
+    for p in failed_paths:
+        if p in prior_unread:
+            state.unread.setdefault(p, prior_unread[p])
     # Spend is always booked. But a round in which part of the review did not
     # happen must never be recorded as a review of this head: that would make
     # the unchanged-head rule skip it and count it as a dry round — a broken
@@ -1034,7 +1120,7 @@ def run(
             "new": len(res.new_findings),
             "resolved": len(res.resolved_free) + len(res.resolved_verified),
             "blocking": len(state.open_findings(BLOCKING)),
-            "incomplete": bool(res.failed or res.incomplete),
+            "incomplete": bool(res.failed or res.incomplete or state.unread),
             "usd": round(round_ledger.spent_usd, 4),
             "calls": round_ledger.calls,
             "run": run_url,
@@ -1616,9 +1702,16 @@ def checkout_target_facts(
 
 # The tags a recheck request is built from. PR-derived text (code, quotes,
 # finding prose, paths) must not be able to open or close one of them.
-_RECHECK_TAGS = re.compile(
-    r"<(/?)(finding|quoted_when_raised|code_now|at_merge_base|evidence|author_claim|cited)\b",
-    re.IGNORECASE,
+_RECHECK_TAGS = tag_pattern(
+    (
+        "finding",
+        "quoted_when_raised",
+        "code_now",
+        "at_merge_base",
+        "evidence",
+        "author_claim",
+        "cited",
+    )
 )
 
 
@@ -1626,7 +1719,7 @@ def _inert(text: str) -> str:
     """`text` with every recheck tag delimiter made literal: `</code_now>` in a
     PR's source reads as `‹/code_now>`, so it cannot end the block it sits in or
     forge an <evidence> block. Other `<` (comparisons, generics) are untouched."""
-    return _RECHECK_TAGS.sub(lambda m: f"‹{m.group(1)}{m.group(2)}", text)
+    return inert(text, _RECHECK_TAGS)
 
 
 def _recheck_call(
@@ -1933,7 +2026,26 @@ def _risk(b: Bundle) -> tuple[int, int]:
     return (0 if risky else 1, -b.changed_lines)
 
 
-NO_REVIEW_FILES_SHOWN = 5  # files named in a shallow-review note
+NO_REVIEW_FILES_SHOWN = 5  # files named in a no-review or shallow-review note
+
+
+def no_review_note(result: BundleResult, bundles: list[Bundle], command: str) -> str:
+    """The incomplete reason for a bundle that ended with no answer at all
+    (`BundleResult.unanswered`): its 0 findings mean no model read it to a
+    conclusion, not that it is clean, and its files are retried."""
+    paths = next((b.paths for b in bundles if b.label == result.label), [])
+    shown = ", ".join(f"`{p}`" for p in paths[:NO_REVIEW_FILES_SHOWN])
+    if len(paths) > NO_REVIEW_FILES_SHOWN:
+        shown += f" and {len(paths) - NO_REVIEW_FILES_SHOWN} more"
+    how = (
+        "neither its last turn nor one retry gave an answer"
+        if result.retried
+        else "its last turn gave no answer and its budget share was spent"
+    )
+    return (
+        f"Bundle `{result.label}` got no real review: {how}, so its 0 findings do "
+        f"not mean it is clean ({shown}); `{command}` retries it"
+    )
 
 
 def shallow_note(result: BundleResult, bundles: list[Bundle], command: str) -> str:
@@ -1968,11 +2080,11 @@ def plan_bundles(files: list, cfg: Config, res: RunResult) -> list[Bundle]:  # n
     the lowest-risk bundles set aside, and each skipped file is named in the
     summary. Ordering by risk means that whatever a short budget cuts is the
     least important code, never the credentials path."""
-    bundles = group(files)
+    bundles = group(files, LAYOUT)
     if len(bundles) > cfg.max_bundles:
         total = sum(b.diff_tokens() for b in bundles)
         bigger = min(max(total // cfg.max_bundles + 1, 9000), MAX_REPACK_DIFF_TOKENS)
-        bundles = group(files, max_diff_tokens=bigger, max_files=12)
+        bundles = group(files, LAYOUT, max_diff_tokens=bigger, max_files=12)
     bundles.sort(key=_risk)
     # A file over the token cap is reviewed in parts (`bundle._parts`), and its
     # parts can fall on both sides of the cap: named once, as not reviewed.
@@ -1983,6 +2095,19 @@ def plan_bundles(files: list, cfg: Config, res: RunResult) -> list[Bundle]:  # n
         (p, "bundle cap (lowest-risk code, after re-packing)") for p in skipped
     )
     return bundles[: cfg.max_bundles]
+
+
+# The reasons `select.select_files` and `plan_bundles` give for a file the review
+# meant to read and did not: too large (changed, or deleted whole), or past the
+# bundle cap. Anything else skipped (binary, a deleted test file, excluded by
+# pattern, may hold secrets) is left out on purpose. A deletion counts: the
+# removed lines may be a guard or a check, and nobody read them.
+UNREAD_REASONS = ("over ", "deleted, ", "bundle cap")
+
+
+def unread_skips(skipped: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """The skipped files that are unread source: too large, or past the bundle cap."""
+    return [(p, why) for p, why in skipped if why.startswith(UNREAD_REASONS)]
 
 
 ROUND_DIFF_CHARS = 12_000  # this round's changes shown to the verify call
@@ -2671,10 +2796,74 @@ def _details(f: Finding, blob_base: str, chars: int | None = None) -> str:
     return "\n".join(out)
 
 
+UNREAD_HINT = (
+    "Part of the change could not be read (listed below: too large, or past the bundle cap), "
+    "so a plain retry would not read it either: split it into smaller pull requests, or have "
+    "a human code owner review those files."
+)
+MAX_UNREAD_LISTED = 20  # unread files named in the incomplete reason
+
+
+def incomplete_reasons(res: RunResult) -> list[str]:
+    """Why the review of this head is incomplete, from the run and from the state.
+
+    The state's part (files too large to read) survives a dismissal or a
+    re-check, which build a fresh result: an incomplete review stays incomplete
+    until a review reads those files."""
+    st = res.state or PRState()
+    out = list(res.incomplete)
+    if st.unread:
+        items = list(st.unread.items())
+        listed = ", ".join(f"`{p}` ({why})" for p, why in items[:MAX_UNREAD_LISTED])
+        more = (
+            f' (+{len(items) - MAX_UNREAD_LISTED} more, under "file(s) not reviewed")'
+            if len(items) > MAX_UNREAD_LISTED
+            else ""
+        )
+        out.append(
+            f"{len(items)} file(s) not read, needs a human code owner: {listed}{more}"
+        )
+    return out
+
+
 def _retry_hint(res: RunResult) -> str:
     """What an author can do about an incomplete review. A refusal by the model
     provider is deterministic: `/lens` on the same content is refused again and
-    spends a round, so it is never offered as the fix for one."""
+    spends a round, so it is never offered as the fix for one. Nor is a file too
+    large to read: a retry reads the same file."""
+    st = res.state or PRState()
+    if st.unread and not res.incomplete:
+        return UNREAD_HINT + _large_files_hint(st)
+    hint = _failure_hint(res)
+    return f"{hint} {UNREAD_HINT}{_large_files_hint(st)}" if st.unread else hint
+
+
+LARGE_FILES_REASON = f"over {DEFAULT_MAX_CHANGED_LINES} changed lines"
+_DELETED_TOO_LARGE = re.compile(r"deleted, (\d+) lines: too large")
+
+
+def _large_files_can_read(why: str) -> bool:
+    """Whether `/lens large-files` would read a file skipped for this reason: one
+    over the default limit and within the opt-in ceiling (never one past the
+    bundle cap, nor one already past the ceiling)."""
+    if why == LARGE_FILES_REASON:
+        return True
+    m = _DELETED_TOO_LARGE.match(why)
+    return bool(m) and int(m.group(1)) <= LARGE_FILES_MAX_CHANGED_LINES
+
+
+def _large_files_hint(st: PRState) -> str:
+    """The opt-in, named only when it can help (`_large_files_can_read`)."""
+    if not any(_large_files_can_read(why) for why in st.unread.values()):
+        return ""
+    return (
+        f" To have lens read a file of up to {LARGE_FILES_MAX_CHANGED_LINES:,} changed lines, "
+        f"whole and in a review of its own, comment `/lens large-files` (opt-in, this run only; "
+        "the PR's budget cap still holds)."
+    )
+
+
+def _failure_hint(res: RunResult) -> str:
     refused = res.refused
     if not refused:
         return "Comment `/lens` to retry the part that failed."
@@ -2696,12 +2885,13 @@ def render_summary(res: RunResult) -> str:
     counts = " · ".join(
         f"{_SEV_ICON[s]} {len(by_level[s])} {_SEV_LABEL[s]}" for s in SEVERITIES
     )
-    if res.incomplete:
+    incomplete = incomplete_reasons(res)
+    if incomplete:
         verdict = (
             "⚠️ **Review incomplete** — part of this change was not reviewed; this is not an all-clear. "
             + _retry_hint(res)
             + "\n\n"
-            + "\n".join(f"- {r}" for r in res.incomplete)
+            + "\n".join(f"- {r}" for r in incomplete)
         )
     elif blocking:
         verdict = f"❌ **Changes requested** — {len(blocking)} blocking (critical/high) finding(s) open"
@@ -2751,7 +2941,9 @@ def render_summary(res: RunResult) -> str:
     lines.extend(_resolved_section(st))
     lines.extend(_history_section(st))
     t = res.triage
-    mech_files = {p for ps in t.mechanical.values() for p in ps} | set(t.duplicate_of)
+    # Only files with nothing left to review: a file whose mechanical hunk was
+    # set aside and whose real change was reviewed was sent (FND-5316).
+    mech_files = {p for ps in t.withheld().values() for p in ps} | set(t.duplicate_of)
     if mech_files:
         lines.append(
             f"\n<details><summary>{len(mech_files)} file(s) with mechanical changes — "
@@ -3163,12 +3355,14 @@ def verdict_status(res: RunResult) -> tuple[str, str]:
     dismissed with a reason. Any open finding keeps it red; the description says
     whether it is blocking or only medium/low. The approach check is advisory and
     never turns it red. An incomplete review is `error`, never green: part of
-    the change was not looked at."""
+    the change was not looked at — a failed bundle, or source too large to
+    read, and the state's part of that holds through a dismissal too."""
     st = res.state or PRState()
     led = st.ledger or {}
     cost = f"${float(led.get('spent_usd', 0)):.2f}"
-    if res.incomplete:
-        return "error", f"review incomplete — {res.incomplete[0][:90]}"
+    incomplete = incomplete_reasons(res)
+    if incomplete:
+        return "error", f"review incomplete — {incomplete[0][:90]}"
     blocking = st.open_findings(BLOCKING)
     if blocking:
         ids = ", ".join(f.id for f in blocking[:4]) + ("…" if len(blocking) > 4 else "")

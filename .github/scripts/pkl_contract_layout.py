@@ -80,6 +80,23 @@ ROOT_FILES = ("atlan.yaml", "app.yaml")
 # the fleet; apps that differ are refused rather than mis-written.
 GENERATED_DIR = "app/generated"
 
+# The ruff ``format_generated_python`` formats generated Python with: the SDK's
+# own ``ruff==`` dev pin in pyproject.toml, which is the version the toolkit's
+# emitted Python is proved ruff-stable against
+# (``contract-toolkit/scripts/check-ruff-stable.py`` runs the locked ruff).
+# An unpinned ``uvx ruff`` takes the newest ruff on a fresh CI runner and
+# whatever a developer's uv cache holds, so a ruff release that rewrites any
+# construct the toolkit emits would turn every app's Generated Artifact
+# Freshness gate red with no code change, and local regeneration would not
+# reproduce it (FND-5713). A constant, not a read of pyproject.toml, because the
+# fleet gate sparse-checks out only ``.github/scripts``.
+# ``tests/test_pkl_contract_layout.py`` fails any change (Renovate's ``ruff``
+# group included) that moves the pyproject pin without this.
+GENERATED_RUFF_VERSION = "0.17.6"
+
+# The argv prefix that runs it. Tests stubbing the formatter match on this.
+UVX_RUFF = ["uvx", f"ruff=={GENERATED_RUFF_VERSION}"]
+
 # Where an ``App.pkl`` system app's caller node lands: ``contract/generated/
 # input.pkl``, or ``contract/generated/<entrypoint>/input.pkl`` per entrypoint of
 # a system bundle (FND-3563). Prefixed family only, keyed repo-root-relative like
@@ -647,6 +664,27 @@ def run_post_generate(contract_dir: str = "contract") -> bool:
     return True
 
 
+def _warn_on_unpinned_ruff() -> None:
+    """Warn when the ``ruff`` on PATH is not ``GENERATED_RUFF_VERSION``.
+
+    The PATH fallback cannot be pinned, so a mismatch is surfaced rather than
+    left to show up later as an unexplained freshness-gate diff. Never raises:
+    a ruff whose version cannot be read is still used."""
+    try:
+        out = subprocess.run(
+            ["ruff", "--version"], capture_output=True, text=True, check=False
+        ).stdout
+    except OSError:
+        return
+    found = out.split()[-1] if out.split() else "unknown"
+    if found != GENERATED_RUFF_VERSION:
+        print(
+            f"::warning::formatting generated Python with ruff {found} from PATH "
+            f"(uvx not found); the freshness gate uses ruff=={GENERATED_RUFF_VERSION}, "
+            "so the formatted output may differ from what it expects."
+        )
+
+
 def format_generated_python(
     run: Callable[[list[str]], object], root: Path = Path(".")
 ) -> bool:
@@ -662,8 +700,11 @@ def format_generated_python(
     and the gate failed the latter as hand-edited (FND-3560). Keep it one
     function; ``tests/test_generated_formatting_parity.py`` checks both callers.
 
-    The calls mirror ``contract-toolkit/scripts/regenerate-all.sh``:
+    How it calls ruff:
 
+      * ``ruff==GENERATED_RUFF_VERSION`` through ``uvx``: the ruff the
+        toolkit's output is proved stable against, never whatever ruff is
+        newest or cached (see ``GENERATED_RUFF_VERSION``).
       * No ``--select``: ``ruff check --fix`` applies whatever the consumer's
         own pyproject.toml configures, so the output matches what that repo's
         pre-commit enforces. Fleet configs are not uniform (some select ``I``).
@@ -677,9 +718,11 @@ def format_generated_python(
     ``run`` is the caller's subprocess seam, so each script's tests keep
     stubbing their own module's ``run``.
 
-    Best-effort: prefers ``uvx ruff`` and falls back to ``ruff`` on PATH; with
-    neither (the e2e pre-build path runs before uv is installed) it skips with a
-    notice — unformatted generated Python still imports. Returns True iff the
+    Best-effort: prefers the pinned ``uvx ruff==<ver>`` and falls back to
+    ``ruff`` on PATH, warning when that ruff is a different version (its output
+    may not match what the freshness gate produces); with neither (the e2e
+    pre-build path runs before uv is installed) it skips with a notice —
+    unformatted generated Python still imports. Returns True iff the
     generated Python is formatted, with "nothing to format" counting as True;
     ``regenerate_contract.warn_on_drift`` narrows its comparison on False."""
     gen = root / GENERATED_DIR
@@ -689,9 +732,10 @@ def format_generated_python(
     if not paths:
         return True
     if shutil.which("uvx"):
-        ruff = ["uvx", "ruff"]
+        ruff = UVX_RUFF
     elif shutil.which("ruff"):
         ruff = ["ruff"]
+        _warn_on_unpinned_ruff()
     else:
         print("::notice::ruff/uvx not on PATH — skipping generated-Python formatting.")
         return False

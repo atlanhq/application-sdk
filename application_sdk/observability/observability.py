@@ -38,11 +38,14 @@ from application_sdk.constants import (
 )
 from application_sdk.observability.background_loop import (
     BackgroundTask,
+    _new_event_loop,
     observability_loop,
     register_after_fork,
 )
 from application_sdk.observability.utils import (
+    has_running_loop,
     in_temporal_workflow,
+    running_loop_or_none,
     self_failure_logger,
 )
 
@@ -65,19 +68,6 @@ _DEPRECATED_CONSTANTS: dict[str, tuple[str, str]] = {
 __getattr__ = _deprecation.deprecated_module_getattr(
     __name__, _DEPRECATED_CONSTANTS, remove_in="4.0.0"
 )
-
-
-def _has_running_loop() -> bool:
-    """Whether the calling thread is running an asyncio event loop."""
-    return _running_loop_or_none() is not None
-
-
-def _running_loop_or_none() -> asyncio.AbstractEventLoop | None:
-    """The event loop the calling thread is running, or ``None``."""
-    try:
-        return asyncio.get_running_loop()
-    except RuntimeError:
-        return None
 
 
 # --- Path configuration ---
@@ -141,7 +131,7 @@ def _cancel_flush_task_for_testing(task: "asyncio.Task[None]", deadline: float) 
     loop = task.get_loop()
     if loop.is_closed():
         return  # Never runs again.
-    if loop is _running_loop_or_none() or not loop.is_running():
+    if loop is running_loop_or_none() or not loop.is_running():
         task.cancel()
         return
 
@@ -485,7 +475,7 @@ def _write_and_upload_batch(
 
     future = observability_loop.submit(_upload())
     if future is None:
-        if _has_running_loop():
+        if has_running_loop():
             # Cannot run a coroutine to completion from inside a running loop
             # without blocking it; drop this batch rather than leak its file.
             os.unlink(local_path)
@@ -493,7 +483,10 @@ def _write_and_upload_batch(
                 "observability loop is shut down and the calling thread is "
                 "running an event loop; batch dropped"
             )
-        asyncio.run(_upload())
+        # An SDK loop, not ``asyncio.run``'s: this is typically the last upload
+        # before exit, and the exit hook must see its obstore wake-up.
+        with asyncio.Runner(loop_factory=_new_event_loop) as runner:
+            runner.run(_upload())
         return
     if observability_loop.in_loop_thread():
         # Waiting here would block the loop the upload needs; it deletes the
@@ -658,8 +651,12 @@ class AtlanObservability(Generic[T], ABC):
         on one would re-check forever, never letting the callback run, with the
         loop stalled and a core pinned (ARUN-1391). A task that is not done
         cannot finish without the loop turning, so every pass of this loop
-        yields to it. A finished task is removed here instead, and its failure,
-        if any, reported the same way as a waited-on one's.
+        yields to it. A finished task is removed here instead.
+
+        A failed task is reported once, by whichever removes it from
+        ``_flush_tasks``: this method for a finished task it finds, or the
+        task's ``_discard_flush_task`` callback, which runs before the wait
+        here resumes, for one it waited on or that finished before it looked.
         """
         loop = asyncio.get_running_loop()
         while True:
@@ -670,25 +667,51 @@ class AtlanObservability(Generic[T], ABC):
                 # Removed now so the next pass, or the next call, does not
                 # report it again; the queued callback then finds it gone.
                 self._flush_tasks.difference_update(finished)
-            failures = [
-                t.exception() for t in finished if not t.cancelled() and t.exception()
-            ]
-            if pending:
-                # ``_flush_records`` handles its own errors; gather only so one
-                # unexpected failure cannot hide the others.
-                failures.extend(await asyncio.gather(*pending, return_exceptions=True))
-            for failure in failures:
-                if isinstance(failure, Exception):
-                    logging.warning(
-                        "Observability batch flush failed",
-                        exc_info=(type(failure), failure, failure.__traceback__),
-                    )
+            for task in finished:
+                _report_flush_failure(task)
             if not pending:
                 return
+            # ``return_exceptions`` so one failure does not end the wait for
+            # the others. Failures are not reported from the results: each
+            # task's ``_discard_flush_task`` callback, registered before
+            # ``gather``'s own, has already reported it.
+            await asyncio.gather(*pending, return_exceptions=True)
+
+    def _create_flush_task_locked(
+        self, coro: Coroutine[Any, Any, None]
+    ) -> "asyncio.Task[None]":
+        """Start *coro* on this thread's running loop as a tracked flush task.
+
+        Every flush task goes through here, so none is left untracked: an
+        untracked flush holding records swapped out of the buffer is not waited
+        for by :meth:`flush_all`, is cancelled with its batch when
+        ``asyncio.run`` ends, and its exception only reaches asyncio's "never
+        retrieved" log. A tracked one is also kept from garbage collection,
+        and its failure reported when it leaves ``_flush_tasks`` (see
+        :meth:`_discard_flush_task`).
+
+        The caller holds ``_buffer_lock`` and runs on an event loop.
+        ``create_task`` only schedules the coroutine, and the done-callback
+        runs later via the loop, so neither re-enters the lock here.
+        """
+        task = asyncio.create_task(coro)
+        self._flush_tasks.add(task)
+        task.add_done_callback(self._discard_flush_task)
+        return task
 
     def _discard_flush_task(self, task: "asyncio.Task[None]") -> None:
+        """Untrack a finished flush task, reporting its failure if it had one.
+
+        Reports only when the task was still tracked: one that
+        :meth:`_await_flush_tasks` already removed was reported there. A
+        failure that ended before any ``flush_all`` looked is reported here,
+        rather than left to asyncio's "exception was never retrieved" log.
+        """
         with self._buffer_lock:
+            tracked = task in self._flush_tasks
             self._flush_tasks.discard(task)
+        if tracked:
+            _report_flush_failure(task)
 
     @classmethod
     def _reset_for_testing(cls) -> None:
@@ -736,7 +759,7 @@ class AtlanObservability(Generic[T], ABC):
             # ``wait`` must not run on the handle's own loop thread, and a
             # loop that is not running would never finish the task.
             can_wait = (
-                handle.loop.is_running() and handle.loop is not _running_loop_or_none()
+                handle.loop.is_running() and handle.loop is not running_loop_or_none()
             )
             if can_wait and not handle.wait(max(0.0, deadline - monotonic())):
                 logging.warning(
@@ -1174,7 +1197,7 @@ class AtlanObservability(Generic[T], ABC):
             # - when ``_MAX_INFLIGHT_FLUSHES`` are already running (a stalled
             #   object store), so tasks and their batches do not pile up.
             in_workflow = in_temporal_workflow()
-            can_flush_here = not in_workflow and _has_running_loop()
+            can_flush_here = not in_workflow and has_running_loop()
             with self._buffer_lock:
                 self._buffer.append(processed_record)
                 now = monotonic()
@@ -1191,18 +1214,26 @@ class AtlanObservability(Generic[T], ABC):
                     buffer_copy = self._buffer
                     self._buffer = []
                     # Created under the lock so the cap check and the add are
-                    # one step across threads. ``create_task`` only schedules
-                    # the coroutine, and the done-callback runs later via the
-                    # loop, so neither re-enters this lock here.
-                    task = asyncio.create_task(self._flush_records(buffer_copy))
-                    self._flush_tasks.add(task)
-                    task.add_done_callback(self._discard_flush_task)
+                    # one step across threads.
+                    self._create_flush_task_locked(self._flush_records(buffer_copy))
 
             # Export the record
             self.export_record(record)
 
         except Exception:
             self_failure_logger.warning("Error adding record", exc_info=True)
+
+
+def _report_flush_failure(task: "asyncio.Task[None]") -> None:
+    """Log *task*'s exception, if it failed; this also marks it retrieved."""
+    if task.cancelled():
+        return
+    failure = task.exception()
+    if isinstance(failure, Exception):
+        logging.warning(
+            "Observability batch flush failed",
+            exc_info=(type(failure), failure, failure.__traceback__),
+        )
 
 
 def _reset_store_state_lock_after_fork() -> None:

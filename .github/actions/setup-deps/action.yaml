@@ -21,10 +21,6 @@ inputs:
       and with no persisted credential there is nothing for a later
       `git lfs pull` to authenticate a private repo with.
     default: "true"
-  cache:
-    description: "Enable dependency caching"
-    required: false
-    default: "true"
   python-version:
     required: false
     description: |
@@ -163,12 +159,12 @@ runs:
       uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
       with:
         path: ${{ runner.tool_cache }}/uv
-        key: uv-bin-${{ runner.os }}-${{ runner.arch }}-0.13.9
+        key: uv-bin-${{ runner.os }}-${{ runner.arch }}-0.13.10
 
     - name: Install uv
       uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
       with:
-        version: "0.13.9"
+        version: "0.13.10"
         enable-cache: true
         cache-dependency-glob: "uv.lock"
         github-token: ${{ github.token }}

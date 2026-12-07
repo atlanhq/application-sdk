@@ -240,6 +240,8 @@ Key changes:
 - `@task` decorator instead of `@activity.defn` + manual `execute_activity_method`
 - Override `run()` to customize orchestration (default: parallel extract of all metadata types, then transform through the `map_*` functions)
 
+Every column a `fetch_*_sql` query selects must have its own name. `run_query` keys each row by column name (lower-cased by `BaseSQLClient`), so a join that selects `t.name` and `c.name` without aliases used to come back with one `name` and the other value silently dropped. It now raises `SqlDuplicateColumnError` (from `application_sdk.clients.sql_errors`, not retryable) naming the repeated columns. Alias them: `SELECT t.name AS table_name, c.name AS column_name ...`.
+
 ---
 
 ## Step 2: Upgrade SQL Query Extraction
@@ -789,6 +791,7 @@ class MyTaskOutput(Output):
 Forbidden field types (raise `PayloadSafetyError` at class definition):
 - `Any`, `bytes`, `bytearray`
 - Unbounded `list[T]` or `dict[K, V]`
+- Any of the above inside a nested `BaseModel` or dataclass field type
 
 Safe alternatives:
 - `Annotated[list[T], MaxItems(N)]` for bounded lists
@@ -863,8 +866,8 @@ You do not need to create `DaprClient` instances in your code.
 | `services.statestore.StateStore.get_state(...)` | `await self.context.load_state(key)` |
 | `services.statestore.StateStore.save_state(...)` | `await self.context.save_state(key, value)` |
 | `services.secretstore.SecretStore.get_credentials(...)` | `await self.context.get_secret(name)` |
-| `services.objectstore.ObjectStore.get_content(key)` | `await download_file(key, local_path, self.context.storage)` |
-| `services.objectstore.ObjectStore.upload_file(src, key)` | `await upload_file(key, local_path, self.context.storage)` |
+| `services.objectstore.ObjectStore.get_content(key)` | `await download_file(key, local_path=local_path, store=self.context.storage)` |
+| `services.objectstore.ObjectStore.upload_file(src, key)` | `await upload_file(key, local_path=local_path, store=self.context.storage)` |
 | `services.eventstore.EventStore.publish_event(event)` | Automatic via interceptor |
 
 ### Infrastructure available in handlers
@@ -888,8 +891,8 @@ await ObjectStore.delete_file("output/old.parquet")
 
 # v3 — inside an @task method, use the storage module with self.context.storage:
 from application_sdk.storage import upload_file, download_file
-await upload_file("output/file.parquet", "/local/file.parquet", self.context.storage)
-await download_file("config/settings.json", "/tmp/settings.json", self.context.storage)
+await upload_file("output/file.parquet", local_path="/local/file.parquet", store=self.context.storage)
+await download_file("config/settings.json", local_path="/tmp/settings.json", store=self.context.storage)
 
 # v3 — outside an App (standalone scripts, utilities): use the storage module directly
 from application_sdk.storage import upload_file, download_file, list_keys, delete
@@ -915,7 +918,7 @@ await self.upload(UploadInput(local_path="output/"))
 
 ### Local development with credentials
 
-For production-equivalent local testing, run the Dapr sidecar (`uv run poe start-deps`) and let the app pick it up automatically via `DAPR_HTTP_PORT`. For quick local runs without a sidecar, pass credentials directly — `run_dev_combined` auto-provisions them via the local vault:
+For local runs, use `run_dev_combined`. It starts its own embedded `daprd` and in-process Temporal, and auto-provisions the credentials you pass into the local vault:
 
 ```python
 from application_sdk.main import run_dev_combined
@@ -926,6 +929,8 @@ asyncio.run(run_dev_combined(
                  "username": "dev", "password": "test-value"},
 ))
 ```
+
+To mirror production instead, run Temporal and the SDK-pinned `daprd` yourself and start the app with `DAPR_HTTP_PORT` and `DAPR_GRPC_PORT` set; see [Getting Started](guides/getting-started.md#optional-run-against-external-dapr-temporal).
 
 ---
 
@@ -1574,7 +1579,7 @@ All of the following were removed in v3.0.0. They no longer exist — importing 
 | `application_sdk.activities.ActivitiesInterface` | `application_sdk.app.App` with `@task` |
 | `application_sdk.activities.common.models.ActivityStatistics` | `application_sdk.common.models.TaskStatistics` |
 | `application_sdk.activities.common.models.ActivityResult` | `application_sdk.common.models.TaskResult` (itself deprecated, removed in v4.0) |
-| `application_sdk.activities.common.utils` | `application_sdk.execution` (`build_output_path`, `get_object_store_prefix` are re-exported; direct activity internals should be accessed via `Input.workflow_id` instead) |
+| `application_sdk.activities.common.utils` | `application_sdk.execution` re-exports `build_output_path` and `get_object_store_prefix`. `get_workflow_id` and `get_workflow_run_id` have no public import: read `input.workflow_id` from the task's `Input` for the workflow ID, and `self.run_id` inside the App for the run ID (they differ across runs of one workflow). `auto_heartbeater` and `send_periodic_heartbeat_sync` are removed: heartbeating is built into `@task` |
 | `application_sdk.activities.metadata_extraction.base` | `application_sdk.app.App` (non-SQL source); `application_sdk.templates.SqlApp` (SQL source) |
 | `application_sdk.activities.metadata_extraction.sql` | `application_sdk.templates.SqlApp` |
 | `application_sdk.activities.metadata_extraction.incremental` | `application_sdk.templates.SqlApp` (custom `run()`) |

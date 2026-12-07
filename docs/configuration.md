@@ -31,7 +31,7 @@ This page covers **runtime** variables only. Variables starting `E2E_` configure
 | `ATLAN_TENANT_ID` | `default` | Tenant identifier for multi-tenant deployments. |
 | `ATLAN_DOMAIN_NAME` | `atlan.com` | Tenant domain name. |
 | `ATLAN_TEMPORARY_PATH` | `./local/tmp/` | Path for intermediate files during processing. |
-| `APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR` | `true` | End-of-run cleanup. Read once at worker start and pinned on each run, which keeps the value it started with on any pod. When `false`, the default `on_complete()` skips `cleanup_files()` and `cleanup_storage()`, and a worker that releases a closed run's app state keeps the local files that run's tasks tracked. The run's app-state slot is still released and its cached clients closed. |
+| `APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR` | `true` | End-of-run cleanup. Read once at worker start and pinned on each run, which keeps the value it started with on any pod. When `false`, the default `on_complete()` skips `cleanup_files()` and `cleanup_storage()`, and a worker that releases a closed run's app state keeps the local files that run's tasks tracked. Whether that worker also keeps the run's scratch directory follows the value pinned on the run, not the worker's own. The run's app-state slot is still released and its cached clients closed. |
 | `ATLAN_CLEANUP_BASE_PATHS` | _(empty)_ | Comma-separated object-store prefixes cleaned up by `cleanup_files()`. Defaults to the workflow-scoped run path when unset. |
 | `ATLAN_CONTRACT_GENERATED_DIR` | `app/generated` | Directory for generated contract JSON (configmaps, manifest). In Docker (`WORKDIR=/app`) this resolves to `/app/app/generated`. |
 | `ATLAN_FRONTEND_ASSETS_PATH` | `app/generated/frontend/static` | Path to static frontend assets served by the handler. |
@@ -52,6 +52,14 @@ Two sources, baked first. `build-and-publish-app.yaml` writes `app/atlan_build.j
 | `ATLAN_APP_TYPE` | _(empty)_ | App type from Global Marketplace (e.g. `connector`, `system`). |
 | `ATLAN_PUBLISHED_AT` | _(empty)_ | Release publication timestamp (ISO 8601). |
 | `ATLAN_APP_ID` | _(empty)_ | Global Marketplace's id for this app — the card's `installation_id`. One per app and stable across releases and tenants, unlike `ATLAN_RELEASE_ID`. Not yet stamped by any deployment, so every reader must tolerate an empty value and send nothing rather than a substitute. |
+
+---
+
+## Automation engine
+
+| Variable | Default | Description |
+|----------|---------|-------------|
+| `ATLAN_AE_WORKFLOWS_ENDPOINT` | `http://automation-engine.automation-engine-app.svc.cluster.local:8000/api/v1/workflows` | The tenant automation engine's workflow-list route, read whole by `other_published_workflows`: the SDK appends no path. Override to point at a stub off-cluster. |
 
 ---
 
@@ -135,7 +143,7 @@ Process-wide defaults for `@task` timing, read once at startup. An explicit valu
 | `ATLAN_HEARTBEAT_TIMEOUT_SECONDS` | `60` | Default `heartbeat_timeout_seconds`: Temporal retries the activity when no heartbeat arrives within this window. The framework heartbeats every 10 s. |
 | `ATLAN_SCHEDULE_TO_CLOSE_TIMEOUT_SECONDS` | _(unset: unbounded)_ | Default `schedule_to_close_seconds`: ceiling on a task's total time across every retry. `0` reads as unset; a negative value logs a warning and is ignored. |
 | `ATLAN_PROGRESS_WATCHDOG` | `warn` | Stall-watchdog mode: `off`, `warn` or `enforce`. `off` disables the watchdog and beats a per-task declaration. An unrecognised value logs a warning and uses `warn`. |
-| `ATLAN_MAX_NO_PROGRESS_SECONDS` | `900` | Default `max_no_progress_seconds`: how long an attempt may report no progress before the watchdog reports a gap. `0` or negative uses the default. |
+| `ATLAN_MAX_NO_PROGRESS_SECONDS` | `900` | Default `max_no_progress_seconds`: how long an attempt may report no progress before the watchdog reports a gap. Seconds, fractional allowed (`1200.0` is 1200). A value below `1` (including `0` and negative) or a non-number logs a warning and uses the default, since the lock-wait cadence never drops below 1 s; the storage lock-wait cap (`ATLAN_STORAGE_LOCK_WAIT_PROGRESS_SECONDS`) is computed from the same resolved value. |
 | `ATLAN_RUN_LENGTH_SLA_SECONDS` | `86400` (24 h) | How long a run may take before the run-length alert is raised. `0` disables it. See [Tasks](concepts/tasks.md). |
 | `ATLAN_SDR_<OP>_START_TO_CLOSE_SECONDS` | `300` | Per-attempt timeout for one SDR handler activity. `<OP>` is `AUTH` (`test_auth`), `PREFLIGHT` (`preflight_check`) or `METADATA` (`fetch_metadata`). |
 | `ATLAN_SDR_<OP>_SCHEDULE_TO_CLOSE_SECONDS` | `300` | Total-time ceiling for the same SDR activity across retries. A value lower than the matching start-to-close timeout logs a warning, because Temporal rejects that pair. |
@@ -347,7 +355,7 @@ These configure only the deprecated `RedisClient` / `RedisClientAsync`, which ke
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS` | `4` | Maximum concurrent object-store uploads/downloads. |
+| `ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS` | `4` | Maximum concurrent object-store uploads/downloads. A value below `1` warns and keeps the default. Read at call time as the default `max_concurrency` of `upload_prefix`, `download_prefix`, `transfer.upload`, `CloudStore.download` and `CloudStore.upload_dir`, and by FileReference hand-offs; an explicit `max_concurrency` argument wins. |
 | `ATLAN_OBSTORE_READ_TIMEOUT` | `90s` | **Progress-based** liveness bound: a transfer fails only if no bytes arrive for this long (the timer resets on every successful read). The primary timeout — a slow-but-progressing transfer survives; a genuine stall fails fast. |
 | `ATLAN_OBSTORE_TIMEOUT` | `30m` | **Overall-request** wall-clock backstop per object-store request. Scales with file size, not throughput, so it is deliberately generous; `ATLAN_OBSTORE_READ_TIMEOUT` is the real liveness bound. A value that is not a duration (see [How values are read](#how-values-are-read)) warns and keeps the default, as do the other `ATLAN_OBSTORE_*_TIMEOUT` variables. |
 | `ATLAN_OBSTORE_CONNECT_TIMEOUT` | `30s` | Object-store client connect timeout (duration). |
@@ -364,8 +372,8 @@ These configure only the deprecated `RedisClient` / `RedisClientAsync`, which ke
 | `ATLAN_STORAGE_WRITE_SIDECARS` | `true` | Kill-switch for `{key}.sha256` sidecar emission. Sidecars are what let a *downstream* app detect an artifact its producer truncated. Set to `false` for a deployment whose object-store consumers cannot tolerate the extra keys (e.g. a reader that globs a prefix without filtering sidecars). Verification is independent — downloads still verify whatever sidecars they find. The consolidated API host's file upload route honours it too. |
 | `ATLAN_STORE_ASSERT_ENABLED` | `false` | Opt-in for the e2e `sdk:store-assert` node, which checks what an app left in the object store. The workflow is registered on every worker either way; unset, the node reads nothing and reports itself disabled. Set only on e2e tenants, by the e2e install through `deploy.env_overrides`. Never set it on a customer tenant. |
 | `ATLAN_FILE_REF_CHUNKED_THRESHOLD_BYTES` | `33554432` (32 MiB) | FileReference size threshold above which downloads use parallel range GETs. |
-| `ATLAN_FILE_REF_CHUNK_SIZE_BYTES` | `16777216` (16 MiB) | Size of each range-GET chunk in a chunked download. |
-| `ATLAN_FILE_REF_CHUNK_CONCURRENCY` | `4` | Maximum concurrent range-GET chunks per file. |
+| `ATLAN_FILE_REF_CHUNK_SIZE_BYTES` | `16777216` (16 MiB) | Size of each range-GET chunk in a chunked download. A value below `1` warns and keeps the default. Applies to FileReference hand-offs, and the default `chunk_size_bytes` of `download_file_chunked` (read at call time; an explicit argument wins). |
+| `ATLAN_FILE_REF_CHUNK_CONCURRENCY` | `4` | Maximum concurrent range-GET chunks per file. A value below `1` warns and keeps the default. Applies to FileReference hand-offs, and the default `max_concurrent_chunks` of `download_file_chunked` (read at call time; an explicit argument wins). |
 | `ATLAN_STORAGE_TRANSFER_MEMORY_BUDGET_BYTES` | `0` (derived) | Bytes of transfer buffers the SDK's file transfers in the process may hold at once — the range GETs, streaming downloads and multipart uploads behind `download_file`, `upload_file`, the prefix operations and FileReference hand-offs reserve from one budget, so the per-call concurrency limits cannot multiply past it. `upload_bytes` and every `CloudStore` transfer reserve like any other; `put_json` and `CloudStore.get_bytes()` hold each object in memory outside the budget. `0` takes a quarter of the container memory limit (never under 128 MiB; 1 GiB when no limit is known). A transfer queued on the budget marks progress, so it is never killed as stalled. |
 | `ATLAN_STORAGE_UPLOAD_PART_SIZE_BYTES` | `8388608` (8 MiB) | Multipart upload part size. Larger parts mean fewer parts and a shorter completion window for large objects. Peak upload memory is roughly this times `ATLAN_STORAGE_UPLOAD_MAX_CONCURRENCY`. |
 | `ATLAN_STORAGE_UPLOAD_MAX_CONCURRENCY` | `12` | Parts uploaded concurrently per multipart upload. Lower it when raising the part size, to hold peak memory steady. |
@@ -423,7 +431,7 @@ Every SDK connection that can go through an egress proxy resolves it with one ru
 |----------|---------|-------------|
 | `ATLAN_LOG_LEVEL` | `INFO` | Log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`). **Fallback:** `LOG_LEVEL`. `CRITICAL` is accepted by loguru but prohibited in app code per [ADR-0011](adr/0011-logging-level-guidelines.md). |
 | `ATLAN_LOG_DIAGNOSE` | `false` | Annotate console tracebacks with the **values** of the names on each frame's source line (loguru's `diagnose`). Off by default, unlike loguru's own default: those values print verbatim, so a credential dict passed to a failing call has its contents rendered onto stderr. Useful locally; leave off anywhere real credentials exist. Independent of `ATLAN_LOG_LEVEL` by design — raising verbosity to `DEBUG` does not re-enable it. Traceback frames are unaffected either way. |
-| `ATLAN_LOG_BATCH_SIZE` | `100` | Records buffered before flushing to the object-store sink. |
+| `ATLAN_LOG_BATCH_SIZE` | `2000` | Records buffered before flushing to the object-store sink. Each flush uploads one object per hour partition its records span (almost always one), so this caps the upload rate during a burst; below `ATLAN_LOG_BATCH_SIZE / ATLAN_LOG_FLUSH_INTERVAL_SECONDS` records per second (200 by default) the interval decides instead. A crash loses at most the unflushed buffer: up to this many records, or one interval's worth. |
 | `ATLAN_LOG_FLUSH_INTERVAL_SECONDS` | `10` | Seconds between object-store sink flushes. |
 | `ATLAN_OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS` | `10` | Upper bound, in seconds, on stopping the observability background loop at process exit. Covers the final flush of every periodic sink (logs, metrics, traces, sizing) and the Segment sender's last batch together. Past it, the remaining work is abandoned. See [Monitoring](concepts/monitoring.md#the-background-flush-loop). |
 | `ATLAN_LOG_RETENTION_DAYS` | _(removed)_ | No longer read; setting it logs a startup warning. The SDK never deletes exported files; bound object-store growth with a lifecycle rule on the bucket, for example expiring objects under `artifacts/apps/observability/` after N days. See [ADR-0012](adr/0012-observability-consolidation.md#addendum-retention-of-exported-files-belongs-to-the-bucket-not-the-sdk-fnd-4889). |
@@ -439,7 +447,7 @@ Every SDK connection that can go through an egress proxy resolves it with one ru
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ATLAN_METRICS_BATCH_SIZE` | `100` | Records buffered before flushing to the object-store sink. |
+| `ATLAN_METRICS_BATCH_SIZE` | `2000` | Records buffered before flushing to the object-store sink. Sized, as `ATLAN_LOG_BATCH_SIZE` is, so the interval decides at normal volume. |
 | `ATLAN_METRICS_FLUSH_INTERVAL_SECONDS` | `10` | Seconds between object-store sink flushes. |
 | `ATLAN_METRICS_FILE_NAME` | `metrics.parquet` | Signal-type discriminator for metrics records, as `ATLAN_LOG_FILE_NAME` is for logs. Not a real file name. |
 | `ATLAN_SIZING_BATCH_SIZE` | `500` | Activity sizing-telemetry records buffered before a flush. |
@@ -533,7 +541,7 @@ These are code-level constants (not environment variables). Documented here for 
 
 ### Local development
 
-Most defaults work out of the box for local development with `uv run poe start-deps` (starts Dapr + Temporal). The key variables to override:
+Most defaults work out of the box for local development with `run_dev_combined()`, which starts its own embedded Dapr and in-process Temporal (see [Getting Started](guides/getting-started.md)). The key variables to override:
 
 ```bash
 ATLAN_APP_MODULE=app.app:MyExtractor
@@ -569,5 +577,5 @@ ATLAN_ENABLE_TEMPORAL_CORE_METRICS=true       # default; binds Temporal Rust-cor
 ```bash
 ATLAN_MAX_CONCURRENT_STORAGE_TRANSFERS=8      # higher on fast network
 DAPR_MAX_GRPC_MESSAGE_LENGTH=209715200        # 200 MB for large payloads
-ATLAN_LOG_BATCH_SIZE=500                      # fewer flushes under load
+ATLAN_LOG_BATCH_SIZE=5000                     # fewer flushes under load
 ```

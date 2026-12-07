@@ -29,6 +29,7 @@ New suites use `application_sdk.testing.e2e`. Nothing new should be written agai
 | SQL | `application_sdk.testing.e2e.SQLAppE2ETest` |
 | Anything else (BI, API, object-store, agent apps) | the generated `app/generated/_e2e_base.py`, which subclasses `application_sdk.testing.e2e.BaseE2ETest` |
 | A system app (connection-delete, popularity, publish, …) | `application_sdk.testing.e2e.SystemAppE2ETest` — see [System apps](#system-apps) |
+| An entrypoint an event starts (contract `events {}`) | `application_sdk.testing.e2e.EventStartedE2ETest` — see [Event-started runs](#event-started-runs) |
 | An app whose work is an HTTP route on the tenant (a request goes in, the answer comes back, no run) | `application_sdk.testing.e2e.RouteE2ETest` — see [Route suites](#route-suites) |
 
 `BaseE2ETest` is connector-agnostic and is already the base for every scaffolded app. The SQL-shaped parameter rows (`include-filter` / `exclude-filter`) come from `SQLAppE2ETest`, not from the base — so "my connector is not SQL, so I need the old harness" does not follow. If a non-SQL connector genuinely cannot express its manifest tokens through `BaseE2ETest`, that is an SDK gap worth filing, not a reason to start a `full_dag` suite.
@@ -36,6 +37,59 @@ New suites use `application_sdk.testing.e2e`. Nothing new should be written agai
 `application_sdk.testing.full_dag` is deprecated and removed in v4.0. It emits a `DeprecationWarning` on import and on subclassing `BaseFullDAGE2ETest` / `SQLAppE2EFullTest`, and its `client` / `_errors` modules are already thin re-exports of the `testing/e2e` ones. Since FND-4659 every public name in it carries a marker the symbol-removal gate reads (`@deprecated`, or a PEP 562 alias), so it can be deleted in any release after 3.56 without a declared break. Suites still on it (saperp at time of writing) are pinned to released SDKs where it still works; they need migrating before a v4 repin, not preserving as a second supported path.
 
 The `full_dag` package is **frozen** (FND-245): it gets no backports from `application_sdk/testing/harness/` and no drift repair. Its duplicate mustache substitution and its unconditional sleep stay as they are and die with the package at v4.0. Effort that would have gone into collapsing it into re-export shims goes into migrating those suites instead.
+
+### Event-started runs
+
+An entrypoint with an `events {}` block is never submitted in production:
+Automation Engine starts a run of it when a matching event arrives. A submitted
+suite runs the entrypoint's code but not the trigger, so a wrong topic or filter
+rule passes. `EventStartedE2ETest` does the upstream action instead and adopts
+the run it causes. It reuses the base lifecycle, with the event-specific grading
+and teardown described below.
+
+- Declare `connector_short_name`, `trigger_entrypoint` and `required_dag_nodes`,
+  and override `async def send_event()` with the real action: `post_event(path,
+  body)` for the tenant's events gateway, a change in Atlas, or a run on a source
+  that emits the event.
+- Nothing is seeded or published. The run executes the trigger workflow Local
+  Marketplace reconciled when it installed the app, so the app must be installed
+  on the tenant from this PR's build (`install-app-to-tenant`, the default). The
+  suite fails before sending when that workflow does not exist, naming any
+  workflow Local Marketplace manages under a near-matching slug.
+- Only a run created after the send, and not listed just before it, is
+  adopted. A run the trigger started earlier is never taken for the event's.
+  "After the send" is measured on the server's clock (the `Date` header of
+  AE's pre-send run listing), never the CI runner's, so a runner whose clock
+  is off cannot hide the event's run. A listing that cannot be read, or has
+  no `Date`, fails before the send with `EventSendFloorUnknownError`.
+- The trigger workflow belongs to the tenant, not the run. On a dedicated topic
+  the adopted run is the suite's own and is graded like a submitted one. On a
+  shared topic such as `ATLAS_ENTITIES` or a CDC topic, other writes fire the
+  same trigger, so the adopted run may be someone else's. Set
+  `adopted_run_is_own = False` and override `async def assert_event_effect()`
+  to read the effect on a run-scoped object through an API, waiting with
+  `application_sdk.testing.harness.poll_until`. The adopted run's DAG verdict
+  (a failure or a stall) is then logged, not asserted, and the effect is the
+  verdict. The suite fails before sending when it sets the flag without the
+  override.
+- Review an `adopted_run_is_own = False` override as you would a ladder
+  assertion. It turns off the DAG gate, the stall check and the
+  no-run-listed error at once, so `assert_event_effect()` is the only thing
+  that can fail the suite.
+- AE does not list the runs a streaming trigger starts directly, so the harness
+  cannot find them. With `adopted_run_is_own = False` that is logged and the
+  effect decides; with `True` it fails as `EventRunNotStartedError`.
+- Nothing is submitted, so teardown reclaims no connection under the run's own
+  `connection_qualified_name`. Seed the connection an event lands on with
+  `seed_connection` / `seed_assets`, and teardown follows it.
+- `store_expectations()` is not available: the harness cannot append a node to a
+  DAG it does not publish. A suite that returns any fails before sending with
+  `EventStoreExpectationsUnsupportedError`.
+- The class does not pick a tenant pool. A system app lists `SystemAppE2ETest`
+  after it: `class TestX(EventStartedE2ETest, SystemAppE2ETest)`.
+- A batch trigger (one with `ackPaths`) starts a run at most once every ten
+  minutes, which `event_run_timeout_seconds` (default 900) covers. A streaming
+  trigger answers in seconds.
 
 ### System apps
 
@@ -87,8 +141,8 @@ routing, polling, grading and teardown are unchanged.
   - The node reads nothing unless the app's pod has
     `ATLAN_STORE_ASSERT_ENABLED=true`. `e2e_tenant_app.py install` sets it for
     the leased tenant through `deploy.env_overrides`, so it applies only when
-    the run installs the app itself (`install-app-to-tenant`, the default) or
-    you use the E2E Tenant Install workflow. Otherwise the test fails with
+    the run installs the app itself (`install-app-to-tenant`, the default).
+    Otherwise the test fails with
     `StoreAssertDisabledError`, never as a pass.
   - If the DAG spans several task queues, override `store_assert_task_queue()`.
 
@@ -536,8 +590,7 @@ There is no way to derive it client-side — Heracles reads it from the
 `atlan-defaults` ConfigMap key `instance`, and deliberately not from the JWT,
 whose Keycloak realm is `default` for every tenant. So an entry without it cannot
 use the install path, and neither can the single-tenant fallback (which has no
-entry to add the field to); the `E2E Tenant Install` workflow's `tenant_id` input
-covers one-off runs in both cases.
+entry to add the field to).
 
 ### A failed install restores the previous version
 
@@ -552,7 +605,12 @@ because the install writes it and nothing revisits it. The prior version is
 recorded by UUID even when its version string cannot be read. The step is skipped
 when the app was not installed before, because uninstall is not reliable
 (DISTR-921). It has its own 15-minute timeout on top of the install budget,
-which is why the job allows 65 minutes and the lease TTL is 16800s. The install
+which is why the job allows 65 minutes. A hosted api app's common-app-server
+install as the e2e host (below) adds a second install with its own 30-minute
+timeout, so for a hosted api app only, the job allows 105 minutes (room for the 8-minute Twingate connect too), `lease-tenant`
+allows 190 instead of 100 (the app's lease wait, then up to 40 minutes for the
+shared one, below the one-hour life of its app tokens), and the lease TTL is
+24000s instead of 16800s (`--hosted true`). The install
 step has its own 45-minute timeout so that a hung install fails the step rather
 than timing out the job: `failure()` is false on a timed-out (cancelled) job, so
 the restore would otherwise be skipped.
@@ -562,6 +620,47 @@ left installed on two pool tenants. Its own `ClusterIP` Service clashed with the
 host-side `ExternalName` left by the API server consolidation, and the vcluster
 syncer recreated the Service many times a second until it was rolled back by
 hand (CONAT-7994).
+
+A hosted api app (`deploy.routeToCommonAPIServer: true` in `atlan.yaml`) is
+refused before anything is published unless the install routes it to the
+e2e-only host (`--route-to-common-host`, below) (FND-5588). A tenant-scoped
+release would otherwise run it on its own pods, and the Service change from the
+host's `ExternalName` to `ClusterIP` starts the same loop. The restore cannot
+undo that, because Helm is stuck too.
+
+### Hosted api apps run on an e2e-only common-app-server (FND-5377)
+
+An app with `deploy.routeToCommonAPIServer: true` in `atlan.yaml` serves its
+routes from common-app-server, one shared host per tenant. Its e2e runs those
+routes on a host carrying the PR's code, without touching the shared host,
+which other apps' tests on the same tenant also call:
+
+1. `prepare-host-image` checks out common-app-server at `main` and runs its
+   `scripts/e2e_host_build.py` for this app at this commit. That writes
+   `hosted-api-apps.overrides.toml` for this app only and re-stages, re-locks
+   and re-syncs the host's `atlan.yaml`. `build-host-image` builds the host's
+   Dockerfile with `ATLAN_API_APPS_ALLOW_OVERRIDES=1` per arch, and
+   `merge-host-image` joins them, tagged `e2e-<pin>-<app sha7>-<host sha7>`.
+   For any other app the first job only reads `atlan.yaml`, and the rest are
+   skipped.
+2. `lease-tenant` takes the app's own lease, then a second lease that every
+   hosted app's runs share (`refs/e2e-tenant-lease/common-app-server/<cloud>/holder`
+   in common-app-server's repo): one e2e host per tenant, so one hosted app's
+   e2e per tenant at a time. The holder record names its run's repo, and a
+   waiter checks that run with a read-only token for the hosted apps' repos
+   (`GH_RUNS_TOKEN`).
+3. `prepare-tenant` installs the build as the e2e-only host
+   `common-api-server-e2e` (its own marketplace app, whose id is in common-app-server's
+   `e2e-host.toml`), then installs the app with `--route-to-common-host`.
+   That sets `routeToCommonAPIServerOnTargetedRelease: common-api-server-e2e`,
+   which local-marketplace reads on a tenant-targeted release, and only when
+   that host is installed, to alias the app to the e2e host.
+4. Every leg checks the e2e host's version as well as the app's, on LM's
+   records only (`--records-only`): the build-identity route answers for an
+   app pod, never for a host. Known gap: LM's record does not prove the host
+   pod serves this build, so a host still rolling out passes the check.
+   FND-5587 adds a build-identity route to common-app-server.
+5. `release-tenant` releases the shared lease, however the legs ended.
 
 ### What the e2e registration sends
 
@@ -585,8 +684,7 @@ Three fields differ from a release, each on purpose:
 `test_prepare_tenant_wiring.py::test_install_step_passes_every_release_field`
 fails when a `PublishRequest` field is neither passed by the install step nor
 listed there with its reason, so a new release field cannot silently go missing
-from the e2e registration. The manual `E2E Tenant Install` workflow is a one-off
-operator tool that takes its fields as dispatch inputs, and is not held to it.
+from the e2e registration.
 
 ### When the FAILED verdict is about somebody else's pod
 
@@ -1555,7 +1653,7 @@ The check is `application_sdk/testing/_setup_routes.py`; the CI shell around it 
 - It therefore needs the SDK importable, which rules out `prepare-tenant`: that job runs a bare `python3` with no `uv sync`. By this point in `sdr-e2e` the app's environment is synced.
 - The `e2e` job that invokes this composite has `prepare-tenant` in its `needs:`, so every step here is strictly after the install.
 
-One insertion covers the e2e caller (the `e2e` legs in `e2e-tests-reusable.yaml`), and no app repo carries any of it. `.github/scripts/tests/test_setup_routes_wiring.py` pins the placement, gate and injection discipline; `tests/unit/testing/test_setup_routes.py` proves the check bites, including a round-trip against the live configmap endpoint.
+One insertion covers the e2e caller (the `e2e` legs in `e2e-tests-reusable.yaml`), and no app repo carries any of it. `.github/scripts/tests/test_setup_routes_wiring.py` pins the placement, gate and injection discipline; `tests/unit/testing/test_setup_routes*.py` prove the check bites, and `test_setup_routes_artifacts.py` holds a round-trip against the live configmap endpoint.
 
 ### Known limitation
 

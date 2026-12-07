@@ -31,7 +31,7 @@ import libcst as cst
 import orjson
 
 from application_sdk.observability.logger_adaptor import get_logger
-from tools.migrate_v3 import HANDLER_BASE_NAMES, SDK_APP_BASE_NAMES
+from tools.migrate_v3 import HANDLER_BASE_NAMES, SDK_APP_BASE_NAMES, iter_py_files
 from tools.migrate_v3.check_migration import _is_test_path
 from tools.migrate_v3.contract_mapping import _CONTRACT_TABLE
 from tools.migrate_v3.fingerprint import fingerprint_connector
@@ -275,7 +275,7 @@ def extract_context(root: Path) -> ConnectorContext:
     Test files are excluded from the analysis.
     """
     fp = fingerprint_connector(root)
-    py_files = sorted(root.rglob("*.py")) if root.is_dir() else [root]
+    py_files = iter_py_files(root)
     scan_root = root if root.is_dir() else root.parent
 
     all_classes: list[ClassInfo] = []

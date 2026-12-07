@@ -106,14 +106,6 @@ def tier_job(name: str) -> Doc:
     return jobs[name]
 
 
-def tier_workflow_of(name: str) -> str:
-    """The file (under .github/workflows) whose job ``name`` runs steps."""
-    for workflow in (*TIER_WORKFLOWS, TESTS_REUSABLE):
-        if name in (load_workflow(workflow).get("jobs") or {}):
-            return workflow
-    raise AssertionError(f"no job {name!r} in tests-reusable.yaml or its tiers")
-
-
 def tier_text() -> str:
     """tests-reusable.yaml and its three tier workflows, concatenated."""
     return "\n".join(

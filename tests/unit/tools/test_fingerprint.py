@@ -412,3 +412,26 @@ class TestSingleFile:
         )
         result = fingerprint_connector(p)
         assert result.connector_type == "sql_query"
+
+
+# ---------------------------------------------------------------------------
+# A synced virtualenv is not the app's code (FND-5729)
+# ---------------------------------------------------------------------------
+
+
+class TestVirtualenvSkipped:
+    def test_venv_class_not_detected(self, tmp_path: Path) -> None:
+        _write(
+            tmp_path,
+            ".venv/lib/python3.11/site-packages/x/mod.py",
+            "from somewhere import BaseSQLMetadataExtractionWorkflow\n",
+        )
+        assert fingerprint_connector(tmp_path).connector_type == "custom"
+
+    def test_same_file_outside_venv_is_detected(self, tmp_path: Path) -> None:
+        _write(
+            tmp_path,
+            "app/mod.py",
+            "from somewhere import BaseSQLMetadataExtractionWorkflow\n",
+        )
+        assert fingerprint_connector(tmp_path).connector_type == "sql_metadata"

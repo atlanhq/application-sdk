@@ -5,9 +5,12 @@ from __future__ import annotations
 from unittest.mock import patch
 
 import pytest
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from application_sdk.handler.service import (
+    WorkflowClientConfig,
+    _HandlerServiceState,
     create_app_handler_service,
 )
 from tests.unit.handler._service_support import (
@@ -27,18 +30,18 @@ from tests.unit.handler._service_support import (
 _OWNED_QUEUE = "lifecycle-test-queue"
 
 
-def _owned_workflow_type() -> str:
-    """A workflow type registered by the most recently built service's app."""
-    from application_sdk.handler import service as svc_module
+def _owned_workflow_type(svc: FastAPI) -> str:
+    """A workflow type registered by *svc*'s app."""
+    from application_sdk.handler.service import _service_state
     from application_sdk.handler.workflow_routes import _registered_workflow_types
 
-    return next(iter(_registered_workflow_types(svc_module._workflow_config)))
+    return next(iter(_registered_workflow_types(_service_state(svc).workflow_config)))
 
 
-def _owned_desc():
+def _owned_desc(svc: FastAPI):
     from unittest.mock import MagicMock
 
-    return MagicMock(task_queue=_OWNED_QUEUE, workflow_type=_owned_workflow_type())
+    return MagicMock(task_queue=_OWNED_QUEUE, workflow_type=_owned_workflow_type(svc))
 
 
 # ---------------------------------------------------------------------------
@@ -48,48 +51,39 @@ def _owned_desc():
 # ---------------------------------------------------------------------------
 
 
-@pytest.fixture
-def reset_temporal_client_singleton():
-    """Reset the module-level _temporal_client cache before and after a test.
+def _state(config: WorkflowClientConfig) -> _HandlerServiceState:
+    """A fresh service state over *config*.
 
-    _get_temporal_client() caches a Temporal client globally; tests that
-    exercise its real body (rather than patching it out) must reset this
-    or they will leak state into other tests.
+    Each test builds its own, so the client one caches never reaches another.
     """
-    from application_sdk.handler import service as svc_module
-
-    svc_module._temporal_client = None
-    svc_module._handler_auth_manager = None
-    yield
-    svc_module._temporal_client = None
-    svc_module._handler_auth_manager = None
+    return _HandlerServiceState(workflow_config=config)
 
 
 class TestGetTemporalClientInlineImports:
     """BLDX-1129 regression: exercise the real _get_temporal_client body so a
     rename of create_temporal_client / TemporalAuthConfig / TemporalAuthManager
-    in application_sdk.execution surfaces here, not in production.
+    in application_sdk.execution._temporal surfaces here, not in production.
     """
 
-    async def test_no_auth_uses_create_temporal_client(
-        self, reset_temporal_client_singleton
-    ) -> None:
+    async def test_no_auth_uses_create_temporal_client(self) -> None:
         from unittest.mock import AsyncMock
 
         from application_sdk.handler import service as svc_module
 
-        svc_module._workflow_config = svc_module.WorkflowClientConfig(
-            host="temporal:7233",
-            namespace="default",
-            auth_enabled=False,
+        state = _state(
+            WorkflowClientConfig(
+                host="temporal:7233",
+                namespace="default",
+                auth_enabled=False,
+            )
         )
 
         fake_client = object()
         with patch(
-            "application_sdk.execution.create_temporal_client",
+            "application_sdk.execution._temporal.backend.create_temporal_client",
             new=AsyncMock(return_value=fake_client),
         ) as mock_create:
-            result = await svc_module._get_temporal_client()
+            result = await svc_module._get_temporal_client(state)
 
         assert result is fake_client
         # Must call with the configured host, namespace, and api_key=None when no auth
@@ -101,75 +95,71 @@ class TestGetTemporalClientInlineImports:
         assert kwargs["enable_prometheus"] is True
         assert kwargs["prometheus_bind_address"] == ""
 
-    async def test_temporal_client_uses_metrics_runtime_config(
-        self, reset_temporal_client_singleton
-    ) -> None:
+    async def test_temporal_client_uses_metrics_runtime_config(self) -> None:
         from unittest.mock import AsyncMock
 
         from application_sdk.handler import service as svc_module
 
-        svc_module._workflow_config = svc_module.WorkflowClientConfig(
-            host="temporal:7233",
-            namespace="default",
-            enable_temporal_core_metrics=False,
-            prometheus_bind_address="127.0.0.1:9999",
+        state = _state(
+            WorkflowClientConfig(
+                host="temporal:7233",
+                namespace="default",
+                enable_temporal_core_metrics=False,
+                prometheus_bind_address="127.0.0.1:9999",
+            )
         )
 
         fake_client = object()
         with patch(
-            "application_sdk.execution.create_temporal_client",
+            "application_sdk.execution._temporal.backend.create_temporal_client",
             new=AsyncMock(return_value=fake_client),
         ) as mock_create:
-            result = await svc_module._get_temporal_client()
+            result = await svc_module._get_temporal_client(state)
 
         assert result is fake_client
         kwargs = mock_create.call_args.kwargs
         assert kwargs["enable_prometheus"] is False
         assert kwargs["prometheus_bind_address"] == "127.0.0.1:9999"
 
-    async def test_returns_cached_client_on_second_call(
-        self, reset_temporal_client_singleton
-    ) -> None:
+    async def test_returns_cached_client_on_second_call(self) -> None:
         from unittest.mock import AsyncMock
 
         from application_sdk.handler import service as svc_module
 
-        svc_module._workflow_config = svc_module.WorkflowClientConfig(
-            host="temporal:7233", namespace="default"
-        )
+        state = _state(WorkflowClientConfig(host="temporal:7233", namespace="default"))
         sentinel = object()
         with patch(
-            "application_sdk.execution.create_temporal_client",
+            "application_sdk.execution._temporal.backend.create_temporal_client",
             new=AsyncMock(return_value=sentinel),
         ) as mock_create:
-            first = await svc_module._get_temporal_client()
-            second = await svc_module._get_temporal_client()
+            first = await svc_module._get_temporal_client(state)
+            second = await svc_module._get_temporal_client(state)
 
         assert first is second is sentinel
         # Cached: only one underlying create
         assert mock_create.call_count == 1
 
-    async def test_auth_enabled_uses_temporal_auth_manager(
-        self, reset_temporal_client_singleton
-    ) -> None:
+    async def test_auth_enabled_uses_temporal_auth_manager(self) -> None:
         """When auth_enabled=True, the inline-imported TemporalAuthConfig and
         TemporalAuthManager must be wired up and the api_key threaded through.
         Catches BLDX-1129-class breakage if either symbol is renamed in
-        application_sdk.execution.
+        application_sdk.execution._temporal.auth.
         """
         from unittest.mock import AsyncMock, MagicMock
 
         from application_sdk.handler import service as svc_module
 
-        svc_module._workflow_config = svc_module.WorkflowClientConfig(
-            host="t:7233",
-            namespace="default",
-            auth_enabled=True,
-            auth_client_id="cid",
-            auth_client_secret="csec",
-            auth_token_url="https://idp/token",
-            auth_base_url="https://idp",
-            auth_scopes="a,b",
+        state = _state(
+            WorkflowClientConfig(
+                host="t:7233",
+                namespace="default",
+                auth_enabled=True,
+                auth_client_id="cid",
+                auth_client_secret="csec",
+                auth_token_url="https://idp/token",
+                auth_base_url="https://idp",
+                auth_scopes="a,b",
+            )
         )
 
         fake_auth_manager = MagicMock()
@@ -179,16 +169,18 @@ class TestGetTemporalClientInlineImports:
         fake_client = object()
         with (
             patch(
-                "application_sdk.execution.TemporalAuthManager",
+                "application_sdk.execution._temporal.auth.TemporalAuthManager",
                 return_value=fake_auth_manager,
             ) as mock_mgr_cls,
-            patch("application_sdk.execution.TemporalAuthConfig") as mock_cfg_cls,
             patch(
-                "application_sdk.execution.create_temporal_client",
+                "application_sdk.execution._temporal.auth.TemporalAuthConfig"
+            ) as mock_cfg_cls,
+            patch(
+                "application_sdk.execution._temporal.backend.create_temporal_client",
                 new=AsyncMock(return_value=fake_client),
             ) as mock_create,
         ):
-            result = await svc_module._get_temporal_client()
+            result = await svc_module._get_temporal_client(state)
 
         assert result is fake_client
         mock_cfg_cls.assert_called_once()
@@ -304,7 +296,7 @@ class TestStopWorkflowEndpoint:
 
         svc = self._make_routed_client()
         mock_handle = MagicMock()
-        mock_handle.describe = AsyncMock(return_value=_owned_desc())
+        mock_handle.describe = AsyncMock(return_value=_owned_desc(svc))
         mock_handle.terminate = AsyncMock(return_value=None)
         mock_client = MagicMock()
         mock_client.get_workflow_handle = MagicMock(return_value=mock_handle)
@@ -324,7 +316,7 @@ class TestStopWorkflowEndpoint:
 
         svc = self._make_routed_client()
         mock_handle = MagicMock()
-        mock_handle.describe = AsyncMock(return_value=_owned_desc())
+        mock_handle.describe = AsyncMock(return_value=_owned_desc(svc))
         import temporalio.service
 
         mock_handle.terminate = AsyncMock(
@@ -351,7 +343,7 @@ class TestStopWorkflowEndpoint:
 
         svc = self._make_routed_client()
         mock_handle = MagicMock()
-        mock_handle.describe = AsyncMock(return_value=_owned_desc())
+        mock_handle.describe = AsyncMock(return_value=_owned_desc(svc))
         mock_handle.terminate = AsyncMock(
             side_effect=RuntimeError("connection refused: 10.0.0.42:7233")
         )
@@ -395,7 +387,7 @@ class TestGetWorkflowStatusEndpoint:
         now = datetime.now(UTC)
         desc = MagicMock()
         desc.task_queue = _OWNED_QUEUE
-        desc.workflow_type = _owned_workflow_type()
+        desc.workflow_type = _owned_workflow_type(svc)
         desc.status.name = "RUNNING"
         desc.execution_time = now - timedelta(seconds=10)
         desc.close_time = None
@@ -422,7 +414,7 @@ class TestGetWorkflowStatusEndpoint:
         start = datetime(2024, 1, 1, tzinfo=UTC)
         desc = MagicMock()
         desc.task_queue = _OWNED_QUEUE
-        desc.workflow_type = _owned_workflow_type()
+        desc.workflow_type = _owned_workflow_type(svc)
         desc.status.name = "COMPLETED"
         desc.execution_time = start
         desc.close_time = start + timedelta(seconds=42)
@@ -446,7 +438,7 @@ class TestGetWorkflowStatusEndpoint:
         svc = self._setup()
         desc = MagicMock()
         desc.task_queue = _OWNED_QUEUE
-        desc.workflow_type = _owned_workflow_type()
+        desc.workflow_type = _owned_workflow_type(svc)
         desc.status = None
         desc.execution_time = None
         desc.close_time = None
@@ -530,7 +522,7 @@ class TestGetResultEndpoint:
         svc = self._setup()
         desc = MagicMock()
         desc.task_queue = _OWNED_QUEUE
-        desc.workflow_type = _owned_workflow_type()
+        desc.workflow_type = _owned_workflow_type(svc)
         desc.status.name = "RUNNING"
         mock_handle = MagicMock()
         mock_handle.describe = AsyncMock(return_value=desc)
@@ -551,7 +543,7 @@ class TestGetResultEndpoint:
         svc = self._setup()
         desc = MagicMock()
         desc.task_queue = _OWNED_QUEUE
-        desc.workflow_type = _owned_workflow_type()
+        desc.workflow_type = _owned_workflow_type(svc)
         desc.status.name = "COMPLETED"
         mock_handle = MagicMock()
         mock_handle.describe = AsyncMock(return_value=desc)
@@ -585,7 +577,7 @@ class TestGetResultEndpoint:
         svc = self._setup()
         desc = MagicMock()
         desc.task_queue = _OWNED_QUEUE
-        desc.workflow_type = _owned_workflow_type()
+        desc.workflow_type = _owned_workflow_type(svc)
         desc.status.name = temporal_status
         mock_handle = MagicMock()
         mock_handle.describe = AsyncMock(return_value=desc)
@@ -608,7 +600,7 @@ class TestGetResultEndpoint:
         svc = self._setup()
         desc = MagicMock()
         desc.task_queue = _OWNED_QUEUE
-        desc.workflow_type = _owned_workflow_type()
+        desc.workflow_type = _owned_workflow_type(svc)
         desc.status.name = "EXOTIC_STATE"
         mock_handle = MagicMock()
         mock_handle.describe = AsyncMock(return_value=desc)
@@ -631,7 +623,7 @@ class TestGetResultEndpoint:
         svc = self._setup()
         desc = MagicMock()
         desc.task_queue = _OWNED_QUEUE
-        desc.workflow_type = _owned_workflow_type()  # single implicit entrypoint
+        desc.workflow_type = _owned_workflow_type(svc)  # single implicit entrypoint
         mock_handle = MagicMock()
         mock_handle.describe = AsyncMock(return_value=desc)
         mock_client = MagicMock()
@@ -664,7 +656,7 @@ class TestGetResultEndpoint:
         svc = self._setup()
         desc = MagicMock()
         desc.task_queue = _OWNED_QUEUE
-        desc.workflow_type = _owned_workflow_type()
+        desc.workflow_type = _owned_workflow_type(svc)
         mock_handle = MagicMock()
         mock_handle.describe = AsyncMock(return_value=desc)
         mock_client = MagicMock()
@@ -783,7 +775,7 @@ class TestLifecycleRoutesRefuseOtherAppsWorkflows:
         desc = MagicMock()
         desc.task_queue = queue
         desc.status.name = "COMPLETED"
-        desc.workflow_type = workflow_type or _owned_workflow_type()
+        desc.workflow_type = workflow_type or _owned_workflow_type(svc)
         mock_handle = MagicMock()
         mock_handle.describe = AsyncMock(return_value=desc)
         mock_handle.terminate = AsyncMock(return_value=None)
@@ -810,7 +802,7 @@ class TestLifecycleRoutesRefuseOtherAppsWorkflows:
         from unittest.mock import AsyncMock, MagicMock
 
         svc = self._setup()
-        desc = _owned_desc()
+        desc = _owned_desc(svc)
         desc.status.name = "COMPLETED"
         desc.run_id = "run-checked"
         mock_handle = MagicMock()

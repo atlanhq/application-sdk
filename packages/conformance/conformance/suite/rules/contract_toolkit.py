@@ -2477,4 +2477,92 @@ RULES: tuple[RuleDefinition, ...] = (
             target="programs/areas/contract-toolkit.prose.md",
         ),
     ),
+    RuleDefinition(
+        id="K034",
+        canonical_reference=(
+            "atlan-mysql-app contract/app.pkl — its first pool sets no keda block, "
+            "so the main worker takes the platform's scaling defaults; its "
+            'overrides ["vpa"] entry sets enabled = true and updateMode = '
+            '"Auto", so VPA sizes the worker\'s requests.'
+        ),
+        rule_interactions=(
+            "When the finding anchors on a generated atlan.yaml, a hand-edit is "
+            "erased by the next regeneration and trips the freshness gate (K005): "
+            "fix the contract's first pool or overrides and run the repo's own "
+            "generate task."
+        ),
+        scope=RuleScope.APP,
+        name="WorkerScalingOverride",
+        tier=EnforcementTier.WARN,
+        category="contract-toolkit",
+        autofixable=False,
+        since="0.63.0",
+        rationale=(
+            "The platform decides how the main worker scales and how VPA sizes "
+            "it: the atlan-app chart, the tenant's profile and the marketplace's "
+            "injected defaults, all of which change over time. An app-level "
+            "override of those settings freezes one app's choice on every tenant, "
+            "and it is rarely deliberate: a fleet sweep found KEDA turned off with "
+            "no recorded reason on apps that kept 200+ idle pods running, and a "
+            "one-hour cooldown with VPA off on an app that parsed for about 14 "
+            "hours a week on about 1,400 pod-hours. So the rule flags the "
+            "override itself, without comparing it to a default value: "
+            "keda.enabled: false, a keda.minReplicaCount that keeps workers "
+            "running while the queue is empty, any keda.cooldownPeriod, and "
+            'vpa.enabled: false or vpa.updateMode "Off". A running activity '
+            "already keeps its worker, so no cooldown is needed to protect a long "
+            "task. WARN, not BLOCK: some overrides are deliberate (an always-on "
+            "host, a first-run memory spike VPA has no history for), and the rule "
+            "asks for that reason in a suppression so the choice is visible. "
+            "Customer impact: none directly; idle workers and fixed requests are "
+            "cost."
+        ),
+        short_description=(
+            "The main worker overrides the platform's scaling or VPA defaults"
+        ),
+        full_description=(
+            "The app's rendered ``atlan.yaml`` sets one of these under the "
+            "``deploy:`` block's ``keda`` or ``vpa``. Each is not recommended, so "
+            "each is flagged:\n"
+            "\n"
+            "* ``keda.enabled: false`` — the main worker never scales to zero;\n"
+            "* a ``keda.minReplicaCount`` that keeps workers running while the "
+            "queue is empty;\n"
+            "* any ``keda.cooldownPeriod`` — the platform's idle time no longer "
+            "applies;\n"
+            '* ``vpa.enabled: false`` or ``vpa.updateMode: "Off"`` — the '
+            'requests stay fixed. Only a quoted ``"Off"`` counts: an unquoted '
+            "``Off`` loads as ``false``, which the chart does not read as off.\n"
+            "\n"
+            "The rule states no default values; those live in the platform. Only "
+            "the main worker is checked; server scaling (``serverKeda``, "
+            "``serverScaling``, ``kedaHttpAddOn``) and the other worker pools are "
+            "not. For an app whose contract renders ``atlan.yaml``, the finding "
+            "anchors on the contract line that sets the value: the first pool's "
+            '``keda`` or ``vpa`` block, or a ``["keda"]`` / ``["vpa"]`` entry '
+            "of ``overrides``. A pool ``vpa = new VpaConfig { … }`` without "
+            "``enabled = true`` renders ``enabled: false``, so the finding anchors "
+            "on that block. Otherwise, including a contract with "
+            "``emitAtlanYaml = false``, it anchors on ``atlan.yaml``.\n"
+            "\n"
+            "**Fix:** set ``keda.enabled`` / ``vpa.enabled`` to ``true``, remove "
+            "``keda.minReplicaCount`` and ``keda.cooldownPeriod``, and do not set "
+            '``updateMode`` to ``"Off"``. Removing only an ``enabled`` key is '
+            "not enough: while the ``keda`` or ``vpa`` block stays, the chart's own "
+            "default (off) applies. Then regenerate ``atlan.yaml`` with the repo's "
+            "generate task, or edit it when it is hand-maintained.\n"
+            "\n"
+            "**Suppress** a deliberate override with "
+            "``// conformance: ignore[K034] <reason>`` on its contract line (or "
+            "the comment-only line above it), or "
+            "``# conformance: ignore[K034] <reason>`` on its line of "
+            "``atlan.yaml``. In ``atlan.yaml`` a suppression can name one setting: "
+            "``ignore[K034:keda-disabled]``, ``ignore[K034:min-replicas]``, "
+            "``ignore[K034:cooldown]`` or ``ignore[K034:vpa-disabled]``.\n"
+        ),
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.GUIDE,
+            target="programs/areas/contract-toolkit.prose.md",
+        ),
+    ),
 )

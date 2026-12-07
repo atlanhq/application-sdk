@@ -183,3 +183,45 @@ def test_without_any_deployment_name_the_host_never_falls_back_to_its_bare_queue
     )
     manifest = host.post("/manifest", json={}).json()
     assert manifest["dag"]["extract"]["task_queue"] != "host-wide-queue"
+
+
+@pytest.fixture
+def bundle_clients(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[TestClient, TestClient]:
+    """A two-entry-point tree with no default, as a bundle app generates it."""
+    import application_sdk.handler.service as svc_module
+    from application_sdk.handler.service import create_app_handler_service
+
+    gen = tmp_path / "generated"
+    for ep in ("crawler", "miner"):
+        ep_dir = gen / ep
+        ep_dir.mkdir(parents=True)
+        (ep_dir / "manifest.json").write_text(json.dumps(_MANIFEST))
+        (ep_dir / f"parity-{ep}.json").write_text(json.dumps({"config": {"form": ep}}))
+    monkeypatch.setenv("ATLAN_APPLICATION_NAME", "parity")
+    monkeypatch.setattr(svc_module, "CONTRACT_GENERATED_DIR", gen)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        worker = create_app_handler_service(StaticHandler(), app_name="parity")
+    host = build_asgi_app(StaticHandler(), app_name="parity", generated_dir=gen)
+    return (
+        TestClient(worker, raise_server_exceptions=False),
+        TestClient(host, raise_server_exceptions=False),
+    )
+
+
+def test_worker_and_host_resolve_an_unmatched_id_through_its_entrypoint(
+    bundle_clients: tuple[TestClient, TestClient],
+) -> None:
+    """FND-5759: Heracles calls whichever of the two serves the app, so both
+    resolve a card id that names no form through the ``?entrypoint=`` it
+    forwards, from the generated tree rather than the worker's registry."""
+    worker, host = bundle_clients
+    path = "/workflows/v1/configmap/parity%20app-miner?entrypoint=miner"
+    w, h = worker.get(path), host.get(path)
+    assert (w.status_code, w.content) == (h.status_code, h.content)
+    assert w.status_code == 200
+    configmap = w.json()["data"]
+    assert configmap["metadata"]["name"] == "parity-miner"
+    assert json.loads(configmap["data"]["config"]) == {"form": "miner"}

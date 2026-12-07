@@ -37,7 +37,7 @@ Non-standard commands used across the repo (the full list, including how to run 
 
 **Path Semantics (ObjectStore)**:
 - Key and prefix params for ObjectStore APIs accept either `./local/tmp/...` workflow paths or object-store keys like `artifacts/...`; the SDK normalizes these internally.
-- Local file params remain local paths: `upload_file(key, local_path)` and `download_file(key, local_path)` — `key` is an object-store key (normalised internally); `local_path` is a local filesystem path and is never treated as an object-store key.
+- Local file params remain local paths: `upload_file(key, local_path=...)` and `download_file(key, local_path=...)` (pass everything after the key by keyword) — `key` is an object-store key (normalised internally); `local_path` is a local filesystem path and is never treated as an object-store key.
 
 Where to look next (progressive disclosure):
 - `docs/agents/project-structure.md` — quick map of key directories.
@@ -53,7 +53,7 @@ Where to look next (progressive disclosure):
 - `docs/standards/v3-readiness.md` — v3 cutover checklist; use when reviewing app repos for v3 compliance.
 - `docs/standards/env-vars.md` — process for removing/renaming env vars; add the old name to `_REMOVED_ENV_VARS` so users get a startup warning. Every env var the SDK reads must be in `docs/configuration.md` (enforced by `tests/unit/test_env_var_docs_coverage.py`).
 - `docs/adr/0013-error-hierarchy-and-failure-taxonomy.md` — read before adding an `AppError` leaf or changing how a failure is classified. `category`, `code`, `audience` and `default_retryable` are per-class identity (ClassVars), never per-instance values: when the owner depends on where the failure happened (deployment mode, locus), define a subclass that fixes it and raise that subclass where the context is known. Enforced by `tests/unit/errors/test_identity_classvars.py`.
-- `docs/standards/symbols.md` — process for removing/renaming a Python symbol: you may not remove a name that was not already marked deprecated in the previous release. Enforced by the Symbol Removal Check workflow, a required check on `main`. Read it before deleting or renaming anything importable.
+- `docs/standards/symbols.md` — process for removing/renaming a Python symbol: you may not remove a name that was not already marked deprecated in the previous release. Enforced by the Symbol Removal Check workflow, which blocks merges through the required `SDK Gate` check (`.github/scripts/tests/test_required_contexts.py` fails when a doc calls a check required that nothing blocks on). Read it before deleting or renaming anything importable.
 - `docs/standards/cross-repo-contracts.md` — values this SDK produces that other repos read (e.g. the served manifest's resolved `task_queue`); read the entry before changing one.
 - `docs/standards/api-distribution.md` — `atlan-application-sdk-api`, the listed subset of `application_sdk/` the consolidated API host installs; read it before adding an import to a file in `packages/api/api-files.txt`.
 - `docs/standards/ci.md` — CI authoring: no inlined conditional shell; put logic in tested `.github/scripts/` scripts.

@@ -30,6 +30,17 @@ class TestBaseClient:
         assert client.http_headers == {}
         assert client.http_retry_transport is not None
 
+    def test_default_dicts_are_not_shared_between_instances(self):
+        """A header or credential written in place stays on its own client."""
+        first = BaseClient()
+        first.http_headers["Authorization"] = "Bearer first-token"
+        first.credentials["token"] = "first-token"
+
+        second = BaseClient()
+
+        assert second.http_headers == {}
+        assert second.credentials == {}
+
     def test_initialization_with_credentials(self):
         """Test BaseClient initialization with credentials."""
         credentials = {"username": "test", "password": "secret"}
@@ -78,7 +89,11 @@ class TestBaseClient:
         expected_headers = Headers(base_client.http_headers)
         expected_headers.update(headers)
         mock_client_instance.get.assert_called_once_with(
-            url, headers=expected_headers, params=params, auth=httpx.USE_CLIENT_DEFAULT
+            url,
+            headers=expected_headers,
+            params=params,
+            auth=httpx.USE_CLIENT_DEFAULT,
+            follow_redirects=False,
         )
 
     @patch("application_sdk.clients.base.httpx.AsyncClient")
@@ -113,7 +128,11 @@ class TestBaseClient:
         expected_headers = Headers(base_client.http_headers)
         expected_headers.update(method_headers)
         mock_client_instance.get.assert_called_once_with(
-            url, headers=expected_headers, params=None, auth=httpx.USE_CLIENT_DEFAULT
+            url,
+            headers=expected_headers,
+            params=None,
+            auth=httpx.USE_CLIENT_DEFAULT,
+            follow_redirects=False,
         )
 
     @patch("application_sdk.clients.base.httpx.AsyncClient")
@@ -171,7 +190,11 @@ class TestBaseClient:
 
         assert result == mock_response
         mock_client_instance.get.assert_called_once_with(
-            url, headers=Headers(base_client.http_headers), params=None, auth=auth
+            url,
+            headers=Headers(base_client.http_headers),
+            params=None,
+            auth=auth,
+            follow_redirects=False,
         )
 
     @patch("application_sdk.clients.base.httpx.AsyncClient")
@@ -210,7 +233,7 @@ class TestBaseClient:
             params=None,
             cookies=None,
             auth=httpx.USE_CLIENT_DEFAULT,
-            follow_redirects=True,
+            follow_redirects=False,
         )
 
     @patch("application_sdk.clients.base.httpx.AsyncClient")
@@ -246,7 +269,7 @@ class TestBaseClient:
             params=None,
             cookies=None,
             auth=httpx.USE_CLIENT_DEFAULT,
-            follow_redirects=True,
+            follow_redirects=False,
         )
 
     @patch("application_sdk.clients.base.httpx.AsyncClient")

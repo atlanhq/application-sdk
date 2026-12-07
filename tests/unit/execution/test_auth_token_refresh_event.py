@@ -885,15 +885,6 @@ class TestTokenRefreshEventPollStateGate:
     healthy. The gate is deliberately hard to trip.
     """
 
-    @pytest.fixture(autouse=True)
-    def _clean_gate(self):
-        """Reset the process-wide gate around each test."""
-        from application_sdk.execution._temporal.poll_state import worker_poll_state
-
-        worker_poll_state.reset()
-        yield
-        worker_poll_state.reset()
-
     async def test_publishes_when_poll_state_is_healthy(self) -> None:
         """Default posture is unchanged: the event goes out as before."""
         manager = _make_manager()

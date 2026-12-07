@@ -119,7 +119,7 @@ class Handler(ABC):
         """Current request context.
 
         Raises:
-            RuntimeError: If accessed outside of a handler method invocation.
+            AppContextError: If accessed outside of a handler method invocation.
         """
         ctx = get_handler_context()
         if ctx is None:

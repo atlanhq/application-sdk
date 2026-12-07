@@ -137,8 +137,8 @@ template grows a job with its own steps that it cannot parse.
 
 ## Running the script tests
 
-The `CI script tests` workflow (`.github/workflows/scripts-tests.yaml`) runs
-`pytest .github/scripts/tests` on every PR:
+The `CI script tests` workflow (`.github/workflows/scripts-tests.yaml`), called
+by `SDK Gate`, runs `pytest .github/scripts/tests` on every PR:
 
 ```bash
 uv run --frozen --extra workflows python -m pytest .github/scripts/tests -q
@@ -166,26 +166,37 @@ cross-file guards that read YAML outside `.github/scripts/` — the mask-before-
 call-site check below is one — and any `paths:` list would have to enumerate every
 file they inspect, so it would silently stop firing on exactly the edits those
 guards exist to catch. Don't add one; a sub-minute suite is cheaper than that
-failure mode. Because it concludes on every PR, both of its jobs are required
-checks on the `main` ruleset (`pytest .github/scripts/tests` and
-`pyright .github/scripts`), without the always-concluding-gate wrapper that
-path-filtered required checks need (see `sdk-gate.yaml` for that pattern).
-Renaming either job renames the required context: update the ruleset in the
-same change, or every PR waits on a check that never reports.
+failure mode. `sdk-gate.yaml` calls the workflow on every PR and merge-queue
+entry, independent of its path-based change detection, and the required
+`SDK Gate` check fails when either job (`pytest .github/scripts/tests` or
+`test module size`) fails (FND-5739). Neither job is a ruleset context of
+its own, so renaming one needs no ruleset change. The pyright-on-`.github/scripts`,
+ANN401 and `application_sdk` C901/PLR0915 baseline checks below do not run in
+this workflow: their pre-commit hooks run in the required `Pre-commit Checks`
+job (FND-5740).
+
+One guard here reads SDK source rather than YAML: `test_mutation_smoke.py`
+checks that every entry in `.github/scripts/mutation_smoke_seams.json` still
+finds its exact `old` text in `application_sdk/`. A PR that rewrites a listed
+line fails `pytest .github/scripts/tests` with `the seam moved, update the
+entry`; update the entry in that PR. The nightly `mutation-smoke` job in
+`schedule.yaml` then applies each mutation and fails if a test does not notice
+it. What the seams are and how to add one: `docs/standards/testing.md`
+(Mutation smoke).
 
 ## pyright on `.github/scripts`: a baseline that only shrinks
 
 `[tool.pyright]` excludes `.github/**`, so the pre-commit pyright hook (the
-SDK-tree check below) never sees the CI scripts. The `pyright .github/scripts` job runs
-`.github/scripts/check_pyright_baseline.py`, which runs pyright over
+SDK-tree check below) never sees the CI scripts. The `pyright-scripts-baseline`
+pre-commit hook runs `.github/scripts/check_pyright_baseline.py`, which runs pyright over
 `.github/scripts` with the repo's own pyright settings (minus the exclude,
 pinned to Linux and the `requires-python` floor) and compares the result,
 per file and per rule, with `.github/scripts/pyright_baseline.json`:
 
 - **A count above the baseline fails.** Fix the new finding.
 - **A count below the baseline also fails.** You fixed something: lock it in.
-- **A baseline count above the base revision's fails.** CI passes
-  `--base-sha` (the PR's base), so raising the baseline with `--update` to make
+- **A baseline count above the base revision's fails.** CI passes the PR's
+  base (`PYRIGHT_BASELINE_BASE_SHA`, see below), so raising the baseline with `--update` to make
   room for a new finding does not get past the check. Two exceptions are handled
   explicitly: a renamed file carries its counts to the new path, and a PR that
   changes the pinned pyright version (recorded as `pyright_version` in the
@@ -292,8 +303,9 @@ baselines above:
 - **A count below the baseline also fails.** Lock the improvement in with
   `--update`.
 - **A baseline count above the base revision's fails.** The
-  `CI script tests` job passes `--base-sha`; a file renamed in the PR keeps its
-  base count. A base with no baseline file is measured on its own tree instead.
+  `Pre-commit Checks` job sets `ANN401_BASELINE_BASE_SHA` to the PR's (or merge
+  group's) base, which the check reads when `--base-sha` is not given; a file
+  renamed in the PR keeps its base count. A base with no baseline file is measured on its own tree instead.
 
 ```bash
 uv run --frozen python .github/scripts/check_ann401_baseline.py           # check
@@ -333,8 +345,9 @@ and `.github/scripts/check_complexity_baseline.py` holds the tree to it:
 - **A baseline function no longer over a limit also fails.** Lock the
   improvement in with `--update`. `--update` refuses to add a function unless
   given `--allow-increase`, and the base check below still catches that.
-- **A baseline entry the base revision lacks fails.** The `CI script tests` job
-  passes `--base-sha`. An entry matches the base's in the same file. A module
+- **A baseline entry the base revision lacks fails.** The `Pre-commit Checks`
+  job sets `COMPLEXITY_BASELINE_BASE_SHA` to the PR's (or merge group's) base,
+  which the check reads when `--base-sha` is not given. An entry matches the base's in the same file. A module
   split that moves an over-limit function unchanged passes: a base entry
   carries to another file only when its own file no longer defines a function
   of that name and the function's AST (formatting and comments aside) is
@@ -571,7 +584,8 @@ still on disk).
 
 **Release Gate requires that status** (FND-5321). A pull request merges only
 when the reviewer App's newest `connector-reviewer` status on its head is
-`success`: every finding fixed or dismissed, `/review waive` for that head, or
+`success`: every finding fixed or dismissed, `/review waive` for that head by
+someone other than the pull request's author (FND-5706), or
 `/review` answering `exempt`.
 `pending` reads "still running", `error` "re-run `/review`", `failure` names
 the open findings (the gate's job summary lists each one's id, severity, title,
@@ -700,14 +714,18 @@ reusable change by its fleet total, not by the single run you watched.
 fleet repos with `actions_minutes_report.py` over the last two complete weeks
 and compares them in `actions_cost_weekly.py`. It publishes the top workflows
 and jobs with week-over-week deltas to the run summary and to Kryptonite
-(`actions-cost-dashboard/`, history keyed by week). It posts to Slack
-(`SLACK_ACTIONS_COST_WEBHOOK`) when the sample's total billed minutes, or any
-one workflow with at least 300 billed minutes this week, grew more than 25%.
-A workflow that is new this week counts as growth. If there is a regression
-and the alert cannot be delivered, the run fails.
+(`actions-cost-dashboard/`, history keyed by week). When the sample's total
+billed minutes, or any one workflow with at least 300 billed minutes this
+week, grew more than 25%, it lists that as a regression in the summary and
+the dashboard and annotates the run with a warning. A workflow that is new
+this week counts as growth. There is no alert, and a regression does not
+fail the run: the rule fires most weeks, so the dashboard is where to read
+the trend. The run can still fail when the scan, the artifact upload or the
+Kryptonite publish fails.
 
-A cost change you expect, such as a new required job, will still alert once.
-Say so in the PR so whoever reads the alert can match it to the change.
+A cost change you expect, such as a new required job, will still show as a
+regression once. Say so in the PR so whoever reads the dashboard can match
+it to the change.
 
 ### Handing a hotspot to the repo that owns it
 
@@ -1451,9 +1469,15 @@ Name the endpoint behind each permission in a comment on the mint.
 A job that only learns its repos at run time, such as a fleet dashboard, may
 omit `repositories`. It then needs an `OWNER_WIDE` entry that says why. A
 read-only one also gets an entry in `READ_ONLY_FLEET`, which pins its exact
-read-only permission set. Mints that predated this rule are listed in
-`UNSCOPED_PERMISSIONS`. That list only shrinks: scope the mint, then delete its
-entry. `test_app_token_scoping.py` enforces all of this (FND-4902).
+read-only permission set. There is no exemption from the `permission-*` rule:
+every mint, owner-wide or not, names its permissions. `PERMISSIONS` pins each
+mint's exact set, so add or change a mint's entry there in the same PR.
+`test_app_token_scoping.py` enforces all of this (FND-4902, FND-5240).
+
+A permission the App does not hold fails the mint itself. The fleet App
+(`atlan-app-fleet`) holds no `workflows` permission, so a fleet token cannot
+push `.github/workflows/**` changes; the conformance resync lane uses its own
+App for that.
 
 ## Renovate release freeze
 
@@ -1716,8 +1740,19 @@ lanes are a deliberate exception to the baseline, recorded here (FND-4651).
 | Third-party PyPI (major, minor, patch) | 3 days | `renovate-config/default.json`, PyPI release-age rule |
 | Lock refresh (`lockFileMaintenance`), fleet | 3 days | `renovate-config/self-hosted.js`, `--window P3D` |
 | Lock refresh, application-sdk itself | 3 days | `.github/workflows/renovate-lock-cooldown.yaml`, `--window P3D` |
+| Range-bump relock (a range Renovate rewrote in `pyproject.toml`), application-sdk itself | 3 days | `.github/workflows/renovate-lock-cooldown.yaml`, `--window P3D --no-upgrade` |
 | pkl toolchain | 3 days | `renovate.json`, pkl release-age rule |
 | pre-commit hooks | 3 days | `renovate.json`, pre-commit release-age rule |
+
+**Why the range-bump relock is bounded too (FND-5472).** Renovate age-checks the
+version it writes into a range, but its relock then takes the newest release
+that range admits. For a package that publishes faster than the window, that
+release is always too young, so `checks/dep-cooldown` fails on every relock and
+the PR never merges. The `bound-bump` job relocks the branch from `main`'s lock
+without `--upgrade`, so only the bumped package's closure moves, inside the
+window. It skips `renovate/pyatlan`, `renovate/major-pyatlan` (first-party,
+owned by the table-sync lane) and `renovate/**-vulnerability` (security updates
+bypass the cooldown).
 
 First-party packages (`atlan-application-sdk`, `-conformance`, `pyatlan`, the
 app-contract-toolkit, and `atlanhq/**` actions and reusable workflows) have no
@@ -1838,10 +1873,10 @@ committer `sign-bot-commits` sets, or add a lane with a different author, add
 the new email to `gitIgnoredAuthors` in the same change.
 
 A lane can stall in other ways too. `renovate_stale_lock_alarm.py` runs last in
-`renovate-dashboard.yaml` and fails the hourly run when a lock-maintenance PR in
+`renovate-dashboard.yaml` and fails the scheduled run when a lock-maintenance PR in
 this repo is 7 or more days old, whatever the cause. Stale lock PRs in other
 repos are listed and warned on but never fail the run, because their repos own
-them and an hourly job that is always red stops being read. A run with no scan
+them and a scheduled job that is always red stops being read. A run with no scan
 report for this repo also fails, so a scan that dropped it does not pass for a
 healthy lane.
 

@@ -33,8 +33,10 @@ import dataclasses
 import inspect
 import json
 import os
+import shutil
 import tempfile
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
+from contextlib import AbstractAsyncContextManager, AsyncExitStack, asynccontextmanager
 from contextvars import ContextVar
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
@@ -58,6 +60,7 @@ from application_sdk.common._generated_tree import (  # noqa: F401 — MANIFEST_
     MANIFEST_STEM,
     choose_form_configmap,
     eligible_form_configmaps,
+    form_entrypoints,
     names_entrypoint,
 )
 from application_sdk.common.build_identity import (  # noqa: F401 — re-exported (served here before metadata_routes)
@@ -121,6 +124,9 @@ from application_sdk.errors.base import (  # noqa: E402,F401
     sanitize_cause_repr,
 )
 from application_sdk.errors.leaves import InternalError  # noqa: E402,F401
+from application_sdk.handler._dispatch import (  # noqa: E402
+    audit_entrypoint_hooks,
+)
 from application_sdk.handler._preflight_outcome import (  # noqa: E402
     PreflightSurface,
     emit_preflight_check_outcome,
@@ -376,15 +382,6 @@ if TYPE_CHECKING:
 # ---------------------------------------------------------------------------
 
 
-def _resolve_output_type_for_workflow(workflow_type_name: str) -> type | None:
-    """The declared output type of *workflow_type_name* for the configured app.
-
-    Reads this module's ``_workflow_config``; ``None`` when the type is not one
-    the app registers. See :func:`~application_sdk.handler.workflow_routes._output_type_for`.
-    """
-    return _output_type_for(_workflow_config, workflow_type_name)
-
-
 # ---------------------------------------------------------------------------
 # Workflow client config and singleton
 # ---------------------------------------------------------------------------
@@ -427,11 +424,87 @@ class WorkflowClientConfig:
         return bool(self.host and self.app_class and self.app_name)
 
 
-_temporal_client: Client | None = None
-_workflow_config: WorkflowClientConfig = WorkflowClientConfig()
-_handler_auth_manager: Any | None = None
-_secret_store: SecretStore | None = None
-_storage: ObjectStore | None = None
+@dataclasses.dataclass
+class _HandlerServiceState:
+    """One handler service's configuration, stores and Temporal client.
+
+    :func:`create_app_handler_service` builds one per FastAPI app and keeps it
+    on ``app.state`` (:data:`_SERVICE_STATE_ATTR`); every route closes over
+    its own, so two services built in one process (tests, the dev runner, a
+    shared API host) never read each other's config, store or namespace.
+    """
+
+    workflow_config: WorkflowClientConfig
+    secret_store: SecretStore | None = dataclasses.field(default=None, repr=False)
+    storage: ObjectStore | None = dataclasses.field(default=None, repr=False)
+    # Built on the first workflow route, never at startup: a handler must boot
+    # and serve its non-workflow routes with Temporal unreachable.
+    temporal_client: Client | None = dataclasses.field(default=None, repr=False)
+    # Held for the client's lifetime: it owns the token-refresh task.
+    auth_manager: Any | None = dataclasses.field(default=None, repr=False)
+
+
+#: The ``app.state`` attribute holding the service's :class:`_HandlerServiceState`.
+_SERVICE_STATE_ATTR = "handler_service"
+
+
+async def _close_service_state(state: _HandlerServiceState) -> None:
+    """Release what *state* built lazily: stop its token-refresh task and drop
+    its Temporal client, so a service that stops while the process runs on
+    leaves no task behind. A later workflow route connects again."""
+    auth_manager = state.auth_manager
+    state.auth_manager = None
+    state.temporal_client = None
+    if auth_manager is not None:
+        await auth_manager.shutdown()
+
+
+async def _run_event_handlers(handlers: list[Callable[[], Any]]) -> None:
+    """Run FastAPI ``startup`` / ``shutdown`` event handlers in order, as its
+    default lifespan does: a sync handler is called, an async one awaited."""
+    for handler in handlers:
+        result = handler()
+        if inspect.isawaitable(result):
+            await result
+
+
+def _service_lifespan(
+    state: _HandlerServiceState,
+    mcp_lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None,
+) -> Callable[[FastAPI], AbstractAsyncContextManager[None]]:
+    """The handler service's lifespan over *state*.
+
+    Supplying a lifespan replaces FastAPI's default one, which is what runs
+    the app's ``on_startup`` / ``on_shutdown`` handlers (registered through
+    ``app.router.add_event_handler``, or copied from an app router by
+    ``include_router``), so this runs them itself, as the default does.
+    Routers' own lifespans are merged in by FastAPI. The service also owns its
+    Temporal client and token-refresh task, so it stops them when it stops: a
+    process that serves several apps, or removes one, must not keep a
+    refresher running per removed service.
+
+    Every teardown step is pushed on one exit stack as soon as its setup has
+    run, so each one runs, in reverse order, even when an earlier one raises.
+    """
+
+    @asynccontextmanager
+    async def lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
+        async with AsyncExitStack() as stack:
+            stack.push_async_callback(_close_service_state, state)
+            await _run_event_handlers(fastapi_app.router.on_startup)
+            stack.push_async_callback(
+                _run_event_handlers, fastapi_app.router.on_shutdown
+            )
+            if mcp_lifespan is not None:
+                await stack.enter_async_context(mcp_lifespan(fastapi_app))
+            yield
+
+    return lifespan
+
+
+def _service_state(app: FastAPI) -> _HandlerServiceState:
+    """The :class:`_HandlerServiceState` of an app built by :func:`create_app_handler_service`."""
+    return cast("_HandlerServiceState", getattr(app.state, _SERVICE_STATE_ATTR))
 
 
 # Directory where generated contract JSON files are stored
@@ -452,16 +525,7 @@ def generated_entrypoints() -> list[str]:
     the app's single entry point, reported as ``""`` (the app-level handler).
     Read from disk so the handler process never imports the app registry.
     """
-    if not CONTRACT_GENERATED_DIR.is_dir():
-        return []
-    nested = sorted(
-        d.name
-        for d in CONTRACT_GENERATED_DIR.iterdir()
-        if d.is_dir() and eligible_form_configmaps(d)
-    )
-    if nested:
-        return nested
-    return [""] if eligible_form_configmaps(CONTRACT_GENERATED_DIR) else []
+    return form_entrypoints(CONTRACT_GENERATED_DIR)
 
 
 SAGE_V2_WIDGET = "sageV2"
@@ -580,7 +644,6 @@ from application_sdk.handler.object_routes import (  # noqa: E402
 from application_sdk.handler.routes import _ENTRYPOINT_NAME_RE  # noqa: E402
 from application_sdk.handler.workflow_routes import (  # noqa: E402
     WorkflowRoutesSource,
-    _output_type_for,
     _resolve_app_entrypoint,
     register_workflow_routes,
 )
@@ -592,7 +655,8 @@ from application_sdk.handler.workflow_routes import (  # noqa: E402
 # ``fn_name`` at call time. ``_ComputeManifestFn`` is the dynamic-manifest hook
 # (``app.<segment>.core.compute_manifest``) — it must be ``async def`` (the hook
 # is prescriptively async-only; the call site simply ``await``s it). A sync
-# ``def`` is not discovered and silently falls through to the static manifest.
+# ``def`` is not discovered and falls through to the static manifest (named by
+# the startup audit, ``_dispatch.audit_entrypoint_hooks``).
 # TODO(BLDX-1354): the connector-author hook surface is typed only as
 # ``dict[str, Any]``; once the manifest / fe_inputs shapes stabilise, replace
 # these with Pydantic models (e.g. ``Manifest`` / ``FeInputs``) so hook authors
@@ -623,6 +687,11 @@ def _discover_compute_manifest(entrypoint: str) -> _ComputeManifestFn | None:
     Returns the callable or ``None`` if the module / attribute is absent or
     not a coroutine function. Best-effort discovery — never raises on import
     failure.
+
+    Deprecated, removed in v4.0.0: the hook runs only on the worker, never on
+    the consolidated API host, so use ``Handler.compute_manifest``. The notice
+    is given once, at service start, by
+    :func:`~application_sdk.handler._dispatch.audit_entrypoint_hooks`.
     """
     segment = entrypoint_module_segment(entrypoint)
     module = _import_optional_app_module(f"app.{segment}.core")
@@ -631,8 +700,8 @@ def _discover_compute_manifest(entrypoint: str) -> _ComputeManifestFn | None:
     fn = getattr(module, "compute_manifest", None)
     # The hook is prescriptively async-only: the call site ``await``s it
     # directly, so require a coroutine function. A sync ``def`` (or any
-    # non-callable) is not discovered and silently falls through to the
-    # static manifest — mirroring ``_discover_handler_fn``.
+    # non-callable) is not discovered and falls through to the static
+    # manifest — mirroring ``_discover_handler_fn``. The startup audit WARNs.
     if fn is not None and not inspect.iscoroutinefunction(fn):
         logger.debug(
             "app.%s.core.compute_manifest found but not async; falling through to static manifest",
@@ -674,63 +743,53 @@ from application_sdk.handler.object_routes import (  # noqa: E402,F401
 _validated_temp_path = validated_temp_path
 
 
-async def _get_temporal_client() -> Client:
-    """Get or lazily create the singleton Temporal client."""
-    global _temporal_client, _handler_auth_manager
+async def _get_temporal_client(state: _HandlerServiceState) -> Client:
+    """Get or lazily create *state*'s Temporal client.
 
-    if _temporal_client is not None:
-        return _temporal_client
+    Connects through the same helper the worker uses, so the handler's
+    ``/workflows`` routes and the worker cannot disagree on TLS, auth or
+    token refresh. The client is cached on *state*, so it lives and dies with
+    the service that built it.
+    """
+    if state.temporal_client is not None:
+        return state.temporal_client
 
-    from application_sdk.execution import (  # noqa: PLC0415 — circular: handler.service is the FastAPI entry point — execution/server modules load app.base which loads handler
-        create_temporal_client,
+    # The handler's one remaining edge into worker code, and the same temporary
+    # allowance as ``temporalio.client``: only the /workflows routes reach it,
+    # and it goes with them in the shared-server migration (docs/concepts/handlers.md).
+    from application_sdk.execution._temporal.auth import (  # noqa: PLC0415 — circular + import boundary: see docs/concepts/handlers.md, "The Handler Never Imports Worker Code"
+        TemporalAuthConfig,
+        TemporalConnectionSettings,
+        connect_temporal_with_auth,
     )
 
-    api_key: str | None = None
-    if _workflow_config.auth_enabled:
-        from application_sdk.execution import (  # noqa: PLC0415 — circular: handler.service is the FastAPI entry point — execution/server modules load app.base which loads handler
-            TemporalAuthConfig,
-            TemporalAuthManager,
+    cfg = state.workflow_config
+    connection = await connect_temporal_with_auth(
+        TemporalConnectionSettings(
+            host=cfg.host,
+            namespace=cfg.namespace,
+            data_converter=cfg.data_converter,
+            tls_enabled=cfg.tls_enabled,
+            tls_server_root_ca_cert_path=cfg.tls_server_root_ca_cert_path,
+            tls_client_cert_path=cfg.tls_client_cert_path,
+            tls_client_private_key_path=cfg.tls_client_private_key_path,
+            tls_domain=cfg.tls_domain,
+            auth=TemporalAuthConfig(
+                client_id=cfg.auth_client_id,
+                client_secret=cfg.auth_client_secret,
+                token_url=cfg.auth_token_url,
+                base_url=cfg.auth_base_url,
+                scopes=cfg.auth_scopes,
+            )
+            if cfg.auth_enabled
+            else None,
+            enable_prometheus=cfg.enable_temporal_core_metrics,
+            prometheus_bind_address=cfg.prometheus_bind_address,
         )
-
-        auth_config = TemporalAuthConfig(
-            client_id=_workflow_config.auth_client_id,
-            client_secret=_workflow_config.auth_client_secret,
-            token_url=_workflow_config.auth_token_url,
-            base_url=_workflow_config.auth_base_url,
-            scopes=_workflow_config.auth_scopes,
-        )
-        _handler_auth_manager = TemporalAuthManager(auth_config)
-        api_key = await _handler_auth_manager.acquire_initial_token()
-        logger.info("Acquired auth token for handler Temporal client")
-
-    logger.info(
-        "Connecting to Temporal for workflow execution host=%s namespace=%s tls=%s auth=%s",
-        _workflow_config.host,
-        _workflow_config.namespace,
-        _workflow_config.tls_enabled,
-        _workflow_config.auth_enabled,
     )
-
-    _temporal_client = await create_temporal_client(
-        _workflow_config.host,
-        _workflow_config.namespace,
-        data_converter=_workflow_config.data_converter,
-        api_key=api_key,
-        tls_enabled=_workflow_config.tls_enabled,
-        tls_server_root_ca_cert_path=_workflow_config.tls_server_root_ca_cert_path,
-        tls_client_cert_path=_workflow_config.tls_client_cert_path,
-        tls_client_private_key_path=_workflow_config.tls_client_private_key_path,
-        tls_domain=_workflow_config.tls_domain,
-        enable_prometheus=_workflow_config.enable_temporal_core_metrics,
-        prometheus_bind_address=_workflow_config.prometheus_bind_address,
-    )
-    logger.info("Connected to Temporal")
-
-    if _handler_auth_manager is not None:
-        _handler_auth_manager.start_background_refresh(_temporal_client)
-        logger.info("Background token refresh started for handler")
-
-    return _temporal_client
+    state.auth_manager = connection.auth_manager
+    state.temporal_client = connection.client
+    return connection.client
 
 
 def _published_input_contract(ep: EntryPointMetadata) -> type[PydanticBaseModel]:
@@ -868,46 +927,52 @@ def _config_objectstore_key(config_id: str, config_type: str = "workflows") -> s
 
 
 async def _config_load_from_objectstore(
-    config_id: str, config_type: str = "workflows"
+    storage: ObjectStore | None, config_id: str, config_type: str = "workflows"
 ) -> dict[str, Any] | None:
     """Load workflow config from object store (S3) fallback."""
-    if _storage is None:
+    if storage is None:
         return None
 
     from application_sdk.storage.ops import download_file  # noqa: PLC0415
 
     key = _config_objectstore_key(config_id, config_type)
-    fd, tmp = tempfile.mkstemp(suffix=".json")
-    safe_tmp = _validated_temp_path(tmp)
-    os.close(fd)
+    # A private directory, removed whole: download_file stages through a
+    # ``.sdk-partial/`` directory beside its destination, which a bare
+    # mkstemp file would leave behind in the shared temp dir on every read.
+    tmp_dir = _validated_temp_path(tempfile.mkdtemp())
+    safe_tmp = os.path.join(tmp_dir, "config.json")
 
     try:
-        await download_file(key, safe_tmp, _storage)
+        await download_file(key, local_path=safe_tmp, store=storage)
         return orjson.loads(Path(safe_tmp).read_bytes())
     except (StorageNotFoundError, FileNotFoundError):
         # A missing key is the ordinary 404. Any other failure propagates: the
         # route answers 503, since the store could not answer.
         return None
     finally:
-        if os.path.exists(safe_tmp):
-            os.unlink(safe_tmp)
+        shutil.rmtree(tmp_dir, ignore_errors=True)
 
 
 async def _config_save_to_objectstore(
-    config_id: str, body: dict[str, Any], config_type: str = "workflows"
+    storage: ObjectStore | None,
+    config_id: str,
+    body: dict[str, Any],
+    config_type: str = "workflows",
 ) -> bool:
     """Save workflow config to object store (S3) fallback."""
-    if _storage is None:
+    if storage is None:
         return False
 
     from application_sdk.storage.ops import put_json  # noqa: PLC0415
 
     key = _config_objectstore_key(config_id, config_type)
-    await put_json(key, body, _storage)
+    await put_json(key, body, store=storage)
     return True
 
 
-async def _provision_local_vault(guid: str, body: dict[str, Any]) -> JSONResponse:
+async def _provision_local_vault(
+    storage: ObjectStore | None, guid: str, body: dict[str, Any]
+) -> JSONResponse:
     """Split credentials into sensitive/non-sensitive and persist locally.
 
     Sensitive fields are written to ``./local/dapr/secrets/secrets.json`` keyed by guid.
@@ -958,7 +1023,9 @@ async def _provision_local_vault(guid: str, body: dict[str, Any]) -> JSONRespons
 
     # Write non-sensitive fields to object storage
     non_sensitive["credentialSource"] = non_sensitive.get("credentialSource", "direct")
-    await _config_save_to_objectstore(guid, non_sensitive, config_type="credentials")
+    await _config_save_to_objectstore(
+        storage, guid, non_sensitive, config_type="credentials"
+    )
 
     logger.info(
         "Provisioned local credentials: guid=%s sensitive_keys=%s non_sensitive_keys=%s",
@@ -980,35 +1047,41 @@ async def _provision_local_vault(guid: str, body: dict[str, Any]) -> JSONRespons
 # ---------------------------------------------------------------------------
 
 
-async def _service_temporal_client() -> Client:
-    """The Temporal client, looked up through this module on every call.
+def _service_temporal_client(
+    state: _HandlerServiceState,
+) -> Callable[[], Awaitable[Client]]:
+    """*state*'s Temporal client, looked up through this module on every call.
 
-    The route modules call this rather than holding ``_get_temporal_client``,
-    so a process (or a test) that rebinds ``service._get_temporal_client`` is
-    seen by every route.
+    The route modules call the returned function rather than holding
+    ``_get_temporal_client``, so a test that patches
+    ``service._get_temporal_client`` is seen by every route.
     """
-    return await _get_temporal_client()
+
+    async def temporal_client() -> Client:
+        return await _get_temporal_client(state)
+
+    return temporal_client
 
 
-async def _upload_to_storage(key: str, local_path: str) -> None:
-    from application_sdk.storage.ops import (  # noqa: PLC0415 — circular: storage.ops imports execution-related
-        upload_file as _upload_file,
-    )
+def _worker_object_routes_source(state: _HandlerServiceState) -> ObjectRoutesSource:
+    """The config and file-upload routes over *state*'s object store."""
 
-    await _upload_file(key, local_path, _storage)
+    async def upload_file(key: str, local_path: str) -> None:
+        from application_sdk.storage.ops import (  # noqa: PLC0415 — circular: storage.ops imports execution-related
+            upload_file as _upload_file,
+        )
 
+        await _upload_file(key, local_path=local_path, store=state.storage)
 
-def _worker_object_routes_source() -> ObjectRoutesSource:
-    """The config and file-upload routes over this module's ``_storage``, read per request."""
     return ObjectRoutesSource(
-        configured=lambda: _storage is not None,
+        configured=lambda: state.storage is not None,
         load_config=lambda config_id, config_type: _config_load_from_objectstore(
-            config_id, config_type=config_type
+            state.storage, config_id, config_type=config_type
         ),
         save_config=lambda config_id, body, config_type: _config_save_to_objectstore(
-            config_id, body, config_type=config_type
+            state.storage, config_id, body, config_type=config_type
         ),
-        upload_file=_upload_to_storage,
+        upload_file=upload_file,
         stored_key=normalize_key,
     )
 
@@ -1068,20 +1141,17 @@ def _worker_metadata_source(
     app_name: str,
     handler: Handler,
     manifest: AppManifest | None,
-    workflow_config: WorkflowClientConfig,
+    state: _HandlerServiceState,
     normalize: _RequestNormalizer,
 ) -> MetadataSource:
-    """The metadata routes over the app registry and this module's globals.
-
-    Every lookup reads this module's globals per request, so a process
-    reconfigured after startup (and a test that repoints them) is seen.
-    """
+    """The metadata routes over the app registry and *state*."""
+    workflow_config = state.workflow_config
     # A core.py hook wins over the handler's method, as module hooks do for
     # the other handler operations.
     handler_manifest = handler_compute_manifest(
         handler,
         lambda: workflow_config.app_name or app_name,
-        secret_store=_secret_store,
+        secret_store=state.secret_store,
     )
     return MetadataSource(
         generated_dir=lambda: CONTRACT_GENERATED_DIR,
@@ -1102,7 +1172,7 @@ def _worker_metadata_source(
     )
 
 
-def _register_local_vault_route(app: FastAPI) -> None:
+def _register_local_vault_route(app: FastAPI, state: _HandlerServiceState) -> None:
     """The dev-only ``/workflows/v1/dev/local-vault`` credential provisioning route."""
 
     @app.post("/workflows/v1/dev/local-vault")
@@ -1110,11 +1180,12 @@ def _register_local_vault_route(app: FastAPI) -> None:
         """Provision credentials for local development (auto-generates GUID)."""
         body: dict[str, Any] = await request.json()
         guid = uuid4().hex
-        return await _provision_local_vault(guid, body)
+        return await _provision_local_vault(state.storage, guid, body)
 
 
 def _register_worker_routes(
     app: FastAPI,
+    state: _HandlerServiceState,
     *,
     app_name: str,
     handler: Handler,
@@ -1125,31 +1196,29 @@ def _register_worker_routes(
 ) -> None:
     """Register the workflow, config/file, event, metadata and dev routes on *app*.
 
-    *normalize* is the service's one request normalization, shared with the
-    auth / check / metadata routes.
+    Every route reads *state*, the service's own config, stores and Temporal
+    client. *normalize* is the service's one request normalization, shared
+    with the auth / check / metadata routes.
     """
-    # Captured now: create_app_handler_service rebinds the module global per
-    # service, so reading it per request would resolve against whichever
-    # service was built last.
-    workflow_config = _workflow_config
+    temporal_client = _service_temporal_client(state)
     register_workflow_routes(
         app,
         WorkflowRoutesSource(
             app_name=app_name,
-            workflow_config=workflow_config,
-            temporal_client=_service_temporal_client,
+            workflow_config=state.workflow_config,
+            temporal_client=temporal_client,
             normalize=normalize,
         ),
     )
-    register_object_routes(app, _worker_object_routes_source())
+    register_object_routes(app, _worker_object_routes_source(state))
     register_event_routes(
         app,
         EventRoutesSource(
             app_name=app_name,
-            # Read per event, like _get_temporal_client reads it: the client is
-            # one per process, so the queue must come from the same config.
-            workflow_config=lambda: _workflow_config,
-            temporal_client=_service_temporal_client,
+            # The same config the client was built from, so the queue an
+            # event starts on is the namespace's queue for this service.
+            workflow_config=lambda: state.workflow_config,
+            temporal_client=temporal_client,
             event_triggers=event_triggers,
             subscriptions=subscriptions,
         ),
@@ -1160,11 +1229,11 @@ def _register_worker_routes(
             app_name=app_name,
             handler=handler,
             manifest=manifest,
-            workflow_config=workflow_config,
+            state=state,
             normalize=normalize,
         ),
     )
-    _register_local_vault_route(app)
+    _register_local_vault_route(app, state)
 
 
 # ---------------------------------------------------------------------------
@@ -1260,11 +1329,8 @@ def create_app_handler_service(
         Configured FastAPI application.
     """
     install_observability_store_sink()
-    global _workflow_config, _secret_store, _storage
 
-    _secret_store = secret_store
-    _storage = storage
-    _workflow_config = WorkflowClientConfig(
+    workflow_config = WorkflowClientConfig(
         host=temporal_host,
         namespace=temporal_namespace,
         # Env derivation before the {app_name}-queue default: this value is what
@@ -1295,6 +1361,13 @@ def create_app_handler_service(
         prometheus_bind_address=prometheus_bind_address,
         workflow_max_timeout_hours=workflow_max_timeout_hours,
     )
+    # This service's own state: every route below reads it, never a module
+    # global, so a second service built in the process cannot rewire this one.
+    state = _HandlerServiceState(
+        workflow_config=workflow_config,
+        secret_store=secret_store,
+        storage=storage,
+    )
 
     from fastapi.telemetry import (  # noqa: PLC0415 — cold path: only at handler service startup
         TelemetryConfig,
@@ -1307,16 +1380,13 @@ def create_app_handler_service(
     # FastAPI >=0.142 auto-configures OTLP/HTTP exporters on the global
     # providers when OTEL_EXPORTER_OTLP_ENDPOINT is set. The SDK owns those
     # providers (observability/*_adaptor.py) and exports gRPC to that endpoint,
-    # so FastAPI's exporters would race ours for the global TracerProvider and
+    # so FastAPI's exporters would race ours for the process-wide TracerProvider and
     # fail against the gRPC collector. Request telemetry stays with
     # FastAPIInstrumentor below; FastAPI's native middleware defers to it.
     fastapi_telemetry: TelemetryConfig = {"auto_configure": False}
 
+    mcp_lifespan: Callable[[FastAPI], AbstractAsyncContextManager[None]] | None = None
     if ENABLE_MCP and app_name:
-        from contextlib import (  # noqa: PLC0415 — cold path: lifespan setup, only when MCP enabled
-            asynccontextmanager,
-        )
-
         try:
             from application_sdk.server.mcp import (  # noqa: PLC0415 — cold path: only when ENABLE_MCP set
                 MCPServer,
@@ -1347,27 +1417,22 @@ def create_app_handler_service(
         _mcp_server = MCPServer(application_name=app_name)
 
         @asynccontextmanager
-        async def _mcp_lifespan(fastapi_app: FastAPI):
+        async def _mcp_lifespan(fastapi_app: FastAPI) -> AsyncIterator[None]:
             await _mcp_server.register_tools_from_registry(app_name)
             mcp_http = _mcp_server.server.http_app()
             async with mcp_http.lifespan(mcp_http):
                 fastapi_app.mount("", mcp_http)
                 yield
 
-        app = FastAPI(
-            title=title,
-            description=description,
-            version=version,
-            lifespan=_mcp_lifespan,
-            telemetry=fastapi_telemetry,
-        )
-    else:
-        app = FastAPI(
-            title=title,
-            description=description,
-            version=version,
-            telemetry=fastapi_telemetry,
-        )
+        mcp_lifespan = _mcp_lifespan
+
+    app = FastAPI(
+        title=title,
+        description=description,
+        version=version,
+        lifespan=_service_lifespan(state, mcp_lifespan),
+        telemetry=fastapi_telemetry,
+    )
 
     from opentelemetry.instrumentation.fastapi import (  # noqa: PLC0415 — cold path: FastAPI instrumentor wired at app creation
         FastAPIInstrumentor,
@@ -1393,6 +1458,8 @@ def create_app_handler_service(
     # (no raw-path cardinality blowup). Metrics flow through the global
     # MeterProvider configured in observability/metrics_adaptor.py and land in
     # prometheus_client.REGISTRY via the PrometheusMetricReader.
+    setattr(app.state, _SERVICE_STATE_ATTR, state)
+
     FastAPIInstrumentor.instrument_app(
         app,
         excluded_urls=",".join(sorted(EXCLUDED_LOG_PATHS)),
@@ -1411,18 +1478,23 @@ def create_app_handler_service(
         app,
         handler,
         app_name=app_name,
-        secret_store=_secret_store,
+        secret_store=state.secret_store,
         observer=_GatePreflightObserver(app_name),
         include_app_routers=False,
         normalize=normalize,
-        warmup_ceiling=getattr(app_class, "preflight_warmup_ceiling_seconds", None),
-        warmup_probe_timeout=getattr(
-            app_class, "preflight_warmup_probe_timeout_seconds", None
+        warmup_ceiling=(
+            None if app_class is None else app_class.preflight_warmup_ceiling_seconds
+        ),
+        warmup_probe_timeout=(
+            None
+            if app_class is None
+            else app_class.preflight_warmup_probe_timeout_seconds
         ),
     )
 
     _register_worker_routes(
         app,
+        state,
         app_name=app_name,
         handler=handler,
         manifest=manifest,
@@ -1572,6 +1644,16 @@ def create_app_handler_service(
     except Exception:
         logger.warning(
             "Could not compare setup forms' warmup flags with the handler",
+            exc_info=True,
+        )
+
+    # FND-5235: name every per-entry-point hook that is shadowing a Handler
+    # method or being ignored, once, where an operator reads it.
+    try:
+        audit_entrypoint_hooks(handler, generated_entrypoints(), serves_core_hooks=True)
+    except Exception:
+        logger.warning(
+            "Could not check the per-entry-point hooks against the handler",
             exc_info=True,
         )
 

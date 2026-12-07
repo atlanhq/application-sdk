@@ -20,6 +20,7 @@ from tools.migrate_v3.check_migration import FAIL, WARN, check_directory, check_
 def _write(tmp_path: Path, filename: str, source: str) -> Path:
     """Write *source* to *tmp_path/filename* and return the Path."""
     p = tmp_path / filename
+    p.parent.mkdir(parents=True, exist_ok=True)
     p.write_text(source, encoding="utf-8")
     return p
 
@@ -701,3 +702,286 @@ def test_runs_without_the_sdk_installed(tmp_path: Path) -> None:
     assert "blocked" not in proc.stderr, proc.stderr
     assert proc.returncode == 1, proc.stdout + proc.stderr
     assert "no-deprecated-imports" in proc.stdout
+
+
+# ---------------------------------------------------------------------------
+# A synced virtualenv is not the app's code (FND-5729)
+# ---------------------------------------------------------------------------
+
+_CLEAN_V3_APP = (
+    "import asyncio\n"
+    "from application_sdk.app import App\n"
+    "from application_sdk.main import run_dev_combined\n\n"
+    "class MyApp(App):\n"
+    "    pass\n\n"
+    "asyncio.run(run_dev_combined(MyApp))\n"
+)
+_THIRD_PARTY = "from temporalio import workflow\n"
+
+
+class TestVirtualenvSkipped:
+    """certify runs ``uv sync`` in the app before this check, so a ``.venv``
+    full of third-party code sits under the scanned root."""
+
+    @pytest.mark.parametrize(
+        "venv_dir", [".venv", "venv", ".venv-py311", "node_modules"]
+    )
+    def test_clean_app_with_venv_exits_zero(
+        self, tmp_path: Path, venv_dir: str
+    ) -> None:
+        from tools.migrate_v3.check_migration import main
+
+        _write(tmp_path, "app/my_app.py", _CLEAN_V3_APP)
+        _write(
+            tmp_path,
+            f"{venv_dir}/lib/python3.11/site-packages/thirdparty/mod.py",
+            _THIRD_PARTY,
+        )
+        assert main(["--no-color", str(tmp_path)]) == 0
+
+    def test_same_file_outside_venv_still_fails(self, tmp_path: Path) -> None:
+        # Control: the file is skipped for where it is, not for what it says.
+        from tools.migrate_v3.check_migration import main
+
+        _write(tmp_path, "app/my_app.py", _CLEAN_V3_APP)
+        _write(tmp_path, "app/thirdparty/mod.py", _THIRD_PARTY)
+        assert main(["--no-color", str(tmp_path)]) == 1
+
+    def test_root_under_dotted_ancestor_is_still_scanned(self, tmp_path: Path) -> None:
+        # The skip rule applies below the root only: an app checked out under
+        # .claude/worktrees/ is still checked.
+        root = tmp_path / ".claude" / "worktrees" / "app"
+        _write(root, "app/my_app.py", _THIRD_PARTY)
+        results, _ = check_directory(root)
+        assert "no-temporalio-direct-import" in _rules(results)
+
+
+# ---------------------------------------------------------------------------
+# no-deprecated-imports: every module conformance B009 records as removed
+# ---------------------------------------------------------------------------
+
+
+class TestNoDeprecatedImports:
+    """FAIL fires on an import from any removed SDK module, including those
+    removed after 3.0.0, which conformance B009 also flags (FND-5731)."""
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "from application_sdk.workflows import WorkflowInterface\n",
+            "from application_sdk.server.fastapi.middleware.metrics import X\n",
+            "from application_sdk.clients.utils import get_client\n",
+            "from application_sdk.common.exc_utils import rewrite\n",
+            "from application_sdk.testing.e2e.pods import PodManager\n",
+            "from application_sdk.decorators.locks import needs_lock\n",
+            "import application_sdk.clients.utils\n",
+            "import application_sdk.workflows.metadata_extraction.sql as sql\n",
+            "from application_sdk import workflows\n",
+            "from application_sdk.clients import utils, atlan_client\n",
+            "from application_sdk.testing.e2e import (\n    base,\n    pods,\n)\n",
+            "def load():\n    import application_sdk.decorators\n",
+        ],
+    )
+    def test_removed_module_import_fails(self, tmp_path: Path, source: str) -> None:
+        path = _write(tmp_path, "connector.py", source)
+        results = check_file(path)
+        assert any(
+            r.rule == "no-deprecated-imports" and r.level == FAIL for r in results
+        )
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "from application_sdk.testing.e2e import E2ETest\n",
+            "from application_sdk.clients.atlan_client import AtlanClient\n",
+            "from application_sdk.common.sql_utils_v2 import x\n",
+            "from application_sdk.app import App\n",
+            "import application_sdk.clients.atlan_client\n",
+            "from application_sdk import app, testing\n",
+            "from .workflows import local_thing\n",
+        ],
+    )
+    def test_live_module_import_passes(self, tmp_path: Path, source: str) -> None:
+        path = _write(tmp_path, "connector.py", source)
+        results = check_file(path)
+        assert not any(r.rule == "no-deprecated-imports" for r in results)
+
+    def test_one_finding_per_statement_at_its_line(self, tmp_path: Path) -> None:
+        source = "x = 1\nfrom application_sdk import workflows, worker\n"
+        path = _write(tmp_path, "connector.py", source)
+        found = [r for r in check_file(path) if r.rule == "no-deprecated-imports"]
+        assert [(r.line, r.excerpt) for r in found] == [
+            (2, "from application_sdk import workflows, worker")
+        ]
+
+    def test_unparseable_file_falls_back_to_the_line_pattern(
+        self, tmp_path: Path
+    ) -> None:
+        source = "from application_sdk.workflows import X\ndef broken(:\n"
+        path = _write(tmp_path, "connector.py", source)
+        found = [r for r in check_file(path) if r.rule == "no-deprecated-imports"]
+        assert [r.line for r in found] == [1]
+
+    def test_module_imports_of_removed_packages_fail_each_line(
+        self, tmp_path: Path
+    ) -> None:
+        """The three module-import forms FND-5730 found reported as migrated:
+        each fails at its own line, uses through the alias included."""
+        source = (
+            "import application_sdk.workflows\n"
+            "import application_sdk.handlers.base as hb\n"
+            "from application_sdk import workflows, handlers\n"
+            "\n"
+            "class W(hb.BaseHandler):\n"
+            "    pass\n"
+        )
+        path = _write(tmp_path, "connector.py", source)
+        found = [
+            r
+            for r in check_file(path)
+            if r.rule == "no-deprecated-imports" and r.level == FAIL
+        ]
+        assert [r.line for r in found] == [1, 2, 3]
+
+    def test_unparseable_file_falls_back_for_a_module_import(
+        self, tmp_path: Path
+    ) -> None:
+        source = (
+            "import application_sdk.handlers.base as hb\n"
+            "import application_sdk.clients.atlan_client\n"
+            "def broken(:\n"
+        )
+        path = _write(tmp_path, "connector.py", source)
+        found = [r for r in check_file(path) if r.rule == "no-deprecated-imports"]
+        assert [r.line for r in found] == [1]
+
+    @pytest.mark.parametrize(
+        "statement",
+        [
+            "x = 1; import application_sdk.workflows",
+            "x = 1;from application_sdk.workflows import X",
+        ],
+    )
+    def test_unparseable_file_falls_back_for_an_import_after_a_semicolon(
+        self, tmp_path: Path, statement: str
+    ) -> None:
+        source = f"y = 2\n{statement}\ndef broken(:\n"
+        path = _write(tmp_path, "connector.py", source)
+        found = [r for r in check_file(path) if r.rule == "no-deprecated-imports"]
+        assert [r.line for r in found] == [2]
+
+
+# ---------------------------------------------------------------------------
+# no-unbound-renamed-name
+# ---------------------------------------------------------------------------
+
+
+class TestNoUnboundRenamedName:
+    """A v2 renamed symbol used where nothing binds it fails the check."""
+
+    def _found(self, tmp_path: Path, source: str) -> list[tuple[int, str]]:
+        path = _write(tmp_path, "connector.py", source)
+        return [
+            (r.line, r.excerpt)
+            for r in check_file(path)
+            if r.rule == "no-unbound-renamed-name"
+        ]
+
+    def test_import_renamed_but_use_left_fails(self, tmp_path: Path) -> None:
+        # What the rewriter used to produce for a BaseHandler subclass.
+        source = (
+            "from application_sdk.handler.base import DefaultHandler\n"
+            "\n"
+            "class H(BaseHandler):\n"
+            "    pass\n"
+        )
+        path = _write(tmp_path, "connector.py", source)
+        found = [r for r in check_file(path) if r.rule == "no-unbound-renamed-name"]
+        assert [(r.level, r.line, r.excerpt) for r in found] == [
+            (FAIL, 3, "class H(BaseHandler):")
+        ]
+        assert "DefaultHandler" in found[0].message
+
+    def test_use_inside_a_function_fails(self, tmp_path: Path) -> None:
+        source = "def make():\n    return Worker(client=None)\n"
+        assert self._found(tmp_path, source) == [(2, "return Worker(client=None)")]
+
+    @pytest.mark.parametrize(
+        ("source", "line"),
+        [
+            # A default is evaluated in the enclosing scope, not the function's.
+            ("def make(Worker=Worker):\n    return Worker\n", 1),
+            ("lambda Worker=Worker: Worker\n", 1),
+            # So are decorators and annotations.
+            ("@auto_heartbeater\ndef run(auto_heartbeater):\n    pass\n", 1),
+            ("def run(Worker: Worker):\n    pass\n", 1),
+            ("def run(Worker) -> Worker:\n    pass\n", 1),
+            # A class body's names are not visible to its methods.
+            (
+                "class C:\n    Worker = 1\n    def m(self):\n        return Worker\n",
+                4,
+            ),
+            # Nor to a comprehension in it, beyond its first iterable.
+            ("class C:\n    Worker = 1\n    xs = [Worker for _ in range(2)]\n", 3),
+            # A class's bases are evaluated outside it.
+            ("class C(Worker):\n    Worker = 1\n", 1),
+        ],
+    )
+    def test_load_evaluated_outside_the_binding_scope_fails(
+        self, tmp_path: Path, source: str, line: int
+    ) -> None:
+        assert [lineno for lineno, _ in self._found(tmp_path, source)] == [line]
+
+    @pytest.mark.parametrize(
+        "source",
+        [
+            "from application_sdk.handler.base import DefaultHandler as BaseHandler\n"
+            "class H(BaseHandler): pass\n",
+            "from somewhere import Worker\nWorker()\n",
+            "class Worker: pass\nWorker()\n",
+            "def f(Worker):\n    return Worker\n",
+            "def f():\n    global Worker\n    Worker = 1\nprint(Worker)\n",
+            "try:\n    pass\nexcept Exception as get_client:\n    get_client\n",
+            "[Worker for Worker in range(3)]\n",
+            "from somewhere import *\nWorker()\n",
+            "x.Worker()\n",
+            "Worker = 1\n",
+            "class C:\n    Worker = 1\n    y = Worker\n",
+            "class C:\n    Worker = [1]\n    xs = [i for i in Worker]\n",
+            "def outer(Worker):\n    def inner():\n        return Worker\n",
+            "def outer(Worker):\n    class C:\n        y = Worker\n",
+        ],
+    )
+    def test_bound_or_not_a_load_passes(self, tmp_path: Path, source: str) -> None:
+        assert self._found(tmp_path, source) == []
+
+    def test_unparseable_file_is_skipped(self, tmp_path: Path) -> None:
+        assert self._found(tmp_path, "Worker()\ndef broken(:\n") == []
+
+    def test_rewriter_output_passes_for_a_pure_rename(self, tmp_path: Path) -> None:
+        from tools.migrate_v3.rewrite_imports import rewrite_file
+
+        path = _write(
+            tmp_path,
+            "connector.py",
+            "from application_sdk.handlers.base import BaseHandler\n"
+            "class H(BaseHandler):\n"
+            "    pass\n",
+        )
+        rewrite_file(path)
+        assert self._found(tmp_path, path.read_text(encoding="utf-8")) == []
+
+    def test_rewriter_output_fails_for_a_structural_rename(
+        self, tmp_path: Path
+    ) -> None:
+        from tools.migrate_v3.rewrite_imports import rewrite_file
+
+        path = _write(
+            tmp_path,
+            "connector.py",
+            "from application_sdk.worker import Worker\nworker = Worker(client=None)\n",
+        )
+        rewrite_file(path)
+        assert self._found(tmp_path, path.read_text(encoding="utf-8")) == [
+            (3, "worker = Worker(client=None)")
+        ]

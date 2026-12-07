@@ -67,9 +67,9 @@ What this means in practice:
 - **Adding an `evidence` key is safe; repurposing one is not.** Evidence is the
   producing dataclass's fields, so a new field appears automatically — but a
   field that changes meaning silently changes what a consumer reads. Note that
-  `evidence` keys are also gated by the secret-name denylist in
-  `errors/wire.py`, which rejects the envelope outright rather than dropping the
-  key.
+  `evidence` keys are also gated by `is_secret_name` in `errors/base.py`
+  (checked in `errors/wire.py`), which rejects the envelope outright rather
+  than dropping the key.
 - **`retryable` is not advisory.** It becomes `non_retryable=not
   effective_retryable` on the `ApplicationError`, so it *is* Temporal's retry
   decision. Flipping it for an existing failure class changes production retry
@@ -78,7 +78,7 @@ What this means in practice:
   Temporal reads `non_retryable` only on a workflow's *top-level* failure, and
   a task's error arrives wrapped in an `ActivityError`. So the generated
   workflow (`_lift_non_retryable_activity_failure()` in
-  `application_sdk/app/base.py`) re-raises a non-retryable cause as a
+  `application_sdk/execution/_temporal/app_workflow.py`) re-raises a non-retryable cause as a
   top-level `ApplicationError` with the same `type`, `message` and `details`,
   `non_retryable=True`, chained `from` the `ActivityError`. A workflow-level
   `RetryPolicy` then stops after one attempt instead of re-running a run that
@@ -192,7 +192,7 @@ it is read instead of listing the prefix.
 
 | | |
 |---|---|
-| **Produced by** | `App.download()` / `App.upload()` in `application_sdk/app/base.py` (`_tag_ref_store`), which set `StoreTarget.UPSTREAM` when they read from or wrote to a distinct upstream store |
+| **Produced by** | `App.download()` / `App.upload()` (`_tag_ref_store` in `application_sdk/storage/_app_tasks.py`), which set `StoreTarget.UPSTREAM` when they read from or wrote to a distinct upstream store |
 | **Served at** | `FileReference.store` in Temporal payloads, as `"deployment"` or `"upstream"` |
 | **Read by** | `materialize_file_refs()` / `fetch()` (via `_resolve_ref_store` in `application_sdk/storage/file_ref_sync.py`), which pick the store a ref is materialised from |
 | **Pinned by** | `tests/unit/app/test_transfer_ref_store.py` |
@@ -371,7 +371,7 @@ Constraints that come from the readers:
 | **Produced by** | `_gate_error()` and `_plumbing_error()` in `application_sdk/execution/_temporal/preflight_gate.py`, on every error that leaves the `{app}:preflight` activity, and on the block the workflow raises for a dead gate frame (`build_workflow_block()`, which routes through `_gate_error()`) |
 | **Shape** | An `ApplicationError` whose `details[0]` is one `FailureDetails` (category, code, audience, retryable, message, suggested_action, evidence) and whose `details[1]` is `{"status": ..., "checks": [...], "attempt": N}`, every check in wire form. `status` is `not_ready` on every exit the gate attributes to the source, and `null` on a gate-plumbing failure, where no verdict was reached and the run proceeds. `attempt` is the activity attempt that raised. The wire `type` is `PreflightFailed` for the block, `PreflightNoVerdict` for a non-final attempt's retry marker, and the raising class name (e.g. `DependencyUnavailableError`) for a gate-plumbing failure. `details[0]` is present even when the raising leaf's own evidence cannot be serialised; the gate synthesises one rather than leave the position empty. For a verdict with no typed error, `details[0].message` is the handler's `result.message`, else every failed check's line joined with `; `, else a fixed line — the same string the raised error's message and the log rows carry |
 | **Read by** | The Automation Engine, which attributes a failed run from `details[0]` of the terminal failure and of the gate activity's failure; the Temporal UI's activity pane, which renders `details[1]`; the workflow itself, which reads `attempt` and the marker's evidence off a killed frame's chain |
-| **Pinned by** | `TestEveryExitCarriesFailureDetails`, `TestPlumbingPayloadNeverLosesItsPrimary` and `TestEveryGateErrorCarriesTheAttempt` in `tests/unit/execution/test_preflight_gate_classification.py` |
+| **Pinned by** | `TestEveryExitCarriesFailureDetails`, `TestPlumbingPayloadNeverLosesItsPrimary` in `tests/unit/execution/test_preflight_gate_classification.py`, and `TestEveryGateErrorCarriesTheAttempt` in `tests/unit/execution/test_preflight_gate_classification_attempts.py` |
 
 Every exit shares one builder on purpose. A consumer must be able to read a killed attempt's
 chain and find the previous attempt's typed evidence, so the retry marker cannot carry less
@@ -634,3 +634,39 @@ marker rather than dispatching it: an older file would publish an e2e-only run
 under the required `tests / …` checks and override the PR's real results
 (FND-3839). Renaming a context or the dispatch inputs needs the old name
 accepted until every repo has resynced.
+
+## The trigger workflow slug (`EventStartedE2ETest.trigger_workflow_slug`)
+
+| | |
+|---|---|
+| **Produced by** | Local Marketplace: `workflow_slug()` in `src/deployment_orchestrator/schedule_reconciler.py`, over `sanitize_kubernetes_name()` in `src/commons/utils.py` (`atlanhq/atlan-local-marketplace-app`) |
+| **Served at** | The slug of the AE workflow that carries an entrypoint's `triggers.schedules` / `triggers.events` |
+| **Key** | `<app name>-<entrypoint name>`, lower-cased, spaces and underscores to hyphens, anything outside `[a-z0-9.-]` dropped, runs of `-` / `.` collapsed to one `-`, at most 63 characters |
+| **Read by** | the private `_trigger_workflow_slug()` in `application_sdk/testing/e2e/event_started.py`, reached through `EventStartedE2ETest.trigger_workflow_slug()`, which finds the run an event started |
+| **Pinned by** | `test_slug_matches_the_local_marketplace_rule` in `tests/unit/testing/e2e/test_event_started_e2e.py` |
+| **Also read** | the `description` Local Marketplace stamps on the workflows it creates (`_CREATE_DESCRIPTION` in the same file), copied as `_LM_RECONCILER_DESCRIPTION`. Used only to list near-matching slugs when the derived one does not resolve |
+
+This one runs the other way: the SDK reads a value another repo produces, and
+the pinning test checks only this repo's copy. If Local Marketplace changes the
+derivation, every event-started suite fails with `EventTriggerNotInstalledError`
+on a tenant where the app is installed, and the error names the managed
+workflows whose slugs are close to the derived one. A suite can pin
+`ae_workflow_slug` to carry on while the copy here is corrected. The rule is
+private so it can move to one SDK-owned place that Local Marketplace calls as
+well.
+
+## The e2e routing key (`routeToCommonAPIServerOnTargetedRelease`)
+
+| | |
+|---|---|
+| **Produced by** | `with_common_host_route()` in `.github/scripts/e2e_tenant_app.py`, on the e2e install of a hosted api app (`--route-to-common-host`) |
+| **Sent as** | A top-level key of the deploy config the e2e registration publishes to GM, beside `routeToCommonAPIServer`, set to `common-api-server-e2e` |
+| **Read by** | local-marketplace's `route_target()` (`src/commons/common_api_server.py`): on a `specific`-channel release, with that exact value, and only when the e2e host is installed, the app is aliased to the e2e-only host; the shared host never claims it |
+| **Pinned by** | `test_the_route_key_and_host_match_what_local_marketplace_reads` in `.github/scripts/tests/test_e2e_tenant_app.py` |
+
+Only the e2e install sets it, and only for an app that already sets
+`routeToCommonAPIServer: true`. Renaming the host on one side fails the install:
+LM refuses any value but `common-api-server-e2e`. Renaming the key on one side
+is silent: LM sees no key, treats the release as an ordinary canary and serves
+the app from its own pods, which tests the PR code but not on a host. The
+contract test above is what guards the key.

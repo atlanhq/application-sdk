@@ -22,7 +22,7 @@ import functools
 import re
 from dataclasses import dataclass
 
-from .diff import FileDiff
+from reviewer_core.diff import FileDiff
 
 _MAX_NAMED = 3
 _PATHS = "{paths}"

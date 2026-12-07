@@ -432,11 +432,15 @@ def test_gate_job_wires_the_repair() -> None:
     # so a ref carrying `$(...)` would execute.
     assert env.get("HEAD_SHA") == "${{ github.event.pull_request.head.sha }}"
     assert env.get("SELF_RUN_ID") == "${{ github.run_id }}"
-    assert "ORG_PAT_GITHUB" in str(env.get("GH_TOKEN")), (
-        "re-running needs `actions: write`, which only the PAT carries — the "
-        "reusable's GITHUB_TOKEN cannot be raised to it without a hard workflow "
-        "error in every consumer"
+    assert env.get("GH_TOKEN") == (
+        "${{ steps.repair-token.outputs.token || github.token }}"
+    ), (
+        "re-running needs `actions: write`, which only the fleet App repair "
+        "token carries — the reusable's GITHUB_TOKEN cannot be raised to it "
+        "without a hard workflow error in every consumer, and the org PAT is "
+        "not used for it (FND-5623)"
     )
+    assert "ORG_PAT_GITHUB" not in json.dumps(step)
     for name in ("HEAD_SHA", "SELF_RUN_ID", "REPO"):
         assert f'"${name}"' in str(step["run"]), (
             f"{name} must reach the script as a quoted shell variable, not as an "

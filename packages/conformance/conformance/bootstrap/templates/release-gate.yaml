@@ -116,8 +116,9 @@ jobs:
       statuses: read # the head commit's `gate-check` and `connector-reviewer`
     steps:
       # The gate itself, and the connector reviewer's classifier, state reader
-      # and config it imports, from application-sdk. The pull request cannot
-      # change any of it. All of it is stdlib-only, so it runs on the runner's
+      # and config it imports, from application-sdk, with the review engine the
+      # reviewer imports (`reviewer_core`, shared with lens). The pull request
+      # cannot change any of it. All of it is stdlib-only, so it runs on the runner's
       # system python3 (ubuntu-slim has no setup-python, docs/standards/ci.md).
       - name: Check out the gate (application-sdk)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -128,6 +129,7 @@ jobs:
             .github/scripts/release_gate.py
             .github/scripts/pr_test_command.py
             .github/scripts/connector_reviewer
+            .github/scripts/reviewer_core
             .github/connector-reviewer/config.toml
           sparse-checkout-cone-mode: false
           path: sdk
@@ -174,6 +176,7 @@ jobs:
             .github/scripts/gate_check_verdict.py
             .github/scripts/pr_test_command.py
             .github/scripts/connector_reviewer
+            .github/scripts/reviewer_core
           sparse-checkout-cone-mode: false
           path: sdk
           persist-credentials: false

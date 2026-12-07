@@ -114,3 +114,24 @@ Next steps:
 
 Workspace cleanup: rm -rf /tmp/audit-fix/<spec-slug>/
 ```
+
+---
+
+## Phase A clone-resolution cases
+
+Phase A resolves each candidate to a peer clone (a directory next to the application-sdk
+checkout) or a `/tmp` clone, and records the choice in `/tmp/audit-clone-paths.tsv`.
+
+| Case | What happens | Source in the map |
+|---|---|---|
+| No `<parent>/<repo>`, or it is not a repository root | Cloned into `/tmp/audit-clones/<repo>` | `tmp-clone` |
+| Peer's `origin` is not `atlanhq/<repo>` (a fork, another org, no `origin`) | Treated as not found; cloned into `/tmp` | `tmp-clone` |
+| `ls-remote` or `fetch` on the peer fails (SSH `origin` this environment cannot authenticate, a held `.git` lock, no network) | Peer is not trusted; cloned into `/tmp`. An unfetched peer never yields `analyzed-no-usage` | `tmp-clone` |
+| Peer's default branch is not `main` | `ls-remote --symref origin HEAD` names the remote's default branch; that branch is fetched into `refs/remotes/origin/<branch>` and read. This is the branch a fresh clone checks out | `peer`, ref `refs/remotes/origin/<branch>` |
+| Peer was cloned `--single-branch` for another branch | The explicit refspec still creates or updates `refs/remotes/origin/<default-branch>` | `peer` |
+| Peer is shallow or partial | Fetch works; `git grep` fetches missing blobs from `origin` on demand. If that lazy fetch fails, `git grep` exits above 1 and the repo is `analyzed-error` | `peer` |
+| `/tmp` clone also fails | Repo is listed in `/tmp/audit-clone-fail.txt` and has no row in the map | none → `analyzed-error` |
+
+A peer's working tree, checked-out branch, local branches, worktrees and stash are never
+changed. The only write is the fetched remote-tracking ref. `rm -rf` at the start of a run
+touches only `/tmp/audit-clones`.

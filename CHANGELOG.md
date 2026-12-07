@@ -1,5 +1,273 @@
 # Changelog
 
+Releases from earlier major versions are archived in [docs/changelog/](https://github.com/atlanhq/application-sdk/tree/main/docs/changelog), one file per major.
+
+## v3.63.1 (December 05, 2026)
+
+Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.63.0...v3.63.1
+
+### Bug Fixes
+
+- measure /live fatal-recovery and idle windows on the monotonic clock [FND-5719] (#5394) (by @cmgrote in [d34fcc0](https://github.com/atlanhq/application-sdk/commit/d34fcc0))
+- cancel the handler's probe when the gate is cancelled [FND-5716] (#5397) (by @cmgrote in [ae205d9](https://github.com/atlanhq/application-sdk/commit/ae205d9))
+- track the flush error() starts in async code so flush_all waits for it [FND-5715] (#5395) (by @cmgrote in [2c8320b](https://github.com/atlanhq/application-sdk/commit/2c8320b))
+- jitter the not-found re-read ladder and widen P060 to value retries [FND-5718] (#5399) (by @cmgrote in [a31acf5](https://github.com/atlanhq/application-sdk/commit/a31acf5))
+- kill a cancelled run_fault_isolated caller's child and remove its spill dir [FND-5717] (#5400) (by @cmgrote in [28e5333](https://github.com/atlanhq/application-sdk/commit/28e5333))
+- stop expand_dotted_keys from mutating its input (#5414) (by @dharmareddy06 in [063da65](https://github.com/atlanhq/application-sdk/commit/063da65))
+- make the TEMPORARY_PATH test redirect reach SqlApp by reading the staging root at call time [FND-5723] (#5428) (by @cmgrote in [84fb861](https://github.com/atlanhq/application-sdk/commit/84fb861))
+- refuse a task result over Temporal's payload limit before persisting its FileReferences [FND-5737] (#5425) (by @cmgrote in [0e833b4](https://github.com/atlanhq/application-sdk/commit/0e833b4))
+
+### Refactoring
+
+- share one duplicate-name scan between @task and @entrypoint collection [FND-5738] (#5421) (by @cmgrote in [c57ac56](https://github.com/atlanhq/application-sdk/commit/c57ac56))
+
+### Chores
+
+- sync daprd pin to 1.19.3 (#5392) (by @atlan-app-fleet[bot] in [14a4217](https://github.com/atlanhq/application-sdk/commit/14a4217))
+- cap opentelemetry-api below 1.46 so FastAPI telemetry stops 500ing every request [FND-5913] (#5402) (by @cmgrote in [015276d](https://github.com/atlanhq/application-sdk/commit/015276d))
+- lock file maintenance (#5391) (by @renovate[bot] in [3c6d294](https://github.com/atlanhq/application-sdk/commit/3c6d294))
+- skip a synced .venv in every migration walker [FND-5729] (#5409) (by @cmgrote in [9ecd832](https://github.com/atlanhq/application-sdk/commit/9ecd832))
+- lock file maintenance (#5405) (by @renovate[bot] in [20d49da](https://github.com/atlanhq/application-sdk/commit/20d49da))
+- rename the uses of a renamed v2 symbol, and fail check_migration on one left unbound [FND-5733] (#5411) (by @cmgrote in [3a3d48b](https://github.com/atlanhq/application-sdk/commit/3a3d48b))
+- flag import of a removed SDK module in the rewriter, and fail check_migration on one in an unparseable file [FND-5730] (#5413) (by @cmgrote in [7eb6cb0](https://github.com/atlanhq/application-sdk/commit/7eb6cb0))
+- rewrite activities.common.utils onto the public application_sdk.execution, and fail when a mapping target is SDK-private [FND-5735] (#5415) (by @cmgrote in [536d655](https://github.com/atlanhq/application-sdk/commit/536d655))
+- lock file maintenance (#5412) (by @renovate[bot] in [9a190af](https://github.com/atlanhq/application-sdk/commit/9a190af))
+- make rewrite_imports a no-op on its own output, and fail the run on a file it cannot read or parse [FND-5736] (#5416) (by @cmgrote in [9cb94ec](https://github.com/atlanhq/application-sdk/commit/9cb94ec))
+- split an import whose symbols map to several v3 modules into one import per module, never dropping a name [FND-5732] (#5418) (by @cmgrote in [1a9c1f3](https://github.com/atlanhq/application-sdk/commit/1a9c1f3))
+- lock file maintenance (#5417) (by @renovate[bot] in [2170696](https://github.com/atlanhq/application-sdk/commit/2170696))
+- make run_worker fail the run on a sandbox refusal, as the shipped kit does [FND-5725] (#5426) (by @cmgrote in [7f13e08](https://github.com/atlanhq/application-sdk/commit/7f13e08))
+- put the real-GCS large-payload keys under a per-run prefix, and guard binding tests against fixed keys [FND-5726] (#5423) (by @cmgrote in [1ce117e](https://github.com/atlanhq/application-sdk/commit/1ce117e))
+- lock file maintenance (#5422) (by @renovate[bot] in [78c6ada](https://github.com/atlanhq/application-sdk/commit/78c6ada))
+- stop the commit hook from committing unstaged hunks after a pre-commit fix [FND-5711] (#5427) (by @cmgrote in [47d7409](https://github.com/atlanhq/application-sdk/commit/47d7409))
+- poll the cookbook integration tests' Temporal queries with a deadline, drop the sleeps before updates and signals, and fail on new ones [FND-5724] (#5424) (by @cmgrote in [28db303](https://github.com/atlanhq/application-sdk/commit/28db303))
+- stop the integration temporal_client binding the fixed Prometheus port [FND-5727] (#5432) (by @cmgrote in [c326924](https://github.com/atlanhq/application-sdk/commit/c326924))
+- document why the shipped set has no secretstore and pin every other component to the generated set [FND-5714] (#5419) (by @cmgrote in [cd87507](https://github.com/atlanhq/application-sdk/commit/cd87507))
+
+
+## v3.63.0 (December 04, 2026)
+
+Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.62.0...v3.63.0
+
+### Features
+
+- warn when a storage call passes a second endpoint or store positionally [FND-5632] (#5341) (by @cmgrote in [2cb2c3f](https://github.com/atlanhq/application-sdk/commit/2cb2c3f))
+- find other published workflows of an app on a connection (#5359) (by @connectivity-ai[bot] in [8cada59](https://github.com/atlanhq/application-sdk/commit/8cada59))
+- refuse a second published workflow of an app on one connection (#5360) (by @connectivity-ai[bot] in [026199f](https://github.com/atlanhq/application-sdk/commit/026199f))
+- add public get_bytes and get_json small-object readers [FND-5633] (#5370) (by @cmgrote in [d7f1f17](https://github.com/atlanhq/application-sdk/commit/d7f1f17))
+- one ObjectMeta record for every storage metadata result [FND-5634] (#5375) (by @cmgrote in [0f1e317](https://github.com/atlanhq/application-sdk/commit/0f1e317))
+- FND-5375 EventStartedE2ETest for runs an event starts (#5362) (by @hritika-atlan in [fa9e321](https://github.com/atlanhq/application-sdk/commit/fa9e321))
+
+### Bug Fixes
+
+- stop the console writer at exit so a late record can't abort the interpreter [FND-5722] (#5350) (by @cmgrote in [5be1071](https://github.com/atlanhq/application-sdk/commit/5be1071))
+- honour the transfer-concurrency and chunk settings in every public storage function [FND-5635] (#5366) (by @cmgrote in [357625c](https://github.com/atlanhq/application-sdk/commit/357625c))
+- read only published workflow versions in the AE walk [FND-5858] (#5368) (by @cmgrote in [73018ea](https://github.com/atlanhq/application-sdk/commit/73018ea))
+- classify Oracle no-listener connect errors as source unavailable (CONAT-9750) [mitigation] (#5381) (by @mothership-ai[bot] in [ac31e80](https://github.com/atlanhq/application-sdk/commit/ac31e80))
+- BaseClient follows a redirect only on the same host without an HTTPS downgrade and never turns a POST into a body-less GET [FND-5631] (#5379) (by @cmgrote in [442027b](https://github.com/atlanhq/application-sdk/commit/442027b))
+- skip the setup-route check for a sole contract with no card (#5383) (by @fardinkhan-atlan in [ace5be3](https://github.com/atlanhq/application-sdk/commit/ace5be3))
+- strip only the .sql extension in read_sql_files (#5382) (by @dharmareddy06 in [30eda90](https://github.com/atlanhq/application-sdk/commit/30eda90))
+- raise on duplicate query keys and match .sql in any case in read_sql_files (#5386) (by @cmgrote in [5c2ead3](https://github.com/atlanhq/application-sdk/commit/5c2ead3))
+
+### Refactoring
+
+- name credentials in ClientInterface.load and deprecate its catch-alls [FND-5637] (#5374) (by @cmgrote in [35b0ee2](https://github.com/atlanhq/application-sdk/commit/35b0ee2))
+
+### Chores
+
+- update nginx docker tag to v1.31.10 (#5344) (by @renovate[bot] in [9064407](https://github.com/atlanhq/application-sdk/commit/9064407))
+- remove 2 resolved allowlist entries (#5348) (by @atlan-app-fleet[bot] in [84fa650](https://github.com/atlanhq/application-sdk/commit/84fa650))
+- lock file maintenance (#5343) (by @renovate[bot] in [fc146bd](https://github.com/atlanhq/application-sdk/commit/fc146bd))
+- turn the nightly mutation smoke green and catch split-test drift on PRs [FND-5720] (#5354) (by @cmgrote in [9bafe05](https://github.com/atlanhq/application-sdk/commit/9bafe05))
+- lock file maintenance (#5357) (by @renovate[bot] in [d419eb4](https://github.com/atlanhq/application-sdk/commit/d419eb4))
+- delete the unrun e2e-tenant-install workflow and sdk_consumer_staleness_audit script [FND-5742] (#5352) (by @cmgrote in [48d4dae](https://github.com/atlanhq/application-sdk/commit/48d4dae))
+- lock file maintenance (#5363) (by @renovate[bot] in [7f577f2](https://github.com/atlanhq/application-sdk/commit/7f577f2))
+- clear 4 vulnerabilities (authlib) (#5371) (by @connectivity-ai[bot] in [7004a9d](https://github.com/atlanhq/application-sdk/commit/7004a9d))
+- lock file maintenance (#5367) (by @renovate[bot] in [09ff6ca](https://github.com/atlanhq/application-sdk/commit/09ff6ca))
+- split test_catalog.py and run the module-size guard on every PR [FND-5877] (#5376) (by @cmgrote in [25e04e3](https://github.com/atlanhq/application-sdk/commit/25e04e3))
+- lock file maintenance (#5373) (by @renovate[bot] in [0198c83](https://github.com/atlanhq/application-sdk/commit/0198c83))
+- lock file maintenance (#5377) (by @renovate[bot] in [14ebe46](https://github.com/atlanhq/application-sdk/commit/14ebe46))
+- fail the script-test session when a test leaves a process running, and fix the one that did [FND-5881] (#5380) (by @cmgrote in [053d3c3](https://github.com/atlanhq/application-sdk/commit/053d3c3))
+- end the run when an xdist worker crashes instead of hanging to the job timeout [FND-5898] (#5388) (by @cmgrote in [0d48337](https://github.com/atlanhq/application-sdk/commit/0d48337))
+- lock file maintenance (#5384) (by @renovate[bot] in [3f6aa93](https://github.com/atlanhq/application-sdk/commit/3f6aa93))
+- cap httpx and pyatlan only at the next major so the lock resolves [FND-5901] (#5389) (by @cmgrote in [593b3d5](https://github.com/atlanhq/application-sdk/commit/593b3d5))
+- lock file maintenance (#5390) (by @renovate[bot] in [da8abeb](https://github.com/atlanhq/application-sdk/commit/da8abeb))
+
+
+## v3.62.0 (December 02, 2026)
+
+Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.61.0...v3.62.0
+
+### Features
+
+- take the flush_otlp_logs and flush_console_logs bounds in seconds as timeout_seconds [FND-5639] (#5342) (by @cmgrote in [9454f21](https://github.com/atlanhq/application-sdk/commit/9454f21))
+
+### Bug Fixes
+
+- an SDR secret-store access denial is the customer's config failure, not a retryable outage (#5279) (by @connectivity-ai[bot] in [03b46f4](https://github.com/atlanhq/application-sdk/commit/03b46f4))
+- run the result decode check before FileReferences are uploaded [FND-5629] (#5285) (by @cmgrote in [f2056ca](https://github.com/atlanhq/application-sdk/commit/f2056ca))
+- write a float NaN or Infinity in raw JSONL as text, not null [FND-5627] (#5284) (by @cmgrote in [2ba8e17](https://github.com/atlanhq/application-sdk/commit/2ba8e17))
+- refuse a sync @entrypoint and a duplicate entry-point name at class definition [FND-5626] (#5282) (by @cmgrote in [a1c6b92](https://github.com/atlanhq/application-sdk/commit/a1c6b92))
+- one dot-segment rule for every caller-supplied path field [FND-5630] (#5290) (by @cmgrote in [e64a276](https://github.com/atlanhq/application-sdk/commit/e64a276))
+- keep NaN and Infinity in nested models across Temporal [FND-5628] (#5283) (by @cmgrote in [b60173a](https://github.com/atlanhq/application-sdk/commit/b60173a))
+- keep argo-artifacts/ current-state out of cleanup_storage [FND-5625] (#5294) (by @cmgrote in [81407a9](https://github.com/atlanhq/application-sdk/commit/81407a9))
+- download an uploaded file into a run-owned private dir that retries resume in and cleanup removes [FND-5624] (#5295) (by @cmgrote in [9a6262d](https://github.com/atlanhq/application-sdk/commit/9a6262d))
+- run the app's preflight gate and one workflow attempt in the integration kit [FND-5677] (#5287) (by @cmgrote in [d8bd74e](https://github.com/atlanhq/application-sdk/commit/d8bd74e))
+- keep at most 25 sample failures in an artifact validation report and count the rest by kind [FND-5657] (#5312) (by @cmgrote in [669b217](https://github.com/atlanhq/application-sdk/commit/669b217))
+- restore the DAPR_* env vars and remove the generated components dir when daprd fails to spawn [FND-5663] (#5314) (by @cmgrote in [d406cdb](https://github.com/atlanhq/application-sdk/commit/d406cdb))
+- hand logger.error() flushes from worker threads to the observability loop, coalesced, instead of a blocking upload per call [FND-5656] (#5313) (by @cmgrote in [8267318](https://github.com/atlanhq/application-sdk/commit/8267318))
+- read the credential_files base from TEMPORARY_PATH at call time so the test redirect moves it [FND-5654] (#5321) (by @cmgrote in [c5036e6](https://github.com/atlanhq/application-sdk/commit/c5036e6))
+- stop counting the console format's display strings as dropped log fields [FND-5658] (#5326) (by @cmgrote in [65290aa](https://github.com/atlanhq/application-sdk/commit/65290aa))
+- read ATLAN_MAX_NO_PROGRESS_SECONDS through one parser, so the watchdog and the storage lock-wait cap agree on 1200.0, 0 and negative values [FND-5642] (#5327) (by @cmgrote in [cc5682c](https://github.com/atlanhq/application-sdk/commit/cc5682c))
+- keep config, stores and the Temporal client per handler service, so a second service no longer rewires the first [FND-5652] (#5322) (by @cmgrote in [e97821d](https://github.com/atlanhq/application-sdk/commit/e97821d))
+- mask a secret name the same way in log lines, the failure envelope and input summaries [FND-5641] (#5331) (by @cmgrote in [15b261d](https://github.com/atlanhq/application-sdk/commit/15b261d))
+- name the raised AppError leaf in Raises sections that still promised a builtin [FND-5636] (#5340) (by @cmgrote in [6255973](https://github.com/atlanhq/application-sdk/commit/6255973))
+- FND-5759 resolve an unmatched configmap id through the requested entrypoint (#5336) (by @sachi-atlan in [1c06f0a](https://github.com/atlanhq/application-sdk/commit/1c06f0a))
+
+### Performance
+
+- raise the log and metrics batch size defaults to 2000 so the flush interval decides at normal volume [FND-5660] (#5311) (by @cmgrote in [830be06](https://github.com/atlanhq/application-sdk/commit/830be06))
+- skip the redaction passes that cannot match, so a secret-free traceback is redacted in about 4% of the time [FND-5659] (#5323) (by @cmgrote in [ee2279f](https://github.com/atlanhq/application-sdk/commit/ee2279f))
+
+### Refactoring
+
+- import the storage task helpers at module scope and patch them where _app_tasks uses them [FND-5655] (#5332) (by @cmgrote in [c5857b6](https://github.com/atlanhq/application-sdk/commit/c5857b6))
+
+### Chores
+
+- lock file maintenance (#5274) (by @renovate[bot] in [45d4c0d](https://github.com/atlanhq/application-sdk/commit/45d4c0d))
+- update linear/linear-release-action action to v0.18.3 (#5292) (by @renovate[bot] in [969e891](https://github.com/atlanhq/application-sdk/commit/969e891))
+- update sigstore/cosign-installer action to v4.1.4 (#5297) (by @renovate[bot] in [862d302](https://github.com/atlanhq/application-sdk/commit/862d302))
+- update dependency astral-sh/uv to v0.13.10 (#5300) (by @renovate[bot] in [e174e59](https://github.com/atlanhq/application-sdk/commit/e174e59))
+- make audit-consumers reuse peer clones next to application-sdk, falling back to /tmp clones [FND-5702] (#5303) (by @cmgrote in [0aa4101](https://github.com/atlanhq/application-sdk/commit/0aa4101))
+- hold every test root to the 1,500-line and wall-clock guards, and split the two reviewer test modules by area [FND-5651] (#5302) (by @cmgrote in [ade41bc](https://github.com/atlanhq/application-sdk/commit/ade41bc))
+- kill the four correlation-ID propagation mutations in the log interceptor [FND-5672] (#5310) (by @cmgrote in [3d5049f](https://github.com/atlanhq/application-sdk/commit/3d5049f))
+- fail when the direct event-ingress client drops TLS verification or the lock retry interval is hard-coded [FND-5673] (#5309) (by @cmgrote in [9534f38](https://github.com/atlanhq/application-sdk/commit/9534f38))
+- pin SqlApp's connection qualified name and source tag prefix [FND-5674] (#5307) (by @cmgrote in [eecc0b6](https://github.com/atlanhq/application-sdk/commit/eecc0b6))
+- pin the request-body cap at its edge so a doubled limit or a dropped Content-Length check fails [FND-5670] (#5306) (by @cmgrote in [e09ac48](https://github.com/atlanhq/application-sdk/commit/e09ac48))
+- run_codemods collects files when the app sits under a dot-directory [FND-5662] (#5315) (by @cmgrote in [3d3ec23](https://github.com/atlanhq/application-sdk/commit/3d3ec23))
+- pin vault-outage propagation, agent typed section, Dapr client close and secret-store lookups as must-kill mutations [FND-5671] (#5308) (by @cmgrote in [90f363d](https://github.com/atlanhq/application-sdk/commit/90f363d))
+- warm the isolation child before the killed-scan timeout and release the cancelled scan on a file, not a 3 s sleep [FND-5665] (#5316) (by @cmgrote in [dca28bc](https://github.com/atlanhq/application-sdk/commit/dca28bc))
+- delete fixtures and support helpers nothing uses, and fail on new ones [FND-5667] (#5317) (by @cmgrote in [357d6c6](https://github.com/atlanhq/application-sdk/commit/357d6c6))
+- preload pyatlan.client.aio so a Pytester test that runs first cannot purge the open_lineage models [FND-5669] (#5324) (by @cmgrote in [149b911](https://github.com/atlanhq/application-sdk/commit/149b911))
+- declare category, audience and retryability on multi-parent AppError leaves instead of inheriting them from base order [FND-5653] (#5320) (by @cmgrote in [552aaed](https://github.com/atlanhq/application-sdk/commit/552aaed))
+- lock file maintenance (#5293) (by @renovate[bot] in [115506a](https://github.com/atlanhq/application-sdk/commit/115506a))
+- keep anchored or tagged quoted YAML values whole when the resync gate strips comments [FND-5644] (#5328) (by @cmgrote in [2d36ad4](https://github.com/atlanhq/application-sdk/commit/2d36ad4))
+- allowlist CVE-2026-107494, CVE-2026-124709 (HIGH 30d SLA) (#5337) (by @atlan-app-fleet[bot] in [bbc6e36](https://github.com/atlanhq/application-sdk/commit/bbc6e36))
+- stop the sizing sink fixture's periodic flush before a test patches _flush_buffer [FND-5747] (#5339) (by @cmgrote in [2c6e1dc](https://github.com/atlanhq/application-sdk/commit/2c6e1dc))
+- check the restart wait against its deadline, not a float difference [FND-5748] (#5338) (by @cmgrote in [572f295](https://github.com/atlanhq/application-sdk/commit/572f295))
+- lock file maintenance (#5330) (by @renovate[bot] in [b2a8acf](https://github.com/atlanhq/application-sdk/commit/b2a8acf))
+
+
+## v3.61.0 (December 01, 2026)
+
+Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.60.0...v3.61.0
+
+### Features
+
+- FND-5374 RouteE2ETest base for apps whose work is an HTTP route (#5068) (by @sachi-atlan in [6b6d426](https://github.com/atlanhq/application-sdk/commit/6b6d426))
+- warn at startup about shadowed or ignored per-entry-point hooks, deprecate core.compute_manifest [FND-5235] (#5261) (by @cmgrote in [69b0168](https://github.com/atlanhq/application-sdk/commit/69b0168))
+
+### Bug Fixes
+
+- document every runtime env var and register the dead .env.example names, enforced by a coverage test [FND-4270] (#5153) (by @cmgrote in [cd660b5](https://github.com/atlanhq/application-sdk/commit/cd660b5))
+- restore ATLAN_LOCAL_DEVELOPMENT in connector-integration-tests and stop flagging it as removed [FND-5517] (#5164) (by @cmgrote in [e609fd0](https://github.com/atlanhq/application-sdk/commit/e609fd0))
+- route CloudStore.get_bytes through the shared read primitive and gather failure classifiers in storage/_classify [FND-4682] (#5167) (by @cmgrote in [153114a](https://github.com/atlanhq/application-sdk/commit/153114a))
+- fail worker /live when a deadlock interrupt wedges an import [FND-5531] (#5170) (by @cmgrote in [96189ff](https://github.com/atlanhq/application-sdk/commit/96189ff))
+- resolve the connection's defaultCredentialGuid when the input names no credential [FND-2655] (#5157) (by @vaibhavatlan in [ab96867](https://github.com/atlanhq/application-sdk/commit/ab96867))
+- fail the integration kit's run on non-deterministic workflow code instead of hanging [FND-5513] (#5162) (by @vaibhavatlan in [9b98136](https://github.com/atlanhq/application-sdk/commit/9b98136))
+- raise AppContextError, not temporalio RuntimeError, from app_state outside a task [FND-5513] (#5160) (by @vaibhavatlan in [1c8ea79](https://github.com/atlanhq/application-sdk/commit/1c8ea79))
+- give DAPR_COMPONENTS_PATH, ATLAN_DEPLOYMENT_NAME and the pod name one reader and one default each [FND-4265] (#5175) (by @cmgrote in [a9ed95d](https://github.com/atlanhq/application-sdk/commit/a9ed95d))
+- classify sql driver errors by their base classes (#5179) (by @connectivity-ai[bot] in [a4f67dd](https://github.com/atlanhq/application-sdk/commit/a4f67dd))
+- rename the colliding testing.Handler and template Upload contracts, deprecate ExecutionSettings' unread Temporal fields, mark deprecated names in the capability manifest [FND-4095] (#5180) (by @cmgrote in [41dc11c](https://github.com/atlanhq/application-sdk/commit/41dc11c))
+- let the Symbol Removal Check accept deleting a parameter the base release deprecated [FND-5542] (#5181) (by @cmgrote in [6d5064c](https://github.com/atlanhq/application-sdk/commit/6d5064c))
+- break the SDK's import cycles and lift 214 in-function imports [FND-4260] (#5177) (by @cmgrote in [8a804e3](https://github.com/atlanhq/application-sdk/commit/8a804e3))
+- build OTLP log records through public, non-deprecated OpenTelemetry APIs [FND-5473] (#5191) (by @cmgrote in [d8bb5f1](https://github.com/atlanhq/application-sdk/commit/d8bb5f1))
+- kill hung isolation children through kill_workers(), and survive a loguru without _core [FND-5477] (#5193) (by @cmgrote in [40a6492](https://github.com/atlanhq/application-sdk/commit/40a6492))
+- cap requires-python below 3.15 and report next-Python install blockers [FND-5476] (#5195) (by @cmgrote in [d20cd39](https://github.com/atlanhq/application-sdk/commit/d20cd39))
+- always read through SQLAlchemy text() and raise the sqlalchemy floor to 2.0.42 [FND-5475] (#5192) (by @cmgrote in [15c3653](https://github.com/atlanhq/application-sdk/commit/15c3653))
+- raise on duplicate SQL column names and read PEP 249 tuple descriptions [FND-5456] (#5222) (by @cmgrote in [185dd12](https://github.com/atlanhq/application-sdk/commit/185dd12))
+- RollingFileWriter no longer flushes after its block raised, and removes a chunk a failed flush_fn left [FND-5461] (#5218) (by @cmgrote in [4bac34f](https://github.com/atlanhq/application-sdk/commit/4bac34f))
+- state save, pub/sub publish and put_json refuse a non-JSON value as a non-retryable caller error, not a sidecar outage [FND-5458] (#5223) (by @cmgrote in [a1b442a](https://github.com/atlanhq/application-sdk/commit/a1b442a))
+- type a disk-full OSError from task code as DiskFullError at the activity boundary [FND-5460] (#5221) (by @cmgrote in [42713af](https://github.com/atlanhq/application-sdk/commit/42713af))
+- keep Decimal digits, write NaN and Infinity as text rather than null, and log non-UTF-8 bytes in raw JSONL [FND-5455] (#5219) (by @cmgrote in [089b4fc](https://github.com/atlanhq/application-sdk/commit/089b4fc))
+- keep NaN and Infinity across Temporal, and fail the activity when its result would not decode [FND-5454] (#5220) (by @cmgrote in [72075b1](https://github.com/atlanhq/application-sdk/commit/72075b1))
+- check nested models for payload safety, and fail an oversized task result without retrying [FND-5457] (#5224) (by @cmgrote in [8064005](https://github.com/atlanhq/application-sdk/commit/8064005))
+- delete what finished FileReferences uploaded when a sibling's persist fails [FND-5450] (#5230) (by @cmgrote in [bd2813e](https://github.com/atlanhq/application-sdk/commit/bd2813e))
+- refuse a workflow_id with a '..' segment, and keep a run's scratch dir inside its own app's tree [FND-5449] (#5233) (by @cmgrote in [0f43c0e](https://github.com/atlanhq/application-sdk/commit/0f43c0e))
+- make Input.config_hash() equal across processes for set fields [FND-5459] (#5234) (by @cmgrote in [677b122](https://github.com/atlanhq/application-sdk/commit/677b122))
+- keep SpillableDict stores under TEMPORARY_PATH and remove them when the scan is killed [FND-5452] (#5232) (by @cmgrote in [090128c](https://github.com/atlanhq/application-sdk/commit/090128c))
+- resolve a UI-upload credential file into its private directory under filename [FND-5453] (#5231) (by @cmgrote in [6371a63](https://github.com/atlanhq/application-sdk/commit/6371a63))
+- type a missing [sql] extra, driver or dialect as a packaging error [FND-5469] (#5240) (by @cmgrote in [23135e6](https://github.com/atlanhq/application-sdk/commit/23135e6))
+- route 4 hand-written DeprecationWarnings through warn_deprecated [FND-5470] (#5241) (by @cmgrote in [ca3041a](https://github.com/atlanhq/application-sdk/commit/ca3041a))
+- refuse a duplicate task name or app name at class definition [FND-5466] (#5239) (by @cmgrote in [84ad26f](https://github.com/atlanhq/application-sdk/commit/84ad26f))
+- point DaprNotDetectedError and the local-dev docs at run_dev_combined, not poe start-deps [FND-5468] (#5238) (by @cmgrote in [3df48bb](https://github.com/atlanhq/application-sdk/commit/3df48bb))
+- refuse a non-async @task at class definition, and stop telling authors to define a dataclass [FND-5467] (#5243) (by @cmgrote in [cd5c717](https://github.com/atlanhq/application-sdk/commit/cd5c717))
+- resolve --app before starting infrastructure, log expected startup errors without a traceback [FND-5465] (#5244) (by @cmgrote in [40060f2](https://github.com/atlanhq/application-sdk/commit/40060f2))
+- run the exit-time flushes before Python closes its thread pools [FND-5464] (#5246) (by @cmgrote in [4666db5](https://github.com/atlanhq/application-sdk/commit/4666db5))
+- refuse an upload prefix under argo-artifacts on the worker [FND-5448] (#5242) (by @cmgrote in [d08eb60](https://github.com/atlanhq/application-sdk/commit/d08eb60))
+- fall back across STS endpoints for cross-account S3 assume-role (#5198) (by @suresh-atlan in [938fb66](https://github.com/atlanhq/application-sdk/commit/938fb66))
+- remove a closed run's scratch dir on every worker that ran its tasks [FND-5451] (#5247) (by @cmgrote in [626e85d](https://github.com/atlanhq/application-sdk/commit/626e85d))
+- give entrypoint an overload pair so a bare @entrypoint method keeps its type [FND-5233] (#5252) (by @cmgrote in [e7b8bf4](https://github.com/atlanhq/application-sdk/commit/e7b8bf4))
+- derive ExtractionOutput.success from status so a successful SqlApp run no longer reports success=False [FND-5232] (#5253) (by @cmgrote in [cfe46b0](https://github.com/atlanhq/application-sdk/commit/cfe46b0))
+- key rows and wrap driver errors the same in sync and async run_query [FND-5236] (#5254) (by @cmgrote in [31a7957](https://github.com/atlanhq/application-sdk/commit/31a7957))
+- make App generic over run's input and output so a narrowed run override type-checks [FND-5463] (#5255) (by @cmgrote in [0743863](https://github.com/atlanhq/application-sdk/commit/0743863))
+- refuse a @dataclass Input or Output at @task and @entrypoint, and stop docstrings teaching it [FND-5234] (#5260) (by @cmgrote in [427c024](https://github.com/atlanhq/application-sdk/commit/427c024))
+- drop private helpers from app.base __all__ so the capability manifest stops offering them as API [FND-5238] (#5259) (by @cmgrote in [cf96345](https://github.com/atlanhq/application-sdk/commit/cf96345))
+- parse token expiry, split OAuth scopes and redact parse errors [FND-5231] (#5257) (by @cmgrote in [48d266c](https://github.com/atlanhq/application-sdk/commit/48d266c))
+- wait for obstore's threads to leave the loop before exit, so a short script no longer aborts [FND-5618] (#5263) (by @cmgrote in [af6e007](https://github.com/atlanhq/application-sdk/commit/af6e007))
+- deprecate the clients.ssl_utils and storage._obstore_config shims [FND-5239] (#5262) (by @cmgrote in [0d54b9f](https://github.com/atlanhq/application-sdk/commit/0d54b9f))
+- a log call's own app_name reaches the sink, and a strict xfail must name its ticket [FND-5241] (#5266) (by @cmgrote in [7790832](https://github.com/atlanhq/application-sdk/commit/7790832))
+- delete ImportError fallbacks for core dependencies and guard against new ones [FND-5248] (#5267) (by @cmgrote in [e6ab31f](https://github.com/atlanhq/application-sdk/commit/e6ab31f))
+
+### Refactoring
+
+- ship the storage read and write path in the api wheel's obstore extra, so the API host calls the worker's primitives [FND-5510] (#5171) (by @cmgrote in [8f91523](https://github.com/atlanhq/application-sdk/commit/8f91523))
+- declare __all__ on every public module so imported names stop pinning the symbol-removal gate [FND-4259] (#5174) (by @cmgrote in [19243b0](https://github.com/atlanhq/application-sdk/commit/19243b0))
+- delete the state_store= parameter and the interceptor build-constant aliases past their removal version [FND-4094] (#5178) (by @cmgrote in [46f6560](https://github.com/atlanhq/application-sdk/commit/46f6560))
+- move the workflow and event routes out of service.py into their own route modules [FND-4261] (#5189) (by @cmgrote in [15c9dfe](https://github.com/atlanhq/application-sdk/commit/15c9dfe))
+- split storage/ops.py, templates/sql_app.py and testing/e2e/base.py under 1,200 lines [FND-4267] (#5190) (by @cmgrote in [081aa3a](https://github.com/atlanhq/application-sdk/commit/081aa3a))
+- move workflow generation and storage task bodies out of app/base.py and break the app/execution import cycle [FND-4263] (#5201) (by @cmgrote in [5b219e2](https://github.com/atlanhq/application-sdk/commit/5b219e2))
+- collapse duplicated helpers into one in-workflow check, one workflow-id reader, one signature validator and one reader body [FND-4264] (#5214) (by @cmgrote in [537b228](https://github.com/atlanhq/application-sdk/commit/537b228))
+- one bootstrap for worker and combined mode, and combined mode now takes the OOM-restart hold [FND-4097] (#5212) (by @cmgrote in [1cdcfa9](https://github.com/atlanhq/application-sdk/commit/1cdcfa9))
+- read App and Input settings by attribute, not getattr string [FND-5237] (#5256) (by @cmgrote in [5b018a4](https://github.com/atlanhq/application-sdk/commit/5b018a4))
+
+### Documentation
+
+- move doc examples off deprecated SDK symbols and fail any that use one [FND-4268] (#5155) (by @cmgrote in [2bfca40](https://github.com/atlanhq/application-sdk/commit/2bfca40))
+
+### Chores
+
+- update postgres:19.0 docker digest to 4ea94de (#5163) (by @renovate[bot] in [999b32e](https://github.com/atlanhq/application-sdk/commit/999b32e))
+- record the consolidated API host as ADR-0023, mark ADR-0001 superseded in part, add a Status column to the ADR index [FND-5246] (#5166) (by @cmgrote in [9a657fc](https://github.com/atlanhq/application-sdk/commit/9a657fc))
+- update dependency pyatlan to >=11.9.0,<12 (#5176) (by @renovate[bot] in [8ad1022](https://github.com/atlanhq/application-sdk/commit/8ad1022))
+- assert the RDS token call arguments and client credentials in the IAM token tests [FND-5479] (#5182) (by @cmgrote in [e8156ee](https://github.com/atlanhq/application-sdk/commit/e8156ee))
+- assert the worker and combined Temporal client gets every connection field [FND-5478] (#5183) (by @cmgrote in [84f9462](https://github.com/atlanhq/application-sdk/commit/84f9462))
+- pin the redacted cause chain on every translating branch of the activity wrapper [FND-5481] (#5185) (by @cmgrote in [8feb2dd](https://github.com/atlanhq/application-sdk/commit/8feb2dd))
+- assert @task heartbeat_timeout reaches the activity dispatch [FND-5480] (#5184) (by @cmgrote in [bf91675](https://github.com/atlanhq/application-sdk/commit/bf91675))
+- assert the failure was reached in 26 must-not-raise tests, and guard the shape [FND-5482] (#5186) (by @cmgrote in [e27342b](https://github.com/atlanhq/application-sdk/commit/e27342b))
+- update astral-sh/setup-uv action to v10.4.0 (#5188) (by @renovate[bot] in [77aa73f](https://github.com/atlanhq/application-sdk/commit/77aa73f))
+- pin the asyncio fixture loop scope and fail SDK-attributed DeprecationWarnings [FND-5474] (#5194) (by @cmgrote in [789de8b](https://github.com/atlanhq/application-sdk/commit/789de8b))
+- lock file maintenance (#4718) (by @renovate[bot] in [602a89a](https://github.com/atlanhq/application-sdk/commit/602a89a))
+- move the [mcp] extra to fastmcp 4, and bound Renovate range-bump relocks so fast-cadence dependencies pass dep-cooldown [FND-5472] (#5199) (by @cmgrote in [0aed2c7](https://github.com/atlanhq/application-sdk/commit/0aed2c7))
+- lock file maintenance (#5200) (by @renovate[bot] in [bb8c6e5](https://github.com/atlanhq/application-sdk/commit/bb8c6e5))
+- allowlist CVE-2026-18140 (HIGH 30d SLA) (#5208) (by @atlan-app-fleet[bot] in [157f183](https://github.com/atlanhq/application-sdk/commit/157f183))
+- wait on the hung child's sentinel instead of racing the executor's reap [FND-5579] (#5216) (by @cmgrote in [2b0a0fb](https://github.com/atlanhq/application-sdk/commit/2b0a0fb))
+- lock file maintenance (#5207) (by @renovate[bot] in [01f4a6a](https://github.com/atlanhq/application-sdk/commit/01f4a6a))
+- update softprops/action-gh-release digest to 88b7839 (#5227) (by @renovate[bot] in [e8c1af5](https://github.com/atlanhq/application-sdk/commit/e8c1af5))
+- lock file maintenance (#5217) (by @renovate[bot] in [d07e530](https://github.com/atlanhq/application-sdk/commit/d07e530))
+- make scaffold-app generate an app that passes pyright and sets DB_CONFIG [FND-5462] (#5245) (by @cmgrote in [2a0492e](https://github.com/atlanhq/application-sdk/commit/2a0492e))
+- lock file maintenance (#5248) (by @renovate[bot] in [93520cf](https://github.com/atlanhq/application-sdk/commit/93520cf))
+- lock file maintenance (#5251) (by @renovate[bot] in [682d4b3](https://github.com/atlanhq/application-sdk/commit/682d4b3))
+- lock file maintenance (#5258) (by @renovate[bot] in [da497df](https://github.com/atlanhq/application-sdk/commit/da497df))
+- lock file maintenance (#5264) (by @renovate[bot] in [6c5b1ea](https://github.com/atlanhq/application-sdk/commit/6c5b1ea))
+- update github-actions (#5237) (by @renovate[bot] in [acfd7ff](https://github.com/atlanhq/application-sdk/commit/acfd7ff))
+- lock file maintenance (#5268) (by @renovate[bot] in [1de6262](https://github.com/atlanhq/application-sdk/commit/1de6262))
+- hold pytest below 9.2 so --dist loadgroup keeps procpool tests on one worker [FND-5243] (#5265) (by @cmgrote in [a21b2e8](https://github.com/atlanhq/application-sdk/commit/a21b2e8))
+- split the 19 unit-test modules over 1,500 lines and guard the limit [FND-5242] (#5271) (by @cmgrote in [2b862a4](https://github.com/atlanhq/application-sdk/commit/2b862a4))
+- lock file maintenance (#5270) (by @renovate[bot] in [893a33b](https://github.com/atlanhq/application-sdk/commit/893a33b))
+- give each BaseClient its own default dicts, and enable ruff UP and B006 [FND-5249] (#5273) (by @cmgrote in [7965ebd](https://github.com/atlanhq/application-sdk/commit/7965ebd))
+
+
 ## v3.60.0 (November 26, 2026)
 
 Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.59.0...v3.60.0
@@ -2391,1114 +2659,3 @@ All v2 modules have been removed. Use the following v3 equivalents directly.
 | `application_sdk.test_utils` | `application_sdk.testing` |
 | `application_sdk.test_utils.scale_data_generator` | `application_sdk.testing.scale_data_generator` |
 | `application_sdk.test_utils.credentials` | `application_sdk.testing.MockCredentialStore` |
-
-
-
-## v2.8.7 (April 16, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.8.6...v2.8.7
-
-### Features
-
-- enable @sdk-review on main (#1327) (by @vaibhavatlan in [a71b4d4](https://github.com/atlanhq/application-sdk/commit/a71b4d4))
-- add @sdk-review challenge mode + retrospective learning (#1345) (by @vaibhavatlan in [4b59bba](https://github.com/atlanhq/application-sdk/commit/4b59bba))
-- centralize base allowlist and dashboard template (#1325) (by @mananjain99 in [767936b](https://github.com/atlanhq/application-sdk/commit/767936b))
-- remove inline-QA job (deferred), keep auto-resolve (#1365) (by @vaibhavatlan in [2fd5e08](https://github.com/atlanhq/application-sdk/commit/2fd5e08))
-- gate publish and SDR dispatch on security scan — enforcement enabled (#1332) (by @adityachoudhury-cloud in [0ead801](https://github.com/atlanhq/application-sdk/commit/0ead801))
-
-### Bug Fixes
-
-- resolve auth failure + add instant UX feedback (#1330) (by @vaibhavatlan in [bc52434](https://github.com/atlanhq/application-sdk/commit/bc52434))
-- hotfix — workflow rejected on main due to empty ${{ }} in comments (#1334) (by @vaibhavatlan in [f3a02d7](https://github.com/atlanhq/application-sdk/commit/f3a02d7))
-- parse verdict from PR comment + restore status check (#1337) (by @vaibhavatlan in [6826126](https://github.com/atlanhq/application-sdk/commit/6826126))
-- context-aware approve message (drop 'v2', distinguish review vs re-review) (#1341) (by @vaibhavatlan in [6a0c0c1](https://github.com/atlanhq/application-sdk/commit/6a0c0c1))
-- Re-review verb flows through Claude comment + ack + status (#1343) (by @vaibhavatlan in [5a107b9](https://github.com/atlanhq/application-sdk/commit/5a107b9))
-- demo-prep — inline Q&A, tighter verdict, auto-resolve, clearer CI msg (#1351) (by @vaibhavatlan in [8efaa8b](https://github.com/atlanhq/application-sdk/commit/8efaa8b))
-- hotfix adversarial jq + inline-QA 404 (#1359) (by @vaibhavatlan in [ca8ac91](https://github.com/atlanhq/application-sdk/commit/ca8ac91))
-- correct inline-QA API endpoint (1-line fix) (#1361) (by @vaibhavatlan in [70707e0](https://github.com/atlanhq/application-sdk/commit/70707e0))
-- inline-QA OIDC + ack-before-VPN + ~10min estimate (#1363) (by @vaibhavatlan in [11f3351](https://github.com/atlanhq/application-sdk/commit/11f3351))
-- CI-fix loop (Session C) + branch-keeping (#1367) (by @vaibhavatlan in [0152866](https://github.com/atlanhq/application-sdk/commit/0152866))
-- add missing top-level permissions (actions, workflows) (#1369) (by @vaibhavatlan in [f07e7cf](https://github.com/atlanhq/application-sdk/commit/f07e7cf))
-- remove invalid 'workflows' permission, use git merge fallback (#1371) (by @vaibhavatlan in [28802b6](https://github.com/atlanhq/application-sdk/commit/28802b6))
-- fix branch-update fallback (auth + 422 handling) (#1373) (by @vaibhavatlan in [0d76208](https://github.com/atlanhq/application-sdk/commit/0d76208))
-- remove per-repo allowlist — base-allowlist is single source of truth (#1375) (by @adityachoudhury-cloud in [5151867](https://github.com/atlanhq/application-sdk/commit/5151867))
-
-### Reverts
-
-- revert "fix: resilient thread-based heartbeater for all activities" (#1376) (by @SanilK2108 in [f17993e](https://github.com/atlanhq/application-sdk/commit/f17993e))
-
-
-## v2.8.6 (April 15, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.8.5...v2.8.6
-
-### Features
-
-- post scan results as PR comment (#1263) (by @mananjain99 in [f28c6ee](https://github.com/atlanhq/application-sdk/commit/f28c6ee))
-- read app vitals release metadata from env vars (#1320) (by @anuj-atlan in [1c51805](https://github.com/atlanhq/application-sdk/commit/1c51805))
-
-### Bug Fixes
-
-- add missing pull-requests permission to build-and-publish-app (#1266) (by @stevemann-atlan in [5c027cb](https://github.com/atlanhq/application-sdk/commit/5c027cb))
-- lowercase app_name in build-and-publish dispatch payload (#1278) (by @adityachoudhury-cloud in [22c51d8](https://github.com/atlanhq/application-sdk/commit/22c51d8))
-- add missing await on execution_options() in AsyncBaseSQLClient.run_query() (#1207) (by @tanishkhot in [8e7236d](https://github.com/atlanhq/application-sdk/commit/8e7236d))
-- resilient thread-based heartbeater for all activities (#1215) (by @anuj-atlan in [64780fc](https://github.com/atlanhq/application-sdk/commit/64780fc))
-
-
-## v2.8.5 (April 09, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.8.4...v2.8.5
-
-### Features
-
-- add unified build-scan-publish workflow with security gate (#1235) (by @mananjain99 in [b164364](https://github.com/atlanhq/application-sdk/commit/b164364))
-- add custom SSL certificate support for HTTP and Temporal clients (#1253) (by @louisnow in [4bed9d2](https://github.com/atlanhq/application-sdk/commit/4bed9d2))
-
-### Bug Fixes
-
-- remove continue-on-error from reusable workflow job (#1243) (by @hamza-atlan in [9a61307](https://github.com/atlanhq/application-sdk/commit/9a61307))
-- add fail_on_findings input to control security gate behavior (#1244) (by @adityachoudhury-cloud in [af115c3](https://github.com/atlanhq/application-sdk/commit/af115c3))
-- bump Dapr CLI, runtime, and Python SDK to latest versions (#1259) (by @praveenkmr in [3a7ed51](https://github.com/atlanhq/application-sdk/commit/3a7ed51))
-
-
-## v2.8.4 (April 08, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.8.3...v2.8.4
-
-### Bug Fixes
-
-- make Snyk scan non-blocking (continue-on-error) (#1222) (by @adityachoudhury-cloud in [3601fd5](https://github.com/atlanhq/application-sdk/commit/3601fd5))
-- stop pushing to app-runtime-base image from main (#1218) (by @fyzanshaik-atlan in [a5adf69](https://github.com/atlanhq/application-sdk/commit/a5adf69))
-- allow complex types in MetricRecord labels (#1231) (by @nishantmunjal7 in [00abc95](https://github.com/atlanhq/application-sdk/commit/00abc95))
-- apply ruff-format to fix pre-commit check failure (#1232) (by @OnkarVO7 in [09132d5](https://github.com/atlanhq/application-sdk/commit/09132d5))
-
-
-## v2.8.3 (April 04, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.8.2...v2.8.3
-
-### Features
-
-- add Snyk container scan to unified build-and-publish pipeline (#1192) (by @adityachoudhury-cloud in [0501861](https://github.com/atlanhq/application-sdk/commit/0501861))
-
-### Bug Fixes
-
-- improve sdk version extraction to handle all pyproject.toml formats (#1189) (by @adityachoudhury-cloud in [d12b8b6](https://github.com/atlanhq/application-sdk/commit/d12b8b6))
-- resolve SHA from checked-out HEAD instead of github.sha (#1195) (by @adityachoudhury-cloud in [249d147](https://github.com/atlanhq/application-sdk/commit/249d147))
-- remove time.time_ns calls to prevent Temporal determinism violation (#1203) (by @mothership-ai[bot] in [d0d44b7](https://github.com/atlanhq/application-sdk/commit/d0d44b7))
-
-
-## v2.8.2 (March 31, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.8.1...v2.8.2
-
-### Features
-
-- expose app_name in workflow DAG manifest (#1188) (by @OnkarVO7 in [aa61a40](https://github.com/atlanhq/application-sdk/commit/aa61a40))
-
-### Bug Fixes
-
-- atlan cli config command correction (#1163) (by @adityachoudhury-cloud in [c3f07ef](https://github.com/atlanhq/application-sdk/commit/c3f07ef))
-- correct health check endpoint in BaseTest (#1170) (by @fyzanshaik-atlan in [6c329af](https://github.com/atlanhq/application-sdk/commit/6c329af))
-- Convert app_name to lowercase in workflow (#1185) (by @adityachoudhury-cloud in [afa7977](https://github.com/atlanhq/application-sdk/commit/afa7977))
-
-
-## v2.8.1 (March 24, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.8.0...v2.8.1
-
-### Features
-
-- add reusable publish-app workflow using atlan CLI (#1122) (by @adityachoudhury-cloud in [8e37fc0](https://github.com/atlanhq/application-sdk/commit/8e37fc0))
-- rename base image to app-runtime-base (#1139) (by @AtMrun in [bf84604](https://github.com/atlanhq/application-sdk/commit/bf84604))
-- add merge-and-push slash command for safe git workflows (#1141) (by @AtMrun in [fb53289](https://github.com/atlanhq/application-sdk/commit/fb53289))
-- add reusable publish-app workflow using atlan CLI (#1137) (by @adityachoudhury-cloud in [53f22e3](https://github.com/atlanhq/application-sdk/commit/53f22e3))
-
-### Bug Fixes
-
-- bump up atlan CLI version for publish-action (#1136) (by @adityachoudhury-cloud in [4bd8481](https://github.com/atlanhq/application-sdk/commit/4bd8481))
-- update trivy-action to 0.35.0 to address updated versions (#1142) (by @akshanshjaiswal-atlan in [f458c84](https://github.com/atlanhq/application-sdk/commit/f458c84))
-- use atlan --version flag instead of subcommand (#1146) (by @adityachoudhury-cloud in [7330e6c](https://github.com/atlanhq/application-sdk/commit/7330e6c))
-- suppress single-key secret store log pollution (#1149) (by @Garavitey in [3a5e72b](https://github.com/atlanhq/application-sdk/commit/3a5e72b))
-
-
-
-## v2.8.0 (March 18, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.7.4...v2.8.0
-
-### Features
-
-- native orchestration support with contract toolkit integration (#1115) (by @fyzanshaik-atlan in [63bd8c7](https://github.com/atlanhq/application-sdk/commit/63bd8c7))
-
-
-## v2.7.4 (March 18, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.7.3...v2.7.4
-
-### Features
-
-- add worker deployment versioning support (#1074) (by @anuj-atlan in [8a10fd2](https://github.com/atlanhq/application-sdk/commit/8a10fd2))
-
-
-## v2.7.3 (March 18, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.7.2...v2.7.3
-
-### Features
-
-- centralized SDR path with json.gz format (#1111) (by @EuclidStellar in [41a98db](https://github.com/atlanhq/application-sdk/commit/41a98db))
-
-### Bug Fixes
-
-- pass github_token to trivy-action to avoid rate limit on binary download (#1127) (by @nishantmunjal7 in [3a2b410](https://github.com/atlanhq/application-sdk/commit/3a2b410))
-- replace Snyk with Trivy container scan — bypass broken trivy-action (#1130) (by @nishantmunjal7 in [4ecb9a6](https://github.com/atlanhq/application-sdk/commit/4ecb9a6))
-- disable daft analytics via Dockerfile ENV to avoid Temporal non-determinism (#1131) (by @vishalkatlan in [3bdff48](https://github.com/atlanhq/application-sdk/commit/3bdff48))
-
-
-## v2.7.2 (March 18, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.7.1...v2.7.2
-
-### Bug Fixes
-
-- pre-pull GHCR image before Snyk scan to fix 404 auth failure (#1123) (by @nishantmunjal7 in [f8fa380](https://github.com/atlanhq/application-sdk/commit/f8fa380))
-- replace Snyk with Trivy for container scanning (#1126) (by @nishantmunjal7 in [80f4a3b](https://github.com/atlanhq/application-sdk/commit/80f4a3b))
-
-
-## v2.7.1 (March 18, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.7.0...v2.7.1
-
-### Features
-
-- add app deployment dispatcher job in build workflow (#1121) (by @Lalit3716-atlan in [e5f524c](https://github.com/atlanhq/application-sdk/commit/e5f524c))
-
-### Bug Fixes
-
-- Crash the server if the worker crashes (#1118) (by @SanilK2108 in [0a7b2ad](https://github.com/atlanhq/application-sdk/commit/0a7b2ad))
-
-
-## v2.7.0 (March 18, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.6.2...v2.7.0
-
-### Features
-
-- dual OTLP export and correlation_id propagation for workflow logs (#1102) (by @saig214 in [fd7ae09](https://github.com/atlanhq/application-sdk/commit/fd7ae09))
-
-### Bug Fixes
-
-- normalize attempt logging and guard missing UI assets (BLDX-737 / BLDX-739) (#1108) (by @fyzanshaik-atlan in [81905af](https://github.com/atlanhq/application-sdk/commit/81905af))
-- bump Dapr CLI to 1.17.0 and widen temporalio bound to resolve CVEs (BLDX-744) (#1106) (by @praveenkmr in [3d6343e](https://github.com/atlanhq/application-sdk/commit/3d6343e))
-- align DockerHub image tag format with GHCR ({branch}-{sha7}abcd) (#1101) (by @nishantmunjal7 in [bbc3317](https://github.com/atlanhq/application-sdk/commit/bbc3317))
-
-### Performance
-
-- parallel multi-arch build — cut build time from ~3 min to <1 min (#1103) (by @nishantmunjal7 in [9d30a5a](https://github.com/atlanhq/application-sdk/commit/9d30a5a))
-
-
-## v2.6.2 (March 10, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.6.1...v2.6.2
-
-### Bug Fixes
-
-- enhanced auto_heartbeater to support sync activity functions (#1095) (by @louisnow in [1eb5a1c](https://github.com/atlanhq/application-sdk/commit/1eb5a1c))
-
-
-## v2.6.1 (March 10, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.6.0...v2.6.1
-
-### Bug Fixes
-
-- make release workflow idempotent for safe re-runs (#1090) (by @louisnow in [f4c4eaf](https://github.com/atlanhq/application-sdk/commit/f4c4eaf))
-- catch BaseException to log timeout-driven activity cancellations (#1094) (by @TechyMT in [046c5c4](https://github.com/atlanhq/application-sdk/commit/046c5c4))
-
-
-## v2.6.0 (March 09, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.5.0...v2.6.0
-
-### Features
-
-- reusable build-app.yml workflow for all first-party app repos (#1087) (by @nishantmunjal7 in [0801eeb](https://github.com/atlanhq/application-sdk/commit/0801eeb))
-- replace registries.dockerhub with push_for_sdr in build template (DISTR-213) (#1089) (by @nishantmunjal7 in [25499a2](https://github.com/atlanhq/application-sdk/commit/25499a2))
-- Temporal activities observability via interceptors using logs attributes (#1086) (by @euclidstellar in [9bea6f3](https://github.com/atlanhq/application-sdk/tree/9bea6f3))
-- Temporal failure exception in CH as log attribute of exception (#1063) (by @euclidstellar in [039c27d](https://github.com/atlanhq/application-sdk/tree/039c27d))
-
-
-## v2.5.0 (March 03, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.4.1...v2.5.0
-
-### Features
-
-- add temporal prometheus metrics (#1078) (by @anbarasantr in [6dbf1dd](https://github.com/atlanhq/application-sdk/commit/6dbf1dd))
-
-### Bug Fixes
-
-- make ObjectStore upload/download primitives file-type agnostic (#1056) (by @fyzanshaik-atlan in [ba28569](https://github.com/atlanhq/application-sdk/commit/ba28569d09fa14a01f5ab19dcd7802552b058982))
-
-
-## v2.4.1 (February 24, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.4.0...v2.4.1
-
-### Features
-
-- file upload/download support via FastAPI bindings | PART-255 (#1046) (by @prateek11rai in [326962d](https://github.com/atlanhq/application-sdk/commit/326962d))
-
-
-## v2.4.0 (February 17, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.3.3...v2.4.0
-
-### Features
-
-- add root_path parameter to APIServer.start() for reverse proxy support (#1058) (by @rashi-j in [edc99bc](https://github.com/atlanhq/application-sdk/commit/edc99bc))
-- add /review skill for structured Claude PR reviews (#1059) (by @fyzanshaik-atlan in [65e3903](https://github.com/atlanhq/application-sdk/commit/65e3903))
-
-### Bug Fixes
-
-- restore pandas extra compatibility (#1037) (by @fyzanshaik-atlan in [8425922](https://github.com/atlanhq/application-sdk/commit/8425922))
-- use --append-system-prompt for Claude review skill routing (#1060) (by @fyzanshaik-atlan in [f59f0f4](https://github.com/atlanhq/application-sdk/commit/f59f0f4))
-- add missing allowedTools for /review slash command (#1061) (by @fyzanshaik-atlan in [697f79c](https://github.com/atlanhq/application-sdk/commit/697f79c))
-- Standardized preflight check response format to use per-check success fields with consolidated error messages in failureMessage, removing top-level error field (#1052) (by @chaitanyaatlan in [d2bd860](https://github.com/atlanhq/application-sdk/commit/d2bd860))
-
-
-## v2.3.3 (February 04, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.3.2...v2.3.3
-
-### Improvements
-
-- refactor(segment): enable Segment based on write key presence (#1027) (by @janakiram-g in [d22e457](https://github.com/atlanhq/application-sdk/commit/d22e457))
-
-### Bug Fixes
-
-- improve dependabot config and skip tests for workflow-only PRs (#1026) (by @fyzanshaik-atlan in [3cf3830](https://github.com/atlanhq/application-sdk/commit/3cf3830))
-
-
-## v2.3.2 (February 04, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.3.1...v2.3.2
-
-### Bug Fixes
-
-- update codeowner (#954) (by @OnkarVO7 in [3a29977](https://github.com/atlanhq/application-sdk/commit/3a29977))
-- align daft writer behavior with pandas to prevent data loss (BLDX-305) (#953) (by @fyzanshaik-atlan in [1a73d02](https://github.com/atlanhq/application-sdk/commit/1a73d02))
-- tune dependabot settings to reduce noise (#1008) (by @fyzanshaik-atlan in [50e09ac](https://github.com/atlanhq/application-sdk/commit/50e09ac))
-
-
-## v2.3.1 (January 28, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.3.0...v2.3.1
-
-### Bug Fixes
-
-- add entrypoint wrapper for SIGTERM forward (#950) (by @anuj-atlan in [7c0b517](https://github.com/atlanhq/application-sdk/commit/7c0b517))
-
-
-## v2.3.0 (January 22, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.2.0...v2.3.0
-
-### Features
-
-- split worker / server and support graceful shutdown (#944) (by @SanilK2108 in [a551e8e](https://github.com/atlanhq/application-sdk/commit/a551e8e))
-
-### Bug Fixes
-
-- event loop policy for Windows (#927) (by @sachi-atlan in [9df1513](https://github.com/atlanhq/application-sdk/commit/9df1513))
-
-
-## v2.2.0 (January 14, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.1.1...v2.2.0
-
-### Features
-
-- added Azure specific client authentication (#619) (by @rupali-atlan in [37b2e19](https://github.com/atlanhq/application-sdk/commit/37b2e19))
-- Using Pubsub for message processors (#898) (by @niteesh-atlan in [f87f583](https://github.com/atlanhq/application-sdk/commit/f87f583))
-
-
-## v2.1.1 (January 08, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.1.0...v2.1.1
-
-### Bug Fixes
-
-- daft struct error (#931) (by @OnkarVO7 in [d64e60b](https://github.com/atlanhq/application-sdk/commit/d64e60b))
-- time based state refresh for each activity (#796) (by @abhishekagrawal-atlan in [3563595](https://github.com/atlanhq/application-sdk/commit/3563595))
-
-
-## v2.1.0 (January 08, 2026)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v2.0.0...v2.1.0
-
-### Features
-
-- improving the getting started guide (#929) (by @vaibhavatlan in [e04762b](https://github.com/atlanhq/application-sdk/commit/e04762b))
-- add context manager and close() support to Reader classes (#930) (by @inishchith in [c589342](https://github.com/atlanhq/application-sdk/commit/c589342))
-
-### Bug Fixes
-
-- removed logs to avoid infinite logging (#928) (by @sachi-atlan in [5710532](https://github.com/atlanhq/application-sdk/commit/5710532))
-
-
-## v2.0.0 (December 26, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v1.1.1...v2.0.0
-
-### Bug Fixes
-
-- clean up unnecessary logs (#911) (by @nishantmunjal7 in [d2e2ee7](https://github.com/atlanhq/application-sdk/commit/d2e2ee7))
-
-
-## v1.1.1 (December 17, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v1.1.0...v1.1.1
-
-### Bug Fixes
-
-- pushing logs to atlan-objectstore (#894) (by @Garavitey in [76fec72](https://github.com/atlanhq/application-sdk/commit/76fec72))
-- windows path normalization for prefix download (#895) (by @inishchith in [df99afe](https://github.com/atlanhq/application-sdk/commit/df99afe))
-
-
-## v1.1.0 (December 12, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v1.0.4...v1.1.0
-
-### Features
-
-- Add Atlan Attributes to Temporal Runs (#880) (by @saig214 in [8a85a24](https://github.com/atlanhq/application-sdk/commit/8a85a24))
-
-
-## v1.0.4 (December 11, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v1.0.3...v1.0.4
-
-### Bug Fixes
-
-- add automatic gRPC message size limit handling for large file uploads (#878) (by @SanilK2108 in [4d76838](https://github.com/atlanhq/application-sdk/commit/4d76838))
-
-
-## v1.0.3 (December 09, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v1.0.2...v1.0.3
-
-### Bug Fixes
-
-- handle Azure Blob and GCP response formats in list_files method in objectstore service (#875) (by @hamza-atlan in [19d26a3](https://github.com/atlanhq/application-sdk/commit/19d26a3))
-- error handling on connection failures (#877) (by @sachi-atlan in [8108186](https://github.com/atlanhq/application-sdk/commit/8108186))
-
-
-## v1.0.2 (December 09, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v1.0.1...v1.0.2
-
-### Bug Fixes
-
-- release version bump (#871) (by @inishchith in [0cf4305](https://github.com/atlanhq/application-sdk/commit/0cf4305))
-
-
-## v1.0.1 (December 05, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v1.0.0...v1.0.1
-
-### Features
-
-- Expose accumulated metrics (#813) (by @saig214 in [095a386](https://github.com/atlanhq/application-sdk/commit/095a386))
-
-### Bug Fixes
-
-- breaking changes induced in opentelemetry 1.39.0 release (#834) (by @abhishekagrawal-atlan in [bc6359b](https://github.com/atlanhq/application-sdk/commit/bc6359b))
-
-
-## v1.0.0 (November 21, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc63...v1.0.0
-
-### Features
-
-- GA release
-
-
-## v0.1.1rc64 (November 14, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc63...v0.1.1rc64
-
-### Bug Fixes
-
-- Disable analytics tracking for DAFT (#820) (by @TechyMT in [c421233](https://github.com/atlanhq/application-sdk/commit/c421233))
-
-
-## v0.1.1rc63 (November 12, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc62...v0.1.1rc63
-
-### Features
-
-- handle single key secret stores (#812) (by @nishantmunjal7 in [abf5f6d](https://github.com/atlanhq/application-sdk/commit/abf5f6d))
-- deployment secret single-key (#816) (by @nishantmunjal7 in [c5efd9a](https://github.com/atlanhq/application-sdk/commit/c5efd9a))
-
-
-## v0.1.1rc62 (November 03, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc61...v0.1.1rc62
-
-### Features
-
-- Adding a new event whenever Token refreshes (#802) (by @Garavitey in [2e32ab4](https://github.com/atlanhq/application-sdk/commit/2e32ab4))
-
-
-## v0.1.1rc61 (October 30, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc60...v0.1.1rc61
-
-
-## v0.1.1rc60 (October 29, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc59...v0.1.1rc60
-
-### Features
-
-- Fixing the daft import issue (#803) (by @Garavitey in [0f27353](https://github.com/atlanhq/application-sdk/commit/0f27353))
-
-### Bug Fixes
-
-- bump Dapr cli to v1.16.2, helm security patch (#804) (by @inishchith in [d36a4e7](https://github.com/atlanhq/application-sdk/commit/d36a4e7))
-
-
-## v0.1.1rc59 (October 25, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc58...v0.1.1rc59
-
-### Features
-
-- Adding support to push logs decoupled for workflow (#786) (by @Garavitey in [2b291ff](https://github.com/atlanhq/application-sdk/commit/2b291ff))
-
-
-## v0.1.1rc58 (October 22, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc57...v0.1.1rc58
-
-### Bug Fixes
-
-- Updated lockname to not use APPLICATION_NAME (#797) (by @SanilK2108 in [151b811](https://github.com/atlanhq/application-sdk/commit/151b811))
-
-
-## v0.1.1rc57 (October 22, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc56...v0.1.1rc57
-
-### Bug Fixes
-
-- remove long running local activities (#792) (by @inishchith in [e046c90](https://github.com/atlanhq/application-sdk/commit/e046c90))
-
-
-## v0.1.1rc56 (October 15, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc55...v0.1.1rc56
-
-### Features
-
-- update readme file (#787) (by @junaidrahim in [2ccc631](https://github.com/atlanhq/application-sdk/commit/2ccc631))
-
-### Bug Fixes
-
-- Not logging each metric (#790) (by @TechyMT in [42a8f0f](https://github.com/atlanhq/application-sdk/commit/42a8f0f))
-
-
-## v0.1.1rc55 (October 14, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc54...v0.1.1rc55
-
-### Features
-
-- add connect_args support to DatabaseConfig (#784) (by @inishchith in [f8ad608](https://github.com/atlanhq/application-sdk/commit/f8ad608))
-
-
-## v0.1.1rc54 (October 09, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc53...v0.1.1rc54
-
-### Bug Fixes
-
-- Add file converter to sdk for QI app Json Support (#778) (by @OnkarVO7 in [177aa06](https://github.com/atlanhq/application-sdk/commit/177aa06))
-
-
-## v0.1.1rc52 (October 03, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc51...v0.1.1rc52
-
-### Bug Fixes
-
-- incorrect temporal workflow run-id reported (#750) (by @inishchith in [9e8ce3e](https://github.com/atlanhq/application-sdk/commit/9e8ce3e))
-- resolve race condition in preflight_check activity (#751) (by @inishchith in [d24fe41](https://github.com/atlanhq/application-sdk/commit/d24fe41))
-
-
-## v0.1.1rc51 (October 01, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc50...v0.1.1rc51
-
-### Features
-
-- enable Dapr hot reload and add error resilience to components (#744) (by @inishchith in [064f944](https://github.com/atlanhq/application-sdk/commit/064f944))
-
-### Bug Fixes
-
-- Adjust max file size buffer in ParquetOutput to 75% of DAPR limit (#741) (by @TechyMT in [727abef](https://github.com/atlanhq/application-sdk/commit/727abef))
-
-
-## v0.1.1rc50 (September 29, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc49...v0.1.1rc50
-
-### Features
-
-- bump Dapr version to 1.16.0 (#729) (by @inishchith in [02dab1c](https://github.com/atlanhq/application-sdk/commit/02dab1c))
-
-
-## v0.1.1rc49 (September 29, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc48...v0.1.1rc49
-
-### Bug Fixes
-
-- Make Changelog script use GitHub usernames instead of Git Author Names (#735) (by @drockparashar in [244b53f](https://github.com/atlanhq/application-sdk/commit/244b53f))
-- add env token to generate changelog step (#739) (by @inishchith in [8278e58](https://github.com/atlanhq/application-sdk/commit/8278e58))
-
-
-## v0.1.1rc48 (September 26, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc47...v0.1.1rc48
-
-### Bug Fixes
-
-- Updated constants + Refactor for multidb logic (#736) (by @Abhishek Agrawal in [cd97be3](https://github.com/atlanhq/application-sdk/commit/cd97be3))
-
-## v0.1.1rc47 (September 24, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc46...v0.1.1rc47
-
-### Bug Fixes
-
-- partition columns defaults for daft write_parquet (#728) (by @Nishchith Shetty in [7ed4949](https://github.com/atlanhq/application-sdk/commit/7ed4949))
-- Update ParquetOutput to handle file uploads correctly (#732) (by @Mustafa in [b4b2953](https://github.com/atlanhq/application-sdk/commit/b4b2953))
-- CI build path (#733) (by @Nishchith Shetty in [6d04006](https://github.com/atlanhq/application-sdk/commit/6d04006))
-
-
-
-## v0.1.1rc46 (September 18, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc45...v0.1.1rc46
-
-### Bug Fixes
-
-- Fix semaphore implementation to allow multiple batching without getting into max_concurrent_activities issue (#725) (by @Mustafa in [2a66f13](https://github.com/atlanhq/application-sdk/commit/2a66f13))
-
-## v0.1.1rc45 (September 18, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc44...v0.1.1rc45
-
-### Features
-
-- add MCP (Model Context Protocol) integration to application-sdk (#698) (by @AdvitXAtlan in [a5d496e](https://github.com/atlanhq/application-sdk/commit/a5d496e))
-- fix credentials and extra field information in docs (#724) (by @Nishchith Shetty in [a0808db](https://github.com/atlanhq/application-sdk/commit/a0808db))
-- add minimal API docs for endpoints exposed (#721) (by @Nishchith Shetty in [3301b61](https://github.com/atlanhq/application-sdk/commit/3301b61))
-
-
-
-## v0.1.1rc44 (September 17, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc43...v0.1.1rc44
-
-### Bug Fixes
-
-- memory management issues with readers and writers (#700) (by @Nishchith Shetty in [af77ed9](https://github.com/atlanhq/application-sdk/commit/af77ed9))
-
-## v0.1.1rc43 (September 16, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc42...v0.1.1rc43
-
-### Features
-
-- update configuration documentation with comprehensive constant descriptions and use cases (#646) (by @Nishchith Shetty in [6f91796](https://github.com/atlanhq/application-sdk/commit/6f91796))
-
-### Bug Fixes
-
-- file not found exception across cloud providers, suppress logs in case of upsert (#702) (by @Nishchith Shetty in [0089c5f](https://github.com/atlanhq/application-sdk/commit/0089c5f))
-
-
-
-## v0.1.1rc42 (September 15, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc41...v0.1.1rc42
-
-### Features
-
-- enhance file handling in Input classes (#697) (by @Mustafa in [a792fa6](https://github.com/atlanhq/application-sdk/commit/a792fa6))
-
-## v0.1.1rc41 (September 11, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc40...v0.1.1rc41
-
-### Features
-
-- add support for multidb extraction, enhance aws client via redshift refactor (#706) (by @Abhishek Agrawal in [4441285](https://github.com/atlanhq/application-sdk/commit/4441285))
-- add support for frontend configmap handler and static file serving (#631) (by @Angad Sethi in [13e164a](https://github.com/atlanhq/application-sdk/commit/13e164a))
-
-
-
-## v0.1.1rc40 (September 09, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc39...v0.1.1rc40
-
-### Features
-
-- add retain_local_copy option to upload methods in ObjectStore (#691) (by @Mustafa in [38285f0](https://github.com/atlanhq/application-sdk/commit/38285f0))
-- enhance bugbot rules (#681) (by @AdvitXAtlan in [546d23f](https://github.com/atlanhq/application-sdk/commit/546d23f))
-
-### Bug Fixes
-
-- make sql client use context managers (#699) (by @Nishchith Shetty in [211f31b](https://github.com/atlanhq/application-sdk/commit/211f31b))
-
-## v0.1.1rc39 (September 04, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc38...v0.1.1rc39
-
-### Features
-
-- implement delete file and prefix operations in ObjectStore (#694) (by @Mustafa in [6f71615](https://github.com/atlanhq/application-sdk/commit/6f71615))
-- add Daft configuration constants and update Parquet output handling (by @Mustafa in [68c2593](https://github.com/atlanhq/application-sdk/commit/68c2593))
-
-
-
-## v0.1.1rc38 (September 03, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc37...v0.1.1rc38
-
-## v0.1.1rc37 (September 03, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc36...v0.1.1rc37
-
-### Features
-
-- add file size-based chunking to JsonOutput (#650) (by @Nishchith Shetty in [7e7685b](https://github.com/atlanhq/application-sdk/commit/7e7685b))
-
-
-
-## v0.1.1rc36 (September 01, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc35...v0.1.1rc36
-
-### Features
-
-- Update to pyatlan 8.0.2 to get fix for AsyncWorkflowSearchResponse async iterator (#680) (by @Ernest Hill in [a33bc4c](https://github.com/atlanhq/application-sdk/commit/a33bc4c))
-- implement Redis client with sync/async support and distributed locking (#621) (by @Mustafa in [e384ceb](https://github.com/atlanhq/application-sdk/commit/e384ceb))
-- implement abstract methods in BaseHandler (by @Mustafa in [c7c1937](https://github.com/atlanhq/application-sdk/commit/c7c1937))
-
-## v0.1.1rc35 (August 28, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc34...v0.1.1rc35
-
-### Features
-
-- improve services abstraction (#658) (by @Nishchith Shetty in [f5a4c4e](https://github.com/atlanhq/application-sdk/commit/f5a4c4e))
-
-
-
-## v0.1.1rc34 (August 27, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc33...v0.1.1rc34
-
-### Features
-
-- Generic Client and Handlers for non-SQL connectors with http request methods (allows custom retry transport) (#660) (by @Prateek Rai in [b077a90](https://github.com/atlanhq/application-sdk/commit/b077a90))
-
-## v0.1.1rc33 (August 26, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc32...v0.1.1rc33
-
-
-
-## v0.1.1rc32 (August 20, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc31...v0.1.1rc32
-
-### Bug Fixes
-
-- update app host (#664) (by @Onkar Ravgan in [24d23cb](https://github.com/atlanhq/application-sdk/commit/24d23cb))
-- file references in cursor rules (#662) (by @Nishchith Shetty in [2395ce3](https://github.com/atlanhq/application-sdk/commit/2395ce3))
-- Parquet file output path with None file names (#659) (by @Onkar Ravgan in [8841660](https://github.com/atlanhq/application-sdk/commit/8841660))
-
-## v0.1.1rc31 (August 14, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc30...v0.1.1rc31
-
-### Features
-
-- support for app registration via events (#635) (by @Nishant Munjal in [330b585](https://github.com/atlanhq/application-sdk/commit/330b585))
-
-### Bug Fixes
-
-- error logs related to deployment secrets (#651) (by @Nishchith Shetty in [09f6e5c](https://github.com/atlanhq/application-sdk/commit/09f6e5c))
-
-
-
-## v0.1.1rc30 (August 13, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc29...v0.1.1rc30
-
-### Bug Fixes
-
-- download_files_from_object_store with correct files list (#652) (by @Nishchith Shetty in [e2ed7bd](https://github.com/atlanhq/application-sdk/commit/e2ed7bd))
-
-## v0.1.1rc29 (August 13, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc28...v0.1.1rc29
-
-### Features
-
-- increase DAPR gRPC message limit from 16MB to 100MB (#649) (by @Nishchith Shetty in [ae0d218](https://github.com/atlanhq/application-sdk/commit/ae0d218))
-
-### Bug Fixes
-
-- error logs for eventstore, objectstore and metrics (#647) (by @Nishchith Shetty in [70b71b6](https://github.com/atlanhq/application-sdk/commit/70b71b6))
-
-
-
-## v0.1.1rc28 (August 12, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc27...v0.1.1rc28
-
-### Features
-
-- add pyatlan Client to Application SDK (#642) (by @Ernest Hill in [c00d682](https://github.com/atlanhq/application-sdk/commit/c00d682))
-
-## v0.1.1rc27 (August 12, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc26...v0.1.1rc27
-
-### Bug Fixes
-
-- remove ATLAN_LOCAL_DEVELOPMENT env, infer usage based on components (#641) (by @Nishchith Shetty in [58462e7](https://github.com/atlanhq/application-sdk/commit/58462e7))
-- replace getdaft with daft (#639) (by @Nishchith Shetty in [de79e93](https://github.com/atlanhq/application-sdk/commit/de79e93))
-- cleanup local path post upload to object store (#640) (by @Nishchith Shetty in [4195425](https://github.com/atlanhq/application-sdk/commit/4195425))
-
-
-
-## v0.1.1rc26 (August 07, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc25...v0.1.1rc26
-
-### Features
-
-- add cursor and bugbot rules (#636) (by @Amit Prabhu in [cbbecd9](https://github.com/atlanhq/application-sdk/commit/cbbecd9))
-
-### Bug Fixes
-
-- handle str and dict types in preflight checks (#638) (by @Nishchith Shetty in [57ee9a0](https://github.com/atlanhq/application-sdk/commit/57ee9a0))
-
-## v0.1.1rc25 (August 05, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc24...v0.1.1rc25
-
-### Features
-
-- implement OAuth2 authentication and data transfer for applications (#634) (by @nishantmunjal7 in [e5e70a2](https://github.com/atlanhq/application-sdk/commit/e5e70a2))
-
-
-
-## v0.1.1rc24 (August 01, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc23...v0.1.1rc24
-
-### Features
-
-- Add utility function to fetch include/exclude databases from include-exclude regex (#623) (by @Abhishek Agrawal in [0c6cc62](https://github.com/atlanhq/application-sdk/commit/0c6cc62))
-
-### Bug Fixes
-
-- miner output path (#626) (by @Onkar Ravgan in [cabe7eb](https://github.com/atlanhq/application-sdk/commit/cabe7eb))
-- db name regex pattern (#630) (by @Onkar Ravgan in [bb26992](https://github.com/atlanhq/application-sdk/commit/bb26992))
-
-## v0.1.1rc23 (July 29, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc22...v0.1.1rc23
-
-### Bug Fixes
-
-- marker file being saved at incorrect location (#620) (by @Abhishek Agrawal in [d3de56f](https://github.com/atlanhq/application-sdk/commit/d3de56f))
-- issues with inferring workflow_run_id (#624) (by @Nishchith Shetty in [61e7a4d](https://github.com/atlanhq/application-sdk/commit/61e7a4d))
-
-
-
-## v0.1.1rc22 (July 21, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc21...v0.1.1rc22
-
-### Features
-
-- use object store as state store, path update and fixes (#618) (by @Nishchith Shetty in [d439cb4](https://github.com/atlanhq/application-sdk/commit/d439cb4))
-
-### Bug Fixes
-
-- suppress daft dependency loggers (#611) (by @Nishchith Shetty in [3e379d4](https://github.com/atlanhq/application-sdk/commit/3e379d4))
-
-
-## v0.1.1rc21 (July 10, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc20...v0.1.1rc21
-
-### Features
-
-- enable tests and examples on macOS and windows as part of CI (#606) (by @Nishchith Shetty in [e717fa0](https://github.com/atlanhq/application-sdk/commit/e717fa0))
-
-### Bug Fixes
-
-- multi-database fetch based on include / exclude filter (#610) (by @Abhishek Agrawal in [954584e](https://github.com/atlanhq/application-sdk/commit/954584e))
-- unit tests structure, add missing tests (#609) (by @Nishchith Shetty in [b146004](https://github.com/atlanhq/application-sdk/commit/b146004))
-
-## v0.1.1rc20 (July 02, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc19...v0.1.1rc20
-
-### Bug Fixes
-
-- uvloop not supported for windows, docs (#604) (by @Nishchith Shetty in [bd07e9f](https://github.com/atlanhq/application-sdk/commit/bd07e9f))
-
-
-
-## v0.1.1rc19 (June 26, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc18...v0.1.1rc19
-
-### Features
-
-- Add application-sdk support to write markers during query extraction (#599) (by @Abhishek Agrawal in [1d97e81](https://github.com/atlanhq/application-sdk/commit/1d97e81))
-
-### Bug Fixes
-
-- defaults for fetch_metadata endpoint, simplify handler (#598) (by @Nishchith Shetty in [1c7f0ff](https://github.com/atlanhq/application-sdk/commit/1c7f0ff))
-- switch to debug level for logs outside workflow/activity context (#594) (by @SanilK2108 in [2a56df4](https://github.com/atlanhq/application-sdk/commit/2a56df4))
-
-## v0.1.1rc18 (June 19, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc17...v0.1.1rc18
-
-### Bug Fixes
-
-- setup_workflow method for metadata_extraction (#583) (by @Abhishek Agrawal in [1e00f7e](https://github.com/atlanhq/application-sdk/commit/1e00f7e))
-    - ⚠️ Note : This is a breaking change. Please update your workflows to pass the workflow and activities classes as a tuple.
-
-
-## v0.1.1rc17 (June 18, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc16...v0.1.1rc17
-
-### Features
-
-- observability improvements (#584) (by @SanilK2108 in [cc11cb9](https://github.com/atlanhq/application-sdk/commit/cc11cb9))
-
-## v0.1.1rc16 (June 17, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc15...v0.1.1rc16
-
-### Features
-
-- Improve attribute definitions in yaml templates for SQL transformer (#528) (by @Onkar Ravgan in [be2cbd0](https://github.com/atlanhq/application-sdk/commit/be2cbd0))
-
-### Bug Fixes
-
-- Fetch queries activity in SQLQueryExtractionActivities (#587) (by @Abhishek Agrawal in [708f783](https://github.com/atlanhq/application-sdk/commit/708f783))
-
-
-
-## v0.1.1rc15 (June 16, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc14...v0.1.1rc15
-
-### Features
-
-- add support for event based workflows (#560) (by @SanilK2108 in [27d8a13](https://github.com/atlanhq/application-sdk/commit/27d8a13))
-
-### Bug Fixes
-
-- workflow argument handling in test classes (#582) (by @Mustafa in [01ab925](https://github.com/atlanhq/application-sdk/commit/01ab925))
-
-## v0.1.1rc14 (June 10, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc13...v0.1.1rc14
-
-### Bug Fixes
-
-- dapr limit while file upload (#576) (by @Onkar Ravgan in [32f63d6](https://github.com/atlanhq/application-sdk/commit/32f63d6))
-
-
-
-## v0.1.1rc13 (June 10, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc12...v0.1.1rc13
-
-### Bug Fixes
-
-- update compiled_url_logic (#574) (by @Onkar Ravgan in [c1c6253](https://github.com/atlanhq/application-sdk/commit/c1c6253))
-
-## v0.1.1rc12 (June 05, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc11...v0.1.1rc12
-
-### Bug Fixes
-
-- Pandas read_sql for Redshift adbc connection (#572) (by @Onkar Ravgan in [183d204](https://github.com/atlanhq/application-sdk/commit/183d204))
-
-
-
-## v0.1.1rc11 (June 02, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc10...v0.1.1rc11
-
-### Bug Fixes
-
-- changed application -> server, custom servers in constructor in [16a3f7f](https://github.com/atlanhq/application-sdk/commit/16a3f7f81b7a26400019c76611ec6ee327ea9e1a)
-
-
-## v0.1.1rc10 (May 29, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc9...v0.1.1rc10
-
-### Features
-
-- add observability decorator (#559) (by @Abhishek Agrawal in [1dd4c82](https://github.com/atlanhq/application-sdk/commit/1dd4c82))
-
-
-
-## v0.1.1rc9 (May 28, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc8...v0.1.1rc9
-
-### Features
-
-- add support for sync activity executor (#563) (by @Nishchith Shetty in [fe5f396](https://github.com/atlanhq/application-sdk/commit/fe5f396))
-
-## v0.1.1rc8 (May 28, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc7...v0.1.1rc8
-
-### Features
-
-- Add SQLAlchemy url support (#561) (by @Onkar Ravgan in [67bc050](https://github.com/atlanhq/application-sdk/commit/67bc050))
-
-
-
-## v0.1.1rc7 (May 28, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc6...v0.1.1rc7
-
-### Bug Fixes
-
-- issue with retrieving workflow args (#562) (by @Nishchith Shetty in [1f3f194](https://github.com/atlanhq/application-sdk/commit/1f3f194))
-- Observability (duckDB UI) (#556) (by @Abhishek Agrawal in [d06b52a](https://github.com/atlanhq/application-sdk/commit/d06b52a))
-
-## v0.1.1rc6 (May 20, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc5...v0.1.1rc6
-
-### Features
-
-- Observability changes (metrics, logs, traces) by @abhishekagrawal-atlan + refactoring
-- Enhancements and standardizing of Error Codes by @abhishekagrawal-atlan
-- Transition to Pandas for SQL Querying on Source and Daft for SQL Transformer by @OnkarVO7
-- fix: JsonOutput type checking while writing dataframe by @Hk669
-- feat: enhance workflow activity collection and allow custom output @TechyMT
-- Dependabot changes - version bump
-- improvements to documentation and debugging (#547) (by @inishchith in [49d51f2](https://github.com/atlanhq/application-sdk/commit/49d51f2))
-- update readme (by @AtMrun in [28b74ea](https://github.com/atlanhq/application-sdk/commit/28b74ea))
-- add common setup issues (#542) (by @inishchith in [dd18a31](https://github.com/atlanhq/application-sdk/commit/dd18a31))
-
-
-
-## v0.1.1rc5 (May 13, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc4...v0.1.1rc5
-
-### Bug Fixes
-
-- uv optional dependencies and groups (by @inishchith in [b789965](https://github.com/atlanhq/application-sdk/commit/b789965))
-
-## v0.1.1rc4 (May 13, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc3...v0.1.1rc4
-
-### Features
-
-- migrate to uv, goodbye poetry (#485) (by @Nishchith Shetty in [6f0570f](https://github.com/atlanhq/application-sdk/commit/6f0570f))
-
-
-
-## v0.1.1rc3 (May 13, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc2...v0.1.1rc3
-
-### Features
-
-- Add SQL based transformer mapper (#423) (by @Onkar Ravgan in [459e806](https://github.com/atlanhq/application-sdk/commit/459e806))
-
-### Bug Fixes
-
-- dependabot issues (by @inishchith in [089d4f8](https://github.com/atlanhq/application-sdk/commit/089d4f8))
-- sql transformer diff (#511) (by @Onkar Ravgan in [5641a7a](https://github.com/atlanhq/application-sdk/commit/5641a7a))
-- date datatype in transformed output (by @Onkar Ravgan in [032bbbd](https://github.com/atlanhq/application-sdk/commit/032bbbd))
-
-## v0.1.1rc2 (May 12, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc1...v0.1.1rc2
-
-
-
-## v0.1.1rc1 (May 08, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.1rc0...v0.1.1rc1
-
-### Features
-
-- Improve release flow - Github and PyPi (by @inishchith in [e96c2b7](https://github.com/atlanhq/application-sdk/commit/e96c2b7))
-- fix pipeline (#468) (by @Junaid Rahim in [f6fc5b7](https://github.com/atlanhq/application-sdk/commit/f6fc5b7))
-- basic docs enhancements (#460) (by @Nishchith Shetty in [1983e79](https://github.com/atlanhq/application-sdk/commit/1983e79))
-
-### Bug Fixes
-
-- remove redundant dependency (pylint) (by @Nishchith Shetty in [55d0169](https://github.com/atlanhq/application-sdk/commit/55d0169))
-
-## v0.1.0-rc.1 (May 06, 2025)
-
-Full Changelog: https://github.com/atlanhq/application-sdk/compare/v0.1.0...v0.1.0-rc.1
-
-### Features
-
-- Add passthrough_modules parameter to setup_workflow method by @TechyMT
-
-### Bug Fixes
-
-- CodeQL advanced analysis errors
-- Add note around copyleft license compliance in pull request templates
-- Tests for recent refactor
-
-### Chores
-
-- Bump poetry to 2.1.3
-- Disable krytonite docs upload steps (will be resumed)
-
-### Notes
-
-- We plan evolve our release tagging schemes over the next few days (ideally, a release candidate must be prior to a release)
-
-
-## v0.1.0 (May 05, 2025)
-
-- Initial public release :tada:
-

@@ -5,7 +5,7 @@ This module provides the necessary abstractions (clients) for interacting with v
 ## Core Concepts
 
 1.  **`ClientInterface` (`application_sdk.clients`)**:
-    *   **Purpose:** An abstract base class defining the minimal contract for all clients. It requires implementing an `async def load()` method for connection/setup and provides an optional `async def close()` for cleanup.
+    *   **Purpose:** An abstract base class defining the minimal contract for all clients. It requires implementing `async def load(self, credentials: dict[str, Any] | None = None)` for connection/setup and provides an optional `async def close()` for cleanup. Pass `credentials` alone; an override takes it as its first parameter and, when it is `None`, falls back to the credentials given to the constructor. `AzureClient` takes exactly this. Until v4.0.0, `BaseSQLClient` and `AsyncBaseSQLClient` still require `credentials`, and `BaseClient.load` is still declared `load(self, **kwargs)`, so a `BaseClient` override reads `kwargs.get("credentials")` (the examples below). The signature also carries `*args` and `**kwargs`, which are deprecated and will be removed in v4.0.0; they only keep existing overrides written as `load(self, **kwargs)` type-compatible.
     *   **Lifecycle:** Every client is an async context manager. `async with MyClient() as client:` calls `close()` when the block exits, including on an exception. `__aenter__` does not call `load()`, so call it inside the block with credentials. A subclass that overrides `close()` must call `super().close()`.
     *   **Extensibility:** Any class interacting with an external service should ideally inherit from this interface.
 
@@ -38,6 +38,7 @@ Both SQL client classes are typically **subclassed** for specific database types
     *   **`defaults` (dict[str, Any], optional):** Default URL parameters always appended unless already in the template.
     *   **`connect_args` (dict[str, Any], optional):** Additional connection arguments to be passed directly to SQLAlchemy's `create_engine` or `create_async_engine`. Useful for driver-specific connection parameters that are not part of the connection URL. Defaults to `{}`. For psycopg2, psycopg and MySQLdb, which have no connect timeout of their own, `load()` adds `connect_timeout` (from `ATLAN_SQL_CLIENT_CONNECT_TIMEOUT_SECONDS`) unless `connect_args` or the URL already sets one.
     *   **Connect budget:** `load()` (building the connection string, including any STS `AssumeRole`, plus the first connect) is bounded by `ATLAN_SQL_CLIENT_CONNECT_TIMEOUT_SECONDS` (default 60). Connection-string construction runs off the event loop on both clients, with any STS call's timeouts shrunk to fit the budget. So does `BaseSQLClient`'s first connect, whose driver timeout is capped at the budget left by then. `AsyncBaseSQLClient` awaits its first connect on the loop. On expiry `load()` raises `SqlClientConnectTimeoutError`, a `SourceUnavailableError` (code `SOURCE_UNAVAILABLE_SQL_CLIENT_CONNECT_TIMEOUT`): like the network probe's connect timeout, a hard preflight gate retries it and blocks on it at the final attempt. Credential errors from `load()` (`SqlCredentialsParseError`, `SqlAwsCredentialsError`) are `CredentialError`s, so `except CredentialError` catches them.
+    *   **Missing packages:** a missing `atlan-application-sdk[sql]` extra, a missing driver for the URL's dialect (e.g. `psycopg`), or a dialect name SQLAlchemy has no plugin for makes `load()` raise `SqlClientDependencyMissingError`, a `PreconditionError` (code `PRECONDITION_SQL_CLIENT_DEPENDENCY_MISSING`, audience `APP_OWNER`, not retryable) whose message names the missing module or dialect. Nothing reached the source, so it is not reported as a connect failure.
     *   **`pool_pre_ping` (bool, optional):** Whether SQLAlchemy should test pooled connections for liveness before checkout. Defaults to `True` for backward compatibility; connector subclasses can set this to `False` when a dialect or endpoint has an unsafe ping/close path and the connector performs its own explicit validation query.
     *   **Credentials Note:** The `credentials` dictionary can include an `extra` field (JSON or dict). Lookups for `required` and `parameters` first check `credentials`, then `extra`.
 
@@ -50,7 +51,8 @@ Both SQL client classes are typically **subclassed** for specific database types
 3.  **Executing Queries (`run_query` method):**
     *   Takes a SQL query string, an optional `batch_size` and optional `params`.
     *   Executes the query using the established connection.
-    *   Yields results in batches (lists of dictionaries).
+    *   Yields results in batches (lists of dictionaries), each row keyed by its column name, lower-cased. Both clients key rows the same way, so a source that reports `DATABASE_NAME` still yields `row["database_name"]`, and swapping `sql_client_class` between them does not change the keys. Two columns with the same key (for example `t.name` and `c.name` selected without aliases, or `Id` and `ID`) raise `SqlDuplicateColumnError`, which names them, instead of yielding rows with one value dropped. Alias the columns so each name is distinct.
+    *   **A driver failure raises `SqlPandasResultError` in both clients**, whether it happens on connect, execute or fetch. It is `retryable=True`, with the driver's exception as its `__cause__`: the SDK has not classified it, so the activity's declared retry policy decides. Typed SDK errors (`SqlDuplicateColumnError`, `SqlBindParameterError`, ...) and cancellation pass through unchanged.
     *   **Bind user-supplied values with `params`, don't splice them into the SQL.** Write a `:name` placeholder in the query and pass `params={"name": value}`: the driver receives the value as a bound parameter, so text in it (a quote, a semicolon) cannot change the statement.
 
         ```python
@@ -148,6 +150,9 @@ The `BaseClient` class is typically **subclassed** for specific non-SQL data sou
     *   **`execute_http_get_request()`:** Performs HTTP GET requests with configurable headers, parameters, and authentication.
     *   **`execute_http_post_request()`:** Performs HTTP POST requests with support for various data formats (JSON, form data, files, etc.).
     *   Pass `raise_on_error=True`. A request the source did not answer (network failure, timeout, dropped connection) then raises `HttpClientSourceUnavailableError` (a `SourceUnavailableError`, code `SOURCE_UNAVAILABLE_HTTP_CLIENT`) with the httpx error as `cause`; other errors, such as `httpx.PoolTimeout` (the client's own pool running dry) or an unsupported URL scheme, propagate unchanged, and the return type is `httpx.Response` rather than `httpx.Response | None`. Without it, the helpers log the error and return `None`, and emit a `DeprecationWarning`; the default becomes `True` in v4.0. Either way, any HTTP response, 4xx and 5xx included, is returned for you to check.
+    *   Redirects: both helpers return a 301, 302 or 303 response as is. A GET follows redirects only with `follow_redirects=True`. A POST follows only a 307 or 308, which resend it with its body; it never follows a 301, 302 or 303, which would resend it as a GET without the body.
+    *   Either helper follows a redirect only when it stays on the same host (any port) and does not go from HTTPS down to `http://`. A redirect to another host, or a downgrade, is returned as is and logged as a warning. httpx would otherwise forward every header except `Authorization`, and a 307 or 308 body, to the new target.
+    *   Pass every argument after `url` by keyword. Positional use emits a `DeprecationWarning`, and those parameters become keyword-only in v4.0.
 
 4.  **Closing (`close` method):**
     *   All requests on one client share `http_retry_transport` and its connection pool, so concurrent requests (for example under `asyncio.gather`) do not close each other's connections.
@@ -169,7 +174,10 @@ from application_sdk.clients import BaseClient
 class MyApiClient(BaseClient):
     async def load(self, **kwargs: Any) -> None:
         """Initialize the client with credentials and set up HTTP headers."""
-        credentials = kwargs.get("credentials", {})
+        # Called as load(credentials=...); else use the constructor's credentials.
+        credentials = kwargs.get("credentials")
+        if credentials is None:
+            credentials = self.credentials
 
         # Set up authentication headers
         self.http_headers = {
@@ -218,8 +226,11 @@ For applications requiring advanced retry logic (e.g., status code-based retries
 ```python
 class MyApiClient(BaseClient):
     async def load(self, **kwargs: Any) -> None:
+        credentials = kwargs.get("credentials")
+        if credentials is None:
+            credentials = self.credentials
         # Set up headers
-        self.http_headers = {"Authorization": f"Bearer {kwargs.get('token')}"}
+        self.http_headers = {"Authorization": f"Bearer {credentials.get('token')}"}
 
         # Install httpx-retries: pip install httpx-retries
         import httpx
@@ -265,7 +276,7 @@ from application_sdk.clients import AzureClient, AzureAuthProvider
 
 ## SSL Utilities (`ssl_utils.py`)
 
-`application_sdk.clients.ssl_utils` provides helpers for constructing SSL contexts from PEM certificates stored in a directory:
+`application_sdk.common.ssl_utils` provides helpers for constructing SSL contexts from PEM certificates stored in a directory, and `application_sdk.clients` re-exports the two below. The old module path, `application_sdk.clients.ssl_utils`, still serves every name, but its names other than these two are deprecated and will be removed in v4.0.0:
 
 ```python
 from application_sdk.clients import create_ssl_context_with_custom_certs

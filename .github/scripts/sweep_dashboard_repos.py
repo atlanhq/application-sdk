@@ -64,8 +64,8 @@ import json
 import subprocess
 import sys
 import tempfile
+from collections.abc import Callable
 from pathlib import Path
-from typing import Callable, Optional
 
 BUCKET = "s3://kryptonite-store"
 
@@ -91,7 +91,7 @@ def _run_gh(repo: str) -> tuple:
     return result.returncode, result.stdout, result.stderr
 
 
-def slug_to_repo(slug: str) -> Optional[str]:
+def slug_to_repo(slug: str) -> str | None:
     """``atlanhq_atlan-mysql-app`` -> ``atlanhq/atlan-mysql-app``.
 
     Returns None for anything that does not carry an ``<owner>_<name>`` shape,
@@ -104,7 +104,7 @@ def slug_to_repo(slug: str) -> Optional[str]:
     return f"{owner}/{name}"
 
 
-def load_roster(path: Path) -> Optional[set]:
+def load_roster(path: Path) -> set | None:
     """Read a JSON array of ``owner/repo`` names, or None if it cannot be used.
 
     None (not an empty set) on every failure — missing file, malformed JSON,
@@ -145,7 +145,7 @@ def list_slugs(prefix: str, run: RunFn = _run_aws) -> list:
     )
 
 
-def archived_state(repo: str, gh: GhFn = _run_gh) -> Optional[bool]:
+def archived_state(repo: str, gh: GhFn = _run_gh) -> bool | None:
     """True/False when GitHub answers, None when it cannot be determined.
 
     None is the important case: it must never be treated as archived. A 404 or a
@@ -217,7 +217,7 @@ def sweep(
     gh: GhFn = _run_gh,
     dry_run: bool = False,
     max_fraction: float = DEFAULT_MAX_FRACTION,
-    roster: Optional[set] = None,
+    roster: set | None = None,
 ) -> dict:
     """Remove departed repos' objects from *prefix* and rebuild its manifest.
 
@@ -312,7 +312,7 @@ def sweep(
     }
 
 
-def main(argv: Optional[list] = None) -> int:
+def main(argv: list | None = None) -> int:
     parser = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )

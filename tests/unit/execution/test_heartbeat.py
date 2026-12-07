@@ -292,7 +292,7 @@ class TestAutoHeartbeatLoop:
                 coro.close()
             except Exception:  # noqa: S110, BLE001 — closing dead test-scaffold coroutine; nothing to log
                 pass
-            raise asyncio.TimeoutError()
+            raise TimeoutError()
 
         state = {"n": 0}
 

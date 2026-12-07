@@ -348,7 +348,9 @@ These fields appear on every log entry without any manual binding — use `self.
 > name, so each entry-point's logs are queryable on their own. This is the value
 > the run UI queries a node's logs by. When the workflow input carries no
 > `app_name` (an older, not-yet-regenerated app), it falls back to the process-wide
-> `ATLAN_APPLICATION_NAME` env — i.e. prior behaviour. The per-entry-point value
+> `ATLAN_APPLICATION_NAME` env — i.e. prior behaviour. A log call that passes its
+> own non-empty `app_name` (as a keyword or inside `extra=`) keeps it; the SDK
+> fills in the default only when the call names none. The per-entry-point value
 > is a **log-only** field: metrics (both the `temporal_*` lifecycle families and
 > `record_metric()` custom metrics) and the trace-level `app.name` (OTel
 > Resource) deliberately stay **connector-level**, so for a bundle a metric's or
@@ -721,7 +723,7 @@ Console lines (WARNING and below to stdout, ERROR and above to stderr) are forma
 - The queue holds up to 10,000 lines. When it's full, the **oldest** line is dropped. Drops are counted, and at most once every 30 seconds a line like `console log queue full: dropped N records (total M)` is written once the stream accepts writes again.
 - `logger.error()` / `critical()` called on a thread with no running event loop waits up to 1 second for the queue to drain, which gives the error a chance to reach the console before the call returns. It's a best-effort wait: if stdout or stderr is still stalled after 1 second, the call returns with the line still queued. On the event loop it doesn't wait.
 - At interpreter exit the queue gets up to 2 seconds to drain.
-- `application_sdk.observability.console_sink.flush_console_logs(timeout)` drains on demand, for example in tests that read `capsys`. `console_log_drop_count()` returns the drop total.
+- `application_sdk.observability.console_sink.flush_console_logs(timeout_seconds=...)` drains on demand, for example in tests that read `capsys`. `console_log_drop_count()` returns the drop total.
 
 The OTLP and object-store sinks are unaffected.
 
@@ -823,7 +825,7 @@ ATLAN_ENABLE_OBSERVABILITY_STORE_SINK=true   # default: true
 Batching:
 
 ```bash
-ATLAN_LOG_BATCH_SIZE=100
+ATLAN_LOG_BATCH_SIZE=2000
 ATLAN_LOG_FLUSH_INTERVAL_SECONDS=10
 ```
 
@@ -833,7 +835,7 @@ See [Configuration](../configuration.md#logging) for all observability variables
 
 ### The background flush loop
 
-Every periodic flush (logs, metrics, sizing) and the Segment sender run on one daemon thread, `atlan-observability-loop`, with one event loop. It starts on first use, not at import. At interpreter exit it stops everything within one bound, `ATLAN_OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS` (default 10): each periodic flush makes its final flush, then the Segment sender sends its last batch, and a batch flush already writing is waited for, not cancelled. A process forked after the loop started gets its own loop, with every sink's periodic flush restarted on it. Past the bound the rest is abandoned and the process exits.
+Every periodic flush (logs, metrics, sizing) and the Segment sender run on one daemon thread, `atlan-observability-loop`, with one event loop. It starts on first use, not at import. At interpreter exit it stops everything within one bound, `ATLAN_OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS` (default 10): each periodic flush makes its final flush, then the Segment sender sends its last batch, and a batch flush already writing is waited for, not cancelled. A process forked after the loop started gets its own loop, with every sink's periodic flush restarted on it. Past the bound the rest is abandoned and the process exits. This runs before Python closes its thread pools at exit, so the final batch of a short-lived script (a probe, a notebook, a one-shot CLI) is uploaded too.
 
 The console writer stays a separate thread on purpose. It does blocking writes to stdout and stderr, and on the shared loop a stalled pipe would stall every flush.
 
@@ -841,7 +843,11 @@ The console writer stays a separate thread on purpose. It does blocking writes t
 
 A full batch is written by a background flush task. At most four run per signal at once; while an object-store outage holds them, new records wait in the buffer and the next flush takes them. Shutdown (`AtlanObservability.flush_all()`) waits for in-flight flushes before writing what is left, so the last records before a worker drains are not lost. A failed periodic flush is logged and retried on the next interval.
 
+`logger.error()` and `logger.critical()` also request a log flush. On an event loop the flush runs as a task. On a worker thread with no loop (a sync activity, a `run_in_thread` body) the request goes to the background flush loop and the call returns without waiting for the upload; requests made while one is pending or running join it, so a burst of errors costs one or two uploads, not one per line. A call on the main thread with no event loop running in that thread (a short script) still flushes synchronously, whether or not the background flush loop is running; so does a worker thread once that loop has shut down. To wait until the lines are stored, run `AtlanLoggerAdapter.flush_all()` (for example `asyncio.run(AtlanLoggerAdapter.flush_all())` on a worker thread): it waits for a flush requested this way too, within `ATLAN_OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS`.
+
 An unhandled asyncio exception schedules a flush too, but only one at a time and at most one every 5 seconds, so an exception storm against an unreachable OTLP collector does not pile up flushes or `otlp-log-flush` threads. Only one `otlp-log-flush` thread is alive at a time; a flush that finds an earlier one still exporting waits for it within its own timeout instead of starting another.
+
+`flush_otlp_logs(timeout_seconds=...)` and `flush_console_logs(timeout_seconds=...)` both take their bound in seconds (default 5). The older `flush_otlp_logs(timeout_millis=...)`, also its first positional argument, and `flush_console_logs(timeout=...)` still work until 4.0.0 and raise a `DeprecationWarning`; a positional `flush_otlp_logs(5)` therefore still means 5 milliseconds until then, so pass `timeout_seconds` by keyword.
 
 Segment metrics are bounded twice: at most 10,000 events (`max_queue_size`) wait to be handed to the client's worker loop, and at most 10,000 sit in its queue. Past either cap, new events are dropped and counted (`SegmentClient.dropped_count`), with one warning per overflow episode. A negative `max_queue_size` raises `ValueError`. A flush sends the backlog in `ATLAN_SEGMENT_BATCH_SIZE` chunks. After `close()`, further metrics are dropped.
 

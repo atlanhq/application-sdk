@@ -142,12 +142,13 @@ repos:
         files: ^(docs/.*\.md|application_sdk/.*\.py|\.github/scripts/check_doc_examples\.py)$
         pass_filenames: false
       # The pyright hook above never sees .github/scripts ([tool.pyright]
-      # excludes .github/**); CI's `pyright .github/scripts` job holds them to
-      # .github/scripts/pyright_baseline.json instead. Run the same ratchet here
-      # so a PR finds out before push. It also triggers on pyproject.toml /
-      # uv.lock: adding or dropping a package changes how the scripts' imports
-      # resolve (dropping httpx2 made starlette's TestClient unknown). Locally
-      # without a base SHA, so a same-PR baseline raise is caught only in CI.
+      # excludes .github/**); this hook holds them to
+      # .github/scripts/pyright_baseline.json instead. It also triggers on
+      # pyproject.toml / uv.lock: adding or dropping a package changes how the
+      # scripts' imports resolve (dropping httpx2 made starlette's TestClient
+      # unknown). Locally without a base SHA, so a same-PR baseline raise is
+      # caught only in CI, where `Pre-commit Checks` (codeql.yaml) sets
+      # PYRIGHT_BASELINE_BASE_SHA.
       - id: pyright-scripts-baseline
         name: pyright .github/scripts baseline
         entry: uv run --frozen --extra workflows python .github/scripts/check_pyright_baseline.py
@@ -167,8 +168,9 @@ repos:
       # ruff ANN401 (`typing.Any` in a signature) is not in ruff's `select`:
       # application_sdk/ had ~490 sites when it was enabled. They are held to
       # .github/scripts/ann401_baseline.json, per file, which only shrinks
-      # (FND-4301, docs/standards/coding.md). Locally without a base SHA; CI's
-      # `CI script tests` job also holds the baseline to the base revision's.
+      # (FND-4301, docs/standards/coding.md). Locally without a base SHA; in
+      # CI, `Pre-commit Checks` (codeql.yaml) sets ANN401_BASELINE_BASE_SHA, so
+      # the baseline is also held to the base revision's (FND-5740).
       - id: ann401-baseline
         name: ANN401 (Any in signatures) baseline
         entry: uv run --frozen python .github/scripts/check_ann401_baseline.py
@@ -179,8 +181,9 @@ repos:
       # ruff's `select`: application_sdk/ had 126 over-limit functions when they
       # were enabled. Those functions are named in
       # .github/scripts/complexity_baseline.json, which only shrinks (FND-4266,
-      # docs/standards/ci.md). Locally without a base SHA; CI's `CI script
-      # tests` job also holds the baseline to the base revision's.
+      # docs/standards/ci.md). Locally without a base SHA; in CI, `Pre-commit
+      # Checks` (codeql.yaml) sets COMPLEXITY_BASELINE_BASE_SHA, so the
+      # baseline is also held to the base revision's (FND-5740).
       - id: complexity-baseline
         name: C901 / PLR0915 (function size) baseline
         entry: uv run --frozen python .github/scripts/check_complexity_baseline.py

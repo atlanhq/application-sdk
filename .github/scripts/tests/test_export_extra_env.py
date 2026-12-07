@@ -55,7 +55,7 @@ def test_single_line_values_round_trip():
 def test_multiline_pem_round_trips():
     """The case a KEY=VALUE input cannot express at all."""
     pem = "-----BEGIN PRIVATE KEY-----\nAAAA\nBBBB\n-----END PRIVATE KEY-----"
-    out = render('{"KEY": %s}' % __import__("json").dumps(pem))
+    out = render(json.dumps({"KEY": pem}))
     assert _parse(out)["KEY"] == pem
 
 
@@ -83,7 +83,7 @@ def test_value_cannot_terminate_its_own_block():
     heredoc, everything after it would be interpreted as further assignments.
     """
     hostile = "__EXTRA_ENV_deadbeef__\nINJECTED=yes"
-    out = render('{"A": %s}' % __import__("json").dumps(hostile))
+    out = render(json.dumps({"A": hostile}))
     assert _parse(out) == {"A": hostile}
 
 
@@ -120,14 +120,14 @@ def test_non_object_json_is_rejected():
 )
 def test_invalid_names_are_rejected(bad: str):
     with pytest.raises(ExtraEnvError):
-        render('{%s: "v"}' % __import__("json").dumps(bad))
+        render(json.dumps({bad: "v"}))
 
 
 @pytest.mark.parametrize(
     "good", ["A", "_A", "E2E_HOST", "_", "A1", "SNOWFLAKE_E2E_USER"]
 )
 def test_posix_shaped_names_are_accepted(good: str):
-    assert _parse(render('{%s: "v"}' % __import__("json").dumps(good))) == {good: "v"}
+    assert _parse(render(json.dumps({good: "v"}))) == {good: "v"}
 
 
 def test_structured_values_are_rejected():
@@ -229,7 +229,7 @@ def test_mask_only_emits_no_github_env_lines():
     the env-writing mode carried mask commands, they would be written into the
     env file as garbage instead of reaching the runner.
     """
-    payload = '{"A": "x", "KEY": %s}' % json.dumps(_FAKE_PEM)
+    payload = json.dumps({"A": "x", "KEY": _FAKE_PEM})
     assert "<<" not in render_masks(payload)
     assert "::add-mask::" not in render(payload)
 
@@ -247,7 +247,7 @@ def test_empty_values_are_skipped(empty: str):
     A mask of whitespace would also match every space in the log, so these are
     dropped rather than emitted.
     """
-    assert render_masks('{"MISSING": %s}' % empty) == ""
+    assert render_masks('{"MISSING": ' + empty + "}") == ""
 
 
 def test_empty_payload_masks_nothing():
@@ -258,7 +258,7 @@ def test_empty_payload_masks_nothing():
 def test_blank_lines_inside_a_multiline_value_are_skipped():
     """A pretty-printed or blank-line-separated value must not emit blank masks."""
     value = "first\n\n   \nlast"
-    secrets = _registered_secrets(render_masks('{"K": %s}' % json.dumps(value)))
+    secrets = _registered_secrets(render_masks(json.dumps({"K": value})))
     assert secrets == [value, "first", "last"]
 
 
@@ -270,7 +270,7 @@ def test_indented_lines_are_masked_indented_and_stripped():
     own `TrimEntries` split would have registered, on the versions that have it).
     """
     value = '{\n  "private_key_id": "abc123"\n}'
-    secrets = _registered_secrets(render_masks('{"SA": %s}' % json.dumps(value)))
+    secrets = _registered_secrets(render_masks(json.dumps({"SA": value})))
     assert '  "private_key_id": "abc123"' in secrets
     assert '"private_key_id": "abc123"' in secrets
     assert _redact('  "private_key_id": "abc123"', secrets).strip() == "***"
@@ -283,7 +283,7 @@ def test_multiline_value_is_masked_whole_and_per_line():
     handed log output a line at a time, so the whole-value registration alone
     matches nothing when the value is echoed across several lines.
     """
-    secrets = _registered_secrets(render_masks('{"KEY": %s}' % json.dumps(_FAKE_PEM)))
+    secrets = _registered_secrets(render_masks(json.dumps({"KEY": _FAKE_PEM})))
 
     assert _FAKE_PEM in secrets, "whole value must still be registered"
     for line in _FAKE_PEM.splitlines():
@@ -314,7 +314,7 @@ def test_whole_value_masking_alone_would_not_redact_a_multiline_value(monkeypatc
     lines are emitted here instead of assumed.
     """
     monkeypatch.setattr(export_extra_env, "mask_values", lambda text: [text])
-    secrets = _registered_secrets(render_masks('{"KEY": %s}' % json.dumps(_FAKE_PEM)))
+    secrets = _registered_secrets(render_masks(json.dumps({"KEY": _FAKE_PEM})))
 
     assert secrets == [_FAKE_PEM], "whole-value-only is the scenario under test"
     for line in _FAKE_PEM.splitlines():
@@ -332,7 +332,7 @@ def test_multiline_value_survives_masking_as_a_single_escaped_command():
     An unescaped newline would split one `::add-mask::` into a command plus
     stray log lines — and those stray lines would be the secret, printed.
     """
-    out = render_masks('{"KEY": %s}' % json.dumps(_FAKE_PEM))
+    out = render_masks(json.dumps({"KEY": _FAKE_PEM}))
     first = out.splitlines()[0]
     assert first == "::add-mask::" + _FAKE_PEM.replace("\n", "%0A")
     assert _registered_secrets(out)[0] == _FAKE_PEM
@@ -341,7 +341,7 @@ def test_multiline_value_survives_masking_as_a_single_escaped_command():
 def test_crlf_value_is_masked_per_line():
     """A secret pasted from Windows arrives CRLF; \\r must not split the command."""
     value = "alpha\r\nbeta"
-    out = render_masks('{"K": %s}' % json.dumps(value))
+    out = render_masks(json.dumps({"K": value}))
     assert out.splitlines()[0] == "::add-mask::alpha%0D%0Abeta"
     secrets = _registered_secrets(out)
     assert secrets[0] == value
@@ -385,7 +385,7 @@ def test_separators_python_splits_but_the_runner_does_not_are_left_alone():
     lines, and those short fragments would redact unrelated log text.
     """
     value = "alpha\x0bbeta gamma"
-    secrets = _registered_secrets(render_masks('{"K": %s}' % json.dumps(value)))
+    secrets = _registered_secrets(render_masks(json.dumps({"K": value})))
 
     assert secrets == [value], "no CR/LF present, so there is nothing to split"
     for fragment in ("alpha", "beta", "gamma"):
@@ -395,7 +395,7 @@ def test_separators_python_splits_but_the_runner_does_not_are_left_alone():
 def test_mixed_separators_split_only_at_real_line_breaks():
     """A \\v inside a line travels with that line rather than starting a new one."""
     value = "one\ntwo\x0cthree"
-    secrets = _registered_secrets(render_masks('{"K": %s}' % json.dumps(value)))
+    secrets = _registered_secrets(render_masks(json.dumps({"K": value})))
 
     assert "two\x0cthree" in secrets
     assert "three" not in secrets
@@ -405,7 +405,7 @@ def test_duplicate_mask_candidates_are_emitted_once():
     """A single-line value would otherwise be masked twice (whole == its line)."""
     assert render_masks('{"K": "solo"}') == "::add-mask::solo\n"
     repeated = "same\nsame"
-    assert _registered_secrets(render_masks('{"K": %s}' % json.dumps(repeated))) == [
+    assert _registered_secrets(render_masks(json.dumps({"K": repeated}))) == [
         repeated,
         "same",
     ]
@@ -446,7 +446,7 @@ def test_error_messages_never_contain_the_value():
     """Errors are printed to the log; the value is a credential."""
     secret = "s3cr3t-not-real"
     with pytest.raises(ExtraEnvError) as excinfo:
-        render_masks('{"A-B": %s}' % json.dumps(secret))
+        render_masks(json.dumps({"A-B": secret}))
     assert secret not in str(excinfo.value)
 
 
@@ -455,7 +455,7 @@ def test_error_messages_never_contain_the_value():
 
 def test_env_mode_output_is_unchanged_by_the_mask_refactor():
     """The heredoc contract callers depend on, pinned against the parse split."""
-    payload = '{"E2E_HOST": "db.invalid", "KEY": %s}' % json.dumps(_FAKE_PEM)
+    payload = json.dumps({"E2E_HOST": "db.invalid", "KEY": _FAKE_PEM})
     out = render(payload)
     assert _parse(out) == {"E2E_HOST": "db.invalid", "KEY": _FAKE_PEM}
     assert out.endswith("\n")
@@ -475,7 +475,7 @@ def _run(*args: str) -> subprocess.CompletedProcess[str]:
 
 
 def test_cli_mask_only_flag_selects_mask_output():
-    payload = '{"KEY": %s}' % json.dumps(_FAKE_PEM)
+    payload = json.dumps({"KEY": _FAKE_PEM})
     masks = _run("--json", payload, "--mask-only")
     assert masks.returncode == 0
     assert _registered_secrets(masks.stdout)[0] == _FAKE_PEM
@@ -501,7 +501,7 @@ def test_render_still_accepts_a_reserved_name():
 
 
 def test_cli_without_the_flag_still_writes_env_lines_only():
-    payload = '{"KEY": %s}' % json.dumps(_FAKE_PEM)
+    payload = json.dumps({"KEY": _FAKE_PEM})
     env = _run("--json", payload)
     assert env.returncode == 0
     assert "::add-mask::" not in env.stdout
@@ -593,11 +593,6 @@ _CALL_SITE_SUFFIXES = ("*.y*ml", "*.sh", "*.py")
 # and the file is audited like any other caller.
 _PROSE_ONLY_FILES = {
     ".github/workflows/scripts-tests.yaml",
-    # FND-31. Names this script in a comment only, pointing at it as the
-    # explanation for why its own tenant-resolution step is two passes. It never
-    # invokes it. The "no live mention" assertion below is what keeps that true:
-    # if it ever starts invoking the script, it stops being excluded.
-    ".github/workflows/e2e-tenant-install.yaml",
 }
 
 # The script and its own tests are the implementation, not callers of it. Both
@@ -911,20 +906,27 @@ def test_the_suite_runs_on_every_file_these_guards_read():
     suite, and it fails on the change that would blind it.
     """
     workflow = _REPO_ROOT / ".github" / "workflows" / "scripts-tests.yaml"
-    parsed = yaml.safe_load(workflow.read_text())
+    # Since FND-5739 sdk-gate.yaml calls the suite; its trigger is the gate's.
+    gate = yaml.safe_load(
+        (_REPO_ROOT / ".github" / "workflows" / "sdk-gate.yaml").read_text()
+    )
     # YAML 1.1 resolves a bare `on` key to the boolean True, so it is not
     # reachable under the string "on" that the file appears to spell.
-    on_block = parsed["on"] if "on" in parsed else parsed[True]
+    on_block = gate["on"] if "on" in gate else gate[True]
 
     assert "pull_request" in on_block, "the suite must run on pull_request"
     triggers = on_block["pull_request"] or {}
     for key in ("paths", "paths-ignore"):
         assert key not in triggers, (
-            f"scripts-tests.yaml declares `{key}`, so this suite no longer runs "
+            f"sdk-gate.yaml declares `{key}`, so this suite no longer runs "
             "on every PR. The call-site guards read YAML outside "
             ".github/scripts/ and would stop firing on the very edits they "
-            "exist to catch. See the header comment in that workflow."
+            "exist to catch. See the header comment in scripts-tests.yaml."
         )
+    # The call itself must not wait on the gate's path-based change detection.
+    caller = gate["jobs"]["scripts-tests"]
+    assert caller["uses"] == "./.github/workflows/scripts-tests.yaml"
+    assert "needs" not in caller and "changes" not in str(caller.get("if", ""))
 
     # And the suite it runs is the one this file lives in.
     assert "pytest .github/scripts/tests" in workflow.read_text()

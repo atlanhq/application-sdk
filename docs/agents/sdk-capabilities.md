@@ -17,30 +17,30 @@ do-not-edit:   re-run the skill instead of hand-editing
 
 | Subpackage | Purpose | Exports |
 |---|---|---|
-| `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 85 |
-| `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 58 |
-| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 239 |
+| `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 75 |
+| `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 60 |
+| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 250 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
-| `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 72 |
+| `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
 | `application_sdk.dev` | Local-iteration helpers — embedded Dapr and Temporal daemons managed by the SDK, no host install needed | 11 |
 | `application_sdk.discovery` | Dynamic App and Handler loading from "module.path:ClassName" strings at container startup | 5 |
-| `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 85 |
+| `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 87 |
 | `application_sdk.execution` | Task/workflow execution — retry, heartbeat, sandbox, AppWorker, Temporal client | 69 |
 | `application_sdk.handler` | HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service factory | 127 |
-| `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 55 |
+| `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 57 |
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
 | `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 155 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
-| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 143 |
+| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
-| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 517 |
+| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 520 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
-| `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 95 |
+| `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 96 |
 
 ## Subpackage Details
 
@@ -272,7 +272,7 @@ Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPol
 - **Import:** `from application_sdk.app.base_errors import UpstreamObjectStoreNotConfiguredError`
 - **Signature:** `class UpstreamObjectStoreNotConfiguredError(*, ...)`
 - **Summary:** ENABLE_ATLAN_UPLOAD is on, but the upstream object store did not resolve.
-- **Defined in:** `application_sdk/app/base_errors.py`
+- **Defined in:** `application_sdk/_context_errors.py`
 
 #### `AppAlreadyRegisteredError` (deprecated)
 
@@ -369,69 +369,6 @@ Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPol
 
 ### Functions
 
-#### `_apply_app_registration`
-
-- **Import:** `from application_sdk.app.base import _apply_app_registration`
-- **Signature:** `_apply_app_registration(cls: type[App], ...)`
-- **Summary:** Register an App class with the AppRegistry.
-- **Defined in:** `application_sdk/app/_ep_registration.py`
-
-#### `_create_task_activity_wrapper`
-
-- **Import:** `from application_sdk.app.base import _create_task_activity_wrapper`
-- **Signature:** `_create_task_activity_wrapper(app_name: str, *, ...)`
-- **Summary:** Create a wrapper that executes a task as a Temporal activity.
-- **Defined in:** `application_sdk/app/base.py`
-
-#### `_pascal_to_kebab`
-
-- **Import:** `from application_sdk.app.base import _pascal_to_kebab`
-- **Signature:** `_pascal_to_kebab(name: str) -> str`
-- **Summary:** Convert PascalCase to kebab-case.
-- **Defined in:** `application_sdk/app/base.py`
-
-#### `_register_tasks`
-
-- **Import:** `from application_sdk.app.base import _register_tasks`
-- **Signature:** `_register_tasks(cls: type, app_name: str)`
-- **Summary:** Register all @task decorated methods for an App class.
-- **Defined in:** `application_sdk/app/_ep_registration.py`
-
-#### `_safe_log`
-
-- **Import:** `from application_sdk.app.base import _safe_log`
-- **Signature:** `_safe_log(level: str, message: str, **attrs: object) -> None`
-- **Summary:** Log using Temporal's workflow logger.
-- **Defined in:** `application_sdk/app/base.py`
-
-#### `_safe_now`
-
-- **Import:** `from application_sdk.app.base import _safe_now`
-- **Signature:** `_safe_now() -> datetime`
-- **Summary:** Get current time (deterministic for Temporal replay).
-- **Defined in:** `application_sdk/app/base.py`
-
-#### `_safe_uuid`
-
-- **Import:** `from application_sdk.app.base import _safe_uuid`
-- **Signature:** `_safe_uuid() -> UUID`
-- **Summary:** Generate UUID (deterministic for Temporal replay).
-- **Defined in:** `application_sdk/app/base.py`
-
-#### `_scan_entrypoints`
-
-- **Import:** `from application_sdk.app.base import _scan_entrypoints`
-- **Signature:** `_scan_entrypoints(cls: type)`
-- **Summary:** Scan a class for @entrypoint-decorated methods.
-- **Defined in:** `application_sdk/app/_ep_registration.py`
-
-#### `_wrap_instance_tasks`
-
-- **Import:** `from application_sdk.app.base import _wrap_instance_tasks`
-- **Signature:** `_wrap_instance_tasks(app_instance: Any, context_data: dict[str, Any]) -> None`
-- **Summary:** Wrap @task methods on an instance to execute as Temporal activities.
-- **Defined in:** `application_sdk/app/base.py`
-
 #### `build_workflow_type_index`
 
 - **Import:** `from application_sdk.app.entrypoint import build_workflow_type_index`
@@ -454,13 +391,6 @@ Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPol
 - **Signature:** `entrypoint_module_segment(name: str)`
 - **Summary:** Convert a kebab-case entry-point name to its Python module segment.
 - **Defined in:** `application_sdk/app/entrypoint.py`
-
-#### `generate_workflow_class`
-
-- **Import:** `from application_sdk.app.base import generate_workflow_class`
-- **Signature:** `generate_workflow_class(app_cls: type[App], ep: EntryPointMetadata, workflow_name: str | None = None) -> type`
-- **Summary:** Generate a Temporal workflow class for one entry point.
-- **Defined in:** `application_sdk/app/base.py`
 
 #### `get_activity_name`
 
@@ -518,6 +448,14 @@ Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPol
 - **Summary:** Convert a Temporal workflow type into its generated-class name segment.
 - **Defined in:** `application_sdk/app/entrypoint.py`
 
+#### `generate_workflow_class` (deprecated)
+
+- **Deprecated:** generate_workflow_class is deprecated; use create_worker (application_sdk.execution), which builds every App's workflow classes, instead of calling it from an app. Will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.app.base import generate_workflow_class`
+- **Signature:** `generate_workflow_class(app_cls: type[App], ep: EntryPointMetadata, workflow_name: str | None = None)`
+- **Summary:** Generate a Temporal workflow class for one entry point.
+- **Defined in:** `application_sdk/execution/_temporal/app_workflow.py`
+
 #### `get_correlation_context` (deprecated)
 
 - **Deprecated:** get_correlation_context is deprecated; use application_sdk.observability.correlation.get_correlation_context — it was only ever re-exported here as a side effect of an import. Will be removed in v4.0.0. Do not use in new code.
@@ -527,20 +465,6 @@ Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPol
 - **Defined in:** `application_sdk/observability/correlation.py`
 
 ### Constants and Enums
-
-#### `_app_state`
-
-- **Import:** `from application_sdk.app.base import _app_state`
-- **Signature:** `_app_state: dict[tuple[str, str], dict[str, Any]]`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/app/base.py`
-
-#### `_app_state_lock`
-
-- **Import:** `from application_sdk.app.base import _app_state_lock`
-- **Signature:** `_app_state_lock`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/app/base.py`
 
 #### `HEARTBEAT_TIMEOUT_ENV`
 
@@ -669,6 +593,13 @@ Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPol
 - **Signature:** `get_all_versions`
 - **Summary:** Deprecated alias, served with a warning.
 
+#### `get_execution_context` (deprecated)
+
+- **Deprecated:** get_execution_context is deprecated; use application_sdk.observability.context.get_execution_context — it was only ever re-exported here as a side effect of an import. Will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.app.context import get_execution_context`
+- **Signature:** `get_execution_context`
+- **Summary:** Deprecated alias, served with a warning.
+
 #### `TASK_NOT_FOUND` (deprecated)
 
 - **Deprecated:** TASK_NOT_FOUND is deprecated; use the code ClassVar of a typed application_sdk.errors.AppError subclass — AAF-* codes are a second error vocabulary beside code. Will be removed in v4.0.0. Do not use in new code.
@@ -752,7 +683,7 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 
 - **Import:** `from application_sdk.clients import BaseClient`
 - **Also importable from:** `application_sdk.clients.base`
-- **Signature:** `class BaseClient(credentials: dict[str, Any] = {}, http_headers: HeaderTypes = {})`
+- **Signature:** `class BaseClient(credentials: dict[str, Any] | None = None, http_headers: HeaderTypes | None = None)`
 - **Summary:** Base client for non-SQL based applications.
 - **Defined in:** `application_sdk/clients/base.py`
 
@@ -870,6 +801,13 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 - **Summary:** The SQL client failed to connect for a reason the classifier does not know.
 - **Defined in:** `application_sdk/clients/sql_errors.py`
 
+#### `SqlClientDependencyMissingError`
+
+- **Import:** `from application_sdk.clients.sql_errors import SqlClientDependencyMissingError`
+- **Signature:** `class SqlClientDependencyMissingError(*, ...)`
+- **Summary:** The SQL client cannot load SQLAlchemy, the database driver, or the dialect.
+- **Defined in:** `application_sdk/clients/sql_errors.py`
+
 #### `SqlClientSourceUnavailableError`
 
 - **Import:** `from application_sdk.clients.sql_errors import SqlClientSourceUnavailableError`
@@ -882,6 +820,13 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 - **Import:** `from application_sdk.clients.sql_errors import SqlCredentialsParseError`
 - **Signature:** `class SqlCredentialsParseError(*, ...)`
 - **Summary:** SQL credentials could not be parsed or are missing required fields.
+- **Defined in:** `application_sdk/clients/sql_errors.py`
+
+#### `SqlDuplicateColumnError`
+
+- **Import:** `from application_sdk.clients.sql_errors import SqlDuplicateColumnError`
+- **Signature:** `class SqlDuplicateColumnError(*, ...)`
+- **Summary:** A ``run_query`` result names two of its columns the same.
 - **Defined in:** `application_sdk/clients/sql_errors.py`
 
 #### `SqlPandasResultError`
@@ -1029,34 +974,6 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 - **Summary:** Create an SSL context that includes both default system certificates and custom certificates.
 - **Defined in:** `application_sdk/common/ssl_utils.py`
 
-#### `get_certificate_files`
-
-- **Import:** `from application_sdk.clients.ssl_utils import get_certificate_files`
-- **Signature:** `get_certificate_files(cert_dir: str)`
-- **Summary:** Get all certificate files from a directory.
-- **Defined in:** `application_sdk/common/ssl_utils.py`
-
-#### `get_custom_ca_cert_bytes`
-
-- **Import:** `from application_sdk.clients.ssl_utils import get_custom_ca_cert_bytes`
-- **Signature:** `get_custom_ca_cert_bytes()`
-- **Summary:** Get CA certificate bytes combining default system certificates AND custom certificates.
-- **Defined in:** `application_sdk/common/ssl_utils.py`
-
-#### `get_logger`
-
-- **Import:** `from application_sdk.clients.ssl_utils import get_logger`
-- **Signature:** `get_logger(name: str | None = None)`
-- **Summary:** The SDK logger for ``name``, or a stdlib logger on an api-only install.
-- **Defined in:** `application_sdk/_logging.py`
-
-#### `get_ssl_cert_dir`
-
-- **Import:** `from application_sdk.clients.ssl_utils import get_ssl_cert_dir`
-- **Signature:** `get_ssl_cert_dir()`
-- **Summary:** Get the SSL certificate directory from configuration.
-- **Defined in:** `application_sdk/common/ssl_utils.py`
-
 #### `get_ssl_context`
 
 - **Import:** `from application_sdk.clients import get_ssl_context`
@@ -1079,6 +996,38 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 - **Summary:** Wire :func:`attach_tolerant_text_decoder` into a SQLAlchemy engine.
 - **Defined in:** `application_sdk/clients/sql_typecasters.py`
 
+#### `get_certificate_files` (deprecated)
+
+- **Deprecated:** get_certificate_files is deprecated; use application_sdk.common.ssl_utils.get_certificate_files. Will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.clients.ssl_utils import get_certificate_files`
+- **Signature:** `get_certificate_files(cert_dir: str)`
+- **Summary:** Get all certificate files from a directory.
+- **Defined in:** `application_sdk/common/ssl_utils.py`
+
+#### `get_custom_ca_cert_bytes` (deprecated)
+
+- **Deprecated:** get_custom_ca_cert_bytes is deprecated; use application_sdk.common.ssl_utils.get_custom_ca_cert_bytes. Will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.clients.ssl_utils import get_custom_ca_cert_bytes`
+- **Signature:** `get_custom_ca_cert_bytes()`
+- **Summary:** Get CA certificate bytes combining default system certificates AND custom certificates.
+- **Defined in:** `application_sdk/common/ssl_utils.py`
+
+#### `get_logger` (deprecated)
+
+- **Deprecated:** get_logger is deprecated; use application_sdk.common.logger.get_logger — this module only imported it. Will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.clients.ssl_utils import get_logger`
+- **Signature:** `get_logger(name: str | None = None)`
+- **Summary:** The SDK logger for ``name``, or a stdlib logger on an api-only install.
+- **Defined in:** `application_sdk/_logging.py`
+
+#### `get_ssl_cert_dir` (deprecated)
+
+- **Deprecated:** get_ssl_cert_dir is deprecated; use application_sdk.common.ssl_utils.get_ssl_cert_dir. Will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.clients.ssl_utils import get_ssl_cert_dir`
+- **Signature:** `get_ssl_cert_dir()`
+- **Summary:** Get the SSL certificate directory from configuration.
+- **Defined in:** `application_sdk/common/ssl_utils.py`
+
 ### Constants and Enums
 
 #### `AZURE_MANAGEMENT_API_ENDPOINT`
@@ -1088,20 +1037,6 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/clients/azure/__init__.py`
 
-#### `CERT_FILE_EXTENSIONS`
-
-- **Import:** `from application_sdk.clients.ssl_utils import CERT_FILE_EXTENSIONS`
-- **Signature:** `CERT_FILE_EXTENSIONS`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/common/ssl_utils.py`
-
-#### `logger`
-
-- **Import:** `from application_sdk.clients.ssl_utils import logger`
-- **Signature:** `logger`
-- **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/common/ssl_utils.py`
-
 #### `SqlBindValue`
 
 - **Import:** `from application_sdk.clients.sql import SqlBindValue`
@@ -1109,11 +1044,28 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 - **Summary:** A value ``run_query`` can bind to a ``:name`` placeholder: a scalar every DB-API driver accepts.
 - **Defined in:** `application_sdk/clients/sql.py`
 
-#### `SSL_CERT_DIR`
+#### `CERT_FILE_EXTENSIONS` (deprecated)
 
+- **Deprecated:** CERT_FILE_EXTENSIONS is deprecated; use application_sdk.common.ssl_utils.CERT_FILE_EXTENSIONS. Will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.clients.ssl_utils import CERT_FILE_EXTENSIONS`
+- **Signature:** `CERT_FILE_EXTENSIONS`
+- **Summary:** Deprecated alias, served with a warning.
+- **Defined in:** `application_sdk/common/ssl_utils.py`
+
+#### `logger` (deprecated)
+
+- **Deprecated:** logger is deprecated; use a logger of your own from application_sdk.common.logger.get_logger — it is application_sdk.common.ssl_utils's own logger. Will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.clients.ssl_utils import logger`
+- **Signature:** `logger`
+- **Summary:** Deprecated alias, served with a warning.
+- **Defined in:** `application_sdk/common/ssl_utils.py`
+
+#### `SSL_CERT_DIR` (deprecated)
+
+- **Deprecated:** SSL_CERT_DIR is deprecated; use application_sdk.common.ssl_utils.SSL_CERT_DIR. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.clients.ssl_utils import SSL_CERT_DIR`
 - **Signature:** `SSL_CERT_DIR`
-- **Summary:** _(no docstring)_
+- **Summary:** Deprecated alias, served with a warning.
 - **Defined in:** `application_sdk/common/ssl_utils.py`
 
 ## `application_sdk.common`
@@ -1341,6 +1293,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Summary:** The result side of a DuckDB connection: what ``execute`` hands back.
 - **Defined in:** `application_sdk/common/incremental/storage/duckdb_utils.py`
 
+#### `DuplicateSqlQueryKeyError`
+
+- **Import:** `from application_sdk.common.sql_filters_errors import DuplicateSqlQueryKeyError`
+- **Signature:** `class DuplicateSqlQueryKeyError(*, ...)`
+- **Summary:** Two ``.sql`` files under one ``read_sql_files`` directory map to one key.
+- **Defined in:** `application_sdk/common/sql_filters_errors.py`
+
 #### `EntityDecorations`
 
 - **Import:** `from application_sdk.common.entity_envelope import EntityDecorations`
@@ -1425,6 +1384,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `class InvalidSqlFilterValueError(*, ...)`
 - **Summary:** A filter value was refused before SQL substitution on a raw-dict path.
 - **Defined in:** `application_sdk/common/sql_filters_errors.py`
+
+#### `InvalidWorkflowIdError`
+
+- **Import:** `from application_sdk.common.errors import InvalidWorkflowIdError`
+- **Signature:** `class InvalidWorkflowIdError(*, ...)`
+- **Summary:** A caller-supplied workflow ID is not a string, or has a ``.``/``..`` segment.
+- **Defined in:** `application_sdk/common/errors.py`
 
 #### `IOError`
 
@@ -1525,6 +1491,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `class OrchestratorError`
 - **Summary:** Orchestrator error codes.
 - **Defined in:** `application_sdk/common/error_codes.py`
+
+#### `OtherPublishedWorkflows`
+
+- **Import:** `from application_sdk.common.published_workflows import OtherPublishedWorkflows`
+- **Signature:** `class OtherPublishedWorkflows(slugs: tuple[str, ...)`
+- **Summary:** What the walk of the workflow list found.
+- **Defined in:** `application_sdk/common/published_workflows.py`
 
 #### `PathEmptyError`
 
@@ -1660,6 +1633,27 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Summary:** Workflow error codes.
 - **Defined in:** `application_sdk/common/error_codes.py`
 
+#### `WorkflowListContractError`
+
+- **Import:** `from application_sdk.common.published_workflows import WorkflowListContractError`
+- **Signature:** `class WorkflowListContractError(*, ...)`
+- **Summary:** The automation engine answered, but not in a form the walk can trust.
+- **Defined in:** `application_sdk/common/published_workflows.py`
+
+#### `WorkflowListInputError`
+
+- **Import:** `from application_sdk.common.published_workflows import WorkflowListInputError`
+- **Signature:** `class WorkflowListInputError(*, ...)`
+- **Summary:** The caller passed an empty connection, app name or slug to exclude.
+- **Defined in:** `application_sdk/common/published_workflows.py`
+
+#### `WorkflowListUnavailableError`
+
+- **Import:** `from application_sdk.common.published_workflows import WorkflowListUnavailableError`
+- **Signature:** `class WorkflowListUnavailableError(*, ...)`
+- **Summary:** The automation engine did not serve a page, after retries.
+- **Defined in:** `application_sdk/common/published_workflows.py`
+
 #### `WorkflowMetadata`
 
 - **Import:** `from application_sdk.common.incremental.models import WorkflowMetadata`
@@ -1787,6 +1781,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Summary:** Read the marker left by earlier containers in this pod, then leave one for
 - **Defined in:** `application_sdk/common/restart_marker.py`
 
+#### `classify_disk_full_oserror`
+
+- **Import:** `from application_sdk.common.atomic import classify_disk_full_oserror`
+- **Signature:** `classify_disk_full_oserror(exc: BaseException) -> DiskFullError | None`
+- **Summary:** Return a typed error for a disk-full local-write ``OSError`` that escaped a task.
+- **Defined in:** `application_sdk/common/atomic.py`
+
 #### `classify_unwritable_oserror`
 
 - **Import:** `from application_sdk.common.atomic import classify_unwritable_oserror`
@@ -1903,9 +1904,9 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 #### `download_file_from_upload_response`
 
 - **Import:** `from application_sdk.common.utils import download_file_from_upload_response`
-- **Signature:** `download_file_from_upload_response(response: dict | str | BaseModel) -> str`
+- **Signature:** `download_file_from_upload_response(response: dict | str | BaseModel)`
 - **Summary:** Download a file that was uploaded via the /file endpoint.
-- **Defined in:** `application_sdk/common/utils.py`
+- **Defined in:** `application_sdk/credentials/utils.py`
 
 #### `download_marker_from_s3`
 
@@ -2153,6 +2154,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Summary:** Within the block, interrupt *conn*'s query if this ``run_in_thread`` call is abandoned.
 - **Defined in:** `application_sdk/common/incremental/storage/duckdb_utils.py`
 
+#### `is_sdr_worker`
+
+- **Import:** `from application_sdk.common.atomic import is_sdr_worker`
+- **Signature:** `is_sdr_worker() -> bool`
+- **Summary:** Whether this worker is a Self-Deployed Runtime agent: the secret store,
+- **Defined in:** `application_sdk/common/atomic.py`
+
 #### `iter_scope_table_qns`
 
 - **Import:** `from application_sdk.common.incremental.state.table_scope import iter_scope_table_qns`
@@ -2217,6 +2225,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Summary:** Fallback serialiser for orjson — covers types it doesn't handle natively.
 - **Defined in:** `application_sdk/common/asset_serialization.py`
 
+#### `other_published_workflows`
+
+- **Import:** `from application_sdk.common.published_workflows import other_published_workflows`
+- **Signature:** `other_published_workflows(connection_qualified_name: str, *, ...)`
+- **Summary:** Find published workflows of ``ae_app_name`` on the connection.
+- **Defined in:** `application_sdk/common/published_workflows.py`
+
 #### `parse_filter_input`
 
 - **Import:** `from application_sdk.common.sql_filters import parse_filter_input`
@@ -2262,6 +2277,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `process_marker_timestamp(marker: str, prepone_enabled: bool = False, prepone_hours: float = 0)`
 - **Summary:** Process and optionally prepone a marker timestamp.
 - **Defined in:** `application_sdk/common/incremental/marker.py`
+
+#### `raw_record_bytes`
+
+- **Import:** `from application_sdk.common.asset_serialization import raw_record_bytes`
+- **Signature:** `raw_record_bytes(record: dict[str, Any]) -> bytes`
+- **Summary:** Encode one source record as a raw-JSONL line, newline included.
+- **Defined in:** `application_sdk/common/asset_serialization.py`
 
 #### `read_sql_files`
 
@@ -2368,6 +2390,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `validate_filter_regex_syntax(v: Any) -> Any`
 - **Summary:** Reject filter patterns that no regex dialect can compile.
 - **Defined in:** `application_sdk/common/sql_filters.py`
+
+#### `validate_workflow_id`
+
+- **Import:** `from application_sdk.common.dispatch import validate_workflow_id`
+- **Signature:** `validate_workflow_id(workflow_id: object) -> str`
+- **Summary:** Return *workflow_id* if it is safe to compose into a run's paths.
+- **Defined in:** `application_sdk/common/dispatch.py`
 
 #### `wait_for_pod_to_get_replaced`
 
@@ -2476,7 +2505,7 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 
 - **Deprecated:** download_current_state is deprecated; use CurrentStateStore.probe() to learn whether state exists, and CurrentStateStore.materialize() into a run-scoped directory only when its files are needed — will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.common.incremental.state.state_reader import download_current_state`
-- **Signature:** `download_current_state(connection_qualified_name: str, application_name: str = '') -> Tuple[Path, str, bool, int]`
+- **Signature:** `download_current_state(connection_qualified_name: str, application_name: str = '') -> tuple[Path, str, bool, int]`
 - **Summary:** Download the committed current-state snapshot to the connection's fixed directory.
 - **Defined in:** `application_sdk/common/incremental/state/state_reader.py`
 
@@ -4507,7 +4536,7 @@ Typed Pydantic Input/Output base classes, payload safety, storage and type helpe
 - **Import:** `from application_sdk.contracts import BoundedDict`
 - **Also importable from:** `application_sdk.contracts.types`
 - **Signature:** `BoundedDict`
-- **Summary:** Bounded dict type. Use: Annotated[dict[K, V], MaxItems(N)]
+- **Summary:** A dict bounded at 1000 entries: ``BoundedDict[str, int]``.
 - **Defined in:** `application_sdk/contracts/types.py`
 
 #### `BoundedList`
@@ -4515,7 +4544,7 @@ Typed Pydantic Input/Output base classes, payload safety, storage and type helpe
 - **Import:** `from application_sdk.contracts import BoundedList`
 - **Also importable from:** `application_sdk.contracts.types`
 - **Signature:** `BoundedList`
-- **Summary:** Bounded list type. Use: Annotated[list[T], MaxItems(N)]
+- **Summary:** A list bounded at 1000 items: ``BoundedList[str]``.
 - **Defined in:** `application_sdk/contracts/types.py`
 
 #### `CONNECTION_QN_MIN_SEGMENTS`
@@ -4524,6 +4553,14 @@ Typed Pydantic Input/Output base classes, payload safety, storage and type helpe
 - **Also importable from:** `application_sdk.contracts.types`
 - **Signature:** `CONNECTION_QN_MIN_SEGMENTS`
 - **Summary:** Segments in the shortest addressable connection QN: ``default/<connector>/<id>``.
+- **Defined in:** `application_sdk/contracts/types.py`
+
+#### `JsonScalar`
+
+- **Import:** `from application_sdk.contracts import JsonScalar`
+- **Also importable from:** `application_sdk.contracts.types`
+- **Signature:** `JsonScalar`
+- **Summary:** One JSON scalar value: a string, number, boolean or null.
 - **Defined in:** `application_sdk/contracts/types.py`
 
 #### `STORAGE_CLEANUP_FILE_REFS_MAX`
@@ -5512,6 +5549,13 @@ Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundE
 - **Summary:** A local write failed because the volume is read-only or the path is unwritable.
 - **Defined in:** `application_sdk/errors/leaves.py`
 
+#### `NonJsonValueError`
+
+- **Import:** `from application_sdk.errors.leaves import NonJsonValueError`
+- **Signature:** `class NonJsonValueError(*, ...)`
+- **Summary:** A value handed to a JSON boundary is not a JSON value.
+- **Defined in:** `application_sdk/errors/leaves.py`
+
 #### `NotFoundError`
 
 - **Import:** `from application_sdk.errors import NotFoundError`
@@ -5641,6 +5685,13 @@ Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundE
 - **Signature:** `error_from_failure_details(details: FailureDetails)`
 - **Summary:** Rebuild a typed error from its wire envelope.
 - **Defined in:** `application_sdk/errors/wire.py`
+
+#### `is_secret_name`
+
+- **Import:** `from application_sdk.errors.base import is_secret_name`
+- **Signature:** `is_secret_name(name: str) -> bool`
+- **Summary:** Whether a field, key or parameter called ``name`` holds a secret.
+- **Defined in:** `application_sdk/errors/base.py`
 
 #### `redact_and_cap`
 
@@ -6284,7 +6335,7 @@ Task/workflow execution — retry, heartbeat, sandbox, AppWorker, Temporal clien
 
 - **Import:** `from application_sdk.execution import create_data_converter`
 - **Signature:** `create_data_converter(additional_converters: list[EncodingPayloadConverter] | None = None)`
-- **Summary:** Return the SDK's Temporal data converter: the official ``pydantic_data_converter``.
+- **Summary:** Return the SDK's Temporal data converter.
 - **Defined in:** `application_sdk/execution/_temporal/converter.py`
 
 #### `create_data_converter_for_app`
@@ -6485,7 +6536,7 @@ Task/workflow execution — retry, heartbeat, sandbox, AppWorker, Temporal clien
 - **Deprecated:** needs_lock has no effect: create_worker registers neither the lock interceptor nor the lock activities, so a decorated task runs with no concurrency limit. Remove the decorator; it will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.execution import needs_lock`
 - **Also importable from:** `application_sdk.execution.decorators`
-- **Signature:** `needs_lock(max_locks: int = 5, lock_name: Optional[str] = None)`
+- **Signature:** `needs_lock(max_locks: int = 5, lock_name: str | None = None)`
 - **Summary:** Deprecated and has no effect: ``create_worker`` registers no lock interceptor — removed in v4.0.0.
 - **Defined in:** `application_sdk/execution/decorators.py`
 
@@ -7600,6 +7651,14 @@ Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, Capaci
 - **Summary:** Publishing to a pub/sub topic failed.
 - **Defined in:** `application_sdk/infrastructure/pubsub.py`
 
+#### `SdrSecretStoreAccessDeniedError`
+
+- **Import:** `from application_sdk.infrastructure import SdrSecretStoreAccessDeniedError`
+- **Also importable from:** `application_sdk.infrastructure.secrets`
+- **Signature:** `class SdrSecretStoreAccessDeniedError(message: str, *, secret_name: str | None = None, retryable: bool = False)`
+- **Summary:** A :class:`SecretStoreAccessDeniedError` raised on a Self-Deployed
+- **Defined in:** `application_sdk/infrastructure/secrets.py`
+
 #### `SecretNotFoundError`
 
 - **Import:** `from application_sdk.infrastructure import SecretNotFoundError`
@@ -7614,6 +7673,14 @@ Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, Capaci
 - **Also importable from:** `application_sdk.infrastructure.secrets`
 - **Signature:** `class SecretStore`
 - **Summary:** Protocol for secrets management.
+- **Defined in:** `application_sdk/infrastructure/secrets.py`
+
+#### `SecretStoreAccessDeniedError`
+
+- **Import:** `from application_sdk.infrastructure import SecretStoreAccessDeniedError`
+- **Also importable from:** `application_sdk.infrastructure.secrets`
+- **Signature:** `class SecretStoreAccessDeniedError`
+- **Summary:** The secret store answered with a permission denial for this identity
 - **Defined in:** `application_sdk/infrastructure/secrets.py`
 
 #### `SecretStoreError`
@@ -7797,7 +7864,7 @@ Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, Capaci
 #### `is_single_store`
 
 - **Import:** `from application_sdk.infrastructure.context import is_single_store`
-- **Signature:** `is_single_store(storage: 'ObjectStore | None', upstream_storage: 'ObjectStore | None') -> bool`
+- **Signature:** `is_single_store(storage: ObjectStore | None, upstream_storage: ObjectStore | None) -> bool`
 - **Summary:** ``True`` when these two handles are one object store.
 - **Defined in:** `application_sdk/infrastructure/context.py`
 
@@ -8315,14 +8382,14 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `flush_console_logs`
 
 - **Import:** `from application_sdk.observability.console_sink import flush_console_logs`
-- **Signature:** `flush_console_logs(timeout: float = 5.0) -> bool`
-- **Summary:** Wait up to *timeout* seconds for queued console records to be written.
+- **Signature:** `flush_console_logs(timeout: float | None = None, *, timeout_seconds: float = 5.0) -> bool`
+- **Summary:** Wait up to *timeout_seconds* for queued console records to be written.
 - **Defined in:** `application_sdk/observability/console_sink.py`
 
 #### `flush_otlp_logs`
 
 - **Import:** `from application_sdk.observability.logger_adaptor import flush_otlp_logs`
-- **Signature:** `flush_otlp_logs(timeout_millis: int = 5000) -> None`
+- **Signature:** `flush_otlp_logs(timeout_millis: int | None = None, *, timeout_seconds: float = 5.0) -> None`
 - **Summary:** Force-flush any buffered OTLP log records (CNCT-107).
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
 
@@ -8550,7 +8617,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 #### `setup_tracer_provider`
 
 - **Import:** `from application_sdk.observability.traces_adaptor import setup_tracer_provider`
-- **Signature:** `setup_tracer_provider() -> Optional[trace.TracerProvider]`
+- **Signature:** `setup_tracer_provider() -> trace.TracerProvider | None`
 - **Summary:** Install the process-wide OpenTelemetry tracer provider, once.
 - **Defined in:** `application_sdk/observability/traces_adaptor.py`
 
@@ -9452,7 +9519,7 @@ FastAPI server, MCP integration, middleware, health endpoint
 
 - **Import:** `from application_sdk.server.mcp import MCPServer`
 - **Also importable from:** `application_sdk.server.mcp.server`
-- **Signature:** `class MCPServer(application_name: str, instructions: Optional[str] = None)`
+- **Signature:** `class MCPServer(application_name: str, instructions: str | None = None)`
 - **Summary:** MCP Server using FastMCP with FastAPI mounting capability.
 - **Defined in:** `application_sdk/server/mcp/server.py`
 
@@ -9798,6 +9865,14 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Summary:** One ``FileReference`` found in a contract tree, with where it was found.
 - **Defined in:** `application_sdk/storage/file_ref_sync.py`
 
+#### `ObjectMeta`
+
+- **Import:** `from application_sdk.storage import ObjectMeta`
+- **Also importable from:** `application_sdk.storage.ops`
+- **Signature:** `class ObjectMeta(key: str, size: int, etag: str | None)`
+- **Summary:** One stored object's key, size and etag.
+- **Defined in:** `application_sdk/storage/ops.py`
+
 #### `ObjectStoreCheckResult`
 
 - **Import:** `from application_sdk.storage import ObjectStoreCheckResult`
@@ -9998,6 +10073,14 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Also importable from:** `application_sdk.storage.errors`
 - **Signature:** `class StorageNotFoundError(message: str, ...)`
 - **Summary:** Object or key not found in the store.
+- **Defined in:** `application_sdk/storage/errors.py`
+
+#### `StorageObjectTooLargeError`
+
+- **Import:** `from application_sdk.storage import StorageObjectTooLargeError`
+- **Also importable from:** `application_sdk.storage.errors`
+- **Signature:** `class StorageObjectTooLargeError(message: str, ...)`
+- **Summary:** An in-memory read met an object larger than its ``max_bytes`` cap.
 - **Defined in:** `application_sdk/storage/errors.py`
 
 #### `StoragePermissionError`
@@ -10287,12 +10370,20 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Summary:** Find local files at the specified local path, optionally filtering by file names.
 - **Defined in:** `application_sdk/storage/formats/utils.py`
 
+#### `get_bytes`
+
+- **Import:** `from application_sdk.storage import get_bytes`
+- **Also importable from:** `application_sdk.storage.ops`
+- **Signature:** `get_bytes(key: str, *, ...)`
+- **Summary:** Read a small object (8 MiB cap) into memory; for files use download_file.
+- **Defined in:** `application_sdk/storage/ops.py`
+
 #### `get_file_meta`
 
 - **Import:** `from application_sdk.storage import get_file_meta`
 - **Also importable from:** `application_sdk.storage.ops`
 - **Signature:** `get_file_meta(key: str, store: BoundStore | ObjectStore | None = None, *, normalize: bool = True)`
-- **Summary:** Return ``(size_bytes, e_tag)`` for *key*, or ``None`` if not found.
+- **Summary:** Return the :class:`ObjectMeta` of *key*, or ``None`` if not found.
 - **Defined in:** `application_sdk/storage/ops.py`
 
 #### `get_file_size`
@@ -10300,6 +10391,14 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Import:** `from application_sdk.storage.ops import get_file_size`
 - **Signature:** `get_file_size(key: str, store: BoundStore | ObjectStore | None = None, *, normalize: bool = True) -> int | None`
 - **Summary:** Return the byte size of *key* via a HEAD request, or ``None`` if not found.
+- **Defined in:** `application_sdk/storage/ops.py`
+
+#### `get_json`
+
+- **Import:** `from application_sdk.storage import get_json`
+- **Also importable from:** `application_sdk.storage.ops`
+- **Signature:** `get_json(key: str, *, ...)`
+- **Summary:** Read a small JSON object (8 MiB cap) written by put_json; ``None`` on a miss.
 - **Defined in:** `application_sdk/storage/ops.py`
 
 #### `has_refs_to_materialize`
@@ -10345,14 +10444,6 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Summary:** List data object keys under *prefix*, excluding SHA-256 sidecars.
 - **Defined in:** `application_sdk/storage/batch.py`
 
-#### `list_data_keys_with_meta`
-
-- **Import:** `from application_sdk.storage import list_data_keys_with_meta`
-- **Also importable from:** `application_sdk.storage.batch`
-- **Signature:** `list_data_keys_with_meta(prefix: str = '', store: BoundStore | ObjectStore | None = None, *, normalize: bool = True)`
-- **Summary:** Like :func:`list_data_keys`, but return ``(key, size_bytes, e_tag)`` tuples.
-- **Defined in:** `application_sdk/storage/batch.py`
-
 #### `list_data_objects`
 
 - **Import:** `from application_sdk.storage import list_data_objects`
@@ -10374,7 +10465,7 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Import:** `from application_sdk.storage import list_keys_with_meta`
 - **Also importable from:** `application_sdk.storage.batch`
 - **Signature:** `list_keys_with_meta(prefix: str = '', *, ...)`
-- **Summary:** Like :func:`list_keys`, but return ``(key, size_bytes, e_tag)`` tuples.
+- **Summary:** Like :func:`list_keys`, but return an :class:`ObjectMeta` per key.
 - **Defined in:** `application_sdk/storage/batch.py`
 
 #### `materialize_file_reference`
@@ -10397,7 +10488,7 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Also importable from:** `application_sdk.storage.ops`
 - **Signature:** `normalize_key(key: str)`
 - **Summary:** Normalise a local or object-store path into a clean object-store key.
-- **Defined in:** `application_sdk/storage/ops.py`
+- **Defined in:** `application_sdk/_storage_keys.py`
 
 #### `path_gen`
 
@@ -10525,6 +10616,15 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Summary:** Write ``{key}.sha256`` so a downstream reader can verify *key*.
 - **Defined in:** `application_sdk/storage/integrity.py`
 
+#### `list_data_keys_with_meta` (deprecated)
+
+- **Deprecated:** application_sdk.storage.list_data_keys_with_meta is deprecated; use application_sdk.storage.list_data_objects, which returns a DataObject (key, size, etag, has_sidecar) per data object — will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.storage import list_data_keys_with_meta`
+- **Also importable from:** `application_sdk.storage.batch`
+- **Signature:** `list_data_keys_with_meta(prefix: str = '', store: BoundStore | ObjectStore | None = None, *, normalize: bool = True)`
+- **Summary:** Like :func:`list_data_keys`, but return an :class:`ObjectMeta` per key.
+- **Defined in:** `application_sdk/storage/batch.py`
+
 #### `upload_file_from_bytes` (deprecated)
 
 - **Deprecated:** application_sdk.storage.batch.upload_file_from_bytes is deprecated; use application_sdk.storage.upload_bytes, which writes the bytes directly instead of staging them through a temp file — will be removed in v4.0.0. Do not use in new code.
@@ -10622,6 +10722,13 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Signature:** `SizeEstimatorFn`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/storage/rolling.py`
+
+#### `logger` (deprecated)
+
+- **Deprecated:** logger is deprecated; use application_sdk.common.logger.get_logger — this module no longer logs through a stdlib logger. Will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.storage.binding import logger`
+- **Signature:** `logger`
+- **Summary:** Deprecated alias, served with a warning.
 
 #### `prune_internal_dirs` (deprecated)
 
@@ -11393,6 +11500,14 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Summary:** What a non-unique join key on either side does to the comparison.
 - **Defined in:** `application_sdk/testing/golden.py`
 
+#### `EventStartedE2ETest`
+
+- **Import:** `from application_sdk.testing.e2e import EventStartedE2ETest`
+- **Also importable from:** `application_sdk.testing.e2e.event_started`
+- **Signature:** `class EventStartedE2ETest`
+- **Summary:** Pytest base for a suite whose run a real event starts.
+- **Defined in:** `application_sdk/testing/e2e/event_started.py`
+
 #### `EvidenceBundle`
 
 - **Import:** `from application_sdk.testing.harness.evidence import EvidenceBundle`
@@ -11975,6 +12090,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Signature:** `class RunMode`
 - **Summary:** Whether the connector runs in tenant or in caller-controlled CI.
 - **Defined in:** `application_sdk/testing/e2e/payload.py`
+
+#### `RunSnapshot`
+
+- **Import:** `from application_sdk.testing.harness.automation_engine import RunSnapshot`
+- **Signature:** `class RunSnapshot(run_ids: frozenset[str], server_time: datetime | None = None)`
+- **Summary:** The runs AE listed under a slug at one instant, and that instant.
+- **Defined in:** `application_sdk/testing/harness/automation_engine/retry.py`
 
 #### `SchemaSpec`
 
@@ -13297,6 +13419,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Summary:** The App class under test. Every adopting conftest overrides this.
 - **Defined in:** `application_sdk/testing/integration/fixtures.py`
 
+#### `integration_handler`
+
+- **Import:** `from application_sdk.testing.integration.fixtures import integration_handler`
+- **Signature:** `integration_handler(integration_app_cls: type[App]) -> Handler | None`
+- **Summary:** The App's Handler, found the way a deployed worker finds it.
+- **Defined in:** `application_sdk/testing/integration/fixtures.py`
+
 #### `integration_options`
 
 - **Import:** `from application_sdk.testing.integration.fixtures import integration_options`
@@ -13842,7 +13971,7 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 
 - **Deprecated:** configuration_strategy is deprecated; use a strategy built from your app's own config model instead — no SDK code or test uses this module. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.testing.hypothesis.strategies.outputs.statestore import configuration_strategy`
-- **Signature:** `configuration_strategy(draw) -> Dict[str, Any]`
+- **Signature:** `configuration_strategy(draw) -> dict[str, Any]`
 - **Summary:** Deprecated: build a strategy from your app's own config model.
 - **Defined in:** `application_sdk/testing/hypothesis/strategies/outputs/statestore.py`
 
@@ -13858,7 +13987,7 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 
 - **Deprecated:** credentials_strategy is deprecated; use a strategy built from your app's own credential model instead — no SDK code or test uses this module. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.testing.hypothesis.strategies.outputs.statestore import credentials_strategy`
-- **Signature:** `credentials_strategy(draw) -> Dict[str, Any]`
+- **Signature:** `credentials_strategy(draw) -> dict[str, Any]`
 - **Summary:** Deprecated: build a strategy from your app's own credential model.
 - **Defined in:** `application_sdk/testing/hypothesis/strategies/outputs/statestore.py`
 
@@ -15105,7 +15234,7 @@ Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan reco
 
 - **Deprecated:** application_sdk.transformers.common.utils.get_yaml_query_template_path_mappings is deprecated; use application_sdk.common.yaml_templates.yaml_template_paths instead, which resolves only your app's template directory (copy any SDK default template you rely on into it) — will be removed in v4.0. Do not use in new code.
 - **Import:** `from application_sdk.transformers.common.utils import get_yaml_query_template_path_mappings`
-- **Signature:** `get_yaml_query_template_path_mappings(custom_templates_path: Optional[str] = None, ...)`
+- **Signature:** `get_yaml_query_template_path_mappings(custom_templates_path: str | None = None, ...)`
 - **Summary:** Map each data asset (TABLE, COLUMN, …) to its YAML query template path.
 - **Defined in:** `application_sdk/transformers/common/utils.py`
 
@@ -15319,7 +15448,7 @@ Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus 
 
 - **Import:** `from application_sdk.validation import artifact_enforcement`
 - **Also importable from:** `application_sdk.validation.artifacts`
-- **Signature:** `artifact_enforcement(report: 'ArtifactValidationReport', *, enforce: bool)`
+- **Signature:** `artifact_enforcement(report: ArtifactValidationReport, *, enforce: bool)`
 - **Summary:** What the app's posture does with one report — the single decision site.
 - **Defined in:** `application_sdk/validation/artifacts.py`
 
@@ -15439,7 +15568,7 @@ Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus 
 - **Also importable from:** `application_sdk.validation.ndjson`
 - **Signature:** `iter_ndjson_lines(path: str | Path | Sequence[str | Path])`
 - **Summary:** Yield ``(file, 1-based line number, raw bytes)`` for every non-blank line.
-- **Defined in:** `application_sdk/validation/ndjson.py`
+- **Defined in:** `application_sdk/validation/_ndjson_walk.py`
 
 #### `log_artifact_validation_posture`
 
@@ -15460,7 +15589,7 @@ Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus 
 
 - **Import:** `from application_sdk.validation import resolve_artifact_enforcement`
 - **Also importable from:** `application_sdk.validation.interceptor`
-- **Signature:** `resolve_artifact_enforcement(app_cls: type | None)`
+- **Signature:** `resolve_artifact_enforcement(app_cls: type[App] | None)`
 - **Summary:** Resolve one app's artifact-validation posture. ``True`` = hard.
 - **Defined in:** `application_sdk/validation/interceptor.py`
 
@@ -15632,7 +15761,7 @@ Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus 
 
 - **Import:** `from application_sdk.validation import ArtifactDeclaration`
 - **Also importable from:** `application_sdk.validation.artifacts`
-- **Signature:** `ArtifactDeclaration`
+- **Signature:** `ArtifactDeclaration: TypeAlias`
 - **Summary:** Tagged union of what a :class:`~application_sdk.validation.protocols.SchemaSource`
 - **Defined in:** `application_sdk/validation/artifacts.py`
 
@@ -15664,7 +15793,7 @@ Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus 
 
 - **Import:** `from application_sdk.validation import ArtifactFieldTypeExtended`
 - **Also importable from:** `application_sdk.validation.artifacts`
-- **Signature:** `ArtifactFieldTypeExtended`
+- **Signature:** `ArtifactFieldTypeExtended: TypeAlias`
 - **Summary:** Additive extension. Declarations use this, so a member can be declared before
 - **Defined in:** `application_sdk/validation/artifacts.py`
 
@@ -15771,7 +15900,7 @@ Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus 
 #### `FieldPathStep`
 
 - **Import:** `from application_sdk.validation.artifacts import FieldPathStep`
-- **Signature:** `FieldPathStep`
+- **Signature:** `FieldPathStep: TypeAlias`
 - **Summary:** One step of a parsed path: a member name, or :data:`ELEMENT_STEP`.
 - **Defined in:** `application_sdk/validation/artifacts.py`
 
@@ -15814,6 +15943,13 @@ Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus 
 - **Signature:** `MODE_SOFT: Final`
 - **Summary:** A negative verdict is reported as ``would_block`` and the hand-off proceeds.
 - **Defined in:** `application_sdk/validation/artifacts.py`
+
+#### `NDJSON_SUFFIXES`
+
+- **Import:** `from application_sdk.validation.ndjson import NDJSON_SUFFIXES`
+- **Signature:** `NDJSON_SUFFIXES: Final[tuple[str, ...]]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/validation/_ndjson_walk.py`
 
 #### `OUTCOME_ABSENT`
 
@@ -16442,7 +16578,7 @@ Strongly-typed Pydantic models for SDK methods. Contracts in `application_sdk.co
   - `aws_region: str` `= Field(default='', alias='aws-region')` — AWS region for the secret manager.
   - `aws_auth_method: str` `= Field(default='', alias='aws-auth-method')` — AWS auth method: ``iam``, ``iam-assume-role``, ``access-key``.
   - `azure_auth_method: str` `= Field(default='', alias='azure-auth-method')` — Azure auth method: ``managed_identity``, ``service_principal``.
-  - `value_sources: dict[str, dict[str, str]] | None` `= Field(default=None, alias=VALUE_SOURCES_KEY)` — Declared ``secretKeyRef`` sources, ``{field: {"name", "key"}}``, of a
+  - `value_sources: Annotated[dict[str, Annotated[dict[str, str], MaxItems(16)]], MaxItems(_VALUE_SOURCES_MAX)] | None` `= Field(default=None, alias=VALUE_SOURCES_KEY)` — Declared ``secretKeyRef`` sources, ``{field: {"name", "key"}}``, of a
 - **Defined in:** `application_sdk/credentials/spec.py`
 
 ### `application_sdk.templates.contracts`
@@ -16530,7 +16666,7 @@ Strongly-typed Pydantic models for SDK methods. Contracts in `application_sdk.co
   - `metrics: dict[str, Any] | None` — Metrics collected by the OutputInterceptor (e.g. assets-extracted).
   - `artifacts: dict[str, Any] | None` — Artifact references collected by the OutputInterceptor.
   - `workflow_id: str` `= ''`
-  - `success: bool` `= False`
+  - `success: bool` `= False` — Whether the run succeeded; derived from ``status`` and ``error`` when unset.
   - `databases_extracted: int` `= 0`
   - `schemas_extracted: int` `= 0`
   - `tables_extracted: int` `= 0`
@@ -16897,7 +17033,7 @@ Strongly-typed Pydantic models for SDK methods. Contracts in `application_sdk.co
   - `metrics: dict[str, Any] | None` — Metrics collected by the OutputInterceptor (e.g. assets-extracted).
   - `artifacts: dict[str, Any] | None` — Artifact references collected by the OutputInterceptor.
   - `workflow_id: str` `= ''`
-  - `success: bool` `= False`
+  - `success: bool` `= False` — Whether the run succeeded; derived from ``status`` and ``error`` when unset.
   - `databases_extracted: int` `= 0`
   - `schemas_extracted: int` `= 0`
   - `tables_extracted: int` `= 0`

@@ -4,7 +4,7 @@ Tasks are the units of work in a v3 application. They replace v2's `ActivitiesIn
 
 ## Defining a Task
 
-Decorate any `async` method on your `App` subclass with `@task`. Each task method takes exactly one `Input` and returns exactly one `Output` -- both Pydantic models.
+Decorate any `async` method on your `App` subclass with `@task`. Each task method takes exactly one `Input` and returns exactly one `Output` -- both Pydantic models. A plain `def` task raises `TaskDeclarationError` when the class is defined, not on its first call.
 
 ```python
 from application_sdk.app import App, task
@@ -435,7 +435,7 @@ A client-side cancel is the second line of defence. The first is a server-side s
 
 ## FileReference: Passing Large Data Between Tasks
 
-Temporal has a ~2 MB payload limit. Use `FileReference` for large data:
+Temporal has a ~2 MB payload limit. A task whose result encodes larger fails with `PayloadsTooLarge` before the result is uploaded; the worker checks it against the limit the server reports, and the SDK makes that failure final, since a retry would return the same oversized result. Use `FileReference` for large data:
 
 ```python
 from application_sdk.contracts import FileReference

@@ -65,6 +65,21 @@ def test_windows_has_no_sigalrm() -> None:
     assert "--timeout-method=thread" in argv
 
 
+def test_windows_dumps_stacks_before_the_thread_timeout_kills_the_worker() -> None:
+    """The thread method's own dump is lost in the worker's capture (FND-5898)."""
+    argv = _build(runner_os="Windows")
+    assert argv[argv.index("-o") + 1] == "faulthandler_timeout=110"
+    # Before the kill, or the worker dies before the dump.
+    assert 0 < utc.FAULTHANDLER_LEAD_SECONDS < utc.TEST_TIMEOUT_SECONDS
+
+
+@pytest.mark.parametrize("runner_os", ["Linux", "macOS"])
+def test_posix_legs_need_no_faulthandler_dump(runner_os: str) -> None:
+    """SIGALRM fails the test in place, with its traceback in the report."""
+    argv = _build(runner_os=runner_os)
+    assert not any("faulthandler_timeout" in arg for arg in argv)
+
+
 @pytest.mark.parametrize("runner_os", ["Linux", "macOS", "Windows"])
 def test_every_leg_collects_the_whole_suite_with_every_group(runner_os: str) -> None:
     """No leg drops a uv group or ignores a test path: a carve-out for one

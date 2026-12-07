@@ -30,7 +30,7 @@ import argparse
 import json
 import subprocess
 import sys
-from typing import Callable
+from collections.abc import Callable
 from urllib.parse import quote
 
 GhFn = Callable[[list], subprocess.CompletedProcess]

@@ -1,5 +1,6 @@
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Callable, Dict, Optional
+from typing import Any
 
 import faker
 
@@ -22,7 +23,7 @@ class DataGenerator:
         self.output_handler = None
 
     def _generate_value(
-        self, field_type: str, field_config: Dict[str, Any] = None
+        self, field_type: str, field_config: dict[str, Any] = None
     ) -> Any:
         """Generate a fake value based on the field type and configuration.
 
@@ -45,7 +46,7 @@ class DataGenerator:
         if unique:
             fake_method = self.fake.unique
 
-        type_mapping: Dict[str, Callable[[], Any]] = {
+        type_mapping: dict[str, Callable[[], Any]] = {
             "string": fake_method.word,
             "integer": fake_method.random_int,
             "float": fake_method.pyfloat,
@@ -62,7 +63,7 @@ class DataGenerator:
         return type_mapping.get(field_type, lambda: None)()
 
     def _get_derived_value(
-        self, derived_field: Any, parent_data: Dict[str, Any]
+        self, derived_field: Any, parent_data: dict[str, Any]
     ) -> Any:
         """Get value from parent table for derived fields."""
         if isinstance(derived_field, list):
@@ -90,13 +91,13 @@ class DataGenerator:
             self.output_handler.close_files()
 
     def _write_record(
-        self, table_name: str, record: Dict[str, Any], is_last: bool = False
+        self, table_name: str, record: dict[str, Any], is_last: bool = False
     ) -> None:
         """Write a single record using the configured output handler."""
         self.output_handler.write_record(table_name, record, is_last)
 
     def _generate_hierarchical_data(
-        self, hierarchy: Dict[str, Any], parent_data: Optional[Dict[str, Any]] = None
+        self, hierarchy: dict[str, Any], parent_data: dict[str, Any] | None = None
     ) -> None:
         """Recursively generate data following the hierarchy and write directly to files."""
         table_name = hierarchy["name"]

@@ -9,12 +9,12 @@ from __future__ import annotations
 
 import inspect
 import json
-from datetime import date, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta
 
 import actions_minutes_report as amr
 import pytest
 
-UTC = timezone.utc
+UTC = UTC
 
 
 def _run(

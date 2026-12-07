@@ -33,7 +33,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
 
       # No version: — install-pkl resolves the SDK pin from
       # application_sdk/pkl_version.py, the one place it is declared.
@@ -97,7 +97,7 @@ jobs:
 
       - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
-          version: "0.13.9"
+          version: "0.13.10"
 
       # No version: — install-pkl resolves the SDK pin from
       # application_sdk/pkl_version.py, the one place it is declared.
@@ -144,8 +144,12 @@ jobs:
     name: Toolkit docs update check
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    # This job only posts a docs-reminder comment, which a fork or
+    # Dependabot PR's read-only GITHUB_TOKEN cannot do, so it skips there (FND-5897).
     if: >-
       github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.fork == false &&
+      github.event.pull_request.user.login != 'dependabot[bot]' &&
       !startsWith(github.head_ref, 'release/contract-toolkit-v') &&
       !startsWith(github.head_ref, 'bump-version-contract-toolkit')
     permissions:

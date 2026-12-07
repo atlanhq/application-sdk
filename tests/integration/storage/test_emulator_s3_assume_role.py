@@ -39,7 +39,7 @@ sidecar). Local:
 from __future__ import annotations
 
 import os
-from datetime import timezone
+from datetime import UTC
 
 import pytest
 
@@ -196,4 +196,4 @@ def test_sts_expiry_carries_stdlib_utc() -> None:
 
     credential = provider()
 
-    assert credential["expires_at"].tzinfo is timezone.utc
+    assert credential["expires_at"].tzinfo is UTC
