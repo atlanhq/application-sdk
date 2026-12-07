@@ -1758,9 +1758,16 @@ flagged it on two PRs (Dec 2 and Dec 7, 2026), the gate still passed, and the fi
 sat in the job log and the SARIF output, so 1.0.0 shipped with one always-on worker per
 tenant (FND-5991). A deliberate override (an always-on host, a first-run memory spike
 VPA has no history for) stays possible with a suppression, which records the reason so
-the choice is visible. Customer impact: every tenant that installs the app runs an
-always-on worker whose cost lands on the platform, about $160-250/day for atlan-auth-app
-1.0.0 (FND-5991); idle workers and fixed requests are the cost.
+the choice is visible. Promoted with a backlog, not after one fell below a threshold
+(schema-contract.md 6.3): at promotion, 26 of the 116 fleet apps with an atlan.yaml
+carried an unsuppressed K034 finding on their default branch, so the block is aimed at
+what a change adds. A pull-request or merge-queue run compares with its base and excuses
+inherited findings, and a soft-mode run reports the backlog without failing. An
+enforced-mode repo's push to its default branch is a whole-repo run, so an app there
+with an override fixes or suppresses it before it takes this release. Customer impact:
+every tenant that installs the app runs an always-on worker whose cost lands on the
+platform, about $160-250/day for atlan-auth-app 1.0.0 (FND-5991); idle workers and fixed
+requests are the cost.
 
 ### What correct looks like
 
