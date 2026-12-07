@@ -19,7 +19,7 @@ import os
 import tempfile
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 import orjson
 
@@ -32,6 +32,9 @@ from application_sdk.observability.lineage.run import (
     run_coverage_step,
 )
 from application_sdk.observability.lineage.taxonomy import ReasonRegistry
+
+if TYPE_CHECKING:
+    from application_sdk.app.base import App
 
 __all__ = [
     "Captured",
@@ -112,7 +115,7 @@ class RunCheck:
 
 
 def check_run(
-    app: Any,
+    app: type[App] | CoverageSpec,
     output: str,
     recorder: CoverageRecorder | Captured | None = None,
     refine: Refine | None = None,
@@ -127,7 +130,10 @@ def check_run(
     if isinstance(app, CoverageSpec):
         spec, registry = app, ReasonRegistry()
     else:
-        spec = app.lineage_coverage
+        declared = app.lineage_coverage
+        if declared is None:
+            raise ValueError(f"{app.__name__} declares no lineage_coverage spec")
+        spec = declared
         registry = ReasonRegistry.for_package(app.__module__)
         refine = refine or getattr(app, "refine_lineage_coverage", None)
     if not spec.app_name:

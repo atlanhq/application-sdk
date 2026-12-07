@@ -215,6 +215,16 @@ def classify(
         if partial is not None:
             return assess(LineageStatus.PARTIAL_LINEAGE, partial)
         return assess(LineageStatus.HAS_LINEAGE)
+    return _without_lineage(asset, recorded, registry, type_reason)
+
+
+def _without_lineage(
+    asset: DerivedAsset,
+    recorded: Recorded | None,
+    registry: ReasonRegistry,
+    type_reason: tuple[type[LineageReason], str | None] | None,
+) -> Assessment:
+    """Why an asset that has no lineage has none."""
     if type_reason is not None and asset.processes == 0:
         # Said once for the type (a setting turns its lineage off): it explains
         # an asset nothing was written for, whatever a path recorded on the way.

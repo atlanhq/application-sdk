@@ -19,7 +19,6 @@ from __future__ import annotations
 
 import asyncio
 from datetime import UTC, datetime
-from typing import Any
 
 import orjson
 from temporalio import activity
@@ -45,7 +44,7 @@ def _utc(moment: datetime) -> datetime:
     return moment if moment.tzinfo is not None else moment.replace(tzinfo=UTC)
 
 
-def _save_budget_seconds(info: Any, now: datetime) -> float:
+def _save_budget_seconds(info: activity.Info, now: datetime) -> float:
     """Seconds the save may take: running past the attempt's deadline would
     let Temporal time out, and retry, work that already completed."""
     budget = SAVE_PART_TIMEOUT_SECONDS
@@ -62,7 +61,7 @@ def _save_budget_seconds(info: Any, now: datetime) -> float:
     return budget
 
 
-def _part_bytes(recorder: CoverageRecorder, info: Any) -> bytes:
+def _part_bytes(recorder: CoverageRecorder, info: activity.Info) -> bytes:
     """The recorder file, plus when and where it was recorded."""
     payload = orjson.loads(recorder.dumps())
     payload["startedAt"] = _utc(info.started_time).isoformat()
@@ -72,7 +71,7 @@ def _part_bytes(recorder: CoverageRecorder, info: Any) -> bytes:
 
 
 class _LineageCoverageActivityInboundInterceptor(ActivityInboundInterceptor):
-    async def execute_activity(self, input: ExecuteActivityInput) -> Any:
+    async def execute_activity(self, input: ExecuteActivityInput) -> object:
         # Neither call can raise: the recorder is plain attributes and
         # open_recorder guards itself (a failure leaves coverage off).
         recorder = CoverageRecorder()
@@ -121,7 +120,7 @@ class _LineageCoverageActivityInboundInterceptor(ActivityInboundInterceptor):
                 exc_info=True,
             )
 
-    async def _save(self, recorder: CoverageRecorder, info: Any) -> None:
+    async def _save(self, recorder: CoverageRecorder, info: activity.Info) -> None:
         from application_sdk.execution._temporal.activity_utils import (  # noqa: PLC0415 — cold path: only when something was recorded
             build_output_path,
         )

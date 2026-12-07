@@ -42,6 +42,8 @@ from application_sdk.observability.lineage.taxonomy import ReasonRegistry
 from application_sdk.observability.logger_adaptor import get_logger
 
 if TYPE_CHECKING:
+    from obstore.store import ObjectStore
+
     from application_sdk.app.base import App
     from application_sdk.observability.lineage.run import Refine
 
@@ -124,11 +126,11 @@ def merge_parts(parts_dir: str) -> CoverageRecorder:
     return merged
 
 
-def _app_class(module: str, qualname: str) -> Any:
+def _app_class(module: str, qualname: str) -> type[App]:
     target: Any = importlib.import_module(module)
     for name in qualname.split("."):
         target = getattr(target, name)
-    return target
+    return cast("type[App]", target)
 
 
 def classify_run(
@@ -150,6 +152,8 @@ def classify_run(
     try:
         app_cls = _app_class(app_module, app_qualname)
         spec = app_cls.lineage_coverage
+        if spec is None:
+            raise TypeError(f"{app_qualname} declares no lineage_coverage spec")
         if not spec.app_name:
             spec = replace(spec, app_name=app_name)
         registry = ReasonRegistry.for_package(app_module)
@@ -190,7 +194,7 @@ def _local_dir(prefix: str) -> str | None:
     return None
 
 
-async def _fetch(prefix: str, local_dir: str, store: Any) -> int:
+async def _fetch(prefix: str, local_dir: str, store: ObjectStore | None) -> int:
     """Download everything under ``prefix`` into ``local_dir``. Never raises;
     returns how many objects landed."""
     from application_sdk.storage import (  # noqa: PLC0415 — circular: storage loads modules that import app.base
@@ -250,12 +254,69 @@ async def run_lineage_coverage(
         return LineageCoverageOutput(coverage_status="FAILED", error=type(exc).__name__)
 
 
+def _run_metadata(
+    app: App, input: LineageCoverageInput, release_version: str
+) -> dict[str, Any]:
+    """What the summary and every row say about the run."""
+    app_cls = type(app)
+    context = app.context
+    return {
+        "runId": input.run_id or context.run_id,
+        "workflowId": context.workflow_id,
+        "connectionQualifiedName": input.connection_qualified_name,
+        "tenantId": input.tenant_id,
+        "appVersion": input.app_version
+        or release_version
+        or app_cls._app_build_id
+        or app_cls.version,
+        "startedAt": datetime.now(UTC).isoformat(),
+        "settings": dict(input.settings),
+    }
+
+
+async def _classify(
+    app: App, output_dir: str, coverage_dir: str, run: dict[str, Any]
+) -> dict[str, Any]:
+    """Classify in a child process with a timeout; a FAILED summary if the
+    child died, timed out or could not start. Never raises."""
+    from application_sdk._runtime.offload import (  # noqa: PLC0415 — cold path
+        run_best_effort,
+        run_in_thread,
+    )
+
+    app_cls = type(app)
+    args = (
+        app_cls.__module__,
+        app_cls.__qualname__,
+        app._app_name,
+        output_dir,
+        coverage_dir,
+        run,
+    )
+    summary: dict[str, Any] | None
+    if _ISOLATE:
+        summary = await run_best_effort(
+            classify_run,
+            *args,
+            label="Lineage coverage",
+            logger=logger,
+            timeout=CLASSIFY_TIMEOUT_SECONDS,
+            max_workers=1,
+        )
+    else:
+        summary = await run_in_thread(classify_run, *args)
+    if not isinstance(summary, dict):
+        summary = _failed_summary(
+            app_cls.lineage_coverage, coverage_dir, run, ChildProcessError()
+        )
+    return summary
+
+
 async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
     from application_sdk import (  # noqa: PLC0415 — deferred-constant import, read at call time so tests can patch it
         constants,
     )
     from application_sdk._runtime.offload import (  # noqa: PLC0415 — cold path
-        run_best_effort,
         run_in_thread,
     )
     from application_sdk.storage import (  # noqa: PLC0415 — circular: storage loads modules that import app.base
@@ -274,18 +335,7 @@ async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
         input.coverage_prefix.rstrip("/")
         or f"{os.path.dirname(output_prefix)}/{COVERAGE_DIR}"
     )
-    run = {
-        "runId": input.run_id or context.run_id,
-        "workflowId": context.workflow_id,
-        "connectionQualifiedName": input.connection_qualified_name,
-        "tenantId": input.tenant_id,
-        "appVersion": input.app_version
-        or constants.APPLICATION_VERSION
-        or app_cls._app_build_id
-        or app_cls.version,
-        "startedAt": datetime.now(UTC).isoformat(),
-        "settings": dict(input.settings),
-    }
+    run = _run_metadata(app, input, constants.APPLICATION_VERSION)
 
     os.makedirs(constants.TEMPORARY_PATH, exist_ok=True)
     work = await run_in_thread(
@@ -325,31 +375,7 @@ async def _run(app: App, input: LineageCoverageInput) -> LineageCoverageOutput:
         merged = await run_in_thread(merge_parts, parts_dir)
         await run_in_thread(merged.save, os.path.join(coverage_dir, RECORDED_FILE))
 
-        args = (
-            app_cls.__module__,
-            app_cls.__qualname__,
-            app._app_name,
-            output_dir,
-            coverage_dir,
-            run,
-        )
-        summary: dict[str, Any] | None
-        if _ISOLATE:
-            summary = await run_best_effort(
-                classify_run,
-                *args,
-                label="Lineage coverage",
-                logger=logger,
-                timeout=CLASSIFY_TIMEOUT_SECONDS,
-                max_workers=1,
-            )
-        else:
-            summary = await run_in_thread(classify_run, *args)
-        if not isinstance(summary, dict):
-            # The child died, timed out or could not start.
-            summary = _failed_summary(
-                app_cls.lineage_coverage, coverage_dir, run, ChildProcessError()
-            )
+        summary = await _classify(app, output_dir, coverage_dir, run)
         log_coverage_event(summary)
 
         status = str(summary.get("coverageStatus") or "FAILED")
