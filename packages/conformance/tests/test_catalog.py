@@ -542,6 +542,9 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
         "P067",
         "P068",
         "P070",
+        "P071",
+        "P072",
+        "P073",
         "C002",
         "D001",
         "D002",
@@ -934,6 +937,9 @@ def test_catalog_p_series_present() -> None:
         "P068",
         "P069",
         "P070",
+        "P071",
+        "P072",
+        "P073",
     }
     missing = expected - p_ids
     assert not missing, f"Missing P-series rules: {missing}"
