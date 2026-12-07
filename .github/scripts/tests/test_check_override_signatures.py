@@ -562,6 +562,41 @@ def test_override_changes_rejects_a_symbol_without_a_shape():
         )
 
 
+def test_an_old_snapshot_is_rejected_even_when_the_method_became_a_constant():
+    """F-a6fecb: the base's missing shape is checked before the head's kind."""
+    head = "class BaseClient:\n    execute_http_get_request = None\n"
+    key = f"{CLIENT}.execute_http_get_request"
+    head_snap = snap(head)
+    head_snap.symbols[key] = mod.Symbol(
+        module=MODULE,
+        qualname="BaseClient.execute_http_get_request",
+        kind=mod.SymbolKind.CONSTANT,
+        deprecated=False,
+    )
+    with pytest.raises(ValueError, match="no signature shape"):
+        mod.compare(_legacy(_GET_3_62), head_snap, override_classes=(CLIENT,))
+
+
+def test_a_method_that_became_a_non_method_is_an_override_break():
+    """No override of a constant is still an override; the caller side is blind
+    to it because it compares only like kinds."""
+    key = f"{CLIENT}.execute_http_get_request"
+    head_snap = snap("class BaseClient:\n    pass\n")
+    head_snap.symbols[key] = mod.Symbol(
+        module=MODULE,
+        qualname="BaseClient.execute_http_get_request",
+        kind=mod.SymbolKind.CONSTANT,
+        deprecated=False,
+    )
+    found = [
+        f
+        for f in mod.compare(snap(_GET_3_62), head_snap, override_classes=(CLIENT,))
+        if f.kind == "override"
+    ]
+    assert [(f.key, f.blocking) for f in found] == [(key, True)]
+    assert found[0].detail == "is no longer a method (now a constant)"
+
+
 def test_an_old_snapshot_is_fine_without_the_override_check():
     assert mod.compare(_legacy(_GET_3_62), snap(_GET_3_63)) == []
 

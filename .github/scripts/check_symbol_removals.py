@@ -1767,18 +1767,28 @@ def override_changes(base: Symbol, head: Symbol) -> list[tuple[str, tuple[str, .
 
     Raises :class:`ValueError` when either method symbol has no shape: a
     snapshot written before this check (FND-6011) carries none, and reading
-    that as "no change" would pass the #5379 break (F-47d0a4). A *head*
-    symbol that is no longer a method has no shape either; that is a kind
-    change the removal side reports, so it yields no override lines.
+    that as "no change" would pass the #5379 break (F-47d0a4). The base is
+    checked first, whatever *head* now is (F-a6fecb).
+
+    A *head* that is no longer a method (the name now binds a constant, a
+    class, ...) is itself a break: no override of it can still be one. The
+    caller-side check does not see it (it compares only like kinds), so it
+    is reported here.
     """
-    if head.kind != SymbolKind.METHOD:
-        return []
-    if base.shape is None or head.shape is None:
-        raise ValueError(
-            f"{base.key} has no signature shape in the snapshot; it was written "
+
+    def stale(symbol: Symbol) -> ValueError:
+        return ValueError(
+            f"{symbol.key} has no signature shape in the snapshot; it was written "
             "before the override check (FND-6011). Rebuild both snapshots "
             "with this script, or drop --override-config"
         )
+
+    if base.shape is None:
+        raise stale(base)
+    if head.kind != SymbolKind.METHOD:
+        return [(f"is no longer a method (now a {head.kind})", (str(head.kind),))]
+    if head.shape is None:
+        raise stale(head)
     where: dict[str, list[str]] = {}
     needs: dict[str, tuple[str, ...]] = {}
 
