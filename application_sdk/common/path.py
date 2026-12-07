@@ -16,11 +16,13 @@ WINDOWS_EXTENDED_PATH_PREFIX = "\\\\?\\"
 
 
 def convert_to_extended_path(path: str | Path) -> str:
-    """
+    r"""
     Robust conversion to Windows extended-length path ({WINDOWS_EXTENDED_PATH_PREFIX}).
 
     On Windows, this prefixes the path with {WINDOWS_EXTENDED_PATH_PREFIX} to bypass the 260-character limit.
-    It ensures the path is absolute and uses backslashes.
+    It ensures the path is absolute and uses backslashes. A network path
+    (``\\server\share\...``) gets the ``\\?\UNC\server\share\...`` form, and a
+    device path (``\\.\...``) is returned unchanged.
     On non-Windows platforms, it returns the path as a string.
 
     Args:
@@ -39,11 +41,17 @@ def convert_to_extended_path(path: str | Path) -> str:
     if sys.platform != "win32":
         return path_str
 
-    if path_str.startswith(WINDOWS_EXTENDED_PATH_PREFIX):
+    # Already extended-length, or a device path (\\.\pipe\...): both bypass
+    # normalisation already, and prefixing either would break it.
+    if path_str.startswith((WINDOWS_EXTENDED_PATH_PREFIX, "\\\\.\\")):
         return path_str
 
     # Use os.path.abspath for better Windows reliability than Path.absolute()
     # It also handles normalization of separators to backslashes
     abs_path = os.path.abspath(path_str)
 
+    if abs_path.startswith("\\\\"):
+        # A network path (\\server\share\...) takes the \\?\UNC\ form;
+        # \\?\ followed by \\server is not a valid path.
+        return f"{WINDOWS_EXTENDED_PATH_PREFIX}UNC\\{abs_path[2:]}"
     return f"{WINDOWS_EXTENDED_PATH_PREFIX}{abs_path}"

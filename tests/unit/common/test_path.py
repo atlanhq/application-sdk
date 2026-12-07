@@ -65,3 +65,36 @@ class TestConvertToExtendedPath:
         result = convert_to_extended_path(already_prefixed)
 
         assert result == already_prefixed
+
+    def test_unc_path_gets_the_unc_prefix_on_windows(
+        self, local_sys: ModuleType, mock_abspath: MagicMock
+    ) -> None:
+        """A network path needs ``\\\\?\\UNC\\server\\share``, not ``\\\\?\\\\\\server``."""
+        local_sys.platform = "win32"
+        mock_abspath.return_value = "\\\\server\\share\\dir\\file.txt"
+
+        result = convert_to_extended_path("\\\\server\\share\\dir\\file.txt")
+
+        assert (
+            result == f"{WINDOWS_EXTENDED_PATH_PREFIX}UNC\\server\\share\\dir\\file.txt"
+        )
+
+    def test_forward_slash_unc_path_gets_the_unc_prefix_on_windows(
+        self, local_sys: ModuleType, mock_abspath: MagicMock
+    ) -> None:
+        """``//server/share`` reaches the prefix as ``\\\\server\\share`` via abspath."""
+        local_sys.platform = "win32"
+        mock_abspath.return_value = "\\\\server\\share\\file.txt"
+
+        result = convert_to_extended_path("//server/share/file.txt")
+
+        assert result == f"{WINDOWS_EXTENDED_PATH_PREFIX}UNC\\server\\share\\file.txt"
+
+    def test_device_path_is_returned_unchanged_on_windows(
+        self, local_sys: ModuleType
+    ) -> None:
+        """``\\\\.\\`` is already a device path; prefixing it would break it."""
+        local_sys.platform = "win32"
+        device = "\\\\.\\pipe\\name"
+
+        assert convert_to_extended_path(device) == device
