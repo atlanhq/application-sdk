@@ -2465,7 +2465,7 @@ RULES: tuple[RuleDefinition, ...] = (
         ),
         scope=RuleScope.APP,
         name="WorkerScalingOverride",
-        tier=EnforcementTier.WARN,
+        tier=EnforcementTier.BLOCK,
         category="contract-toolkit",
         autofixable=False,
         since="0.63.0",
@@ -2483,11 +2483,17 @@ RULES: tuple[RuleDefinition, ...] = (
             "running while the queue is empty, any keda.cooldownPeriod, and "
             'vpa.enabled: false or vpa.updateMode "Off". A running activity '
             "already keeps its worker, so no cooldown is needed to protect a long "
-            "task. WARN, not BLOCK: some overrides are deliberate (an always-on "
-            "host, a first-run memory spike VPA has no history for), and the rule "
-            "asks for that reason in a suppression so the choice is visible. "
-            "Customer impact: none directly; idle workers and fixed requests are "
-            "cost."
+            "task. BLOCK, because the warning went unread: atlan-auth-app carried "
+            "keda.enabled: false, K034 flagged it on two PRs (Dec 2 and Dec 7, "
+            "2026), the gate still passed, and the finding sat in the job log and "
+            "the SARIF output, so 1.0.0 shipped with one always-on worker per "
+            "tenant (FND-5991). A deliberate override (an always-on host, a "
+            "first-run memory spike VPA has no history for) stays possible with "
+            "a suppression, which records the reason so the choice is visible. "
+            "Customer impact: every tenant that installs the app runs an always-on "
+            "worker whose cost lands on the platform, about $160-250/day for "
+            "atlan-auth-app 1.0.0 (FND-5991); idle workers and fixed requests "
+            "are the cost."
         ),
         short_description=(
             "The main worker overrides the platform's scaling or VPA defaults"

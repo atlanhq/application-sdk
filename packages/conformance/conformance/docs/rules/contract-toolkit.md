@@ -42,7 +42,7 @@ Suppress a finding on the violating line or the line directly above it:
 | [K031](#k031) | `PinnedWorkerTaskQueue` | `warn` | `app` | `contract-toolkit` | — | 0.62.0 |
 | [K032](#k032) | `TaskPoolNotDeployed` | `block` | `app` | `contract-toolkit` | — | 0.62.0 |
 | [K033](#k033) | `UnusedWorkerPool` | `warn` | `app` | `contract-toolkit` | — | 0.62.0 |
-| [K034](#k034) | `WorkerScalingOverride` | `warn` | `app` | `contract-toolkit` | — | 0.63.0 |
+| [K034](#k034) | `WorkerScalingOverride` | `block` | `app` | `contract-toolkit` | — | 0.63.0 |
 
 ---
 
@@ -1739,7 +1739,7 @@ on the key line of `atlan.yaml` — for a pool the app routes to by other means.
 
 ## K034 — `WorkerScalingOverride` {#k034}
 
-**Tier:** `warn` · **Scope:** `app` · **Category:** `contract-toolkit` · **Autofixable:** — · **Since:** 0.63.0
+**Tier:** `block` · **Scope:** `app` · **Category:** `contract-toolkit` · **Autofixable:** — · **Since:** 0.63.0
 
 > The main worker overrides the platform's scaling or VPA defaults
 
@@ -1752,10 +1752,15 @@ VPA off on an app that parsed for about 14 hours a week on about 1,400 pod-hours
 rule flags the override itself, without comparing it to a default value: keda.enabled:
 false, a keda.minReplicaCount that keeps workers running while the queue is empty, any
 keda.cooldownPeriod, and vpa.enabled: false or vpa.updateMode "Off". A running activity
-already keeps its worker, so no cooldown is needed to protect a long task. WARN, not
-BLOCK: some overrides are deliberate (an always-on host, a first-run memory spike VPA
-has no history for), and the rule asks for that reason in a suppression so the choice is
-visible. Customer impact: none directly; idle workers and fixed requests are cost.
+already keeps its worker, so no cooldown is needed to protect a long task. BLOCK,
+because the warning went unread: atlan-auth-app carried keda.enabled: false, K034
+flagged it on two PRs (Dec 2 and Dec 7, 2026), the gate still passed, and the finding
+sat in the job log and the SARIF output, so 1.0.0 shipped with one always-on worker per
+tenant (FND-5991). A deliberate override (an always-on host, a first-run memory spike
+VPA has no history for) stays possible with a suppression, which records the reason so
+the choice is visible. Customer impact: every tenant that installs the app runs an
+always-on worker whose cost lands on the platform, about $160-250/day for atlan-auth-app
+1.0.0 (FND-5991); idle workers and fixed requests are the cost.
 
 ### What correct looks like
 
