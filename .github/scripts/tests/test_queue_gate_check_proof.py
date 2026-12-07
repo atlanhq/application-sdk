@@ -4,7 +4,7 @@ Two halves:
 
 * queue_gate_check_proof.py, with the status read stubbed: it answers
   ``proven=true`` only for an identical tree whose PR head carries a
-  ``gate-check`` success from github-actions[bot], and fails safe otherwise;
+  ``gate-check`` success from the fleet App, and fails safe otherwise;
 * tests-reusable.yaml, through the real ``if:`` expressions: a whole
   ``merge_group`` run is simulated job by job, with GitHub's implicit
   ``success()`` on ``needs``, so the test sees exactly which jobs a proven entry
@@ -27,7 +27,7 @@ from _workflows import job, load_workflow, steps, tier_job, triggers
 
 HEAD = "a" * 40
 REPO = "atlanhq/example-app"
-BOT = "github-actions[bot]"
+BOT = "atlan-app-fleet[bot]"
 
 
 def _statuses(lines: str):
@@ -57,7 +57,9 @@ def test_bot_success_on_an_identical_tree_is_proven() -> None:
         (f"pending {BOT}\n", "the verdict is not in yet"),
         (f"failure {BOT}\n", "the gate failed"),
         (f"error {BOT}\n", "the gate errored"),
-        ("success someone-with-write-access\n", "not posted by the workflow token"),
+        ("success someone-with-write-access\n", "not posted by the fleet App"),
+        # FND-5707: any workflow on a PR branch posts as github-actions[bot].
+        ("success github-actions[bot]\n", "a PR-branch workflow's token"),
         # Newest first: a later failure from the bot overrides its older pass.
         (f"failure {BOT}\nsuccess {BOT}\n", "the newest bot verdict is a failure"),
         # A newer success from anyone else does not stand in for the bot's.
@@ -67,6 +69,14 @@ def test_bot_success_on_an_identical_tree_is_proven() -> None:
 )
 def test_anything_but_a_bot_success_is_not_proven(lines: str, why: str) -> None:
     assert proof.decide("true", HEAD, REPO, _statuses(lines)).proven is False, why
+
+
+def test_the_trusted_creator_is_the_app_release_gate_trusts() -> None:
+    """Spelled out in the script (its checkout has no sibling package), so
+    pinned here to the login Release Gate reads the verdict as (FND-5707)."""
+    from connector_reviewer.github import DEFAULT_BOT_LOGIN  # noqa: PLC0415
+
+    assert proof.VERDICT_CREATOR == DEFAULT_BOT_LOGIN == BOT
 
 
 def test_newest_bot_success_after_a_failure_is_proven() -> None:

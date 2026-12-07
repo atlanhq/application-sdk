@@ -719,13 +719,10 @@ _INSTRUMENTS_LOCK = threading.Lock()
 
 
 def _observe_stranded(_options: Any) -> Iterator[Any]:
-    try:
-        from opentelemetry.metrics import (  # noqa: PLC0415 — only reached from the OTel collection callback
-            Observation,
-        )
-    except ImportError:
-        # Absent on an api-only install; the gauge is never registered there.
-        return
+    from opentelemetry.metrics import (  # noqa: PLC0415 — only reached from the OTel collection callback
+        Observation,
+    )
+
     for owner, count in _LEDGER.stranded().items():
         yield Observation(count, {"app.name": owner})
 
@@ -761,10 +758,6 @@ def _ensure_stranded_gauge() -> None:
                     "names the app whose blocking calls ignore their own deadlines."
                 ),
             )
-        except ImportError:
-            # An api-only install has no OpenTelemetry: the strand is still
-            # logged, there is just no gauge.
-            _INSTRUMENTS["stranded"] = None
         except Exception:
             _INSTRUMENTS["stranded"] = None
             logger.warning(
@@ -1350,8 +1343,8 @@ class _IsolationPool:
     """One width's executor and its in-flight count. Guarded by the pools lock.
 
     ``in_flight`` counts submitted calls until their *child* finishes, not until
-    their caller stops waiting: a caller that is cancelled leaves its child
-    running, and reaping the pool under it would kill work still in progress.
+    their caller stops waiting: a cancelled caller's child is killed, but
+    until it has exited it still counts, so an idle reap never races the kill.
     ``idle_generation`` invalidates an idle timer the moment new work arrives,
     so a timer that fires late can never reap a pool that has been busy since.
     ``reaped`` is set once an idle shutdown has joined every child, so a reader
@@ -1574,6 +1567,10 @@ async def run_fault_isolated(
             width gets a fresh child.
         TimeoutError: ``timeout`` elapsed. The child is killed and the pool
             discarded.
+        asyncio.CancelledError: The caller was cancelled. A call still queued
+            is withdrawn; one already handed to a child is killed and its pool
+            discarded, as on a timeout, so the child never runs on past its
+            caller.
         InvalidInputValueError: ``max_workers`` is < 1, or is neither ``None``
             nor ``1`` with ``fresh_child=True`` (also a ``ValueError``).
     """
@@ -1646,38 +1643,58 @@ async def run_fault_isolated(
         # Released when the *child* is done, not when this caller stops waiting.
         child_future.add_done_callback(lambda _done: release())
         future = asyncio.wrap_future(child_future, loop=loop)
-        if timeout is not None:
-            # Not asyncio.wait_for: on timeout it cancels the future and then
-            # waits for the cancellation to land — but a running executor call
-            # cannot be cancelled, so wait_for would hang exactly when the child
-            # hangs. asyncio.wait just stops waiting; we then kill the child
-            # ourselves.
-            done, _ = await asyncio.wait({future}, timeout=timeout)
-            if not done:
-                _discard_process_pool(workers, pool)
-                # The kill resolves the abandoned future with BrokenProcessPool;
-                # consume it so asyncio never logs "exception was never
-                # retrieved".
-                future.add_done_callback(
-                    lambda f: None if f.cancelled() else f.exception()
-                )
-                raise TimeoutError(f"run_fault_isolated timed out after {timeout}s")
         try:
-            return await future
-        except BrokenProcessPool:
-            _discard_process_pool(workers, pool)
-            raise
+            if timeout is not None:
+                # Not asyncio.wait_for: on timeout it cancels the future and then
+                # waits for the cancellation to land — but a running executor call
+                # cannot be cancelled, so wait_for would hang exactly when the child
+                # hangs. asyncio.wait just stops waiting; we then kill the child
+                # ourselves.
+                done, _ = await asyncio.wait({future}, timeout=timeout)
+                if not done:
+                    _discard_process_pool(workers, pool)
+                    _consume_abandoned(future)
+                    raise TimeoutError(f"run_fault_isolated timed out after {timeout}s")
+            try:
+                return await future
+            except BrokenProcessPool:
+                _discard_process_pool(workers, pool)
+                raise
+            except asyncio.CancelledError:
+                task = asyncio.current_task()
+                if task is not None and task.cancelling():
+                    raise  # real cancellation of the caller — handled below
+                # Foreign cancellation: a concurrent caller's timeout discarded the
+                # shared pool while this call was still queued. From this caller's
+                # perspective that is exactly a broken pool — surface it as the
+                # catchable exception the contract promises, never CancelledError.
+                raise BrokenProcessPool(
+                    "process pool was discarded while this call was queued"
+                ) from None
         except asyncio.CancelledError:
-            task = asyncio.current_task()
-            if task is not None and task.cancelling():
-                raise  # real cancellation of the caller — must propagate
-            # Foreign cancellation: a concurrent caller's timeout discarded the
-            # shared pool while this call was still queued. From this caller's
-            # perspective that is exactly a broken pool — surface it as the
-            # catchable exception the contract promises, never CancelledError.
-            raise BrokenProcessPool(
-                "process pool was discarded while this call was queued"
-            ) from None
+            # The caller was cancelled (activity cancel, heartbeat timeout, worker
+            # drain) while its child was queued or running. Only foreign
+            # cancellations are converted above, so this is the caller's own.
+            # A running executor call cannot be cancelled, so left alone the
+            # child would run on past ``timeout``, holding its memory and the
+            # pool slot the retried attempt needs. A call still queued is
+            # simply withdrawn; one already handed to a child gets the same
+            # kill as a timeout — the same trade: a concurrent caller on this
+            # width sees BrokenProcessPool.
+            if not child_future.cancel() and not child_future.done():
+                _discard_process_pool(workers, pool)
+            _consume_abandoned(future)
+            raise
+
+
+def _consume_abandoned(future: asyncio.Future[Any]) -> None:
+    """Retrieve an abandoned call's eventual outcome so asyncio never logs it.
+
+    A killed child resolves the future with ``BrokenProcessPool`` after its
+    caller stopped waiting; without this, asyncio logs "exception was never
+    retrieved".
+    """
+    future.add_done_callback(lambda f: None if f.cancelled() else f.exception())
 
 
 async def run_best_effort(

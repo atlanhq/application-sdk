@@ -27,6 +27,7 @@ from dataclasses import dataclass, field
 from .bundle import Layout
 from .diff import FileDiff
 from .index import Symbol
+from .inert import inert, inert_attr
 from .tooling import Workspace
 
 FN_MAX_LINES = 150  # per changed function
@@ -121,8 +122,10 @@ def changed_functions(ws: Workspace, files: list[FileDiff]) -> str:
                     for n in range(wlo, wlo + take)
                 )
                 budget -= take
+                name = s.qualname.split(":")[-1]
                 blocks.append(
-                    f'<function path="{fd.path}" lines="{wlo}-{wlo + take - 1}" name="{s.qualname.split(":")[-1]}">\n{body}\n</function>'
+                    f'<function path="{inert_attr(fd.path)}" lines="{wlo}-{wlo + take - 1}" '
+                    f'name="{inert_attr(name)}">\n{inert(body)}\n</function>'
                 )
     return "\n".join(blocks)
 
@@ -263,10 +266,10 @@ def referenced_patterns(ws: Workspace, files: list[FileDiff], pr_text: str) -> s
             body = "\n".join(
                 lines[d.start - 1 : min(d.end, d.start + PATTERN_BODY_LINES - 1)]
             )
+        text = d.signature + (f"  — {d.doc}" if d.doc else "") + f"\n{body}"
         out.append(
-            f'<pattern name="{d.name}" path="{d.path}" lines="{d.start}-{d.end}">\n{d.signature}'
-            + (f"  — {d.doc}" if d.doc else "")
-            + f"\n{body}\n</pattern>"
+            f'<pattern name="{inert_attr(d.name)}" path="{inert_attr(d.path)}" '
+            f'lines="{d.start}-{d.end}">\n{inert(text)}\n</pattern>'
         )
     return "\n".join(out)
 
@@ -499,7 +502,8 @@ def build(ws: Workspace, files: list[FileDiff], pr_text: str, layout: Layout) ->
                 for p in others[:30]
             )
         )
-    blocks = ["<context>\n" + "\n".join(out) + "\n</context>"] if out else []
+    # Every line is PR text (paths, signatures, call-site code): made inert.
+    blocks = ["<context>\n" + inert("\n".join(out)) + "\n</context>"] if out else []
     fns = changed_functions(ws, files)
     if fns:
         blocks.append(

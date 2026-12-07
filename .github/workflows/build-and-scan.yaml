@@ -726,8 +726,10 @@ jobs:
           GHCR_TOKEN: ${{ secrets.ORG_PAT_GITHUB }}
         run: python3 _sdk/.github/scripts/release_candidate.py mark
 
+      # Skipped on a fork or Dependabot PR: its GITHUB_TOKEN is read-only, so the post
+      # would fail the job (FND-5897).
       - name: Comment on PR
-        if: always() && github.event_name == 'pull_request'
+        if: always() && github.event_name == 'pull_request' && github.event.pull_request.head.repo.fork == false && github.event.pull_request.user.login != 'dependabot[bot]'
         uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9
         with:
           # Same-repo PR comment — use the workflow's built-in token instead

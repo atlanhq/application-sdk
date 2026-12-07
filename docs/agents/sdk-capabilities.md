@@ -19,7 +19,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 75 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 60 |
-| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 249 |
+| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 250 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
@@ -37,7 +37,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
-| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 518 |
+| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 520 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
 | `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 96 |
@@ -1292,6 +1292,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `class DuckDBResult`
 - **Summary:** The result side of a DuckDB connection: what ``execute`` hands back.
 - **Defined in:** `application_sdk/common/incremental/storage/duckdb_utils.py`
+
+#### `DuplicateSqlQueryKeyError`
+
+- **Import:** `from application_sdk.common.sql_filters_errors import DuplicateSqlQueryKeyError`
+- **Signature:** `class DuplicateSqlQueryKeyError(*, ...)`
+- **Summary:** Two ``.sql`` files under one ``read_sql_files`` directory map to one key.
+- **Defined in:** `application_sdk/common/sql_filters_errors.py`
 
 #### `EntityDecorations`
 
@@ -11493,6 +11500,14 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Summary:** What a non-unique join key on either side does to the comparison.
 - **Defined in:** `application_sdk/testing/golden.py`
 
+#### `EventStartedE2ETest`
+
+- **Import:** `from application_sdk.testing.e2e import EventStartedE2ETest`
+- **Also importable from:** `application_sdk.testing.e2e.event_started`
+- **Signature:** `class EventStartedE2ETest`
+- **Summary:** Pytest base for a suite whose run a real event starts.
+- **Defined in:** `application_sdk/testing/e2e/event_started.py`
+
 #### `EvidenceBundle`
 
 - **Import:** `from application_sdk.testing.harness.evidence import EvidenceBundle`
@@ -12075,6 +12090,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Signature:** `class RunMode`
 - **Summary:** Whether the connector runs in tenant or in caller-controlled CI.
 - **Defined in:** `application_sdk/testing/e2e/payload.py`
+
+#### `RunSnapshot`
+
+- **Import:** `from application_sdk.testing.harness.automation_engine import RunSnapshot`
+- **Signature:** `class RunSnapshot(run_ids: frozenset[str], server_time: datetime | None = None)`
+- **Summary:** The runs AE listed under a slug at one instant, and that instant.
+- **Defined in:** `application_sdk/testing/harness/automation_engine/retry.py`
 
 #### `SchemaSpec`
 

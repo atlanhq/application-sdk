@@ -1,6 +1,6 @@
 [project]
 name = "atlan-application-sdk"
-version = "3.62.0"
+version = "3.63.1"
 description = "Atlan Application SDK is a Python library for developing applications on the Atlan Platform"
 license = "Apache-2.0"
 authors = [
@@ -21,13 +21,16 @@ classifiers = [
 ]
 keywords = ["atlan", "sdk", "platform", "app", "development"]
 dependencies = [
-    "atlan-application-sdk-api==3.62.0",
+    "atlan-application-sdk-api==3.63.1",
     # The OTLP gRPC exporters only, not the opentelemetry-exporter-otlp meta
     # package: that also pulls the HTTP exporter, which nothing imports.
     "opentelemetry-exporter-otlp-proto-grpc>=1.45.0,<2.0.0",
     # Imported directly (opentelemetry.sdk / .trace / .metrics / ._logs), so
     # declared directly rather than left to arrive through the exporter.
-    "opentelemetry-api>=1.45.0,<2.0.0",
+    # Capped below 1.46: its get_logger() breaks FastAPI 0.165's native
+    # telemetry, so every request answers 500 (FND-5913). Lift with a
+    # compatible FastAPI or opentelemetry release.
+    "opentelemetry-api>=1.45.0,<1.46.0",
     "opentelemetry-sdk>=1.45.0,<2.0.0",
     "opentelemetry-exporter-prometheus>=0.66b0,<0.67",
     "opentelemetry-instrumentation-fastapi>=0.66b0,<0.67",
@@ -39,9 +42,9 @@ dependencies = [
     # was never imported and shipped in every connector image.
     "fastapi>=0.165.0,<0.166.0",
     "uvicorn[standard]>=0.30.0,<1.0.0",
-    "pyatlan>=11.9.0,<12",  # floor carries authlib~=1.9.1 (CVE-2026-96760) to consumers
-    "httpx>=0.27.0,<0.29.0",
-    "httpx-retries>=0.6.0,<0.7.0",
+    "pyatlan>=11.10.0,<12",  # floor carries authlib~=1.9.1 (CVE-2026-96760) to consumers
+    "httpx>=0.29.0,<1",
+    "httpx-retries>=0.6.0,<1",
     # Published floor (not just [tool.uv] constraint-dependencies, which only
     # pins this repo's own lock) so connector apps inherit it on SDK upgrade.
     "certifi>=2026.10.19",  # GHSA-6q48-6c7w-9gw2
@@ -176,14 +179,17 @@ mcp = [
     # email-validator. Not core: the SDK never imports it, and only this extra
     # installs it.
     "dnspython>=2.9.2",  # CVE-2026-128089
+    # Published CVE floor: arrives via fastmcp (its HTTP client), so apps that
+    # install [mcp] carry it at runtime, not only in tests.
+    "httpx2>=2.18.0,<3.0.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
 ]
 tests = [
     "pandera[io]>=0.36.0,<0.37.0",
-    "httpx>=0.27.0,<0.29.0",
+    "httpx>=0.29.0,<1",
     # starlette's TestClient (fastapi.testclient) transport. Apps' tests got it
     # through fastapi[standard]; without it TestClient falls back to httpx with
     # a deprecation warning, which fails a suite run with `-W error`.
-    "httpx2>=2.16.0,<3.0.0",
+    "httpx2>=2.18.0,<3.0.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
     # application_sdk.testing imports these at module top (testing/fixtures.py,
     # preflight.py, e2e/base.py, sdr/base.py; integration/fixtures.py for
     # pytest-asyncio), so the extra that ships those modules declares them
@@ -254,7 +260,7 @@ test = [
     # starlette's TestClient (fastapi.testclient) is built on httpx2 and only
     # falls back to httpx with a deprecation warning. fastapi[standard] used to
     # bring it in; the SDK's tests and .github/scripts probes still need it.
-    "httpx2>=2.16.0,<3.0.0",
+    "httpx2>=2.18.0,<3.0.0",
     # pytest-cov, not bare `coverage run -m pytest`: `coverage run` only traces
     # the parent process, so every xdist worker's coverage is lost and the
     # --fail-under gate reads a number less than half the real one (measured on
@@ -542,10 +548,20 @@ pythonpath = ["."]
 # of CPU (FND-4237). Inert without -n. pytest 9.2 breaks the grouping with
 # pytest-xdist 3.8, hence the `pytest<9.2` constraint under [tool.uv]; the
 # guard is tests/unit/test_xdist_loadgroup.py (FND-5243).
+# --max-worker-restart=0: a crashed worker ends the run instead of being
+# replaced. pytest-xdist 3.8.0's loadgroup scheduler requeues every work unit
+# the dead worker ever held, finished ones included, and hands one to the
+# replacement as an empty batch; no worker then reports again and the run
+# idles until the job's timeout, as `cancelled`, naming no test. A per-test
+# --timeout-method=thread timeout is a worker crash too, so it hung the same
+# way. Stopping instead fails in seconds with "worker 'gwN' crashed while
+# running '<test>'". Fixed upstream (pytest-dev/pytest-xdist#1323, #1327) but
+# not released after 3.8.0; drop this with a release that has the fix. The
+# guard is tests/unit/test_xdist_loadgroup.py (FND-5898).
 # --strict-markers: an unregistered mark is a collection error, so a typo such
 # as `@pytest.mark.integraton` cannot slip past the -m filter and run a
 # Temporal-bound test in the unit legs. Register new marks in `markers` below.
-addopts = "-m 'not integration and not e2e and not s3_integration and not azure_integration and not gcs_integration and not storage_emulator and not load and not perf' --dist loadgroup --strict-markers"
+addopts = "-m 'not integration and not e2e and not s3_integration and not azure_integration and not gcs_integration and not storage_emulator and not load and not perf' --dist loadgroup --max-worker-restart=0 --strict-markers"
 # A DeprecationWarning attributed to an application_sdk module (the usual
 # stacklevel=2 attribution when SDK code calls a deprecated third-party or
 # stdlib API) fails the test, so a deprecation lands on the PR that reaches it,
@@ -970,6 +986,7 @@ constraint-dependencies = [
     # red if grouping breaks. A lock-only constraint: the published `tests`
     # extra keeps `pytest<10` for consumer apps.
     "pytest<9.2",
+    "httpx2>=2.18.0",  # CVE-2026-132651, CVE-2026-140868, CVE-2026-142020, CVE-2026-142230
 ]
 
 # packages/conformance is a workspace member, so this uv.lock is the only lock

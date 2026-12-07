@@ -3287,7 +3287,7 @@ outside the app needs the value as JSON text.
 
 **Tier:** `warn` · **Scope:** `sdk` · **Category:** `retry-policy` · **Autofixable:** — · **Since:** 0.54.0
 
-> Hand-rolled retry ladder — a loop with try/except and a sleep, outside application_sdk.common.backoff
+> Hand-rolled retry ladder — a loop that retries on an exception or a call result and sleeps, outside application_sdk.common.backoff
 
 **Rationale:** Every hand-rolled retry loop picks its own delay arithmetic and its own jitter, and the
 conventions drift: before FND-4284 the SDK had three jitter schemes across about a dozen
@@ -3296,12 +3296,21 @@ lost the same dependency retry in lockstep, a fleet-wide retry storm against the
 dependency that is trying to recover. One helper, application_sdk.common.backoff, owns
 the arithmetic and the jitter so they cannot drift again.
 
-Flags a `sleep` call inside a `for` / `while` / `async for` loop whose body also holds a
-`try` statement with at least one `except` handler — the shape of a hand-rolled retry
-ladder.  Both may sit at any depth inside the loop (the sleep in the `except` block is
-the commonest spelling), but not inside a nested function, lambda or class, which runs
-on its own schedule.  The finding is reported at the **sleep call's** line, once per
-sleep call, so the suppression comment sits next to the delay it justifies.
+Flags a `sleep` call inside a `for` / `while` / `async for` loop that retries — the
+shape of a hand-rolled retry ladder.  A loop retries in either of two shapes:
+
+* **on an exception:** its body also holds a `try` statement with at least one `except`
+  handler (the sleep in the `except` block is the commonest spelling);
+* **on a value:** its body binds a name from a call result (`response = await fetch()`)
+  and an `if` tests that name (or tests an `await` directly) before the sleep — a loop
+  that re-reads until `response.data is not None`.  A test of a plain sync call
+  (`time.monotonic()`, `os.path.exists(...)`) does not count by itself: that is a
+  deadline or a local predicate.
+
+Each part may sit at any depth inside the loop, but not inside a nested function, lambda
+or class, which runs on its own schedule. The finding is reported at the **sleep
+call's** line, once per sleep call, so the suppression comment sits next to the delay it
+justifies.
 
 Sleep calls matched: `asyncio.sleep(...)`, `time.sleep(...)`, `anyio.sleep(...)` (also
 through an `import ... as` alias), and a bare `sleep(...)` imported from one of those
@@ -3312,8 +3321,8 @@ Not flagged:
 * `application_sdk/common/backoff.py` itself — it is the one loop allowed to walk a
   ladder.
 * `asyncio.sleep(0)` — the yield-to-the-event-loop idiom, not a delay.
-* a loop that sleeps but has no `try`/`except` — a plain poller or periodic flush loop
-  has nothing to retry.
+* a loop that sleeps with neither a `try`/`except` nor a check on a call result before
+  the sleep — a periodic flush loop has nothing to retry.
 * `workflow.sleep(...)` — a durable Temporal timer, not an in-process delay.
 
 Fix: express the ladder as a `Backoff` and hand the call to

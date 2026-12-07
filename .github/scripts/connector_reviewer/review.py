@@ -47,6 +47,7 @@ from reviewer_core.diff import (
     snippet_in_text,
 )
 from reviewer_core.index import Index, Symbol, build_index, index_source
+from reviewer_core.inert import inert, tag_pattern
 from reviewer_core.llm import BudgetExhausted, Client, Ledger, LLMError
 from reviewer_core.select import (
     DEFAULT_EXCLUDE,
@@ -64,7 +65,7 @@ from . import advisory, exempt, gate, prompts, sdk_source, skeptic
 from . import facts as code_facts
 from .agent import AgentLimits, BundleResult, review_bundle, suspect_paths
 from .config import Config
-from .event import plain
+from .event import plain, user_id
 from .findings import (
     BLOCKING,
     BODY_KEEP,
@@ -1599,7 +1600,6 @@ def dismiss(
     reason: str,
     *,
     actor: str,
-    pr_author: str,
     post: bool = True,
     run_url: str = "",
 ) -> RunResult:
@@ -1607,8 +1607,9 @@ def dismiss(
 
     No model call and no review: the findings are marked dismissed with who and
     why, the summary and the `connector-reviewer` status are refreshed, and the dismissal is a
-    row in the round history. A blocking finding cannot be dismissed by the PR's
-    own author — someone else has to agree it can ship."""
+    row in the round history. Anyone who may trigger connector-reviewer may
+    dismiss, the PR author included and at any severity: the reason and who
+    gave it are on record in the summary."""
     state, _ = find_state(gh, number)
     if state is None:
         return RunResult(
@@ -1622,11 +1623,6 @@ def dismiss(
         f = by_id.get(fid)
         if f is None or f.status != "open":
             refused.append(f"`{fid}` is not an open finding")
-            continue
-        if f.severity in BLOCKING and actor and actor == pr_author:
-            refused.append(
-                f"`{fid}` is {f.severity}: the PR author can't dismiss a blocking finding — ask a reviewer"
-            )
             continue
         f.status, f.fixed_round, f.fixed_by = "wontfix", state.round, "dismissed"
         f.dismissed_by, f.dismiss_reason = actor, reason
@@ -1779,12 +1775,19 @@ def _exempt_line(st: PRState) -> str:
     )
 
 
+SELF_WAIVE_REFUSAL = (
+    "the PR author can't waive their own pull request: ask a reviewer to "
+    "comment `/review waive <reason>`"
+)
+
+
 def waive(
     gh: GitHub,
     number: int,
     reason: str,
     *,
     actor: str,
+    actor_id: int,
     post: bool = True,
     run_url: str = "",
 ) -> RunResult:
@@ -1798,16 +1801,35 @@ def waive(
     A waive belongs to one head. A new commit has no status of its own, and a
     later review of the same head (`/review force`) clears the waive and puts
     the reviewer's verdict back (`run`). Anyone who may ask for a review may
-    waive, the pull request's author included: event.py decides who that is."""
-    state, prior = find_state(gh, number)
-    state = state or PRState()
-    head = str(((gh.pr(number) or EMPTY).get("head") or EMPTY).get("sha") or "")
+    waive (event.py decides who that is) except the pull request's own author:
+    a waive turns the status, and so the Release Gate, green over open
+    blocking findings without closing any of them, so someone else has to
+    agree it can ship. Who is who is the numeric GitHub user id, never the login, which a
+    rename changes: the actor's from the comment event (`actor_id`), the
+    author's from the pull request itself. Either one missing refuses the
+    waive. The waiver records `by_id` so the Release Gate can check it too."""
+    pr = gh.pr(number) or EMPTY
+    head = str((pr.get("head") or EMPTY).get("sha") or "")
     if not head:
         return RunResult(
             "skipped",
             reason="the pull request's head could not be read: nothing was waived",
         )
-    state.waiver = {"by": actor, "reason": reason, "head": head}
+    author_id = user_id(pr.get("user"))
+    if not actor_id or not author_id or actor_id == author_id:
+        why = (
+            SELF_WAIVE_REFUSAL
+            if actor_id and author_id
+            else "who is waiving, or who opened the pull request, could not be "
+            "read: nothing was waived"
+        )
+        trace.line(f"waive by @{actor} refused: {why}")
+        if post:
+            gh.comment(number, f"connector-reviewer: nothing was waived — {why}.")
+        return RunResult("skipped", reason=why, mode="waive")
+    state, prior = find_state(gh, number)
+    state = state or PRState()
+    state.waiver = {"by": actor, "by_id": actor_id, "reason": reason, "head": head}
     label = f"waive · by @{actor}"
     res = RunResult(
         "waived",
@@ -2196,9 +2218,15 @@ def checkout_target_facts(
 
 # The tags a recheck request is built from. PR-derived text (code, quotes,
 # finding prose, paths) must not be able to open or close one of them.
-_RECHECK_TAGS = re.compile(
-    r"<(/?)(finding|quoted_when_raised|code_now|at_merge_base|evidence|author_claim)\b",
-    re.IGNORECASE,
+_RECHECK_TAGS = tag_pattern(
+    (
+        "finding",
+        "quoted_when_raised",
+        "code_now",
+        "at_merge_base",
+        "evidence",
+        "author_claim",
+    )
 )
 
 
@@ -2206,7 +2234,7 @@ def _inert(text: str) -> str:
     """`text` with every recheck tag delimiter made literal: `</code_now>` in a
     PR's source reads as `‹/code_now>`, so it cannot end the block it sits in or
     forge an <evidence> block. Other `<` (comparisons, generics) are untouched."""
-    return _RECHECK_TAGS.sub(lambda m: f"‹{m.group(1)}{m.group(2)}", text)
+    return inert(text, _RECHECK_TAGS)
 
 
 def _recheck_call(

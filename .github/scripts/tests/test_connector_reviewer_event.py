@@ -11,6 +11,7 @@ from urllib.error import URLError
 import pytest
 from _connector_reviewer_fixtures import *  # noqa: F403 - pytest collects the shared fixtures from here
 from _connector_reviewer_support import (
+    LEAD_ID,
     REPO,
     SAME_REPO_PR,
     SRC_V2_NEXT,
@@ -875,7 +876,6 @@ def test_a_reviewer_can_dismiss_a_finding_and_the_pr_becomes_ready(repo: Path):
         [f.id],
         "accepted risk, tracked separately",
         actor="reviewer",
-        pr_author="author",
     )
     assert res.action == "dismissed"
     st = decode_state(gh.comments[0]["body"])
@@ -895,10 +895,10 @@ def test_a_reviewer_can_dismiss_a_finding_and_the_pr_becomes_ready(repo: Path):
     assert gh.statuses[-1]["sha"] == "h1"  # the reviewed head, never an unreviewed one
 
 
-def test_a_trusted_app_that_authored_the_pr_cannot_dismiss_its_own_blocking_finding(
+def test_a_trusted_app_that_authored_the_pr_can_dismiss_its_own_blocking_finding(
     repo: Path,
 ):
-    """The dismiss rule is lens's and holds for an App as for a person."""
+    """The author may dismiss, an App as a person: the reason is on record."""
     gh, f = _reviewed(repo)
     bot = "atlan-app-fleet[bot]"
     d = decide(
@@ -915,15 +915,8 @@ def test_a_trusted_app_that_authored_the_pr_cannot_dismiss_its_own_blocking_find
         "o/r",
     )
     assert d.run and (d.actor, d.pr_author) == (bot, bot)
-    res = review_mod.dismiss(
-        gh, 1, d.dismiss, d.dismiss_reason, actor=d.actor, pr_author=d.pr_author
-    )
-    assert res.action == "skipped" and "can't dismiss a blocking finding" in res.reason
-    # Another trusted App, like another person, can.
-    other = review_mod.dismiss(
-        gh, 1, [f.id], "agreed", actor="mothership-ai[bot]", pr_author=bot
-    )
-    assert other.action == "dismissed"
+    res = review_mod.dismiss(gh, 1, d.dismiss, d.dismiss_reason, actor=d.actor)
+    assert res.action == "dismissed"
 
 
 # ---- /review waive (FND-5310) ---------------------------------------------------------
@@ -939,7 +932,8 @@ def test_waive_is_parsed_and_needs_a_reason():
     )
     assert d.run and d.waive and not (d.dismiss or d.recheck or d.force)
     assert d.waive_reason == "hotfix, findings tracked in FND-1"
-    assert (d.actor, d.pr_author) == ("author", "author")  # the author may waive
+    # The command parses for the author too: `review.waive` refuses them (FND-5706).
+    assert (d.actor, d.pr_author) == ("author", "author")
     for bad in ("/review waive", "/review waive   "):
         no = decide("issue_comment", _dismiss_event(bad), "o/r")
         assert not no.run and no.reason == event_mod.WAIVE_USAGE and no.reply
@@ -950,32 +944,35 @@ def test_waive_is_parsed_and_needs_a_reason():
 def test_a_waive_turns_the_head_green_and_says_who_and_why(repo: Path):
     gh, f = _reviewed(repo)
     assert gh.statuses[-1]["state"] == "failure"
-    res = review_mod.waive(gh, 1, "hotfix first, fix tracked", actor="author")
+    res = review_mod.waive(
+        gh, 1, "hotfix first, fix tracked", actor="lead", actor_id=LEAD_ID
+    )
     assert res.action == "waived" and not res.calls  # no model call
     assert gh.statuses[-1] == {
         "sha": "h1",
         "state": "success",
-        "description": "waived by @author: hotfix first, fix tracked",
+        "description": "waived by @lead: hotfix first, fix tracked",
         "url": "https://github.test/c/1",
     }
     body = gh.comments[0]["body"]
     st = decode_state(body)
     assert st.waiver == {
-        "by": "author",
+        "by": "lead",
+        "by_id": LEAD_ID,
         "reason": "hotfix first, fix tracked",
         "head": "h1",
     }
     assert st.history[-1]["mode"] == "waive" and st.history[-1]["head"] == "h1"
-    assert "waive · by @author" in body.split("🕘 Round history")[1]
-    assert "✅ **Waived by @author:** hotfix first, fix tracked (at `h1`)" in body
+    assert "waive · by @lead" in body.split("🕘 Round history")[1]
+    assert "✅ **Waived by @lead:** hotfix first, fix tracked (at `h1`)" in body
     assert "1 open finding(s) were **not resolved**" in body
     # The finding is still open and still shown: a waive resolves nothing.
     assert [x.status for x in st.findings] == ["open"] and f.id in body
     # The verdict it set aside is detail under the waive, not a second headline.
     assert "> Changes requested — 1 blocking" in body
     assert "❌ **Changes requested**" not in body
-    assert "waive after round 1 · by @author" in gh.posted[-1]
-    assert "waived by @author" in gh.posted[-1]
+    assert "waive after round 1 · by @lead" in gh.posted[-1]
+    assert "waived by @lead" in gh.posted[-1]
 
 
 def test_the_summary_of_a_waived_incomplete_review_leads_with_the_waive(repo: Path):
@@ -986,7 +983,7 @@ def test_the_summary_of_a_waived_incomplete_review_leads_with_the_waive(repo: Pa
     st = decode_state(gh.comments[0]["body"])
     st.unread = {"app/huge.py": "over 1500 changed lines"}
     gh.comments[0]["body"] = SUMMARY_MARKER + st.encode()
-    review_mod.waive(gh, 1, "huge file read by hand", actor="lead")
+    review_mod.waive(gh, 1, "huge file read by hand", actor="lead", actor_id=LEAD_ID)
     body = gh.comments[0]["body"]
     assert gh.statuses[-1]["state"] == "success"
     head = body.split("**Open findings:**")[0]
@@ -1005,7 +1002,7 @@ def test_the_summary_of_a_waived_incomplete_review_leads_with_the_waive(repo: Pa
 
 def test_a_waive_before_any_review_creates_the_summary(repo: Path):
     gh = fake_github()
-    res = review_mod.waive(gh, 1, "reviewer is down", actor="dev")
+    res = review_mod.waive(gh, 1, "reviewer is down", actor="dev", actor_id=LEAD_ID)
     assert res.action == "waived" and len(gh.comments) == 1 and gh.posted == []
     assert gh.statuses[-1]["state"] == "success" and gh.statuses[-1]["sha"] == "h1"
     assert "There were no open findings." in gh.comments[0]["body"]
@@ -1025,7 +1022,7 @@ def test_a_long_reason_fits_githubs_status_description():
 
 def test_a_waive_belongs_to_one_head_a_push_is_not_covered(repo: Path):
     gh, f = _reviewed(repo)
-    review_mod.waive(gh, 1, "hotfix", actor="dev")
+    review_mod.waive(gh, 1, "hotfix", actor="dev", actor_id=LEAD_ID)
     # A new commit: nothing sets a status on it until someone asks.
     _round_two_elsewhere(gh)
     assert [s["sha"] for s in gh.statuses if s["state"] == "success"] == ["h1"]
@@ -1051,7 +1048,7 @@ def test_a_waive_belongs_to_one_head_a_push_is_not_covered(repo: Path):
 
 def test_a_waived_head_stays_green_until_force_reviews_it_again(repo: Path):
     gh, f = _reviewed(repo)
-    review_mod.waive(gh, 1, "hotfix", actor="dev")
+    review_mod.waive(gh, 1, "hotfix", actor="dev", actor_id=LEAD_ID)
     # Asking again without force: the head was reviewed, nothing changes.
     again = run(
         gh=gh,
@@ -1067,7 +1064,7 @@ def test_a_waived_head_stays_green_until_force_reviews_it_again(repo: Path):
     st = decode_state(gh.comments[0]["body"])
     st.findings.append(low)
     gh.comments[0]["body"] = SUMMARY_MARKER + "\n" + st.encode()
-    review_mod.dismiss(gh, 1, [low.id], "noise", actor="dev", pr_author="author")
+    review_mod.dismiss(gh, 1, [low.id], "noise", actor="dev")
     assert gh.statuses[-1]["description"].startswith("waived by @dev")
     # `/review force` reviews the same head: a real verdict replaces the waive.
     gh.status = "identical"  # what the compare API says for the same commit
@@ -1098,12 +1095,14 @@ def test_the_cli_routes_waive_without_a_review_or_a_model_call(
 
     monkeypatch.setattr(cli, "waive", fake_waive)
     monkeypatch.delenv("CONNECTOR_REVIEWER_PRINCIPLES_DIR", raising=False)  # not needed
-    event = _comment("/review waive the fix is urgent", login="author")
+    event = _comment("/review waive the fix is urgent", login="author", uid=1001)
     assert _cli_event(monkeypatch, tmp_path, event, _CliGitHub) == 0
-    assert (seen["number"], seen["reason"], seen["actor"]) == (
+    # The commenter's numeric id reaches `waive`, which compares ids (FND-5706).
+    assert (seen["number"], seen["reason"], seen["actor"], seen["actor_id"]) == (
         7,
         "the fix is urgent",
         "author",
+        1001,
     )
     assert _CliGitHub.reactions == ["eyes", "rocket"]
     assert not any(c.startswith("⏳") for c in _CliGitHub.comments)  # no progress note
@@ -1115,24 +1114,20 @@ def test_the_cli_routes_waive_without_a_review_or_a_model_call(
     ]
 
 
-def test_the_pr_author_cannot_dismiss_a_blocking_finding(repo: Path):
+def test_the_pr_author_can_dismiss_a_blocking_finding(repo: Path):
     gh, f = _reviewed(repo)
     assert f.severity == "high"
-    before = gh.comments[0]["body"]
-    res = review_mod.dismiss(
-        gh, 1, [f.id], "not a problem", actor="author", pr_author="author"
-    )
-    assert res.action == "skipped"
-    assert gh.comments[0]["body"] == before  # nothing changed
-    assert "the PR author can't dismiss a blocking finding" in gh.posted[-1]
+    res = review_mod.dismiss(gh, 1, [f.id], "not a problem", actor="author")
+    assert res.action == "dismissed" and not res.reason
+    kept = {x.id: x for x in decode_state(gh.comments[0]["body"]).findings}[f.id]
+    assert (kept.status, kept.dismissed_by) == ("wontfix", "author")
+    assert gh.statuses[-1]["state"] == "success"
 
 
 def test_dismissing_an_unknown_id_changes_nothing(repo: Path):
     gh, _ = _reviewed(repo)
     before = gh.comments[0]["body"]
-    res = review_mod.dismiss(
-        gh, 1, ["F-000000"], "typo", actor="reviewer", pr_author="author"
-    )
+    res = review_mod.dismiss(gh, 1, ["F-000000"], "typo", actor="reviewer")
     assert res.action == "skipped" and gh.comments[0]["body"] == before
     assert "`F-000000` is not an open finding" in gh.posted[-1]
 

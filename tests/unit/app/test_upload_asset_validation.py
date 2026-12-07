@@ -609,9 +609,10 @@ class TestWarnOnInvalidTransformedAssets:
         assert not list(scratch.glob("atlan_validation_spill_*"))
 
     async def test_cancelled_scan_leaves_no_spill_dir(self, tmp_path: Path) -> None:
-        # FND-5452 review: a cancelled caller skips the parent-side removal on
-        # purpose (the child is still running), so the child removes its
-        # per-call dir itself when the scan finishes.
+        # FND-5717: a cancelled caller's child is killed (run_fault_isolated),
+        # so the parent removes the per-call dir in its finally before the
+        # cancellation propagates. The child never gets the release file, so
+        # only the parent's removal can clear the dir.
         data = tmp_path / "data"
         _valid_hierarchy(data)
         scratch = tmp_path / "sdk-tmp"
@@ -633,14 +634,8 @@ class TestWarnOnInvalidTransformedAssets:
             task.cancel()
             with pytest.raises(asyncio.CancelledError):
                 await task
-        # The child is still holding its stores, so the dir is still there:
-        # the cancelled parent removed nothing. Now let the scan finish.
-        assert list(scratch.glob("atlan_validation_spill_*"))
-        (data / "release").write_text("")
-        deadline = time.monotonic() + 30
-        while list(scratch.glob("atlan_validation_spill_*")):
-            assert time.monotonic() < deadline, "cancelled scan left its spill dir"
-            await asyncio.sleep(0.1)
+        assert not list(scratch.glob("atlan_validation_spill_*"))
+        assert not list(scratch.glob("**/atlan_spillable_dict_*"))
 
     async def test_spill_dir_failure_skips_the_scan(self, tmp_path: Path) -> None:
         # Creating the per-call dir is part of a warn-only hook: a failure

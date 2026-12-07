@@ -21,6 +21,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from application_sdk.observability import get_logger
+from tools.migrate_v3 import iter_py_files
 from tools.migrate_v3.check_migration import _is_test_path
 
 logger = get_logger(__name__)
@@ -202,7 +203,7 @@ def fingerprint_connector(root: Path) -> FingerprintResult:
     Test files are excluded.  Returns a :class:`FingerprintResult` indicating
     the most likely connector type.
     """
-    py_files = sorted(root.rglob("*.py")) if root.is_dir() else [root]
+    py_files = iter_py_files(root)
     scan_root = root if root.is_dir() else root.parent
 
     evidence: list[str] = []
