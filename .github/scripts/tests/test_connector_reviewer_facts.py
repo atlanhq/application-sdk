@@ -597,9 +597,7 @@ def test_the_review_hands_the_facts_to_the_line_review_and_shows_them(
     assert gh.history_reads == ["app/storage/fetch.py", "c0aaaaaaa"]
 
     # A dismissal re-renders the summary from the state: the lines stay.
-    review_mod.dismiss(
-        gh, 1, [st.findings[0].id], "ok", actor="lead", pr_author="author"
-    )
+    review_mod.dismiss(gh, 1, [st.findings[0].id], "ok", actor="lead")
     assert "**Regression** — 1 changed function(s)" in gh.comments[0]["body"]
 
 
