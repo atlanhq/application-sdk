@@ -21,7 +21,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 60 |
 | `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 244 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
-| `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
+| `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 75 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
 | `application_sdk.dev` | Local-iteration helpers — embedded Dapr and Temporal daemons managed by the SDK, no host install needed | 11 |
 | `application_sdk.discovery` | Dynamic App and Handler loading from "module.path:ClassName" strings at container startup | 5 |
@@ -31,7 +31,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 57 |
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
-| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 228 |
+| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 256 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
@@ -4162,6 +4162,20 @@ Typed Pydantic Input/Output base classes, payload safety, storage and type helpe
 - **Summary:** Marker: this FileReference field is NOT auto-materialized before the activity runs.
 - **Defined in:** `application_sdk/contracts/types.py`
 
+#### `LineageCoverageInput`
+
+- **Import:** `from application_sdk.contracts.lineage_coverage import LineageCoverageInput`
+- **Signature:** `class LineageCoverageInput`
+- **Summary:** Input for ``App.run_lineage_coverage``.
+- **Defined in:** `application_sdk/contracts/lineage_coverage.py`
+
+#### `LineageCoverageOutput`
+
+- **Import:** `from application_sdk.contracts.lineage_coverage import LineageCoverageOutput`
+- **Signature:** `class LineageCoverageOutput`
+- **Summary:** What ``App.run_lineage_coverage`` returns. It never raises instead.
+- **Defined in:** `application_sdk/contracts/lineage_coverage.py`
+
 #### `MaxItems`
 
 - **Import:** `from application_sdk.contracts import MaxItems`
@@ -8002,6 +8016,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** One asset's verdict and, when lineage is missing or partial, why.
 - **Defined in:** `application_sdk/observability/lineage/assessment.py`
 
+#### `asset`
+
+- **Import:** `from application_sdk.observability.lineage.coverage import asset`
+- **Signature:** `class asset(key: str) -> None`
+- **Summary:** ``with coverage.asset(key):`` names the asset the calls inside are about.
+- **Defined in:** `application_sdk/observability/lineage/coverage.py`
+
 #### `AssetNotFound`
 
 - **Import:** `from application_sdk.observability.lineage import AssetNotFound`
@@ -8094,6 +8115,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
 
+#### `Captured`
+
+- **Import:** `from application_sdk.observability.lineage.testing import Captured`
+- **Signature:** `class Captured(recorder: CoverageRecorder) -> None`
+- **Summary:** What a :func:`capture_coverage` block recorded.
+- **Defined in:** `application_sdk/observability/lineage/testing.py`
+
 #### `ColumnProcessNullQualifiedName`
 
 - **Import:** `from application_sdk.observability.lineage import ColumnProcessNullQualifiedName`
@@ -8167,14 +8195,14 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Import:** `from application_sdk.observability.lineage import CoverageRecorder`
 - **Also importable from:** `application_sdk.observability.lineage.recorder`
 - **Signature:** `class CoverageRecorder()`
-- **Summary:** Single-threaded, in memory. One per lineage step.
+- **Summary:** In memory. One per lineage step, or one per activity when the SDK opens
 - **Defined in:** `application_sdk/observability/lineage/recorder.py`
 
 #### `CoverageSpec`
 
 - **Import:** `from application_sdk.observability.lineage import CoverageSpec`
 - **Also importable from:** `application_sdk.observability.lineage.reader`
-- **Signature:** `class CoverageSpec(app_name: str, ...)`
+- **Signature:** `class CoverageSpec(*, ...)`
 - **Summary:** What an app declares so its output can be read for coverage.
 - **Defined in:** `application_sdk/observability/lineage/reader.py`
 
@@ -8285,6 +8313,20 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `class InterceptHandler`
 - **Summary:** Bridge Python's stdlib logging into loguru, preserving ``extra={...}``.
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
+
+#### `LineageCoverageInput`
+
+- **Import:** `from application_sdk.observability.lineage import LineageCoverageInput`
+- **Signature:** `class LineageCoverageInput`
+- **Summary:** Input for ``App.run_lineage_coverage``.
+- **Defined in:** `application_sdk/contracts/lineage_coverage.py`
+
+#### `LineageCoverageOutput`
+
+- **Import:** `from application_sdk.observability.lineage import LineageCoverageOutput`
+- **Signature:** `class LineageCoverageOutput`
+- **Summary:** What ``App.run_lineage_coverage`` returns. It never raises instead.
+- **Defined in:** `application_sdk/contracts/lineage_coverage.py`
 
 #### `LineageDisabledBySetting`
 
@@ -8492,6 +8534,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** A single point-in-time sample of process CPU + memory.
 - **Defined in:** `application_sdk/observability/resource_sampler.py`
 
+#### `RunCheck`
+
+- **Import:** `from application_sdk.observability.lineage.testing import RunCheck`
+- **Signature:** `class RunCheck(summary: dict[str, Any], rows: list[dict[str, Any]] = list()) -> None`
+- **Summary:** The result of :func:`check_run`.
+- **Defined in:** `application_sdk/observability/lineage/testing.py`
+
 #### `SegmentBatchPayload`
 
 - **Import:** `from application_sdk.observability.segment_client import SegmentBatchPayload`
@@ -8612,6 +8661,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/taxonomy.py`
 
+#### `use`
+
+- **Import:** `from application_sdk.observability.lineage.coverage import use`
+- **Signature:** `class use(recorder: CoverageRecorder | None) -> None`
+- **Summary:** ``with coverage.use(recorder):`` makes ``recorder`` the one calls in the
+- **Defined in:** `application_sdk/observability/lineage/coverage.py`
+
 #### `Verdict`
 
 - **Import:** `from application_sdk.observability.lineage import Verdict`
@@ -8630,6 +8686,20 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 
 ### Functions
 
+#### `assert_coverage_never_changes_output`
+
+- **Import:** `from application_sdk.observability.lineage.testing import assert_coverage_never_changes_output`
+- **Signature:** `assert_coverage_never_changes_output(run_lineage: Callable[[str], object]) -> Captured`
+- **Summary:** Run ``run_lineage(output_dir)`` with coverage off and on, and assert the
+- **Defined in:** `application_sdk/observability/lineage/testing.py`
+
+#### `assert_reasons_are_consistent`
+
+- **Import:** `from application_sdk.observability.lineage.testing import assert_reasons_are_consistent`
+- **Signature:** `assert_reasons_are_consistent(package: str) -> ReasonRegistry`
+- **Summary:** Assert no reason code is declared by two classes of ``package`` (other
+- **Defined in:** `application_sdk/observability/lineage/testing.py`
+
 #### `assess`
 
 - **Import:** `from application_sdk.observability.lineage import assess`
@@ -8645,6 +8715,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** Start collecting for one activity. Called by the sizing interceptor.
 - **Defined in:** `application_sdk/observability/sizing_inputs.py`
 
+#### `bound`
+
+- **Import:** `from application_sdk.observability.lineage.coverage import bound`
+- **Signature:** `bound(func: Callable[_P, _R]) -> Callable[_P, _R]`
+- **Summary:** ``func``, recording into the recorder and asset in scope right now.
+- **Defined in:** `application_sdk/observability/lineage/coverage.py`
+
 #### `build_otel_resource`
 
 - **Import:** `from application_sdk.observability.utils import build_otel_resource`
@@ -8659,13 +8736,34 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/lineage/identity.py`
 
+#### `capture_coverage`
+
+- **Import:** `from application_sdk.observability.lineage.testing import capture_coverage`
+- **Signature:** `capture_coverage() -> Iterator[Captured]`
+- **Summary:** Record the ``coverage.*`` calls made inside the block::
+- **Defined in:** `application_sdk/observability/lineage/testing.py`
+
+#### `check_run`
+
+- **Import:** `from application_sdk.observability.lineage.testing import check_run`
+- **Signature:** `check_run(app: Any, ...)`
+- **Summary:** Classify the output files under ``output`` as the coverage task would.
+- **Defined in:** `application_sdk/observability/lineage/testing.py`
+
 #### `classify`
 
 - **Import:** `from application_sdk.observability.lineage import classify`
 - **Also importable from:** `application_sdk.observability.lineage.run`
-- **Signature:** `classify(asset: DerivedAsset, recorded: Recorded | None, spec: CoverageSpec, registry: ReasonRegistry)`
+- **Signature:** `classify(asset: DerivedAsset, ...)`
 - **Summary:** The stage-1 verdict for one asset.
 - **Defined in:** `application_sdk/observability/lineage/run.py`
+
+#### `collect`
+
+- **Import:** `from application_sdk.observability.lineage.coverage import collect`
+- **Signature:** `collect() -> use`
+- **Summary:** ``with coverage.collect() as recorder:`` records into a new recorder.
+- **Defined in:** `application_sdk/observability/lineage/coverage.py`
 
 #### `components_hash`
 
@@ -8681,6 +8779,12 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `console_log_drop_count() -> int`
 - **Summary:** Return how many console log records were dropped because stdout or stderr fell behind.
 - **Defined in:** `application_sdk/observability/console_sink.py`
+
+#### `coverage`
+
+- **Import:** `from application_sdk.observability.lineage import coverage`
+- **Summary:** The calls an app's lineage code makes to say why lineage is missing.
+- **Defined in:** `application_sdk/observability/lineage/coverage.py`
 
 #### `coverage_outcome_fields`
 
@@ -8774,6 +8878,20 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** Stop collecting, so a finished activity cannot leak into the next one.
 - **Defined in:** `application_sdk/observability/sizing_inputs.py`
 
+#### `export`
+
+- **Import:** `from application_sdk.observability.lineage.coverage import export`
+- **Signature:** `export() -> bytes`
+- **Summary:** What has been recorded in this context, as bytes for :func:`merge`.
+- **Defined in:** `application_sdk/observability/lineage/coverage.py`
+
+#### `failed`
+
+- **Import:** `from application_sdk.observability.lineage.coverage import failed`
+- **Signature:** `failed(exc: BaseException) -> None`
+- **Summary:** The app's own coverage code (an adapter around these calls) raised
+- **Defined in:** `application_sdk/observability/lineage/coverage.py`
+
 #### `fetch_core_metrics`
 
 - **Import:** `from application_sdk.observability.temporal_core_metrics import fetch_core_metrics`
@@ -8788,6 +8906,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** Blocking twin of :func:`fetch_core_metrics`, for ``Collector.collect``.
 - **Defined in:** `application_sdk/observability/temporal_core_metrics.py`
 
+#### `field_missing`
+
+- **Import:** `from application_sdk.observability.lineage.coverage import field_missing`
+- **Signature:** `field_missing(reason: Reason, *, parent: str | None = None, count: int = 1) -> None`
+- **Summary:** ``count`` fields of ``parent`` have no lineage, and why. Fields get no
+- **Defined in:** `application_sdk/observability/lineage/coverage.py`
+
 #### `flush_console_logs`
 
 - **Import:** `from application_sdk.observability.console_sink import flush_console_logs`
@@ -8801,6 +8926,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `flush_otlp_logs(timeout_millis: int | None = None, *, timeout_seconds: float = 5.0) -> None`
 - **Summary:** Force-flush any buffered OTLP log records (CNCT-107).
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
+
+#### `format_report`
+
+- **Import:** `from application_sdk.observability.lineage.report import format_report`
+- **Signature:** `format_report(coverage_dir: str) -> str`
+- **Summary:** The report for the coverage files under ``coverage_dir``, as text.
+- **Defined in:** `application_sdk/observability/lineage/report.py`
 
 #### `get_correlation_context`
 
@@ -8897,9 +9029,17 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** Return True only when executing inside a replaying workflow.
 - **Defined in:** `application_sdk/observability/context.py`
 
+#### `log_coverage_event`
+
+- **Import:** `from application_sdk.observability.lineage.run import log_coverage_event`
+- **Signature:** `log_coverage_event(summary: dict[str, Any]) -> None`
+- **Summary:** Log a summary's count row as :data:`LINEAGE_COVERAGE_EVENT`. Never raises.
+- **Defined in:** `application_sdk/observability/lineage/run.py`
+
 #### `main`
 
 - **Import:** `from application_sdk.observability.dapr_log_forwarder import main`
+- **Also importable from:** `application_sdk.observability.lineage.report`
 - **Signature:** `main(argv: list[str] | None = None) -> int`
 - **Summary:** Run daprd as a child and forward its logs to the observability pipeline.
 - **Defined in:** `application_sdk/observability/dapr_log_forwarder.py`
@@ -8925,11 +9065,39 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** Current container memory usage — the counter the OOM killer acts on.
 - **Defined in:** `application_sdk/observability/cgroup.py`
 
+#### `merge`
+
+- **Import:** `from application_sdk.observability.lineage.coverage import merge`
+- **Signature:** `merge(data: bytes | CoverageRecorder | None) -> None`
+- **Summary:** Add what a process-pool child recorded (:func:`export`'s bytes, or a
+- **Defined in:** `application_sdk/observability/lineage/coverage.py`
+
 #### `metrics`
 
 - **Import:** `from application_sdk.observability import metrics`
 - **Summary:** OTel-native metrics API for app authors.
 - **Defined in:** `application_sdk/observability/metrics.py`
+
+#### `missing`
+
+- **Import:** `from application_sdk.observability.lineage.coverage import missing`
+- **Signature:** `missing(reason: Reason, *, asset: str | None = None, details: Mapping[str, Any] | None = None) -> None`
+- **Summary:** This path built no lineage for the asset, and why.
+- **Defined in:** `application_sdk/observability/lineage/coverage.py`
+
+#### `missing_for_type`
+
+- **Import:** `from application_sdk.observability.lineage.coverage import missing_for_type`
+- **Signature:** `missing_for_type(type_name: str, reason: Reason, *, basis: str | None = None) -> None`
+- **Summary:** Every asset of ``type_name`` with no Process has no lineage for this
+- **Defined in:** `application_sdk/observability/lineage/coverage.py`
+
+#### `note`
+
+- **Import:** `from application_sdk.observability.lineage.coverage import note`
+- **Signature:** `note(asset: str | None = None, **attributes: object) -> None`
+- **Summary:** Dimensions for the asset's row (connection types, kind).
+- **Defined in:** `application_sdk/observability/lineage/coverage.py`
 
 #### `observability`
 
@@ -8951,6 +9119,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `parse_pod_memory_limit(raw: str) -> int`
 - **Summary:** Parse a K8S_POD_MEMORY_LIMIT value into bytes.
 - **Defined in:** `application_sdk/observability/resource_sampler.py`
+
+#### `partial`
+
+- **Import:** `from application_sdk.observability.lineage.coverage import partial`
+- **Signature:** `partial(reason: Reason, *, asset: str | None = None, details: Mapping[str, Any] | None = None) -> None`
+- **Summary:** Lineage was built for the asset but is incomplete or may be wrong.
+- **Defined in:** `application_sdk/observability/lineage/coverage.py`
 
 #### `persist`
 
@@ -8980,6 +9155,20 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `record_observation(observation: SizingObservation) -> None`
 - **Summary:** Emit one observation as histograms plus a JSON log line. Never raises —
 - **Defined in:** `application_sdk/observability/sizing.py`
+
+#### `recorded`
+
+- **Import:** `from application_sdk.observability.lineage.coverage import recorded`
+- **Signature:** `recorded(asset: str) -> Recorded | None`
+- **Summary:** What has been recorded for the asset so far; ``None`` if nothing, or if
+- **Defined in:** `application_sdk/observability/lineage/coverage.py`
+
+#### `recording`
+
+- **Import:** `from application_sdk.observability.lineage.coverage import recording`
+- **Signature:** `recording() -> bool`
+- **Summary:** Whether a call made here would be recorded.
+- **Defined in:** `application_sdk/observability/lineage/coverage.py`
 
 #### `register_after_fork`
 
@@ -9013,7 +9202,7 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 
 - **Import:** `from application_sdk.observability.lineage import run_coverage_step`
 - **Also importable from:** `application_sdk.observability.lineage.run`
-- **Signature:** `run_coverage_step(paths: Iterable[str], ...)`
+- **Signature:** `run_coverage_step(paths: Iterable[str], *, ...)`
 - **Summary:** Run coverage after the lineage step. Never raises.
 - **Defined in:** `application_sdk/observability/lineage/run.py`
 
@@ -9075,6 +9264,13 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `track_container_usage(poll_interval_seconds: float = 1.0, ...)`
 - **Summary:** Measure peak memory and CPU throttling across a block; never raises.
 - **Defined in:** `application_sdk/observability/cgroup.py`
+
+#### `unusable`
+
+- **Import:** `from application_sdk.observability.lineage.coverage import unusable`
+- **Signature:** `unusable(reason: Reason, *, asset: str | None = None, details: Mapping[str, Any] | None = None) -> None`
+- **Summary:** The output carries a Process for the asset that the app knows can't
+- **Defined in:** `application_sdk/observability/lineage/coverage.py`
 
 #### `write_coverage`
 
@@ -9384,6 +9580,14 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
 
+#### `GENERIC_CONNECTORS`
+
+- **Import:** `from application_sdk.observability.lineage import GENERIC_CONNECTORS`
+- **Also importable from:** `application_sdk.observability.lineage.connectors`
+- **Signature:** `GENERIC_CONNECTORS: frozenset[str]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/lineage/connectors.py`
+
 #### `IDENTITY_FIELDS`
 
 - **Import:** `from application_sdk.observability.lineage.identity import IDENTITY_FIELDS`
@@ -9512,6 +9716,14 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Signature:** `request_context: ContextVar[dict[str, Any] | None]`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/context.py`
+
+#### `RESOLVABLE_CONNECTORS`
+
+- **Import:** `from application_sdk.observability.lineage import RESOLVABLE_CONNECTORS`
+- **Also importable from:** `application_sdk.observability.lineage.connectors`
+- **Signature:** `RESOLVABLE_CONNECTORS: frozenset[str]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/lineage/connectors.py`
 
 #### `SDK_REASONS`
 

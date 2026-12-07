@@ -209,6 +209,42 @@ Where an app already has a tracker of its own with call sites in lineage code, a
 small adapter gives the recorder that tracker's method names, and the lineage file changes by one
 line.
 
+### The SDK runs the step (Option 1)
+
+Everything around the classifier is the SDK's too, so an app writes three
+things: a spec, its reasons where its lineage code makes a decision, and one
+call.
+
+| Piece | What it does |
+|---|---|
+| `App.lineage_coverage` | The app's `CoverageSpec`, a class attribute beside `asset_validation_rules`. `None` (the default): no coverage. `app_name` may be left out; the task fills in the app's name. `RESOLVABLE_CONNECTORS` and `GENERIC_CONNECTORS` (`connectors.py`) are the lists to pass as `sql_connectors` and `generic_connectors`. |
+| `coverage.missing` / `partial` / `unusable` / `note` / `field_missing` | The recorder's methods with no recorder passed in: they reach the current activity's recorder through a context variable. With coverage off, or outside an activity, each returns at once. None raises. |
+| `coverage.asset(key)` | Names the asset the calls inside the block are about, so a helper deep in the stack can record. An exception that leaves the block is recorded as a partial failure (`EDGE_BUILD_FAILED`) and raised again, unchanged. |
+| `coverage.missing_for_type(type, reason)` | Said once: every asset of the type with no Process, and nothing flagged unusable, has no lineage for this reason (a setting that turns the type's lineage off). It replaces the commonest use of `refine`. |
+| `coverage.bound(fn)`, `coverage.collect()`, `export()`, `merge()` | For code the context variable does not reach: a bare thread (`bound`), and a process pool (the child records under `collect` and returns `export()`; the parent calls `merge`). `merge` also takes a recorder the app filled explicitly. |
+| `LineageCoverageInterceptor` | Registered when `APPLICATION_SDK_ENABLE_LINEAGE_COVERAGE` is on. Opens a recorder around each activity and, if anything was recorded, saves it as `<run prefix>/lineage-coverage/parts/<activity id>.json`. A retry overwrites its own part. The save is bounded by what the attempt has left and swallows every error, including a late cancel. |
+| `App.run_lineage_coverage(LineageCoverageInput)` | The one call, from `run()`, after the last upload. It never raises, whatever happens to the activity (a timeout, a lost worker). No spec: `SKIPPED`, and no activity is scheduled. |
+| `App.lineage_coverage_step` (the activity) | Downloads the whole output prefix into a fresh folder and every part; merges the parts in activity start order; classifies in a child process with a timeout; writes the three files beside the output; logs the count row; calls `App.store_lineage_coverage`; uploads. One attempt. |
+| `App.store_lineage_coverage` | Hook for the app's queryable store (MDLH). Called for every outcome, `FAILED` included, so the store can hold the gap. Its outcome is the result's `store_status`; it never costs the files. The SDK ships no lakehouse writer: it has no Iceberg dependency. |
+| `ReasonRegistry.for_package` | Reason classes list themselves by package when they are defined, so an app builds no registry. A code declared twice is left out and named in `clashes`, not raised. |
+| `testing`, `report` | `capture_coverage`, `check_run`, `assert_coverage_never_changes_output`, `assert_reasons_are_consistent`; `python -m application_sdk.observability.lineage.report <dir>`. |
+
+Kept from the first cut, on purpose:
+
+- An explicit recorder still works. An app whose lineage code already takes a
+  tracker object hands it a recorder and calls `coverage.merge(recorder)` at
+  the end of the activity. Nothing in its lineage code changes.
+- `refine` stays, as `refine_lineage_coverage` on the app class. One rule
+  can't move to a call site: a rule that reads the asset's own attributes and
+  overrides whichever reason was recorded first.
+- The kernel modules keep their names. Making them private is a rename to do
+  with the first app's move, before any app imports them from a release.
+
+Tested by moving the Tableau app onto it: its committed goldens (asset rows, ref
+rows, Process files, three fixtures) are unchanged, and the old and new paths
+give the same asset and ref rows on a real extract and on sixteen broken
+variants of it.
+
 ## Changes from #2204
 
 | #2204 | Here | Why |
