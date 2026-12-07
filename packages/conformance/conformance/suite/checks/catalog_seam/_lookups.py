@@ -47,8 +47,7 @@ _ENTITIES_READ = re.compile(r"\bFROM\s+entities\b", re.IGNORECASE)
 _PUBLISH_CACHE = re.compile(
     r"publish-cache[\w.-]*/|^/?publish-cache(?:-v\d+)?(?:\.gz)?/?$"
 )
-_CACHE_PATH = re.compile(r"(?:connection-cache|concache)/")
-_CACHE_ROOT = re.compile(r"^/?(?:connection-cache|concache)/?$")
+_CACHE_WORD = re.compile(r"connection-cache|concache", re.IGNORECASE)
 # A variable or attribute naming the cache, e.g. `CONNECTION_CACHE_ROOT`, `self.concache_prefix`.
 _CACHE_IDENTIFIER = re.compile(r"conn(?:ection)?_?cache|concache", re.IGNORECASE)
 _GOLD_ASSETS = re.compile(r"\bgold\.assets\b", re.IGNORECASE)
@@ -275,8 +274,8 @@ def check_p072(
 
 
 _P073_MESSAGE = (
-    "Reference to the connection cache in object storage (`connection-cache/…`). The connection "
-    "cache is being retired: resolve assets through JoeStar (`joestar.CatalogBuilder` / `Catalog`), "
+    "Reference to the connection cache (`connection-cache`). No app reads the connection cache "
+    "itself; it is being retired: resolve assets through JoeStar (`joestar.CatalogBuilder` / `Catalog`), "
     "and take connection names or IDs from the app's own configuration, not from the cache's keys. "
     "If unavoidable, justify it with '# conformance: ignore[P073] <reason>'."
 )
@@ -311,14 +310,10 @@ def _interpolates_cache(node: ast.expr) -> bool:
 def check_p073(
     tree: ast.AST, filename: str, directives: dict[int, _IgnoreDirective]
 ) -> list[Finding]:
-    """Emit P073 once per string naming the connection cache's object-store location, read or not."""
+    """Emit P073 once per string that names the connection cache (`connection-cache`, `concache`), read or not."""
     findings: list[Finding] = []
     for node, text in _strings(tree):
-        if (
-            _CACHE_PATH.search(text)
-            or _CACHE_ROOT.search(text)
-            or _interpolates_cache(node)
-        ):
+        if _CACHE_WORD.search(text) or _interpolates_cache(node):
             findings.append(
                 make_finding(
                     filename=filename,

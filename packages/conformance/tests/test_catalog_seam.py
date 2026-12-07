@@ -1,6 +1,6 @@
 """Meta-tests for the P-series catalog-seam check (P071, P072, P073).
 
-P073 flags any reference to the connection cache in object storage; P071 flags an app that looks an Atlan asset up itself — a connection cache's
+P073 flags any string naming the connection cache; P071 flags an app that looks an Atlan asset up itself — a connection cache's
 ``entities`` table, the publish cache, or ``gold.assets`` filtered by name —
 instead of through JoeStar; P072 flags imports of JoeStar internals.  Both are
 heuristics, so they are tested to stay silent on what is not a lookup: writing a
@@ -265,6 +265,27 @@ def test_p073_silent_on_scratch_sqlite_beside_the_cache() -> None:
 
 def test_p073_fires_on_a_concatenated_prefix() -> None:
     assert len(_rule('p = "connection-cache/" + c\n', "P073")) == 1
+
+
+def test_p073_fires_on_the_word_in_any_string() -> None:
+    src = (
+        'log.warning("connection-cache miss for %s", name)\n'
+        'BUCKET_PREFIX = "Connection-Cache"\n'
+        'ROOT = "concache"\n'
+    )
+    assert sorted(f.line for f in _rule(src, "P073")) == [1, 2, 3]
+
+
+def test_tiers_block_the_exact_rules_and_warn_the_heuristic() -> None:
+    from conformance.suite.rules.catalog_seam import RULES
+    from conformance.suite.schema.disposition import EnforcementTier
+
+    tiers = {r.id: r.tier for r in RULES}
+    assert tiers == {
+        "P071": EnforcementTier.WARN,
+        "P072": EnforcementTier.BLOCK,
+        "P073": EnforcementTier.BLOCK,
+    }
 
 
 def test_p073_silent_on_a_docstring() -> None:

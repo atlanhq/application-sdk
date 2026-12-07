@@ -9,8 +9,8 @@ public interface:
 * ``P072`` JoeStarInternalImport (app) — an import of ``joestar.<module>`` other
   than ``joestar.partials``.
 * ``P073`` ConnectionCacheReference (app) — any string naming the connection
-  cache's object-store location (``connection-cache/…``, ``concache/…``), read
-  or not: the cache is being retired.
+  cache (``connection-cache``, ``concache``), read or not: the cache is being
+  retired.
 
 A file under a ``joestar`` directory is JoeStar itself and is not scanned.  The
 shared discovery walk excludes ``tests/`` but not ``vendor/``, so a vendored copy

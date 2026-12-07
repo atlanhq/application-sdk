@@ -14,13 +14,13 @@ read the caches themselves drift from it, and from each other.
   cache, or a ``gold.assets`` read filtered by an asset's name.
 * ``P072`` JoeStarInternalImport — an app imports a JoeStar module other than
   ``joestar`` itself and ``joestar.partials``, the package's public interface.
+* ``P073`` ConnectionCacheReference — any string naming the connection cache
+  (``connection-cache``, ``concache``), read or not.  The cache is being
+  retired and no app reads it itself.
 
-* ``P073`` ConnectionCacheReference — any reference to the connection cache's
-  object-store location (``connection-cache/…``, ``concache/…``), read or not.
-  The cache is being retired; this finds which apps still name it.
-
-All stay ``WARN``: they guide new connectors toward JoeStar and are never
-promoted to block.  Reads that are not a lookup stay silent: writing a cache,
+``P072`` and ``P073`` are ``BLOCK``: each is an exact match whose fix is always
+in the app's hands.  ``P071`` stays ``WARN``: it is a heuristic over what a
+query means.  Reads that are not a lookup stay silent: writing a cache,
 a ``gold.assets`` scan filtered by type, status, GUID or connection, an app's
 own lakehouse tables, and JoeStar's own source.
 """
@@ -108,7 +108,7 @@ RULES: tuple[RuleDefinition, ...] = (
         ),
         scope=RuleScope.APP,
         name="JoeStarInternalImport",
-        tier=EnforcementTier.WARN,
+        tier=EnforcementTier.BLOCK,
         category="catalog-seam",
         autofixable=False,
         orthogonal_gate="tests",
@@ -117,7 +117,10 @@ RULES: tuple[RuleDefinition, ...] = (
             "joestar.__all__ (plus joestar.partials) is the interface JoeStar keeps stable "
             "across releases. An app that imports joestar.snapshot, joestar.profiles or "
             "joestar.resolver reads storage and rules that change without notice, and breaks "
-            "on the next tag without a public change to see."
+            "on the next tag without a public change to see. "
+            "Customer impact: the app's next JoeStar bump fails at import when the worker "
+            "starts, or silently reads a changed internal value, so the customer's run either "
+            "fails or publishes lineage resolved by rules JoeStar no longer applies."
         ),
         short_description=(
             "Import of a JoeStar module other than joestar and joestar.partials"
@@ -146,7 +149,8 @@ RULES: tuple[RuleDefinition, ...] = (
             "scanned.  Attribute access to an internal (``catalog.resolver``) cannot be\n"
             "seen statically and is not flagged.\n"
             "\n"
-            "Stays ``WARN``.\n"
+            "``BLOCK``: a new internal import fails the PR.  The fix is always in the\n"
+            "app: import from ``joestar``, or ask JoeStar for a proper public argument.\n"
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.GUIDE,
@@ -162,43 +166,48 @@ RULES: tuple[RuleDefinition, ...] = (
         ),
         scope=RuleScope.APP,
         name="ConnectionCacheReference",
-        tier=EnforcementTier.WARN,
+        tier=EnforcementTier.BLOCK,
         category="catalog-seam",
         autofixable=False,
         orthogonal_gate="tests",
         since="0.65.0",
         rationale=(
-            "The connection cache is being retired. An app that names its object-store "
-            "location, even only to list keys or read connection names or IDs, still depends "
-            "on it; the reference finds every such app so each can move to JoeStar and to "
-            "its own configuration."
+            "The connection cache is being retired, and no app reads it itself: every "
+            "lookup goes through JoeStar, which today may read the cache and tomorrow the "
+            "publish cache or the lakehouse. An app that names the cache, even only to list "
+            "keys or read connection names or IDs, still depends on it. "
+            "Customer impact: an app resolving names from the cache itself drifts from "
+            "JoeStar on case folding, Table/View twins and connector aliases, so one source "
+            "table maps to different assets in different apps and the customer sees wrong or "
+            "missing lineage; once the cache is retired, every lookup in that app misses and "
+            "the run publishes placeholders instead of real assets."
         ),
         short_description=(
-            "Reference to the connection cache's object-store location "
-            "(connection-cache/ or concache/)"
+            "Reference to the connection cache (connection-cache or concache)"
         ),
         full_description=(
-            "The app names the connection cache in object storage, whether or not it reads\n"
-            "the file.  Fires on a string or f-string (static parts, joined by ``+``) that:\n"
+            "The app names the connection cache, whether or not it reads the file.\n"
+            "Fires on a string or f-string (static parts, joined by ``+``) that:\n"
             "\n"
-            "* contains ``connection-cache/`` or ``concache/``;\n"
-            '* is exactly ``"connection-cache"`` or ``"concache"`` (a key or prefix\n'
-            "  constant such as ``CONNECTION_CACHE_ROOT``);\n"
-            "* is a path f-string (with ``/`` or ``.sqlite``) interpolating a cache name (``CONNECTION_CACHE_ROOT``,\n"
-            '  ``self.concache_prefix``), such as ``f"{CONNECTION_CACHE_ROOT}/{qn}.sqlite"``.\n'
+            "* contains ``connection-cache`` or ``concache`` anywhere, in any case: a\n"
+            "  key, a prefix constant, a log message;\n"
+            "* is a path f-string (with ``/`` or ``.sqlite``) interpolating a cache name\n"
+            "  (``CONNECTION_CACHE_ROOT``, ``self.concache_prefix``), such as\n"
+            '  ``f"{CONNECTION_CACHE_ROOT}/{qn}.sqlite"`` with the constant imported.\n'
             "\n"
             "No reader import is needed: listing keys, building keys and checking\n"
-            "existence all count.  Reported once per string.  Silent on docstrings, prose\n"
-            'that says "connection cache" without a path, a ``.sqlite`` path not built from\n'
-            "a cache name (scratch files), JoeStar's own source (any file under a ``joestar``\n"
-            "directory) and tests.\n"
+            "existence all count.  Reported once per string.  Silent on docstrings and\n"
+            'comments, prose that says "connection cache" with a space, a ``.sqlite``\n'
+            "path not built from a cache name (scratch files), JoeStar's own source (any\n"
+            "file under a ``joestar`` directory) and tests.\n"
             "\n"
             "The cache is being retired: resolve assets through JoeStar\n"
             "(``joestar.CatalogBuilder`` / ``Catalog``), and take connection names or IDs\n"
             "from the app's own configuration or inputs, not from the cache's keys.\n"
             "\n"
-            "Stays ``WARN``: an accepted exception is recorded with\n"
-            "``# conformance: ignore[P073] <reason>`` and stays visible in SARIF.\n"
+            "``BLOCK``: a new reference fails the PR.  The app that owns the cache\n"
+            "(publish builds and retires it) records each reference with\n"
+            "``# conformance: ignore[P073] <reason>``, which stays visible in SARIF.\n"
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.GUIDE,

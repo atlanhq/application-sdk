@@ -85,8 +85,8 @@ reassigned.
 | [P069](#p069) | `ImportInWorkflow` | `warn` | `both` | `determinism` | — | 0.63.0 |
 | [P070](#p070) | `SmallObjectReadWrittenToFile` | `warn` | `app` | `storage-seam` | — | 0.65.0 |
 | [P071](#p071) | `CatalogLookupOutsideJoeStar` | `warn` | `app` | `catalog-seam` | — | 0.65.0 |
-| [P072](#p072) | `JoeStarInternalImport` | `warn` | `app` | `catalog-seam` | — | 0.65.0 |
-| [P073](#p073) | `ConnectionCacheReference` | `warn` | `app` | `catalog-seam` | — | 0.65.0 |
+| [P072](#p072) | `JoeStarInternalImport` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
+| [P073](#p073) | `ConnectionCacheReference` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
 
 ---
 
@@ -3778,14 +3778,16 @@ Stays `WARN`: an accepted exception is recorded with `# conformance: ignore[P071
 
 ## P072 — `JoeStarInternalImport` {#p072}
 
-**Tier:** `warn` · **Scope:** `app` · **Category:** `catalog-seam` · **Autofixable:** — · **Since:** 0.65.0
+**Tier:** `block` · **Scope:** `app` · **Category:** `catalog-seam` · **Autofixable:** — · **Since:** 0.65.0
 
 > Import of a JoeStar module other than joestar and joestar.partials
 
 **Rationale:** joestar.__all__ (plus joestar.partials) is the interface JoeStar keeps stable across
 releases. An app that imports joestar.snapshot, joestar.profiles or joestar.resolver
 reads storage and rules that change without notice, and breaks on the next tag without a
-public change to see.
+public change to see. Customer impact: the app's next JoeStar bump fails at import when
+the worker starts, or silently reads a changed internal value, so the customer's run
+either fails or publishes lineage resolved by rules JoeStar no longer applies.
 
 ### What correct looks like
 
@@ -3813,19 +3815,25 @@ as a proper argument (`joestar.partials.create_partial(..., connector="sybase")`
 JoeStar's own source (any file under a `joestar` directory) is not scanned.  Attribute
 access to an internal (`catalog.resolver`) cannot be seen statically and is not flagged.
 
-Stays `WARN`.
+`BLOCK`: a new internal import fails the PR.  The fix is always in the app: import from
+`joestar`, or ask JoeStar for a proper public argument.
 
 ---
 
 ## P073 — `ConnectionCacheReference` {#p073}
 
-**Tier:** `warn` · **Scope:** `app` · **Category:** `catalog-seam` · **Autofixable:** — · **Since:** 0.65.0
+**Tier:** `block` · **Scope:** `app` · **Category:** `catalog-seam` · **Autofixable:** — · **Since:** 0.65.0
 
-> Reference to the connection cache's object-store location (connection-cache/ or concache/)
+> Reference to the connection cache (connection-cache or concache)
 
-**Rationale:** The connection cache is being retired. An app that names its object-store location, even
-only to list keys or read connection names or IDs, still depends on it; the reference
-finds every such app so each can move to JoeStar and to its own configuration.
+**Rationale:** The connection cache is being retired, and no app reads it itself: every lookup goes
+through JoeStar, which today may read the cache and tomorrow the publish cache or the
+lakehouse. An app that names the cache, even only to list keys or read connection names
+or IDs, still depends on it. Customer impact: an app resolving names from the cache
+itself drifts from JoeStar on case folding, Table/View twins and connector aliases, so
+one source table maps to different assets in different apps and the customer sees wrong
+or missing lineage; once the cache is retired, every lookup in that app misses and the
+run publishes placeholders instead of real assets.
 
 ### What correct looks like
 
@@ -3834,26 +3842,26 @@ finds every such app so each can move to JoeStar and to its own configuration.
   object-store keys.
 - **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
 
-The app names the connection cache in object storage, whether or not it reads the file.
-Fires on a string or f-string (static parts, joined by `+`) that:
+The app names the connection cache, whether or not it reads the file. Fires on a string
+or f-string (static parts, joined by `+`) that:
 
-* contains `connection-cache/` or `concache/`;
-* is exactly `"connection-cache"` or `"concache"` (a key or prefix constant such as
-  `CONNECTION_CACHE_ROOT`);
+* contains `connection-cache` or `concache` anywhere, in any case: a key, a prefix
+  constant, a log message;
 * is a path f-string (with `/` or `.sqlite`) interpolating a cache name
   (`CONNECTION_CACHE_ROOT`, `self.concache_prefix`), such as
-  `f"{CONNECTION_CACHE_ROOT}/{qn}.sqlite"`.
+  `f"{CONNECTION_CACHE_ROOT}/{qn}.sqlite"` with the constant imported.
 
 No reader import is needed: listing keys, building keys and checking existence all
-count.  Reported once per string.  Silent on docstrings, prose that says "connection
-cache" without a path, a `.sqlite` path not built from a cache name (scratch files),
-JoeStar's own source (any file under a `joestar` directory) and tests.
+count.  Reported once per string.  Silent on docstrings and comments, prose that says
+"connection cache" with a space, a `.sqlite` path not built from a cache name (scratch
+files), JoeStar's own source (any file under a `joestar` directory) and tests.
 
 The cache is being retired: resolve assets through JoeStar (`joestar.CatalogBuilder` /
 `Catalog`), and take connection names or IDs from the app's own configuration or inputs,
 not from the cache's keys.
 
-Stays `WARN`: an accepted exception is recorded with `# conformance: ignore[P073]
-<reason>` and stays visible in SARIF.
+`BLOCK`: a new reference fails the PR.  The app that owns the cache (publish builds and
+retires it) records each reference with `# conformance: ignore[P073] <reason>`, which
+stays visible in SARIF.
 
 ---
