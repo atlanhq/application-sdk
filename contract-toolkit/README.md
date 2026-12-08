@@ -112,6 +112,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/deploy/`](examples/deploy/) — single-pool deployment: KEDA, resources, env, and per-pool `overrides` under `deploy.pools["default"]`.
 - [`examples/pools/`](examples/pools/) — `pools` map (preferred): named hot/cold worker pools with per-pool KEDA `cooldownPeriod` and resources.
 - [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget, `pipeline.publish = null`.
+- [`examples/connection-tree/`](examples/connection-tree/) — `ConnectionTreeSelector` widget: connections picked from a tree grouped by connector, with and without its optional settings.
 - [`examples/publish-controls/`](examples/publish-controls/) — publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
@@ -275,9 +276,23 @@ The module also holds the e2e and artifact names `App.pkl` copies from the SDK. 
 
 ### Legacy modules (reference only)
 
-The following modules are frozen and are not used by new contracts. They remain resolvable so existing apps on `NativeApp.pkl` continue to work without changes during the v0.10.x transition period.
+The following modules are frozen and are not used by new contracts. They remain resolvable on 0.x so existing apps on `NativeApp.pkl` continue to work without changes until app-contract-toolkit 1.0.0 removes them.
 
-**Removal plan.** The legacy family will be deleted once no app imports it. Each remaining app moves to `App.pkl` with the `baseline-app` skill; conformance rules K001 and K002 flag every app still on a legacy module. Fix legacy behaviour here only for backward compatibility: `NativeApp.pkl` keeps its own frozen copy of the base-class field list and does not follow `SdkNames.pkl`.
+**Removal plan.** The five legacy modules are removed in app-contract-toolkit 1.0.0; a contract that still amends or imports one fails `pkl eval` on 1.0.0. Until then, evaluating a contract that amends `NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl` or `Credential.pkl` prints a deprecation line on stderr, for example:
+
+```text
+pkl: WARN: Method `com.atlan.app.contract.NativeApp#legacyModuleNotice` is deprecated: NativeApp.pkl is removed in app-contract-toolkit 1.0.0; amend App.pkl (…/NativeApp.pkl, line …)
+```
+
+The warning does not fail evaluation and does not change generated output. A bundle prints one line for `NativeAppBundle.pkl` and one for `NativeApp.pkl`. `Renderers.pkl` has no output of its own, so it carries the `@Deprecated` annotation but prints nothing itself. Pkl prints nothing for a module-level `@Deprecated`, so each module's `output` calls a `@Deprecated` method instead.
+
+`App.pkl`'s `emitEntrypoints` is removed in 1.0.0 too. A contract that sets `emitEntrypoints = false` prints one line, the same way and with no change to generated output:
+
+```text
+pkl: WARN: Method `com.atlan.app.contract.App#emitEntrypointsNotice` is deprecated: emitEntrypoints is removed in app-contract-toolkit 1.0.0; delete the `emitEntrypoints = false` line. A non-system app, or a system bundle with triggers, then renders the entrypoints block: set `packageId` / `marketplaceCard` only to keep the tile's current ID / visibility (see "Marketplace Tiles" in docs/reference.md). A system app without triggers renders no block either way (…/App.pkl, line …)
+```
+
+On a non-system app, or a system bundle with trigger-bearing entrypoints, deleting the line changes `atlan.yaml`: the toolkit renders the `entrypoints:` block, controlled by `packageId` and `marketplaceCard` (see "Marketplace Tiles" in `docs/reference.md`). A `type = "system"` app with no trigger-bearing entrypoint renders no block either way, so deleting the line changes nothing there and there is no tile ID or visibility to preserve. An explicit `emitEntrypoints = true` equals the default and prints nothing. Each remaining app moves to `App.pkl` with the `baseline-app` skill; conformance rules K001 and K002 flag every app still on a legacy module. Fix legacy behaviour here only for backward compatibility: `NativeApp.pkl` keeps its own frozen copy of the base-class field list and does not follow `SdkNames.pkl`.
 
 | Module | Status |
 |---|---|
@@ -628,8 +643,17 @@ placeholders when migrating it. See `docs/reference.md`.
 | `Widgets.ConnectionCreator` | `connection` | `Connection \| None` |
 | `Widgets.ConnectionSelector` | `connectionSelector` | `str` |
 | `Widgets.ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` |
+| `Widgets.ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` |
 | `Widgets.CredentialInput` | `credential` | `str` |
 | `Widgets.APITokenSelector` | `apiTokenSelect` | `str` |
+
+`ConnectionTreeSelector` picks existing connections from a tree with one parent
+node per connector. It takes optional `connectorNames` (which connectors the
+tree shows), `restrictToSingleConnector` (once a connection is checked, other
+connectors' connections become uncheckable) and `placeholderText`; each renders
+into `ui` only when set. The value is a JSON-encoded array of qualified names,
+typed `str` in `_input.py`. See `docs/reference.md` and the
+[`connection-tree`](examples/connection-tree/) example.
 
 ### Trees & Filters
 

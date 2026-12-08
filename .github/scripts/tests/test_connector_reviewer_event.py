@@ -876,7 +876,6 @@ def test_a_reviewer_can_dismiss_a_finding_and_the_pr_becomes_ready(repo: Path):
         [f.id],
         "accepted risk, tracked separately",
         actor="reviewer",
-        pr_author="author",
     )
     assert res.action == "dismissed"
     st = decode_state(gh.comments[0]["body"])
@@ -896,10 +895,10 @@ def test_a_reviewer_can_dismiss_a_finding_and_the_pr_becomes_ready(repo: Path):
     assert gh.statuses[-1]["sha"] == "h1"  # the reviewed head, never an unreviewed one
 
 
-def test_a_trusted_app_that_authored_the_pr_cannot_dismiss_its_own_blocking_finding(
+def test_a_trusted_app_that_authored_the_pr_can_dismiss_its_own_blocking_finding(
     repo: Path,
 ):
-    """The dismiss rule is lens's and holds for an App as for a person."""
+    """The author may dismiss, an App as a person: the reason is on record."""
     gh, f = _reviewed(repo)
     bot = "atlan-app-fleet[bot]"
     d = decide(
@@ -916,15 +915,8 @@ def test_a_trusted_app_that_authored_the_pr_cannot_dismiss_its_own_blocking_find
         "o/r",
     )
     assert d.run and (d.actor, d.pr_author) == (bot, bot)
-    res = review_mod.dismiss(
-        gh, 1, d.dismiss, d.dismiss_reason, actor=d.actor, pr_author=d.pr_author
-    )
-    assert res.action == "skipped" and "can't dismiss a blocking finding" in res.reason
-    # Another trusted App, like another person, can.
-    other = review_mod.dismiss(
-        gh, 1, [f.id], "agreed", actor="mothership-ai[bot]", pr_author=bot
-    )
-    assert other.action == "dismissed"
+    res = review_mod.dismiss(gh, 1, d.dismiss, d.dismiss_reason, actor=d.actor)
+    assert res.action == "dismissed"
 
 
 # ---- /review waive (FND-5310) ---------------------------------------------------------
@@ -1072,7 +1064,7 @@ def test_a_waived_head_stays_green_until_force_reviews_it_again(repo: Path):
     st = decode_state(gh.comments[0]["body"])
     st.findings.append(low)
     gh.comments[0]["body"] = SUMMARY_MARKER + "\n" + st.encode()
-    review_mod.dismiss(gh, 1, [low.id], "noise", actor="dev", pr_author="author")
+    review_mod.dismiss(gh, 1, [low.id], "noise", actor="dev")
     assert gh.statuses[-1]["description"].startswith("waived by @dev")
     # `/review force` reviews the same head: a real verdict replaces the waive.
     gh.status = "identical"  # what the compare API says for the same commit
@@ -1122,24 +1114,20 @@ def test_the_cli_routes_waive_without_a_review_or_a_model_call(
     ]
 
 
-def test_the_pr_author_cannot_dismiss_a_blocking_finding(repo: Path):
+def test_the_pr_author_can_dismiss_a_blocking_finding(repo: Path):
     gh, f = _reviewed(repo)
     assert f.severity == "high"
-    before = gh.comments[0]["body"]
-    res = review_mod.dismiss(
-        gh, 1, [f.id], "not a problem", actor="author", pr_author="author"
-    )
-    assert res.action == "skipped"
-    assert gh.comments[0]["body"] == before  # nothing changed
-    assert "the PR author can't dismiss a blocking finding" in gh.posted[-1]
+    res = review_mod.dismiss(gh, 1, [f.id], "not a problem", actor="author")
+    assert res.action == "dismissed" and not res.reason
+    kept = {x.id: x for x in decode_state(gh.comments[0]["body"]).findings}[f.id]
+    assert (kept.status, kept.dismissed_by) == ("wontfix", "author")
+    assert gh.statuses[-1]["state"] == "success"
 
 
 def test_dismissing_an_unknown_id_changes_nothing(repo: Path):
     gh, _ = _reviewed(repo)
     before = gh.comments[0]["body"]
-    res = review_mod.dismiss(
-        gh, 1, ["F-000000"], "typo", actor="reviewer", pr_author="author"
-    )
+    res = review_mod.dismiss(gh, 1, ["F-000000"], "typo", actor="reviewer")
     assert res.action == "skipped" and gh.comments[0]["body"] == before
     assert "`F-000000` is not an open finding" in gh.posted[-1]
 

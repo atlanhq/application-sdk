@@ -62,7 +62,7 @@ By adding it, you certify the [Developer Certificate of Origin](https://develope
 
 What the check does not look at:
 
-- **PRs opened by an Atlan organisation member, a repository collaborator, or a bot.** These pass without their commits being read.
+- **PRs opened by an Atlan organisation member, a repository collaborator, or a bot, and PRs from a branch in this repository rather than a fork.** These pass without their commits being read.
 - **Commits in your PR that someone else wrote**, when that person is a bot or has write access to this repository. A maintainer's fix pushed onto your branch is one example. Every other commit is checked, including one whose author email isn't linked to any GitHub account.
 
 A sign-off is plain text in the commit message. It is not a GPG or SSH commit signature. You don't need a signing key, and a signed commit without the `Signed-off-by:` line still fails the check.

@@ -1116,7 +1116,7 @@ def test_source_too_large_to_read_is_incomplete_until_it_is_read(repo: Path):
 
     # Dismissing the only finding does not make it green.
     fid = st.findings[0].id
-    review_mod.dismiss(gh, 1, [fid], "accepted", actor="lead", pr_author="author")
+    review_mod.dismiss(gh, 1, [fid], "accepted", actor="lead")
     assert gh.statuses[-1]["state"] == "error"
     assert "not read" in gh.statuses[-1]["description"]
 

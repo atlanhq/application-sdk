@@ -1600,7 +1600,6 @@ def dismiss(
     reason: str,
     *,
     actor: str,
-    pr_author: str,
     post: bool = True,
     run_url: str = "",
 ) -> RunResult:
@@ -1608,8 +1607,9 @@ def dismiss(
 
     No model call and no review: the findings are marked dismissed with who and
     why, the summary and the `connector-reviewer` status are refreshed, and the dismissal is a
-    row in the round history. A blocking finding cannot be dismissed by the PR's
-    own author — someone else has to agree it can ship."""
+    row in the round history. Anyone who may trigger connector-reviewer may
+    dismiss, the PR author included and at any severity: the reason and who
+    gave it are on record in the summary."""
     state, _ = find_state(gh, number)
     if state is None:
         return RunResult(
@@ -1623,11 +1623,6 @@ def dismiss(
         f = by_id.get(fid)
         if f is None or f.status != "open":
             refused.append(f"`{fid}` is not an open finding")
-            continue
-        if f.severity in BLOCKING and actor and actor == pr_author:
-            refused.append(
-                f"`{fid}` is {f.severity}: the PR author can't dismiss a blocking finding — ask a reviewer"
-            )
             continue
         f.status, f.fixed_round, f.fixed_by = "wontfix", state.round, "dismissed"
         f.dismissed_by, f.dismiss_reason = actor, reason
@@ -1808,8 +1803,8 @@ def waive(
     the reviewer's verdict back (`run`). Anyone who may ask for a review may
     waive (event.py decides who that is) except the pull request's own author:
     a waive turns the status, and so the Release Gate, green over open
-    blocking findings, so, as with `dismiss`, someone else has to agree it can
-    ship. Who is who is the numeric GitHub user id, never the login, which a
+    blocking findings without closing any of them, so someone else has to
+    agree it can ship. Who is who is the numeric GitHub user id, never the login, which a
     rename changes: the actor's from the comment event (`actor_id`), the
     author's from the pull request itself. Either one missing refuses the
     waive. The waiver records `by_id` so the Release Gate can check it too."""

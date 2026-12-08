@@ -37,6 +37,13 @@
 # 3.36.1, 3.36.2 and 3.36.3 all shipped within 28 h of 3.36.0 to put back names
 # #3685 removed.
 #
+# It also runs the OVERRIDE check (FND-6011): for the classes connector apps
+# subclass (.github/scripts/override_surface.json), any signature change that
+# breaks an override fails, including a new optional keyword-only parameter.
+# 3.63.0 shipped exactly that on BaseClient.execute_http_get_request and broke
+# every app that overrode it. A deliberate break needs a `!` PR title AND a
+# `## Migration` section in the PR body naming the method.
+#
 # Release PRs are handled INSIDE the job, per step, so the job always concludes
 # with a real verdict rather than a skip.
 
@@ -99,10 +106,14 @@ jobs:
         if: ${{ !startsWith(github.event.pull_request.head.ref, 'bump-version') }}
         env:
           HEAD_LABEL: ${{ github.event.pull_request.head.sha || github.sha }}
+          # merge_group has no PR body, so a declared override break needs no
+          # Migration section there: the PR run already required one.
+          EVENT_NAME: ${{ github.event_name }}
         run: |
           python3 .github/scripts/check_symbol_removals.py check \
             --repo . \
             --head-label "$HEAD_LABEL" \
+            --event-name "$EVENT_NAME" \
             --commit-subject-file "$RUNNER_TEMP/subject.txt" \
             --summary-file "$RUNNER_TEMP/surface.md"
 

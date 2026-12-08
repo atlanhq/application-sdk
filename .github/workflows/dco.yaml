@@ -2,8 +2,16 @@ name: DCO
 
 # Requires a Developer Certificate of Origin sign-off (`git commit -s`, which
 # adds `Signed-off-by: Name <email>`) on every commit an outside contributor
-# adds to a PR. Org owners, members, repo collaborators and bots pass without a
-# check; a maintainer's follow-up commit on a fork branch is skipped.
+# adds to a PR. Org owners, members, repo collaborators, bots and PRs from a
+# branch in this repository pass without a check; a maintainer's follow-up
+# commit on a fork branch is skipped.
+#
+# The same-repository exemption exists because `author_association` in the
+# event payload is not MEMBER for an org member whose membership is private,
+# and `GITHUB_TOKEN` cannot read private membership to correct it. Pushing a
+# branch here needs write access, which an outside contributor lacks, so only
+# fork PRs need the commit check. A PR whose fork was deleted has a null head
+# repo, which is unequal, so it is checked (FND-6009).
 #
 # The decision logic lives in .github/scripts/dco_check.py (unit-tested in
 # .github/scripts/tests/test_dco_check.py), per docs/standards/ci.md.
@@ -49,7 +57,8 @@ jobs:
       CHECK_COMMITS: >-
         ${{ github.event_name == 'pull_request'
         && !contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)
-        && github.event.pull_request.user.type != 'Bot' }}
+        && github.event.pull_request.user.type != 'Bot'
+        && github.event.pull_request.head.repo.full_name != github.repository }}
     steps:
       - name: Pass exempt author or merge queue
         if: env.CHECK_COMMITS != 'true'
@@ -57,8 +66,9 @@ jobs:
           EVENT: ${{ github.event_name }}
           ASSOCIATION: ${{ github.event.pull_request.author_association }}
           USER_TYPE: ${{ github.event.pull_request.user.type }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
         run: |
-          echo "DCO sign-off not required (event ${EVENT}, author ${ASSOCIATION} ${USER_TYPE}); passing." | tee -a "${GITHUB_STEP_SUMMARY}"
+          echo "DCO sign-off not required (event ${EVENT}, author ${ASSOCIATION} ${USER_TYPE}, head branch in ${HEAD_REPO}); passing." | tee -a "${GITHUB_STEP_SUMMARY}"
 
       - name: Checkout scripts from the PR base
         if: env.CHECK_COMMITS == 'true'

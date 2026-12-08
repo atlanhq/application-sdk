@@ -17,8 +17,8 @@ connector-reviewer reviews only when asked — a push never spends money on its 
   lines. Never on by default: the run says when a file was left unread for size.
   On a head already reviewed it reads only the files left unread.
 - `/review dismiss F-1a2b3c [F-…] <reason>`: close findings the team decided not to
-  fix, with the reason on record. No model call. A blocking (critical/high) finding
-  cannot be dismissed by the PR's own author: someone else has to agree.
+  fix, with the reason on record. No model call. Anyone who may trigger
+  connector-reviewer may dismiss, the PR author included, at any severity.
 - `/review recheck [verify-budget] F-1a2b3c [F-…] [reason]`: re-judge open findings with repo-aware
   evidence the line review never had (does the file/symbol exist on the merge
   base, who calls it; in a workflow or action file, the GitHub API visibility
@@ -35,8 +35,8 @@ connector-reviewer reviews only when asked — a push never spends money on its 
   budget, as on a round; a re-check that runs out says so and names it.
 - `/review waive <reason>`: set the reviewer's verdict aside for the current head
   commit, with who and why on record. No model call. Anyone who may ask may
-  waive except the PR author (`review.waive` refuses them, as `dismiss` does on
-  a blocking finding); the reason is required.
+  waive except the PR author (`review.waive` refuses them); the reason is
+  required.
 - Any other word after `/review` (a typo of `force`, a command that does not
   exist) gets a usage reply and starts nothing: a full review costs money, and
   a mistyped command must not buy one. `force` and `verify-budget` may come in
