@@ -1,3 +1,4 @@
+import json
 import os
 import subprocess
 import sys
@@ -678,24 +679,33 @@ _MONOREPO_ROOT = Path(__file__).resolve().parents[3]
 # package: this venv pins a published SDK that can predate the policy the
 # mirror tracks, and the mirror must match the SDK it ships beside.
 _GATE_POLICY_PROBE = """
-from application_sdk.execution._temporal.preflight_gate import (
-    DEPRECATED_FAIL_OPEN_CATEGORIES,
-    GATE_NEVER_BLOCKING_CATEGORIES,
-    GATE_RETRIED_CATEGORIES,
-)
-print(",".join(sorted(
-    c.name
-    for c in GATE_RETRIED_CATEGORIES
-    | (GATE_NEVER_BLOCKING_CATEGORIES - DEPRECATED_FAIL_OPEN_CATEGORIES)
-)))
+import inspect
+import json
+
+from application_sdk.constants import PREFLIGHT_GATE_MODE_ENV
+from application_sdk.execution._temporal import preflight_gate as gate
+
+deprecated_functions = {
+    name
+    for name, value in vars(gate).items()
+    if inspect.isfunction(value)
+    and value.__module__ == gate.__name__
+    and getattr(value, "__deprecated__", None) is not None
+}
+print(json.dumps({
+    "raisable_transient": sorted(
+        c.name
+        for c in gate.GATE_RETRIED_CATEGORIES
+        | (gate.GATE_NEVER_BLOCKING_CATEGORIES - gate.DEPRECATED_FAIL_OPEN_CATEGORIES)
+    ),
+    "removed_gate_symbols": sorted(set(gate._DEPRECATED_CONSTANTS) | deprecated_functions),
+    "removed_gate_mode_env": PREFLIGHT_GATE_MODE_ENV,
+}))
 """
 
 
-def test_raisable_transient_categories_match_the_gate():
-    from conformance.suite.checks.preflight._contracts import (
-        RAISABLE_TRANSIENT_CATEGORIES,
-    )
-
+@pytest.fixture(scope="module")
+def sdk_gate_policy() -> dict:
     env = {**os.environ, "PYTHONPATH": str(_MONOREPO_ROOT)}
     probe = subprocess.run(
         [sys.executable, "-c", _GATE_POLICY_PROBE],
@@ -705,4 +715,50 @@ def test_raisable_transient_categories_match_the_gate():
         text=True,
         check=True,
     )
-    assert RAISABLE_TRANSIENT_CATEGORIES == set(probe.stdout.strip().split(","))
+    return json.loads(probe.stdout)
+
+
+def test_raisable_transient_categories_match_the_gate(sdk_gate_policy: dict):
+    from conformance.suite.checks.preflight._contracts import (
+        RAISABLE_TRANSIENT_CATEGORIES,
+    )
+
+    assert RAISABLE_TRANSIENT_CATEGORIES == set(sdk_gate_policy["raisable_transient"])
+
+
+def test_f015_symbols_match_the_gate_deprecated_aliases(sdk_gate_policy: dict):
+    """F015 flags exactly the renamed gate symbols the SDK still serves as aliases.
+
+    A symbol the SDK adds to its deprecated surface that F015 misses leaves an
+    app on a removal deadline with no nudge; one F015 keeps after the SDK
+    removed it flags an import that already fails.
+    """
+    from conformance.suite.checks.preflight import _lifetime
+
+    assert _lifetime._DEPRECATED == set(sdk_gate_policy["removed_gate_symbols"])
+    assert _lifetime._ENV == sdk_gate_policy["removed_gate_mode_env"]
+
+
+_NUMBER_WORDS = {
+    1: "one",
+    2: "two",
+    3: "three",
+    4: "four",
+    5: "five",
+    6: "six",
+    7: "seven",
+    8: "eight",
+    9: "nine",
+    10: "ten",
+    11: "eleven",
+    12: "twelve",
+}
+
+
+def test_f015_rule_text_counts_the_gate_deprecated_aliases(sdk_gate_policy: dict):
+    from conformance.suite.rules.preflight import RULES
+
+    (rule,) = [r for r in RULES if r.id == "F015"]
+    count = _NUMBER_WORDS[len(sdk_gate_policy["removed_gate_symbols"])]
+    for text in (rule.canonical_reference, rule.rationale):
+        assert f"{count} " in text, text

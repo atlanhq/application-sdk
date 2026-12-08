@@ -53,6 +53,7 @@ from application_sdk.contracts.events import (
     EventTypes,
     WorkerStartEventData,
 )
+from application_sdk.errors.categories import FailureCategory
 from application_sdk.execution._temporal._activity_errors import (
     WorkerActivityNameCollisionError,
     WorkerInterceptorDuplicateError,
@@ -81,6 +82,7 @@ from application_sdk.execution.settings import (
 from application_sdk.infrastructure.bindings import BindingUnavailableError
 from application_sdk.observability.cgroup import memory_limit_bytes
 from application_sdk.observability.logger_adaptor import get_logger
+from application_sdk.preflight import policy as _gate_policy
 from application_sdk.storage._observability_sink import (
     install_observability_store_sink,
 )
@@ -276,6 +278,22 @@ async def _log_worker_fatal_error(exc: BaseException) -> None:
         " <- ".join(describe_exception_chain(exc)),
         exc_info=exc,
     )
+
+
+def _category_prose(categories: frozenset[FailureCategory]) -> str:
+    """The categories as ``"auth, permission, not found"``, in declaration order."""
+    return ", ".join(
+        category.name.lower().replace("_", " ")
+        for category in FailureCategory
+        if category in categories
+    )
+
+
+#: The hard-mode boot log's category lists, rendered from the gate policy so the
+#: line a worker prints at startup cannot restate a different policy than the
+#: one it enforces.
+_HARD_GATE_DETERMINISTIC_PROSE = _category_prose(_gate_policy.DETERMINISTIC_BLOCKING)
+_HARD_GATE_RETRIED_PROSE = _category_prose(_gate_policy.RETRIED)
 
 
 def _resolve_verify_storage(app_cls: type | None) -> bool:
@@ -1025,14 +1043,15 @@ def create_worker(
             logger.info(
                 "Preflight gate is HARD for app %r — the run WILL abort before "
                 "extraction on a NOT_READY verdict or an unverifiable source "
-                "whose failure the customer can act on (auth, permission, "
-                "invalid input, precondition, not found, a source still "
-                "unavailable or rate-limited on the final attempt). Anything else — a probe "
+                "whose failure the customer can act on (%s; on the gate's final "
+                "attempt also %s). Anything else — a probe "
                 "overrunning the %ds budget, a handler crash — is reported and "
                 "the run proceeds, as do gate "
                 "plumbing failures. This is the per-app opt-in; the default "
                 "posture is soft (report only, never block).",
                 name,
+                _HARD_GATE_DETERMINISTIC_PROSE,
+                _HARD_GATE_RETRIED_PROSE,
                 budget_seconds,
             )
         ceiling, ceiling_complaint = warmup_ceiling_seconds(
