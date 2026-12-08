@@ -274,33 +274,14 @@ The SDK names `App.pkl` needs to render `_input.py` without shadowing the SDK: t
 
 The module also holds the e2e and artifact names `App.pkl` copies from the SDK. `mustacheSubstitutionFields` and `sqlMustacheSubstitutionFields` are the fields of the SDK's two substitution parents, which a generated `_e2e_substitutions.py` never redeclares; CI checks they equal the SDK models' fields. `e2eBaseAttributes` are the class attributes a generated `_e2e_base.py` may assign: `App.pkl` refuses to emit any other, CI checks each is declared on `BaseE2ETest`, and it checks every name a generated base assigns is declared on its SDK base class. `e2eConnectionCategoryDefault` is `BaseE2ETest.connection_category`'s default, which the base leaves out. `artifactFieldTypes`, `artifactFieldTypesExtended` and `artifactFormats` must equal the SDK's `ARTIFACT_FIELD_TYPES`, `ARTIFACT_FIELD_TYPES_EXTENDED` and `ARTIFACT_FORMATS`, and `tests/artifact_schemas_test.pkl` checks the `ArtifactFieldType`, `ArtifactFieldTypeExtended` and `ArtifactFormat` typealiases accept exactly these.
 
-### Legacy modules (reference only)
+### Removed in 1.0.0
 
-The following modules are frozen and are not used by new contracts. They remain resolvable on 0.x so existing apps on `NativeApp.pkl` continue to work without changes until app-contract-toolkit 1.0.0 removes them.
+app-contract-toolkit 1.0.0 removes the five legacy modules (`NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl`, `Credential.pkl`, `Renderers.pkl`) and `App.pkl`'s `emitEntrypoints` property. On 1.0.0:
 
-**Removal plan.** The five legacy modules are removed in app-contract-toolkit 1.0.0; a contract that still amends or imports one fails `pkl eval` on 1.0.0. Until then, evaluating a contract that amends `NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl` or `Credential.pkl` prints a deprecation line on stderr, for example:
+- A contract that amends or imports a legacy module fails `pkl eval` with `Cannot find module …/NativeApp.pkl` (or the module it names). Move it to `App.pkl` with the `baseline-app` skill; conformance rules K001 and K002 flag every app still on a legacy module.
+- A contract that sets `emitEntrypoints` fails `pkl eval` because the property no longer exists. Delete the line. On a non-system app, or a system bundle with trigger-bearing entrypoints, the toolkit then renders the `entrypoints:` block, controlled by `packageId` and `marketplaceCard` (see "Marketplace Tiles" in `docs/reference.md`). A `type = "system"` app with no trigger-bearing entrypoint renders no block either way.
 
-```text
-pkl: WARN: Method `com.atlan.app.contract.NativeApp#legacyModuleNotice` is deprecated: NativeApp.pkl is removed in app-contract-toolkit 1.0.0; amend App.pkl (…/NativeApp.pkl, line …)
-```
-
-The warning does not fail evaluation and does not change generated output. A bundle prints one line for `NativeAppBundle.pkl` and one for `NativeApp.pkl`. `Renderers.pkl` has no output of its own, so it carries the `@Deprecated` annotation but prints nothing itself. Pkl prints nothing for a module-level `@Deprecated`, so each module's `output` calls a `@Deprecated` method instead.
-
-`App.pkl`'s `emitEntrypoints` is removed in 1.0.0 too. A contract that sets `emitEntrypoints = false` prints one line, the same way and with no change to generated output:
-
-```text
-pkl: WARN: Method `com.atlan.app.contract.App#emitEntrypointsNotice` is deprecated: emitEntrypoints is removed in app-contract-toolkit 1.0.0; delete the `emitEntrypoints = false` line. A non-system app, or a system bundle with triggers, then renders the entrypoints block: set `packageId` / `marketplaceCard` only to keep the tile's current ID / visibility (see "Marketplace Tiles" in docs/reference.md). A system app without triggers renders no block either way (…/App.pkl, line …)
-```
-
-On a non-system app, or a system bundle with trigger-bearing entrypoints, deleting the line changes `atlan.yaml`: the toolkit renders the `entrypoints:` block, controlled by `packageId` and `marketplaceCard` (see "Marketplace Tiles" in `docs/reference.md`). A `type = "system"` app with no trigger-bearing entrypoint renders no block either way, so deleting the line changes nothing there and there is no tile ID or visibility to preserve. An explicit `emitEntrypoints = true` equals the default and prints nothing. Each remaining app moves to `App.pkl` with the `baseline-app` skill; conformance rules K001 and K002 flag every app still on a legacy module. Fix legacy behaviour here only for backward compatibility: `NativeApp.pkl` keeps its own frozen copy of the base-class field list and does not follow `SdkNames.pkl`.
-
-| Module | Status |
-|---|---|
-| `NativeApp.pkl` | Legacy — superseded by `App.pkl` |
-| `NativeAppBundle.pkl` | Legacy — bundle support now built into `App.pkl` |
-| `Config.pkl` | Legacy — widget catalog superseded by `Widgets.pkl` |
-| `Credential.pkl` | Legacy — Argo-era credential module |
-| `Renderers.pkl` | Legacy — Argo-era output renderers |
+The 0.x releases still ship the legacy modules and print a `pkl: WARN:` deprecation line when one is evaluated.
 
 ## Pipeline Block
 
@@ -567,7 +548,7 @@ See [`examples/system-bundle/`](examples/system-bundle/).
 - `schedules` / `events` on the system app's own root contract (single-entrypoint or bundle root): its `atlan.yaml` carries no root entrypoint, so they would never be reconciled. Declare them on an entrypoint's `contract`. Checked when `atlan.yaml` renders (or from `output` when `emitAtlanYaml = false`), so the same system sub-contract is accepted inside a bundle. A sub-contract that itself sets `emitAtlanYaml = false` and declares triggers is refused too.
 - Triggers on an entrypoint whose contract renders no `manifest.json` (no `uiConfig`): triggers render only into the manifest, so they would be dropped.
 - A trigger-bearing entrypoint whose `type` is `system` (GM and CI publish reject it) or `connector` (the default): set `type = "utility"` or another allowed non-connector type (`miner`, `orchestrator`, `custom`).
-- `emitAtlanYaml = false` or `emitEntrypoints = false` with trigger-bearing entrypoints: the block that carries them would be suppressed.
+- `emitAtlanYaml = false` with trigger-bearing entrypoints: the block that carries them would be suppressed.
 - `emitGeneratedArtifacts = false` with trigger-bearing entrypoints: their `manifest.json` files would not be emitted, so Local Marketplace could not fetch them.
 
 See [`examples/system-triggers/`](examples/system-triggers/).
