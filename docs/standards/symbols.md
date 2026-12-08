@@ -222,7 +222,7 @@ _DEPRECATED_CONSTANTS: dict[str, _deprecation.DeprecatedName] = {
     "GATE_BLOCKING_CATEGORIES": (  # one string, not a tuple
         "GATE_BLOCKING_CATEGORIES is deprecated; use "
         "application_sdk.preflight.policy.BLOCKING instead — the gate's "
-        "published category policy (FND-4100). Will be removed in v3.65.0."
+        "published category policy (FND-4100). Will be removed in v4.0.0."
     ),
 }
 ```

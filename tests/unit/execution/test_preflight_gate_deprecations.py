@@ -504,9 +504,12 @@ _OUTCOME_REEXPORT_TARGETS = {
     "GATE_BLOCKING_CATEGORIES": "application_sdk.preflight.policy.BLOCKING",
     "GATE_RETRIED_CATEGORIES": "application_sdk.preflight.policy.RETRIED",
 }
-# Nothing public replaces these yet (an app's test reads the gate's attribution
-# through them), so they keep the v4.0.0 horizon instead of 3.65.0.
+# The four names apps still use keep the v4.0.0 horizon instead of 3.65.0: the
+# category sets' public home first ships in 3.64.0, and nothing public replaces
+# the two attribution helpers yet.
 _OUTCOME_REEXPORT_REMOVED_IN_OVERRIDES = {
+    "GATE_BLOCKING_CATEGORIES": "4.0.0",
+    "GATE_RETRIED_CATEGORIES": "4.0.0",
     "_attributed_check": "4.0.0",
     "_primary_failure": "4.0.0",
 }

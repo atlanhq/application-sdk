@@ -3163,10 +3163,11 @@ _DEPRECATED_CONSTANTS: dict[str, _deprecation.DeprecatedName] = {
     # one complete notice string, not a ``(replacement, why)`` tuple: the
     # factory's ``remove_in`` below is the older aliases' 3.40.0, and a
     # self-contained notice carries its own removal version, which
-    # ``gen-deprecations`` keeps as written. The two category sets point at
-    # their public home, ``preflight.policy``. ``_primary_failure`` and
-    # ``_attributed_check`` have no public equivalent yet (an app reads the
-    # gate's attribution through it), so they stay until v4.0.0.
+    # ``gen-deprecations`` keeps as written. The four names apps still use
+    # stay until v4.0.0: the two category sets point at their public home,
+    # ``preflight.policy``, which first ships in 3.64.0, and
+    # ``_primary_failure`` and ``_attributed_check`` have no public equivalent
+    # yet. The other 24 have no users and go in 3.65.0.
     "_CLIENT_FAULT_CATEGORIES": (
         "_CLIENT_FAULT_CATEGORIES is deprecated; use "
         "application_sdk.handler._preflight_outcome._CLIENT_FAULT_CATEGORIES instead — its home since "
@@ -3210,12 +3211,12 @@ _DEPRECATED_CONSTANTS: dict[str, _deprecation.DeprecatedName] = {
     "GATE_BLOCKING_CATEGORIES": (
         "GATE_BLOCKING_CATEGORIES is deprecated; use "
         "application_sdk.preflight.policy.BLOCKING instead — the gate's published "
-        "category policy (FND-4100). Will be removed in v3.65.0."
+        "category policy (FND-4100). Will be removed in v4.0.0."
     ),
     "GATE_RETRIED_CATEGORIES": (
         "GATE_RETRIED_CATEGORIES is deprecated; use "
         "application_sdk.preflight.policy.RETRIED instead — the gate's published "
-        "category policy (FND-4100). Will be removed in v3.65.0."
+        "category policy (FND-4100). Will be removed in v4.0.0."
     ),
     "INTERACTIVE_RAISE_OUTCOMES": (
         "INTERACTIVE_RAISE_OUTCOMES is deprecated; use "

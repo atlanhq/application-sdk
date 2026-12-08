@@ -1749,19 +1749,19 @@
     {
       "kind": "constant",
       "marker_via": "module-getattr",
-      "message": "GATE_BLOCKING_CATEGORIES is deprecated; use application_sdk.preflight.policy.BLOCKING instead \u2014 the gate's published category policy (FND-4100). Will be removed in v3.65.0.",
+      "message": "GATE_BLOCKING_CATEGORIES is deprecated; use application_sdk.preflight.policy.BLOCKING instead \u2014 the gate's published category policy (FND-4100). Will be removed in v4.0.0.",
       "migration_target": true,
       "module": "application_sdk.execution._temporal.preflight_gate",
-      "removal_version": "3.65.0",
+      "removal_version": "4.0.0",
       "symbol": "GATE_BLOCKING_CATEGORIES"
     },
     {
       "kind": "constant",
       "marker_via": "module-getattr",
-      "message": "GATE_RETRIED_CATEGORIES is deprecated; use application_sdk.preflight.policy.RETRIED instead \u2014 the gate's published category policy (FND-4100). Will be removed in v3.65.0.",
+      "message": "GATE_RETRIED_CATEGORIES is deprecated; use application_sdk.preflight.policy.RETRIED instead \u2014 the gate's published category policy (FND-4100). Will be removed in v4.0.0.",
       "migration_target": true,
       "module": "application_sdk.execution._temporal.preflight_gate",
-      "removal_version": "3.65.0",
+      "removal_version": "4.0.0",
       "symbol": "GATE_RETRIED_CATEGORIES"
     },
     {
