@@ -30,8 +30,9 @@ Exit codes:
         failed, so it does not regenerate at all. The latter used to degrade to
         exit 0, which silently shipped stale artifacts on every toolkit bump
         (the failure mode this gate exists to catch); it now fails red. The
-        check is not a required status by default, so red surfaces the breakage
-        without hard-blocking — a repo opts into blocking via branch protection.
+        standalone generated-freshness.yaml check is not a required status, but
+        conformance-reusable.yaml runs this same driver inside the required
+        ``Conformance Gate`` (FND-5574), so red blocks merge there.
 
 The regeneration itself is reused verbatim from ``renovate_pkl_sync`` (same
 ``pkl eval`` invocation, the same ``uvx ruff`` formatting of generated Python,
