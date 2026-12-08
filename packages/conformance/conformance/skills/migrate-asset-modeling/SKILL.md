@@ -126,9 +126,15 @@ without breaking 1 and 2, and how to prove it.
   counting segments (`Schema` reads a 4-segment database qualifiedName,
   `Table`/`View`/`Procedure` a 5-segment schema one, `Column` a 6-segment
   table one), so a `/` in a parent's name makes it raise. Given the
-  connection qualifiedName as well, it accepts a parent of any depth and
-  returns the same string; the parent names it then derives are right only
-  at the standard depth (pyatlan creator docstrings). `Database` needs a
+  connection qualifiedName as well, these creators accept a parent of any
+  depth and return the same string; the parent names they then derive are
+  right only at the standard depth (pyatlan creator docstrings). Not every
+  creator does: `TablePartition.creator` counts the segments of the table
+  qualifiedName even with the connection qualifiedName and every parent
+  name given, so a `/` in the table, schema or database name makes it
+  raise (pyatlan 11.9.0 and 11.10.0). A creator's behaviour for a `/` in a
+  parent name is a fact of that type on the installed version: run it
+  before a site relies on it. `Database` needs a
   3-segment connection qualifiedName. For a chain of creators, every id in
   the chain goes in as a `name`.
 - Some creators require an argument that is not part of the qualifiedName
