@@ -685,12 +685,21 @@ import json
 from application_sdk.constants import PREFLIGHT_GATE_MODE_ENV
 from application_sdk.execution._temporal import preflight_gate as gate
 
-deprecated_functions = {
+# F015 covers PR #3685's renames, the aliases on the v3.40.0 horizon. Other
+# deprecations share _DEPRECATED_CONSTANTS (FND-4122's _preflight_outcome
+# re-exports) on later horizons: they are self-contained notice strings, while
+# a rename is a (replacement, why) pair that takes the factory's 3.40.0.
+renamed_constants = {
+    name
+    for name, notice in gate._DEPRECATED_CONSTANTS.items()
+    if isinstance(notice, tuple)
+}
+renamed_functions = {
     name
     for name, value in vars(gate).items()
     if inspect.isfunction(value)
     and value.__module__ == gate.__name__
-    and getattr(value, "__deprecated__", None) is not None
+    and "v3.40.0" in (getattr(value, "__deprecated__", None) or "")
 }
 print(json.dumps({
     "raisable_transient": sorted(
@@ -698,7 +707,7 @@ print(json.dumps({
         for c in gate.GATE_RETRIED_CATEGORIES
         | (gate.GATE_NEVER_BLOCKING_CATEGORIES - gate.DEPRECATED_FAIL_OPEN_CATEGORIES)
     ),
-    "removed_gate_symbols": sorted(set(gate._DEPRECATED_CONSTANTS) | deprecated_functions),
+    "removed_gate_symbols": sorted(renamed_constants | renamed_functions),
     "removed_gate_mode_env": PREFLIGHT_GATE_MODE_ENV,
 }))
 """
