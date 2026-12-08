@@ -137,8 +137,14 @@ amends "@app-contract-toolkit/App.pkl"
 
 Everything else comes from the toolkit: set only what differs from the
 documented defaults. Do not import `Config.pkl`, `Credential.pkl` or
-`NativeApp.pkl` — they are legacy modules, and conformance flags contracts
-that use them. Widgets (`TextInput`, `SqlTree`, `CredentialInput`, `SageV2`, …)
+`NativeApp.pkl` — they are legacy modules, removed in toolkit 1.0.0, and a
+contract that uses one fails `pkl eval` on 1.0.0 or later. Conformance does not
+catch every case: K001 flags only an `amends` of `NativeApp.pkl` or
+`NativeAppBundle.pkl`, and K002 flags `Config.pkl` / `Credential.pkl` /
+`Renderers.pkl` imports but exempts the `Config.pkl` import in a contract that
+amends `Credential.pkl`. Such a credential sub-contract passes K001 and K002
+yet still breaks on 1.0.0 — fold it into `additionalCredentialConfigs` (on
+each entrypoint's `contract` in a multi-entrypoint bundle). Widgets (`TextInput`, `SqlTree`, `CredentialInput`, `SageV2`, …)
 are re-exported from `App.pkl` and used unqualified.
 
 For a connector with credentials and a schema filter, start from the
