@@ -6,6 +6,17 @@ Release notes are generated from [conventional commit](https://www.conventionalc
 messages. Every merge to `main` that touches `contract-toolkit/` files auto-creates or
 updates a release PR — see `.github/workflows/contract-toolkit-release.yml`.
 
+## [0.41.0] - 2026-12-08
+
+### Features
+
+- add a typed ConnectionTreeSelector widget [FND-5550] (#5209) ([8962430](https://github.com/atlanhq/application-sdk/commit/8962430))
+- warn at eval time on legacy modules and emitEntrypoints [FND-5547] (#5203) ([d51370e](https://github.com/atlanhq/application-sdk/commit/d51370e))
+
+### Bug fixes
+
+- replace emitEntrypoints = false with the generated entrypoints block [FND-5552] (#5202) ([200e5b0](https://github.com/atlanhq/application-sdk/commit/200e5b0))
+
 ## [0.40.0] - 2026-12-01
 
 ### Breaking changes
