@@ -117,9 +117,11 @@ your-app/
 - **Multi-entrypoint / bundle:** each entrypoint's artifacts render under
   `app/generated/{entrypoint-name}/`; the root `atlan.yaml` / `app.yaml` own the
   bundle. See the `bundle` and `card-split` examples.
-- An extra credential config is declared in `contract/app.pkl` with
-  `additionalCredentialConfigs`, not in a second contract amending
-  `Credential.pkl` (legacy, removed in toolkit 1.0.0). Agent-mode apps also get
+- An extra credential config is declared with `additionalCredentialConfigs`,
+  not in a second contract amending `Credential.pkl` (legacy, removed in
+  toolkit 1.0.0): in `contract/app.pkl` for a single-entrypoint app; for a
+  multi-entrypoint bundle, on the `contract` of each entrypoint whose form
+  selects it (declaring it on the bundle root fails `pkl eval`). Agent-mode apps also get
   e2e codegen files (`_e2e_*.py`). `app/generated/frontend/static/` (playground dist) is gitignored.
 
 `contract-toolkit/README.md` (§ App Repo Structure) is the live source if this
@@ -394,12 +396,15 @@ invariant checks.
   `atlanYamlOverrides["entrypoints"]` for either; both are refused. See
   "Marketplace Tiles" in `contract-toolkit/docs/reference.md`.
 - `emitEntrypoints` is **deprecated** and removed in toolkit 1.0.0 — never adopt
-  it. To migrate an existing `emitEntrypoints = false`: delete the line — the
+  it. To migrate an existing `emitEntrypoints = false`: delete the line. On a
+  non-system app, or a system bundle with trigger-bearing entrypoints, the
   toolkit generates the `entrypoints:` block; set `packageId` /
   `marketplaceCard` only to keep the tile's current ID / visibility (see
   "Marketplace Tiles" in `contract-toolkit/docs/reference.md`). The generated
-  `atlan.yaml` gains that block, so show the user the regenerated diff and
-  confirm the tile ID and visibility before committing. Do not suppress the
+  `atlan.yaml` then gains that block, so show the user the regenerated diff and
+  confirm the tile ID and visibility before committing. A `type = "system"` app
+  with no trigger-bearing entrypoint renders no block either way, so deleting
+  the line changes nothing there and there is no tile to preserve. Do not suppress the
   block with `atlanYamlOverrides { ["entrypoints"] = null }`: it is refused at
   `pkl eval` since toolkit 0.40.0.
 - Keep `flatManifestArgs = true` unless an existing app intentionally reads
