@@ -693,7 +693,7 @@ _CONTRACT_RULES = (
             "atlan-mysql-app app/handler.py — every failed check in "
             "`_run_preflight_probes` carries a leaf the hard gate blocks on: "
             "`PreflightAuthError` (an AuthError subclass) for a rejected login. A "
-            "hard-mode app that types a failed check as `AppTimeoutError` has a "
+            "hard-mode app that types a failed check as an AppTimeoutError has a "
             "gate that records would_block on it and never blocks."
         ),
         name="HardGateNonBlockingVerdict",
