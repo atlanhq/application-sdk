@@ -1150,7 +1150,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
     or the deprecated fail-open categories: a probe that
     overruns :attr:`preflight_gate_timeout_seconds` and an untyped handler crash
     (``INTERNAL``) are reported, a missing credential typed ``NOT_FOUND`` blocks.
-    Failures of the gate's own plumbing (secret
+    A hard gate that proceeds on a ``NOT_READY`` verdict because of its
+    category logs a warning once per entrypoint (``INTERNAL`` aside, which is
+    the intended fallback for an unclassified failure); conformance F021 flags
+    the same check statically. Failures of the gate's own plumbing (secret
     store outage, rate limit, worker unavailable) always fail open, in both
     postures — a platform blip must not fail a healthy run."""
 

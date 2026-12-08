@@ -1795,6 +1795,48 @@ def _defers_to_retry(
     )
 
 
+# A hard gate proceeding on these is the intended outcome, not a gate that can
+# never block: INTERNAL is the "classify, else fall back to InternalError"
+# pattern, an unclassified failure that is the app's bug and not the
+# customer's. Conformance F021 exempts the same set.
+_INTENDED_HARD_PROCEED_CATEGORIES: frozenset[FailureCategory] = frozenset(
+    {FailureCategory.INTERNAL}
+)
+
+
+def _warn_hard_gate_proceeds(
+    warned: set[str],
+    app_name: str,
+    entrypoint: str,
+    category: FailureCategory,
+    code: str,
+) -> None:
+    """Log once per entrypoint that a hard gate proceeded on a NOT_READY verdict.
+
+    The caller has already decided not to block: the posture is hard and the
+    attributed failure's category is outside :data:`GATE_BLOCKING_CATEGORIES`.
+    The ``would_block`` row records every such run; this warning tells the app
+    owner, once per worker, that the check can never block (FND-4121, caught
+    statically by conformance F021). ``warned`` is the activity's own set, so a
+    worker hosting the app logs it once per entrypoint, not once per run.
+    """
+    if category in _INTENDED_HARD_PROCEED_CATEGORIES or entrypoint in warned:
+        return
+    warned.add(entrypoint)
+    logger.warning(
+        "Hard preflight gate proceeded on a NOT_READY verdict: its attributed "
+        "failure %s is in category %s, which a hard gate never blocks on. Type "
+        "the check with a blocking leaf if the customer can act on it, or accept "
+        "that the gate warns and proceeds (conformance F021). Logged once per "
+        "entrypoint; every such run records outcome=would_block. "
+        "app_name=%s entrypoint=%s",
+        code,
+        category.value,
+        app_name,
+        entrypoint,
+    )
+
+
 # Floor below which the gate skips the storage probes rather than starting a
 # check it has no time to finish. Skipping fails open on the storage dimension
 # only — the handler's source verdict stands either way. 15s, not lower: a
@@ -2269,6 +2311,10 @@ def build_preflight_gate_activity(
         enforce=enforce,
         default=PreflightGateMode.SOFT,
     )
+
+    # Entrypoints this activity has warned can never block a hard gate; see
+    # _warn_hard_gate_proceeds. Per build, so per app on the worker.
+    warned_hard_proceeds: set[str] = set()
 
     @activity.defn(name=preflight_gate_activity_name(app_name))
     async def preflight_gate(input: PreflightGateInput) -> PreflightOutput:
@@ -2780,7 +2826,16 @@ def build_preflight_gate_activity(
                     raise block_error
                 # Soft, or hard on a category it does not block on: the verdict
                 # stays honest NOT_READY; the gate just does not enforce it. The
-                # would_block row above is the loud record.
+                # would_block row above is the loud record; a hard gate also
+                # warns once per entrypoint that this check can never block.
+                if mode.enforces:
+                    _warn_hard_gate_proceeds(
+                        warned_hard_proceeds,
+                        app_name,
+                        entry,
+                        block_error.details[0].category,
+                        block_error.details[0].code,
+                    )
                 return result
             proceeded = _proceeded_failure(result, app_name)
             _emit_outcome(
