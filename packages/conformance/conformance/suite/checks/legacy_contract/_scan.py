@@ -33,12 +33,17 @@ Pkl uses ``//`` for line comments.  The Python ``# conformance: ignore``
 infrastructure cannot be reused; the pkl-specific parser lives in
 ``_ast_common/_directives_pkl.py``.
 
-Comment stripping
------------------
+Comment and string stripping
+----------------------------
 ``//`` line comments and ``/* … */`` block comments are blanked before scanning
 by a single string-aware pass (:func:`_strip_comments`), so a ``//`` inside a
 ``package://`` URI or a ``/*`` inside a string literal is not mistaken for a
-comment.  Line and column positions are preserved.
+comment.  The contents of string literals are blanked too, so a legacy
+reference quoted inside a string (a ``description`` that mentions
+``amends "…/NativeApp.pkl"``) is data, not a finding.  The only literals kept verbatim are the module
+targets of ``amends`` / ``extends`` / ``import`` (and, in a ``PklProject``, the
+dependency keys and ``uri`` values) — the strings the patterns read.  Line and
+column positions are preserved.
 """
 
 from __future__ import annotations
@@ -105,14 +110,28 @@ _K002_CREDENTIAL_BASE_RE = re.compile(r'\bamends\s+"(?:[^"]*/)?Credential\.pkl"'
 
 _STRING_START_RE = re.compile(r'(#*)("""|")')
 
+# The code immediately before a string literal whose contents a pattern reads:
+# the module target of ``amends`` / ``extends`` / ``import`` in a contract.
+_CONTRACT_KEEP_RE = re.compile(r"\b(?:amends|extends|import)\s*$")
+# In a PklProject: a dependency key (``["app-contract-toolkit"]``) or a
+# ``uri = "…"`` value.
+_PKLPROJECT_KEEP_RE = re.compile(r"(?:\[|\buri\s*=)\s*$")
 
-def _strip_comments(text: str) -> str:
-    """Blank ``//`` and ``/* … */`` comments outside string literals.
+# How much already-cleaned output to look back over for a keep-pattern.
+_KEEP_LOOKBACK = 64
 
-    Comment characters are replaced with spaces and newlines are kept, so the
-    1-based line and column of every remaining character are unchanged.
 
-    String literals are skipped verbatim: ``"…"`` (with ``\\`` escapes),
+def _strip_comments(text: str, keep: re.Pattern[str] = _CONTRACT_KEEP_RE) -> str:
+    """Blank comments and string-literal contents, keeping positions.
+
+    Comment characters and string contents are replaced with spaces and
+    newlines are kept, so the 1-based line and column of every remaining
+    character are unchanged.  A string literal is kept verbatim only when the
+    cleaned code just before it matches *keep* (e.g. ``amends`` for a module
+    target); every other literal keeps its delimiters but loses its contents, so
+    text quoted inside a string is never matched as code.
+
+    String literals recognised: ``"…"`` (with ``\\`` escapes),
     ``\"\"\"…\"\"\"`` multi-line strings, and the custom-delimiter forms
     ``#"…"#`` / ``#\"\"\"…\"\"\"#``.  A single-line string that reaches a newline
     unterminated ends there, so one malformed line cannot swallow the file.
@@ -139,15 +158,31 @@ def _strip_comments(text: str) -> str:
         if c in ('"', "#"):
             m = _STRING_START_RE.match(text, i)
             if m:
-                i = _skip_string(text, m, out)
+                i = _skip_string(text, m, out, verbatim=bool(keep.search(_tail(out))))
                 continue
         out.append(c)
         i += 1
     return "".join(out)
 
 
-def _skip_string(text: str, m: re.Match[str], out: list[str]) -> int:
-    """Copy the string literal opened at *m* into *out*; return the end index."""
+def _tail(out: list[str]) -> str:
+    """Return the last ``_KEEP_LOOKBACK`` characters already written to *out*."""
+    parts: list[str] = []
+    size = 0
+    for chunk in reversed(out):
+        parts.append(chunk)
+        size += len(chunk)
+        if size >= _KEEP_LOOKBACK:
+            break
+    return "".join(reversed(parts))[-_KEEP_LOOKBACK:]
+
+
+def _skip_string(text: str, m: re.Match[str], out: list[str], *, verbatim: bool) -> int:
+    """Write the string literal opened at *m* into *out*; return the end index.
+
+    With *verbatim* the literal is copied as-is; otherwise its delimiters are
+    kept and its contents blanked (newlines preserved).
+    """
     hashes, quote = m.group(1), m.group(2)
     closing = quote + hashes
     multiline = quote == '"""'
@@ -166,7 +201,16 @@ def _skip_string(text: str, m: re.Match[str], out: list[str]) -> int:
             continue
         i += 1
     i = min(i, n)
-    out.append(text[m.start() : i])
+    literal = text[m.start() : i]
+    if verbatim:
+        out.append(literal)
+        return i
+    open_len = m.end() - m.start()
+    terminated = len(literal) >= open_len + len(closing) and literal.endswith(closing)
+    body_end = len(literal) - len(closing) if terminated else len(literal)
+    out.append(literal[:open_len])
+    out.append(re.sub(r"[^\n]", " ", literal[open_len:body_end]))
+    out.append(literal[body_end:])
     return i
 
 
@@ -402,7 +446,7 @@ def _depends_on_toolkit(pkl_project: Path) -> bool:
         text = pkl_project.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
         return False
-    return bool(_TOOLKIT_DEP_RE.search(_strip_comments(text)))
+    return bool(_TOOLKIT_DEP_RE.search(_strip_comments(text, _PKLPROJECT_KEEP_RE)))
 
 
 def discover(root: Path) -> list[Path]:

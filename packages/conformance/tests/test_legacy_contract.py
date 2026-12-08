@@ -658,6 +658,37 @@ def test_block_comment_columns_preserved(tmp_path: Path) -> None:
     assert findings[0].column == 9
 
 
+def test_legacy_reference_inside_multiline_string_not_flagged(tmp_path: Path) -> None:
+    """Text inside a string literal is data, not code (F-0c588b).
+
+    A ``// amends "…/NativeApp.pkl"`` line (or an ``import``) quoted inside a
+    ``\"\"\"`` string must not produce K001/K002, and the real ``amends`` after
+    it is still reported on the right line.
+    """
+    content = dedent('''\
+        description = """
+        // amends "@app-contract-toolkit/NativeApp.pkl"
+        import "@app-contract-toolkit/Config.pkl" as C
+        local x = (C) { flatManifestArgs = true }
+        """
+        amends "@app-contract-toolkit/NativeAppBundle.pkl"
+    ''')
+    findings = _scan_all(tmp_path, {"contract/app.pkl": content})
+    assert _rules(findings) == [("K001", 6)]
+
+
+def test_legacy_reference_inside_single_line_string_not_flagged(
+    tmp_path: Path,
+) -> None:
+    """An escaped legacy ``amends`` inside a one-line string is not a finding."""
+    content = (
+        'amends "@app-contract-toolkit/App.pkl"\n'
+        'note = "was: amends \\"@app-contract-toolkit/NativeApp.pkl\\""\n'
+    )
+    findings = _scan_all(tmp_path, {"contract/app.pkl": content})
+    assert findings == []
+
+
 # ---------------------------------------------------------------------------
 # Combined K001 + K002 (typical legacy contract)
 # ---------------------------------------------------------------------------
@@ -755,6 +786,28 @@ def test_discover_detects_archived_package_uri(tmp_path: Path) -> None:
 def test_discover_skips_non_toolkit_project(tmp_path: Path) -> None:
     """A PklProject that does not depend on the toolkit is not walked."""
     project = 'amends "pkl:Project"\n// app-contract-toolkit is not used here\n'
+    _write_repo(
+        tmp_path,
+        {
+            "tools/PklProject": project,
+            "tools/thing.pkl": 'amends "@app-contract-toolkit/NativeApp.pkl"\n',
+        },
+    )
+    assert discover(tmp_path) == []
+
+
+def test_discover_skips_toolkit_text_inside_string(tmp_path: Path) -> None:
+    """Toolkit text inside a PklProject string is not a dependency (F-ff282e)."""
+    project = dedent('''\
+        amends "pkl:Project"
+        local sample = """
+          dependencies {
+            ["app-contract-toolkit"] {
+              uri = "package://atlanhq.github.io/application-sdk/contracts/app-contract-toolkit@0.39.2"
+            }
+          }
+          """
+    ''')
     _write_repo(
         tmp_path,
         {

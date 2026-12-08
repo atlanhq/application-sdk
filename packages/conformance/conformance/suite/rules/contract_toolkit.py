@@ -199,9 +199,12 @@ RULES: tuple[RuleDefinition, ...] = (
             "generated-artifact freshness gate catch staleness.\n"
             "\n"
             "**Suppress** with ``// conformance: ignore[K001] <reason>`` on the "
-            "``amends`` line or the comment-only line directly above it when a "
-            "deliberate delay is justified (e.g. phased migration tracked in a "
-            "follow-on ticket).\n"
+            "line the finding is reported on — the ``amends`` / ``extends`` "
+            "line, or for the import form the ``(X) {`` / ``new X {`` "
+            "object-expression line — or the comment-only line directly above "
+            "it, when a deliberate delay is justified (e.g. phased migration "
+            "tracked in a follow-on ticket).  The ``import`` line itself is a "
+            "K002 finding and takes a ``K002`` directive.\n"
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.GUIDE,
