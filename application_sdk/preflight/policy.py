@@ -16,9 +16,18 @@ failure the outcome row's ``reason`` names) and the app's posture:
 - a warmup probe's raise in :data:`WARMUP_TERMINAL` ends the wait at once, and
   any other raise is read as ``warming`` and polled again.
 
-This module is data only. The decisions that do not go through a category (a
-plumbing failure that fails open, a warmup that reaches its ceiling) still live
-in the gate. It imports nothing beyond :class:`FailureCategory`, so the api
+:func:`gate_action` is the run decision on top of the sets: given what the gate
+found (:class:`GateVerdict`), the app's :class:`Posture` and the
+:class:`Attempt`, whether the started run is blocked, proceeds, or is deferred
+to the next attempt. Its table has one row per :class:`GateReason`, including
+the decisions that never went through a category: a warmup that is UNAVAILABLE
+or reaches its ceiling, a connection the run cannot address, a second published
+workflow, the gate's own plumbing failing, a storage failure on an earlier
+attempt and the deprecated fail-open raise. The verdict itself (READY or
+NOT_READY) still comes from the handler on every surface; ``/check`` never
+calls :func:`gate_action`.
+
+The module imports nothing from Temporal, storage or the worker, so the api
 distribution can import it.
 """
 
@@ -30,8 +39,10 @@ from enum import Enum
 from types import MappingProxyType
 
 from application_sdk.errors.categories import FailureCategory
+from application_sdk.handler.contracts import PreflightGateMode
 
 __all__ = [
+    "ATTRIBUTION_RANKS",
     "BLOCKING",
     "DEPRECATED_FAIL_OPEN",
     "DEPRECATED_FAIL_OPEN_REMOVED_IN",
@@ -39,10 +50,18 @@ __all__ = [
     "NEVER_BLOCKING",
     "RETRIED",
     "WARMUP_TERMINAL",
+    "Attempt",
     "CategoryPolicy",
+    "GateAction",
+    "GateActionKind",
     "GateBehaviour",
+    "GateReason",
+    "GateVerdict",
+    "Posture",
+    "VerdictKind",
     "WarmupBehaviour",
     "describe",
+    "gate_action",
 ]
 
 #: What a hard gate blocks on (FND-3040): failures that are deterministic, or
@@ -106,6 +125,18 @@ NEVER_BLOCKING: frozenset[FailureCategory] = DEPRECATED_FAIL_OPEN | {
     FailureCategory.TIMEOUT
 }
 
+#: The order a NOT_READY verdict with no aggregate error is attributed in: the
+#: first failed check in a deterministic blocking category, else the first in a
+#: retried one, else the first at all. The gate decides on the failure this
+#: picks, so an unreachable row listed ahead of a failed AUTH check cannot let a
+#: run proceed on bad credentials, nor spend a retry on a fault waiting cannot
+#: fix (FND-3774).
+ATTRIBUTION_RANKS: tuple[frozenset[FailureCategory], ...] = (
+    DETERMINISTIC_BLOCKING,
+    RETRIED,
+    frozenset(FailureCategory),
+)
+
 #: Categories a warmup probe can raise that end the wait at once: no amount of
 #: waiting fixes a wrong password, a missing grant or a missing object. The
 #: raise is then enforced like any other verdict, by its category.
@@ -156,27 +187,36 @@ class CategoryPolicy:
     """A raise from ``preflight_check`` is the deprecated fail-open idiom."""
 
 
-def _hard(category: FailureCategory, *, final_attempt: bool) -> GateBehaviour:
-    if category not in BLOCKING:
-        return GateBehaviour.PROCEED
-    if category in RETRIED and not final_attempt:
-        return GateBehaviour.RETRY
-    return GateBehaviour.BLOCK
+def _behaviour(
+    category: FailureCategory, mode: PreflightGateMode, *, final_attempt: bool
+) -> GateBehaviour:
+    """:func:`gate_action`'s answer for a NOT_READY verdict, as a table cell."""
+    action = gate_action(
+        GateVerdict(VerdictKind.NOT_READY, category),
+        Posture(gate_mode=mode),
+        Attempt(final=final_attempt),
+    ).action
+    return _BEHAVIOUR_OF[action]
 
 
 def describe() -> Mapping[FailureCategory, CategoryPolicy]:
     """Return the gate's behaviour for every category, in declaration order.
 
     One :class:`CategoryPolicy` per :class:`FailureCategory` member, computed
-    from the sets above, so the mapping and the sets cannot disagree.
+    from the sets above and :func:`gate_action`, so the mapping, the sets and
+    the decision cannot disagree.
     """
     return MappingProxyType(
         {
             category: CategoryPolicy(
                 category=category,
-                soft=GateBehaviour.PROCEED,
-                hard_earlier_attempt=_hard(category, final_attempt=False),
-                hard_final_attempt=_hard(category, final_attempt=True),
+                soft=_behaviour(category, PreflightGateMode.SOFT, final_attempt=True),
+                hard_earlier_attempt=_behaviour(
+                    category, PreflightGateMode.HARD, final_attempt=False
+                ),
+                hard_final_attempt=_behaviour(
+                    category, PreflightGateMode.HARD, final_attempt=True
+                ),
                 warmup_raise=(
                     WarmupBehaviour.END_WAIT
                     if category in WARMUP_TERMINAL
@@ -187,3 +227,237 @@ def describe() -> Mapping[FailureCategory, CategoryPolicy]:
             for category in FailureCategory
         }
     )
+
+
+class VerdictKind(Enum):
+    """What the gate found, as :func:`gate_action` reads it.
+
+    The gate's glue (the activity, and the workflow frame reading a failure
+    chain) produces one of these; :func:`gate_action` never inspects an
+    exception or a Temporal failure itself.
+    """
+
+    READY = "ready"
+    """The handler's verdict lets the run go on: READY, PARTIAL or PENDING."""
+
+    NOT_READY = "not_ready"
+    """A NOT_READY verdict, an unverifiable source (the handler raised or ran
+    out of budget), the typed evidence of an attempt whose frame died, or a
+    warmup probe's terminal raise. Decided by the attributed failure's
+    category."""
+
+    STORAGE_FAILED = "storage_failed"
+    """A run-path object-store probe failed (``App.preflight_verify_storage``).
+    Its category is the one ``_storage_failure_details`` maps: in-cluster
+    ``DEPENDENCY_UNAVAILABLE``, in SDR mode ``sdr._object_store_failure``'s."""
+
+    UNIDENTIFIABLE_CONNECTION = "unidentifiable_connection"
+    """The run's Connection has no well-formed qualifiedName (CONNECT-1738)."""
+
+    DUPLICATE_WORKFLOW = "duplicate_workflow"
+    """``App.one_workflow_per_connection`` refused the run: another workflow of
+    the app is published on the connection, or the look could not be
+    trusted."""
+
+    GATE_BROKEN = "gate_broken"
+    """The gate's own plumbing failed: credential resolution, a store probe's
+    harness, no worker ran the attempt."""
+
+    DEPRECATED_FAIL_OPEN = "deprecated_fail_open"
+    """``preflight_check`` raised a leaf in :data:`DEPRECATED_FAIL_OPEN`."""
+
+    WARMUP_UNAVAILABLE = "warmup_unavailable"
+    """``Handler.warmup`` reported the source's compute UNAVAILABLE."""
+
+    WARMUP_EXHAUSTED = "warmup_exhausted"
+    """The source was still warming at ``App.preflight_warmup_ceiling_seconds``."""
+
+
+#: The kinds whose decision reads :attr:`GateVerdict.category`.
+_CATEGORISED: frozenset[VerdictKind] = frozenset(
+    {VerdictKind.NOT_READY, VerdictKind.STORAGE_FAILED}
+)
+
+
+@dataclass(frozen=True)
+class GateVerdict:
+    """What the gate found, and the category of the failure it is attributed to.
+
+    ``category`` is ``details[0]``'s, the failure the outcome row's ``reason``
+    names, so the row and the decision cannot point at different checks. It is
+    required for :attr:`VerdictKind.NOT_READY` and
+    :attr:`VerdictKind.STORAGE_FAILED`, and ignored for every other kind.
+    """
+
+    kind: VerdictKind
+    category: FailureCategory | None = None
+
+    def __post_init__(self) -> None:
+        if self.kind in _CATEGORISED and self.category is None:
+            raise ValueError(f"a {self.kind.value} verdict needs its category")
+
+
+@dataclass(frozen=True)
+class Posture:
+    """The app's declared gate posture."""
+
+    gate_mode: PreflightGateMode = PreflightGateMode.SOFT
+    """``App.preflight_gate_mode``: whether a verdict blocks the run."""
+
+    warmup_mode: PreflightGateMode = PreflightGateMode.SOFT
+    """``App.preflight_warmup_mode``: whether a warmup that is UNAVAILABLE or
+    reaches its ceiling blocks the run."""
+
+
+@dataclass(frozen=True)
+class Attempt:
+    """Which gate attempt is deciding.
+
+    ``final`` is whether it is the gate activity's last retry attempt
+    (``App.preflight_gate_max_attempts``). The workflow frame decides after
+    every attempt has run, and the warmup phase has no retry, so both pass
+    ``final=True``. How a dead frame died reaches :func:`gate_action` already
+    classified, as :attr:`VerdictKind.GATE_BROKEN` or as the category of the
+    evidence the failure chain kept.
+    """
+
+    final: bool = True
+
+
+class GateActionKind(Enum):
+    """What the gate does with a started run."""
+
+    BLOCK = "block"
+    """The run fails with ``PreflightFailed``."""
+
+    PROCEED = "proceed"
+    """The run goes on. A failure is reported on the outcome row
+    (``would_block`` or ``no_verdict``)."""
+
+    DEFER = "defer"
+    """The attempt raises the retryable ``PreflightNoVerdict`` marker, emits no
+    row, and the next attempt answers."""
+
+
+class GateReason(Enum):
+    """Why :func:`gate_action` decided as it did: one value per row of its table."""
+
+    READY = "ready"
+    """The verdict lets the run go on."""
+
+    SOFT_POSTURE = "soft_posture"
+    """A soft gate never blocks on a verdict; the failure is ``would_block``."""
+
+    BLOCKING_CATEGORY = "blocking_category"
+    """A hard gate, a failure in :data:`BLOCKING`, on an attempt where it
+    counts: any attempt for :data:`DETERMINISTIC_BLOCKING`, the final one for
+    :data:`RETRIED`."""
+
+    RETRIED_CATEGORY = "retried_category"
+    """A hard gate, a failure in :data:`RETRIED`, before the final attempt."""
+
+    NON_BLOCKING_CATEGORY = "non_blocking_category"
+    """A hard gate, a failure outside :data:`BLOCKING`; reported, not enforced."""
+
+    STORAGE_RETRY = "storage_retry"
+    """A storage probe failed before the final attempt, in either posture: one
+    flaky probe must not decide the run."""
+
+    UNIDENTIFIABLE_CONNECTION = "unidentifiable_connection"
+    """Input validation, not a readiness opinion: blocks in every posture."""
+
+    DUPLICATE_WORKFLOW = "duplicate_workflow"
+    """Guards the connection's saved state: blocks in every posture."""
+
+    GATE_BROKEN = "gate_broken"
+    """The gate's own plumbing says nothing about the source: fails open in
+    every posture."""
+
+    DEPRECATED_FAIL_OPEN = "deprecated_fail_open"
+    """The pre-3.35 raise idiom fails open in every posture, with its own row.
+    Deleted with :data:`DEPRECATED_FAIL_OPEN` once no app raises it."""
+
+    WARMUP_POSTURE = "warmup_posture"
+    """A warmup that is UNAVAILABLE or reached its ceiling: the warmup posture
+    alone decides, never the category. Both read as SOURCE_UNAVAILABLE, which a
+    hard gate would block on, and waiting for compute is the warmup posture's
+    call (FND-3036, FND-3774)."""
+
+
+@dataclass(frozen=True)
+class GateAction:
+    """:func:`gate_action`'s answer: what the gate does, and which row said so."""
+
+    action: GateActionKind
+    reason: GateReason
+
+
+def _category_action(
+    category: FailureCategory, posture: Posture, attempt: Attempt
+) -> GateAction:
+    if not posture.gate_mode.enforces:
+        return GateAction(GateActionKind.PROCEED, GateReason.SOFT_POSTURE)
+    if category not in BLOCKING:
+        return GateAction(GateActionKind.PROCEED, GateReason.NON_BLOCKING_CATEGORY)
+    if category in RETRIED and not attempt.final:
+        return GateAction(GateActionKind.DEFER, GateReason.RETRIED_CATEGORY)
+    return GateAction(GateActionKind.BLOCK, GateReason.BLOCKING_CATEGORY)
+
+
+def gate_action(verdict: GateVerdict, posture: Posture, attempt: Attempt) -> GateAction:
+    """Decide what the gate does with a started run.
+
+    Pure: the same arguments always give the same answer, and nothing is read
+    from the environment. The table, in the order it is consulted:
+
+    ============================  ==========================  ===================
+    Verdict                       Condition                   Action (reason)
+    ============================  ==========================  ===================
+    READY                         any                         PROCEED (READY)
+    UNIDENTIFIABLE_CONNECTION     any                         BLOCK
+    DUPLICATE_WORKFLOW            any                         BLOCK
+    GATE_BROKEN                   any                         PROCEED
+    DEPRECATED_FAIL_OPEN          any                         PROCEED
+    WARMUP_UNAVAILABLE/EXHAUSTED  warmup mode hard            BLOCK (WARMUP_POSTURE)
+    WARMUP_UNAVAILABLE/EXHAUSTED  warmup mode soft            PROCEED (WARMUP_POSTURE)
+    STORAGE_FAILED                not the final attempt       DEFER (STORAGE_RETRY)
+    NOT_READY, or STORAGE_FAILED  soft gate                   PROCEED (SOFT_POSTURE)
+    on the final attempt          category not in BLOCKING    PROCEED (NON_BLOCKING_CATEGORY)
+                                  RETRIED, not final          DEFER (RETRIED_CATEGORY)
+                                  otherwise                   BLOCK (BLOCKING_CATEGORY)
+    ============================  ==========================  ===================
+    """
+    kind = verdict.kind
+    if kind is VerdictKind.READY:
+        return GateAction(GateActionKind.PROCEED, GateReason.READY)
+    if kind is VerdictKind.UNIDENTIFIABLE_CONNECTION:
+        return GateAction(GateActionKind.BLOCK, GateReason.UNIDENTIFIABLE_CONNECTION)
+    if kind is VerdictKind.DUPLICATE_WORKFLOW:
+        return GateAction(GateActionKind.BLOCK, GateReason.DUPLICATE_WORKFLOW)
+    if kind is VerdictKind.GATE_BROKEN:
+        return GateAction(GateActionKind.PROCEED, GateReason.GATE_BROKEN)
+    if kind is VerdictKind.DEPRECATED_FAIL_OPEN:
+        return GateAction(GateActionKind.PROCEED, GateReason.DEPRECATED_FAIL_OPEN)
+    if kind in (VerdictKind.WARMUP_UNAVAILABLE, VerdictKind.WARMUP_EXHAUSTED):
+        return GateAction(
+            GateActionKind.BLOCK
+            if posture.warmup_mode.enforces
+            else GateActionKind.PROCEED,
+            GateReason.WARMUP_POSTURE,
+        )
+    if kind is VerdictKind.STORAGE_FAILED and not attempt.final:
+        return GateAction(GateActionKind.DEFER, GateReason.STORAGE_RETRY)
+    # NOT_READY, or STORAGE_FAILED on the final attempt.
+    category = verdict.category
+    if category is None:  # GateVerdict refuses this at construction
+        raise ValueError(f"a {kind.value} verdict needs its category")
+    return _category_action(category, posture, attempt)
+
+
+_BEHAVIOUR_OF: Mapping[GateActionKind, GateBehaviour] = MappingProxyType(
+    {
+        GateActionKind.BLOCK: GateBehaviour.BLOCK,
+        GateActionKind.DEFER: GateBehaviour.RETRY,
+        GateActionKind.PROCEED: GateBehaviour.PROCEED,
+    }
+)

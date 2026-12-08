@@ -907,9 +907,17 @@ def gate_blocks(mode: PreflightGateMode, category: FailureCategory) -> bool:
     The block decision for a verdict or an unverifiable source: both the posture
     and the attributed failure's category must say so. Soft never blocks; hard
     blocks only on :data:`GATE_BLOCKING_CATEGORIES`, and anything else is
-    reported as ``would_block`` and the run proceeds.
+    reported as ``would_block`` and the run proceeds. The final attempt's
+    answer from :func:`~application_sdk.preflight.policy.gate_action`.
     """
-    return mode.enforces and category in _outcome.GATE_BLOCKING_CATEGORIES
+    return (
+        _policy.gate_action(
+            _policy.GateVerdict(_policy.VerdictKind.NOT_READY, category),
+            _policy.Posture(gate_mode=mode),
+            _policy.Attempt(final=True),
+        ).action
+        is _policy.GateActionKind.BLOCK
+    )
 
 
 # Floor on what's left after credential resolution. Below this there is no point
@@ -1711,12 +1719,36 @@ def _defers_to_retry(
     ``PreflightNoVerdict`` marker instead of the block, so a source that was
     unreachable, or rate-limited, for a moment gets the next attempt to answer
     READY. Soft mode
-    never defers: it never blocks, so a retry would only cost time.
+    never defers: it never blocks, so a retry would only cost time. Decided by
+    :func:`~application_sdk.preflight.policy.gate_action`.
     """
     return (
-        mode.enforces
-        and category in _outcome.GATE_RETRIED_CATEGORIES
-        and not _is_final_attempt(attempts)
+        _policy.gate_action(
+            _policy.GateVerdict(_policy.VerdictKind.NOT_READY, category),
+            _policy.Posture(gate_mode=mode),
+            _policy.Attempt(final=_is_final_attempt(attempts)),
+        ).action
+        is _policy.GateActionKind.DEFER
+    )
+
+
+def _storage_defers_to_retry(
+    mode: PreflightGateMode, category: FailureCategory, attempts: int
+) -> bool:
+    """Whether this attempt hands a failed storage probe to the next attempt.
+
+    Any attempt but the final one, in either posture: one flaky probe must not
+    decide a run. On the final attempt the failure is a verdict like any other,
+    decided by its category. Decided by
+    :func:`~application_sdk.preflight.policy.gate_action`.
+    """
+    return (
+        _policy.gate_action(
+            _policy.GateVerdict(_policy.VerdictKind.STORAGE_FAILED, category),
+            _policy.Posture(gate_mode=mode),
+            _policy.Attempt(final=_is_final_attempt(attempts)),
+        ).action
+        is _policy.GateActionKind.DEFER
     )
 
 
@@ -2714,7 +2746,9 @@ def build_preflight_gate_activity(
                 # attempts are exhausted — one flaky probe must not block a
                 # hard-mode run on its first attempt. Same deferral the handler
                 # no-verdict path uses; the retried attempt re-runs everything.
-                if not _is_final_attempt(attempts):
+                if _storage_defers_to_retry(
+                    mode, _outcome._primary_failure(result, app_name).category, attempts
+                ):
                     raise _build_no_verdict_error(result, app_name, _current_attempt())
             # The outcome event is the gate's queryable row (connector-pulse builds the
             # dashboard from it). The activity holds the verdict, so it emits the
