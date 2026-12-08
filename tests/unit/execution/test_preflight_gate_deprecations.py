@@ -462,3 +462,104 @@ class TestResolveGateEnforcementEnvLever:
 
         assert _resolve_gate_enforcement(self._app("hard")) is True
         assert _resolve_gate_enforcement(self._app("soft")) is False
+
+
+# The ``handler._preflight_outcome`` names ``preflight_gate`` re-exported as
+# ``X as X`` after FND-3280 moved them (FND-4122). Listed by hand, not read from
+# the module, so a name dropped from the shim fails here instead of vanishing.
+_OUTCOME_REEXPORT_NAMES = (
+    "_CLIENT_FAULT_CATEGORIES",
+    "_INTERACTIVE_ROW_IS_LOUD",
+    "_LOG_ROW_IS_ONLY_CHANNEL",
+    "EMPTY_CHECK_MATRIX",
+    "FAILURE_AUDIENCE_KEY",
+    "FAILURE_CHECK_KEY",
+    "FAILURE_MESSAGE_KEY",
+    "FAILURE_SUGGESTED_ACTION_KEY",
+    "GATE_BLOCKING_CATEGORIES",
+    "GATE_RETRIED_CATEGORIES",
+    "INTERACTIVE_RAISE_OUTCOMES",
+    "PREFLIGHT_FALLBACK_CODE",
+    "PreflightRowOutcome",
+    "PreflightSurface",
+    "_attributed_check",
+    "_check_matrix_json",
+    "_failure_fields",
+    "_fallback_failure",
+    "_fallback_message",
+    "_is_client_fault",
+    "_log_row_is_only_channel",
+    "_primary_failure",
+    "_proceeded_failure",
+    "_stamped",
+    "emit_preflight_check_outcome",
+    "emit_preflight_crash_outcome",
+    "rows_outside_tiers",
+    "warn_if_partial",
+)
+_OUTCOME_REEXPORT_REMOVED_IN = "3.65.0"
+
+
+class TestDeprecatedOutcomeReexports:
+    """The ``_preflight_outcome`` re-exports still import, and each one warns."""
+
+    @pytest.mark.parametrize("name", _OUTCOME_REEXPORT_NAMES)
+    def test_access_returns_the_object_from_its_home(self, name: str) -> None:
+        """The same object, not a copy, so a patch at the home reaches it."""
+        from application_sdk.handler import _preflight_outcome
+
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            served = getattr(preflight_gate, name)
+        assert served is getattr(_preflight_outcome, name)
+
+    @pytest.mark.parametrize("name", _OUTCOME_REEXPORT_NAMES)
+    def test_access_warns_with_target_and_its_own_removal(self, name: str) -> None:
+        """B002's two parts, and 3.65.0 rather than the older aliases' 3.40.0."""
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            getattr(preflight_gate, name)
+        assert len(caught) == 1
+        assert issubclass(caught[0].category, DeprecationWarning)
+        message = str(caught[0].message)
+        assert message.startswith(f"{preflight_gate.__name__}.{name} is deprecated;")
+        assert f"use application_sdk.handler._preflight_outcome.{name} " in message
+        assert message.endswith(f"removed in v{_OUTCOME_REEXPORT_REMOVED_IN}.")
+
+    @pytest.mark.parametrize("name", _OUTCOME_REEXPORT_NAMES)
+    def test_from_import_warns_at_the_importing_line(self, name: str) -> None:
+        """The form every consumer in the audit used: ``from ... import X``."""
+        consumer = compile(
+            f"from application_sdk.execution._temporal.preflight_gate import {name}",
+            "<consumer>",
+            "exec",
+        )
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            # A fixed import statement, run as a consumer module would run it.
+            exec(consumer, {})
+        assert len(caught) == 1
+        # Attributed to the consumer's own line, not to the shim or importlib.
+        assert caught[0].filename == "<consumer>"
+
+    @pytest.mark.parametrize("name", _OUTCOME_REEXPORT_NAMES)
+    def test_the_name_is_not_bound_on_the_module(self, name: str) -> None:
+        """A real binding would resolve before ``__getattr__`` and never warn."""
+        assert name not in vars(preflight_gate)
+
+    def test_the_gate_itself_reaches_none_of_them(self) -> None:
+        """The SDK's own import of the gate must not trip its own shim.
+
+        A fresh import under ``error`` fails if any module-level code reads a
+        deprecated name through ``preflight_gate``.
+        """
+        import importlib
+        import sys
+
+        saved = sys.modules.pop(preflight_gate.__name__)
+        try:
+            with warnings.catch_warnings():
+                warnings.simplefilter("error", DeprecationWarning)
+                importlib.import_module(preflight_gate.__name__)
+        finally:
+            sys.modules[preflight_gate.__name__] = saved

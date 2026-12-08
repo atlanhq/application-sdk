@@ -108,92 +108,12 @@ with workflow.unsafe.imports_passed_through():
     )
 
     # Handler-side since FND-3280 so ``/check`` can emit its row without
-    # importing this module. ``X as X`` marks each as a deliberate re-export: the
-    # names keep resolving here, where the gate and its tests have always used them.
-    # ``redact_and_cap`` and ``PreconditionError`` above are kept as ``X as X``
-    # for the same reason: every release before FND-3280 imported them here.
-    from application_sdk.handler._preflight_outcome import (
-        _CLIENT_FAULT_CATEGORIES as _CLIENT_FAULT_CATEGORIES,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        _INTERACTIVE_ROW_IS_LOUD as _INTERACTIVE_ROW_IS_LOUD,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        _LOG_ROW_IS_ONLY_CHANNEL as _LOG_ROW_IS_ONLY_CHANNEL,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        EMPTY_CHECK_MATRIX as EMPTY_CHECK_MATRIX,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        FAILURE_AUDIENCE_KEY as FAILURE_AUDIENCE_KEY,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        FAILURE_CHECK_KEY as FAILURE_CHECK_KEY,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        FAILURE_MESSAGE_KEY as FAILURE_MESSAGE_KEY,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        FAILURE_SUGGESTED_ACTION_KEY as FAILURE_SUGGESTED_ACTION_KEY,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        GATE_BLOCKING_CATEGORIES as GATE_BLOCKING_CATEGORIES,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        GATE_RETRIED_CATEGORIES as GATE_RETRIED_CATEGORIES,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        INTERACTIVE_RAISE_OUTCOMES as INTERACTIVE_RAISE_OUTCOMES,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        PREFLIGHT_FALLBACK_CODE as PREFLIGHT_FALLBACK_CODE,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        PreflightRowOutcome as PreflightRowOutcome,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        PreflightSurface as PreflightSurface,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        _attributed_check as _attributed_check,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        _check_matrix_json as _check_matrix_json,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        _failure_fields as _failure_fields,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        _fallback_failure as _fallback_failure,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        _fallback_message as _fallback_message,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        _is_client_fault as _is_client_fault,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        _log_row_is_only_channel as _log_row_is_only_channel,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        _primary_failure as _primary_failure,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        _proceeded_failure as _proceeded_failure,
-    )
-    from application_sdk.handler._preflight_outcome import _stamped as _stamped
-    from application_sdk.handler._preflight_outcome import (
-        emit_preflight_check_outcome as emit_preflight_check_outcome,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        emit_preflight_crash_outcome as emit_preflight_crash_outcome,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        rows_outside_tiers as rows_outside_tiers,
-    )
-    from application_sdk.handler._preflight_outcome import (
-        warn_if_partial as warn_if_partial,
-    )
+    # importing this module. The gate reads them through the module, so none is
+    # bound here: the old ``X as X`` re-exports are served, deprecated, by
+    # ``__getattr__`` at the end of this module (FND-4122). ``redact_and_cap``
+    # and ``PreconditionError`` above stay ``X as X``: every release before
+    # FND-3280 imported them here.
+    from application_sdk.handler import _preflight_outcome as _outcome
     from application_sdk.handler._warmup import (
         WARMUP_PROBE_TIMEOUT_DEFAULT_SECONDS,
         WARMUP_TERMINAL_CATEGORIES,
@@ -989,7 +909,7 @@ def gate_blocks(mode: PreflightGateMode, category: FailureCategory) -> bool:
     blocks only on :data:`GATE_BLOCKING_CATEGORIES`, and anything else is
     reported as ``would_block`` and the run proceeds.
     """
-    return mode.enforces and category in GATE_BLOCKING_CATEGORIES
+    return mode.enforces and category in _outcome.GATE_BLOCKING_CATEGORIES
 
 
 # Floor on what's left after credential resolution. Below this there is no point
@@ -1082,7 +1002,7 @@ def gate_outcome_row(
     *,
     app_name: str,
     entrypoint: str,
-    outcome: PreflightRowOutcome,
+    outcome: _outcome.PreflightRowOutcome,
     reason: str,
     checks: list[PreflightCheck],
     mode: PreflightGateMode,
@@ -1111,7 +1031,7 @@ def gate_outcome_row(
         "outcome": outcome.value,
         "reason": reason,
         "checks": len(checks),
-        CHECK_MATRIX_KEY: _check_matrix_json(checks),
+        CHECK_MATRIX_KEY: _outcome._check_matrix_json(checks),
         GATE_MODE_KEY: mode.value,
         GATE_CLASSIFICATION_KEY: classification.value,
         GATE_DURATION_KEY: duration_ms,
@@ -1119,12 +1039,12 @@ def gate_outcome_row(
         GATE_ATTEMPTS_KEY: attempt,
     }
     if audience is not None:
-        row[FAILURE_AUDIENCE_KEY] = audience
+        row[_outcome.FAILURE_AUDIENCE_KEY] = audience
     if tier is not None:
         row[GATE_TIER_KEY] = tier.value
     if warmup is not None:
         row.update(_warmup_fields(warmup))
-    row.update(_failure_fields(checks, primary))
+    row.update(_outcome._failure_fields(checks, primary))
     return row
 
 
@@ -1144,7 +1064,7 @@ def _warmup_fields(warmup: WarmupWait) -> dict[str, Any]:
 
 
 def gate_outcome_level(
-    outcome: PreflightRowOutcome,
+    outcome: _outcome.PreflightRowOutcome,
     classification: PreflightClassification,
     checks: list[PreflightCheck],
 ) -> str:
@@ -1155,14 +1075,19 @@ def gate_outcome_level(
     run, must be the ERROR record itself. A run that proceeded past a failed
     advisory check is the case WARNING exists for. Everything else is INFO.
     """
-    if outcome in (PreflightRowOutcome.BLOCKED, PreflightRowOutcome.NO_VERDICT):
+    if outcome in (
+        _outcome.PreflightRowOutcome.BLOCKED,
+        _outcome.PreflightRowOutcome.NO_VERDICT,
+    ):
         return "error"
     if classification in (
         PreflightClassification.SOURCE_UNVERIFIABLE,
         PreflightClassification.FRAME_LOST,
     ):
         return "error"
-    if outcome is PreflightRowOutcome.PROCEEDED and any(not c.passed for c in checks):
+    if outcome is _outcome.PreflightRowOutcome.PROCEEDED and any(
+        not c.passed for c in checks
+    ):
         return "warning"
     return "info"
 
@@ -1366,7 +1291,7 @@ def _gate_error(
         ApplicationError,
     )
 
-    details = _primary_failure(result, app_name)
+    details = _outcome._primary_failure(result, app_name)
     # The same ladder details[0] falls back to, so for an untyped verdict the
     # raised message, exception.message and the row's failure.message are one
     # string. A typed verdict with several failed checks lists every line here
@@ -1374,7 +1299,7 @@ def _gate_error(
     # the row's line is then a subset of Body's, never a different sentence.
     # Redacted here: this is built from raw handler strings the envelope
     # validator never sees.
-    reason = redact_secrets(_fallback_message(result))
+    reason = redact_secrets(_outcome._fallback_message(result))
     return ApplicationError(
         f"{message_prefix}: {reason}",
         details,
@@ -1790,7 +1715,7 @@ def _defers_to_retry(
     """
     return (
         mode.enforces
-        and category in GATE_RETRIED_CATEGORIES
+        and category in _outcome.GATE_RETRIED_CATEGORIES
         and not _is_final_attempt(attempts)
     )
 
@@ -2275,7 +2200,7 @@ def build_preflight_gate_activity(
         entry = input.entrypoint or "<implicit>"
 
         def _emit_outcome(
-            outcome: PreflightRowOutcome,
+            outcome: _outcome.PreflightRowOutcome,
             reason: str,
             verdict: PreflightOutput,
             classification: PreflightClassification,
@@ -2407,7 +2332,7 @@ def build_preflight_gate_activity(
             if leaf is not None:
                 _warn_deprecated_fail_open(app_name, type(leaf).__name__, leaf.code)
                 _emit_outcome(
-                    PreflightRowOutcome.NO_VERDICT,
+                    _outcome.PreflightRowOutcome.NO_VERDICT,
                     leaf.code,
                     unverifiable,
                     PreflightClassification.DEPRECATED_FAIL_OPEN,
@@ -2417,7 +2342,7 @@ def build_preflight_gate_activity(
                     # this path must never raise. reason/audience still come off
                     # the leaf's own class attributes for the census; the message
                     # is the safe rendering (the leaf's own when it serialises).
-                    primary=_primary_failure(unverifiable, app_name),
+                    primary=_outcome._primary_failure(unverifiable, app_name),
                     exc_info=exc,
                 )
                 return unverifiable
@@ -2430,9 +2355,9 @@ def build_preflight_gate_activity(
                 )
             blocks = gate_blocks(mode, block_error.details[0].category)
             _emit_outcome(
-                PreflightRowOutcome.BLOCKED
+                _outcome.PreflightRowOutcome.BLOCKED
                 if blocks
-                else PreflightRowOutcome.WOULD_BLOCK,
+                else _outcome.PreflightRowOutcome.WOULD_BLOCK,
                 block_error.details[0].code,
                 unverifiable,
                 PreflightClassification.SOURCE_UNVERIFIABLE,
@@ -2520,7 +2445,7 @@ def build_preflight_gate_activity(
             verdict = _one_workflow_block(error)
             block_error = _build_block_error(verdict, app_name, _current_attempt())
             _emit_outcome(
-                PreflightRowOutcome.BLOCKED,
+                _outcome.PreflightRowOutcome.BLOCKED,
                 block_error.details[0].code,
                 verdict,
                 PreflightClassification.VERDICT,
@@ -2576,7 +2501,7 @@ def build_preflight_gate_activity(
                     unidentifiable, app_name, _current_attempt()
                 )
                 _emit_outcome(
-                    PreflightRowOutcome.BLOCKED,
+                    _outcome.PreflightRowOutcome.BLOCKED,
                     block_error.details[0].code,
                     unidentifiable,
                     PreflightClassification.VERDICT,
@@ -2676,7 +2601,7 @@ def build_preflight_gate_activity(
                         raise
                     if done:
                         result = check.result()
-                        warn_if_partial(result)
+                        _outcome.warn_if_partial(result)
                     else:
                         # Ask it to stop, but never await it — an uncooperative
                         # handler must not be able to hold the activity open.
@@ -2697,7 +2622,7 @@ def build_preflight_gate_activity(
                 return _no_verdict(e)
 
             if not timed_out:
-                outside = rows_outside_tiers(result, run_tiers)
+                outside = _outcome.rows_outside_tiers(result, run_tiers)
                 if outside:
                     # Post-call tier check: the handler ran checks it was told
                     # not to (handlers do not reliably filter), so this is no
@@ -2766,9 +2691,9 @@ def build_preflight_gate_activity(
                 # the row and the decision cannot point at different checks.
                 blocks = gate_blocks(mode, block_error.details[0].category)
                 _emit_outcome(
-                    PreflightRowOutcome.BLOCKED
+                    _outcome.PreflightRowOutcome.BLOCKED
                     if blocks
-                    else PreflightRowOutcome.WOULD_BLOCK,
+                    else _outcome.PreflightRowOutcome.WOULD_BLOCK,
                     block_error.details[0].code,
                     result,
                     PreflightClassification.VERDICT,
@@ -2782,9 +2707,9 @@ def build_preflight_gate_activity(
                 # stays honest NOT_READY; the gate just does not enforce it. The
                 # would_block row above is the loud record.
                 return result
-            proceeded = _proceeded_failure(result, app_name)
+            proceeded = _outcome._proceeded_failure(result, app_name)
             _emit_outcome(
-                PreflightRowOutcome.PROCEEDED,
+                _outcome.PreflightRowOutcome.PROCEEDED,
                 proceeded.code if proceeded is not None else result.status.value,
                 result,
                 PreflightClassification.VERDICT,
@@ -3209,7 +3134,7 @@ def _mode_from_deprecated_enforce(
 # the caller's own line rather than this module's import. The notice text is
 # still subject to B002/B003 — the f-string's constant parts carry both the
 # migration target and the removal version.
-_DEPRECATED_CONSTANTS: dict[str, tuple[str, str]] = {
+_DEPRECATED_CONSTANTS: dict[str, _deprecation.DeprecatedName] = {
     "_GATE_BROKEN_CATEGORIES": (
         "DEPRECATED_FAIL_OPEN_CATEGORIES",
         "the gate's fail-open set (RATE_LIMITED, which this alias still holds, left it in FND-3774)",
@@ -3234,11 +3159,277 @@ _DEPRECATED_CONSTANTS: dict[str, tuple[str, str]] = {
         "application_sdk.handler.contracts.UNVERIFIABLE_CHECK_NAME",
         "the same constant, at the module that now owns it",
     ),
+    # The re-exports of ``handler._preflight_outcome`` (FND-4122). Each value is
+    # one complete notice string, not a ``(replacement, why)`` tuple: the
+    # factory's ``remove_in`` below is the older aliases' 3.40.0, and a
+    # self-contained notice carries its own removal version, which
+    # ``gen-deprecations`` keeps as written.
+    "_CLIENT_FAULT_CATEGORIES": (
+        "_CLIENT_FAULT_CATEGORIES is deprecated; use "
+        "application_sdk.handler._preflight_outcome._CLIENT_FAULT_CATEGORIES instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "_INTERACTIVE_ROW_IS_LOUD": (
+        "_INTERACTIVE_ROW_IS_LOUD is deprecated; use "
+        "application_sdk.handler._preflight_outcome._INTERACTIVE_ROW_IS_LOUD instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "_LOG_ROW_IS_ONLY_CHANNEL": (
+        "_LOG_ROW_IS_ONLY_CHANNEL is deprecated; use "
+        "application_sdk.handler._preflight_outcome._LOG_ROW_IS_ONLY_CHANNEL instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "EMPTY_CHECK_MATRIX": (
+        "EMPTY_CHECK_MATRIX is deprecated; use "
+        "application_sdk.handler._preflight_outcome.EMPTY_CHECK_MATRIX instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "FAILURE_AUDIENCE_KEY": (
+        "FAILURE_AUDIENCE_KEY is deprecated; use "
+        "application_sdk.handler._preflight_outcome.FAILURE_AUDIENCE_KEY instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "FAILURE_CHECK_KEY": (
+        "FAILURE_CHECK_KEY is deprecated; use "
+        "application_sdk.handler._preflight_outcome.FAILURE_CHECK_KEY instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "FAILURE_MESSAGE_KEY": (
+        "FAILURE_MESSAGE_KEY is deprecated; use "
+        "application_sdk.handler._preflight_outcome.FAILURE_MESSAGE_KEY instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "FAILURE_SUGGESTED_ACTION_KEY": (
+        "FAILURE_SUGGESTED_ACTION_KEY is deprecated; use "
+        "application_sdk.handler._preflight_outcome.FAILURE_SUGGESTED_ACTION_KEY instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "GATE_BLOCKING_CATEGORIES": (
+        "GATE_BLOCKING_CATEGORIES is deprecated; use "
+        "application_sdk.handler._preflight_outcome.GATE_BLOCKING_CATEGORIES instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "GATE_RETRIED_CATEGORIES": (
+        "GATE_RETRIED_CATEGORIES is deprecated; use "
+        "application_sdk.handler._preflight_outcome.GATE_RETRIED_CATEGORIES instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "INTERACTIVE_RAISE_OUTCOMES": (
+        "INTERACTIVE_RAISE_OUTCOMES is deprecated; use "
+        "application_sdk.handler._preflight_outcome.INTERACTIVE_RAISE_OUTCOMES instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "PREFLIGHT_FALLBACK_CODE": (
+        "PREFLIGHT_FALLBACK_CODE is deprecated; use "
+        "application_sdk.handler._preflight_outcome.PREFLIGHT_FALLBACK_CODE instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "PreflightRowOutcome": (
+        "PreflightRowOutcome is deprecated; use "
+        "application_sdk.handler._preflight_outcome.PreflightRowOutcome instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "PreflightSurface": (
+        "PreflightSurface is deprecated; use "
+        "application_sdk.handler._preflight_outcome.PreflightSurface instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "_attributed_check": (
+        "_attributed_check is deprecated; use "
+        "application_sdk.handler._preflight_outcome._attributed_check instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "_check_matrix_json": (
+        "_check_matrix_json is deprecated; use "
+        "application_sdk.handler._preflight_outcome._check_matrix_json instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "_failure_fields": (
+        "_failure_fields is deprecated; use "
+        "application_sdk.handler._preflight_outcome._failure_fields instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "_fallback_failure": (
+        "_fallback_failure is deprecated; use "
+        "application_sdk.handler._preflight_outcome._fallback_failure instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "_fallback_message": (
+        "_fallback_message is deprecated; use "
+        "application_sdk.handler._preflight_outcome._fallback_message instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "_is_client_fault": (
+        "_is_client_fault is deprecated; use "
+        "application_sdk.handler._preflight_outcome._is_client_fault instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "_log_row_is_only_channel": (
+        "_log_row_is_only_channel is deprecated; use "
+        "application_sdk.handler._preflight_outcome._log_row_is_only_channel instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "_primary_failure": (
+        "_primary_failure is deprecated; use "
+        "application_sdk.handler._preflight_outcome._primary_failure instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "_proceeded_failure": (
+        "_proceeded_failure is deprecated; use "
+        "application_sdk.handler._preflight_outcome._proceeded_failure instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "_stamped": (
+        "_stamped is deprecated; use "
+        "application_sdk.handler._preflight_outcome._stamped instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "emit_preflight_check_outcome": (
+        "emit_preflight_check_outcome is deprecated; use "
+        "application_sdk.handler._preflight_outcome.emit_preflight_check_outcome instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "emit_preflight_crash_outcome": (
+        "emit_preflight_crash_outcome is deprecated; use "
+        "application_sdk.handler._preflight_outcome.emit_preflight_crash_outcome instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "rows_outside_tiers": (
+        "rows_outside_tiers is deprecated; use "
+        "application_sdk.handler._preflight_outcome.rows_outside_tiers instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
+    "warn_if_partial": (
+        "warn_if_partial is deprecated; use "
+        "application_sdk.handler._preflight_outcome.warn_if_partial instead — its home since "
+        "FND-3280. Will be removed in v3.65.0."
+    ),
 }
+
+
+#: name -> (defining module, attribute) for the deprecated re-exports above.
+#: ``__getattr__`` fetches each from its home, so a patch or an ``isinstance``
+#: check sees the one object, not a copy. The symbol gate reads this map too, to
+#: follow each name to its definition.
+_LAZY: dict[str, tuple[str, str]] = {
+    "_CLIENT_FAULT_CATEGORIES": (
+        "application_sdk.handler._preflight_outcome",
+        "_CLIENT_FAULT_CATEGORIES",
+    ),
+    "_INTERACTIVE_ROW_IS_LOUD": (
+        "application_sdk.handler._preflight_outcome",
+        "_INTERACTIVE_ROW_IS_LOUD",
+    ),
+    "_LOG_ROW_IS_ONLY_CHANNEL": (
+        "application_sdk.handler._preflight_outcome",
+        "_LOG_ROW_IS_ONLY_CHANNEL",
+    ),
+    "EMPTY_CHECK_MATRIX": (
+        "application_sdk.handler._preflight_outcome",
+        "EMPTY_CHECK_MATRIX",
+    ),
+    "FAILURE_AUDIENCE_KEY": (
+        "application_sdk.handler._preflight_outcome",
+        "FAILURE_AUDIENCE_KEY",
+    ),
+    "FAILURE_CHECK_KEY": (
+        "application_sdk.handler._preflight_outcome",
+        "FAILURE_CHECK_KEY",
+    ),
+    "FAILURE_MESSAGE_KEY": (
+        "application_sdk.handler._preflight_outcome",
+        "FAILURE_MESSAGE_KEY",
+    ),
+    "FAILURE_SUGGESTED_ACTION_KEY": (
+        "application_sdk.handler._preflight_outcome",
+        "FAILURE_SUGGESTED_ACTION_KEY",
+    ),
+    "GATE_BLOCKING_CATEGORIES": (
+        "application_sdk.handler._preflight_outcome",
+        "GATE_BLOCKING_CATEGORIES",
+    ),
+    "GATE_RETRIED_CATEGORIES": (
+        "application_sdk.handler._preflight_outcome",
+        "GATE_RETRIED_CATEGORIES",
+    ),
+    "INTERACTIVE_RAISE_OUTCOMES": (
+        "application_sdk.handler._preflight_outcome",
+        "INTERACTIVE_RAISE_OUTCOMES",
+    ),
+    "PREFLIGHT_FALLBACK_CODE": (
+        "application_sdk.handler._preflight_outcome",
+        "PREFLIGHT_FALLBACK_CODE",
+    ),
+    "PreflightRowOutcome": (
+        "application_sdk.handler._preflight_outcome",
+        "PreflightRowOutcome",
+    ),
+    "PreflightSurface": (
+        "application_sdk.handler._preflight_outcome",
+        "PreflightSurface",
+    ),
+    "_attributed_check": (
+        "application_sdk.handler._preflight_outcome",
+        "_attributed_check",
+    ),
+    "_check_matrix_json": (
+        "application_sdk.handler._preflight_outcome",
+        "_check_matrix_json",
+    ),
+    "_failure_fields": (
+        "application_sdk.handler._preflight_outcome",
+        "_failure_fields",
+    ),
+    "_fallback_failure": (
+        "application_sdk.handler._preflight_outcome",
+        "_fallback_failure",
+    ),
+    "_fallback_message": (
+        "application_sdk.handler._preflight_outcome",
+        "_fallback_message",
+    ),
+    "_is_client_fault": (
+        "application_sdk.handler._preflight_outcome",
+        "_is_client_fault",
+    ),
+    "_log_row_is_only_channel": (
+        "application_sdk.handler._preflight_outcome",
+        "_log_row_is_only_channel",
+    ),
+    "_primary_failure": (
+        "application_sdk.handler._preflight_outcome",
+        "_primary_failure",
+    ),
+    "_proceeded_failure": (
+        "application_sdk.handler._preflight_outcome",
+        "_proceeded_failure",
+    ),
+    "_stamped": ("application_sdk.handler._preflight_outcome", "_stamped"),
+    "emit_preflight_check_outcome": (
+        "application_sdk.handler._preflight_outcome",
+        "emit_preflight_check_outcome",
+    ),
+    "emit_preflight_crash_outcome": (
+        "application_sdk.handler._preflight_outcome",
+        "emit_preflight_crash_outcome",
+    ),
+    "rows_outside_tiers": (
+        "application_sdk.handler._preflight_outcome",
+        "rows_outside_tiers",
+    ),
+    "warn_if_partial": (
+        "application_sdk.handler._preflight_outcome",
+        "warn_if_partial",
+    ),
+}
+
+_resolve_lazy = _deprecation.lazy_resolver(_LAZY)
 
 
 def _deprecated_constant_value(name: str) -> object:
     """The live value behind a deprecated constant alias."""
+    if name in _LAZY:
+        return _resolve_lazy(name)
     if name == "_GATE_BROKEN_CATEGORIES":
         return _V3_35_FAIL_OPEN_CATEGORIES
     if name == "CLASSIFICATION_VERDICT":
@@ -3277,6 +3468,93 @@ if TYPE_CHECKING:
     CLASSIFICATION_SOURCE_UNVERIFIABLE: str
     GATE_RETRY: RetryPolicy
     UNVERIFIABLE_CHECK_NAME: str
+
+    # A type-checking import, so each re-export keeps its real type (a class,
+    # an enum or a function, not just ``object``). It binds nothing at runtime.
+    from application_sdk.handler._preflight_outcome import (
+        _CLIENT_FAULT_CATEGORIES as _CLIENT_FAULT_CATEGORIES,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        _INTERACTIVE_ROW_IS_LOUD as _INTERACTIVE_ROW_IS_LOUD,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        _LOG_ROW_IS_ONLY_CHANNEL as _LOG_ROW_IS_ONLY_CHANNEL,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        EMPTY_CHECK_MATRIX as EMPTY_CHECK_MATRIX,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        FAILURE_AUDIENCE_KEY as FAILURE_AUDIENCE_KEY,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        FAILURE_CHECK_KEY as FAILURE_CHECK_KEY,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        FAILURE_MESSAGE_KEY as FAILURE_MESSAGE_KEY,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        FAILURE_SUGGESTED_ACTION_KEY as FAILURE_SUGGESTED_ACTION_KEY,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        GATE_BLOCKING_CATEGORIES as GATE_BLOCKING_CATEGORIES,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        GATE_RETRIED_CATEGORIES as GATE_RETRIED_CATEGORIES,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        INTERACTIVE_RAISE_OUTCOMES as INTERACTIVE_RAISE_OUTCOMES,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        PREFLIGHT_FALLBACK_CODE as PREFLIGHT_FALLBACK_CODE,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        PreflightRowOutcome as PreflightRowOutcome,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        PreflightSurface as PreflightSurface,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        _attributed_check as _attributed_check,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        _check_matrix_json as _check_matrix_json,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        _failure_fields as _failure_fields,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        _fallback_failure as _fallback_failure,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        _fallback_message as _fallback_message,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        _is_client_fault as _is_client_fault,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        _log_row_is_only_channel as _log_row_is_only_channel,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        _primary_failure as _primary_failure,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        _proceeded_failure as _proceeded_failure,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        _stamped as _stamped,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        emit_preflight_check_outcome as emit_preflight_check_outcome,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        emit_preflight_crash_outcome as emit_preflight_crash_outcome,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        rows_outside_tiers as rows_outside_tiers,
+    )
+    from application_sdk.handler._preflight_outcome import (
+        warn_if_partial as warn_if_partial,
+    )
 
 
 __getattr__ = _deprecation.deprecated_module_getattr(
