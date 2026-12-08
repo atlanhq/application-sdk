@@ -1,0 +1,73 @@
+raw_material:
+  - kind: native
+    what: "Tableau Metadata API (GraphQL) per datasource: upstreamTables (name, schema, fullName, connectionType, database), upstreamDatabases, custom SQL tables, upstreamDatasources, and field-level upstreamColumns; verified metadata files feed bi_sql lineage"
+    needs:
+      - {text: "Source database crawled in Atlan first (ARS noMatchAction=drop: unresolved upstream refs are dropped, no partial placeholder)", default: "n/a", by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1443-1465"}
+      - {text: "Each upstream table needs >=2 populated name components (db/schema/table), each column >=3, else no ref is emitted", default: "n/a", by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:224-252"}
+    by: ai
+    cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1873-2605"
+  - kind: definitions
+    what: "Custom SQL text of the datasource: tables parsed with sqlglot in the datasource's dialect (fallback sql_metadata Parser); column-level lineage additionally uses QueryIntelligence competitive parse output (qi node, vendor key custom_sql_table_dialect) loaded as datasource_dedicated_parsing"
+    needs:
+      - {text: "Custom SQL is parsed only when Tableau lists no upstreamTables or flags containsUnsupportedCustomSql", default: "n/a", by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:2032-2050"}
+    by: ai
+    cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:2611-2662,2760-2781,3249-3262"
+  - kind: native
+    what: "Generic JDBC/ODBC refs: DatabaseServer hostName hints kept on the datasource to infer the engine (athena/hive by database name; snowflake/databricks/redshift by host suffix)"
+    needs:
+      - {text: "Only when all generic refs of a datasource agree on one engine; otherwise the generic type is kept and no edge forms", default: "n/a", by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/_helpers/generic_connection.py:1-33"}
+    by: ai
+    cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1379-1423"
+  - kind: native
+    what: "Transformed workbook/worksheet/dashboard/datasource relationships: BI-to-BI Processes (worksheet -> dashboard always; workbook path opt-in)"
+    needs: []
+    by: ai
+    cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_bi.py:116-140"
+
+within_system:
+  - {from: [TableauDatasource], to: [TableauDatasource], level: table, via: crawler, note: "published -> embedded datasource", by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:2594-2605"}
+  - {from: [TableauDatasource], to: [TableauWorksheet], level: table, via: crawler, by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:3866-4009"}
+  - {from: [TableauDatasource], to: [TableauDashboard], level: table, via: crawler, by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:3661-3830"}
+  - {from: [TableauWorksheet], to: [TableauDashboard], level: table, via: crawler, note: "bi_sql also emits this alongside the bi_bi spec", by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:4011-4139"}
+  - {from: [TableauDatasourceField, TableauCalculatedField], to: [TableauWorksheetField], level: column, via: crawler, by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:4141-4320"}
+  - {from: [TableauDatasourceField], to: [TableauDashboardField], level: column, via: crawler, by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:4322-4513"}
+  - {from: [TableauWorksheetField], to: [TableauDashboardField], level: column, via: crawler, by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:4515-4645"}
+
+within_level:
+  "TableauWorksheet->TableauDashboard": {value: table, by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_bi.py:116-134"}
+  "TableauDatasource->TableauWorkbook": {value: "table (asset-level; no ColumnProcess)", by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_bi.py:70-75"}
+  "TableauWorkbook->TableauWorksheet": {value: "table (asset-level; no ColumnProcess)", by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_bi.py:70-75"}
+  "TableauWorkbook->TableauDashboard": {value: "table (asset-level), only dashboards with no crawled worksheet", by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_bi.py:48-63,104-112"}
+
+points_to_wildcard:
+  "*":
+    rule: {value: "NO allowlist. Any non-empty connectionType (after the explicit renames) is passed unchanged as ARS components.connectorType; the edge exists iff a crawled asset of that connector matches (noMatchAction=drop). Types with no matching Atlan connector (e.g. generic JDBC with no engine signal) silently drop", by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:2339-2380,1443-1526"}
+    levels: {value: [table, column], by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1477-1510"}
+    match_types: {value: "Table, View, MaterialisedView (+ SnowflakeDynamicTable for snowflake, + DatabricksMetricView for databricks); column refs use matchTypeNames [Column] with the same list as parentTypeNames", by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:277-290,1505-1511"}
+    connectors_seen_with_special_component_handling: {value: [athena, bigquery, databricks, hive, mysql, oracle, redshift, snowflake, teradata, trino], by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:2280-2380"}
+points_to_other:
+  generic_jdbc_unsupported_engines:
+    supported: {value: false, why: "generic JDBC/ODBC for postgres, sqlserver, oracle, vertica, presto is deliberately NOT engine-detected: those bi_sql paths drop the schema, so a database+table lookup could match another schema", by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/_helpers/generic_connection.py:49-54"}
+  spark:
+    note: {value: "connectionType spark is rewritten to databricks only when the database name contains 'databricks.com'; otherwise no connector matches", by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:2005-2012"}
+  databricks:
+    note: {value: "If the 3-part lookup is empty, retry with schema+table only (drops database)", by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:2412-2432"}
+
+switch_gates:
+  include-workbook-lineage: {gates: "adds Datasource->Workbook, Workbook->Worksheet, Workbook->Dashboard (no-worksheet dashboards) BI-BI processes", by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_bi.py:116-140"}
+  crawl-embedded-dashboards: {gates: "NOT directly a lineage switch: wired to the lineage node and controls embedded dashboard asset creation; no reference under app/lineage", by: ai, cite: "atlan-tableau-app@9ed62d4 app/generated/manifest.json:102"}
+  TABLEAU_ARS_ENABLED: {gates: "anything but true/1 makes generate_bi_sql_lineage refuse to run (legacy escrow path is not bundled)", by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:4703-4712"}
+  TABLEAU_LINEAGE_SKIP_UNRESOLVED_UPSTREAM: {gates: "true/1 => _ars_search returns [] always, i.e. no SQL->BI upstream refs are emitted", by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_sql.py:1469-1475"}
+
+catalogued_not_in_lineage:
+  - {type: TableauFlow, by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_bi.py:41"}
+  - {type: TableauMetric, by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_bi.py:40"}
+  - {type: TableauSite, by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_bi.py:32"}
+  - {type: TableauProject, by: ai, cite: "atlan-tableau-app@9ed62d4 app/lineage/bi_bi.py:33"}
+
+unknowns:
+  - "ARS lookupResultHandling=pick_first is emitted by the app; whether publish-app picks the newest connection (graph says 'newest wins') cannot be decided from this repo"
+  - "Per-connectionType column-level support: column path special-cases athena/teradata/oracle/redshift/snowflake/trino/databricks/hive; which other types get column lineage was not enumerated"
+  - "Effect of redact-sql-text=true on custom SQL parsing (literals replaced before parse?) not traced"
+  - "QI node hard-codes vendor_name=snowflake; per-record dialect comes from vendor_key custom_sql_table_dialect, fallback behaviour of QI not verified"
+  - "Tableau Prep flows and metrics are extracted (TABLEAUFLOW) but no lineage code references them; assumed no lineage"
