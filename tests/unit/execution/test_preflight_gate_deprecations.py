@@ -49,9 +49,6 @@ from application_sdk.execution._temporal.preflight_gate import (
 
 # Transcribed from application_sdk/execution/_temporal/preflight_gate.py at v3.35.0.
 _V3_35_CLASSIFICATION_VERDICT = "verdict"
-_V3_35_CLASSIFICATION_GATE_BROKEN = "gate_broken"
-_V3_35_CLASSIFICATION_SOURCE_UNVERIFIABLE = "source_unverifiable"
-_V3_35_UNVERIFIABLE_CHECK_NAME = "preflightVerdict"
 _V3_35_GATE_BROKEN_CATEGORIES = frozenset(
     {
         FailureCategory.DEPENDENCY_UNAVAILABLE,
@@ -64,6 +61,12 @@ _V3_35_GATE_BROKEN_CATEGORIES = frozenset(
 _DEPRECATED_CONSTANT_NAMES = (
     "_GATE_BROKEN_CATEGORIES",
     "CLASSIFICATION_VERDICT",
+)
+
+# Removed in FND-4111: no consumer used them (FND-4110's audit), so they went
+# before the rest of the 3.40.0 set. ``UNVERIFIABLE_CHECK_NAME`` lives on in
+# ``handler.contracts``; only the ``preflight_gate`` alias is gone.
+_REMOVED_CONSTANT_NAMES = (
     "CLASSIFICATION_GATE_BROKEN",
     "CLASSIFICATION_SOURCE_UNVERIFIABLE",
     "GATE_RETRY",
@@ -74,19 +77,11 @@ _DEPRECATED_CONSTANT_NAMES = (
 class TestDeprecatedConstantValues:
     """Each alias still holds exactly what 3.35.0 held."""
 
-    def test_classification_constants_keep_their_wire_values(self) -> None:
+    def test_classification_verdict_keeps_its_wire_value(self) -> None:
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", DeprecationWarning)
             assert (
                 preflight_gate.CLASSIFICATION_VERDICT == _V3_35_CLASSIFICATION_VERDICT
-            )
-            assert (
-                preflight_gate.CLASSIFICATION_GATE_BROKEN
-                == _V3_35_CLASSIFICATION_GATE_BROKEN
-            )
-            assert (
-                preflight_gate.CLASSIFICATION_SOURCE_UNVERIFIABLE
-                == _V3_35_CLASSIFICATION_SOURCE_UNVERIFIABLE
             )
 
     def test_classification_aliases_are_the_str_value_not_the_enum(self) -> None:
@@ -109,19 +104,21 @@ class TestDeprecatedConstantValues:
                 preflight_gate._GATE_BROKEN_CATEGORIES == _V3_35_GATE_BROKEN_CATEGORIES
             )
 
-    def test_unverifiable_check_name_survives_its_move_to_contracts(self) -> None:
-        with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            assert (
-                preflight_gate.UNVERIFIABLE_CHECK_NAME == _V3_35_UNVERIFIABLE_CHECK_NAME
-            )
 
-    def test_gate_retry_matches_the_policy_3_35_shipped(self) -> None:
+class TestRemovedConstants:
+    """The aliases FND-4111 removed are gone, not silently served."""
+
+    @pytest.mark.parametrize("name", _REMOVED_CONSTANT_NAMES)
+    def test_removed_alias_raises_attribute_error(self, name: str) -> None:
         with warnings.catch_warnings():
-            warnings.simplefilter("ignore", DeprecationWarning)
-            policy = preflight_gate.GATE_RETRY
-        assert policy.maximum_attempts == 2
-        assert policy.backoff_coefficient == 2
+            warnings.simplefilter("error", DeprecationWarning)
+            with pytest.raises(AttributeError, match="no attribute"):
+                getattr(preflight_gate, name)
+
+    def test_unverifiable_check_name_stays_in_contracts(self) -> None:
+        from application_sdk.handler.contracts import UNVERIFIABLE_CHECK_NAME
+
+        assert UNVERIFIABLE_CHECK_NAME == "preflightVerdict"
 
 
 class TestDeprecationNudge:

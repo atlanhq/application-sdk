@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import ast
-from pathlib import Path
 
 from conformance.suite.checks._ast_common import make_finding
 from conformance.suite.schema.findings import Finding
@@ -29,23 +28,20 @@ _BLOCKING = {
 }
 _DEADLINES = {"asyncio.wait_for", "asyncio.timeout", "asyncio.timeout_at"}
 
-# Every name SDK PR #3685 renamed out of ``preflight_gate``. The set listed two
-# of them, which is why the five repos importing ``resolve_gate_*`` got no
-# advisory at all and found out from a red ``tests / Unit`` instead. All nine are
-# served again as deprecated aliases and removed for real in v3.40.0, so a hit
-# here is a migration window rather than a break — the rule stays WARN.
+# The names SDK PR #3685 renamed out of ``preflight_gate`` that the SDK still
+# serves as deprecated aliases. Their notices name v3.40.0, which has shipped;
+# removal is deferred until the apps on them migrate, with no release scheduled.
+# A hit here is working code, not a break — the rule stays WARN. The set must track
+# the SDK's live alias surface exactly: FND-4111 removed the four nobody used
+# (CLASSIFICATION_GATE_BROKEN, CLASSIFICATION_SOURCE_UNVERIFIABLE, GATE_RETRY,
+# UNVERIFIABLE_CHECK_NAME), and the rule retires once these five go too.
 _DEPRECATED = {
-    "CLASSIFICATION_GATE_BROKEN",
-    "CLASSIFICATION_SOURCE_UNVERIFIABLE",
     "CLASSIFICATION_VERDICT",
-    "GATE_RETRY",
-    "UNVERIFIABLE_CHECK_NAME",
     "_GATE_BROKEN_CATEGORIES",
     "_is_gate_broken",
     "resolve_gate_attempts",
     "resolve_gate_budget_seconds",
 }
-_ENV = "ATLAN_PREFLIGHT_GATE_MODE"
 
 
 def _contains_budget(node: ast.AST) -> bool:
@@ -278,70 +274,11 @@ def scan(reg: Registry) -> list[Finding]:
                     )
                     and node.attr in _DEPRECATED
                 )
-            if isinstance(node, ast.Call) and _qualified(src, node.func) in {
-                "os.getenv",
-                "os.environ.get",
-            }:
-                removed = bool(
-                    node.args
-                    and isinstance(node.args[0], ast.Constant)
-                    and node.args[0].value == _ENV
-                )
-            if (
-                isinstance(node, ast.Subscript)
-                and _qualified(src, node.value) == "os.environ"
-            ):
-                removed = (
-                    isinstance(node.slice, ast.Constant) and node.slice.value == _ENV
-                )
             if removed:
                 emit(
                     src,
                     node,
                     "F015",
-                    "Legacy gate configuration or renamed gate helper from SDK PR #3685. The symbols are served as deprecated aliases and are removed in v3.40.0; ATLAN_PREFLIGHT_GATE_MODE is already inert. Declare App.preflight_gate_mode and test public verdict behavior before the removal.",
+                    "Renamed gate helper from SDK PR #3685. The symbol is served as a deprecated alias; its notice names v3.40.0, which has shipped, and its removal is deferred with no release scheduled. Follow the replacement its deprecation notice names and test public verdict behavior before the removal.",
                 )
-    return findings
-
-
-def scan_removed_config(root: Path) -> list[Finding]:
-    """Inspect deployment declarations without reading credential files."""
-    findings: list[Finding] = []
-    for directory in (
-        root / ".github" / "workflows",
-        root / "deploy",
-        root / "deployment",
-        root / "helm",
-        root / "k8s",
-    ):
-        if not directory.is_dir():
-            continue
-        for path in sorted(directory.rglob("*")):
-            if (
-                not path.is_file()
-                or path.suffix not in {".yaml", ".yml"}
-                or path.is_symlink()
-            ):
-                continue
-            try:
-                lines = path.read_text(encoding="utf-8").splitlines()
-            except (OSError, UnicodeDecodeError):
-                continue
-            for line_number, line in enumerate(lines, 1):
-                stripped = line.strip()
-                if stripped.startswith("#"):
-                    continue
-                if stripped.startswith(f"{_ENV}:") or stripped in {
-                    f"- name: {_ENV}",
-                    f"name: {_ENV}",
-                }:
-                    findings.append(
-                        Finding(
-                            rule_id="F015",
-                            file=path.relative_to(root).as_posix(),
-                            line=line_number,
-                            column=1,
-                            message="Deployment sets the gate mode override SDK PR #3685 made inert. Nothing reads ATLAN_PREFLIGHT_GATE_MODE and a worker that still sees it warns at startup, so the posture is whatever App.preflight_gate_mode declares. Delete the override and declare the posture on the app.",
-                        )
-                    )
     return findings

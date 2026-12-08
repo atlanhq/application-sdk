@@ -1677,24 +1677,6 @@
     {
       "kind": "constant",
       "marker_via": "module-getattr",
-      "message": "CLASSIFICATION_GATE_BROKEN is deprecated; use PreflightClassification.GATE_BROKEN \u2014 the enum member carrying the same wire value. Will be removed in v3.40.0.",
-      "migration_target": true,
-      "module": "application_sdk.execution._temporal.preflight_gate",
-      "removal_version": "3.40.0",
-      "symbol": "CLASSIFICATION_GATE_BROKEN"
-    },
-    {
-      "kind": "constant",
-      "marker_via": "module-getattr",
-      "message": "CLASSIFICATION_SOURCE_UNVERIFIABLE is deprecated; use PreflightClassification.SOURCE_UNVERIFIABLE \u2014 the enum member carrying the same wire value. Will be removed in v3.40.0.",
-      "migration_target": true,
-      "module": "application_sdk.execution._temporal.preflight_gate",
-      "removal_version": "3.40.0",
-      "symbol": "CLASSIFICATION_SOURCE_UNVERIFIABLE"
-    },
-    {
-      "kind": "constant",
-      "marker_via": "module-getattr",
       "message": "CLASSIFICATION_VERDICT is deprecated; use PreflightClassification.VERDICT \u2014 the enum member carrying the same wire value. Will be removed in v3.40.0.",
       "migration_target": true,
       "module": "application_sdk.execution._temporal.preflight_gate",
@@ -1767,15 +1749,6 @@
     {
       "kind": "constant",
       "marker_via": "module-getattr",
-      "message": "GATE_RETRY is deprecated; use gate_retry_policy(GATE_ATTEMPTS_DEFAULT) \u2014 the policy built from an app's declared attempts. Will be removed in v3.40.0.",
-      "migration_target": true,
-      "module": "application_sdk.execution._temporal.preflight_gate",
-      "removal_version": "3.40.0",
-      "symbol": "GATE_RETRY"
-    },
-    {
-      "kind": "constant",
-      "marker_via": "module-getattr",
       "message": "INTERACTIVE_RAISE_OUTCOMES is deprecated; use application_sdk.handler._preflight_outcome.INTERACTIVE_RAISE_OUTCOMES instead \u2014 its home since FND-3280. Will be removed in v3.65.0.",
       "migration_target": true,
       "module": "application_sdk.execution._temporal.preflight_gate",
@@ -1808,15 +1781,6 @@
       "module": "application_sdk.execution._temporal.preflight_gate",
       "removal_version": "3.65.0",
       "symbol": "PreflightSurface"
-    },
-    {
-      "kind": "constant",
-      "marker_via": "module-getattr",
-      "message": "UNVERIFIABLE_CHECK_NAME is deprecated; use application_sdk.handler.contracts.UNVERIFIABLE_CHECK_NAME \u2014 the same constant, at the module that now owns it. Will be removed in v3.40.0.",
-      "migration_target": true,
-      "module": "application_sdk.execution._temporal.preflight_gate",
-      "removal_version": "3.40.0",
-      "symbol": "UNVERIFIABLE_CHECK_NAME"
     },
     {
       "kind": "constant",
