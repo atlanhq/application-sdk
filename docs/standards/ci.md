@@ -1773,7 +1773,10 @@ rule for a uv major, so both halves of the bump land in that PR together.
 
 Regex-managed majors (pkl, the uv cache key, an app's own `customManagers`) are
 proposed like any other major. Only the app-contract-toolkit and SDK majors are
-disabled in the fleet preset, as opt-in migrations (FND-4903).
+disabled in the fleet preset, as opt-in migrations (FND-4903). The one exception
+is the toolkit's 0.x to 1.x step (FND-5568): a repo on 0.x gets it on its own
+auto-merged `app-contract-toolkit 1.0` lane, capped below 2.0, and toolkit
+majors are disabled again once the repo is on 1.x.
 
 **What this record is not.** It is not a change to the org baseline. Security
 owns the baseline, and they need to amend it or acknowledge this exception

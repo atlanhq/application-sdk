@@ -1114,8 +1114,10 @@ def test_file_filters_match_the_renovate_preset() -> None:
         # The major-disable rule shares the depName (FND-4903) and sets no tasks.
         and "postUpgradeTasks" in r
     ]
-    assert len(rules) == 1
-    assert rules[0]["postUpgradeTasks"]["fileFilters"] == mod.renovate_file_filters()
+    # The minor+patch lane and the 0 -> 1 major lane (FND-5568).
+    assert len(rules) == 2
+    for rule in rules:
+        assert rule["postUpgradeTasks"]["fileFilters"] == mod.renovate_file_filters()
 
 
 @pytest.mark.parametrize(
