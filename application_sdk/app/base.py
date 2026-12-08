@@ -2432,7 +2432,6 @@ async def _run_preflight_gate(
             WARMUP_TRANSITIONS_MAX,
             PreflightClassification,
             PreflightGateInput,
-            PreflightRowOutcome,
             WarmupOutcome,
             WarmupPoll,
             WarmupTransition,
@@ -2457,6 +2456,9 @@ async def _run_preflight_gate(
             warmup_retry_policy,
             warmup_unavailable_details,
             warmup_waiting_details,
+        )
+        from application_sdk.handler._preflight_outcome import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
+            PreflightRowOutcome,
         )
         from application_sdk.handler._warmup import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
             warmup_ceiling_seconds as _warmup_ceiling_seconds,
