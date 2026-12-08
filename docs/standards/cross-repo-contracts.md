@@ -385,13 +385,14 @@ a killed attempt that left no evidence. A consumer must attribute from `details[
 treat `checks` as supplementary, never index `checks[0]`.
 
 `details[0]` is `_primary_failure()` in `application_sdk/handler/_preflight_outcome.py`: the
-verdict's aggregate `result.error` when set, else the most decisive failed check (a deterministic
-blocking category such as `AUTH` first, then the first `SOURCE_UNAVAILABLE` or `RATE_LIMITED`
-check, then the first typed error).
+verdict's aggregate `result.error` when set, else the most decisive failed check (the first in
+<!-- gate-policy:deterministic-blocking -->`AUTH`, `PERMISSION`, `NOT_FOUND`, `INVALID_INPUT`, `PRECONDITION`<!-- /gate-policy -->, then the first in
+<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->, then the first typed error;
+the sets are `application_sdk.preflight.policy`).
 Before FND-3774 it was the first failed check, so a verdict mixing an unreachable or timed-out row
 with a later `AUTH` row now names the `AUTH` row. Since FND-3774 a hard gate also raises
-`PreflightNoVerdict` on a non-final attempt whose `details[0]` is `SOURCE_UNAVAILABLE` or
-`RATE_LIMITED`, so that
+`PreflightNoVerdict` on a non-final attempt whose `details[0]` is in
+<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->, so that
 marker now appears on ordinary runs, not only with storage verification opted in.
 
 ## Submission-time validation: `/workflows/v1/validate` and `/start`'s 422
