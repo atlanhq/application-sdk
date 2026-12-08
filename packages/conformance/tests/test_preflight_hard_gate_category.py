@@ -103,6 +103,55 @@ def test_silent_unless_hard(tmp_path: Path, mode: str) -> None:
     assert _f021(tmp_path, body, mode=mode) == []
 
 
+_POSTURE_APP = """from application_sdk.app import App
+from application_sdk.handler.contracts import PreflightGateMode
+from application_sdk.preflight.policy import Posture
+
+
+class MyApp(App):
+    preflight_posture = {posture}
+"""
+
+
+def _f021_posture(tmp_path: Path, posture: str) -> list[str]:
+    files = {
+        "app.py": _POSTURE_APP.format(posture=posture),
+        "handler.py": _handler(
+            _TIMEOUT_CHECK.format(error='AppTimeoutError(message="x")')
+        ),
+    }
+    for name, text in files.items():
+        (tmp_path / name).write_text(text)
+    paths = sorted(tmp_path / name for name in files)
+    return [f.message for f in scan_all(paths, tmp_path) if f.rule_id == "F021"]
+
+
+@pytest.mark.parametrize(
+    "posture",
+    [
+        "Posture(gate_mode=PreflightGateMode.HARD)",
+        "Posture(gate_timeout_seconds=250, gate_mode=PreflightGateMode.HARD)",
+        "Posture(PreflightGateMode.HARD)",
+    ],
+)
+def test_reads_hard_posture_from_a_declared_posture(
+    tmp_path: Path, posture: str
+) -> None:
+    assert len(_f021_posture(tmp_path, posture)) == 1
+
+
+@pytest.mark.parametrize(
+    "posture",
+    [
+        "Posture()",
+        "Posture(gate_mode=PreflightGateMode.SOFT)",
+        "Posture(warmup_mode=PreflightGateMode.HARD)",
+    ],
+)
+def test_silent_on_a_soft_declared_posture(tmp_path: Path, posture: str) -> None:
+    assert _f021_posture(tmp_path, posture) == []
+
+
 def test_silent_without_a_declared_posture(tmp_path: Path) -> None:
     (tmp_path / "handler.py").write_text(
         _handler(_TIMEOUT_CHECK.format(error='AppTimeoutError(message="x")'))

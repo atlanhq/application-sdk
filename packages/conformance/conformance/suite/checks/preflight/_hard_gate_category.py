@@ -7,9 +7,10 @@ failure is in a blocking category. A failed check typed in any other category
 release: the app passes every other rule and its hard gate silently never
 blocks on that check.
 
-The rule fires only in an app whose class body declares
-``preflight_gate_mode = "hard"`` (or ``PreflightGateMode.HARD``), on two
-sites:
+The rule fires only in an app whose class body declares the hard posture,
+``preflight_posture = Posture(gate_mode=PreflightGateMode.HARD)`` or the
+deprecated ``preflight_gate_mode = "hard"`` (or ``PreflightGateMode.HARD``),
+on two sites:
 
 - a ``PreflightCheck`` whose ``passed`` is not literally ``True`` and whose
   ``error=`` resolves to such a category;
@@ -83,6 +84,26 @@ def _declares_hard(value: ast.expr | None) -> bool:
     )
 
 
+def _posture_declares_hard(value: ast.expr | None) -> bool:
+    """Whether a ``preflight_posture`` value is ``Posture(gate_mode=<hard>)``.
+
+    ``Posture`` refuses anything but the enum member for ``gate_mode``, so only
+    ``PreflightGateMode.HARD`` counts; a positional first argument is the same
+    field.
+    """
+    if not (isinstance(value, ast.Call) and leaf_name(value.func) == "Posture"):
+        return False
+    mode = next(
+        (kw.value for kw in value.keywords if kw.arg == "gate_mode"),
+        value.args[0] if value.args else None,
+    )
+    return (
+        isinstance(mode, ast.Attribute)
+        and mode.attr == "HARD"
+        and leaf_name(mode.value) == "PreflightGateMode"
+    )
+
+
 def _derives_from_sdk_app(
     checker: _Checker,
     src: Source,
@@ -91,8 +112,8 @@ def _derives_from_sdk_app(
 ) -> bool:
     """Whether *cls* is an SDK ``App``-family class, directly or through app bases.
 
-    The SDK reads ``preflight_gate_mode`` off the app class only, so the same
-    attribute on an unrelated class (a settings holder, say) is not a posture.
+    The SDK reads the posture off the app class only, so the same attribute on
+    an unrelated class (a settings holder, say) is not a posture.
     """
     if id(cls) in seen:
         return False
@@ -131,11 +152,11 @@ def declares_hard_gate(reg: Registry) -> bool:
                     target, value = stmt.targets[0], stmt.value
                 else:
                     continue
-                if (
-                    isinstance(target, ast.Name)
-                    and target.id == "preflight_gate_mode"
-                    and _declares_hard(value)
-                ):
+                if not isinstance(target, ast.Name):
+                    continue
+                if target.id == "preflight_gate_mode" and _declares_hard(value):
+                    return True
+                if target.id == "preflight_posture" and _posture_declares_hard(value):
                     return True
     return False
 

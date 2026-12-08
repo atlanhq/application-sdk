@@ -259,7 +259,7 @@ The injected gate probes `warmup` at gate start for every app, in its own `{app}
 | Tier | Runs | When the gate runs it | Typical checks |
 | --- | --- | --- | --- |
 | `PREFLIGHT` (the default) | on every `/check`, with no preparation | at gate start | DNS / TCP reachability, authentication, a grant read from a system catalog, server version |
-| `WARMUP` | only once `warmup` reports `ready` | at gate start when the first probe answers `ready`; otherwise after the warmup wait, up to `preflight_warmup_ceiling_seconds` | a query that needs a running warehouse, a scan of a catalog that must be indexed first, a job that must leave a queue |
+| `WARMUP` | only once `warmup` reports `ready` | at gate start when the first probe answers `ready`; otherwise after the warmup wait, up to the posture's `warmup_ceiling_seconds` | a query that needs a running warehouse, a scan of a catalog that must be indexed first, a job that must leave a queue |
 
 A check is `PREFLIGHT` unless you mark it. Leave it that way unless you have a reason to change it. The cost of a wrong `WARMUP` mark is real: the check stops running on the user's first **Test**, and the gate only reaches it after a wait.
 

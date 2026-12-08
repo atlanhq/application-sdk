@@ -299,8 +299,9 @@ _HARD_GATE_RETRIED_PROSE = _category_prose(_gate_policy.RETRIED)
 def _resolve_verify_storage(app_cls: type | None) -> bool:
     """Whether this app opted the gate into verifying its artifact storage.
 
-    Reads :attr:`App.preflight_verify_storage` directly rather than through a
-    ``getattr`` default: the base class declares it, so a default here could
+    Reads :attr:`App.preflight_posture` (its ``verify_storage``, which the class
+    builds from the deprecated ``preflight_verify_storage`` when an app still
+    declares that) directly rather than through a ``getattr`` default: the base class declares it, so a default here could
     only paper over the SDK renaming its own attribute — the one failure worth
     surfacing loudly at boot.
 
@@ -317,7 +318,7 @@ def _resolve_verify_storage(app_cls: type | None) -> bool:
     """
     if app_cls is None:
         return False
-    return bool(app_cls.preflight_verify_storage)
+    return bool(app_cls.preflight_posture.verify_storage)
 
 
 class AppWorker:
@@ -1017,7 +1018,7 @@ def create_worker(
 
         mode = resolve_gate_mode(app_cls)
         budget_seconds, budget_complaint = gate_budget_seconds(
-            None if app_cls is None else app_cls.preflight_gate_timeout_seconds
+            None if app_cls is None else app_cls.preflight_posture.gate_timeout_seconds
         )
         if budget_complaint:
             logger.warning(
@@ -1026,7 +1027,7 @@ def create_worker(
                 budget_seconds,
             )
         attempts, attempts_complaint = gate_attempts(
-            None if app_cls is None else app_cls.preflight_gate_max_attempts
+            None if app_cls is None else app_cls.preflight_posture.gate_max_attempts
         )
         if attempts_complaint:
             logger.warning(
@@ -1055,7 +1056,9 @@ def create_worker(
                 budget_seconds,
             )
         ceiling, ceiling_complaint = warmup_ceiling_seconds(
-            None if app_cls is None else app_cls.preflight_warmup_ceiling_seconds
+            None
+            if app_cls is None
+            else app_cls.preflight_posture.warmup_ceiling_seconds
         )
         if ceiling_complaint:
             logger.warning(
@@ -1064,7 +1067,9 @@ def create_worker(
                 ceiling,
             )
         probe_timeout, probe_complaint = warmup_probe_timeout_seconds(
-            None if app_cls is None else app_cls.preflight_warmup_probe_timeout_seconds,
+            None
+            if app_cls is None
+            else app_cls.preflight_posture.warmup_probe_timeout_seconds,
             ceiling,
         )
         if probe_complaint:

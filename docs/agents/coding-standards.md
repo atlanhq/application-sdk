@@ -118,8 +118,8 @@ verdict was reached.
 
 - **Source-attributable** (`gate_classification="source_unverifiable"`) — a `NOT_READY`
   verdict, anything the handler raises (typed or not), a probe overrunning
-  `App.preflight_gate_timeout_seconds`, a killed attempt whose earlier attempt left typed
-  evidence, or a provably absent credential. Subject to `preflight_gate_mode`: soft reports
+  `Posture.gate_timeout_seconds`, a killed attempt whose earlier attempt left typed
+  evidence, or a provably absent credential. Subject to the posture's `gate_mode`: soft reports
   `would_block` and proceeds; hard aborts the run only when the attributed failure's category
   is `AUTH`, `PERMISSION`, `INVALID_INPUT`, `PRECONDITION`, `NOT_FOUND` or (on the final
   attempt only) `SOURCE_UNAVAILABLE` or `RATE_LIMITED`, and otherwise reports `would_block` and proceeds — it
