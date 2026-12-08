@@ -556,10 +556,19 @@ class TestDeprecatedOutcomeReexports:
         import importlib
         import sys
 
+        from application_sdk.execution import _temporal
+
+        # The fresh import rebinds the parent package's attribute as well as
+        # sys.modules. Restore both, or ``from ..._temporal import
+        # preflight_gate`` in a later test gets a second module object whose
+        # classes are not the ones the dotted import returns.
         saved = sys.modules.pop(preflight_gate.__name__)
+        saved_attr = _temporal.preflight_gate
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter("error", DeprecationWarning)
                 importlib.import_module(preflight_gate.__name__)
         finally:
             sys.modules[preflight_gate.__name__] = saved
+            _temporal.preflight_gate = saved_attr
+        assert _temporal.preflight_gate is sys.modules[preflight_gate.__name__]
