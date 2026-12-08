@@ -580,15 +580,14 @@ a platform blip must not fail a healthy run. The gate stamps which of the two ha
 
 Among source-attributed outcomes, hard mode blocks only on a failure the customer can act on: the
 attributed `FailureDetails.category` (`details[0]`, the failure the row's `reason` names) must be
-`AUTH`, `PERMISSION`, `INVALID_INPUT`, `PRECONDITION`, `NOT_FOUND`, `SOURCE_UNAVAILABLE` or
-`RATE_LIMITED` (`GATE_BLOCKING_CATEGORIES`). Anything else is reported as `would_block` and the run
-proceeds, as in soft mode. Hard mode **never** blocks on `TIMEOUT` or the three remaining pre-3.35
-fail-open categories (`GATE_NEVER_BLOCKING_CATEGORIES`): waiting or the platform fixes those, not
-the customer. An
+one of <!-- gate-policy:blocking -->`AUTH`, `PERMISSION`, `NOT_FOUND`, `INVALID_INPUT`, `PRECONDITION`, `RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy --> (`policy.BLOCKING`). Anything else
+is reported as `would_block` and the run proceeds, as in soft mode. Hard mode **never** blocks on
+<!-- gate-policy:never-blocking -->`CANCELLED`, `TIMEOUT`, `DEPENDENCY_UNAVAILABLE`, `RESOURCE_EXHAUSTED`<!-- /gate-policy --> (`policy.NEVER_BLOCKING`): waiting
+or the platform fixes those, not the customer. An
 untyped `NOT_READY` verdict is attributed to `PRECONDITION`, so it still blocks.
 
-`SOURCE_UNAVAILABLE` and `RATE_LIMITED` block only on the gate's **final attempt**
-(`GATE_RETRIED_CATEGORIES`), each under its own reason: an outage is for the source's operator to
+<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy --> block only on the gate's
+**final attempt** (`policy.RETRIED`), each under its own reason: an outage is for the source's operator to
 fix, an exhausted rate limit for whoever is spending it. On an earlier attempt a hard gate raises
 the retryable `PreflightNoVerdict` marker instead and emits no row, so a source that was
 unreachable or rate-limited for a moment gets the next attempt
@@ -599,18 +598,47 @@ must not raise `SOURCE_UNAVAILABLE` for that: it reports `COLD`, `WARMING` or `Q
 [Waiting for a warmup](#waiting-for-a-warmup-opt-in)).
 
 When a verdict has several failed checks and no aggregate `result.error`, `details[0]` is the most
-decisive one: the first in a deterministic blocking category (`AUTH`, `PERMISSION`, ...), else the
-first `SOURCE_UNAVAILABLE` or `RATE_LIMITED`, else the first typed error. So an unreachable or timed-out row listed
+decisive one: the first in a deterministic blocking category
+(<!-- gate-policy:deterministic-blocking -->`AUTH`, `PERMISSION`, `NOT_FOUND`, `INVALID_INPUT`, `PRECONDITION`<!-- /gate-policy -->), else the first in
+<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->, else the first typed error. So an unreachable or timed-out row listed
 ahead of a failed login cannot let a run proceed on bad credentials. An aggregate `result.error` is
 always the attributed failure. HTTP `/check` and SDR attribute the same failure.
+
+The category policy is data, in `application_sdk.preflight.policy`: the sets above and
+`policy.describe()`, which gives each category's behaviour in every posture. The table below is
+generated from it (`uv run python -m application_sdk.preflight._policy_docs`), and a unit test
+fails when it is stale. It covers an attributed failure, whether returned or raised; the outcome
+table after it covers the gate's other exits.
+
+<!-- gate-policy:table -->
+| Category | soft | hard, earlier attempt | hard, final attempt | raised from `warmup` |
+| -- | -- | -- | -- | -- |
+| `AUTH` | report `would_block` | **block** | **block** | ends the wait |
+| `PERMISSION` | report `would_block` | **block** | **block** | ends the wait |
+| `NOT_FOUND` | report `would_block` | **block** | **block** | ends the wait |
+| `INVALID_INPUT` | report `would_block` | **block** | **block** | polled again |
+| `PRECONDITION` | report `would_block` | **block** | **block** | polled again |
+| `RATE_LIMITED` | report `would_block` | retry (`PreflightNoVerdict`) | **block** | polled again |
+| `SOURCE_UNAVAILABLE` | report `would_block` | retry (`PreflightNoVerdict`) | **block** | polled again |
+| `CANCELLED` ¹ | report `would_block` | report `would_block` | report `would_block` | polled again |
+| `TIMEOUT` | report `would_block` | report `would_block` | report `would_block` | polled again |
+| `ALREADY_EXISTS` | report `would_block` | report `would_block` | report `would_block` | polled again |
+| `DEPENDENCY_UNAVAILABLE` ¹ | report `would_block` | report `would_block` | report `would_block` | polled again |
+| `RESOURCE_EXHAUSTED` ¹ | report `would_block` | report `would_block` | report `would_block` | polled again |
+| `DATA_INTEGRITY` | report `would_block` | report `would_block` | report `would_block` | polled again |
+| `INTERNAL` | report `would_block` | report `would_block` | report `would_block` | polled again |
+| `UNIMPLEMENTED` | report `would_block` | report `would_block` | report `would_block` | polled again |
+
+¹ In the pre-3.35 fail-open set: raised from `preflight_check`, it fails open with a deprecation warning (`deprecated_fail_open`) until 3.40.0, and never blocks after.
+<!-- /gate-policy -->
 
 | Gate outcome | `gate_classification` | soft | hard |
 | -- | -- | -- | -- |
 | Verdict `READY` (or the deprecated `PARTIAL`) | — | proceed | proceed |
-| Verdict `NOT_READY` | — | report `would_block` | **block** on a blocking category (`SOURCE_UNAVAILABLE`, `RATE_LIMITED`: final attempt only, earlier attempts retry), else `would_block` |
+| Verdict `NOT_READY` | — | report `would_block` | **block** on a blocking category (<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->: final attempt only, earlier attempts retry), else `would_block` |
 | Probe overran the budget (`TIMEOUT`) | `source_unverifiable` | report `would_block` | report `would_block` |
-| Handler raised any error outside the row below | `source_unverifiable` | report `would_block` | **block** on a blocking category (`SOURCE_UNAVAILABLE`, `RATE_LIMITED`: final attempt only, earlier attempts retry), else `would_block` (an untyped crash is `INTERNAL`) |
-| Handler raised a typed leaf in the pre-3.35 fail-open set (`DEPENDENCY_UNAVAILABLE`, `RESOURCE_EXHAUSTED`, `CANCELLED`; `RATE_LIMITED` left it in FND-3774), until 3.40.0 | `deprecated_fail_open` | fail open, deprecation warning | fail open, deprecation warning |
+| Handler raised any error outside the row below | `source_unverifiable` | report `would_block` | **block** on a blocking category (<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->: final attempt only, earlier attempts retry), else `would_block` (an untyped crash is `INTERNAL`) |
+| Handler raised a typed leaf in the pre-3.35 fail-open set (<!-- gate-policy:deprecated-fail-open -->`CANCELLED`, `DEPENDENCY_UNAVAILABLE`, `RESOURCE_EXHAUSTED`<!-- /gate-policy -->; `RATE_LIMITED` left it in FND-3774), until <!-- gate-policy:removed-in -->3.40.0<!-- /gate-policy --> | `deprecated_fail_open` | fail open, deprecation warning | fail open, deprecation warning |
 | Temporal killed a running attempt that left evidence in an earlier attempt | `source_unverifiable` | report `would_block` | **block** on the evidence's category, else `would_block` |
 | Temporal killed a running attempt that left no evidence (`START_TO_CLOSE`, `HEARTBEAT`; `TIMEOUT`) | `frame_lost` | report `would_block` | report `would_block` |
 | Credential provably absent (the secret store answers not-found, or the object store still has no credential config after its re-read ladder) | `source_unverifiable` | report `would_block` | **block** on the credential error's category, else `would_block` |
@@ -625,15 +653,16 @@ exception in the `deprecated_fail_open` row. Anything that escapes
 `preflight_check` is the handler's statement about the source if typed, or an app fault if not,
 and the mode applies to both — a handler cannot declare its source to be plumbing by raising a
 `DependencyUnavailableError`. A verdict is reached on the attempt the fault happens on, except that
-a hard gate gives `SOURCE_UNAVAILABLE` and `RATE_LIMITED` its remaining attempts first.
+a hard gate gives <!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy --> its
+remaining attempts first.
 
 One exception runs for a single release train. Before 3.35 the gate treated a raised leaf in the
 `DEPENDENCY_UNAVAILABLE`, `RATE_LIMITED`, `RESOURCE_EXHAUSTED` or `CANCELLED` categories as its own
 plumbing and failed open (`RATE_LIMITED` left this train in FND-3774 and now retries, then blocks), and every hard-mode app that predates this rule documents and tests that
-idiom. Until 3.40.0 such a raise still proceeds in both modes, logs a WARNING line (and a
+idiom. Until <!-- gate-policy:removed-in -->3.40.0<!-- /gate-policy --> such a raise still proceeds in both modes, logs a WARNING line (and a
 `DeprecationWarning`, which default filters hide in a worker) naming the app, the leaf and the
 removal version, and stamps `deprecated_fail_open` on the row so the fleet can count which apps
-still rely on it. The row and the log line are the observable signal. From 3.40.0 it is reported
+still rely on it. The row and the log line are the observable signal. From <!-- gate-policy:removed-in -->3.40.0<!-- /gate-policy --> it is reported
 as `source_unverifiable` like any other raise, and it still never blocks: the three remaining
 categories are in the never-block set for good. Migrate by returning `READY` with the failed check as an advisory
 row, as below, which keeps the other checks.
@@ -809,7 +838,8 @@ The gate runs it like this:
 The check activity never calls `warmup`; the tiers it runs are decided by the workflow from the
 probe activities.
 
-A typed AUTH, PERMISSION or NOT_FOUND raise from a probe ends the wait at once. It is a verdict on
+A typed <!-- gate-policy:warmup-terminal -->`AUTH`, `PERMISSION`, `NOT_FOUND`<!-- /gate-policy --> raise from a probe ends
+the wait at once. It is a verdict on
 the source like any handler raise, so `preflight_gate_mode` gates it on its category. When the
 first probe raises it, no check runs at all: the run writes that one row. Any other raise, or a
 probe that overruns its timeout, reads as `WARMING` and is polled again.

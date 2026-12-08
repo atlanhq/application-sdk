@@ -34,6 +34,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 155 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
+| `application_sdk.preflight` | _(no description)_ | 11 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
@@ -9485,6 +9486,91 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Signature:** `PKL_VERSION: str`
 - **Summary:** The pkl version CI renders every contract with.
 - **Defined in:** `application_sdk/pkl_version.py`
+
+## `application_sdk.preflight`
+
+### Classes
+
+#### `CategoryPolicy`
+
+- **Import:** `from application_sdk.preflight.policy import CategoryPolicy`
+- **Signature:** `class CategoryPolicy(category: FailureCategory, ...)`
+- **Summary:** The gate's behaviour on a failure in one category, in every posture.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `GateBehaviour`
+
+- **Import:** `from application_sdk.preflight.policy import GateBehaviour`
+- **Signature:** `class GateBehaviour`
+- **Summary:** What the gate does with a started run on a failure in one category.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `WarmupBehaviour`
+
+- **Import:** `from application_sdk.preflight.policy import WarmupBehaviour`
+- **Signature:** `class WarmupBehaviour`
+- **Summary:** What a warmup probe's raise in one category does to the gate's wait.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+### Functions
+
+#### `describe`
+
+- **Import:** `from application_sdk.preflight.policy import describe`
+- **Signature:** `describe() -> Mapping[FailureCategory, CategoryPolicy]`
+- **Summary:** Return the gate's behaviour for every category, in declaration order.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+### Constants and Enums
+
+#### `BLOCKING`
+
+- **Import:** `from application_sdk.preflight.policy import BLOCKING`
+- **Signature:** `BLOCKING: frozenset[FailureCategory]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `DEPRECATED_FAIL_OPEN`
+
+- **Import:** `from application_sdk.preflight.policy import DEPRECATED_FAIL_OPEN`
+- **Signature:** `DEPRECATED_FAIL_OPEN: frozenset[FailureCategory]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `DEPRECATED_FAIL_OPEN_REMOVED_IN`
+
+- **Import:** `from application_sdk.preflight.policy import DEPRECATED_FAIL_OPEN_REMOVED_IN`
+- **Signature:** `DEPRECATED_FAIL_OPEN_REMOVED_IN`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `DETERMINISTIC_BLOCKING`
+
+- **Import:** `from application_sdk.preflight.policy import DETERMINISTIC_BLOCKING`
+- **Signature:** `DETERMINISTIC_BLOCKING: frozenset[FailureCategory]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `NEVER_BLOCKING`
+
+- **Import:** `from application_sdk.preflight.policy import NEVER_BLOCKING`
+- **Signature:** `NEVER_BLOCKING: frozenset[FailureCategory]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `RETRIED`
+
+- **Import:** `from application_sdk.preflight.policy import RETRIED`
+- **Signature:** `RETRIED: frozenset[FailureCategory]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `WARMUP_TERMINAL`
+
+- **Import:** `from application_sdk.preflight.policy import WARMUP_TERMINAL`
+- **Signature:** `WARMUP_TERMINAL: frozenset[FailureCategory]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
 
 ## `application_sdk.server`
 

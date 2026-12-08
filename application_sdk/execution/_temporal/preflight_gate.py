@@ -259,6 +259,7 @@ with workflow.unsafe.imports_passed_through():
     from application_sdk.observability.logger_adaptor import (
         AtlanLoggerAdapter as AtlanLoggerAdapter,
     )
+    from application_sdk.preflight import policy as _policy
 
 logger = get_logger(__name__)
 
@@ -949,23 +950,15 @@ GATE_HEARTBEAT_TIMEOUT_SECONDS = 60
 #: through. 2s suppresses that geometry while tolerating realistic NTP drift.
 GATE_LIVENESS_CLOCK_GRACE_SECONDS = 2
 
-# The pre-3.35 raise idiom. The gate used to treat a typed leaf in these
-# categories, raised from ``preflight_check``, as its own plumbing and failed
-# open. Until the removal version such a raise keeps its own row classification
-# and a DeprecationWarning, because it loses the check row a returned verdict
-# would carry. The set itself is policy, not a shim (FND-3040): every member is
-# in GATE_NEVER_BLOCKING_CATEGORIES, so after the removal version the raise is
-# reported as an unverifiable source and still never blocks a hard gate.
-# RATE_LIMITED left the set in FND-3774: a 429 is the source's answer, raised
-# like SOURCE_UNAVAILABLE and blocking like it on the final attempt.
-DEPRECATED_FAIL_OPEN_CATEGORIES: frozenset[FailureCategory] = frozenset(
-    {
-        FailureCategory.DEPENDENCY_UNAVAILABLE,
-        FailureCategory.RESOURCE_EXHAUSTED,
-        FailureCategory.CANCELLED,
-    }
+# The pre-3.35 raise idiom (a typed leaf raised from ``preflight_check`` in
+# these categories) and its removal version: the gate's policy, defined in
+# application_sdk/preflight/policy.py and re-exported here under the names
+# callers import. Every member is in GATE_NEVER_BLOCKING_CATEGORIES, so after
+# the removal version the raise still never blocks a hard gate.
+DEPRECATED_FAIL_OPEN_CATEGORIES: frozenset[FailureCategory] = (
+    _policy.DEPRECATED_FAIL_OPEN
 )
-DEPRECATED_FAIL_OPEN_REMOVED_IN = "3.40.0"
+DEPRECATED_FAIL_OPEN_REMOVED_IN = _policy.DEPRECATED_FAIL_OPEN_REMOVED_IN
 
 # The set as 3.35 shipped it, for the deprecated aliases that promise to split
 # errors exactly where 3.35 did (``_GATE_BROKEN_CATEGORIES``,
@@ -980,17 +973,12 @@ _V3_35_FAIL_OPEN_CATEGORIES: frozenset[FailureCategory] = (
 # those, GATE_RETRIED_CATEGORIES (an unreachable source, a rate limit) block only on the
 # gate's final attempt; see _defers_to_retry.
 
-# What a hard gate never blocks on, whoever reports it: transient or Atlan-side
-# failures a retry, not the customer, resolves, and an overrun that says nothing
-# about the source. A subset of everything outside GATE_BLOCKING_CATEGORIES,
-# published so the guarantee is a value a test pins rather than a consequence of
-# the allowlist. SOURCE_UNAVAILABLE left this set in FND-3774: a source that is
-# cold rather than unreachable says so through Handler.warmup, whose UNAVAILABLE
-# and ceiling outcomes the warmup posture (App.preflight_warmup_mode) decides,
-# so they never reach gate_blocks.
-GATE_NEVER_BLOCKING_CATEGORIES: frozenset[FailureCategory] = (
-    DEPRECATED_FAIL_OPEN_CATEGORIES | {FailureCategory.TIMEOUT}
-)
+# What a hard gate never blocks on, whoever reports it: the gate's policy
+# (application_sdk/preflight/policy.py). SOURCE_UNAVAILABLE left this set in
+# FND-3774: a source that is cold rather than unreachable says so through
+# Handler.warmup, whose UNAVAILABLE and ceiling outcomes the warmup posture
+# (App.preflight_warmup_mode) decides, so they never reach gate_blocks.
+GATE_NEVER_BLOCKING_CATEGORIES: frozenset[FailureCategory] = _policy.NEVER_BLOCKING
 
 
 def gate_blocks(mode: PreflightGateMode, category: FailureCategory) -> bool:
