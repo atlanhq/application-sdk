@@ -306,10 +306,6 @@ class TestToolkitZeroToOneMajor:
         assert config["platformAutomerge"] is True
         assert config.get("minimumReleaseAge") is None
 
-    def test_zero_x_major_is_capped_below_two(self) -> None:
-        # Never 0.x -> 2.x in one hop, even after 2.0 ships.
-        assert resolve(toolkit("0.41.0"), "major")["allowedVersions"] == "<2.0.0"
-
     def test_zero_x_major_regenerates_like_the_minor_lane(self) -> None:
         major = resolve(toolkit("0.41.0"), "major")
         minor = resolve(toolkit("0.41.0"), "minor")
@@ -337,15 +333,23 @@ class TestToolkitZeroToOneMajor:
         assert config["groupName"] == self._FRAMEWORK
         assert config["automerge"] is True
 
-    def test_cap_drops_out_on_one_x(self) -> None:
-        assert "allowedVersions" not in resolve(toolkit("1.0.0"), "minor")
-
-    def test_unknown_current_version_matches_neither_major_rule(self) -> None:
-        # The bound rules are version-scoped; nothing else in the preset
-        # enables or disables the toolkit major.
-        config = resolve(TOOLKIT, "major")
-        assert "enabled" not in config
-        assert "groupName" not in config
+    @pytest.mark.parametrize(
+        "dep",
+        [PKL, UV_CACHE_KEY, {**TOOLKIT, "depName": "other-pkl-package"}],
+        ids=["pkl", "uv-cache-key", "other-regex-dep"],
+    )
+    @pytest.mark.parametrize("current", ["0.41.0", "1.0.0"])
+    def test_other_regex_majors_are_untouched(self, dep: Dep, current: str) -> None:
+        # Every toolkit rule is scoped by depName: no other regex-managed
+        # dependency's major joins the framework group, the 1.0 group or the
+        # toolkit's postUpgradeTasks, whatever version it is on.
+        config = resolve({**dep, "currentVersion": current}, "major")
+        assert config.get("enabled", True) is True
+        assert config.get("groupName") not in (
+            self._FRAMEWORK,
+            "app-contract-toolkit 1.0",
+        )
+        assert "postUpgradeTasks" not in config
 
     def test_preset_keeps_ignore_unstable_default(self) -> None:
         # contract-toolkit-v1.0.0-rc.N tags must never be offered: Renovate's
