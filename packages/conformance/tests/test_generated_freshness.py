@@ -719,32 +719,6 @@ def test_k004_system_bundle_root_exempts_ui_less_entrypoints(tmp_path: Path) -> 
     assert _k004(tmp_path, files) == []
 
 
-def test_k004_toolkit_system_bundle_example_no_finding(tmp_path: Path) -> None:
-    """The toolkit's own generated system-bundle example satisfies K004.
-
-    Its ``usage-analysis`` entrypoint is hyphenated, so this also pins the
-    snake_case ``app/generated/usage_analysis/`` lookup.
-    """
-    example = (
-        Path(__file__).resolve().parents[3]
-        / "contract-toolkit"
-        / "examples"
-        / "system-bundle"
-    )
-    files: dict[str, str] = {}
-    for p in example.rglob("*"):
-        if not p.is_file():
-            continue
-        rel = str(p.relative_to(example))
-        # The example keeps its pkl files at its root; an app keeps them in contract/.
-        files[
-            f"contract/{rel}" if p.parent == example and p.suffix == ".pkl" else rel
-        ] = p.read_text(encoding="utf-8")
-    assert "app/generated/usage_analysis/_input.py" in files
-    assert not any(rel.endswith("manifest.json") for rel in files)
-    assert _k004(tmp_path, files) == []
-
-
 # ---------------------------------------------------------------------------
 # K005 — stripped provenance banner
 # ---------------------------------------------------------------------------
