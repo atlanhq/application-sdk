@@ -35,7 +35,7 @@ LABELS = ("Principle:", "Why:", "Ask:", "Don't flag:", "Severity:")
 MAX_LINES = 26
 _RULES_DIR = _REPO / "packages" / "conformance" / "conformance" / "suite" / "rules"
 
-EXPECTED_IDS = [f"FP{n:02d}" for n in range(1, 18)]
+EXPECTED_IDS = [f"FP{n:02d}" for n in range(1, 19)]
 OLD_RULE_COUNT = 25
 README = FLEET_DIR / "README.md"
 
