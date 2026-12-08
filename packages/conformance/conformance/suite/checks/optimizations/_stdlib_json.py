@@ -294,13 +294,15 @@ class OrjsonOverStdlibJsonChecker(ast.NodeVisitor):
     def _is_contract_template_build_hook(filename: str) -> bool:
         """Return whether *filename* is a system-Python contract build hook.
 
-        Two places hold them: ``contract/templates/`` and the ``contract/``
-        directory itself, whose hooks (``merge_manifest.py`` and the like)
-        ``contract/post-generate.sh`` runs with system ``python3``, outside the
-        app venv, so they must stay stdlib-only and ``orjson`` is not there.
+        Two places hold them: ``contract/templates/`` and the repo-root
+        ``contract/`` directory itself, whose hooks (``merge_manifest.py`` and the
+        like) ``contract/post-generate.sh`` runs with system ``python3``, outside
+        the app venv, so they must stay stdlib-only and ``orjson`` is not there.
+        Only the root directory: the scanner passes repo-relative paths, and a
+        nested ``contract`` package (``app/contract/models.py``) is runtime code.
         """
         path_parts = tuple(filename.replace("\\", "/").split("/"))
-        if len(path_parts) >= 2 and path_parts[-2] == "contract":
+        if len(path_parts) == 2 and path_parts[0] == "contract":
             return True
         return any(
             path_parts[index : index + 2] == ("contract", "templates")
