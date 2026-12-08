@@ -12,6 +12,12 @@ script; the copies were 81% identical, carried their own "breaking change"
 regex, and that regex disagreed with the one ``release.py`` uses for the SDK.
 "Breaking" is now decided by :mod:`conventional_breaking` for every package.
 
+On ``0.x`` a breaking change bumps the minor (semver §4) unless the train sets
+``zero_major_breaking_bumps_minor=False``; ``contract-toolkit`` does
+(FND-5563), so its next breaking change cuts 1.0.0. Only a ``!`` in the PR
+title counts: squash-merge drops the PR body, so a ``BREAKING CHANGE:`` footer
+there never reaches the commit. See docs/standards/release-flow.md.
+
 Usage:
     python release_train.py bump <train>          # release workflow
     python release_train.py publish-meta <train>  # publish workflow
@@ -60,9 +66,10 @@ class Train:
     pathspec: tuple[str, ...]
     changelog: str
     release_notes_file: str
-    #: Path of the optional reviewed version marker (see :func:`read_release_as`).
-    #: ``None`` means the train never reads one.
-    release_as_file: str | None = None
+    #: Semver §4: while the major is 0, a breaking change bumps the MINOR.
+    #: True (the default) keeps that. A train that sets it False lets a
+    #: breaking change on 0.x cut 1.0.0 — see :func:`bump_version`.
+    zero_major_breaking_bumps_minor: bool = True
 
     def release_tag(self, version: str) -> str:
         return f"{self.tag_prefix}{version}"
@@ -112,8 +119,12 @@ CONTRACT_TOOLKIT = Train(
     pathspec=("contract-toolkit/**",),
     changelog="contract-toolkit/CHANGELOG.md",
     release_notes_file="/tmp/contract-toolkit-release-notes.md",
-    # Outside src/, so the marker is never packaged into the published zip.
-    release_as_file="contract-toolkit/RELEASE_AS",
+    # FND-5563: the toolkit graduates to 1.0.0 through its next breaking
+    # change (the M5 `feat(contract-toolkit)!:` PR), not through a manual
+    # version override. Only the `!` in the PR title counts: squash-merge
+    # drops the PR body, so a `BREAKING CHANGE:` footer there never reaches
+    # the commit this script reads.
+    zero_major_breaking_bumps_minor=False,
 )
 
 TRAINS: dict[str, Train] = {t.name: t for t in (CONFORMANCE, CONTRACT_TOOLKIT)}
@@ -218,89 +229,27 @@ def compute_bump(commits: Sequence[Commit]) -> str:
     return "patch"
 
 
-def bump_version(current: str, bump: str) -> str:
+def bump_version(
+    current: str, bump: str, *, zero_major_breaking_bumps_minor: bool = True
+) -> str:
     major, minor, patch = (int(x) for x in current.split("."))
     if bump == "major":
         # Semver §4: while the major version is zero the public API is not
         # declared stable, so a breaking change bumps the MINOR, not the major.
         # Cutting 1.0.0 is a deliberate stability declaration about the whole
         # package and must stay a human decision — never a side effect of one
-        # `feat!:` commit landing. That decision is the train's reviewed
-        # RELEASE_AS marker file (see next_version()). The changelog still files the change under
-        # "Breaking changes" (categorize() reads the commits, not this bump),
-        # so the signal survives the smaller version bump.
-        if major == 0:
+        # `feat!:` commit landing. Once that decision is made for a train, it
+        # is recorded in review as zero_major_breaking_bumps_minor=False on
+        # that Train, and the train's next breaking change cuts 1.0.0. The
+        # changelog still files the change under "Breaking changes"
+        # (categorize() reads the commits, not this bump), so the signal
+        # survives the smaller version bump.
+        if major == 0 and zero_major_breaking_bumps_minor:
             return f"0.{minor + 1}.0"
         return f"{major + 1}.0.0"
     if bump == "minor":
         return f"{major}.{minor + 1}.0"
     return f"{major}.{minor}.{patch + 1}"
-
-
-def _semver_key(version: str) -> tuple[int, int, int]:
-    major, minor, patch = (int(x) for x in version.split("."))
-    return major, minor, patch
-
-
-def read_release_as(train: Train) -> str | None:
-    """The version a reviewed ``RELEASE_AS`` marker file asks for, if any.
-
-    ``bump_version`` never leaves 0.x on its own (semver §4), so graduating a
-    train to 1.0.0 needs an explicit human decision. That decision is a file in
-    a normal PR, not a commit trailer: this repo squash-merges with the PR
-    title as the subject and a blank body, so a ``Release-As:`` trailer in a PR
-    description never reaches the commit this script reads. A file is in the
-    reviewed diff and is present in the checkout ``bump`` runs on.
-
-    The file holds one ``X.Y.Z`` line; blank lines and ``#`` comments are
-    ignored. Anything else — a pre-release such as ``1.0.0-rc.1``, two values,
-    garbage — is a hard error, because ``publish-meta`` refuses a release tag
-    that is not ``<prefix>X.Y.Z`` and a silent fallback would cut a version
-    nobody asked for. Fix it with a follow-up PR to the file.
-
-    Only a train with :attr:`Train.release_as_file` set reads a marker.
-    """
-    if train.release_as_file is None or not os.path.exists(train.release_as_file):
-        return None
-    with open(train.release_as_file, encoding="utf-8") as f:
-        values = [
-            line.strip()
-            for line in f
-            if line.strip() and not line.lstrip().startswith("#")
-        ]
-    if len(values) != 1 or _SEMVER.fullmatch(values[0]) is None:
-        sys.exit(
-            f"ERROR: {train.release_as_file} must hold exactly one X.Y.Z version "
-            f"(got {values!r}). Pre-release versions are not supported: a "
-            f"{train.name} release tag must be {train.tag_prefix}X.Y.Z."
-        )
-    return values[0]
-
-
-def next_version(train: Train, current: str, kind: str) -> str:
-    """The computed bump, raised to the ``RELEASE_AS`` marker when it is higher.
-
-    The marker can only raise the version, never lower it: a marker at or
-    below the version the commits already price (including one at or below
-    ``current``, e.g. a ``1.0.0`` marker left behind after 1.0.0 shipped) is
-    ignored with a note, so a stale marker never wedges the train or
-    under-prices a breaking change.
-    """
-    computed = bump_version(current, kind)
-    target = read_release_as(train)
-    if target is None:
-        return computed
-    if _semver_key(target) > _semver_key(computed):
-        print(
-            f"{train.release_as_file} asks for {target}; using it instead of "
-            f"the computed {computed} ({kind} bump)."
-        )
-        return target
-    print(
-        f"{train.release_as_file} asks for {target}, which is not above the "
-        f"computed {computed}; ignoring it. Delete the stale marker."
-    )
-    return computed
 
 
 # ---------------------------------------------------------------------------
@@ -413,7 +362,11 @@ def bump(train: Train, repo: str) -> None:
         return
 
     kind = compute_bump(commits)
-    new_version = next_version(train, current, kind)
+    new_version = bump_version(
+        current,
+        kind,
+        zero_major_breaking_bumps_minor=train.zero_major_breaking_bumps_minor,
+    )
     new_tag = train.release_tag(new_version)
 
     # The PR that fired this run may have merged into a *parent feature branch*
