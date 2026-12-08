@@ -5951,7 +5951,7 @@ hidden _credentialConflictCheck: Any =
 /// only when a deprecated method is called, so `output` calls this one when
 /// `emitEntrypoints` is false. An explicit `emitEntrypoints = true` equals the
 /// default and cannot be detected. Returns null; generated output is unchanged.
-@Deprecated { message = "emitEntrypoints is removed in app-contract-toolkit 1.0.0; delete the `emitEntrypoints = false` line; the toolkit generates the entrypoints block. Set `packageId` / `marketplaceCard` only to keep the tile's current ID / visibility (see \"Marketplace Tiles\" in docs/reference.md)" }
+@Deprecated { message = "emitEntrypoints is removed in app-contract-toolkit 1.0.0; delete the `emitEntrypoints = false` line. A non-system app, or a system bundle with triggers, then renders the entrypoints block: set `packageId` / `marketplaceCard` only to keep the tile's current ID / visibility (see \"Marketplace Tiles\" in docs/reference.md). A system app without triggers renders no block either way" }
 local function emitEntrypointsNotice(): Null = null
 
 output =
