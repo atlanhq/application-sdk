@@ -129,6 +129,17 @@ on every entity the override drives, so it drafts a proposal for human review.
 (This rule is backed by `suite.checks.prescriptions`, silent below the SDK
 release that ships `finalize_extraction`.)
 
+The catalog-seam rules (P071/P072/P073) are also P-series and suggest-only.  P071
+moves an app's own asset lookup (a connection cache's `entities` table, the
+publish cache, or `gold.assets` filtered by name) onto JoeStar, which changes
+what the app resolves to wherever its rules differed; P072 replaces an import
+of a JoeStar internal with the public surface, which may not exist yet; P073 flags any
+reference to the connection cache's object-store location (`connection-cache/`,
+`concache/`), even without a read, so the apps still naming it can be found and
+moved off before it is retired.  All
+draft a proposal for human review and never auto-apply.  (These rules are
+backed by a separate `suite.checks.catalog_seam` check — see its module docs.)
+
 The determinism / async-correctness rules (P020–P024) are also P-series
 and suggest-only.  P020 (non-deterministic primitive in workflow context) has a
 concrete mechanical proposal for time/uuid/sleep — swap to the SDK seam — but its
@@ -1058,6 +1069,53 @@ class docstring in `application_sdk/templates/sql_app.py`.
   call `finalize_extraction` first and keep the hand-off after it.  Propose
   `# conformance: ignore[P068] <reason>` only when the override verifies its
   output another way, and name that way in the reason.
+
+**Catalog-seam rules (P071/P072/P073)** — suggest-only, scope=app, BLOCK-tier
+(only a new finding fails a PR); `classification` is always `"judgment"`.  Read the whole function around `finding.line`, and every caller that
+consumes what it returns, before drafting.  For the human reading the brief:
+`packages/joestar/README.md` in `atlanhq/atlan-query-intelligence-app`.
+
+- **P071 CatalogStoreOutsideJoeStar** — a connector app (`atlan.yaml`
+  `type: connector`) reads or writes the publish cache or `gold.assets` (any
+  string naming either, the `("gold", "assets")` identifier, or `"gold"` /
+  `"assets"` constants combined where used), or any app queries a connection
+  cache's `entities` table (a cache column such as `qual_name` in the SQL, or
+  a file naming the cache).  System and field apps may read the lakehouse.  Draft: if the app resolves assets,
+  build the run's catalog once with `joestar.CatalogBuilder` (scoped to the
+  connections the run needs) and replace the read with `Catalog.resolve` /
+  `exact` / `suffix` / `find`; a miss that needs a placeholder takes
+  `joestar.partials.create_partial`.  An app that only emits references
+  (BIProcess inputs and outputs) needs no lookup at all — propose deleting the
+  read and emitting the reference.  If the app reads the store for something
+  JoeStar does not offer yet (a scan by GUID, a diff, an attribute export),
+  name the JoeStar capability it needs in the brief rather than keeping the
+  read.  State where the old lookup's rules (case folding, Table/View
+  preference, connector aliases) differ from JoeStar's: those are the
+  behaviour changes the developer must accept.  Propose
+  `# conformance: ignore[P071] <reason>` only in the app that owns the store
+  (publish, for the publish cache).
+- **P072 JoeStarInternalImport** — the app imports a JoeStar module other than
+  `joestar` and `joestar.partials`.  Do not duplicate JoeStar's rules in the
+  caller.  Prefer the existing public interface: the lookups an internal offers
+  are public on `Catalog` (`exact`, `children`, `Hit.name`); the connections a
+  catalog covers are the ones the app passed to `CatalogScope`; a column's
+  order comes from the app's own source metadata, or its position in
+  `Catalog.children` (declared order).  When the caller would otherwise copy
+  JoeStar logic (e.g. the connector alias table), that logic belongs behind
+  JoeStar's public interface as a proper argument:
+  `joestar.partials.create_partial(..., connector="sybase")` stamps
+  `connectorName` `sap-ase` itself, so the app no longer imports
+  `joestar.profiles`.  Draft that change to JoeStar's interface, never a copy
+  of the internal in the app.  If neither is possible, propose
+  `# conformance: ignore[P072] <reason>` naming what the caller still needs.
+- **P073 ConnectionCacheReference** — the app names the connection cache
+  (any string containing `connection-cache` or `concache`, or an f-string
+  interpolating a cache name), whether or not it reads the file.  The cache is being
+  retired.  Draft: move connection identity (names, IDs) to the app's own
+  configuration or workflow inputs, and asset resolution to JoeStar
+  (`joestar.CatalogBuilder` / `Catalog`); delete the listing, key building or
+  existence check.  State in the brief what the app used the keys for.  If it
+  cannot move yet, propose `# conformance: ignore[P073] <reason>` naming why.
 
 **Offload-cancel rules (P064/P065)** — scope=app, WARN-tier.  A cancel stops
 only the coroutine awaiting `run_in_thread`; the thread runs on.  Read the whole

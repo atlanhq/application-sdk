@@ -1,0 +1,43 @@
+// FND-5552: the replacement for `emitEntrypoints = false`.
+//
+// `emitEntrypoints` is removed in 1.0.0. The replacement is to delete the
+// `emitEntrypoints = false` line and accept the `entrypoints:` block the
+// toolkit generates. A tile is then controlled only by `packageId` (its ID) and
+// `marketplaceCard` (whether it is shown); see "Marketplace Tiles" in
+// `docs/reference.md`. These facts pin the generated block for a
+// single-entrypoint app, so a migrated contract knows what it will render.
+
+amends "pkl:test"
+
+import "pkl:yaml"
+import "../examples/minimal/app.pkl" as minimalApp
+
+local parser = new yaml.Parser {}
+
+local function entrypoints(m): List<Dynamic> =
+  parser.parse(m.output.files["atlan.yaml"].text).entrypoints.toList()
+
+local defaultBlock = entrypoints(minimalApp)
+local hiddenBlock = entrypoints((minimalApp) { marketplaceCard = false })
+local renamedBlock = entrypoints((minimalApp) { packageId = "@atlan/legacy-tile-id" })
+
+facts {
+  ["Without emitEntrypoints, a single-entrypoint app renders one entrypoint with the default package_id, shown"] {
+    defaultBlock.length == 1
+    defaultBlock[0].name == minimalApp.name
+    defaultBlock[0].package_id == "@atlan/\(minimalApp.name)"
+    defaultBlock[0].marketplace_card == true
+  }
+
+  ["marketplaceCard = false hides the tile and keeps the default package_id"] {
+    hiddenBlock.length == 1
+    hiddenBlock[0].package_id == "@atlan/\(minimalApp.name)"
+    hiddenBlock[0].marketplace_card == false
+  }
+
+  ["An explicit packageId renders that ID and leaves the tile shown"] {
+    renamedBlock.length == 1
+    renamedBlock[0].package_id == "@atlan/legacy-tile-id"
+    renamedBlock[0].marketplace_card == true
+  }
+}

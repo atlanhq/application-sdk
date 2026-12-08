@@ -1272,7 +1272,7 @@ Set `entrypoints` to serve multiple marketplace tiles from one deployment. Per-e
 | `marketplaceCard` | Boolean | `true` (`false` when `type = "system"`) | Whether the tile is shown; never changes `package_id`. Single-entrypoint: the implicit entrypoint's `marketplace_card`. Multi-entrypoint: the default for every `Entrypoint.marketplaceCard` left unset. See [Marketplace Tiles](#marketplace-tiles). |
 | `packageId` | String? | `"@atlan/{name}"` (null for a multi-entrypoint or system app) | Single-entrypoint apps only: the tile's stable ID, rendered as `package_id`; never changes visibility. Set it to keep a legacy package ID; `null` renders none. Refused on a multi-entrypoint app (use `Entrypoint.packageId`) and on a system app. See [Marketplace Tiles](#marketplace-tiles). |
 | `emitAtlanYaml` | Boolean | `true` | Emit `atlan.yaml`. |
-| `emitEntrypoints` | Boolean | `true` | **Deprecated** — set `marketplaceCard = false` to hide tiles. Emit the `entrypoints:` block. Will be removed in the next minor version. |
+| `emitEntrypoints` | Boolean | `true` | **Deprecated**, removed in 1.0.0. Emit the `entrypoints:` block. Delete the `emitEntrypoints = false` line: on a non-system app, or a system bundle with trigger-bearing entrypoints, the toolkit generates the entrypoints block; set `packageId` / `marketplaceCard` only to keep the tile's current ID / visibility (see [Marketplace Tiles](#marketplace-tiles)). A `type = "system"` app with no trigger-bearing entrypoint renders no block either way, so deleting the line changes nothing there. |
 | `emitGeneratedArtifacts` | Boolean | `true` | Re-export entrypoint contract files. |
 
 **Entrypoint class:**
@@ -1443,7 +1443,7 @@ skipped by `_input.py` codegen and never redeclared from a `uiConfig` property.
 
 ## Legacy: NativeApp.pkl — Base Module (pre-v0.10.0)
 
-> **Deprecated.** New contracts should amend `App.pkl`. `NativeApp.pkl` remains resolvable for existing apps during the v0.10.x transition period; the hard cutover is planned for v1.0.
+> **Deprecated.** New contracts should amend `App.pkl`. `NativeApp.pkl` remains resolvable on 0.x and is **removed in app-contract-toolkit 1.0.0**. Evaluating a contract that amends it prints one `pkl: WARN: ... NativeApp.pkl is removed in app-contract-toolkit 1.0.0; amend App.pkl` line on stderr; evaluation still succeeds and generated output is unchanged.
 
 ### Migrating `workflowType` / `workflowTypeOverride` to App.pkl
 
@@ -1529,7 +1529,7 @@ The auth-type radio's `ui.hidden` is auto-derived from `credentialAuthOptions.le
 
 ## Legacy: NativeAppBundle.pkl — Multi-Entrypoint Bundle (pre-v0.10.0)
 
-> **Deprecated.** Multi-entrypoint bundle support is now built into `App.pkl` via the `entrypoints` block. `NativeAppBundle.pkl` remains resolvable for existing apps during the v0.10.x transition period; the hard cutover is planned for v1.0.
+> **Deprecated.** Multi-entrypoint bundle support is now built into `App.pkl` via the `entrypoints` block. `NativeAppBundle.pkl` remains resolvable on 0.x and is **removed in app-contract-toolkit 1.0.0**. Evaluating a bundle that amends it prints one `pkl: WARN:` line for `NativeAppBundle.pkl` and, when its entrypoints use `NativeApp.pkl` contracts, one for `NativeApp.pkl`; evaluation still succeeds and generated output is unchanged.
 
 Use `NativeAppBundle.pkl` when one deployed native app exposes multiple marketplace cards / SDK entrypoints from the same service. The bundle owns deployment and marketplace metadata, while each entrypoint still uses a normal `NativeApp.pkl` contract for workflow config, credentials, manifest, and `_input.py`. Entry contracts can be amended inline in the same `app.pkl`.
 
@@ -2181,6 +2181,8 @@ the generated credential JSON against the authoritative marketplace shape.
 
 ## Config.pkl — Widget Types
 
+> **Deprecated.** Legacy module, **removed in app-contract-toolkit 1.0.0**. Use `Widgets.pkl` (re-exported by `App.pkl`). Evaluating a contract that amends `Config.pkl` prints one `pkl: WARN:` deprecation line; importing it for widget types prints nothing.
+
 ### UIConfig
 
 ```pkl
@@ -2353,6 +2355,7 @@ them.
 | `ConnectionCreator` | `connection` | `Connection \| None` | `placeholderText` |
 | `ConnectionSelector` | `connectionSelector` | `str` | `multiSelect`, `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
 | `ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` or `list[ConnectionRef]` | Emits `ui.shouldIncludeConnectionInfo = true`. Use when the workflow needs both `attributes.qualifiedName` and `attributes.defaultCredentialGuid` from the selected connection. Supports `multiSelect`, `connectorFilter`, `connectorFilters`, `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `displayOnlyMultiConnections`, `emitMode`, `emitStart` |
+| `ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` | Pick connections from a tree grouped by connector. `connectorNames`, `restrictToSingleConnector`, `placeholderText`. Settings below. |
 | `CredentialInput` | `credential` | `str` | `credType` (required), `placeholderText`, `authTypeVsLabel`, `hiddenFields`, `additionalDisplayFields` — triggers credential form fetch |
 | `APITokenSelector` | `apiTokenSelect` | `str` | Select existing API token. `placeholderText` |
 
@@ -2391,6 +2394,62 @@ Generated `_input.py`:
 ```python
 connections: Annotated[list[ConnectionRef], MaxItems(1000)] = Field(default_factory=list)
 ```
+
+##### `ConnectionTreeSelector`
+
+`ConnectionTreeSelector` renders the frontend `ConnectionTreeSelector`
+widget: a tree with one parent node per connector and that connector's existing
+connections as checkable leaves. Use it when a workflow runs over several
+existing connections, possibly across connectors, and a flat
+`ConnectionSelector` list is too long to scan.
+
+The submitted value is a JSON-encoded array of the checked connections'
+qualified names, for example `["default/bigquery/1700000000"]`. The property is
+`type: "string"`, so the generated `_input.py` field is `str = ""` (the same as
+`ConnectionSelector`) and the app decodes the array. The manifest passes it as
+`{{<key>}}` like any other field. Like the other connection pickers, it is not
+written to `_e2e_substitutions.py`.
+
+Settings. Each one is optional; unset emits no key, so output only changes for
+the settings an app sets.
+
+| Setting | Renders | Effect |
+|---|---|---|
+| `connectorNames` | `ui.connectorNames` | The connectors the tree shows, matched ignoring case. Unset shows every connector. An empty listing, an empty name and a repeated name (compared ignoring case) are refused at eval time. |
+| `restrictToSingleConnector` | `ui.shouldRestrictToSingleConnector` | `true`: once a connection is checked, every other connector's connections become uncheckable until the selection is cleared. |
+| `placeholderText` | `ui.placeholder` | Migration parity only. The current component shows its own fixed text ("Select connections") and does not read `ui.placeholder`. |
+
+```pkl
+["cross-connection-qualified-names"] = new ConnectionTreeSelector {
+  title = "Connections"
+  required = true
+  connectorNames { "bigquery" }
+  restrictToSingleConnector = true
+}
+```
+
+renders:
+
+```json
+"cross-connection-qualified-names": {
+  "type": "string",
+  "required": true,
+  "ui": {
+    "widget": "ConnectionTreeSelector",
+    "label": "Connections",
+    "hidden": false,
+    "help": "",
+    "grid": 8,
+    "connectorNames": ["bigquery"],
+    "shouldRestrictToSingleConnector": true
+  }
+}
+```
+
+Not supported: the component's `shouldIncludeConnectionInfo` setting, which
+submits full connection objects instead of qualified names. It would need a
+`ConnectionRef`-typed input field; use `ConnectionRefInput` when the workflow
+needs connection objects.
 
 #### Users & Groups
 
@@ -4476,6 +4535,8 @@ deploy = new DeployConfig {
 
 ## Credential.pkl — Legacy Module
 
+> **Deprecated.** **Removed in app-contract-toolkit 1.0.0**; use `additionalCredentialConfigs` on `App.pkl`. Evaluating a contract that amends `Credential.pkl` prints one `pkl: WARN:` deprecation line.
+
 For Argo-era apps only. Do not use for new native apps (use `FieldSpec` instead). Still used
 by CSA connector credential configs.
 
@@ -4568,6 +4629,8 @@ untyped `new Dynamic` with `new ValidationRule` — the fields (`required`, `mes
 ---
 
 ## Renderers.pkl — Legacy Renderers
+
+> **Deprecated.** **Removed in app-contract-toolkit 1.0.0**. It has no output of its own, so it prints no warning itself; `Config.pkl` and `Credential.pkl`, its only importers, do.
 
 Output generators for legacy formats. NativeApp.pkl has its own rendering pipeline.
 
