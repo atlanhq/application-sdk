@@ -1857,7 +1857,7 @@
     {
       "kind": "constant",
       "marker_via": "module-getattr",
-      "message": "_attributed_check is deprecated; use application_sdk.handler._preflight_outcome._attributed_check instead \u2014 its home since FND-3280; nothing public replaces it yet. Will be removed in v4.0.0.",
+      "message": "_attributed_check is deprecated; assert on your handler's own PreflightOutput instead \u2014 which check and error the gate blames is the gate's rule, tested in the SDK, and nothing public replaces it. Will be removed in v4.0.0.",
       "migration_target": true,
       "module": "application_sdk.execution._temporal.preflight_gate",
       "removal_version": "4.0.0",
@@ -1929,7 +1929,7 @@
     {
       "kind": "constant",
       "marker_via": "module-getattr",
-      "message": "_primary_failure is deprecated; use application_sdk.handler._preflight_outcome._primary_failure instead \u2014 its home since FND-3280; nothing public replaces it yet. Will be removed in v4.0.0.",
+      "message": "_primary_failure is deprecated; assert on your handler's own PreflightOutput instead \u2014 which check and error the gate blames is the gate's rule, tested in the SDK, and nothing public replaces it. Will be removed in v4.0.0.",
       "migration_target": true,
       "module": "application_sdk.execution._temporal.preflight_gate",
       "removal_version": "4.0.0",

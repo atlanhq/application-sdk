@@ -504,6 +504,12 @@ _OUTCOME_REEXPORT_TARGETS = {
     "GATE_BLOCKING_CATEGORIES": "application_sdk.preflight.policy.BLOCKING",
     "GATE_RETRIED_CATEGORIES": "application_sdk.preflight.policy.RETRIED",
 }
+# The attribution helpers have no replacement to import: the notice tells a
+# caller what to assert on instead.
+_OUTCOME_REEXPORT_MIGRATIONS = {
+    "_attributed_check": "assert on your handler's own PreflightOutput instead",
+    "_primary_failure": "assert on your handler's own PreflightOutput instead",
+}
 # The four names apps still use keep the v4.0.0 horizon instead of 3.65.0: the
 # category sets' public home first ships in 3.64.0, and nothing public replaces
 # the two attribution helpers yet.
@@ -544,7 +550,8 @@ class TestDeprecatedOutcomeReexports:
         removed_in = _OUTCOME_REEXPORT_REMOVED_IN_OVERRIDES.get(
             name, _OUTCOME_REEXPORT_REMOVED_IN
         )
-        assert f"use {target} instead" in message
+        migration = _OUTCOME_REEXPORT_MIGRATIONS.get(name, f"use {target} instead")
+        assert migration in message
         assert message.endswith(f"removed in v{removed_in}.")
 
     @pytest.mark.parametrize("name", sorted(_OUTCOME_REEXPORT_TARGETS))

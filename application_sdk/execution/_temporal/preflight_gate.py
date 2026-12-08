@@ -3166,8 +3166,9 @@ _DEPRECATED_CONSTANTS: dict[str, _deprecation.DeprecatedName] = {
     # ``gen-deprecations`` keeps as written. The four names apps still use
     # stay until v4.0.0: the two category sets point at their public home,
     # ``preflight.policy``, which first ships in 3.64.0, and
-    # ``_primary_failure`` and ``_attributed_check`` have no public equivalent
-    # yet. The other 24 have no users and go in 3.65.0.
+    # ``_primary_failure`` and ``_attributed_check`` are the gate's attribution
+    # rule, which an app has no reason to call: its test asserts on its own
+    # handler output instead. The other 24 have no users and go in 3.65.0.
     "_CLIENT_FAULT_CATEGORIES": (
         "_CLIENT_FAULT_CATEGORIES is deprecated; use "
         "application_sdk.handler._preflight_outcome._CLIENT_FAULT_CATEGORIES instead — its home since "
@@ -3239,10 +3240,10 @@ _DEPRECATED_CONSTANTS: dict[str, _deprecation.DeprecatedName] = {
         "FND-3280. Will be removed in v3.65.0."
     ),
     "_attributed_check": (
-        "_attributed_check is deprecated; use "
-        "application_sdk.handler._preflight_outcome._attributed_check instead — its home since "
-        "FND-3280; nothing public replaces it yet. "
-        "Will be removed in v4.0.0."
+        "_attributed_check is deprecated; assert on your handler's own PreflightOutput "
+        "instead — which check and error the gate blames is the gate's rule, "
+        "tested in the SDK, and nothing public replaces it. Will be removed in "
+        "v4.0.0."
     ),
     "_check_matrix_json": (
         "_check_matrix_json is deprecated; use "
@@ -3275,10 +3276,10 @@ _DEPRECATED_CONSTANTS: dict[str, _deprecation.DeprecatedName] = {
         "FND-3280. Will be removed in v3.65.0."
     ),
     "_primary_failure": (
-        "_primary_failure is deprecated; use "
-        "application_sdk.handler._preflight_outcome._primary_failure instead — its home since "
-        "FND-3280; nothing public replaces it yet. "
-        "Will be removed in v4.0.0."
+        "_primary_failure is deprecated; assert on your handler's own PreflightOutput "
+        "instead — which check and error the gate blames is the gate's rule, "
+        "tested in the SDK, and nothing public replaces it. Will be removed in "
+        "v4.0.0."
     ),
     "_proceeded_failure": (
         "_proceeded_failure is deprecated; use "
