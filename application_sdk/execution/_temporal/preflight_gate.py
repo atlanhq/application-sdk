@@ -3198,22 +3198,6 @@ _DEPRECATED_CONSTANTS: dict[str, _deprecation.DeprecatedName] = {
         "PreflightClassification.VERDICT",
         "the enum member carrying the same wire value",
     ),
-    "CLASSIFICATION_GATE_BROKEN": (
-        "PreflightClassification.GATE_BROKEN",
-        "the enum member carrying the same wire value",
-    ),
-    "CLASSIFICATION_SOURCE_UNVERIFIABLE": (
-        "PreflightClassification.SOURCE_UNVERIFIABLE",
-        "the enum member carrying the same wire value",
-    ),
-    "GATE_RETRY": (
-        "gate_retry_policy(GATE_ATTEMPTS_DEFAULT)",
-        "the policy built from an app's declared attempts",
-    ),
-    "UNVERIFIABLE_CHECK_NAME": (
-        "application_sdk.handler.contracts.UNVERIFIABLE_CHECK_NAME",
-        "the same constant, at the module that now owns it",
-    ),
     # The re-exports of ``handler._preflight_outcome`` (FND-4122). Each value is
     # one complete notice string, not a ``(replacement, why)`` tuple: the
     # factory's ``remove_in`` below is the older aliases' 3.40.0, and a
@@ -3488,22 +3472,8 @@ def _deprecated_constant_value(name: str) -> object:
         return _resolve_lazy(name)
     if name == "_GATE_BROKEN_CATEGORIES":
         return _V3_35_FAIL_OPEN_CATEGORIES
-    if name == "CLASSIFICATION_VERDICT":
-        return PreflightClassification.VERDICT.value
-    if name == "CLASSIFICATION_GATE_BROKEN":
-        return PreflightClassification.GATE_BROKEN.value
-    if name == "CLASSIFICATION_SOURCE_UNVERIFIABLE":
-        return PreflightClassification.SOURCE_UNVERIFIABLE.value
-    if name == "GATE_RETRY":
-        return gate_retry_policy(GATE_ATTEMPTS_DEFAULT)
-    # Imported here rather than at module scope: a module-level re-export would
-    # resolve before ``__getattr__`` ever ran, handing the name back silently and
-    # leaving the one consumer of it with no migration signal at all.
-    from application_sdk.handler.contracts import (  # noqa: PLC0415
-        UNVERIFIABLE_CHECK_NAME,
-    )
-
-    return UNVERIFIABLE_CHECK_NAME
+    # CLASSIFICATION_VERDICT: the one other tuple entry in the table.
+    return PreflightClassification.VERDICT.value
 
 
 if TYPE_CHECKING:
@@ -3520,10 +3490,6 @@ if TYPE_CHECKING:
     # the module globals, still reaches ``__getattr__``, and still warns.
     _GATE_BROKEN_CATEGORIES: frozenset[FailureCategory]
     CLASSIFICATION_VERDICT: str
-    CLASSIFICATION_GATE_BROKEN: str
-    CLASSIFICATION_SOURCE_UNVERIFIABLE: str
-    GATE_RETRY: RetryPolicy
-    UNVERIFIABLE_CHECK_NAME: str
 
     # A type-checking import, so each re-export keeps its real type (a class,
     # an enum or a function, not just ``object``). It binds nothing at runtime.

@@ -547,14 +547,11 @@ _CONTRACT_RULES = (
     RuleDefinition(
         id="F015",
         canonical_reference=(
-            "application_sdk/execution/_temporal/preflight_gate.py — the gate's live "
-            "configuration surface, and the deprecated-alias block at the end of it. "
-            "Two states share this rule: ATLAN_PREFLIGHT_GATE_MODE is already inert, so "
-            "a deployment still setting it is dead configuration to delete now; the nine "
-            "symbols PR #3685 renamed still resolve, as aliases that warn and are removed "
-            "in v3.40.0, so an import of one is working code on a deadline rather than an "
-            "incompatibility. Correct looks like the posture declared on "
-            "App.preflight_gate_mode and the replacement each deprecation notice names."
+            "application_sdk/execution/_temporal/preflight_gate.py — the deprecated-alias "
+            "block at the end of it. The five symbols PR #3685 renamed that the SDK still "
+            "serves resolve as aliases that warn and are removed in v3.40.0, so an import "
+            "of one is working code on a deadline rather than an incompatibility. Correct "
+            "looks like the replacement each deprecation notice names."
         ),
         name="PreflightRemovedGateContract",
         scope=RuleScope.APP,
@@ -562,9 +559,9 @@ _CONTRACT_RULES = (
         category="preflight-gate",
         orthogonal_gate="tests",
         since="0.27.0",
-        short_description="Migrate the inert mode override and the renamed gate-classification helpers.",
-        full_description="Migrate the inert mode override and the renamed gate-classification helpers.",
-        rationale="SDK PR #3685 renamed the old gate contract. The nine affected symbols are served as deprecated aliases until v3.40.0 and ATLAN_PREFLIGHT_GATE_MODE no longer does anything, so a hit is a migration window rather than proof of current incompatibility — WARN, not BLOCK.",
+        short_description="Migrate off the renamed gate-classification helpers.",
+        full_description="Migrate off the renamed gate-classification helpers.",
+        rationale="SDK PR #3685 renamed the old gate contract. The five affected symbols the SDK still serves are deprecated aliases until v3.40.0, so a hit is a migration window rather than proof of current incompatibility — WARN, not BLOCK.",
         remediation_reference=RemediationReference(
             kind=RemediationKind.GUIDE,
             target="docs/preflight-guide.md",

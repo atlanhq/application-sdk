@@ -5,7 +5,7 @@
 
 # Preflight-Gate Rules (F-series)
 
-**19 rules** · Checker: `suite.checks.preflight` (cross-file AST over the preflight handler, its helpers and the entrypoint contracts; F015 also reads deployment manifests, and F016 reads the scenario registrations under `tests/unit/`). No rule executes tests: F016 checks the scenario matrix is defined, and the test gate checks it passes.
+**19 rules** · Checker: `suite.checks.preflight` (cross-file AST over the preflight handler, its helpers and the entrypoint contracts; F016 also reads the scenario registrations under `tests/unit/`). No rule executes tests: F016 checks the scenario matrix is defined, and the test gate checks it passes.
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -504,25 +504,22 @@ guide](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance
 
 **Tier:** `warn` · **Scope:** `app` · **Category:** `preflight-gate` · **Autofixable:** — · **Since:** 0.27.0
 
-> Migrate the inert mode override and the renamed gate-classification helpers.
+> Migrate off the renamed gate-classification helpers.
 
-**Rationale:** SDK PR #3685 renamed the old gate contract. The nine affected symbols are served as
-deprecated aliases until v3.40.0 and ATLAN_PREFLIGHT_GATE_MODE no longer does anything,
-so a hit is a migration window rather than proof of current incompatibility — WARN, not
-BLOCK.
+**Rationale:** SDK PR #3685 renamed the old gate contract. The five affected symbols the SDK still
+serves are deprecated aliases until v3.40.0, so a hit is a migration window rather than
+proof of current incompatibility — WARN, not BLOCK.
 
 ### What correct looks like
 
-- **Compliant example:** application_sdk/execution/_temporal/preflight_gate.py — the gate's live configuration
-  surface, and the deprecated-alias block at the end of it. Two states share this rule:
-  ATLAN_PREFLIGHT_GATE_MODE is already inert, so a deployment still setting it is dead
-  configuration to delete now; the nine symbols PR #3685 renamed still resolve, as
+- **Compliant example:** application_sdk/execution/_temporal/preflight_gate.py — the deprecated-alias block at
+  the end of it. The five symbols PR #3685 renamed that the SDK still serves resolve as
   aliases that warn and are removed in v3.40.0, so an import of one is working code on a
-  deadline rather than an incompatibility. Correct looks like the posture declared on
-  App.preflight_gate_mode and the replacement each deprecation notice names.
+  deadline rather than an incompatibility. Correct looks like the replacement each
+  deprecation notice names.
 - **Migrate with:** [`docs/preflight-guide.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/docs/preflight-guide.md)
 
-Migrate the inert mode override and the renamed gate-classification helpers.
+Migrate off the renamed gate-classification helpers.
 
 [Investigation, remediation and verification
 guide](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/docs/preflight-guide.md#f015).

@@ -682,7 +682,6 @@ _GATE_POLICY_PROBE = """
 import inspect
 import json
 
-from application_sdk.constants import PREFLIGHT_GATE_MODE_ENV
 from application_sdk.execution._temporal import preflight_gate as gate
 
 # F015 covers PR #3685's renames, the aliases on the v3.40.0 horizon. Other
@@ -708,7 +707,6 @@ print(json.dumps({
         | (gate.GATE_NEVER_BLOCKING_CATEGORIES - gate.DEPRECATED_FAIL_OPEN_CATEGORIES)
     ),
     "removed_gate_symbols": sorted(renamed_constants | renamed_functions),
-    "removed_gate_mode_env": PREFLIGHT_GATE_MODE_ENV,
 }))
 """
 
@@ -745,7 +743,6 @@ def test_f015_symbols_match_the_gate_deprecated_aliases(sdk_gate_policy: dict):
     from conformance.suite.checks.preflight import _lifetime
 
     assert _lifetime._DEPRECATED == set(sdk_gate_policy["removed_gate_symbols"])
-    assert _lifetime._ENV == sdk_gate_policy["removed_gate_mode_env"]
 
 
 _NUMBER_WORDS = {
