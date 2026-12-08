@@ -37,16 +37,18 @@ That is the whole policy, and it is checked mechanically by
 workflow), which compares the importable surface at `HEAD` against the surface
 at the last stable `v*` tag.
 
-> **Status: required.** `Symbol Removal Check` is one of the `main` ruleset's
-> required status checks, on pull requests and in the merge queue. A PR that
-> removes an un-deprecated public name cannot merge until it restores the name
-> as a deprecated alias or declares the break (see
-> [Deliberate breaks](#deliberate-breaks)). It ran advisory from 2026-09-19
-> until FND-4653 made it required.
+> **Status: blocking, through SDK Gate.** `sdk-gate.yaml` runs
+> `Symbol Removal Check` on every pull request and merge-queue entry, and the
+> required `SDK Gate` check fails when it fails. A PR that removes an
+> un-deprecated public name cannot merge until it restores the name as a
+> deprecated alias or declares the break (see
+> [Deliberate breaks](#deliberate-breaks)). It ran advisory from 2026-09-19:
+> FND-4653 documented it as a required check but changed only the docs, so a
+> red run still did not stop a merge until FND-5739 put it under SDK Gate.
 >
-> The ruleset matches the **job** name, which the workflow keeps identical to
-> its own name. Renaming the job without updating the ruleset leaves a required
-> context that matches no check run, and that blocks every PR.
+> `.github/scripts/tests/test_required_contexts.py` holds the docs to this: it
+> fails when a doc calls a check required that neither the `main` ruleset
+> (its checked-in `REQUIRED_CONTEXTS`) nor SDK Gate blocks on.
 
 Note what the rule does *not* say. It does not say "do not remove things" — the
 SDK has to be able to shed surface. It says removal is a **two-step** operation
@@ -73,6 +75,9 @@ that argued about every one would be noise nobody reads. But treat it as a blind
 spot, not as coverage. A default-value change alters behaviour for every caller
 who never passed the argument, and a green run means only that no name vanished
 and no signature narrowed — never that the behaviour is unchanged.
+
+The [override check](#overridable-methods) is the exception: for methods apps
+override, it does compare defaults and return types.
 
 ---
 
@@ -423,10 +428,80 @@ BREAKING CHANGE: resolve_gate_attempts is removed; use gate_attempts.
 patch, `!` / `BREAKING CHANGE` → major). #3685's subject was a plain
 `fix(preflight):`, which is how a fleet-breaking change rode out on a minor bump
 with no changelog breaking note. A declared break relaxes the surface gate's
-blocking findings to advisory.
+blocking findings to advisory. An override break also needs a Migration section in the PR
+body (see [Overridable methods](#overridable-methods)).
+
+Put the `!` in the **PR title**. This repo squash-merges with the title as the
+commit subject and a blank body, so the gate reads only the title's first line:
+on the PR, and in the merge queue, where it reads the squash commit's subject
+(the title plus ` (#N)`). A `BREAKING CHANGE:` trailer in the PR body alone does
+not declare the break.
 
 Declaring a break is a real decision with a real cost — a major bump gates every
 consumer's upgrade. Prefer the alias.
+
+---
+
+## Overridable methods
+
+Connector apps subclass a handful of SDK classes and override their methods:
+`BaseClient`, `BaseSQLClient`, `Handler`, `DefaultHandler`, `App`,
+`BaseMetadataExtractor`, `SqlMetadataExtractor`, `SqlApp` and
+`QueryBasedTransformer`. The list, with the fleet evidence for each, is
+`.github/scripts/override_surface.json`. For these, a caller-safe change can
+still break every override. 3.63.0 added a keyword-only
+`follow_redirects: bool = False` to `BaseClient.execute_http_get_request`. No
+call broke, but every app that overrode the method failed pyright
+(`reportIncompatibleMethodOverride`) on its next SDK bump.
+
+So the Symbol Removal Check also compares, against the last release, every
+public method (except `__init__`) that a listed class has, inherited methods
+and each `@overload` included. Each of these fails it:
+
+- a new parameter of any kind, with or without a default;
+- a removed or renamed parameter;
+- a changed parameter kind, or reordered positional parameters;
+- a default that appears, disappears or changes value;
+- a parameter type that widens (`str` → `str | None`);
+- a return type that narrows (`X | None` → `X`);
+- a switch between sync and async, or between instance, static, class and
+  property methods.
+
+Adding a method, editing a docstring or the body, narrowing a parameter type and
+widening a return type pass. A type rewrite the AST cannot rank (`Any` →
+`object`, a type → a `TypeVar`) passes too, so a green run is not a type check.
+
+Prefer not to break overrides: add a new method, or a setting on the class,
+instead of a parameter. If the break is deliberate, it needs **both**:
+
+1. a `!` in the PR title (see [Deliberate breaks](#deliberate-breaks)), which
+   cuts a major and makes the generated CHANGELOG list the change as
+   **BREAKING:** with a link to the PR; and
+2. a `## Migration` section in the PR body that, for each break the check
+   reported, names the method **with its class** (`BaseClient.close`, not
+   `close`: `BaseSQLClient.close` is a different method) and what changed in it
+   (each parameter involved; for a change with no parameter, the new return
+   type, `async`, or the new binding), and says how an overriding app updates
+   its signature. A note that names only the method fails the check: it gives
+   apps nothing to act on.
+
+```
+feat(clients)!: let execute_http_get_request follow same-host redirects
+
+## Migration
+
+BaseClient.execute_http_get_request takes a new keyword-only
+`follow_redirects: bool = False`. Apps that override it add the same
+parameter to the override (all overloads) and pass it through to `super()`.
+```
+
+In the merge queue the PR body is gone, so there the `!` title alone passes;
+the PR run has already required the Migration section.
+
+When apps start overriding methods of another SDK class, add it to
+`override_surface.json` with its evidence. If a listed class moves or is
+renamed, update its entry: the check stops with exit code 2 rather than silently
+dropping a class it cannot find.
 
 ---
 
@@ -465,6 +540,11 @@ Read the job summary — it lists every name, with the tier.
 - **Blocking, and you meant to keep compatibility** → add the alias (step 1
   above). This is the normal outcome.
 - **Blocking, and the break is deliberate** → declare it in the commit subject.
+- **An override break** (`BaseClient.execute_http_get_request — new parameter
+  ...`) → keep the signature if you can; otherwise declare the break in the PR
+  title and add a `## Migration` section to the PR body that names the method
+  with its class and the parameters (or new return type) the finding lists
+  (see [Overridable methods](#overridable-methods)).
 - **Advisory** → nothing is required. It is telling you an SDK private that some
   app may be importing has gone; B008 is what moves those apps off it. An
   advisory `undeclared` finding means a module's first `__all__` left out an

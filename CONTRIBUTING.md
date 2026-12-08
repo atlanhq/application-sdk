@@ -58,11 +58,11 @@ If you are not a member of the Atlan organisation, every commit in your PR must 
 Signed-off-by: Jane Doe <jane@example.com>
 ```
 
-By adding it, you certify the [Developer Certificate of Origin](https://developercertificate.org/): that you wrote the change, or otherwise have the right to submit it under this project's licence. The `DCO sign-off` check fails a PR when one of your commits in it has no sign-off whose email matches the commit's author email.
+By adding it, you certify the [Developer Certificate of Origin](https://developercertificate.org/): that you wrote the change, or otherwise have the right to submit it under this project's licence. The `DCO sign-off` check runs inside the required `SDK Gate` check. It fails, and so the PR cannot merge, when one of your commits in it has no sign-off whose email matches the commit's author email.
 
 What the check does not look at:
 
-- **PRs opened by an Atlan organisation member, a repository collaborator, or a bot.** These pass without their commits being read.
+- **PRs opened by an Atlan organisation member, a repository collaborator, or a bot, and PRs from a branch in this repository rather than a fork.** These pass without their commits being read.
 - **Commits in your PR that someone else wrote**, when that person is a bot or has write access to this repository. A maintainer's fix pushed onto your branch is one example. Every other commit is checked, including one whose author email isn't linked to any GitHub account.
 
 A sign-off is plain text in the commit message. It is not a GPG or SSH commit signature. You don't need a signing key, and a signed commit without the `Signed-off-by:` line still fails the check.

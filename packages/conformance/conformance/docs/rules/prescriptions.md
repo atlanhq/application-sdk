@@ -5,7 +5,7 @@
 
 # Prescription Rules (P-series)
 
-**61 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_name_alignment` (P025), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
+**64 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_name_alignment` (P025), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -84,6 +84,9 @@ reassigned.
 | [P068](#p068) | `SqlAppRunOverrideUnverified` | `warn` | `app` | `orchestration-seam` | — | 0.62.0 |
 | [P069](#p069) | `ImportInWorkflow` | `warn` | `both` | `determinism` | — | 0.63.0 |
 | [P070](#p070) | `SmallObjectReadWrittenToFile` | `warn` | `app` | `storage-seam` | — | 0.65.0 |
+| [P071](#p071) | `CatalogStoreOutsideJoeStar` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
+| [P072](#p072) | `JoeStarInternalImport` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
+| [P073](#p073) | `ConnectionCacheReference` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
 
 ---
 
@@ -3284,7 +3287,7 @@ outside the app needs the value as JSON text.
 
 **Tier:** `warn` · **Scope:** `sdk` · **Category:** `retry-policy` · **Autofixable:** — · **Since:** 0.54.0
 
-> Hand-rolled retry ladder — a loop with try/except and a sleep, outside application_sdk.common.backoff
+> Hand-rolled retry ladder — a loop that retries on an exception or a call result and sleeps, outside application_sdk.common.backoff
 
 **Rationale:** Every hand-rolled retry loop picks its own delay arithmetic and its own jitter, and the
 conventions drift: before FND-4284 the SDK had three jitter schemes across about a dozen
@@ -3293,12 +3296,21 @@ lost the same dependency retry in lockstep, a fleet-wide retry storm against the
 dependency that is trying to recover. One helper, application_sdk.common.backoff, owns
 the arithmetic and the jitter so they cannot drift again.
 
-Flags a `sleep` call inside a `for` / `while` / `async for` loop whose body also holds a
-`try` statement with at least one `except` handler — the shape of a hand-rolled retry
-ladder.  Both may sit at any depth inside the loop (the sleep in the `except` block is
-the commonest spelling), but not inside a nested function, lambda or class, which runs
-on its own schedule.  The finding is reported at the **sleep call's** line, once per
-sleep call, so the suppression comment sits next to the delay it justifies.
+Flags a `sleep` call inside a `for` / `while` / `async for` loop that retries — the
+shape of a hand-rolled retry ladder.  A loop retries in either of two shapes:
+
+* **on an exception:** its body also holds a `try` statement with at least one `except`
+  handler (the sleep in the `except` block is the commonest spelling);
+* **on a value:** its body binds a name from a call result (`response = await fetch()`)
+  and an `if` tests that name (or tests an `await` directly) before the sleep — a loop
+  that re-reads until `response.data is not None`.  A test of a plain sync call
+  (`time.monotonic()`, `os.path.exists(...)`) does not count by itself: that is a
+  deadline or a local predicate.
+
+Each part may sit at any depth inside the loop, but not inside a nested function, lambda
+or class, which runs on its own schedule. The finding is reported at the **sleep
+call's** line, once per sleep call, so the suppression comment sits next to the delay it
+justifies.
 
 Sleep calls matched: `asyncio.sleep(...)`, `time.sleep(...)`, `anyio.sleep(...)` (also
 through an `import ... as` alias), and a bare `sleep(...)` imported from one of those
@@ -3309,8 +3321,8 @@ Not flagged:
 * `application_sdk/common/backoff.py` itself — it is the one loop allowed to walk a
   ladder.
 * `asyncio.sleep(0)` — the yield-to-the-event-loop idiom, not a delay.
-* a loop that sleeps but has no `try`/`except` — a plain poller or periodic flush loop
-  has nothing to retry.
+* a loop that sleeps with neither a `try`/`except` nor a check on a call result before
+  the sleep — a periodic flush loop has nothing to retry.
 * `workflow.sleep(...)` — a durable Temporal timer, not an in-process delay.
 
 Fix: express the ladder as a `Backoff` and hand the call to
@@ -3723,5 +3735,164 @@ memory budget and checks the `.sha256` sidecar. For a customer bucket,
 The size of the object is not guessed: the runtime cap already covers size, and this
 rule targets the pattern. Land as `WARN`; suppress a genuine small payload that must be
 materialised as-is with an inline `# conformance: ignore[P070] <reason>`.
+
+---
+
+## P071 — `CatalogStoreOutsideJoeStar` {#p071}
+
+**Tier:** `block` · **Scope:** `app` · **Category:** `catalog-seam` · **Autofixable:** — · **Since:** 0.65.0
+
+> Connector reference to the publish cache or gold.assets, or any connection-cache query, outside JoeStar
+
+**Rationale:** JoeStar is the one way a connector reaches Atlan's catalog. The publish cache is
+publish's private state and gold.assets is the catalog's lakehouse mirror; a connector
+that reads either re-derives case folding, twin (Table/View) ordering, connector aliases
+and the lakehouse-then-cache fallback, and one that writes either corrupts state other
+apps rely on. Customer impact: a connector reading these stores resolves a source table
+to a different asset than every other app, or breaks when publish changes its cache
+layout or the lakehouse changes its schema, so the customer sees wrong or missing
+lineage; a connector writing them changes what publish diffs against, which can delete
+or duplicate the customer's assets.
+
+### What correct looks like
+
+- **Compliant example:** atlan-metabase-app app/asset_mapper.py `map_bi_process` — emits each BIProcess's inputs
+  and outputs as references and never reads a connection cache, the publish cache or
+  gold.assets to find them; the publish app's ARS resolver resolves them through
+  JoeStar.
+- **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
+
+No connector app reads or writes the publish cache or `gold.assets`; it goes through
+JoeStar (`joestar.Catalog.resolve` / `exact` / `suffix` / `find`).  A connector is a
+repo whose `atlan.yaml` declares `type: connector`.  System and field apps (`system`,
+`utility`, or no `atlan.yaml`) may read both: they run bulk SQL (counts, exports,
+lineage walks) that JoeStar's API does not cover.  No reader import is needed. Fires, in
+a connector, on:
+
+* any string containing `publish-cache`, in any case: a path, a prefix, a `.gz` tarball
+  name, a log message;
+* `gold.assets` as a string, as the identifier `("gold", "assets")`, or held in
+  constants (`NS = "gold"`, `TABLE = "assets"`) and combined where used:
+  `load_table((NS, TABLE))`, `f"{NS}.{TABLE}"`, `NS + "." + TABLE`.  The two constants
+  alone, never combined, do not fire.
+
+And, in any app, on a SQL string reading a connection cache's `entities` table (`...
+FROM entities ...`) in a file that imports `sqlite3` or `duckdb`, when the table is the
+cache's: the SQL names a cache column (`qual_name`, `order_seq`) or the file names the
+cache (`connection-cache`, `concache`, `CONNECTION_CACHE_ROOT`).
+
+Reads and writes count alike, and so does a scan by type, status or GUID. Silent on
+docstrings and comments, an app's own `entities` table, writing a connection cache
+(`CREATE` / `INSERT INTO` / `DELETE FROM entities`), and JoeStar's own source (any file
+under the repo root's `packages/joestar/`).
+
+Build the run's catalog once with `joestar.CatalogBuilder` and resolve through the
+returned `Catalog`; a placeholder for a miss comes from
+`joestar.partials.create_partial`.  An app that only emits references (BIProcess inputs
+and outputs) needs neither: publish resolves them.
+
+`BLOCK`: a new reference fails the PR.  The app that owns a store (publish, for the
+publish cache) records each reference with `# conformance: ignore[P071] <reason>`, which
+stays visible in SARIF.
+
+The connection-cache arm (`FROM entities`) is temporary: it is removed once the
+connection cache is retired (FND-5996).  The `gold.assets` and `publish-cache` arms
+stay.
+
+---
+
+## P072 — `JoeStarInternalImport` {#p072}
+
+**Tier:** `block` · **Scope:** `app` · **Category:** `catalog-seam` · **Autofixable:** — · **Since:** 0.65.0
+
+> Import of a JoeStar module other than joestar and joestar.partials
+
+**Rationale:** joestar.__all__ (plus joestar.partials) is the interface JoeStar keeps stable across
+releases. An app that imports joestar.snapshot, joestar.profiles or joestar.resolver
+reads storage and rules that change without notice, and breaks on the next tag without a
+public change to see. Customer impact: the app's next JoeStar bump fails at import when
+the worker starts, or silently reads a changed internal value, so the customer's run
+either fails or publishes lineage resolved by rules JoeStar no longer applies.
+
+### What correct looks like
+
+- **Compliant example:** atlan-mysql-app app/mysql.py — imports only the public modules of each package it
+  depends on, never a package's internals. A JoeStar consumer does the same: from
+  joestar import Catalog, CatalogBuilder, CatalogScope, Hit or Miss, and
+  joestar.partials for placeholders.
+- **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
+
+The app imports a JoeStar internal: any `joestar.<module>` other than
+`joestar.partials`, or a name outside `joestar.__all__` (`from joestar.snapshot import
+SEQ_NULL`, `from joestar import snapshot`, `from joestar.profiles import
+CONNECTOR_ALIASES`, `import joestar.resolver`).  The public interface is
+`joestar.__all__` — `Catalog`, `CatalogBuilder`, `CatalogScope`, `fetch_snapshot`,
+`Hit`, `Miss`, `MissReason`, `Outcome`, `LookupCounts`, `ROUTINE_TYPES`, `fold` —
+imported from `joestar`, and the `joestar.partials` module.  Do not duplicate JoeStar's
+rules in a caller. Prefer the existing public interface: the lookups an internal offers
+are public on `Catalog` (`exact`, `children`, `Hit.name`); the connections a catalog
+covers are the ones the app scoped it to; a column's order comes from the app's own
+source metadata, or its position in `children`.  When a caller would otherwise copy
+JoeStar logic (the connector alias table), the logic belongs behind the public interface
+as a proper argument (`joestar.partials.create_partial(..., connector="sybase")` stamps
+`connectorName` `sap-ase` itself).  Never copy an internal into the app.
+
+JoeStar's own source (any file under the repo root's `packages/joestar/`) is not
+scanned; an app's own folder named `joestar/`, or a vendored `vendor/packages/joestar/`,
+is scanned.  Attribute access to an internal (`catalog.resolver`) cannot be seen
+statically and is not flagged.
+
+`BLOCK`: a new internal import fails the PR.  The fix is always in the app: import from
+`joestar`, or ask JoeStar for a proper public argument.
+
+---
+
+## P073 — `ConnectionCacheReference` {#p073}
+
+**Tier:** `block` · **Scope:** `app` · **Category:** `catalog-seam` · **Autofixable:** — · **Since:** 0.65.0
+
+> Reference to the connection cache (connection-cache or concache)
+
+**Rationale:** The connection cache is being retired, and no app reads it itself: every lookup goes
+through JoeStar, which today may read the cache and tomorrow the publish cache or the
+lakehouse. An app that names the cache, even only to list keys or read connection names
+or IDs, still depends on it. Customer impact: an app resolving names from the cache
+itself drifts from JoeStar on case folding, Table/View twins and connector aliases, so
+one source table maps to different assets in different apps and the customer sees wrong
+or missing lineage; once the cache is retired, every lookup in that app misses and the
+run publishes placeholders instead of real assets.
+
+### What correct looks like
+
+- **Compliant example:** atlan-metabase-app app/credentials.py — takes the connection's identity from the
+  credential and workflow input it is given and never names the connection cache or its
+  object-store keys.
+- **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
+
+The app names the connection cache, whether or not it reads the file. Fires on a string
+or f-string (static parts, joined by `+`) that:
+
+* contains `connection-cache` or `concache` anywhere, in any case: a key, a prefix
+  constant, a log message;
+* is a path f-string (with `/` or `.sqlite`) interpolating a cache name
+  (`CONNECTION_CACHE_ROOT`, `self.concache_prefix`), such as
+  `f"{CONNECTION_CACHE_ROOT}/{qn}.sqlite"` with the constant imported.
+
+No reader import is needed: listing keys, building keys and checking existence all
+count.  Reported once per string.  Silent on docstrings and comments, prose that says
+"connection cache" with a space, a `.sqlite` path not built from a cache name (scratch
+files), JoeStar's own source (any file under the repo root's `packages/joestar/`) and
+tests.
+
+The cache is being retired: resolve assets through JoeStar (`joestar.CatalogBuilder` /
+`Catalog`), and take connection names or IDs from the app's own configuration or inputs,
+not from the cache's keys.
+
+`BLOCK`: a new reference fails the PR.  The app that owns the cache (publish builds and
+retires it) records each reference with `# conformance: ignore[P073] <reason>`, which
+stays visible in SARIF.
+
+Temporary: once the connection cache is retired, any app still reading it breaks and
+must migrate, and this rule has nothing left to catch.  It is removed then (FND-5996).
 
 ---

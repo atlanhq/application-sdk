@@ -15,7 +15,7 @@ Public API:
     download_file(key, local_path=...) → str | None  (streaming download)
     download_file_chunked(key, local_path=...) → str | None  (parallel range GETs for
         large files; resumable + version-pinned — prefer for GB-class objects)
-    get_file_meta(key, store=None)    → (size, e_tag) | None  (single HEAD)
+    get_file_meta(key, store=None)    → ObjectMeta(key, size, etag) | None  (single HEAD)
     get_bytes(key, store=None)        → bytes | None  (small objects only: refuses
         over max_bytes, 8 MiB by default; None on a miss)
     get_json(key, store=None)         → JSON value | None  (reads what put_json wrote;
@@ -24,10 +24,10 @@ Public API:
     exists(key, store=None)           → bool
     delete_prefix(prefix, store=None) → int  (returns count deleted)
     list_keys(prefix, suffix=...)     → list[str]
-    list_keys_with_meta(prefix, ...)  → list[(key, size, e_tag)]
+    list_keys_with_meta(prefix, ...)  → list[ObjectMeta(key, size, etag)]
     list_data_keys(prefix, ...)       → list[str]  (sidecars excluded)
-    list_data_keys_with_meta(prefix)  → list[(key, size, e_tag)]  (sidecars excluded)
-    list_data_objects(prefix, ...)    → list[DataObject]  (adds per-object has_sidecar)
+    list_data_keys_with_meta(prefix)  → deprecated; use list_data_objects
+    list_data_objects(prefix, ...)    → list[DataObject]  (ObjectMeta + has_sidecar)
     is_sidecar_key(key)               → bool  (single source of truth; SIDECAR_SUFFIX)
 
 Transfer integrity (FND-306): every upload validates what landed in the store
@@ -121,6 +121,7 @@ from application_sdk.storage.errors import (
 from application_sdk.storage.factory import create_local_store, create_memory_store
 from application_sdk.storage.ops import (
     BoundStore,
+    ObjectMeta,
     delete,
     download_file,
     download_file_chunked,
@@ -261,6 +262,7 @@ __all__ = [
     "list_data_keys_with_meta",
     "list_data_objects",
     "DataObject",
+    "ObjectMeta",
     "is_sidecar_key",
     "SIDECAR_SUFFIX",
     "normalize_key",

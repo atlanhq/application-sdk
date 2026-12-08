@@ -561,7 +561,9 @@ SQL_QUERIES = read_sql_files("/path/to/queries")
 fetch_tables_query = SQL_QUERIES.get("FETCH_TABLES")
 ```
 
-Keys are uppercase filenames without the `.sql` extension.
+Keys are uppercase filenames without the `.sql` extension. Files are found recursively, and the extension matches in any case (`.sql`, `.SQL`). Only the trailing extension is removed, so `extract_table.sqlserver.sql` is keyed `EXTRACT_TABLE.SQLSERVER`.
+
+Two files that map to the same key raise `DuplicateSqlQueryKeyError` (a `ValueError`), for example `a/fetch.sql` and `b/fetch.sql`, or `fetch.sql` and `FETCH.SQL`. Rename one of them, or give each set its own directory and its own `read_sql_files` call.
 
 ### prepare_query
 

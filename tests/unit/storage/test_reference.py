@@ -13,7 +13,7 @@ from application_sdk.contracts.types import FileReference, StorageTier
 from application_sdk.storage import ops
 from application_sdk.storage._local_marker import read_local_marker
 from application_sdk.storage.errors import StorageError, StorageNotFoundError
-from application_sdk.storage.ops import _get_bytes, _put, get_file_meta
+from application_sdk.storage.ops import ObjectMeta, _get_bytes, _put, get_file_meta
 from application_sdk.storage.reference import (
     _materialize_single_file,
     _write_local_sidecar,
@@ -445,7 +445,9 @@ class TestMaterializeFileReference:
         directory markers.
         """
         await _put("k/emptydir", b"", store, normalize=False)  # the marker
-        assert await get_file_meta("k/emptydir/", store, normalize=False) == (
+        meta = await get_file_meta("k/emptydir/", store, normalize=False)
+        assert meta is not None
+        assert (meta.size, meta.etag) == (
             0,
             '"0"',
         ), "premise: HEAD on the slash-terminated key finds the bare-key marker"
@@ -959,7 +961,9 @@ class TestMaterializeFileReference:
         with (
             patch(
                 "application_sdk.storage.batch.list_keys_with_meta",
-                new=AsyncMock(return_value=[("dirkey/../../canary.txt", 10, None)]),
+                new=AsyncMock(
+                    return_value=[ObjectMeta("dirkey/../../canary.txt", 10, None)]
+                ),
             ),
             pytest.raises(StorageError, match="Path traversal"),
         ):

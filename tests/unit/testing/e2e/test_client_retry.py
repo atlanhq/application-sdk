@@ -7,6 +7,7 @@ whether a failed request was delivered, and the request-level network retry.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from unittest.mock import patch
 
 import httpx
@@ -21,6 +22,7 @@ from application_sdk.testing.harness._poll import fake_clock
 from application_sdk.testing.harness.automation_engine import (
     DAGRunStatus,
 )
+from application_sdk.testing.harness.automation_engine._response import AEResponse
 from application_sdk.testing.harness.automation_engine.client import (
     _REQUEST_MAX_ATTEMPTS,
 )
@@ -60,11 +62,11 @@ class TestPostWithRetry:
             patch.object(
                 client._ae,
                 "_request",
-                side_effect=[TimeoutError("timed out"), (200, {"ok": True})],
+                side_effect=[TimeoutError("timed out"), AEResponse(200, {"ok": True})],
             ),
             patch(_SLEEP),
         ):
-            status, body = _drive(
+            response = _drive(
                 client._ae._post_with_retry(
                     "/some/path",
                     total_attempts=2,
@@ -73,6 +75,7 @@ class TestPostWithRetry:
                     op_name="test_op",
                 )
             )
+            status, body = response.status, response.body
         assert status == 200
         assert body == {"ok": True}
 
@@ -101,11 +104,14 @@ class TestPostWithRetry:
             patch.object(
                 client._ae,
                 "_request",
-                side_effect=[(503, {"err": "overloaded"}), (200, {"ok": True})],
+                side_effect=[
+                    AEResponse(503, {"err": "overloaded"}),
+                    AEResponse(200, {"ok": True}),
+                ],
             ),
             patch(_SLEEP),
         ):
-            status, _ = _drive(
+            response = _drive(
                 client._ae._post_with_retry(
                     "/some/path",
                     total_attempts=2,
@@ -114,16 +120,19 @@ class TestPostWithRetry:
                     op_name="test_op",
                 )
             )
+            status, _ = response.status, response.body
         assert status == 200
 
     def test_non_retryable_4xx_returns_immediately_without_sleep(self):
         """HTTP 404 with retryable=False → returns on first attempt, no sleep."""
         client = _make_client()
         with (
-            patch.object(client._ae, "_request", side_effect=[(404, {"not": "found"})]),
+            patch.object(
+                client._ae, "_request", side_effect=[AEResponse(404, {"not": "found"})]
+            ),
             patch(_SLEEP) as mock_sleep,
         ):
-            status, _ = _drive(
+            response = _drive(
                 client._ae._post_with_retry(
                     "/some/path",
                     total_attempts=5,
@@ -132,6 +141,7 @@ class TestPostWithRetry:
                     op_name="test_op",
                 )
             )
+            status, _ = response.status, response.body
         assert status == 404
         mock_sleep.assert_not_called()
 
@@ -144,13 +154,13 @@ class TestPostWithRetry:
         publish_version; this test would catch it.
         """
         client = _make_client()
-        pending = (200, {"status": "pending"})
-        success = (200, {"status": "success"})
+        pending = AEResponse(200, {"status": "pending"})
+        success = AEResponse(200, {"status": "success"})
         with (
             patch.object(client._ae, "_request", side_effect=[pending, success]),
             patch(_SLEEP) as mock_sleep,
         ):
-            status, body = _drive(
+            response = _drive(
                 client._ae._post_with_retry(
                     "/some/path",
                     total_attempts=3,
@@ -162,6 +172,7 @@ class TestPostWithRetry:
                     op_name="test_op",
                 )
             )
+            status, body = response.status, response.body
         assert status == 200
         assert isinstance(body, dict) and body.get("status") == "success"
         mock_sleep.assert_called_once()
@@ -274,11 +285,14 @@ class TestPostWithRetryHonoursRetryAfter:
             patch.object(
                 client._ae,
                 "_request",
-                side_effect=[(504, _OVERLOADED_504_BODY), (200, {"ok": True})],
+                side_effect=[
+                    AEResponse(504, _OVERLOADED_504_BODY),
+                    AEResponse(200, {"ok": True}),
+                ],
             ),
             patch(_SLEEP) as mock_sleep,
         ):
-            status, _ = _drive(
+            response = _drive(
                 client._ae._post_with_retry(
                     "/some/path",
                     total_attempts=2,
@@ -287,6 +301,7 @@ class TestPostWithRetryHonoursRetryAfter:
                     op_name="test_op",
                 )
             )
+            status, _ = response.status, response.body
         assert status == 200
         mock_sleep.assert_called_once_with(120)
 
@@ -296,7 +311,10 @@ class TestPostWithRetryHonoursRetryAfter:
             patch.object(
                 client._ae,
                 "_request",
-                side_effect=[(503, {"err": "overloaded"}), (200, {"ok": True})],
+                side_effect=[
+                    AEResponse(503, {"err": "overloaded"}),
+                    AEResponse(200, {"ok": True}),
+                ],
             ),
             patch(_SLEEP) as mock_sleep,
         ):
@@ -324,11 +342,13 @@ class TestPostWithRetryHonoursRetryAfter:
         fixed_gap = 5
         with (
             patch.object(
-                client._ae, "_request", return_value=(504, _OVERLOADED_504_BODY)
+                client._ae,
+                "_request",
+                return_value=AEResponse(504, _OVERLOADED_504_BODY),
             ),
             patch(_SLEEP) as mock_sleep,
         ):
-            status, _ = _drive(
+            response = _drive(
                 client._ae._post_with_retry(
                     "/some/path",
                     total_attempts=attempts,
@@ -337,6 +357,7 @@ class TestPostWithRetryHonoursRetryAfter:
                     op_name="test_op",
                 )
             )
+            status, _ = response.status, response.body
         assert status == 504
         slept = [call.args[0] for call in mock_sleep.call_args_list]
         # One sleep per attempt except the last — the attempt count is
@@ -354,7 +375,9 @@ class TestPostWithRetryHonoursRetryAfter:
         client = _make_client()
         with (
             patch.object(
-                client._ae, "_request", return_value=(504, _OVERLOADED_504_BODY)
+                client._ae,
+                "_request",
+                return_value=AEResponse(504, _OVERLOADED_504_BODY),
             ),
             patch(_SLEEP),
             pytest.raises(AtlanApiHttpError) as excinfo,
@@ -535,7 +558,8 @@ class TestRequestNetworkRetry:
             ),
             patch(_SLEEP),
         ):
-            status, body = _drive(client._ae._request("GET", "/native-status"))
+            response = _drive(client._ae._request("GET", "/native-status"))
+            status, body = response.status, response.body
         assert status == 200
         assert body == {"ok": True}
 
@@ -557,7 +581,8 @@ class TestRequestNetworkRetry:
             _patch_transport(_response(500, b'{"err": "boom"}')) as mock_req,
             patch(_SLEEP) as mock_sleep,
         ):
-            status, body = _drive(client._ae._request("GET", "/native-status"))
+            response = _drive(client._ae._request("GET", "/native-status"))
+            status, body = response.status, response.body
         assert status == 500
         assert body == {"err": "boom"}
         assert mock_req.call_count == 1
@@ -567,9 +592,37 @@ class TestRequestNetworkRetry:
         """A 2xx that isn't JSON degrades to text rather than crashing."""
         client = _make_client()
         with _patch_transport(_response(200, b"<html>gateway</html>")):
-            status, body = _drive(client._ae._request("GET", "/native-status"))
+            response = _drive(client._ae._request("GET", "/native-status"))
+            status, body = response.status, response.body
         assert status == 200
         assert body == "<html>gateway</html>"
+
+    def test_the_date_header_is_the_tenants_clock(self):
+        """``Date`` comes back as an aware UTC instant, whatever the body is."""
+        client = _make_client()
+        answer = httpx.Response(
+            200,
+            content=b"<html>gateway</html>",
+            headers={"Date": "Fri, 04 Dec 2026 09:30:05 GMT"},
+            request=httpx.Request("GET", "https://tenant.example.invalid/x"),
+        )
+        with _patch_transport(answer):
+            response = _drive(client._ae._request("GET", "/native-status"))
+        assert response.server_time == datetime(2026, 12, 4, 9, 30, 5, tzinfo=UTC)
+
+    @pytest.mark.parametrize("date", [None, "", "not a date"])
+    def test_a_missing_or_bad_date_header_is_none(self, date):
+        client = _make_client()
+        headers = {} if date is None else {"Date": date}
+        answer = httpx.Response(
+            200,
+            content=b"{}",
+            headers=headers,
+            request=httpx.Request("GET", "https://tenant.example.invalid/x"),
+        )
+        with _patch_transport(answer):
+            response = _drive(client._ae._request("GET", "/native-status"))
+        assert response.server_time is None
 
     def test_error_carries_the_delivery_classification(self):
         """The raised error records whether the origin can have seen the

@@ -24,9 +24,11 @@ from application_sdk.testing.harness._poll import fake_clock
 from application_sdk.testing.harness.automation_engine import (
     RunLookup,
 )
+from application_sdk.testing.harness.automation_engine._response import AEResponse
 from application_sdk.testing.harness.automation_engine.client import (
     _RECONCILE_CLOCK_SKEW_SECONDS,
 )
+from application_sdk.testing.harness.automation_engine.retry import RunSnapshot
 from application_sdk.testing.harness.automation_engine.retry import (
     is_already_active_run as _is_already_active_run,
 )
@@ -45,6 +47,7 @@ from application_sdk.testing.harness.automation_engine.retry import (
 from application_sdk.testing.harness.automation_engine.retry import (
     rotate_submit_credential_name as _rotate_submit_credential_name,
 )
+from application_sdk.testing.harness.bridge import run_sync
 from tests.unit.testing.e2e._client_support import (
     _SLEEP,
     _drive,
@@ -109,7 +112,7 @@ class TestSubmitWorkflowCredentialRetry:
     def test_credentials_name_key_400_is_retried_with_rotated_name(self):
         """400 credentials_name_key on attempt 1 → rotate name → succeed on retry."""
         client = _make_client()
-        dup = (
+        dup = AEResponse(
             400,
             {
                 "code": 1002,
@@ -117,7 +120,7 @@ class TestSubmitWorkflowCredentialRetry:
                 'unique constraint "credentials_name_key"',
             },
         )
-        ok = (200, {"data": {"run_id": "run-xyz"}})
+        ok = AEResponse(200, {"data": {"run_id": "run-xyz"}})
         payload = self._payload_with_cred()
         with (
             patch.object(client._ae, "_request", side_effect=[dup, ok]),
@@ -136,7 +139,10 @@ class TestSubmitWorkflowCredentialRetry:
             patch.object(
                 client._ae,
                 "_request",
-                side_effect=[(503, {"err": "overloaded"}), (200, {"run_id": "r2"})],
+                side_effect=[
+                    AEResponse(503, {"err": "overloaded"}),
+                    AEResponse(200, {"run_id": "r2"}),
+                ],
             ),
             patch(_SLEEP),
         ):
@@ -147,7 +153,7 @@ class TestSubmitWorkflowCredentialRetry:
     def test_persistent_conflict_eventually_raises(self):
         """All attempts conflict → still fails loudly (no silent pass)."""
         client = _make_client()
-        dup = (400, {"message": 'unique constraint "credentials_name_key"'})
+        dup = AEResponse(400, {"message": 'unique constraint "credentials_name_key"'})
         with (
             patch.object(client._ae, "_request", side_effect=[dup, dup]),
             patch(_SLEEP),
@@ -215,12 +221,16 @@ class TestSubmitWorkflowAppColdStart:
     def test_refused_dial_is_retried_by_the_existing_5xx_retry(self):
         """No second loop needed — a refused dial IS a retryable 5xx."""
         client = _make_client()
-        refused = (500, _REFUSED_BODY)
+        refused = AEResponse(500, _REFUSED_BODY)
         with (
             patch.object(
                 client._ae,
                 "_request",
-                side_effect=[refused, refused, (200, {"data": {"run_id": "run-warm"}})],
+                side_effect=[
+                    refused,
+                    refused,
+                    AEResponse(200, {"data": {"run_id": "run-warm"}}),
+                ],
             ),
             patch(_SLEEP),
         ):
@@ -232,7 +242,7 @@ class TestSubmitWorkflowAppColdStart:
     def test_budget_exhausted_raises_app_not_ready_with_typed_fields(self):
         """Terminal cold start is named, not surfaced as an opaque 500."""
         client = _make_client()
-        refused = (500, _REFUSED_BODY)
+        refused = AEResponse(500, _REFUSED_BODY)
         with (
             patch.object(client._ae, "_request", side_effect=[refused] * 3),
             patch(_SLEEP),
@@ -253,7 +263,9 @@ class TestSubmitWorkflowAppColdStart:
         client = _make_client()
         with (
             patch.object(
-                client._ae, "_request", side_effect=[(500, {"err": "boom"})] * 2
+                client._ae,
+                "_request",
+                side_effect=[AEResponse(500, {"err": "boom"})] * 2,
             ),
             patch(_SLEEP),
         ):
@@ -306,7 +318,7 @@ class TestSubmitWorkflowIdempotency:
         client = _make_client()
         with (
             patch.object(
-                client._ae, "_request", return_value=(500, _MASKED_409_BODY)
+                client._ae, "_request", return_value=AEResponse(500, _MASKED_409_BODY)
             ) as mock_req,
             patch(_SLEEP) as mock_sleep,
             pytest.raises(AtlanAEWorkflowAlreadyActiveError),
@@ -320,7 +332,9 @@ class TestSubmitWorkflowIdempotency:
         AtlanAEWorkflowAlreadyActiveError without retrying — submit's retryable
         predicate only covers 5xx, and this conflict is terminal regardless."""
         client = _make_client()
-        bare_409 = (409, {"code": "AE-WF-409-03", "message": "already active"})
+        bare_409 = AEResponse(
+            409, {"code": "AE-WF-409-03", "message": "already active"}
+        )
         with (
             patch.object(client._ae, "_request", return_value=bare_409) as mock_req,
             patch(_SLEEP) as mock_sleep,
@@ -377,7 +391,7 @@ class TestSubmitWorkflowIdempotency:
             patch.object(
                 client._ae,
                 "_request",
-                side_effect=[never_sent, (200, {"run_id": "r-2"})],
+                side_effect=[never_sent, AEResponse(200, {"run_id": "r-2"})],
             ) as mock_req,
             patch(_SLEEP),
         ):
@@ -446,7 +460,10 @@ class TestSubmitWorkflowIdempotency:
             patch.object(
                 client._ae,
                 "_request",
-                side_effect=[(503, {"err": "overloaded"}), (200, {"run_id": "r-ok"})],
+                side_effect=[
+                    AEResponse(503, {"err": "overloaded"}),
+                    AEResponse(200, {"run_id": "r-ok"}),
+                ],
             ) as mock_req,
             patch(_SLEEP),
         ):
@@ -457,7 +474,7 @@ class TestSubmitWorkflowIdempotency:
     def test_happy_path_returns_run_id(self):
         client = _make_client()
         with patch.object(
-            client._ae, "_request", return_value=(200, {"run_id": "r-1"})
+            client._ae, "_request", return_value=AEResponse(200, {"run_id": "r-1"})
         ):
             assert client.submit_workflow({"any": "payload"}) == "r-1"
 
@@ -516,6 +533,15 @@ class TestNewestRunSince:
         body = {"data": [{"guid": "older", "created_at": "2026-08-20T12:00:00Z"}]}
         assert _newest_run_since(body, self._FLOOR) is None
 
+    def test_an_excluded_run_is_skipped_for_the_next_one(self):
+        body = {
+            "data": [
+                {"guid": "listed-before", "created_at": "2026-08-20T14:00:00Z"},
+                {"guid": "ours", "created_at": "2026-08-20T13:30:00Z"},
+            ]
+        }
+        assert _newest_run_since(body, self._FLOOR, exclude={"listed-before"}) == "ours"
+
     def test_floor_is_inclusive(self):
         body = {"data": [{"guid": "exact", "created_at": "2026-08-20T13:00:00Z"}]}
         assert _newest_run_since(body, self._FLOOR) == "exact"
@@ -559,14 +585,14 @@ class TestFindRunCreatedSince:
     def test_found_run_is_conclusive(self):
         client = _make_client()
         body = {"data": [{"guid": "r-real", "created_at": "2026-08-20T13:58:46Z"}]}
-        with patch.object(client._ae, "_request", return_value=(200, body)):
+        with patch.object(client._ae, "_request", return_value=AEResponse(200, body)):
             lookup = client.find_run_created_since("slug-x", self._SINCE)
         assert lookup == RunLookup(run_id="r-real", conclusive=True)
 
     def test_queries_ae_under_the_slug(self):
         client = _make_client()
         with patch.object(
-            client._ae, "_request", return_value=(200, {"data": []})
+            client._ae, "_request", return_value=AEResponse(200, {"data": []})
         ) as mock_req:
             client.find_run_created_since(
                 "slug/with space", self._SINCE, timeout_seconds=0
@@ -580,7 +606,9 @@ class TestFindRunCreatedSince:
 
     def test_empty_answer_is_proof_of_absence(self):
         client = _make_client()
-        with patch.object(client._ae, "_request", return_value=(200, {"data": []})):
+        with patch.object(
+            client._ae, "_request", return_value=AEResponse(200, {"data": []})
+        ):
             lookup = client.find_run_created_since(
                 "slug-x", self._SINCE, timeout_seconds=0
             )
@@ -603,7 +631,9 @@ class TestFindRunCreatedSince:
 
     def test_non_2xx_read_proves_nothing(self):
         client = _make_client()
-        with patch.object(client._ae, "_request", return_value=(503, {"err": "down"})):
+        with patch.object(
+            client._ae, "_request", return_value=AEResponse(503, {"err": "down"})
+        ):
             lookup = client.find_run_created_since(
                 "slug-x", self._SINCE, timeout_seconds=0
             )
@@ -627,7 +657,11 @@ class TestFindRunCreatedSince:
             patch.object(
                 client._ae,
                 "_request",
-                side_effect=[(200, {"data": []}), (200, {"data": []}), (200, late)],
+                side_effect=[
+                    AEResponse(200, {"data": []}),
+                    AEResponse(200, {"data": []}),
+                    AEResponse(200, late),
+                ],
             ) as mock_req,
             fake_clock() as clock,
         ):
@@ -646,7 +680,7 @@ class TestFindRunCreatedSince:
         client = _make_client()
         skewed = self._SINCE - timedelta(seconds=_RECONCILE_CLOCK_SKEW_SECONDS // 2)
         body = {"data": [{"guid": "r-skewed", "created_at": skewed.isoformat()}]}
-        with patch.object(client._ae, "_request", return_value=(200, body)):
+        with patch.object(client._ae, "_request", return_value=AEResponse(200, body)):
             lookup = client.find_run_created_since("slug-x", self._SINCE)
         assert lookup.run_id == "r-skewed"
 
@@ -654,11 +688,137 @@ class TestFindRunCreatedSince:
         client = _make_client()
         stale = self._SINCE - timedelta(seconds=_RECONCILE_CLOCK_SKEW_SECONDS + 60)
         body = {"data": [{"guid": "r-stale", "created_at": stale.isoformat()}]}
-        with patch.object(client._ae, "_request", return_value=(200, body)):
+        with patch.object(client._ae, "_request", return_value=AEResponse(200, body)):
             lookup = client.find_run_created_since(
                 "slug-x", self._SINCE, timeout_seconds=0
             )
         assert lookup == RunLookup(run_id=None, conclusive=True)
+
+    def test_zero_skew_rejects_a_run_created_before_since(self):
+        """A shared slug's caller passes 0: a run from before its action is not its own."""
+        client = _make_client()
+        earlier = self._SINCE - timedelta(seconds=1)
+        body = {"data": [{"guid": "r-earlier", "created_at": earlier.isoformat()}]}
+        with patch.object(client._ae, "_request", return_value=AEResponse(200, body)):
+            lookup = run_sync(
+                client._ae.find_run_created_since(
+                    "slug-x", self._SINCE, timeout_seconds=0, clock_skew_seconds=0
+                )
+            )
+        assert lookup == RunLookup(run_id=None, conclusive=True)
+
+    def test_an_excluded_run_is_never_adopted(self):
+        client = _make_client()
+        later = self._SINCE + timedelta(seconds=30)
+        body = {"data": [{"guid": "r-listed", "created_at": later.isoformat()}]}
+        with patch.object(client._ae, "_request", return_value=AEResponse(200, body)):
+            lookup = run_sync(
+                client._ae.find_run_created_since(
+                    "slug-x",
+                    self._SINCE,
+                    timeout_seconds=0,
+                    exclude_run_ids={"r-listed"},
+                )
+            )
+        assert lookup == RunLookup(run_id=None, conclusive=True)
+
+
+class TestSnapshotRuns:
+    """The snapshot an event-started suite takes before its send."""
+
+    def test_answers_the_listed_ids_and_the_tenants_clock(self):
+        client = _make_client()
+        body = {"data": [{"guid": "r-1"}, {"run_id": "r-0"}, {"guid": ""}, 7]}
+        at = datetime(2026, 12, 4, 9, 0, tzinfo=UTC)
+        response = AEResponse(200, body, server_time=at)
+        with patch.object(client._ae, "_request", return_value=response) as mock_req:
+            snapshot = run_sync(client._ae.snapshot_runs("slug x"))
+        assert snapshot == RunSnapshot(
+            run_ids=frozenset({"r-1", "r-0"}), server_time=at
+        )
+        _, path = mock_req.call_args[0]
+        assert path.startswith("/automation/api/v1/runs?workflow_slug=slug%20x")
+
+    def test_a_failed_read_answers_none(self):
+        client = _make_client()
+        with patch.object(
+            client._ae,
+            "_request",
+            side_effect=AtlanApiTimeoutError(message="blackholed"),
+        ):
+            assert run_sync(client._ae.snapshot_runs("slug-x")) is None
+
+    def test_a_non_2xx_read_answers_none(self):
+        client = _make_client()
+        with patch.object(
+            client._ae, "_request", return_value=AEResponse(503, {"err": "down"})
+        ):
+            assert run_sync(client._ae.snapshot_runs("slug-x")) is None
+
+
+class TestListWorkflowSlugs:
+    """The failure-path scan that names a drifted trigger slug."""
+
+    _MARKER = "Managed by the reconciler"
+
+    def test_pages_and_keeps_only_matching_descriptions(self):
+        client = _make_client()
+        pages = [
+            AEResponse(
+                200,
+                {
+                    "data": [
+                        {"slug": "app-a", "description": self._MARKER},
+                        {"slug": "connector-x", "description": "something else"},
+                    ],
+                    "pagination_info": {"has_more": True},
+                },
+            ),
+            AEResponse(
+                200,
+                {
+                    "data": [{"slug": "app-b", "description": self._MARKER}],
+                    "pagination_info": {"has_more": False},
+                },
+            ),
+        ]
+        with patch.object(client._ae, "_request", side_effect=pages) as mock_req:
+            slugs = run_sync(client._ae.list_workflow_slugs(description=self._MARKER))
+        assert slugs == ["app-a", "app-b"]
+        paths = [call.args[1] for call in mock_req.call_args_list]
+        assert paths[0].startswith("/automation/api/v1/workflows?page=0")
+        assert paths[1].startswith("/automation/api/v1/workflows?page=1")
+        # System-sourced workflows, which the reconciler creates, are hidden without it.
+        assert all("include_system=true" in path for path in paths)
+
+    def test_no_description_lists_every_workflow(self):
+        client = _make_client()
+        page = AEResponse(
+            200,
+            {
+                "data": [
+                    {"slug": "app-a", "description": self._MARKER},
+                    {"slug": "connector-x", "description": "something else"},
+                    {"slug": "no-description"},
+                ],
+                "pagination_info": {"has_more": False},
+            },
+        )
+        with patch.object(client._ae, "_request", return_value=page):
+            slugs = run_sync(client._ae.list_workflow_slugs())
+        assert slugs == ["app-a", "connector-x", "no-description"]
+
+    def test_stops_at_max_pages(self):
+        client = _make_client()
+        page = AEResponse(200, {"data": [], "pagination_info": {"has_more": True}})
+        with patch.object(client._ae, "_request", return_value=page) as mock_req:
+            run_sync(client._ae.list_workflow_slugs(description="x", max_pages=2))
+        assert mock_req.call_count == 2
+
+    def test_a_failed_page_answers_none(self):
+        client = _make_client()
+        with patch.object(client._ae, "_request", return_value=AEResponse(500, {})):
+            assert run_sync(client._ae.list_workflow_slugs(description="x")) is None
 
 
 class TestProbeRunIsListed:
@@ -671,12 +831,14 @@ class TestProbeRunIsListed:
     def test_listed_run_returns_true(self):
         body = {"data": [{"guid": "r-1"}, {"guid": "r-0"}]}
         client = _make_client()
-        with patch.object(client._ae, "_request", return_value=(200, body)):
+        with patch.object(client._ae, "_request", return_value=AEResponse(200, body)):
             assert client.probe_run_is_listed("slug-x", "r-1") is True
 
     def test_answered_without_the_run_returns_false(self):
         client = _make_client()
-        with patch.object(client._ae, "_request", return_value=(200, {"data": []})):
+        with patch.object(
+            client._ae, "_request", return_value=AEResponse(200, {"data": []})
+        ):
             assert client.probe_run_is_listed("slug-x", "r-1") is False
 
     def test_unanswered_read_returns_none_not_false(self):
@@ -692,13 +854,17 @@ class TestProbeRunIsListed:
 
     def test_non_2xx_returns_none(self):
         client = _make_client()
-        with patch.object(client._ae, "_request", return_value=(503, {"err": "down"})):
+        with patch.object(
+            client._ae, "_request", return_value=AEResponse(503, {"err": "down"})
+        ):
             assert client.probe_run_is_listed("slug-x", "r-1") is None
 
     def test_never_raises_into_the_leg(self):
         """Outcome-neutral: a broken probe must not fail a passing e2e run."""
         client = _make_client()
-        with patch.object(client._ae, "_request", return_value=(200, {"data": "junk"})):
+        with patch.object(
+            client._ae, "_request", return_value=AEResponse(200, {"data": "junk"})
+        ):
             assert client.probe_run_is_listed("slug-x", "r-1") is False
 
 
@@ -755,7 +921,7 @@ class TestSubmitReconciliation:
             patch.object(
                 client._ae,
                 "_request",
-                side_effect=[self._ambiguous(), (200, {"run_id": "r-2"})],
+                side_effect=[self._ambiguous(), AEResponse(200, {"run_id": "r-2"})],
             ) as mock_req,
             patch.object(
                 client._ae,
@@ -859,7 +1025,7 @@ class TestSubmitReconciliation:
         client = _make_client()
         seen: list[str] = []
         with patch.object(
-            client._ae, "_request", return_value=(200, {"run_id": "r-ok"})
+            client._ae, "_request", return_value=AEResponse(200, {"run_id": "r-ok"})
         ):
             got = client.submit_workflow(
                 {"any": "p"}, slug="slug-x", on_run_id=seen.append
@@ -880,7 +1046,7 @@ class TestSubmitReconciliation:
             patch.object(
                 client._ae,
                 "_request",
-                side_effect=[never_sent, (200, {"run_id": "r-3"})],
+                side_effect=[never_sent, AEResponse(200, {"run_id": "r-3"})],
             ),
             patch.object(client._ae, "find_run_created_since") as mock_find,
             patch(_SLEEP),

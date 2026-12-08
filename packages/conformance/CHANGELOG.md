@@ -2,6 +2,37 @@
 
 All notable changes to `atlan-application-sdk-conformance` are documented here.
 
+## [0.65.1] - 2026-12-05
+
+### Bug fixes
+
+- make check_migration fail on every module B009 records as removed [FND-5731] (#5410) ([d881012](https://github.com/atlanhq/application-sdk/commit/d881012))
+- trust a gate-check status only from the fleet App, not github-actions[bot] [FND-5707] (#5403) ([ef4c9e6](https://github.com/atlanhq/application-sdk/commit/ef4c9e6))
+- jitter the not-found re-read ladder and widen P060 to value retries [FND-5718] (#5399) ([a31acf5](https://github.com/atlanhq/application-sdk/commit/a31acf5))
+
+### Other changes
+
+- chore(conformance): pin how far an ignore directive reaches [FND-5750] (#5407) ([95744af](https://github.com/atlanhq/application-sdk/commit/95744af))
+- chore(conformance): fail when I001 accepts a non-digest suffix or C001 stops scanning composite actions [FND-5752] (#5408) ([0736b85](https://github.com/atlanhq/application-sdk/commit/0736b85))
+
+## [0.65.0] - 2026-12-04
+
+### Features
+
+- one ObjectMeta record for every storage metadata result [FND-5634] (#5375) ([0f1e317](https://github.com/atlanhq/application-sdk/commit/0f1e317))
+- flag a get_bytes / get_json result written to a local file (P070) [FND-5865] (#5372) ([f7516e7](https://github.com/atlanhq/application-sdk/commit/f7516e7))
+- add public get_bytes and get_json small-object readers [FND-5633] (#5370) ([d7f1f17](https://github.com/atlanhq/application-sdk/commit/d7f1f17))
+- find other published workflows of an app on a connection (#5359) ([8cada59](https://github.com/atlanhq/application-sdk/commit/8cada59))
+
+### Bug fixes
+
+- drop the ignored agent_name_override from the tests.yaml template and fail on unread reusable inputs [FND-5743] (#5349) ([fa1c061](https://github.com/atlanhq/application-sdk/commit/fa1c061))
+- check SDK canonical-reference claims on PRs that change application_sdk [FND-5721] (#5345) ([e00ae9b](https://github.com/atlanhq/application-sdk/commit/e00ae9b))
+
+### Other changes
+
+- chore(tests): split test_catalog.py and run the module-size guard on every PR [FND-5877] (#5376) ([25e04e3](https://github.com/atlanhq/application-sdk/commit/25e04e3))
+
 ## [0.64.0] - 2026-12-02
 
 ### Features

@@ -84,6 +84,17 @@ name vanished and no signature narrowed.
 Also not covered: a changed return type, a narrowed exception contract, and any
 behavioural change behind an unchanged signature.
 
+The one exception is the **override check** (FND-6011). For the methods of the
+classes listed in ``override_surface.json`` (classes connector apps subclass),
+callers are not the only consumers: overrides are too, and an override must
+match the base ``def``. There, a changed default, a new optional parameter and
+a provably narrowed return type are all findings (:func:`_shape_changes`). The
+trigger was 3.63.0: a keyword-only ``follow_redirects=False`` on
+``BaseClient.execute_http_get_request`` broke no caller and every app that
+overrode the method. A deliberate override break passes only when the PR title
+declares it and the PR body's ``Migration`` section names the method (with its
+class) and what changed in it.
+
 Why AST and not import
 ----------------------
 
@@ -111,10 +122,11 @@ import subprocess
 import sys
 import tarfile
 import tempfile
-from collections.abc import Iterable, Iterator, Sequence
+from collections.abc import Iterable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from enum import StrEnum
 from pathlib import Path
+from typing import cast
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
@@ -186,6 +198,71 @@ class SymbolKind(StrEnum):
 
 
 @dataclass(frozen=True)
+class ParamShape:
+    """One parameter as an overriding subclass must repeat it (FND-6011)."""
+
+    name: str
+    kind: str
+    """One of the ``POSITIONAL_ONLY`` … ``VAR_KEYWORD`` constants."""
+    annotation: str | None = None
+    """The annotation as source text, ``None`` when unannotated."""
+    default: str | None = None
+    """The default as source text, ``None`` when the parameter has none."""
+
+
+@dataclass(frozen=True)
+class CallShape:
+    """Everything about one ``def`` that an override has to agree with.
+
+    :class:`Symbol`'s ``params`` / ``required_params`` / ``param_kinds`` answer
+    the caller's question (can my call still bind?). An override asks a
+    stricter one: is my ``def`` still compatible with the base's? A new
+    keyword-only parameter with a default breaks no caller but breaks every
+    override, so the override check needs annotations, defaults, the return
+    type and how the method binds as well.
+    """
+
+    params: tuple[ParamShape, ...] = ()
+    returns: str | None = None
+    is_async: bool = False
+    binding: str = "instance"
+    """``instance`` | ``static`` | ``class`` | ``property``."""
+
+    @classmethod
+    def from_json(cls, raw: Mapping[str, object]) -> CallShape:
+        params = raw["params"] if "params" in raw else ()
+        return cls(
+            params=tuple(
+                ParamShape(
+                    name=str(p["name"]),
+                    kind=str(p["kind"]),
+                    annotation=_opt_str(p["annotation"] if "annotation" in p else None),
+                    default=_opt_str(p["default"] if "default" in p else None),
+                )
+                for p in _json_objects(params)
+            ),
+            returns=_opt_str(raw["returns"] if "returns" in raw else None),
+            is_async=raw["is_async"] is True if "is_async" in raw else False,
+            binding=str(raw["binding"]) if "binding" in raw else "instance",
+        )
+
+
+def _opt_str(value: object) -> str | None:
+    return value if isinstance(value, str) else None
+
+
+def _json_objects(value: object) -> list[Mapping[str, object]]:
+    """The JSON objects in a decoded JSON array; anything else reads as empty."""
+    if not isinstance(value, list):
+        return []
+    return [
+        cast("Mapping[str, object]", item)
+        for item in cast("list[object]", value)
+        if isinstance(item, dict)
+    ]
+
+
+@dataclass(frozen=True)
 class Symbol:
     """One importable name, keyed in a snapshot by ``module:qualname``."""
 
@@ -205,6 +282,16 @@ class Symbol:
 
     Deleting one of these is the removal the deprecation bought, so it is not
     narrowing. See :func:`_deprecated_params`."""
+    shape: CallShape | None = None
+    """The full shape of a method's implementation, for the override check."""
+    overloads: tuple[CallShape, ...] = ()
+    """The shape of each ``@overload`` of a method, in declaration order."""
+    origin: str = ""
+    """``module:Class.method`` of the ``def`` a method symbol came from.
+
+    Inheritance and re-exports copy a method onto other keys; the origin stays
+    the definition's, so the override check can tell one inherited change
+    reaching several classes from unrelated same-named methods."""
 
     @property
     def key(self) -> str:
@@ -267,6 +354,18 @@ class Snapshot:
                 required_params=tuple(rec.get("required_params", ())),
                 param_kinds=tuple(rec.get("param_kinds", ())),
                 deprecated_params=tuple(rec.get("deprecated_params", ())),
+                shape=(
+                    CallShape.from_json(rec["shape"])
+                    if "shape" in rec and isinstance(rec["shape"], dict)
+                    else None
+                ),
+                origin=str(rec["origin"]) if "origin" in rec else "",
+                overloads=tuple(
+                    CallShape.from_json(o)
+                    for o in _json_objects(
+                        rec["overloads"] if "overloads" in rec else ()
+                    )
+                ),
             )
             for key, rec in raw["symbols"].items()
         }
@@ -384,6 +483,99 @@ def _signature(
         names.append(f"**{args.kwarg.arg}")
         kinds.append(VAR_KEYWORD)
     return tuple(names), tuple(required), tuple(kinds)
+
+
+def _source(node: ast.expr | None) -> str | None:
+    """*node* as normalised source text; a string annotation is unquoted first."""
+    if node is None:
+        return None
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        try:
+            return ast.unparse(ast.parse(node.value, mode="eval").body)
+        except SyntaxError:
+            return node.value
+    return ast.unparse(node)
+
+
+def _decorator_name(node: ast.expr) -> str | None:
+    """``x`` for ``@x``, ``@x(...)``, ``@mod.x`` and ``@prop.x``."""
+    target = node.func if isinstance(node, ast.Call) else node
+    if isinstance(target, ast.Name):
+        return target.id
+    if isinstance(target, ast.Attribute):
+        return target.attr
+    return None
+
+
+def _is_overload(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
+    return any(_decorator_name(d) == "overload" for d in node.decorator_list)
+
+
+_BINDINGS = {
+    "staticmethod": "static",
+    "classmethod": "class",
+    "property": "property",
+    "cached_property": "property",
+}
+
+
+def _call_shape(node: ast.FunctionDef | ast.AsyncFunctionDef) -> CallShape:
+    """The :class:`CallShape` of *node*, ``self``/``cls`` dropped as in :func:`_signature`."""
+    args = node.args
+    binding = "instance"
+    for decorator in node.decorator_list:
+        binding = _BINDINGS.get(_decorator_name(decorator) or "", binding)
+    positional = [*args.posonlyargs, *args.args]
+    pos_defaults: list[ast.expr | None] = [None] * (
+        len(positional) - len(args.defaults)
+    ) + list(args.defaults)
+    params: list[ParamShape] = []
+    for index, (arg, default) in enumerate(zip(positional, pos_defaults)):
+        if index == 0 and binding != "static" and arg.arg in ("self", "cls"):
+            continue
+        params.append(
+            ParamShape(
+                name=arg.arg,
+                kind=(
+                    POSITIONAL_ONLY
+                    if index < len(args.posonlyargs)
+                    else POSITIONAL_OR_KEYWORD
+                ),
+                annotation=_source(arg.annotation),
+                default=_source(default),
+            )
+        )
+    if args.vararg:
+        params.append(
+            ParamShape(
+                name=f"*{args.vararg.arg}",
+                kind=VAR_POSITIONAL,
+                annotation=_source(args.vararg.annotation),
+            )
+        )
+    for arg, default in zip(args.kwonlyargs, args.kw_defaults):
+        params.append(
+            ParamShape(
+                name=arg.arg,
+                kind=KEYWORD_ONLY,
+                annotation=_source(arg.annotation),
+                default=_source(default),
+            )
+        )
+    if args.kwarg:
+        params.append(
+            ParamShape(
+                name=f"**{args.kwarg.arg}",
+                kind=VAR_KEYWORD,
+                annotation=_source(args.kwarg.annotation),
+            )
+        )
+    return CallShape(
+        params=tuple(params),
+        returns=_source(node.returns),
+        is_async=isinstance(node, ast.AsyncFunctionDef),
+        binding=binding,
+    )
 
 
 def _call_name(node: ast.Call) -> str | None:
@@ -939,6 +1131,9 @@ def extract_module(
         deprecated: bool = False,
         sig=((), (), ()),
         deprecated_params: tuple[str, ...] = (),
+        shape: CallShape | None = None,
+        overloads: tuple[CallShape, ...] = (),
+        origin: str = "",
     ) -> None:
         if qualname in _PLUMBING:
             return
@@ -952,6 +1147,9 @@ def extract_module(
                 required_params=sig[1],
                 param_kinds=sig[2],
                 deprecated_params=deprecated_params,
+                shape=shape,
+                overloads=overloads,
+                origin=origin,
             )
         )
 
@@ -971,6 +1169,15 @@ def extract_module(
                 _is_deprecated_decorator(d) for d in node.decorator_list
             )
             add(node.name, SymbolKind.CLASS, deprecated=cls_deprecated)
+            # Every ``@overload`` stub of a method, by name, so the
+            # implementation's symbol carries them: an override must match
+            # each one (FND-6011).
+            overloads: dict[str, list[CallShape]] = {}
+            for child in node.body:
+                if isinstance(
+                    child, (ast.FunctionDef, ast.AsyncFunctionDef)
+                ) and _is_overload(child):
+                    overloads.setdefault(child.name, []).append(_call_shape(child))
             for child in node.body:
                 if not isinstance(child, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     continue
@@ -983,6 +1190,13 @@ def extract_module(
                     or any(_is_deprecated_decorator(d) for d in child.decorator_list),
                     sig=_signature(child),
                     deprecated_params=_deprecated_params(child),
+                    shape=_call_shape(child),
+                    overloads=(
+                        ()
+                        if _is_overload(child)
+                        else tuple(overloads.get(child.name, ()))
+                    ),
+                    origin=f"{module}:{node.name}.{child.name}",
                 )
         elif isinstance(node, ast.Assign):
             for target in node.targets:
@@ -1296,7 +1510,7 @@ class Finding:
 
     key: str
     kind: str
-    """``removed`` | ``narrowed`` | ``undeclared``."""
+    """``removed`` | ``narrowed`` | ``undeclared`` | ``override``."""
     blocking: bool
     detail: str
 
@@ -1382,6 +1596,279 @@ def _narrowing(base: Symbol, head: Symbol) -> str | None:
     return None
 
 
+def _union_members(text: str) -> frozenset[str]:
+    """The members of an annotation read as a union: ``X | None`` → ``{X, None}``.
+
+    ``Optional[X]`` and ``Union[X, Y]`` flatten the same way, so the two
+    spellings of one type compare equal. Anything else is one member.
+    """
+    try:
+        root = ast.parse(text, mode="eval").body
+    except SyntaxError:
+        return frozenset({text})
+    members: set[str] = set()
+
+    def walk(node: ast.expr) -> None:
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.BitOr):
+            walk(node.left)
+            walk(node.right)
+            return
+        if isinstance(node, ast.Subscript):
+            name = _decorator_name(node.value)
+            if name == "Optional":
+                walk(node.slice)
+                members.add("None")
+                return
+            if name == "Union":
+                elts = (
+                    node.slice.elts
+                    if isinstance(node.slice, ast.Tuple)
+                    else [node.slice]
+                )
+                for elt in elts:
+                    walk(elt)
+                return
+        members.add(ast.unparse(node))
+
+    walk(root)
+    return frozenset(members)
+
+
+def _describe_param(param: ParamShape) -> str:
+    """``follow_redirects: bool = False (keyword-only)``."""
+    text = param.name
+    if param.annotation is not None:
+        text += f": {param.annotation}"
+    if param.default is not None:
+        text += f" = {param.default}"
+    return f"{text} ({param.kind})"
+
+
+_POSITIONAL = (POSITIONAL_ONLY, POSITIONAL_OR_KEYWORD)
+
+
+def _shape_changes(
+    base: CallShape, head: CallShape
+) -> list[tuple[str, tuple[str, ...]]]:
+    """Every change from *base* to *head* that an identical override trips over.
+
+    Each change comes with the words a migration note for it must contain
+    (:func:`_undocumented`): the parameter it is about, or for a change with
+    no parameter the new return type, ``async`` or the new binding. A note
+    that names only the method tells an app nothing it can act on.
+
+    A subclass that copied *base*'s ``def`` exactly is the reference point.
+    Each item below makes that copy incompatible with *head*, so pyright's
+    ``reportIncompatibleMethodOverride`` fails the app, or the override
+    silently diverges from what callers of the base now expect:
+
+    * a parameter is added, of any kind and with or without a default — the
+      override does not accept it (the FND-6011 case: ``follow_redirects``);
+    * a parameter is removed or renamed;
+    * a parameter changes kind, or the positional parameters change order;
+    * a default appears, disappears or changes value;
+    * a parameter's type widens (the override still accepts only the old type);
+    * the return type narrows (the override may still return the old type);
+    * the method changes between sync and async, or instance/static/class/property.
+
+    Types are compared only where the AST can prove the direction: as union
+    members, ``str`` → ``str | None`` widens and ``X | None`` → ``X`` narrows.
+    Any other rewrite (``Any`` → ``object``, a concrete type → a ``TypeVar``)
+    is not reported: telling compatible from incompatible there needs a type
+    checker, and guessing would flag every such annotation clean-up (v3.58.1
+    and v3.61.0 each carried several). Narrowing a parameter
+    type or widening a return type is compatible with the old override and is
+    not reported either, nor is a change where one side is unannotated.
+    """
+    changes: list[tuple[str, tuple[str, ...]]] = []
+
+    def add(text: str, *needs: str) -> None:
+        changes.append((text, needs))
+
+    def plain(name: str) -> str:
+        return name.lstrip("*")
+
+    if base.is_async != head.is_async:
+        add(f"became {'async' if head.is_async else 'sync'}", "async")
+    if base.binding != head.binding:
+        add(f"changed from a {base.binding} to a {head.binding} method", head.binding)
+    base_params = {p.name: p for p in base.params}
+    head_params = {p.name: p for p in head.params}
+    for p in head.params:
+        if p.name not in base_params:
+            add(f"new parameter {_describe_param(p)}", plain(p.name))
+    for p in base.params:
+        if p.name not in head_params:
+            add(f"parameter {p.name} removed", plain(p.name))
+    for old in base.params:
+        new = head_params.get(old.name)
+        if new is None:
+            continue
+        name = plain(old.name)
+        if new.kind != old.kind:
+            add(f"parameter {old.name} changed kind: {old.kind} → {new.kind}", name)
+        if new.default != old.default:
+            if old.default is None:
+                add(f"parameter {old.name} gained a default ({new.default})", name)
+            elif new.default is None:
+                add(f"parameter {old.name} lost its default ({old.default})", name)
+            else:
+                add(
+                    f"parameter {old.name} default changed: {old.default} → {new.default}",
+                    name,
+                )
+        if (
+            old.annotation is not None
+            and new.annotation is not None
+            and _union_members(old.annotation) < _union_members(new.annotation)
+        ):
+            add(
+                f"parameter {old.name} type widened: {old.annotation} → {new.annotation}",
+                name,
+            )
+    old_order = [
+        p.name
+        for p in base.params
+        if p.kind in _POSITIONAL
+        and p.name in head_params
+        and head_params[p.name].kind in _POSITIONAL
+    ]
+    new_order = [
+        p.name
+        for p in head.params
+        if p.kind in _POSITIONAL
+        and p.name in base_params
+        and base_params[p.name].kind in _POSITIONAL
+    ]
+    if old_order != new_order:
+        moved = [a for a, b in zip(old_order, new_order) if a != b]
+        add(
+            f"positional parameters reordered: ({', '.join(old_order)}) → "
+            f"({', '.join(new_order)})",
+            *moved,
+        )
+    if (
+        base.returns is not None
+        and head.returns is not None
+        and _union_members(head.returns) < _union_members(base.returns)
+    ):
+        add(f"return type narrowed: {base.returns} → {head.returns}", head.returns)
+    return changes
+
+
+def override_changes(base: Symbol, head: Symbol) -> list[tuple[str, tuple[str, ...]]]:
+    """How *head* breaks an override written against *base*, one line per change.
+
+    Each line comes with the words its migration note must contain (see
+    :func:`_shape_changes`). The implementation and every ``@overload`` are
+    compared; with overloads present each line says which of them it applies
+    to, so #5379's change reads as one line naming the implementation and
+    both overloads.
+
+    Raises :class:`ValueError` when either method symbol has no shape: a
+    snapshot written before this check (FND-6011) carries none, and reading
+    that as "no change" would pass the #5379 break (F-47d0a4). The base is
+    checked first, whatever *head* now is (F-a6fecb).
+
+    A *head* that is no longer a method (the name now binds a constant, a
+    class, ...) is itself a break: no override of it can still be one. The
+    caller-side check does not see it (it compares only like kinds), so it
+    is reported here.
+    """
+
+    def stale(symbol: Symbol) -> ValueError:
+        return ValueError(
+            f"{symbol.key} has no signature shape in the snapshot; it was written "
+            "before the override check (FND-6011). Rebuild both snapshots "
+            "with this script, or drop --override-config"
+        )
+
+    if base.shape is None:
+        raise stale(base)
+    if head.kind != SymbolKind.METHOD:
+        return [(f"is no longer a method (now a {head.kind})", (str(head.kind),))]
+    if head.shape is None:
+        raise stale(head)
+    where: dict[str, list[str]] = {}
+    needs: dict[str, tuple[str, ...]] = {}
+
+    def record(found: list[tuple[str, tuple[str, ...]]], label: str) -> None:
+        for change, words in found:
+            where.setdefault(change, []).append(label)
+            needs[change] = words
+
+    record(_shape_changes(base.shape, head.shape), "implementation")
+    lines: list[tuple[str, tuple[str, ...]]] = []
+    if len(base.overloads) != len(head.overloads):
+        lines.append(
+            (
+                f"number of @overload signatures changed: {len(base.overloads)} → "
+                f"{len(head.overloads)}",
+                ("overload",),
+            )
+        )
+    else:
+        for index, (old, new) in enumerate(zip(base.overloads, head.overloads), 1):
+            record(_shape_changes(old, new), f"@overload {index}")
+    if not base.overloads and not head.overloads:
+        return [*lines, *((c, needs[c]) for c in where)]
+    return [
+        *lines,
+        *((f"{c} [{', '.join(w)}]", needs[c]) for c, w in where.items()),
+    ]
+
+
+#: A Markdown heading that opens the PR body's migration notes: ``## Migration``,
+#: ``### Migration for overriding apps`` and the like.
+_MIGRATION_HEADING = re.compile(r"^(#{1,6})\s+migration\b", re.IGNORECASE)
+_ANY_HEADING = re.compile(r"^(#{1,6})\s")
+
+
+def migration_notes(commit_text: str | None) -> str:
+    """The text under every ``Migration`` heading in the PR body of *commit_text*.
+
+    *commit_text* is what the workflow writes: the PR title, a blank line, then
+    the body. The title is skipped. A section runs to the next heading of the
+    same or a higher level.
+    """
+    if not commit_text:
+        return ""
+    collected: list[str] = []
+    level: int | None = None
+    for line in commit_text.splitlines()[1:]:
+        heading = _ANY_HEADING.match(line)
+        if heading and (level is None or len(heading.group(1)) <= level):
+            opened = _MIGRATION_HEADING.match(line)
+            level = len(opened.group(1)) if opened else None
+            continue
+        if level is not None:
+            collected.append(line)
+    return "\n".join(collected)
+
+
+def _mentions(text: str, name: str) -> bool:
+    """True when *text* contains *name* not as part of a longer identifier."""
+    return re.search(rf"(?<![\w]){re.escape(name)}(?![\w])", text) is not None
+
+
+def _undocumented(
+    notes: str, qualnames: Sequence[str], needs: Iterable[str]
+) -> list[str]:
+    """What the migration notes still have to name for one override break.
+
+    The notes must name the method **with its class** (``BaseClient.close``,
+    not ``close``: ``BaseSQLClient.close`` is a different method, and a note
+    for one must not waive the other), plus each word in *needs*, so they say
+    what an overriding app changes and not only that something changed. For
+    an inherited method any of the classes it reaches will do.
+    """
+    missing: list[str] = []
+    if not any(_mentions(notes, q) for q in qualnames):
+        missing.append(qualnames[0])
+    missing.extend(w for w in dict.fromkeys(needs) if not _mentions(notes, w))
+    return missing
+
+
 def _owner_key(symbol: Symbol) -> str:
     """``module:Name`` for the top-level name *symbol* hangs off (itself if top-level)."""
     return f"{symbol.module}:{symbol.qualname.split('.')[0]}"
@@ -1409,7 +1896,12 @@ def _newly_undeclared(base_symbol: Symbol, base: Snapshot, head: Snapshot) -> bo
 
 
 def compare(
-    base: Snapshot, head: Snapshot, *, commit_subject: str | None = None
+    base: Snapshot,
+    head: Snapshot,
+    *,
+    commit_subject: str | None = None,
+    override_classes: Iterable[str] = (),
+    migration_required: bool = True,
 ) -> list[Finding]:
     """Findings for every name *head* removed or narrowed relative to *base*.
 
@@ -1418,8 +1910,19 @@ def compare(
     Everything else is a finding, blocking unless the leaf name is private, or
     unless a newly declared ``__all__`` left out a name the module still binds
     (advisory: it still imports).
+
+    For a public method of a class in *override_classes* (``module:Class``),
+    any change that breaks an override (:func:`override_changes`) is an
+    ``override`` finding as well. It is blocking unless the break is declared
+    **and** the PR body's migration notes (:func:`migration_notes`) name the
+    method. *migration_required* is ``False`` in the merge queue, where the
+    body is gone and the PR run already checked the notes.
     """
     break_declared = declares_break(commit_subject)
+    covered = frozenset(override_classes)
+    notes = migration_notes(commit_subject)
+    override_groups: dict[tuple[str, tuple[str, ...]], list[str]] = {}
+    override_needs: dict[tuple[str, tuple[str, ...]], tuple[str, ...]] = {}
     findings: list[Finding] = []
     for key, base_symbol in sorted(base.symbols.items()):
         head_symbol = head.symbols.get(key)
@@ -1465,7 +1968,105 @@ def compare(
                     detail=narrowed,
                 )
             )
+        member = base_symbol.qualname.partition(".")[2]
+        if (
+            base_symbol.kind == SymbolKind.METHOD
+            and _owner_key(base_symbol) in covered
+            and member != "__init__"
+            and not base_symbol.is_private_name
+        ):
+            changes = override_changes(base_symbol, head_symbol)
+            if changes:
+                texts = tuple(c for c, _ in changes)
+                group_key = (base_symbol.origin or key, texts)
+                override_groups.setdefault(group_key, []).append(key)
+                override_needs[group_key] = tuple(
+                    w for _, words in changes for w in words
+                )
+
+    # A change to an inherited method shows up on every covered subclass that
+    # inherits it. Report it once, naming the classes it reaches.
+    for (origin, changes), group in sorted(
+        override_groups.items(), key=lambda item: item[1][0]
+    ):
+        missing = (
+            _undocumented(
+                notes,
+                [k.partition(":")[2] for k in group],
+                override_needs[(origin, changes)],
+            )
+            if migration_required
+            else []
+        )
+        documented = not missing
+        detail = "; ".join(changes)
+        if len(group) > 1:
+            also = ", ".join(k.partition(":")[2] for k in group[1:])
+            detail += f" (also inherited by {also})"
+        if break_declared and not documented:
+            detail += (
+                " — the break is declared, but the PR body's Migration section "
+                f"does not name {', '.join(missing)}"
+            )
+        findings.append(
+            Finding(
+                key=group[0],
+                kind="override",
+                blocking=not (break_declared and documented),
+                detail=detail,
+            )
+        )
     return findings
+
+
+#: The classes whose methods the override check covers (FND-6011), relative
+#: to the repo root.
+OVERRIDE_CONFIG_PATH = Path(".github/scripts/override_surface.json")
+DEFAULT_OVERRIDE_CONFIG = Path(__file__).resolve().parent / OVERRIDE_CONFIG_PATH.name
+
+
+def load_override_classes(path: Path) -> dict[str, str]:
+    """``{"module:Class": evidence}`` from the override config at *path*.
+
+    Raises :class:`ValueError` on a malformed file: a config the gate cannot
+    read must stop it, not shrink what it covers to nothing.
+    """
+    raw: object = json.loads(path.read_text(encoding="utf-8"))
+    classes: object = (
+        cast("dict[str, object]", raw).get("classes") if isinstance(raw, dict) else None
+    )
+    if not isinstance(classes, dict) or not classes:
+        raise ValueError(f"{path}: expected a non-empty 'classes' object")
+    typed = cast("dict[object, object]", classes)
+    result: dict[str, str] = {}
+    for name, evidence in typed.items():
+        if not isinstance(name, str):
+            raise ValueError(f"{path}: class key {name!r} is not a string")
+        module, sep, cls = name.partition(":")
+        if not (module and sep and cls and "." not in cls):
+            raise ValueError(f"{path}: {name!r} is not 'module:Class'")
+        if not isinstance(evidence, str) or not evidence.strip():
+            raise ValueError(f"{path}: {name!r} needs a non-empty evidence string")
+        result[name] = evidence
+    return result
+
+
+def verify_override_classes(classes: Iterable[str], head: Snapshot) -> None:
+    """Raise :class:`ValueError` for a listed class that HEAD does not define.
+
+    A renamed or moved class would otherwise drop out of the check silently.
+    """
+    missing = sorted(
+        name
+        for name in classes
+        if (symbol := head.symbols.get(name)) is None or symbol.kind != SymbolKind.CLASS
+    )
+    if missing:
+        raise ValueError(
+            "override_surface.json lists classes that are not classes at HEAD: "
+            + ", ".join(missing)
+            + " — update the file to the class's new path"
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -1478,13 +2079,23 @@ def render_report(
 ) -> str:
     """A human report for the job log and the step summary."""
     findings = list(findings)
+    overrides = [f for f in findings if f.kind == "override"]
+    findings = [f for f in findings if f.kind != "override"]
     blocking = [f for f in findings if f.blocking]
     undeclared = [f for f in findings if not f.blocking and f.kind == "undeclared"]
     advisory = [f for f in findings if not f.blocking and f.kind != "undeclared"]
     lines = [f"## Importable-surface check: {base_label} → {head_label}", ""]
-    if not findings:
-        lines.append("No names were removed or narrowed. :white_check_mark:")
+    if not findings and not overrides:
+        lines.append(
+            "No names were removed or narrowed, and no overridable method changed "
+            "signature. :white_check_mark:"
+        )
         return "\n".join(lines) + "\n"
+    if overrides:
+        lines += _render_overrides(overrides)
+        if not findings:
+            return "\n".join(lines) + "\n"
+        lines.append("")
     if blocking:
         lines.append(f"### {len(blocking)} blocking removal(s)")
         lines.append("")
@@ -1528,6 +2139,39 @@ def render_report(
             "release on they are not surface (`docs/standards/symbols.md`).",
         ]
     return "\n".join(lines) + "\n"
+
+
+def _render_overrides(overrides: list[Finding]) -> list[str]:
+    """The report section for override-breaking signature changes."""
+    open_ = [f for f in overrides if f.blocking]
+    title = (
+        f"### {len(open_)} blocking override break(s)"
+        if open_
+        else f"### {len(overrides)} declared override break(s)"
+    )
+    lines = [title, ""]
+    lines.extend(f.render() for f in overrides)
+    lines += [
+        "",
+        "Connector apps subclass these classes and override these methods",
+        "(`.github/scripts/override_surface.json`). An app whose override copied",
+        "the last release's signature fails pyright",
+        "(`reportIncompatibleMethodOverride`) on its next SDK bump, or diverges",
+        "at runtime under `# type: ignore[override]`. Adding an optional",
+        "keyword-only parameter counts: it breaks no caller, but every override.",
+        "",
+        "Ways forward, per `docs/standards/symbols.md`:",
+        "",
+        "1. Leave the signature alone: add a new method, or a setting on the",
+        "   class, instead of a parameter.",
+        "2. If the break is deliberate, declare it in the PR title (`feat!:` /",
+        "   `fix!:`), which cuts a major and puts a **BREAKING:** line in the",
+        "   generated CHANGELOG, AND add a `## Migration` section to the PR body",
+        "   that names each method above with its class (`BaseClient.close`, not",
+        "   `close`) and what changed (the parameter, or the new return type)",
+        "   and says how an overriding app updates its signature.",
+    ]
+    return lines
 
 
 # ---------------------------------------------------------------------------
@@ -1614,12 +2258,39 @@ def snapshot_at_ref(repo: Path, ref: str, package: str = DEFAULT_PACKAGE) -> Sna
         return build_snapshot(base_root, package)
 
 
+def _compare_with_overrides(
+    base: Snapshot, head: Snapshot, args: argparse.Namespace, commit_text: str | None
+) -> list[Finding]:
+    """:func:`compare` with the override config and the event's migration rule.
+
+    ``check`` reads the config from the repo it checks, so a tree without one
+    (a test fixture) has no override check; the SDK repo's own copy is
+    guarded by ``test_the_shipped_config_names_classes_that_exist_at_head``.
+    ``compare`` uses a config only when given one.
+    """
+    path = args.override_config
+    if path is None and getattr(args, "repo", None) is not None:
+        in_repo = Path(args.repo) / OVERRIDE_CONFIG_PATH
+        path = in_repo if in_repo.is_file() else None
+    classes: dict[str, str] = {}
+    if path is not None:
+        classes = load_override_classes(Path(path))
+        verify_override_classes(classes, head)
+    return compare(
+        base,
+        head,
+        commit_subject=commit_text,
+        override_classes=classes,
+        migration_required=args.event_name != "merge_group",
+    )
+
+
 def _cmd_check(args: argparse.Namespace) -> int:
     repo = Path(args.repo).resolve()
     base_ref = args.base_ref or latest_release_tag(repo)
     base = snapshot_at_ref(repo, base_ref, args.package)
     head = build_snapshot(repo, args.package)
-    findings = compare(base, head, commit_subject=_resolve_commit_subject(args))
+    findings = _compare_with_overrides(base, head, args, _resolve_commit_subject(args))
     report = render_report(findings, base_label=base_ref, head_label=args.head_label)
     sys.stdout.write(report)
     if args.summary_file:
@@ -1630,7 +2301,7 @@ def _cmd_check(args: argparse.Namespace) -> int:
 def _cmd_compare(args: argparse.Namespace) -> int:
     base = Snapshot.from_json(Path(args.base).read_text(encoding="utf-8"))
     head = Snapshot.from_json(Path(args.head).read_text(encoding="utf-8"))
-    findings = compare(base, head, commit_subject=args.commit_subject)
+    findings = _compare_with_overrides(base, head, args, args.commit_subject)
     report = render_report(
         findings, base_label=args.base_label, head_label=args.head_label
     )
@@ -1695,6 +2366,25 @@ def main(argv: Sequence[str] | None = None) -> int:
     )
     chk.add_argument("--summary-file", help="Also write the report here (job summary).")
     chk.set_defaults(func=_cmd_check)
+
+    for command in (cmp_, chk):
+        command.add_argument(
+            "--override-config",
+            default=None,
+            help=(
+                "JSON listing the classes whose overridable methods are checked "
+                f"(check: default <repo>/{OVERRIDE_CONFIG_PATH}; compare: none)."
+            ),
+        )
+        command.add_argument(
+            "--event-name",
+            choices=("pull_request", "merge_group", "local"),
+            default="local",
+            help=(
+                "The triggering event. In merge_group the PR body is gone, so a "
+                "declared override break needs no Migration section there."
+            ),
+        )
 
     args = parser.parse_args(argv)
     try:

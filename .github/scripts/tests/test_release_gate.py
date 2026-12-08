@@ -2,9 +2,10 @@
 
 Two duties, both on the head commit (see the module docstring):
 
-* a release PR merges only on a `success` `gate-check` status that
-  github-actions[bot] posted, and never while pinned to an unreleased SDK
-  (FND-3839, FND-3947) — unchanged since the script was vendored;
+* a release PR merges only on a `success` `gate-check` status that the fleet
+  App posted, never github-actions[bot] (FND-5707: any workflow on a PR branch
+  posts as it), and never while pinned to an unreleased SDK (FND-3839,
+  FND-3947);
 * every pull request the connector reviewer would review needs the reviewer
   App's `connector-reviewer` status to be `success` (FND-5321). One it would
   not review (its own classifier) passes without one, until it has been
@@ -54,6 +55,9 @@ REPO_ROOT = pathlib.Path(__file__).resolve().parents[3]
 SCRIPTS = REPO_ROOT / ".github" / "scripts"
 HEAD = "a" * 40
 OTHER = "b" * 40
+AUTHOR = "pr-author"
+AUTHOR_ID = 1001
+MAINTAINER_ID = 2002
 BUMP = "bump-version-main"
 ACTIONS_BOT = "github-actions[bot]"
 APP = "atlan-app-fleet[bot]"
@@ -102,12 +106,16 @@ def _facts(
     rows: list[dict[str, Any]],
     state: PRState | None = None,
     exemption: Exemption | None = None,
+    pr_author: str = AUTHOR,
+    pr_author_id: int = AUTHOR_ID,
 ) -> rg.ReviewFacts:
     return rg.review_facts(
         rows=rows,
         reviewer_login=APP,
         load_state=lambda: state,
         classify=lambda: exemption,
+        pr_author=pr_author,
+        pr_author_id=pr_author_id,
     )
 
 
@@ -156,25 +164,42 @@ def test_a_pin_fails_a_release_pr_even_with_a_passed_gate() -> None:
     assert "Unreleased SDK pin" in message and "/gate-check" in message
 
 
-def test_the_newest_gate_check_from_the_bot_wins() -> None:
+def test_the_newest_gate_check_from_the_app_wins() -> None:
     rows = [
         _row("gate-check", "success", "a-maintainer"),
-        _row("gate-check", "failure", ACTIONS_BOT),
-        _row("gate-check", "success", ACTIONS_BOT),
+        _row("gate-check", "failure", APP),
+        _row("gate-check", "success", APP),
     ]
-    row = rg.newest_status(rows, "gate-check", ACTIONS_BOT)
-    assert row is not None and row["state"] == "failure"
+    assert rg.gate_check_state(rows, APP) == "failure"
 
 
-@pytest.mark.parametrize("creator", ["a-maintainer", "renovate[bot]", APP])
+@pytest.mark.parametrize("creator", ["a-maintainer", "renovate[bot]", ACTIONS_BOT])
 def test_a_gate_check_from_anyone_else_is_not_a_verdict(creator: str) -> None:
-    """FND-3947: only the identity test-commands posts with may pass it."""
-    assert (
-        rg.newest_status(
-            [_row("gate-check", "success", creator)], "gate-check", ACTIONS_BOT
-        )
-        is None
+    """FND-3947, FND-5707: only the App test-commands posts with may pass it."""
+    assert rg.gate_check_state([_row("gate-check", "success", creator)], APP) == ""
+
+
+def test_a_github_actions_gate_check_success_fails_the_release_duty() -> None:
+    """FND-5707: github-actions[bot] is every GITHUB_TOKEN in the repo,
+    including one a workflow added on the PR's own branch holds. Its
+    `success` must not pass a release PR, nor mask the App's real verdict."""
+    forged = _row("gate-check", "success", ACTIONS_BOT)
+    green_review = rg.ReviewFacts(state="success")
+    alone = rg.decide(
+        BUMP, [], rg.gate_check_state([forged], APP), [], green_review, HEAD
     )
+    assert alone.passes is False
+    assert alone.failed == (f"Release gate: {rg.MISSING_HINT}",)
+    over_pending = rg.gate_check_state(
+        [forged, _row("gate-check", "pending", APP)], APP
+    )
+    assert over_pending == "pending"
+    assert rg.decide(BUMP, [], over_pending, [], green_review, HEAD).passes is False
+
+
+def test_the_gate_trusts_the_app_the_reviewer_duty_trusts() -> None:
+    """One App, one login: Release Gate reads both duties' statuses as it."""
+    assert bot_login() == APP
 
 
 def test_unparseable_labels_read_as_none() -> None:
@@ -190,17 +215,104 @@ def test_the_gate_reads_the_context_test_commands_writes() -> None:
 
 
 def test_the_trusted_gate_check_creator_is_the_token_test_commands_posts_with() -> None:
-    """`github.token` posts as github-actions[bot]. If test-commands ever
-    switches to an App token, every release PR blocks here until this moves."""
+    """Both `gate-check` writers (the `/gate-check` request and its verdict)
+    post with a fleet App token, which posts as the login the gate trusts. If
+    either ever posts with `github.token` again, every release PR blocks."""
     reusable = REPO_ROOT / ".github/workflows/test-commands-reusable.yaml"
-    steps = [
-        step
-        for job in yaml.safe_load(reusable.read_text())["jobs"].values()
-        for step in job.get("steps", [])
-        if "gate_check_verdict.py" in step.get("run", "")
-    ]
-    assert steps and all(s["env"]["GH_TOKEN"] == "${{ github.token }}" for s in steps)
-    assert rg.VERDICT_CREATOR == ACTIONS_BOT
+    jobs = yaml.safe_load(reusable.read_text())["jobs"]
+    app_token = "${{ steps.app-token.outputs.token }}"
+    for job, script, token_env in (
+        ("gate-check-verdict", "gate_check_verdict.py", "STATUS_TOKEN"),
+        ("command", "pr_test_command.py", "DISPATCH_TOKEN"),
+    ):
+        steps = jobs[job]["steps"]
+        mint = next(s for s in steps if s.get("id") == "app-token")
+        assert mint["uses"].startswith("actions/create-github-app-token@")
+        assert mint["with"]["app-id"] == "${{ secrets.FLEET_APP_ID }}"
+        assert mint["with"]["permission-statuses"] == "write"
+        runs = [s for s in steps if script in s.get("run", "") and "id" not in s]
+        assert runs and all(s["env"][token_env] == app_token for s in runs)
+        # GITHUB_TOKEN may read statuses, never post one.
+        assert jobs[job]["permissions"]["statuses"] == "read"
+    assert gate_check_verdict.verdict_creator() == APP
+
+
+def test_the_verdict_job_mints_nothing_without_the_app_secrets() -> None:
+    """lens F-a8cef5: a caller without the fleet App secrets still hears a
+    hand-dispatched run's completion on a bump branch. With no App there is no
+    App-posted request to settle, so the mint and the settle both skip."""
+    reusable = REPO_ROOT / ".github/workflows/test-commands-reusable.yaml"
+    job = yaml.safe_load(reusable.read_text())["jobs"]["gate-check-verdict"]
+    assert "secrets.FLEET_APP_ID != ''" in job["env"]["HAS_FLEET_APP"]
+    for step in job["steps"]:
+        if step.get("id") == "app-token" or "STATUS_TOKEN" in step.get("env", {}):
+            assert step["if"] == "env.HAS_FLEET_APP == 'true'", step["name"]
+
+
+class _CommandGitHub(GitHub):
+    """Just what `run_dispatch` reads, on a bump PR with every workflow."""
+
+    def __init__(self, rows: list[dict[str, Any]]) -> None:
+        super().__init__("atlanhq/example-app")
+        self.rows = rows
+        self.dispatched: list[str] = []
+
+    def pull(self, number: int) -> pr_test_command.PullRequest:
+        repo = self.repo
+        return pr_test_command.PullRequest(number, HEAD, BUMP, repo, repo, "open")
+
+    def behind_by(self, base_ref: str, head_sha: str) -> int:
+        return 0
+
+    def statuses(self, sha: str) -> dict[str, tuple[str, str]]:
+        newest: dict[str, tuple[str, str]] = {}
+        for row in self.rows:
+            newest.setdefault(row["context"], (row["state"], ""))
+        return newest
+
+    def status_rows(self, sha: str) -> list[dict[str, Any]]:
+        return self.rows
+
+    def runs(self, sha: str, event: str = "", workflow: str = "") -> list[Any]:
+        return []
+
+    def workflow_text(self, workflow: str, ref: str) -> str | None:
+        return "on:\n  workflow_dispatch:\n"
+
+    def app_status(
+        self, sha: str, context: str, state: str, description: str, url: str
+    ) -> None:
+        return None
+
+    def dispatch(self, workflow: str, ref: str, inputs: dict[str, str]) -> None:
+        self.dispatched.append(workflow)
+
+
+@pytest.mark.parametrize(
+    ("rows", "dispatched"),
+    [
+        # lens F-66b7b6: a PR-branch workflow's pass is not "already passed".
+        ([_row("gate-check", "success", ACTIONS_BOT)], True),
+        (
+            [
+                _row("gate-check", "success", ACTIONS_BOT),
+                _row("gate-check", "failure", APP),
+            ],
+            True,
+        ),
+        ([_row("gate-check", "success", APP)], False),
+    ],
+    ids=["forged-pass-only", "forged-pass-over-app-failure", "app-pass"],
+)
+def test_gate_check_reads_already_passed_from_the_app_only(
+    rows: list[dict[str, Any]], dispatched: bool
+) -> None:
+    github = _CommandGitHub(rows)
+    github.dispatches_as_app = True
+    request = pr_test_command.Request(True, pr_test_command.GATE_CHECK, 12)
+    plan = pr_test_command.run_dispatch(github, request, "https://example.invalid")
+    assert bool(github.dispatched) is dispatched
+    assert plan.noop is not dispatched
 
 
 # -- Unreleased SDK pin ------------------------------------------------------
@@ -357,7 +469,12 @@ def test_failure_without_a_readable_state_still_blocks() -> None:
 def test_a_waiver_for_this_head_passes_and_names_who() -> None:
     state = PRState(
         round=1,
-        waiver={"by": "a-maintainer", "reason": "accepted risk", "head": HEAD},
+        waiver={
+            "by": "a-maintainer",
+            "by_id": MAINTAINER_ID,
+            "reason": "accepted risk",
+            "head": HEAD,
+        },
         findings=[_finding("F-aaaaaa", "high")],
     )
     rows = [
@@ -366,6 +483,82 @@ def test_a_waiver_for_this_head_passes_and_names_who() -> None:
     passes, message = rg.decide_review(_facts(rows, state), HEAD)
     assert passes
     assert message == "Waived by @a-maintainer for this head: accepted risk"
+
+
+def test_the_pr_authors_own_waiver_fails_the_gate() -> None:
+    """FND-5706: an author who waives their own pull request turns the
+    reviewer's status green over an open high finding. The gate must not read
+    that as a pass: a waive needs a second person, as a dismissal does."""
+    state = PRState(
+        round=1,
+        waiver={"by": AUTHOR, "by_id": AUTHOR_ID, "reason": "ship it", "head": HEAD},
+        findings=[_finding("F-aaaaaa", "high")],
+    )
+    rows = [_row(STATUS_CONTEXT, "success", APP, f"waived by @{AUTHOR}: ship it")]
+    facts = _facts(rows, state)
+    passes, message = rg.decide_review(facts, HEAD)
+    assert not passes
+    assert f"own author @{AUTHOR}" in message and "/review waive" in message
+    outcome = rg.decide("feat/x", [], "", [], facts, HEAD)
+    assert not outcome.passes
+    # The findings the waive set aside are listed, though the status is green.
+    assert "| F-aaaaaa | high |" in rg.render_summary(outcome, facts)
+
+
+def test_a_self_waiver_under_a_login_renamed_since_still_fails() -> None:
+    """The login in a waiver is what it was then; the author's login now may
+    differ. The ids are compared, so a rename does not turn a self-waive into
+    someone else's."""
+    state = PRState(
+        round=1,
+        waiver={"by": "old-login", "by_id": AUTHOR_ID, "reason": "r", "head": HEAD},
+    )
+    rows = [_row(STATUS_CONTEXT, "success", APP, "waived by @old-login: r")]
+    passes, message = rg.decide_review(_facts(rows, state, pr_author="new-login"), HEAD)
+    assert not passes and "own author @new-login" in message
+
+
+@pytest.mark.parametrize(
+    ("waiver", "author_id"),
+    [
+        # Recorded before waivers carried an id: who waived is not verifiable.
+        ({"by": "a-maintainer", "reason": "ok", "head": HEAD}, AUTHOR_ID),
+        (
+            {"by": "a-maintainer", "by_id": "2002", "reason": "ok", "head": HEAD},
+            AUTHOR_ID,
+        ),
+        (
+            {"by": "a-maintainer", "by_id": True, "reason": "ok", "head": HEAD},
+            AUTHOR_ID,
+        ),
+        # The pull request's author could not be read.
+        (
+            {
+                "by": "a-maintainer",
+                "by_id": MAINTAINER_ID,
+                "reason": "ok",
+                "head": HEAD,
+            },
+            0,
+        ),
+    ],
+)
+def test_a_waiver_that_cannot_be_checked_fails_closed(
+    waiver: dict[str, Any], author_id: int
+) -> None:
+    state = PRState(round=1, waiver=waiver)
+    rows = [_row(STATUS_CONTEXT, "success", APP, "waived by @a-maintainer: ok")]
+    facts = _facts(rows, state, pr_author_id=author_id)
+    passes, message = rg.decide_review(facts, HEAD)
+    assert not passes and rg.UNVERIFIED_WAIVE in message
+
+
+def test_a_waived_status_without_a_waiver_in_the_state_fails_closed() -> None:
+    """The status description names a login only: with no waiver for this
+    head in the reviewer's state there is no id to check, so it does not pass."""
+    rows = [_row(STATUS_CONTEXT, "success", APP, "waived by @a-maintainer: ok")]
+    passes, message = rg.decide_review(_facts(rows), HEAD)
+    assert not passes and rg.UNVERIFIED_WAIVE in message
 
 
 def test_a_waiver_for_another_head_is_not_this_heads() -> None:
@@ -421,6 +614,8 @@ def test_the_classifier_is_not_asked_when_there_is_a_verdict() -> None:
         reviewer_login=APP,
         load_state=lambda: None,
         classify=classify,
+        pr_author=AUTHOR,
+        pr_author_id=AUTHOR_ID,
     )
     assert facts.state == "failure"
 
@@ -462,6 +657,8 @@ def _classified(**pr: Any) -> rg.ReviewFacts:
         reviewer_login=APP,
         load_state=lambda: None,
         classify=lambda: classify(**pr, cfg=ExemptConfig()),
+        pr_author=AUTHOR,
+        pr_author_id=AUTHOR_ID,
     )
 
 
@@ -546,7 +743,11 @@ def test_the_summary_lists_open_findings_and_suggestions() -> None:
 
 
 def test_a_passing_summary_lists_no_findings() -> None:
-    state = PRState(round=1, findings=[_finding("F-aaaaaa", "high")])
+    state = PRState(
+        round=1,
+        findings=[_finding("F-aaaaaa", "high")],
+        waiver={"by": "x", "by_id": MAINTAINER_ID, "reason": "y", "head": HEAD},
+    )
     rows = [_row(STATUS_CONTEXT, "success", APP, "waived by @x: y")]
     facts = _facts(rows, state)
     summary = rg.render_summary(rg.decide("feat/x", [], "", [], facts, HEAD), facts)

@@ -43,6 +43,7 @@ from pathlib import Path
 import pytest
 import regenerate_contract as mod
 import renovate_pkl_sync
+from pkl_contract_layout import UVX_RUFF
 
 
 @pytest.fixture(autouse=True)
@@ -701,7 +702,7 @@ def test_format_generated_covers_all_py(tmp_path, monkeypatch):
     formatted: list[str] = []
 
     def spy_run(cmd, *, check=False):
-        if cmd[:2] == ["uvx", "ruff"] and cmd[2] == "format":
+        if cmd[:2] == UVX_RUFF and cmd[2] == "format":
             formatted.extend(a for a in cmd[3:] if not a.startswith("-"))
         return types.SimpleNamespace(returncode=0)
 

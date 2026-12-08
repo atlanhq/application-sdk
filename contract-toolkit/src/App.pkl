@@ -308,9 +308,14 @@ atlanYamlOverrides: Mapping<String, Any> = new Mapping {}
 /// Whether to emit `atlan.yaml` in the output.
 emitAtlanYaml: Boolean = true
 
-/// @Deprecated — set `marketplaceCard = false` (app-level, or per entrypoint) to hide
-/// tiles, rather than toggling the entire block.
-/// Will be removed in the next minor version.
+/// @Deprecated — removed in 1.0.0. Delete the `emitEntrypoints = false` line: on a
+/// non-system app, or a system bundle with trigger-bearing entrypoints, the toolkit
+/// generates the `entrypoints:` block. Set `packageId` / `marketplaceCard` only to
+/// keep the tile's current ID / visibility (see "Marketplace Tiles" in
+/// `docs/reference.md`). A `type = "system"` app with no trigger-bearing entrypoint
+/// renders no block either way (see `emitsEntrypointsBlock`), so deleting the line
+/// changes nothing there. `tests/emit_entrypoints_replacement_test.pkl` pins the
+/// generated block for a single-entrypoint app.
 ///
 /// When `true` (default), all entrypoints are emitted into the `entrypoints:` block
 /// of `atlan.yaml`. When `false`, the block is suppressed entirely.

@@ -137,8 +137,8 @@ template grows a job with its own steps that it cannot parse.
 
 ## Running the script tests
 
-The `CI script tests` workflow (`.github/workflows/scripts-tests.yaml`) runs
-`pytest .github/scripts/tests` on every PR:
+The `CI script tests` workflow (`.github/workflows/scripts-tests.yaml`), called
+by `SDK Gate`, runs `pytest .github/scripts/tests` on every PR:
 
 ```bash
 uv run --frozen --extra workflows python -m pytest .github/scripts/tests -q
@@ -166,12 +166,14 @@ cross-file guards that read YAML outside `.github/scripts/` — the mask-before-
 call-site check below is one — and any `paths:` list would have to enumerate every
 file they inspect, so it would silently stop firing on exactly the edits those
 guards exist to catch. Don't add one; a sub-minute suite is cheaper than that
-failure mode. Because it concludes on every PR, both of its jobs are required
-checks on the `main` ruleset (`pytest .github/scripts/tests` and
-`pyright .github/scripts`), without the always-concluding-gate wrapper that
-path-filtered required checks need (see `sdk-gate.yaml` for that pattern).
-Renaming either job renames the required context: update the ruleset in the
-same change, or every PR waits on a check that never reports.
+failure mode. `sdk-gate.yaml` calls the workflow on every PR and merge-queue
+entry, independent of its path-based change detection, and the required
+`SDK Gate` check fails when either job (`pytest .github/scripts/tests` or
+`test module size`) fails (FND-5739). Neither job is a ruleset context of
+its own, so renaming one needs no ruleset change. The pyright-on-`.github/scripts`,
+ANN401 and `application_sdk` C901/PLR0915 baseline checks below do not run in
+this workflow: their pre-commit hooks run in the required `Pre-commit Checks`
+job (FND-5740).
 
 One guard here reads SDK source rather than YAML: `test_mutation_smoke.py`
 checks that every entry in `.github/scripts/mutation_smoke_seams.json` still
@@ -185,16 +187,16 @@ it. What the seams are and how to add one: `docs/standards/testing.md`
 ## pyright on `.github/scripts`: a baseline that only shrinks
 
 `[tool.pyright]` excludes `.github/**`, so the pre-commit pyright hook (the
-SDK-tree check below) never sees the CI scripts. The `pyright .github/scripts` job runs
-`.github/scripts/check_pyright_baseline.py`, which runs pyright over
+SDK-tree check below) never sees the CI scripts. The `pyright-scripts-baseline`
+pre-commit hook runs `.github/scripts/check_pyright_baseline.py`, which runs pyright over
 `.github/scripts` with the repo's own pyright settings (minus the exclude,
 pinned to Linux and the `requires-python` floor) and compares the result,
 per file and per rule, with `.github/scripts/pyright_baseline.json`:
 
 - **A count above the baseline fails.** Fix the new finding.
 - **A count below the baseline also fails.** You fixed something: lock it in.
-- **A baseline count above the base revision's fails.** CI passes
-  `--base-sha` (the PR's base), so raising the baseline with `--update` to make
+- **A baseline count above the base revision's fails.** CI passes the PR's
+  base (`PYRIGHT_BASELINE_BASE_SHA`, see below), so raising the baseline with `--update` to make
   room for a new finding does not get past the check. Two exceptions are handled
   explicitly: a renamed file carries its counts to the new path, and a PR that
   changes the pinned pyright version (recorded as `pyright_version` in the
@@ -301,8 +303,9 @@ baselines above:
 - **A count below the baseline also fails.** Lock the improvement in with
   `--update`.
 - **A baseline count above the base revision's fails.** The
-  `CI script tests` job passes `--base-sha`; a file renamed in the PR keeps its
-  base count. A base with no baseline file is measured on its own tree instead.
+  `Pre-commit Checks` job sets `ANN401_BASELINE_BASE_SHA` to the PR's (or merge
+  group's) base, which the check reads when `--base-sha` is not given; a file
+  renamed in the PR keeps its base count. A base with no baseline file is measured on its own tree instead.
 
 ```bash
 uv run --frozen python .github/scripts/check_ann401_baseline.py           # check
@@ -342,8 +345,9 @@ and `.github/scripts/check_complexity_baseline.py` holds the tree to it:
 - **A baseline function no longer over a limit also fails.** Lock the
   improvement in with `--update`. `--update` refuses to add a function unless
   given `--allow-increase`, and the base check below still catches that.
-- **A baseline entry the base revision lacks fails.** The `CI script tests` job
-  passes `--base-sha`. An entry matches the base's in the same file. A module
+- **A baseline entry the base revision lacks fails.** The `Pre-commit Checks`
+  job sets `COMPLEXITY_BASELINE_BASE_SHA` to the PR's (or merge group's) base,
+  which the check reads when `--base-sha` is not given. An entry matches the base's in the same file. A module
   split that moves an over-limit function unchanged passes: a base entry
   carries to another file only when its own file no longer defines a function
   of that name and the function's AST (formatting and comments aside) is
@@ -580,7 +584,8 @@ still on disk).
 
 **Release Gate requires that status** (FND-5321). A pull request merges only
 when the reviewer App's newest `connector-reviewer` status on its head is
-`success`: every finding fixed or dismissed, `/review waive` for that head, or
+`success`: every finding fixed or dismissed, `/review waive` for that head by
+someone other than the pull request's author (FND-5706), or
 `/review` answering `exempt`.
 `pending` reads "still running", `error` "re-run `/review`", `failure` names
 the open findings (the gate's job summary lists each one's id, severity, title,

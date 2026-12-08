@@ -635,6 +635,26 @@ under the required `tests / …` checks and override the PR's real results
 (FND-3839). Renaming a context or the dispatch inputs needs the old name
 accepted until every repo has resynced.
 
+## The trigger workflow slug (`EventStartedE2ETest.trigger_workflow_slug`)
+
+| | |
+|---|---|
+| **Produced by** | Local Marketplace: `workflow_slug()` in `src/deployment_orchestrator/schedule_reconciler.py`, over `sanitize_kubernetes_name()` in `src/commons/utils.py` (`atlanhq/atlan-local-marketplace-app`) |
+| **Served at** | The slug of the AE workflow that carries an entrypoint's `triggers.schedules` / `triggers.events` |
+| **Key** | `<app name>-<entrypoint name>`, lower-cased, spaces and underscores to hyphens, anything outside `[a-z0-9.-]` dropped, runs of `-` / `.` collapsed to one `-`, at most 63 characters |
+| **Read by** | the private `_trigger_workflow_slug()` in `application_sdk/testing/e2e/event_started.py`, reached through `EventStartedE2ETest.trigger_workflow_slug()`, which finds the run an event started |
+| **Pinned by** | `test_slug_matches_the_local_marketplace_rule` in `tests/unit/testing/e2e/test_event_started_e2e.py` |
+| **Also read** | the `description` Local Marketplace stamps on the workflows it creates (`_CREATE_DESCRIPTION` in the same file), copied as `_LM_RECONCILER_DESCRIPTION`. Used only to list near-matching slugs when the derived one does not resolve |
+
+This one runs the other way: the SDK reads a value another repo produces, and
+the pinning test checks only this repo's copy. If Local Marketplace changes the
+derivation, every event-started suite fails with `EventTriggerNotInstalledError`
+on a tenant where the app is installed, and the error names the managed
+workflows whose slugs are close to the derived one. A suite can pin
+`ae_workflow_slug` to carry on while the copy here is corrected. The rule is
+private so it can move to one SDK-owned place that Local Marketplace calls as
+well.
+
 ## The e2e routing key (`routeToCommonAPIServerOnTargetedRelease`)
 
 | | |

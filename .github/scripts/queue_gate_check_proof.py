@@ -15,10 +15,11 @@ It writes ``proven=true`` to ``$GITHUB_OUTPUT`` only when:
 
 * ``identical`` is ``true``: the queue tree is byte-for-byte the PR head's,
   and the head already contains the queue's base; and
-* the newest ``gate-check`` status that ``github-actions[bot]`` posted on that
-  PR head SHA is ``success``. That is the same rule the connector's Release
-  Gate applies (FND-3947): anyone with write access can post a status through
-  the API, but only the workflow token posts as github-actions[bot].
+* the newest ``gate-check`` status that the fleet App (``atlan-app-fleet[bot]``)
+  posted on that PR head SHA is ``success``. That is the same rule the
+  connector's Release Gate applies (FND-3947, FND-5707): anyone with write
+  access can post a status through the API, and any workflow a PR branch adds
+  can post as github-actions[bot], but only the App's key posts as the App.
 
 The status is read on ``pr_head``, the exact commit whose tree was compared,
 so the verdict and the tree belong to one commit.
@@ -53,7 +54,9 @@ from dataclasses import dataclass
 StatusFn = Callable[[str, str], str]
 
 GATE_CHECK_CONTEXT = "gate-check"
-VERDICT_CREATOR = "github-actions[bot]"
+#: ``connector_reviewer.github.DEFAULT_BOT_LOGIN``, spelled out because this
+#: script's checkout carries no sibling package; a test pins the two together.
+VERDICT_CREATOR = "atlan-app-fleet[bot]"
 
 #: A stalled API call must fail over to "run everything" well inside the
 #: job's five-minute limit.

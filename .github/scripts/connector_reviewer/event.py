@@ -17,8 +17,8 @@ connector-reviewer reviews only when asked — a push never spends money on its 
   lines. Never on by default: the run says when a file was left unread for size.
   On a head already reviewed it reads only the files left unread.
 - `/review dismiss F-1a2b3c [F-…] <reason>`: close findings the team decided not to
-  fix, with the reason on record. No model call. A blocking (critical/high) finding
-  cannot be dismissed by the PR's own author: someone else has to agree.
+  fix, with the reason on record. No model call. Anyone who may trigger
+  connector-reviewer may dismiss, the PR author included, at any severity.
 - `/review recheck [verify-budget] F-1a2b3c [F-…] [reason]`: re-judge open findings with repo-aware
   evidence the line review never had (does the file/symbol exist on the merge
   base, who calls it; in a workflow or action file, the GitHub API visibility
@@ -35,7 +35,8 @@ connector-reviewer reviews only when asked — a push never spends money on its 
   budget, as on a round; a re-check that runs out says so and names it.
 - `/review waive <reason>`: set the reviewer's verdict aside for the current head
   commit, with who and why on record. No model call. Anyone who may ask may
-  waive, the PR author included; the reason is required.
+  waive except the PR author (`review.waive` refuses them); the reason is
+  required.
 - Any other word after `/review` (a typo of `force`, a command that does not
   exist) gets a usage reply and starts nothing: a full review costs money, and
   a mistyped command must not buy one. `force` and `verify-budget` may come in
@@ -49,10 +50,10 @@ connector-reviewer reviews only when asked — a push never spends money on its 
 
 Who may ask
 -----------
-lens trusts a comment's `author_association`. That is a relationship, not a
-role: `MEMBER` is any member of the organisation, even one with only Read on
-this repository. Here the commenter's LIVE permission on the repository
-decides, read from the collaborator-permission API (`can_push`): Write,
+Not the comment's `author_association`. That is a relationship, not a role:
+`MEMBER` is any member of the organisation, even one with only Read on this
+repository. The commenter's LIVE permission on the repository decides (lens
+does the same, lens/event.py), read from the collaborator-permission API (`can_push`): Write,
 Maintain or Admin. `.github/scripts/pr_test_command.py` does the same for
 `/e2e` and `/gate-check`, for the same reason. A failed lookup is a refusal:
 authorisation never fails open.
@@ -76,7 +77,7 @@ import http.client
 import re
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, cast
 
 from reviewer_core.typed import EMPTY
 
@@ -98,6 +99,9 @@ class Decision:
     )  # finding ids to close, for `/review dismiss`
     dismiss_reason: str = ""
     actor: str = ""  # who asked
+    # Their numeric GitHub user id: a login can be renamed, an id cannot. Set
+    # for `/review waive`, which compares it with the PR author's (FND-5706).
+    actor_id: int = 0
     pr_author: str = ""
     verify_budget: bool = False  # `/review verify-budget`: the raised verify budget
     # `/review large-files`: read files over the per-file line limit, in parts, this run.
@@ -111,6 +115,12 @@ class Decision:
     # A refusal worth telling the commenter about (a usage error, no access).
     # False for a refusal that must stay silent: a bot, or a comment not for us.
     reply: bool = False
+
+
+def user_id(user: object) -> int:
+    """A GitHub user's numeric id, or 0 when it is not a positive int."""
+    raw = cast("dict[str, object]", user).get("id") if isinstance(user, dict) else None
+    return raw if isinstance(raw, int) and not isinstance(raw, bool) and raw > 0 else 0
 
 
 _FINDING_ID = re.compile(r"^F-[0-9a-f]{6}$")
@@ -250,6 +260,7 @@ def decide(
         number = int(issue["number"])
         comment_id = int(comment.get("id") or 0)
         actor = str((comment.get("user") or EMPTY).get("login") or "")
+        actor_id = user_id(comment.get("user"))
         pr_author = str((issue.get("user") or EMPTY).get("login") or "")
         allowed, why_not, reply = _may_ask(comment, trusted_apps, can_push)
         if not allowed:
@@ -304,6 +315,7 @@ def decide(
                 waive=True,
                 waive_reason=reason[:REASON_KEEP],
                 actor=actor,
+                actor_id=actor_id,
                 pr_author=pr_author,
                 reply=not reason,
             )

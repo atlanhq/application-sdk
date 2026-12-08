@@ -15,7 +15,6 @@ instance.
 from __future__ import annotations
 
 import asyncio
-import time
 from collections.abc import Callable
 from datetime import timedelta
 from unittest import mock
@@ -23,8 +22,7 @@ from uuid import uuid4
 
 import pytest
 from temporalio import workflow
-from temporalio.client import WorkflowQueryFailedError, WorkflowUpdateFailedError
-from temporalio.service import RPCError
+from temporalio.client import WorkflowUpdateFailedError
 from temporalio.worker import Replayer, UnsandboxedWorkflowRunner, Worker
 from temporalio.worker.workflow_sandbox import SandboxedWorkflowRunner
 from temporalio.workflow import NondeterminismError
@@ -43,6 +41,7 @@ from application_sdk.execution._temporal.app_workflow import (
 from application_sdk.execution._temporal.worker import build_interceptors
 from application_sdk.execution.sandbox import SandboxConfig
 from application_sdk.execution.settings import InterceptorSettings
+from tests.integration._query_poll import query_until
 
 pytestmark = pytest.mark.integration
 
@@ -159,8 +158,6 @@ async def test_update_interaction_mutates_run_state(
             result_type=_InteractionOutput,
         )
 
-        # Give run() a moment to enter the poll loop, then issue the update.
-        await asyncio.sleep(0.2)
         stopped = await handle.execute_update(
             "stop", _StopInput(reason="operator-request")
         )
@@ -185,7 +182,6 @@ async def test_signal_interaction_increments_state(temporal_client, task_queue) 
             task_queue=task_queue,
             result_type=_InteractionOutput,
         )
-        await asyncio.sleep(0.2)
         await handle.signal("ping")
         await handle.signal("ping")
         await handle.signal("ping")
@@ -193,9 +189,6 @@ async def test_signal_interaction_increments_state(temporal_client, task_queue) 
 
         result = await handle.result()
     assert result.signals_received == 3
-
-
-_QUERY_DEADLINE_SECONDS = 30.0
 
 
 async def test_query_interaction_returns_live_state(
@@ -215,20 +208,9 @@ async def test_query_interaction_returns_live_state(
             task_queue=task_queue,
             result_type=_InteractionOutput,
         )
-        # Polled with a deadline, not read once after a fixed delay: a query
-        # sent before the first workflow task completes can fail, and how long
-        # that takes depends on the box.
-        state = None
-        deadline = time.monotonic() + _QUERY_DEADLINE_SECONDS
-        while time.monotonic() < deadline:
-            try:
-                state = (await handle.query("get_state"))["state"]
-            except (RPCError, WorkflowQueryFailedError):
-                state = None
-            if state == "running":
-                break
-            await asyncio.sleep(0.1)
-        assert state == "running"
+        # Polled with a deadline, not read once after a fixed delay: see
+        # ``tests/integration/_query_poll.py``.
+        await query_until(handle, "get_state", lambda s: s["state"] == "running")
         await handle.execute_update("stop", _StopInput(reason="done"))
         await handle.result()
 
@@ -249,7 +231,6 @@ async def test_validator_rejects_invalid_update(temporal_client, task_queue) -> 
             task_queue=task_queue,
             result_type=_InteractionOutput,
         )
-        await asyncio.sleep(0.2)
 
         with pytest.raises(WorkflowUpdateFailedError) as exc_info:
             await handle.execute_update("stop", _StopInput(reason=""))

@@ -1,4 +1,5 @@
 import asyncio
+import sys
 import warnings
 from typing import Any, Literal, overload
 
@@ -26,6 +27,7 @@ from application_sdk.constants import (
 )
 from application_sdk.errors.http import classify_http_exception
 from application_sdk.errors.leaves import SourceUnavailableError
+from application_sdk.storage._positional import keyword_only_after
 
 __all__ = [
     "BaseClient",
@@ -33,6 +35,14 @@ __all__ = [
 
 
 logger = get_logger(__name__)
+
+#: Redirect statuses that resend the request with its method and body. httpx
+#: turns a POST answered with 301, 302 or 303 into a GET with no body, so a
+#: POST follows only these.
+_BODY_PRESERVING_REDIRECTS = frozenset({307, 308})
+
+#: Every redirect status httpx follows. A GET has no body to lose.
+_ALL_REDIRECTS = frozenset({301, 302, 303, 307, 308})
 
 
 class _SharedTransport(httpx.AsyncBaseTransport):
@@ -161,8 +171,11 @@ class BaseClient(ClientInterface):
         Example:
             >>> class MyClient(BaseClient):
             ...     async def load(self, **kwargs):
+            ...         # Credentials come as load(credentials=...), else from the constructor
+            ...         credentials = kwargs.get("credentials")
+            ...         if credentials is None:
+            ...             credentials = self.credentials
             ...         # Set up HTTP headers in load method for better modularity
-            ...         credentials = kwargs.get("credentials", {})
             ...         # Can use dict, Headers object, or list of tuples
             ...         self.http_headers = {
             ...             "Authorization": f"Bearer {credentials.get('token')}",
@@ -185,8 +198,11 @@ class BaseClient(ClientInterface):
 
             >>> class MyClient(BaseClient):
             ...     async def load(self, **kwargs):
+            ...         credentials = kwargs.get("credentials")
+            ...         if credentials is None:
+            ...             credentials = self.credentials
             ...         # Set up headers
-            ...         self.http_headers = {"Authorization": f"Bearer {kwargs.get('token')}"}
+            ...         self.http_headers = {"Authorization": f"Bearer {credentials.get('token')}"}
             ...
             ...         # Install httpx-retries: pip install httpx-retries
             ...         import httpx
@@ -308,8 +324,11 @@ class BaseClient(ClientInterface):
 
         Example:
             >>> async def load(self, **kwargs):
+            ...     credentials = kwargs.get("credentials")
+            ...     if credentials is None:
+            ...         credentials = self.credentials
             ...     # Set up headers
-            ...     self.http_headers = {"Authorization": f"Bearer {kwargs.get('token')}"}
+            ...     self.http_headers = {"Authorization": f"Bearer {credentials.get('token')}"}
             ...
             ...     # For advanced retry logic, install httpx-retries: pip install httpx-retries
             ...     import httpx
@@ -322,10 +341,19 @@ class BaseClient(ClientInterface):
             ...         transport=httpx.AsyncHTTPTransport(verify=get_ssl_context()),
             ...     )
 
+        Callers pass ``load(credentials=...)``, the one argument
+        :meth:`ClientInterface.load` names; read it as ``kwargs.get("credentials")``
+        and fall back to ``self.credentials`` (the constructor's value) only
+        when it is ``None``, so an explicit empty dict is kept. The
+        signature stays ``**kwargs`` until v4.0.0, when it becomes
+        ``load(self, credentials=None)``: narrowing it now would make every
+        override written as ``load(self, **kwargs)`` fail a type check.
+
         Args:
-            **kwargs: Additional keyword arguments, typically including credentials.
-                May also include retry configuration parameters that can be used to
-                create a custom http_retry_transport.
+            **kwargs: ``credentials`` (a dict, or ``None`` for the constructor's
+                value). Any other keyword is deprecated and will be rejected
+                from v4.0.0; pass settings inside ``credentials`` or to the
+                constructor instead.
 
         Raises:
             AbstractClientLoadError: If the subclass does not implement this method.
@@ -359,6 +387,7 @@ class BaseClient(ClientInterface):
         timeout: int = 10,
         *,
         raise_on_error: Literal[True],
+        follow_redirects: bool = False,
     ) -> httpx.Response: ...
 
     @overload
@@ -371,8 +400,10 @@ class BaseClient(ClientInterface):
         timeout: int = 10,
         *,
         raise_on_error: bool | None = None,
+        follow_redirects: bool = False,
     ) -> httpx.Response | None: ...
 
+    @keyword_only_after("url")
     async def execute_http_get_request(
         self,
         url: str,
@@ -382,6 +413,7 @@ class BaseClient(ClientInterface):
         timeout: int = 10,
         *,
         raise_on_error: bool | None = None,
+        follow_redirects: bool = False,
     ) -> httpx.Response | None:
         """
         Perform an HTTP GET request using the configured transport.
@@ -392,6 +424,18 @@ class BaseClient(ClientInterface):
         5xx, is returned as is. For status code-based retries (429, 500,
         etc.), override http_retry_transport in load(), for example with the
         httpx-retries library.
+
+        Redirects: by default a 3xx response is returned as is, the same way
+        :meth:`execute_http_post_request` returns a 301, 302 or 303. With
+        ``follow_redirects=True`` a redirect is followed only when it stays on
+        the same host (any port) and does not go from HTTPS down to
+        ``http://``. A redirect to another host, or a downgrade, is returned
+        as is and a warning is logged, so the request's headers never reach a
+        host the caller did not name, nor cross the network unencrypted when
+        the caller asked for HTTPS.
+
+        Every parameter after ``url`` becomes keyword-only in v4.0.0; passing
+        one positionally emits a ``DeprecationWarning``.
 
         Args:
             url (str): The URL to make the GET request to
@@ -406,6 +450,9 @@ class BaseClient(ClientInterface):
                 When False, every exception is logged and None is returned.
                 Leaving it unset behaves like False and emits a
                 DeprecationWarning: the default becomes True in v4.0.
+            follow_redirects (bool): Whether to follow a redirect on the same
+                host that does not downgrade HTTPS (see Redirects above). Defaults
+                to False, which returns every 3xx response to the caller.
 
         Returns:
             Optional[httpx.Response]: The HTTP response. None if the request
@@ -458,7 +505,12 @@ class BaseClient(ClientInterface):
                     headers=merged_headers,
                     params=params,
                     auth=auth if auth is not None else httpx.USE_CLIENT_DEFAULT,
+                    follow_redirects=False,
                 )
+                if follow_redirects:
+                    response = await _follow_safe_redirects(
+                        client, response, _ALL_REDIRECTS
+                    )
                 return response
             except Exception as exc:  # noqa: BLE001 — _request_failed logs with exc_info or raises typed
                 # conformance: ignore[E007] deprecated None-on-failure contract until v4.0
@@ -500,6 +552,7 @@ class BaseClient(ClientInterface):
         raise_on_error: bool | None = None,
     ) -> httpx.Response | None: ...
 
+    @keyword_only_after("url")
     async def execute_http_post_request(
         self,
         url: str,
@@ -527,6 +580,21 @@ class BaseClient(ClientInterface):
         retries (429, 500, etc.), override http_retry_transport in load(),
         for example with the httpx-retries library.
 
+        Redirects: with ``follow_redirects=True`` (the default) only a 307 or
+        308 is followed, because those resend the POST with its body. A 301,
+        302 or 303 would arrive as a GET without the body, so it is not
+        followed: the 3xx response is returned as is, the same way
+        :meth:`execute_http_get_request` returns it by default, and a warning
+        is logged. A 307 or 308 is followed only when it stays on the same
+        host (any port) and does not go from HTTPS down to ``http://``; one to
+        another host, or a downgrade, is returned as is with a warning, so the
+        body and headers never reach a host the caller did not name, nor
+        cross the network unencrypted when the caller asked for HTTPS.
+        ``follow_redirects=False`` returns every 3xx response.
+
+        Every parameter after ``url`` becomes keyword-only in v4.0.0; passing
+        one positionally emits a ``DeprecationWarning``.
+
         Args:
             url (str): The URL to make the POST request to
             data (Optional[RequestData]): Form data to send in the request body. Supports dict, list of tuples, or other httpx-compatible formats.
@@ -537,7 +605,10 @@ class BaseClient(ClientInterface):
             params (Optional[QueryParamTypes]): Query parameters to include in the request. Supports dict, list of tuples, or string.
             cookies (Optional[Dict[str, str]]): Cookies to include in the request
             auth (Optional[AuthTypes]): Authentication to use for the request. Supports BasicAuth, DigestAuth, custom auth classes, or tuples for basic auth.
-            follow_redirects (bool): Whether to follow HTTP redirects. Defaults to True.
+            follow_redirects (bool): Whether to follow a 307 or 308 redirect
+                on the same host that does not downgrade HTTPS (see
+                Redirects above). Defaults to True. A 301, 302 or 303 is never
+                followed.
             timeout (int): Request timeout in seconds. Defaults to 30.
             raise_on_error (Optional[bool]): When True, a request the source
                 did not answer (network failure, timeout, dropped connection)
@@ -598,12 +669,78 @@ class BaseClient(ClientInterface):
                     params=params,
                     cookies=cookies,
                     auth=auth if auth is not None else httpx.USE_CLIENT_DEFAULT,
-                    follow_redirects=follow_redirects,
+                    follow_redirects=False,
                 )
+                if follow_redirects:
+                    response = await _follow_safe_redirects(
+                        client, response, _BODY_PRESERVING_REDIRECTS
+                    )
                 return response
             except Exception as exc:  # noqa: BLE001 — _request_failed logs with exc_info or raises typed
                 # conformance: ignore[E007] deprecated None-on-failure contract until v4.0
                 return _request_failed("POST", url, exc, raise_on_error)
+
+
+def _redirect_refusal(source: httpx.URL, target: httpx.URL) -> str | None:
+    """Why a redirect from *source* to *target* must not be followed, or ``None``.
+
+    Allowed: any redirect on the same host (any port) that does not go from
+    HTTPS down to HTTP. httpx forwards every header but ``Authorization`` to
+    a redirect target on another host, and resends a 307 or 308 body there,
+    so a redirect to another host is refused; a downgrade would send them
+    unencrypted. A port change stays on the host the caller named, and TLS
+    still verifies that hostname.
+    """
+    if source.scheme == "https" and target.scheme != "https":
+        return "it downgrades HTTPS to HTTP"
+    if source.host != target.host:
+        return "the target is another host"
+    return None
+
+
+async def _follow_safe_redirects(
+    client: httpx.AsyncClient,
+    response: httpx.Response,
+    statuses: frozenset[int],
+) -> httpx.Response:
+    """Follow the redirects of a request sent with ``follow_redirects=False``.
+
+    A hop is followed only when its status is in *statuses* and
+    :func:`_redirect_refusal` allows its target. httpx builds
+    ``response.next_request`` as it would when following itself, so the
+    method, body and headers are what httpx would send. The first hop that is
+    not followed is returned with a warning naming why.
+
+    Raises:
+        httpx.TooManyRedirects: The chain is longer than ``client.max_redirects``,
+            as when httpx follows.
+    """
+    history: list[httpx.Response] = []
+    refusal: str | None = None
+    while (next_request := response.next_request) is not None:
+        if response.status_code not in statuses:
+            refusal = "it would resend the request as a GET without its body"
+            break
+        refusal = _redirect_refusal(response.request.url, next_request.url)
+        if refusal is not None:
+            break
+        if len(history) >= client.max_redirects:
+            raise httpx.TooManyRedirects(
+                "Exceeded maximum allowed redirects.", request=next_request
+            )
+        history.append(response)
+        response = await client.send(next_request, follow_redirects=False)
+        response.history = list(history)
+    if refusal is not None and next_request is not None:
+        logger.warning(
+            "%s to %s answered %d with a redirect to %s that was not followed: %s",
+            response.request.method,
+            _endpoint(str(response.request.url)),
+            response.status_code,
+            _endpoint(str(next_request.url)),
+            refusal,
+        )
+    return response
 
 
 def _warn_if_raise_on_error_unset(
@@ -618,8 +755,29 @@ def _warn_if_raise_on_error_unset(
             "4.0.0",
             note="it returns None when a request fails; the None default goes "
             "and raise_on_error=True becomes the default",
-            stacklevel=3,
+            stacklevel=_helper_caller_stacklevel(),
         )
+
+
+#: The file that defines ``keyword_only_after``'s wrappers.
+_POSITIONAL_WRAPPER_FILE = keyword_only_after.__code__.co_filename
+
+
+def _helper_caller_stacklevel() -> int:
+    """The ``stacklevel`` that points a warning at the HTTP helper's caller.
+
+    Counted from :func:`_warn_if_raise_on_error_unset`, the helper's caller is
+    three frames up. On Python 3.11 :func:`keyword_only_after` wraps the
+    helper in a coroutine of its own, so its frame sits between the two and is
+    skipped; otherwise the warning would name an SDK file, not the caller.
+    """
+    stacklevel = 3
+    # 0 is this function, 1 the warner, 2 the helper, 3 its caller.
+    frame = sys._getframe(3)
+    while frame is not None and frame.f_code.co_filename == _POSITIONAL_WRAPPER_FILE:
+        stacklevel += 1
+        frame = frame.f_back
+    return stacklevel
 
 
 def _endpoint(url: str) -> str:

@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 from typing import Any
 
+from lens import event as event_mod
 from lens import review as review_mod
 from lens.config import Config
 from lens.findings import PRState
@@ -322,7 +323,14 @@ def _factory(script):
 REPO = "atlanhq/application-sdk"
 
 
-def _comment(body, assoc="MEMBER", user_type="User", on_pr=True):
+def decide(event_name: str, event: dict[str, Any], repo: str, **kw: Any):
+    """`event.decide` as a person with Write on the repository meets it. The
+    authorisation tests pass their own `can_push`."""
+    kw.setdefault("can_push", lambda login: True)
+    return event_mod.decide(event_name, event, repo, **kw)
+
+
+def _comment(body, assoc="MEMBER", user_type="User", on_pr=True, login="dev"):
     issue = {"number": 7, **({"pull_request": {}} if on_pr else {})}
     return {
         "action": "created",
@@ -330,7 +338,7 @@ def _comment(body, assoc="MEMBER", user_type="User", on_pr=True):
         "comment": {
             "body": body,
             "author_association": assoc,
-            "user": {"type": user_type},
+            "user": {"type": user_type, "login": login},
         },
     }
 
@@ -367,6 +375,9 @@ class _CliGitHub:
     def __init__(self, repo):
         pass
 
+    def can_push(self, login: str) -> bool:
+        return True  # a commenter with Write; the authorisation tests stub their own
+
     def react(self, comment_id, content):
         _CliGitHub.reactions.append(content)
 
@@ -397,7 +408,7 @@ def _event_file(tmp_path: Path, body="/lens"):
             "id": 555,
             "body": body,
             "author_association": "MEMBER",
-            "user": {"type": "User"},
+            "user": {"type": "User", "login": "dev"},
         },
     }
     p = tmp_path / "event.json"

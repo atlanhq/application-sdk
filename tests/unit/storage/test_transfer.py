@@ -611,6 +611,7 @@ class TestDownloadDirectory:
         from unittest.mock import AsyncMock, patch
 
         from application_sdk.storage.errors import StorageError
+        from application_sdk.storage.ops import ObjectMeta
 
         dest = tmp_path / "dest"
         canary = tmp_path / "canary.txt"
@@ -619,7 +620,9 @@ class TestDownloadDirectory:
         with (
             patch(
                 "application_sdk.storage.batch.list_keys_with_meta",
-                new=AsyncMock(return_value=[("p/safe/../../canary.txt", 10, None)]),
+                new=AsyncMock(
+                    return_value=[ObjectMeta("p/safe/../../canary.txt", 10, None)]
+                ),
             ),
             pytest.raises(StorageError, match="Path traversal"),
         ):

@@ -49,6 +49,10 @@ _ALLOWED_ROOTS: dict[str, str] = {
         "an internal signal that makes the HTTP transport replay a 500; it "
         "never escapes"
     ),
+    "application_sdk.infrastructure._dapr.credential_vault._ConfigNotYetReadError": (
+        "an internal signal that makes the credential-config re-read ladder "
+        "retry; its give-up hook replaces it, so it never escapes"
+    ),
 }
 
 _OUT_OF_SCOPE_PACKAGE = "application_sdk.testing"

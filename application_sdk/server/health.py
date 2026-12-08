@@ -32,6 +32,7 @@ Usage::
 import asyncio
 import contextlib
 import math
+import time
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from http import HTTPStatus
@@ -57,6 +58,19 @@ logger = get_logger("health")
 def _utc_now() -> datetime:
     """Return current UTC time (timezone-aware)."""
     return datetime.now(UTC)
+
+
+def _monotonic() -> float:
+    """Return the monotonic clock, for measuring the ``/live`` windows.
+
+    Durations must not move with wall-clock steps (VM resume, NTP
+    correction): a forward step would fail ``/live`` early and a backward one
+    would keep a dead poll loop alive past its budget. The wall clock
+    (``_utc_now``) is kept only for the ISO timestamps in the probe payload.
+    A module-level wrapper so tests can patch it without patching
+    ``time.monotonic``, which the event loop also reads.
+    """
+    return time.monotonic()
 
 
 class TemporalClientProtocol(Protocol):
@@ -175,6 +189,9 @@ class WorkerHealthServer:
         self._temporal_client: TemporalClientProtocol | None = None
         self._started_at: datetime | None = None
         self._last_activity: datetime | None = None
+        # Monotonic twin of ``_last_activity``: the idle window is measured on
+        # this, the wall-clock value is only served in the payload.
+        self._last_activity_mono: float | None = None
         self._request_count: int = 0
         # Poll-loop diagnostics (ARUN-1127), served on ``/ready`` and ``/live``.
         # Two of them also gate ``/live`` (FND-4641): a sustained definitive
@@ -192,6 +209,9 @@ class WorkerHealthServer:
         # the next one. Kept at the first fatal so a crash loop that never
         # recovers cannot keep pushing the bound out.
         self._fatal_unrecovered_since: datetime | None = None
+        # Monotonic twin of ``_fatal_unrecovered_since``, which the recovery
+        # window is measured on.
+        self._fatal_unrecovered_since_mono: float | None = None
         self._max_zero_poller_readings: int = max(0, int(max_zero_poller_readings))
         self._fatal_recovery_seconds: float | None = (
             fatal_recovery_seconds
@@ -235,6 +255,7 @@ class WorkerHealthServer:
         Call this when the worker processes a task to update liveness tracking.
         """
         self._last_activity = _utc_now()
+        self._last_activity_mono = _monotonic()
 
     def record_worker_fatal(self, exc: BaseException) -> None:
         """Record that a worker poll loop died with a fatal error.
@@ -248,8 +269,9 @@ class WorkerHealthServer:
         self._last_fatal_at = now
         self._last_fatal_type = type(exc).__name__
         self._fatal_count += 1
-        if self._fatal_unrecovered_since is None:
+        if self._fatal_unrecovered_since_mono is None:
             self._fatal_unrecovered_since = now
+            self._fatal_unrecovered_since_mono = _monotonic()
 
     def record_poller_counts(self, counts: dict[str, float] | None) -> None:
         """Record sdk-core's live poller gauge, keyed by poller type.
@@ -266,6 +288,7 @@ class WorkerHealthServer:
         elif sum(counts.values()) > 0:
             self._consecutive_zero_readings = 0
             self._fatal_unrecovered_since = None
+            self._fatal_unrecovered_since_mono = None
         else:
             self._consecutive_zero_readings += 1
 
@@ -300,8 +323,8 @@ class WorkerHealthServer:
             return "Worker reports zero active pollers"
         if (
             self._fatal_recovery_seconds is not None
-            and self._fatal_unrecovered_since is not None
-            and (_utc_now() - self._fatal_unrecovered_since).total_seconds()
+            and self._fatal_unrecovered_since_mono is not None
+            and _monotonic() - self._fatal_unrecovered_since_mono
             > self._fatal_recovery_seconds
         ):
             return "Worker poll loop failed fatally and has not recovered"
@@ -412,8 +435,8 @@ class WorkerHealthServer:
                 },
             )
 
-        if self._max_idle_seconds is not None and self._last_activity is not None:
-            idle_seconds = (_utc_now() - self._last_activity).total_seconds()
+        if self._max_idle_seconds is not None and self._last_activity_mono is not None:
+            idle_seconds = _monotonic() - self._last_activity_mono
             if idle_seconds > self._max_idle_seconds:
                 return HealthStatus(
                     healthy=False,

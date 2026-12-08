@@ -1272,7 +1272,7 @@ Set `entrypoints` to serve multiple marketplace tiles from one deployment. Per-e
 | `marketplaceCard` | Boolean | `true` (`false` when `type = "system"`) | Whether the tile is shown; never changes `package_id`. Single-entrypoint: the implicit entrypoint's `marketplace_card`. Multi-entrypoint: the default for every `Entrypoint.marketplaceCard` left unset. See [Marketplace Tiles](#marketplace-tiles). |
 | `packageId` | String? | `"@atlan/{name}"` (null for a multi-entrypoint or system app) | Single-entrypoint apps only: the tile's stable ID, rendered as `package_id`; never changes visibility. Set it to keep a legacy package ID; `null` renders none. Refused on a multi-entrypoint app (use `Entrypoint.packageId`) and on a system app. See [Marketplace Tiles](#marketplace-tiles). |
 | `emitAtlanYaml` | Boolean | `true` | Emit `atlan.yaml`. |
-| `emitEntrypoints` | Boolean | `true` | **Deprecated** — set `marketplaceCard = false` to hide tiles. Emit the `entrypoints:` block. Will be removed in the next minor version. |
+| `emitEntrypoints` | Boolean | `true` | **Deprecated**, removed in 1.0.0. Emit the `entrypoints:` block. Delete the `emitEntrypoints = false` line: on a non-system app, or a system bundle with trigger-bearing entrypoints, the toolkit generates the entrypoints block; set `packageId` / `marketplaceCard` only to keep the tile's current ID / visibility (see [Marketplace Tiles](#marketplace-tiles)). A `type = "system"` app with no trigger-bearing entrypoint renders no block either way, so deleting the line changes nothing there. |
 | `emitGeneratedArtifacts` | Boolean | `true` | Re-export entrypoint contract files. |
 
 **Entrypoint class:**

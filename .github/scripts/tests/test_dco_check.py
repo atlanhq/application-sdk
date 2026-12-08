@@ -14,6 +14,8 @@ from _gh import JSON
 from _workflows import Doc, job, load_workflow, step_named, triggers
 
 REPO = "atlanhq/application-sdk"
+FORK = "outside-dev/application-sdk"
+_FORK_HEAD: dict[str, JSON] = {"repo": {"full_name": FORK}}
 CONTRIBUTOR = "outside-dev"
 MAINTAINER = "sdk-maintainer"
 
@@ -34,12 +36,15 @@ def _commit(
 
 
 def _pr(
-    association: str = "FIRST_TIME_CONTRIBUTOR", user_type: str = "User"
+    association: str = "FIRST_TIME_CONTRIBUTOR",
+    user_type: str = "User",
+    head: JSON = _FORK_HEAD,
 ) -> dict[str, JSON]:
     return {
         "number": 42,
         "author_association": association,
         "user": {"login": CONTRIBUTOR, "type": user_type},
+        "head": head,
     }
 
 
@@ -174,6 +179,38 @@ def test_outside_associations_are_checked(
 ) -> None:
     fake = FakeGh([_commit("a" * 40)])
     assert _run(monkeypatch, fake, _pr(association), tmp_path) == 1
+    assert fake.listed_commits
+
+
+# --- same-repository exemption ------------------------------------------------
+
+
+def test_same_repo_pr_passes_for_a_private_member(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, summary: Path
+) -> None:
+    # An org member whose membership is private reports CONTRIBUTOR in the
+    # payload. Their branch is in the base repo, which needs write access.
+    fake = FakeGh([_commit("a" * 40)])
+    pr = _pr("CONTRIBUTOR", head={"repo": {"full_name": REPO}})
+    assert _run(monkeypatch, fake, pr, tmp_path) == 0
+    assert not fake.calls
+    assert f"branch in {REPO}" in summary.read_text()
+
+
+@pytest.mark.parametrize(
+    "head",
+    [
+        pytest.param(_FORK_HEAD, id="fork"),
+        pytest.param({"repo": None}, id="deleted-fork"),
+        pytest.param({}, id="no-head"),
+        pytest.param({"repo": {"full_name": "atlanhq/other-repo"}}, id="other-repo"),
+    ],
+)
+def test_pr_not_from_the_base_repo_is_checked(
+    head: JSON, monkeypatch: pytest.MonkeyPatch, tmp_path: Path, summary: Path
+) -> None:
+    fake = FakeGh([_commit("a" * 40)])
+    assert _run(monkeypatch, fake, _pr("CONTRIBUTOR", head=head), tmp_path) == 1
     assert fake.listed_commits
 
 
@@ -312,12 +349,18 @@ def test_non_pull_request_event_fails(
 
 
 def test_workflow_uses_pull_request_not_target_and_read_only_token() -> None:
+    # Called only by sdk-gate.yaml (FND-5739), so the events are the gate's.
     workflow = load_workflow("dco.yaml")
-    events = triggers(workflow)
+    assert list(triggers(workflow)) == ["workflow_call"]
+    assert set(workflow["permissions"].values()) == {"read"}
+    gate = load_workflow("sdk-gate.yaml")
+    events = triggers(gate)
     assert "pull_request" in events
     assert "merge_group" in events
     assert "pull_request_target" not in events
-    assert set(workflow["permissions"].values()) == {"read"}
+    caller = job(gate, "dco")
+    assert caller["uses"] == "./.github/workflows/dco.yaml"
+    assert set(caller["permissions"].values()) == {"read"}
 
 
 def _dco_job() -> Doc:
@@ -337,6 +380,10 @@ def test_workflow_exempt_associations_match_the_script() -> None:
     assert listed is not None, condition
     assert frozenset(json.loads(listed.group(1))) == mod.EXEMPT_ASSOCIATIONS
     assert "github.event.pull_request.user.type != 'Bot'" in condition
+    assert (
+        "github.event.pull_request.head.repo.full_name != github.repository"
+        in condition
+    )
     assert "github.event_name == 'pull_request'" in condition
 
 
@@ -348,3 +395,14 @@ def test_workflow_gates_checkout_and_script_on_the_same_condition() -> None:
     passing = step_named(dco, "Pass exempt author or merge queue")
     assert passing["if"] == "env.CHECK_COMMITS != 'true'"
     assert "dco_check.py" not in passing["run"]
+
+
+def test_workflow_pass_step_names_the_head_repo() -> None:
+    # A same-repo PR passes in this step, not the script, so the step's own
+    # summary must show the head repo that exempted it.
+    passing = step_named(_dco_job(), "Pass exempt author or merge queue")
+    assert (
+        passing["env"]["HEAD_REPO"]
+        == "${{ github.event.pull_request.head.repo.full_name }}"
+    )
+    assert "${HEAD_REPO}" in passing["run"]

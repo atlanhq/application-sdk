@@ -10,7 +10,6 @@ If any of these break, the cookbook is wrong and must be updated in lockstep.
 
 from __future__ import annotations
 
-import asyncio
 from datetime import timedelta
 from uuid import uuid4
 
@@ -29,6 +28,7 @@ from application_sdk.execution._temporal.app_workflow import (
     generate_workflow_class,
 )
 from application_sdk.execution.sandbox import SandboxConfig
+from tests.integration._query_poll import query_until
 
 pytestmark = pytest.mark.integration
 
@@ -123,7 +123,6 @@ async def test_cookbook_pause_resume_cycle(temporal_client, task_queue) -> None:
             task_queue=task_queue,
             result_type=_ExtractOutput,
         )
-        await asyncio.sleep(0.2)
         assert (
             await handle.execute_update("pause", _ReasonInput(reason="maintenance"))
         )["message"] == "paused: maintenance"
@@ -153,7 +152,6 @@ async def test_cookbook_graceful_cancel_short_circuits_run(
             task_queue=task_queue,
             result_type=_ExtractOutput,
         )
-        await asyncio.sleep(0.2)
         msg = await handle.execute_update(
             "graceful_cancel", _ReasonInput(reason="user-request")
         )
@@ -218,8 +216,11 @@ async def test_cookbook_progress_query_returns_live_state(
             task_queue=task_queue,
             result_type=_ExtractOutput,
         )
-        await asyncio.sleep(0.2)
-        mid_run = await handle.query("progress")
+        # ``tables_total`` is set by run(), so a query answered before run()
+        # starts still shows the default; wait for run's value.
+        mid_run = await query_until(
+            handle, "progress", lambda p: p["tables_total"] == 7
+        )
         assert mid_run["tables_done"] == 0
         assert mid_run["tables_total"] == 7
         await handle.signal("go")
@@ -286,8 +287,6 @@ async def test_cookbook_rate_limit_validator_rejects_out_of_range(
             task_queue=task_queue,
             result_type=_ExtractOutput,
         )
-        await asyncio.sleep(0.2)
-
         with pytest.raises(WorkflowUpdateFailedError) as exc_info:
             await handle.execute_update("set_rate_limit", _RateLimitInput(rps=99_999))
         assert "rps must be in" in str(exc_info.value.cause)
@@ -354,7 +353,6 @@ async def test_cookbook_external_update_advances_watermark(
             task_queue=task_queue,
             result_type=_ExtractOutput,
         )
-        await asyncio.sleep(0.2)
         result_update = await handle.execute_update(
             "new_data_available", _WatermarkInput(new_watermark="2026-05-21T08:00:00Z")
         )
@@ -415,8 +413,9 @@ async def test_cookbook_checkpoint_query_returns_position(
             task_queue=task_queue,
             result_type=_ExtractOutput,
         )
-        await asyncio.sleep(0.2)
-        checkpoint = await handle.query("get_checkpoint")
+        checkpoint = await query_until(
+            handle, "get_checkpoint", lambda c: c["partition"] is not None
+        )
         assert checkpoint["partition"] == "shard-7"
         assert checkpoint["offset"] == 1842394
         await handle.signal("finish")

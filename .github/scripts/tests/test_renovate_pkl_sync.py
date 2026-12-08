@@ -25,6 +25,7 @@ from pathlib import Path
 
 import pytest
 import renovate_pkl_sync as mod
+from pkl_contract_layout import UVX_RUFF
 
 STALE_MANIFEST = '{"app_name": "{app_name}"}\n'
 FRESH_MANIFEST = '{"app_name": "metabase"}\n'
@@ -789,7 +790,7 @@ def test_format_generated_covers_all_py_not_just_input(tmp_path, monkeypatch):
     formatted: list[str] = []
 
     def spy_run(cmd, *, check=False):
-        if cmd[:2] == ["uvx", "ruff"] and cmd[2] == "format":
+        if cmd[:2] == UVX_RUFF and cmd[2] == "format":
             formatted.extend(a for a in cmd[3:] if not a.startswith("-"))
         return types.SimpleNamespace(returncode=0)
 
@@ -822,7 +823,7 @@ def test_format_generated_check_defers_to_consumer_ruff_config(tmp_path, monkeyp
     check_calls: list[list[str]] = []
 
     def spy_run(cmd, *, check=False):
-        if cmd[:2] == ["uvx", "ruff"] and cmd[2] == "check":
+        if cmd[:2] == UVX_RUFF and cmd[2] == "check":
             check_calls.append(cmd)
         return types.SimpleNamespace(returncode=0)
 
@@ -850,7 +851,7 @@ def test_format_generated_lints_real_path_not_temp_dir(tmp_path, monkeypatch):
     check_calls: list[list[str]] = []
 
     def spy_run(cmd, *, check=False):
-        if cmd[:2] == ["uvx", "ruff"] and cmd[2] == "check":
+        if cmd[:2] == UVX_RUFF and cmd[2] == "check":
             check_calls.append(cmd)
         return types.SimpleNamespace(returncode=0)
 
@@ -878,7 +879,7 @@ def test_format_generated_passes_force_exclude(tmp_path, monkeypatch):
     calls: list[list[str]] = []
 
     def spy_run(cmd, *, check=False):
-        if cmd[:2] == ["uvx", "ruff"]:
+        if cmd[:2] == UVX_RUFF:
             calls.append(cmd)
         return types.SimpleNamespace(returncode=0)
 

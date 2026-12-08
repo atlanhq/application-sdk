@@ -75,7 +75,7 @@ if TYPE_CHECKING:
     from obstore.store import ObjectStore
 
     from application_sdk.storage.batch import DataObject
-    from application_sdk.storage.ops import BoundStore
+    from application_sdk.storage.ops import BoundStore, ObjectMeta
 
 from application_sdk.contracts.types import StorageTier
 from application_sdk.errors._legacy_codes import STORAGE_HANDOFF_INCOMPLETE
@@ -1014,7 +1014,7 @@ async def materialize_file_reference(
     # to carry one.
     local = Path(ref.local_path) if ref.local_path is not None else None
 
-    if remote_meta is None or remote_meta[0] == 0:
+    if remote_meta is None or remote_meta.size == 0:
         # Nothing under the prefix, and at the exact key either no object at all
         # or only a marker's zero bytes. A ref whose ``local_path`` is a
         # directory is a directory-backed ref over an empty prefix — exactly the shape ``download()`` hands back for a prefix with
@@ -1234,7 +1234,7 @@ async def _materialize_single_file(
     ref: FileReference,
     local_dir: str | None,
     *,
-    remote_meta: tuple[int, str | None] | None = None,
+    remote_meta: ObjectMeta | None = None,
     reuse: _Reuse = _Reuse.VERIFIED,
 ) -> tuple[FileReference, int]:
     """Materialise one durable single-file ref (see ``materialize_file_reference``).
@@ -1247,7 +1247,7 @@ async def _materialize_single_file(
     duplicate download.
 
     Args:
-        remote_meta: The ``(size, etag)`` HEAD on ``ref.storage_path`` that the
+        remote_meta: The :class:`ObjectMeta` HEAD on ``ref.storage_path`` that the
             dispatcher already made to route here, handed down so the same
             round trip is not made twice. ``None`` means "not supplied" and the
             HEAD is made below — the dispatcher never passes ``None``, because
@@ -1336,7 +1336,8 @@ async def _materialize_single_file(
         remote_meta = await _get_file_meta_confirmed(
             ref.storage_path, store, normalize=False
         )
-    remote_size, remote_etag = remote_meta if remote_meta is not None else (None, None)
+    remote_size = remote_meta.size if remote_meta is not None else None
+    remote_etag = remote_meta.etag if remote_meta is not None else None
     if remote_size is None:
         raise StorageNotFoundError(
             f"FileReference path '{ref.storage_path}' resolved to no "

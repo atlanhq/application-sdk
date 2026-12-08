@@ -589,7 +589,7 @@ class TestConfirmedHeadMiss:
             assert await _exists_confirmed("a/b/data.json", store, normalize=False)
 
         assert meta is not None
-        assert meta[0] == 10
+        assert meta.size == 10
 
     async def test_real_miss_stays_a_miss(self, store) -> None:
         await _put("a/b/other.json", b"{}", store, normalize=False)
@@ -615,7 +615,7 @@ class TestConfirmedHeadMiss:
             meta = await _get_file_meta_confirmed("a/dir", store, normalize=False)
 
         assert meta is not None
-        assert meta[0] == 0
+        assert meta.size == 0
 
     async def test_root_level_key_is_confirmed_under_the_bucket_root(
         self, store
