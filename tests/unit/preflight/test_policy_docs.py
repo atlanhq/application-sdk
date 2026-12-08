@@ -45,12 +45,53 @@ def test_documents_are_in_sync() -> None:
     )
 
 
-@pytest.mark.parametrize("relative", _policy_docs.DOCUMENTS)
-def test_each_document_carries_known_fragments(relative: str) -> None:
-    names = _policy_docs.fragment_names((_ROOT / relative).read_text("utf-8"))
-    assert names, f"{relative} is listed but has no gate-policy marker"
-    unknown = sorted(set(names) - set(_policy_docs.FRAGMENTS))
-    assert not unknown, unknown
+@pytest.mark.parametrize("relative", list(_policy_docs.DOCUMENTS))
+def test_each_document_marks_its_pinned_fragments(relative: str) -> None:
+    text = (_ROOT / relative).read_text("utf-8")
+    expected = _policy_docs.DOCUMENTS[relative]
+    assert expected, f"{relative} is listed but pins no fragment"
+    assert _policy_docs.marker_problems(text, expected) == []
+
+
+_APPS = "docs/concepts/apps.md"
+_RETRIED_PAIR = "<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->"
+
+
+@pytest.mark.parametrize(
+    ("damage", "replacement", "problem"),
+    [
+        ("deleted pair", "`RATE_LIMITED`, `SOURCE_UNAVAILABLE`", "expected"),
+        (
+            "mistyped opening",
+            "<!-- gate-policy: retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->",
+            "closing gate-policy marker has no opening",
+        ),
+        (
+            "lost closing",
+            "<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`",
+            "malformed or unclosed",
+        ),
+    ],
+)
+def test_a_damaged_marker_makes_the_document_stale(
+    damage: str, replacement: str, problem: str, tmp_path: Path
+) -> None:
+    """One lost or broken marker pair in a document that keeps its others
+    must not let that copy fall out of the sync check."""
+    text = (_ROOT / _APPS).read_text("utf-8")
+    assert _RETRIED_PAIR in text
+    damaged = text.replace(_RETRIED_PAIR, replacement, 1)
+    problems = _policy_docs.marker_problems(damaged, _policy_docs.DOCUMENTS[_APPS])
+    assert any(problem in p for p in problems), (damage, problems)
+    for relative in _policy_docs.DOCUMENTS:
+        target = tmp_path / relative
+        target.parent.mkdir(parents=True, exist_ok=True)
+        source = damaged if relative == _APPS else (_ROOT / relative).read_text("utf-8")
+        target.write_text(source, "utf-8")
+    stale = _policy_docs.stale_documents(tmp_path)
+    assert len(stale) == 1 and stale[0].startswith(_APPS), stale
+    assert _policy_docs.main(["--root", str(tmp_path)]) == 1
+    assert (tmp_path / _APPS).read_text("utf-8") == damaged
 
 
 def test_no_unlisted_document_carries_a_marker() -> None:
@@ -174,6 +215,34 @@ CLAIMS = (
 )
 
 
+#: What ends a clause in normalised prose: a full stop, semicolon or colon
+#: followed by a space. A version number or ``e.g.`` has no space after its dot.
+_CLAUSE_END = re.compile(r"[.;:](?= )")
+
+
+def _clause_around(text: str, phrase: str) -> str:
+    """The clause of ``text`` holding ``phrase``, bounded by :data:`_CLAUSE_END`."""
+    start = text.index(phrase)
+    end = start + len(phrase)
+    before = [m.end() for m in _CLAUSE_END.finditer(text, 0, start)]
+    after = _CLAUSE_END.search(text, end)
+    return text[before[-1] if before else 0 : after.start() if after else len(text)]
+
+
+def test_an_appended_category_breaks_an_exact_claim() -> None:
+    statement = (
+        "A hard gate retries SOURCE_UNAVAILABLE and RATE_LIMITED and blocks only if "
+        "they persist to its final attempt, and NOT_FOUND too; it never blocks on TIMEOUT."
+    )
+    phrase = (
+        "gate retries SOURCE_UNAVAILABLE and RATE_LIMITED and blocks only if they "
+        "persist to its final attempt"
+    )
+    clause = _clause_around(statement, phrase)
+    assert "NOT_FOUND" in clause
+    assert "TIMEOUT" not in clause
+
+
 def _normalised(text: str) -> str:
     return " ".join(w for w in text.replace("`", "").split() if w != "#:")
 
@@ -189,8 +258,12 @@ def test_prose_claim_holds(claim: Claim) -> None:
     named = frozenset(FailureCategory(m) for m in _CATEGORY.findall(phrase))
     assert named, f"claim names no category: {phrase!r}"
     if claim.exact:
-        assert named == claim.fate, (
-            f"{claim.path} says {phrase!r}, but the policy set is "
+        # The whole clause, not just the quoted phrase: a category appended to
+        # the same statement ("... and NOT_FOUND") would otherwise go unchecked.
+        clause = _clause_around(text, phrase)
+        in_clause = frozenset(FailureCategory(m) for m in _CATEGORY.findall(clause))
+        assert in_clause == claim.fate, (
+            f"{claim.path} says {clause!r}, but the policy set is "
             f"{sorted(c.value for c in claim.fate)}"
         )
     else:

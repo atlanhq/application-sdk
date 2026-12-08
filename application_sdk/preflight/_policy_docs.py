@@ -26,13 +26,48 @@ from pathlib import Path
 from application_sdk.errors.categories import FailureCategory
 from application_sdk.preflight import policy
 
-#: Repo-relative paths of the documents that carry generated fragments.
-DOCUMENTS: tuple[str, ...] = (
-    "docs/concepts/apps.md",
-    "docs/concepts/handlers.md",
-    "docs/standards/cross-repo-contracts.md",
-    "docs/standards/preflight-conformance-spec.md",
-)
+#: Repo-relative paths of the documents that carry generated fragments, each
+#: with the fragment names it marks, in order. Pinned so that deleting or
+#: mistyping one marker pair, which would leave that copy hand-written and
+#: free to drift, fails :func:`marker_problems` instead of passing silently.
+DOCUMENTS: dict[str, tuple[str, ...]] = {
+    "docs/concepts/apps.md": (
+        "blocking",
+        "never-blocking",
+        "retried",
+        "deterministic-blocking",
+        "retried",
+        "table",
+        "retried",
+        "retried",
+        "deprecated-fail-open",
+        "removed-in",
+        "retried",
+        "removed-in",
+        "removed-in",
+        "warmup-terminal",
+    ),
+    "docs/concepts/handlers.md": (
+        "deterministic-blocking",
+        "retried",
+        "warmup-terminal",
+    ),
+    "docs/standards/cross-repo-contracts.md": (
+        "deterministic-blocking",
+        "retried",
+        "retried",
+    ),
+    "docs/standards/preflight-conformance-spec.md": (
+        "deterministic-blocking",
+        "retried",
+        "retried",
+        "warmup-terminal",
+        "warmup-terminal",
+    ),
+}
+
+_OPEN_TOKEN = "<!-- gate-policy:"
+_CLOSE_TOKEN = "<!-- /gate-policy -->"
 
 _MARKER = re.compile(
     r"<!-- gate-policy:(?P<name>[a-z-]+) -->(?P<body>.*?)<!-- /gate-policy -->",
@@ -134,12 +169,37 @@ def fragment_names(text: str) -> list[str]:
     return [m.group("name") for m in _MARKER.finditer(text)]
 
 
+def marker_problems(text: str, expected: tuple[str, ...]) -> list[str]:
+    """What is wrong with ``text``'s markers, or ``[]`` when they are sound.
+
+    Every opening and closing token must belong to a well-formed pair naming a
+    known fragment, and the pairs must name ``expected``, in order. Otherwise a
+    copy whose marker was lost would be skipped by :func:`sync` and never
+    regenerated.
+    """
+    problems = []
+    names = fragment_names(text)
+    if text.count(_OPEN_TOKEN) != len(names):
+        problems.append("an opening gate-policy marker is malformed or unclosed")
+    if text.count(_CLOSE_TOKEN) != len(names):
+        problems.append("a closing gate-policy marker has no opening marker")
+    unknown = sorted(set(names) - set(FRAGMENTS))
+    if unknown:
+        problems.append(f"unknown fragments {unknown}")
+    if tuple(names) != expected:
+        problems.append(f"marks {names}, expected {list(expected)}")
+    return problems
+
+
 def stale_documents(root: Path) -> list[str]:
-    """Repo-relative paths in :data:`DOCUMENTS` whose fragments are out of date."""
+    """Paths in :data:`DOCUMENTS` whose markers are unsound or fragments out of date."""
     stale = []
-    for relative in DOCUMENTS:
+    for relative, expected in DOCUMENTS.items():
         text = (root / relative).read_text(encoding="utf-8")
-        if sync(text) != text:
+        problems = marker_problems(text, expected)
+        if problems:
+            stale.append(f"{relative} ({'; '.join(problems)})")
+        elif sync(text) != text:
             stale.append(relative)
     return stale
 
@@ -158,14 +218,21 @@ def main(argv: list[str] | None = None) -> int:
         for relative in stale:
             sys.stderr.write(f"stale gate-policy fragments: {relative}\n")
         return 1 if stale else 0
-    for relative in DOCUMENTS:
+    failed = False
+    for relative, expected in DOCUMENTS.items():
         path = args.root / relative
         text = path.read_text(encoding="utf-8")
+        problems = marker_problems(text, expected)
+        if problems:
+            # Regenerating around a lost marker would hide it; fix it by hand.
+            sys.stderr.write(f"{relative}: {'; '.join(problems)}\n")
+            failed = True
+            continue
         synced = sync(text)
         if synced != text:
             path.write_text(synced, encoding="utf-8")
             sys.stdout.write(f"updated {relative}\n")
-    return 0
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":
