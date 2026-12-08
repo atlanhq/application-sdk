@@ -8,3 +8,7 @@ attribution and the documentation tables all read it.
 Nothing here imports Temporal, storage or worker code, so the api distribution
 can import it.
 """
+
+from application_sdk.preflight import policy
+
+__all__ = ["policy"]

@@ -34,7 +34,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 155 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
-| `application_sdk.preflight` | _(no description)_ | 11 |
+| `application_sdk.preflight` | _(no description)_ | 12 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
@@ -9519,6 +9519,12 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Import:** `from application_sdk.preflight.policy import describe`
 - **Signature:** `describe() -> Mapping[FailureCategory, CategoryPolicy]`
 - **Summary:** Return the gate's behaviour for every category, in declaration order.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `policy`
+
+- **Import:** `from application_sdk.preflight import policy`
+- **Summary:** The preflight gate's category policy: which failures block a run, as data.
 - **Defined in:** `application_sdk/preflight/policy.py`
 
 ### Constants and Enums
