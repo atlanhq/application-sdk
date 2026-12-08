@@ -5,7 +5,7 @@
 
 # Preflight-Gate Rules (F-series)
 
-**18 rules** · Checker: `suite.checks.preflight` (cross-file AST over the preflight handler, its helpers and the entrypoint contracts; F015 also reads deployment manifests, and F016 reads the scenario registrations under `tests/unit/`). No rule executes tests: F016 checks the scenario matrix is defined, and the test gate checks it passes.
+**19 rules** · Checker: `suite.checks.preflight` (cross-file AST over the preflight handler, its helpers and the entrypoint contracts; F015 also reads deployment manifests, and F016 reads the scenario registrations under `tests/unit/`). No rule executes tests: F016 checks the scenario matrix is defined, and the test gate checks it passes.
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -44,6 +44,7 @@ never reused.
 | [F016](#f016) | `PreflightBehaviorContract` | `warn` | `app` | `preflight-gate` | — | 0.27.0 |
 | [F019](#f019) | `PreflightAnalysisCoverage` | `warn` | `app` | `preflight-gate` | — | 0.27.0 |
 | [F020](#f020) | `RetiredPreflightSuppression` | `warn` | `app` | `preflight-gate` | — | 0.32.0 |
+| [F021](#f021) | `HardGateNonBlockingVerdict` | `warn` | `app` | `preflight-gate` | — | 0.66.0 |
 
 ---
 
@@ -628,5 +629,54 @@ if the finding it covered is gone or its rule was retired.
 
 [Investigation, remediation and verification
 guide](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/docs/preflight-guide.md#f020).
+
+---
+
+## F021 — `HardGateNonBlockingVerdict` {#f021}
+
+**Tier:** `warn` · **Scope:** `app` · **Category:** `preflight-gate` · **Autofixable:** — · **Since:** 0.66.0
+
+> A hard-mode app types a failed preflight check in a category the hard gate never blocks on
+
+**Rationale:** Customer impact: a hard gate is the app's promise that a run against a source it cannot
+use is stopped before extraction. A check typed in a category the gate never blocks on
+breaks that promise silently: the run proceeds, fails later on the same fault, and the
+only trace is a would_block row nobody reads before release.
+
+### What correct looks like
+
+- **Compliant example:** atlan-mysql-app app/handler.py — every failed check in `_run_preflight_probes` carries a
+  leaf the hard gate blocks on: `PreflightAuthError` (an AuthError subclass) for a
+  rejected login. A hard-mode app that types a failed check as `AppTimeoutError` has a
+  gate that records would_block on it and never blocks.
+- **Migrate with:** [`docs/preflight-guide.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/docs/preflight-guide.md)
+
+In an app that declares `preflight_gate_mode = "hard"` (or `PreflightGateMode.HARD`),
+flags a failed `PreflightCheck(error=...)`, or a `PreflightOutput` that is not READY
+with an aggregate `error=`, whose typed error is in a category a hard gate proceeds on:
+anything outside the SDK's blocking policy
+(`application_sdk.preflight.policy.BLOCKING`), such as TIMEOUT, DEPENDENCY_UNAVAILABLE,
+RESOURCE_EXHAUSTED, CANCELLED, ALREADY_EXISTS, DATA_INTEGRITY or UNIMPLEMENTED. When
+that failure is the verdict's attributed one, the hard gate lets the run proceed and
+records only `would_block`, so the app's hard posture never blocks on it. The error
+resolves from `X(...)`, `X(...).to_failure_details()` or
+`FailureDetails(category=FailureCategory.X, ...)`, with `X` an SDK leaf or an app class
+deriving from one; an error the analysis cannot resolve is not flagged.
+
+INTERNAL is exempt. A NOT_READY carrying `InternalError` comes from the "classify, else
+fall back to `InternalError`" pattern: an unclassified failure is the app's bug, not the
+customer's, so proceeding is the intended outcome. Classify the failure if it should
+block.
+
+Remediation: when the signal is deterministic and the customer can act on it, raise a
+leaf in a blocking category (AuthError, AppPermissionDeniedError, InvalidInputError,
+PreconditionError, NotFoundError; SourceUnavailableError and RateLimitedError block on
+the gate's final attempt). Otherwise accept that the gate warns and proceeds, and
+suppress the line with a justification saying so. At runtime the gate logs one warning
+per app and entrypoint when a hard gate proceeds on a NOT_READY verdict because of its
+category.
+
+[Investigation, remediation and verification
+guide](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/docs/preflight-guide.md#f021).
 
 ---
