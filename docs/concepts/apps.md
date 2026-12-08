@@ -610,6 +610,15 @@ generated from it (`uv run python -m application_sdk.preflight._policy_docs`), a
 fails when it is stale. It covers an attributed failure, whether returned or raised; the outcome
 table after it covers the gate's other exits.
 
+Both tables are one decision: `policy.gate_action(verdict, posture, attempt)`, a pure function that
+returns `BLOCK`, `PROCEED` or `DEFER` (the `PreflightNoVerdict` retry) and the row that decided
+(`GateReason`). Its rows include the exits that never read a category: an unidentifiable connection
+and a second published workflow block in every posture, the gate's own plumbing and the deprecated
+fail-open raise always proceed, a warmup that is `UNAVAILABLE` or reaches its ceiling follows
+`preflight_warmup_mode` alone, and a failed storage probe retries until the final attempt. It decides
+only whether a started run goes on: the verdict still comes from the handler, and `/check` never
+calls it.
+
 <!-- gate-policy:table -->
 | Category | soft | hard, earlier attempt | hard, final attempt | raised from `warmup` |
 | -- | -- | -- | -- | -- |

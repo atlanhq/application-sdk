@@ -66,13 +66,8 @@ GATE_BLOCKING_CATEGORIES: frozenset[FailureCategory] = _policy.BLOCKING
 GATE_RETRIED_CATEGORIES: frozenset[FailureCategory] = _policy.RETRIED
 
 # The order :func:`_primary_failure` ranks failed checks' errors in when the
-# verdict has no aggregate: deterministic blocks, then retried blocks, then the
-# rest.
-_PRIMARY_CHECK_RANKS: tuple[frozenset[FailureCategory], ...] = (
-    _policy.DETERMINISTIC_BLOCKING,
-    _policy.RETRIED,
-    frozenset(FailureCategory),
-)
+# verdict has no aggregate: the gate's policy (``ATTRIBUTION_RANKS``).
+_PRIMARY_CHECK_RANKS: tuple[frozenset[FailureCategory], ...] = _policy.ATTRIBUTION_RANKS
 
 
 # Who must act, stamped on the outcome row (FND-901). Same key and values the log
