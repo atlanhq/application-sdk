@@ -1749,7 +1749,7 @@
     {
       "kind": "constant",
       "marker_via": "module-getattr",
-      "message": "GATE_BLOCKING_CATEGORIES is deprecated; use application_sdk.handler._preflight_outcome.GATE_BLOCKING_CATEGORIES instead \u2014 its home since FND-3280. Will be removed in v3.65.0.",
+      "message": "GATE_BLOCKING_CATEGORIES is deprecated; use application_sdk.preflight.policy.BLOCKING instead \u2014 the gate's published category policy (FND-4100). Will be removed in v3.65.0.",
       "migration_target": true,
       "module": "application_sdk.execution._temporal.preflight_gate",
       "removal_version": "3.65.0",
@@ -1758,7 +1758,7 @@
     {
       "kind": "constant",
       "marker_via": "module-getattr",
-      "message": "GATE_RETRIED_CATEGORIES is deprecated; use application_sdk.handler._preflight_outcome.GATE_RETRIED_CATEGORIES instead \u2014 its home since FND-3280. Will be removed in v3.65.0.",
+      "message": "GATE_RETRIED_CATEGORIES is deprecated; use application_sdk.preflight.policy.RETRIED instead \u2014 the gate's published category policy (FND-4100). Will be removed in v3.65.0.",
       "migration_target": true,
       "module": "application_sdk.execution._temporal.preflight_gate",
       "removal_version": "3.65.0",
@@ -1857,10 +1857,10 @@
     {
       "kind": "constant",
       "marker_via": "module-getattr",
-      "message": "_attributed_check is deprecated; use application_sdk.handler._preflight_outcome._attributed_check instead \u2014 its home since FND-3280. Will be removed in v3.65.0.",
+      "message": "_attributed_check is deprecated; use application_sdk.handler._preflight_outcome._attributed_check instead \u2014 its home since FND-3280; nothing public replaces it yet. Will be removed in v4.0.0.",
       "migration_target": true,
       "module": "application_sdk.execution._temporal.preflight_gate",
-      "removal_version": "3.65.0",
+      "removal_version": "4.0.0",
       "symbol": "_attributed_check"
     },
     {
@@ -1929,10 +1929,10 @@
     {
       "kind": "constant",
       "marker_via": "module-getattr",
-      "message": "_primary_failure is deprecated; use application_sdk.handler._preflight_outcome._primary_failure instead \u2014 its home since FND-3280. Will be removed in v3.65.0.",
+      "message": "_primary_failure is deprecated; use application_sdk.handler._preflight_outcome._primary_failure instead \u2014 its home since FND-3280; nothing public replaces it yet. Will be removed in v4.0.0.",
       "migration_target": true,
       "module": "application_sdk.execution._temporal.preflight_gate",
-      "removal_version": "3.65.0",
+      "removal_version": "4.0.0",
       "symbol": "_primary_failure"
     },
     {

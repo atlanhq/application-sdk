@@ -3163,7 +3163,10 @@ _DEPRECATED_CONSTANTS: dict[str, _deprecation.DeprecatedName] = {
     # one complete notice string, not a ``(replacement, why)`` tuple: the
     # factory's ``remove_in`` below is the older aliases' 3.40.0, and a
     # self-contained notice carries its own removal version, which
-    # ``gen-deprecations`` keeps as written.
+    # ``gen-deprecations`` keeps as written. The two category sets point at
+    # their public home, ``preflight.policy``. ``_primary_failure`` and
+    # ``_attributed_check`` have no public equivalent yet (an app reads the
+    # gate's attribution through it), so they stay until v4.0.0.
     "_CLIENT_FAULT_CATEGORIES": (
         "_CLIENT_FAULT_CATEGORIES is deprecated; use "
         "application_sdk.handler._preflight_outcome._CLIENT_FAULT_CATEGORIES instead — its home since "
@@ -3206,13 +3209,13 @@ _DEPRECATED_CONSTANTS: dict[str, _deprecation.DeprecatedName] = {
     ),
     "GATE_BLOCKING_CATEGORIES": (
         "GATE_BLOCKING_CATEGORIES is deprecated; use "
-        "application_sdk.handler._preflight_outcome.GATE_BLOCKING_CATEGORIES instead — its home since "
-        "FND-3280. Will be removed in v3.65.0."
+        "application_sdk.preflight.policy.BLOCKING instead — the gate's published "
+        "category policy (FND-4100). Will be removed in v3.65.0."
     ),
     "GATE_RETRIED_CATEGORIES": (
         "GATE_RETRIED_CATEGORIES is deprecated; use "
-        "application_sdk.handler._preflight_outcome.GATE_RETRIED_CATEGORIES instead — its home since "
-        "FND-3280. Will be removed in v3.65.0."
+        "application_sdk.preflight.policy.RETRIED instead — the gate's published "
+        "category policy (FND-4100). Will be removed in v3.65.0."
     ),
     "INTERACTIVE_RAISE_OUTCOMES": (
         "INTERACTIVE_RAISE_OUTCOMES is deprecated; use "
@@ -3237,7 +3240,8 @@ _DEPRECATED_CONSTANTS: dict[str, _deprecation.DeprecatedName] = {
     "_attributed_check": (
         "_attributed_check is deprecated; use "
         "application_sdk.handler._preflight_outcome._attributed_check instead — its home since "
-        "FND-3280. Will be removed in v3.65.0."
+        "FND-3280; nothing public replaces it yet. "
+        "Will be removed in v4.0.0."
     ),
     "_check_matrix_json": (
         "_check_matrix_json is deprecated; use "
@@ -3272,7 +3276,8 @@ _DEPRECATED_CONSTANTS: dict[str, _deprecation.DeprecatedName] = {
     "_primary_failure": (
         "_primary_failure is deprecated; use "
         "application_sdk.handler._preflight_outcome._primary_failure instead — its home since "
-        "FND-3280. Will be removed in v3.65.0."
+        "FND-3280; nothing public replaces it yet. "
+        "Will be removed in v4.0.0."
     ),
     "_proceeded_failure": (
         "_proceeded_failure is deprecated; use "
@@ -3344,14 +3349,8 @@ _LAZY: dict[str, tuple[str, str]] = {
         "application_sdk.handler._preflight_outcome",
         "FAILURE_SUGGESTED_ACTION_KEY",
     ),
-    "GATE_BLOCKING_CATEGORIES": (
-        "application_sdk.handler._preflight_outcome",
-        "GATE_BLOCKING_CATEGORIES",
-    ),
-    "GATE_RETRIED_CATEGORIES": (
-        "application_sdk.handler._preflight_outcome",
-        "GATE_RETRIED_CATEGORIES",
-    ),
+    "GATE_BLOCKING_CATEGORIES": ("application_sdk.preflight.policy", "BLOCKING"),
+    "GATE_RETRIED_CATEGORIES": ("application_sdk.preflight.policy", "RETRIED"),
     "INTERACTIVE_RAISE_OUTCOMES": (
         "application_sdk.handler._preflight_outcome",
         "INTERACTIVE_RAISE_OUTCOMES",

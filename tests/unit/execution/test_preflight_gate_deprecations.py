@@ -498,6 +498,18 @@ _OUTCOME_REEXPORT_NAMES = (
     "warn_if_partial",
 )
 _OUTCOME_REEXPORT_REMOVED_IN = "3.65.0"
+# Where each notice sends a caller, when it is not the name's
+# ``handler._preflight_outcome`` home: the two category sets have a public home.
+_OUTCOME_REEXPORT_TARGETS = {
+    "GATE_BLOCKING_CATEGORIES": "application_sdk.preflight.policy.BLOCKING",
+    "GATE_RETRIED_CATEGORIES": "application_sdk.preflight.policy.RETRIED",
+}
+# Nothing public replaces these yet (an app's test reads the gate's attribution
+# through them), so they keep the v4.0.0 horizon instead of 3.65.0.
+_OUTCOME_REEXPORT_REMOVED_IN_OVERRIDES = {
+    "_attributed_check": "4.0.0",
+    "_primary_failure": "4.0.0",
+}
 
 
 class TestDeprecatedOutcomeReexports:
@@ -515,7 +527,7 @@ class TestDeprecatedOutcomeReexports:
 
     @pytest.mark.parametrize("name", _OUTCOME_REEXPORT_NAMES)
     def test_access_warns_with_target_and_its_own_removal(self, name: str) -> None:
-        """B002's two parts, and 3.65.0 rather than the older aliases' 3.40.0."""
+        """B002's two parts, and each name's own horizon, not the older aliases' 3.40.0."""
         with warnings.catch_warnings(record=True) as caught:
             warnings.simplefilter("always")
             getattr(preflight_gate, name)
@@ -523,8 +535,25 @@ class TestDeprecatedOutcomeReexports:
         assert issubclass(caught[0].category, DeprecationWarning)
         message = str(caught[0].message)
         assert message.startswith(f"{preflight_gate.__name__}.{name} is deprecated;")
-        assert f"use application_sdk.handler._preflight_outcome.{name} " in message
-        assert message.endswith(f"removed in v{_OUTCOME_REEXPORT_REMOVED_IN}.")
+        target = _OUTCOME_REEXPORT_TARGETS.get(
+            name, f"application_sdk.handler._preflight_outcome.{name}"
+        )
+        removed_in = _OUTCOME_REEXPORT_REMOVED_IN_OVERRIDES.get(
+            name, _OUTCOME_REEXPORT_REMOVED_IN
+        )
+        assert f"use {target} instead" in message
+        assert message.endswith(f"removed in v{removed_in}.")
+
+    @pytest.mark.parametrize("name", sorted(_OUTCOME_REEXPORT_TARGETS))
+    def test_the_category_sets_are_their_public_policy_sets(self, name: str) -> None:
+        """The notice's target holds the very object the alias serves."""
+        import importlib
+
+        module, _, attr = _OUTCOME_REEXPORT_TARGETS[name].rpartition(".")
+        with warnings.catch_warnings():
+            warnings.simplefilter("ignore", DeprecationWarning)
+            served = getattr(preflight_gate, name)
+        assert served is getattr(importlib.import_module(module), attr)
 
     @pytest.mark.parametrize("name", _OUTCOME_REEXPORT_NAMES)
     def test_from_import_warns_at_the_importing_line(self, name: str) -> None:
