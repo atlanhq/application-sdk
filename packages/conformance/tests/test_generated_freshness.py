@@ -536,6 +536,216 @@ def test_k004_toolkit_system_app_example_no_finding(tmp_path: Path) -> None:
 
 
 # ---------------------------------------------------------------------------
+# K004 — system sub-contracts in a bundle (FND-6015)
+# ---------------------------------------------------------------------------
+
+# A non-system bundle root with a customer-facing card entrypoint and a UI-less
+# system sub-contract — the shape a system app with a setup-form card takes.
+_MIXED_BUNDLE_APP_PKL = dedent("""\
+    amends "@app-contract-toolkit/App.pkl"
+
+    import "card.pkl" as Card
+    import "worker-job.pkl" as WorkerJob
+
+    name = "demo"
+    type = "Free-text app type"
+
+    entrypoints {
+      new Entrypoint {
+        name = "card"
+        contract = Card
+      }
+      new Entrypoint {
+        name = "worker-job"
+        contract = WorkerJob
+      }
+    }
+""")
+
+_CARD_PKL = dedent("""\
+    amends "@app-contract-toolkit/App.pkl"
+
+    name = "card"
+    uiConfig = new UiConfig {}
+""")
+
+_SYSTEM_SUB_PKL = dedent("""\
+    amends "@app-contract-toolkit/App.pkl"
+
+    name = "worker-job"
+    type = "system"
+
+    inputs {
+      ["connection_qualified_name"] = new StringField { required = true }
+    }
+""")
+
+
+def _mixed_bundle_files() -> dict[str, str]:
+    """What ``pkl eval`` emits for the mixed bundle: the system sub-contract has
+    no manifest, and its files sit under the snake_case ``worker_job/``."""
+    files = _bundle_files()
+    for rel in [r for r in files if r.startswith("app/generated/crawler/")]:
+        del files[rel]
+    files["contract/app.pkl"] = _MIXED_BUNDLE_APP_PKL
+    files["contract/card.pkl"] = _CARD_PKL
+    files["contract/worker-job.pkl"] = _SYSTEM_SUB_PKL
+    files["app/generated/card/manifest.json"] = "{}\n"
+    files["app/generated/card/_input.py"] = _BANNER + "x = 1\n"
+    files["app/generated/worker_job/_input.py"] = _BANNER + "x = 1\n"
+    files["app/generated/worker_job/__init__.py"] = ""
+    return files
+
+
+def _k004(tmp_path: Path, files: dict[str, str]) -> list:
+    return [f for f in _scan(tmp_path, files) if f.rule_id == "K004"]
+
+
+def test_k004_bundle_system_sub_contract_without_manifest_no_finding(
+    tmp_path: Path,
+) -> None:
+    """A UI-less system sub-contract emits no manifest.json — not a K004 gap.
+
+    Regression: the FND-3630 exemption covered single-entrypoint system apps
+    only, so a bundle's system entrypoint carried a finding its remedy
+    (regenerate and commit) could never clear.
+    """
+    assert _k004(tmp_path, _mixed_bundle_files()) == []
+
+
+def test_k004_bundle_non_system_entrypoint_missing_manifest_still_fires(
+    tmp_path: Path,
+) -> None:
+    files = _mixed_bundle_files()
+    del files["app/generated/card/manifest.json"]
+    findings = _k004(tmp_path, files)
+    assert len(findings) == 1
+    assert "app/generated/card/manifest.json" in findings[0].message
+
+
+def test_k004_bundle_system_sub_contract_missing_input_py_fires(
+    tmp_path: Path,
+) -> None:
+    """The exemption is manifest-only; ``_input.py`` is still required, at the
+    snake_case path App.pkl writes it to."""
+    files = _mixed_bundle_files()
+    del files["app/generated/worker_job/_input.py"]
+    findings = _k004(tmp_path, files)
+    assert len(findings) == 1
+    assert "app/generated/worker_job/_input.py" in findings[0].message
+
+
+def test_k004_bundle_system_sub_contract_with_ui_config_requires_manifest(
+    tmp_path: Path,
+) -> None:
+    """A system sub-contract with a uiConfig still emits a manifest, under the
+    entrypoint's kebab-case directory."""
+    files = _mixed_bundle_files()
+    files["contract/worker-job.pkl"] = _SYSTEM_SUB_PKL + "uiConfig = new UiConfig {}\n"
+    files["app/generated/worker-job/_input.py"] = files.pop(
+        "app/generated/worker_job/_input.py"
+    )
+    findings = _k004(tmp_path, files)
+    assert len(findings) == 1
+    assert "app/generated/worker-job/manifest.json" in findings[0].message
+
+
+def test_k004_bundle_non_system_sub_contract_requires_manifest(
+    tmp_path: Path,
+) -> None:
+    """Only ``type = "system"`` exempts: a non-system sub-contract with no
+    manifest is a real finding, whatever else it declares."""
+    files = _mixed_bundle_files()
+    files["contract/worker-job.pkl"] = _SYSTEM_SUB_PKL.replace(
+        'type = "system"', 'type = "connector"'
+    )
+    findings = _k004(tmp_path, files)
+    assert any("app/generated/worker-job/manifest.json" in f.message for f in findings)
+
+
+def test_k004_bundle_nested_system_type_in_sub_contract_does_not_exempt(
+    tmp_path: Path,
+) -> None:
+    files = _mixed_bundle_files()
+    files["contract/worker-job.pkl"] = _SYSTEM_SUB_PKL.replace(
+        'type = "system"', 'metadata {\n  type = "system"\n}'
+    )
+    findings = _k004(tmp_path, files)
+    assert any("app/generated/worker-job/manifest.json" in f.message for f in findings)
+
+
+def test_k004_bundle_unresolvable_sub_contract_fails_closed(tmp_path: Path) -> None:
+    """A sub-contract K004 cannot read is not exempted: the manifest stays required."""
+    files = _mixed_bundle_files()
+    del files["contract/worker-job.pkl"]
+    findings = _k004(tmp_path, files)
+    assert any("app/generated/worker-job/manifest.json" in f.message for f in findings)
+
+
+def test_k004_bundle_inline_sub_contract_fails_closed(tmp_path: Path) -> None:
+    files = _mixed_bundle_files()
+    files["contract/app.pkl"] = _MIXED_BUNDLE_APP_PKL.replace(
+        "contract = WorkerJob", 'contract = (WorkerJob) { name = "worker-job" }'
+    )
+    findings = _k004(tmp_path, files)
+    assert any("app/generated/worker-job/manifest.json" in f.message for f in findings)
+
+
+def test_k004_bundle_inline_import_and_bare_import_resolve(tmp_path: Path) -> None:
+    """``contract = import("…")`` and a bare ``import "…"`` (named by the file
+    stem) resolve the sub-contract as an aliased import does."""
+    files = _mixed_bundle_files()
+    files["contract/app.pkl"] = _MIXED_BUNDLE_APP_PKL.replace(
+        'import "worker-job.pkl" as WorkerJob', ""
+    ).replace("contract = WorkerJob", 'contract = import("worker-job.pkl")')
+    assert _k004(tmp_path, files) == []
+
+    files = _mixed_bundle_files()
+    files["contract/worker_job.pkl"] = files.pop("contract/worker-job.pkl")
+    files["contract/app.pkl"] = _MIXED_BUNDLE_APP_PKL.replace(
+        'import "worker-job.pkl" as WorkerJob', 'import "worker_job.pkl"'
+    ).replace("contract = WorkerJob", "contract = worker_job")
+    assert _k004(tmp_path, files) == []
+
+
+def test_k004_system_bundle_root_exempts_ui_less_entrypoints(tmp_path: Path) -> None:
+    """A ``type = "system"`` root makes every UI-less entrypoint a system one
+    (App.pkl's ``isUiLessSystemEntrypoint``), even if its sub-contract is not."""
+    files = _mixed_bundle_files()
+    files["contract/app.pkl"] = _MIXED_BUNDLE_APP_PKL.replace(
+        'type = "Free-text app type"', 'type = "system"'
+    )
+    files["contract/worker-job.pkl"] = _SYSTEM_SUB_PKL.replace('type = "system"\n', "")
+    assert _k004(tmp_path, files) == []
+
+
+def test_k004_toolkit_system_bundle_example_no_finding(tmp_path: Path) -> None:
+    """The toolkit's own generated system-bundle example satisfies K004.
+
+    Its ``usage-analysis`` entrypoint is hyphenated, so this also pins the
+    snake_case ``app/generated/usage_analysis/`` lookup.
+    """
+    example = (
+        Path(__file__).resolve().parents[3]
+        / "contract-toolkit"
+        / "examples"
+        / "system-bundle"
+    )
+    files: dict[str, str] = {}
+    for p in example.rglob("*"):
+        if not p.is_file():
+            continue
+        rel = str(p.relative_to(example))
+        # The example keeps its pkl files at its root; an app keeps them in contract/.
+        files[
+            f"contract/{rel}" if p.parent == example and p.suffix == ".pkl" else rel
+        ] = p.read_text(encoding="utf-8")
+    assert "app/generated/usage_analysis/_input.py" in files
+    assert not any(rel.endswith("manifest.json") for rel in files)
+    assert _k004(tmp_path, files) == []
+
+
+# ---------------------------------------------------------------------------
 # K005 — stripped provenance banner
 # ---------------------------------------------------------------------------
 

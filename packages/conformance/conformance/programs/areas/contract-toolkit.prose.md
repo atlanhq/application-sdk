@@ -281,7 +281,14 @@ output (`atlan.yaml`, `app/generated/manifest.json`, `app/generated/_input.py`)
 is absent.  `classification = "mechanical"`; **requires `pkl`**.
 A single-entrypoint system app (`type = "system"`) with no `uiConfig` is not
 expected to carry `manifest.json` — the toolkit never emits one for it, so the
-rule does not ask for it.  Never hand-write a `manifest.json` to clear K004.
+rule does not ask for it.  The same goes for a bundle entrypoint whose
+sub-contract has no `uiConfig` and is `type = "system"` (or whose bundle root
+is): K004 does not ask for its manifest, and expects its `_input.py` under the
+snake_case `app/generated/<entrypoint_snake>/`.  A K004 naming such an
+entrypoint's manifest means K004 could not read the sub-contract (it is inline,
+or imported from a package rather than a local file) — that is
+`classification = "judgment"`, handled by step 3, not by regenerating.
+Never hand-write a `manifest.json` to clear K004.
 
 *Procedure:*
 

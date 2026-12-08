@@ -423,7 +423,11 @@ RULES: tuple[RuleDefinition, ...] = (
             "(regenerate and commit) could not clear it.  For the same reason a "
             'single-entrypoint system app (type = "system") with no uiConfig is '
             "not required to carry manifest.json: App.pkl emits it only when "
-            "uiConfig is set, so the remedy could never produce one."
+            "uiConfig is set, so the remedy could never produce one.  The same "
+            "applies per entrypoint to a bundle's UI-less system sub-contract "
+            "(FND-6015): the rule reads the imported sub-contract for the same "
+            'type = "system" / uiConfig signals and resolves its files under '
+            "the snake_case directory App.pkl writes them to."
         ),
         short_description=(
             "contract/app.pkl exists but an expected generated artifact "
@@ -461,6 +465,20 @@ RULES: tuple[RuleDefinition, ...] = (
             "required, so a system app that was never generated still fires.  A "
             "system app that *does* declare a ``uiConfig`` emits a manifest and is "
             "checked like any other single-entrypoint app.\n"
+            "\n"
+            "**System entrypoints in a bundle (FND-6015).**  The same holds per "
+            "entrypoint.  An entrypoint whose sub-contract declares no "
+            "``uiConfig`` and is a system one — the sub-contract's own top-level "
+            '``type = "system"``, or a ``type = "system"`` bundle root — emits no '
+            "``manifest.json``, and App.pkl writes its files under the snake_case "
+            "``app/generated/<entrypoint_snake>/`` directory.  The rule follows "
+            "the entrypoint's ``contract = <Alias>`` (or "
+            '``contract = import("<file>")``) to the sub-contract file imported '
+            "into ``contract/app.pkl`` and reads the same two signals there.  It "
+            "does not require that entrypoint's manifest, and looks for its "
+            "``_input.py`` at the snake_case path.  A sub-contract it cannot "
+            "resolve to a local file (an inline object, a package import) keeps "
+            "the manifest requirement.\n"
             "\n"
             "Unlike K010, which exempts bundles outright, this rule checks the "
             "declared layout so its coverage is preserved: a bundle that was never "

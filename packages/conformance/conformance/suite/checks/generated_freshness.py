@@ -17,7 +17,11 @@ What each rule catches — all **deterministic, no pkl toolchain required**:
   against the layout the contract declares: top-level for a single-entrypoint app,
   and under every declared entrypoint for a bundle.  A system app
   (``type = "system"``) with no ``uiConfig`` emits no ``manifest.json``, so only
-  ``atlan.yaml`` and ``_input.py`` are required of it.
+  ``atlan.yaml`` and ``_input.py`` are required of it.  The same holds per
+  entrypoint in a bundle: an entrypoint whose sub-contract has no ``uiConfig``
+  and is a system one (its own ``type = "system"``, or a system bundle root)
+  emits no ``manifest.json``, and its files land under the snake_case
+  ``app/generated/<entrypoint_snake>/`` directory.
 * **K005 GeneratedArtifactBannerStripped** — a generated text artifact is missing
   its ``… DO NOT EDIT …`` provenance banner — a heuristic hand-edit signal.
 * **K007 ToolkitVersionOutdated** — the app's ``app-contract-toolkit`` dependency
@@ -601,16 +605,28 @@ def _declared_entrypoints(text: str) -> tuple[str, ...] | None:
     not a bundle with missing keys.  Returned names are the directory names
     under ``app/generated/``.
     """
+    names = tuple(name for name, _ in _entrypoint_elements(text))
+    return names or None
+
+
+def _entrypoint_elements(text: str) -> list[tuple[str, list[str]]]:
+    """``(name, own_field_lines)`` for each top-level ``entrypoints`` element.
+
+    ``own_field_lines`` are the element body's lines at its own depth — nested
+    Mapping/Listing bodies are skipped — so callers can read a field such as
+    ``contract = …`` without matching one inside a nested object.  The first
+    element seen for a name wins.  Empty when there is no ``entrypoints`` block.
+    """
     block = _entrypoints_block(text)
     if block is None:
-        return None
-    names: list[str] = []
+        return []
+    elements: list[tuple[str, list[str]]] = []
     seen: set[str] = set()
 
-    def _add(name: str) -> None:
+    def _add(name: str, own_lines: list[str]) -> None:
         if name not in seen:
             seen.add(name)
-            names.append(name)
+            elements.append((name, own_lines))
 
     depth = 0
     for i, ch in enumerate(block):
@@ -620,11 +636,13 @@ def _declared_entrypoints(text: str) -> tuple[str, ...] | None:
                 body = block[i + 1 : (close if close is not None else len(block))]
                 # Only the object's own fields, not nested Mapping/Listing bodies.
                 own = []
+                own_lines: list[str] = []
                 nested = 0
                 for line in body.splitlines():
                     nested += line.count("{") - line.count("}")
                     if nested > 0:
                         continue
+                    own_lines.append(line)
                     named = _ENTRYPOINT_NAME_RE.match(line)
                     if named:
                         own.append(named.group(1))
@@ -632,17 +650,101 @@ def _declared_entrypoints(text: str) -> tuple[str, ...] | None:
                 # Prefer ``name =`` (the directory App.pkl actually emits)
                 # and fall back to a mapping key when the body has no name.
                 if own:
-                    _add(own[0])
+                    _add(own[0], own_lines)
                 elif keyed:
-                    _add(keyed.group(1))
+                    _add(keyed.group(1), own_lines)
             depth += 1
         elif ch == "}":
             depth -= 1
-    return tuple(names) or None
+    return elements
+
+
+# K004 — ``import "lineage.pkl" as Lineage`` (or a bare ``import "lineage.pkl"``,
+# whose name is the file stem) at the root, and an entrypoint's
+# ``contract = Lineage`` / ``contract = import("lineage.pkl")`` pointing at it.
+_IMPORT_RE = re.compile(
+    r'(?m)^\s*import\s+"([^"]+)"(?:\s+as\s+([A-Za-z_][A-Za-z0-9_]*))?\s*$'
+)
+_CONTRACT_REF_RE = re.compile(
+    r"^\s*contract\s*=\s*"
+    r'(?:([A-Za-z_][A-Za-z0-9_]*)|import\(\s*"([^"]+)"\s*\))\s*(?://.*)?$'
+)
+
+
+def _sub_contract_path(root: Path, rel: str) -> Path | None:
+    """The local file an ``import "<rel>"`` in ``contract/app.pkl`` names.
+
+    Only plain relative paths inside the repo resolve; a package (``@dep/…``),
+    a URI (``package://``, ``modulepath:``) or a path escaping the repo is
+    ``None`` — the caller then treats the sub-contract as unknown.
+    """
+    if rel.startswith("@") or ":" in rel:
+        return None
+    contract_dir = root / "contract"
+    try:
+        path = (contract_dir / rel).resolve()
+        path.relative_to(root.resolve())
+    except (OSError, ValueError):
+        return None
+    return path if path.is_file() else None
+
+
+def _ui_less_system_entrypoints(root: Path, text: str) -> frozenset[str]:
+    """Bundle entrypoints App.pkl renders as UI-less system entrypoints.
+
+    Mirrors App.pkl's ``isUiLessSystemEntrypoint``: the bundle root is
+    ``type = "system"`` or the entrypoint's own sub-contract is, and the
+    sub-contract declares no ``uiConfig``.  Such an entrypoint emits no
+    ``manifest.json`` (App.pkl emits one only ``when (uiConfig != null)``) and
+    its files go under the snake_case ``app/generated/<entrypoint_snake>/``
+    (``bundleEntrypointDir``).  The signals are the same top-level
+    ``type = "system"`` / ``uiConfig`` matches the single-entrypoint exemption
+    reads, applied to the sub-contract's own file.
+
+    Fails closed: an entrypoint whose ``contract`` is inline, or whose import
+    cannot be resolved to a readable local file, is not exempted, so K004 keeps
+    asking for its manifest.
+    """
+    elements = _entrypoint_elements(text)
+    if not elements:
+        return frozenset()
+    root_skeleton = _top_level_skeleton(text)
+    root_is_system = _SYSTEM_TYPE_RE.search(root_skeleton) is not None
+    imports: dict[str, str] = {}
+    for match in _IMPORT_RE.finditer(root_skeleton):
+        import_rel: str = match.group(1)
+        alias: str | None = match.group(2)
+        imports[alias or Path(import_rel).stem] = import_rel
+
+    exempt: set[str] = set()
+    for name, own_lines in elements:
+        rel: str | None = None
+        for line in own_lines:
+            ref = _CONTRACT_REF_RE.match(line)
+            if ref is not None:
+                rel = imports.get(ref.group(1)) if ref.group(1) else ref.group(2)
+                break
+        if rel is None:
+            continue
+        path = _sub_contract_path(root, rel)
+        if path is None:
+            continue
+        try:
+            sub_skeleton = _top_level_skeleton(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeDecodeError):
+            continue
+        sub_is_system = _SYSTEM_TYPE_RE.search(sub_skeleton) is not None
+        has_ui_config = _UI_CONFIG_RE.search(sub_skeleton) is not None
+        if (root_is_system or sub_is_system) and not has_ui_config:
+            exempt.add(name)
+    return frozenset(exempt)
 
 
 def _missing_generated_outputs(
-    root: Path, filename: str, entrypoints: tuple[str, ...] | None
+    root: Path,
+    filename: str,
+    entrypoints: tuple[str, ...] | None,
+    ui_less_system: frozenset[str] = frozenset(),
 ) -> list[str]:
     """Repo-relative paths of *filename* this contract's layout requires but lacks.
 
@@ -656,16 +758,25 @@ def _missing_generated_outputs(
     Checking the declared layout rather than exempting bundles outright (K010's
     approach) keeps the rule's coverage: a bundle that was genuinely never
     generated has no per-entrypoint copy either, so it still fires.
+
+    An entrypoint in *ui_less_system* (see ``_ui_less_system_entrypoints``) is
+    not asked for ``manifest.json``, and its files are looked for under the
+    snake_case directory App.pkl writes them to.
     """
     generated = root / "app" / "generated"
     if not entrypoints:
         expected = f"app/generated/{filename}"
         return [] if (generated / filename).is_file() else [expected]
-    return [
-        f"app/generated/{key}/{filename}"
-        for key in entrypoints
-        if not (generated / key / filename).is_file()
-    ]
+    missing: list[str] = []
+    for key in entrypoints:
+        directory = key
+        if key in ui_less_system:
+            if filename == "manifest.json":
+                continue
+            directory = key.replace("-", "_")
+        if not (generated / directory / filename).is_file():
+            missing.append(f"app/generated/{directory}/{filename}")
+    return missing
 
 
 def _emits_no_manifest(text: str, entrypoints: tuple[str, ...] | None) -> bool:
@@ -675,7 +786,8 @@ def _emits_no_manifest(text: str, entrypoints: tuple[str, ...] | None) -> bool:
     null)``; a system app with no setup form has none — its callers' DAGs start
     it.  Keyed on both conditions, not on ``type = "system"`` alone: a system
     app *with* a ``uiConfig`` still emits a manifest, so a missing one there is
-    still a real finding.
+    still a real finding.  A bundle's entrypoints are handled per entrypoint
+    by ``_ui_less_system_entrypoints`` instead.
     """
     if entrypoints:
         return False
@@ -730,13 +842,18 @@ def _scan_missing_outputs(root: Path, present: set[str]) -> list[Finding]:
             _missing(expected)
 
     no_manifest = _emits_no_manifest(text, entrypoints)
+    ui_less_system = (
+        _ui_less_system_entrypoints(root, text) if entrypoints else frozenset()
+    )
     for filename in _EXPECTED_GENERATED_OUTPUTS:
         if filename == "manifest.json" and no_manifest:
             continue
         # Name the path the app is actually expected to carry, so the remedy is
         # actionable for whichever layout the contract declares — and, for a
         # bundle, names the entrypoint that is actually missing.
-        for path in _missing_generated_outputs(root, filename, entrypoints):
+        for path in _missing_generated_outputs(
+            root, filename, entrypoints, ui_less_system
+        ):
             _missing(path)
 
     return findings
