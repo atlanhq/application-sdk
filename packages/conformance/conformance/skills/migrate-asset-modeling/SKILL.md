@@ -79,7 +79,13 @@ outputs:
      same for every record. A guard that checks it sends every record of
      the run to `skip_record`, and the run ends with nothing published and
      no failure. So a blank one gets no guard and no hold: the creator
-     raises, and the run fails where a person sees it (FND-5998). The
+     raises, and the run fails where a person sees it (FND-5998). That
+     holds only where the creator's error reaches the run. Where the app
+     catches errors for each record, a blank connection qualifiedName
+     fails every record inside that catch, and the run ends with nothing
+     published and no failure (observed on two apps). There the decision
+     needs one check of the connection qualifiedName before the loop, which
+     fails the run and skips nothing. The
      guard skips the record, and a skip that only logs is lost after the
      run: it awaits
      `skip_record(record, SkipReason.BLANK_IDENTITY, record_id=...,
@@ -141,7 +147,11 @@ without breaking 1 and 2, and how to prove it.
 - Some creators require an argument that is not part of the qualifiedName
   and raise when it is missing or blank (`Procedure` `definition`, `Column`
   `order`, `name` beside an id or a `process_id`): the string is the same
-  whatever its value.
+  whatever its value. So a constant keeps every record. The record's own
+  value for it makes the creator raise when that value is blank, and the
+  record is lost for a field that is not its identity (observed: a
+  procedure with a blank definition was dropped). What the app publishes
+  for that field still comes from the record.
 - A creator or `generate_qualified_name` given a blank
   `connection_qualified_name` raises `ValueError` (pyatlan 11.9.0:
   `Database`, `Schema`, `Process`).
@@ -322,7 +332,10 @@ Sites that share a mapper or an identity move in one unit.
 4. Capture today's output from the offline (recorded) integration test, one
    JSONL line per entity, outside the repo. No such test: record that
    delivered-output parity is not proven, and pin each touched type's
-   qualifiedName in a unit test before any edit.
+   qualifiedName in a unit test before any edit. A pin is the fixed string
+   the old code gave for a named input. A test that compares the new
+   helper with the same creator call proves nothing about the name: both
+   sides change together.
 
 ## Prove it
 
