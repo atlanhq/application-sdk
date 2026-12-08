@@ -15,8 +15,8 @@ Suppress a finding on the violating line or the line directly above it:
 
 | ID | Name | Tier | Scope | Category | Autofixable | Since |
 |---|---|---|---|---|---|---|
-| [K001](#k001) | `ContractAmendsLegacyModule` | `warn` | `app` | `contract-toolkit` | — | 0.9.0 |
-| [K002](#k002) | `LegacyContractApi` | `warn` | `app` | `contract-toolkit` | — | 0.9.0 |
+| [K001](#k001) | `ContractAmendsLegacyModule` | `block` | `app` | `contract-toolkit` | — | 0.9.0 |
+| [K002](#k002) | `LegacyContractApi` | `block` | `app` | `contract-toolkit` | — | 0.9.0 |
 | [K003](#k003) | `ContractLockDrift` | `block` | `app` | `contract-toolkit` | yes | 0.9.0 |
 | [K004](#k004) | `MissingGeneratedArtifact` | `warn` | `app` | `contract-toolkit` | yes | 0.9.0 |
 | [K005](#k005) | `GeneratedArtifactBannerStripped` | `warn` | `app` | `contract-toolkit` | — | 0.9.0 |
@@ -48,7 +48,7 @@ Suppress a finding on the violating line or the line directly above it:
 
 ## K001 — `ContractAmendsLegacyModule` {#k001}
 
-**Tier:** `warn` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `contract-toolkit` · **Autofixable:** — · **Since:** 0.9.0
+**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `contract-toolkit` · **Autofixable:** — · **Since:** 0.9.0
 
 > Contract is built on a legacy toolkit module (NativeApp.pkl, NativeAppBundle.pkl, Config.pkl, Credential.pkl, Renderers.pkl) — migrate to App.pkl
 
@@ -59,6 +59,14 @@ bumps + regeneration break contracts that still amend the legacy base, and the g
 artifacts (atlan.yaml, manifest.json) may silently carry stale or incorrectly structured
 fields.  Migrating to App.pkl before v1.0 removes the blast radius of the hard cutover
 and aligns every app with the one supported workflow for contract evolution (BLDX-1479).
+BLOCK, because contract-toolkit 1.0.0 deletes these modules (FND-5561): a contract still
+built on one stops evaluating, so the app can no longer regenerate its artifacts or
+release. Promoted once the fleet census showed every active app on App.pkl or with a
+migration in flight; a pull-request or merge-queue run compares with its base and
+excuses inherited findings, so the block is aimed at a change that adds a legacy
+contract back. A justified inline suppression still clears a finding. Customer impact:
+an app whose contract no longer evaluates cannot ship a fix or a release, so the
+customer waits on a toolkit migration before any change reaches the tenant.
 
 ### What correct looks like
 
@@ -119,7 +127,7 @@ The `import` line itself is a K002 finding and takes a `K002` directive.
 
 ## K002 — `LegacyContractApi` {#k002}
 
-**Tier:** `warn` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `contract-toolkit` · **Autofixable:** — · **Since:** 0.9.0
+**Tier:** `block` · **Scope:** `app` · **Fix belongs in:** `contract` · **Category:** `contract-toolkit` · **Autofixable:** — · **Since:** 0.9.0
 
 > Contract uses NativeApp-only APIs (flatManifestArgs, workflowTypeOverride, or legacy imports) removed in App.pkl
 
@@ -130,7 +138,15 @@ workflowType), and explicit imports of Config.pkl/Credential.pkl/Renderers.pkl (
 modules App.pkl no longer uses) or of the NativeApp.pkl/NativeAppBundle.pkl bases.
 Their presence in a contract that claims to amend App.pkl (or that will be migrated to
 App.pkl) indicates that the migration is incomplete.  When any of these knobs remain
-after the amends line is changed, pkl eval fails, blocking CI (BLDX-1479).
+after the amends line is changed, pkl eval fails, blocking CI (BLDX-1479). BLOCK,
+because contract-toolkit 1.0.0 deletes these modules (FND-5561): a contract still built
+on one stops evaluating, so the app can no longer regenerate its artifacts or release.
+Promoted once the fleet census showed every active app on App.pkl or with a migration in
+flight; a pull-request or merge-queue run compares with its base and excuses inherited
+findings, so the block is aimed at a change that adds a legacy contract back. A
+justified inline suppression still clears a finding. Customer impact: an app whose
+contract no longer evaluates cannot ship a fix or a release, so the customer waits on a
+toolkit migration before any change reaches the tenant.
 
 ### What correct looks like
 
