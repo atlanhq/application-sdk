@@ -464,15 +464,13 @@ def emit_preflight_check_outcome(
 #: failure; counting it as a crash would let setup-form typos dominate the
 #: crash series and the metric would stop measuring handler health. A
 #: consistency test pins this set against the HTTP mapping so the two
-#: judgements cannot drift.
-_CLIENT_FAULT_CATEGORIES = frozenset(
-    {
-        FailureCategory.AUTH,
-        FailureCategory.PERMISSION,
-        FailureCategory.NOT_FOUND,
+#: judgements cannot drift. Built on the gate's deterministic blocking set: a
+#: failure a hard gate blocks on because the customer can act on it is, by the
+#: same reasoning, the response working as designed, never a handler crash.
+_CLIENT_FAULT_CATEGORIES: frozenset[FailureCategory] = (
+    _policy.DETERMINISTIC_BLOCKING
+    | {
         FailureCategory.ALREADY_EXISTS,
-        FailureCategory.INVALID_INPUT,
-        FailureCategory.PRECONDITION,
         FailureCategory.RATE_LIMITED,
         FailureCategory.CANCELLED,
     }
