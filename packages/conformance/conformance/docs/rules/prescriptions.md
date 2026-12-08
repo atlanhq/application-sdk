@@ -5,7 +5,7 @@
 
 # Prescription Rules (P-series)
 
-**64 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_name_alignment` (P025), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
+**67 rules** · Checker: `suite.checks.prescriptions` (P001–P003, P008–P015, P044, P059, P070; P068 gated on the app's locked SDK), `suite.checks.orchestration` (P004–P007, scans test files too), `suite.checks.entrypoint_alignment` (P016), `suite.checks.entrypoint` (P017–P018, scans test files too), `suite.checks.client_seam` (P019), `suite.checks.httpx_proxy` (P066), `suite.checks.error_seam` (P043/P045, scans test files too), `suite.checks.determinism` (P020–P024, P031, P036, P054, P069), `suite.checks.app_name_alignment` (P025), `suite.checks.sdr` (P029/P030, P037/P038/P039, P042, P051), `suite.checks.transform_templates` (P040, scans template YAML), `suite.checks.text_io_encoding` (P046), `suite.checks.atomic_publish` (P050), `suite.checks.retry_ladder` (P060), `suite.checks.credential_seam` (P053, gated on the app's locked SDK), `suite.checks.client_lifecycle` (P056/P057, gated on the app's locked SDK), `suite.checks.offload_cancel` (P064/P065, gated on the app's locked SDK), `suite.checks.run_scratch` (P067, gated on the app's locked SDK) (all AST-based / cross-artifact)
 
 Suppress a finding on the violating line or the line directly above it:
 
@@ -87,6 +87,9 @@ reassigned.
 | [P071](#p071) | `CatalogStoreOutsideJoeStar` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
 | [P072](#p072) | `JoeStarInternalImport` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
 | [P073](#p073) | `ConnectionCacheReference` | `block` | `app` | `catalog-seam` | — | 0.65.0 |
+| [P074](#p074) | `LineageCapabilitySheetMissing` | `warn` | `app` | `lineage-capability` | — | 0.66.0 |
+| [P075](#p075) | `LineageCapabilitySheetInvalid` | `block` | `app` | `lineage-capability` | — | 0.66.0 |
+| [P076](#p076) | `LineageCapabilitySheetStale` | `block` | `app` | `lineage-capability` | — | 0.66.0 |
 
 ---
 
@@ -3894,5 +3897,95 @@ stays visible in SARIF.
 
 Temporary: once the connection cache is retired, any app still reading it breaks and
 must migrate, and this rule has nothing left to catch.  It is removed then (FND-5996).
+
+---
+
+## P074 — `LineageCapabilitySheetMissing` {#p074}
+
+**Tier:** `warn` · **Scope:** `app` · **Category:** `lineage-capability` · **Autofixable:** — · **Since:** 0.66.0
+
+> App emits lineage but has no lineage-capabilities.yaml
+
+**Rationale:** The sheet is the one place that says what an app's lineage can and cannot link. Without
+it, answering 'will this source link to that one' means reading the app's code. Customer
+impact: support and solutions cannot tell a customer whether missing lineage is a gap in
+the app or a misconfiguration.
+
+### What correct looks like
+
+- **Compliant example:** atlan-metabase-app lineage-capabilities.yaml -- the sheet at the repo root (pilot
+  reference: to be added with the first app's sheet).
+- **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
+
+The repo builds lineage entities but has no `lineage-capabilities.yaml` at its root.
+Fires when the Python source (tests and infra dirs excluded) calls `Process` /
+`ColumnProcess` / `BIProcess` (`Process(...)`, `Process.creator(...)`), sets `typeName`
+/ `type_name` to one of them in a dict or keyword, or sets `arsIdentity` /
+`ars_identity` (dict key, keyword argument, or store target); or when an
+`app/generated/**/manifest.json` DAG names a miner or lineage workflow.  Importing,
+comparing or reading these fires nothing.
+
+`WARN`: the signal is a heuristic, so an app can fire without emitting lineage.  Not
+suppressible inline (there is no line to carry a directive).
+
+---
+
+## P075 — `LineageCapabilitySheetInvalid` {#p075}
+
+**Tier:** `block` · **Scope:** `app` · **Category:** `lineage-capability` · **Autofixable:** — · **Since:** 0.66.0
+
+> lineage-capabilities.yaml fails schema lineage-capabilities/v0
+
+**Rationale:** A sheet that does not parse, or whose facts lack provenance, cannot be trusted or joined
+with other apps' sheets. Customer impact: a malformed sheet gives support a wrong or
+empty answer about which systems an app links.
+
+### What correct looks like
+
+- **Compliant example:** atlan-mysql-app lineage-capabilities.yaml -- a sheet that passes schema v0 (pilot
+  reference: to be added with the first app's sheet).
+- **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
+
+`lineage-capabilities.yaml` exists but fails schema v0.  One finding per problem: not
+valid YAML; a missing required key (`schema`, `app`, `commit`, `watched_paths`,
+`raw_material`, `points_to`); `schema` not `lineage-capabilities/v0`; `watched_paths`
+empty or matching no files; or a leaf fact (each `raw_material` item and its `needs`,
+`within_system`, `points_to` entries, `switches`, `catalogued_not_in_lineage`) without
+`by` in `{script, ai}` or without a `cite`.
+
+`BLOCK`: a sheet that exists is deliberate.
+
+---
+
+## P076 — `LineageCapabilitySheetStale` {#p076}
+
+**Tier:** `block` · **Scope:** `app` · **Category:** `lineage-capability` · **Autofixable:** — · **Since:** 0.66.0
+
+> lineage-capabilities.yaml source_hash differs from its watched_paths
+
+**Rationale:** The sheet describes the code at the commit it was generated from. A change to a watched
+file without regenerating leaves it describing lineage the app no longer emits. Customer
+impact: support is told the app links a system it stopped linking, or not told about one
+it started to.
+
+### What correct looks like
+
+- **Compliant example:** atlan-openapi-app lineage-capabilities.yaml -- a sheet whose source_hash matches its
+  watched_paths (pilot reference: to be added with the first app's sheet).
+- **Migrate with:** [`programs/areas/prescriptions.prose.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/programs/areas/prescriptions.prose.md)
+
+`source_hash` in the sheet differs from the sha256 recomputed over the files matching
+`watched_paths`.  Hash: files sorted by root-relative posix path; for each, the digest
+takes the path (utf-8), a NUL byte, the raw file bytes, a NUL byte.  The sheet itself,
+`.git`, virtualenvs, `__pycache__` and `node_modules` are never hashed.  Globs: `**`
+spans directories, `*` stays in one segment, `dir/**` means everything beneath.  A
+`sha256:` prefix on the recorded value is accepted.  A sheet with no `source_hash` is
+also stale.
+
+Regenerate the sheet with the app's extractor; do not hand-edit the hash. Do not list
+generated files in `watched_paths` unless regenerating them should also regenerate the
+sheet.
+
+`BLOCK`: a lineage-relevant change must carry its sheet update.
 
 ---
