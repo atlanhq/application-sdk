@@ -880,6 +880,8 @@ Releases are **automatic** — no manual trigger required.
 2. Review and merge the release PR.
 3. The Publish Contract Toolkit workflow fires on merge: publishes the package and tags `contract-toolkit-v<version>`.
 
+While on `0.x` a breaking change bumps the minor, so `1.0.0` is cut deliberately: add a `contract-toolkit/RELEASE_AS` file holding `1.0.0` in a reviewed PR. The marker can only raise the computed version, and pre-release values are rejected. See the "Releases" section of `contract-toolkit/CLAUDE.md`.
+
 ## Requirements
 
 - [PKL](https://pkl-lang.org/) at the **pinned** version declared in

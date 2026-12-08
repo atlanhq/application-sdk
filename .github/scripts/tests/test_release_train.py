@@ -695,6 +695,143 @@ class TestGuardWiring:
 
 
 # ---------------------------------------------------------------------------
+# RELEASE_AS — the reviewed marker that lets a train leave 0.x (FND-5563)
+# ---------------------------------------------------------------------------
+
+_TOOLKIT_PKL = 'amends "pkl:Project"\npackage {{\n  version = "{v}"\n}}\n'
+
+
+def _toolkit_repo(
+    repo: Path, current: str, subject: str, extra: dict[str, str] | None = None
+) -> Train:
+    """A repo released at ``contract-toolkit-v<current>`` plus one toolkit commit."""
+    _init(repo)
+    _commit(
+        repo,
+        "chore: init",
+        {"contract-toolkit/src/PklProject": _TOOLKIT_PKL.format(v=current)},
+    )
+    _git(repo, "tag", f"contract-toolkit-v{current}")
+    _commit(repo, subject, {"contract-toolkit/src/Widgets.pkl": "x\n", **(extra or {})})
+    return dataclasses.replace(
+        CONTRACT_TOOLKIT, release_notes_file=str(repo / "notes.md")
+    )
+
+
+@pytest.mark.usefixtures("guards_pass")
+class TestReleaseAs:
+    def test_marker_cuts_1_0_0_from_0_x(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outputs: dict[str, str]
+    ) -> None:
+        train = _toolkit_repo(
+            tmp_path,
+            "0.41.0",
+            "feat(contract-toolkit)!: declare the 1.0 API",
+            {"contract-toolkit/RELEASE_AS": "# graduate\n1.0.0\n"},
+        )
+        monkeypatch.chdir(tmp_path)
+        release_train.bump(train, _REPO)
+        assert outputs == {
+            "skip": "false",
+            "old": "0.41.0",
+            "new": "1.0.0",
+            "tag": "contract-toolkit-v1.0.0",
+        }
+        assert '  version = "1.0.0"' in (tmp_path / train.version_file).read_text()
+        changelog = (tmp_path / train.changelog).read_text()
+        assert "## [1.0.0]" in changelog
+        assert "### Breaking changes\n\n- declare the 1.0 API" in changelog
+
+    def test_no_marker_keeps_the_0_x_rule(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outputs: dict[str, str]
+    ) -> None:
+        train = _toolkit_repo(tmp_path, "0.41.0", "feat(contract-toolkit)!: break")
+        monkeypatch.chdir(tmp_path)
+        release_train.bump(train, _REPO)
+        assert outputs["new"] == "0.42.0"
+
+    def test_after_1_0_0_a_break_bumps_the_major(self) -> None:
+        assert release_train.bump_version("1.0.0", "major") == "2.0.0"
+
+    @pytest.mark.parametrize("marker", ["0.41.0", "0.40.9", "0.42.0"])
+    def test_marker_not_above_the_computed_version_is_ignored(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        outputs: dict[str, str],
+        capsys: pytest.CaptureFixture[str],
+        marker: str,
+    ) -> None:
+        """Equal to or below current, or not above what the commits already
+        price: the computed bump wins and the stale marker is reported."""
+        train = _toolkit_repo(
+            tmp_path,
+            "0.41.0",
+            "feat(contract-toolkit): a widget",
+            {"contract-toolkit/RELEASE_AS": f"{marker}\n"},
+        )
+        monkeypatch.chdir(tmp_path)
+        release_train.bump(train, _REPO)
+        assert outputs["new"] == "0.42.0"
+        assert "Delete the stale marker" in capsys.readouterr().out
+
+    def test_stale_1_0_0_marker_after_graduation_is_ignored(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outputs: dict[str, str]
+    ) -> None:
+        train = _toolkit_repo(
+            tmp_path,
+            "1.0.0",
+            "fix(contract-toolkit): a widget",
+            {"contract-toolkit/RELEASE_AS": "1.0.0\n"},
+        )
+        monkeypatch.chdir(tmp_path)
+        release_train.bump(train, _REPO)
+        assert outputs["new"] == "1.0.1"
+
+    @pytest.mark.parametrize(
+        "content",
+        ["1.0.0-rc.1\n", "v1.0.0\n", "1.0\n", "1.0.0\n2.0.0\n", "# only\n", ""],
+    )
+    def test_malformed_or_pre_release_marker_is_a_hard_error(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str
+    ) -> None:
+        train = _toolkit_repo(
+            tmp_path,
+            "0.41.0",
+            "fix(contract-toolkit): a widget",
+            {"contract-toolkit/RELEASE_AS": content},
+        )
+        monkeypatch.chdir(tmp_path)
+        before = (tmp_path / train.version_file).read_text()
+        with pytest.raises(SystemExit, match="exactly one X.Y.Z"):
+            release_train.bump(train, _REPO)
+        assert (tmp_path / train.version_file).read_text() == before
+
+    def test_only_the_toolkit_train_reads_a_marker(self) -> None:
+        assert CONTRACT_TOOLKIT.release_as_file == "contract-toolkit/RELEASE_AS"
+        assert [t.name for t in TRAINS.values() if t.release_as_file] == [
+            "contract-toolkit"
+        ]
+        # Never inside src/, which is what gets packaged and published.
+        assert not CONTRACT_TOOLKIT.release_as_file.startswith("contract-toolkit/src/")
+
+    @pytest.mark.parametrize(
+        "path", ["packages/conformance/RELEASE_AS", "contract-toolkit/RELEASE_AS"]
+    )
+    def test_conformance_ignores_a_marker(
+        self,
+        git_repo: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        outputs: dict[str, str],
+        path: str,
+    ) -> None:
+        _commit(git_repo, "chore(conformance): marker", {path: "1.0.0\n"})
+        monkeypatch.chdir(git_repo)
+        release_train.bump(_train(git_repo), _REPO)
+        assert outputs["new"] == "0.2.0"
+
+
+# ---------------------------------------------------------------------------
 # publish-meta — the publish workflow's entry point
 # ---------------------------------------------------------------------------
 

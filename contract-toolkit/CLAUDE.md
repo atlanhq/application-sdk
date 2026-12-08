@@ -203,9 +203,44 @@ Automated; no manual version input.
    the conformance toolkit baseline, sanity-builds the package, and pushes the
    `bump-version-contract-toolkit` branch with a PR labeled
    `release:contract-toolkit`. Nothing to release: it exits quietly.
+   Because breaking changes bump the minor while on `0.x`, the train never
+   reaches `1.0.0` on its own; see "Cutting a version the commits do not
+   price" below.
 2. Review and merge that release PR.
 3. `Publish Contract Toolkit` (`contract-toolkit-publish.yml`) builds the
    package from merged `main`, publishes it under `contracts/` on `gh-pages`,
    and tags `contract-toolkit-v<version>` at the merge commit.
+
+### Cutting a version the commits do not price (e.g. 1.0.0)
+
+Never hand-edit `src/PklProject` or `CHANGELOG.md` (`guard_release_files.py`
+blocks it). Instead, in a normal reviewed PR, add a file
+`contract-toolkit/RELEASE_AS` holding one `X.Y.Z` line (blank lines and `#`
+comments are ignored):
+
+```
+# Graduate the toolkit to its stable API.
+1.0.0
+```
+
+When that PR merges, `bump contract-toolkit` uses the marker's version instead
+of the computed one, and the release PR, `PklProject`, changelog block and tag
+all carry it. Rules (`.github/scripts/release_train.py` `next_version`):
+
+- The marker can only raise the version. If it is not above the version the
+  commits already price (for example a `1.0.0` marker still present after
+  1.0.0 shipped), it is ignored with a "Delete the stale marker" note.
+- A malformed value, more than one value, or a pre-release such as
+  `1.0.0-rc.1` fails the release run with a clear error (release tags must be
+  `contract-toolkit-vX.Y.Z`). Fix the file in a follow-up PR.
+- Only the `contract-toolkit` train reads a marker; the file sits outside
+  `src/`, so it is never packaged.
+- A trailer such as `Release-As: 1.0.0` does not work here: PRs are
+  squash-merged with a blank body, so it never reaches the commit.
+- Nothing validates the file at PR time; a bad value surfaces when the release
+  run fails and comments on the merged PR.
+
+From 1.0.0 onward normal semver applies: a breaking change bumps the major.
+Delete `RELEASE_AS` in your next toolkit PR after the release ships.
 
 After opening a PR, post the self-review report before human review.
