@@ -29,8 +29,9 @@ _BLOCKING = {
 _DEADLINES = {"asyncio.wait_for", "asyncio.timeout", "asyncio.timeout_at"}
 
 # The names SDK PR #3685 renamed out of ``preflight_gate`` that the SDK still
-# serves as deprecated aliases, removed for real in v3.40.0, so a hit here is a
-# migration window rather than a break — the rule stays WARN. The set must track
+# serves as deprecated aliases. Their notices name v3.40.0, which has shipped;
+# removal is deferred until the apps on them migrate, with no release scheduled.
+# A hit here is working code, not a break — the rule stays WARN. The set must track
 # the SDK's live alias surface exactly: FND-4111 removed the four nobody used
 # (CLASSIFICATION_GATE_BROKEN, CLASSIFICATION_SOURCE_UNVERIFIABLE, GATE_RETRY,
 # UNVERIFIABLE_CHECK_NAME), and the rule retires once these five go too.
@@ -278,6 +279,6 @@ def scan(reg: Registry) -> list[Finding]:
                     src,
                     node,
                     "F015",
-                    "Renamed gate helper from SDK PR #3685. The symbol is served as a deprecated alias and is removed in v3.40.0. Follow the replacement its deprecation notice names and test public verdict behavior before the removal.",
+                    "Renamed gate helper from SDK PR #3685. The symbol is served as a deprecated alias; its notice names v3.40.0, which has shipped, and its removal is deferred with no release scheduled. Follow the replacement its deprecation notice names and test public verdict behavior before the removal.",
                 )
     return findings

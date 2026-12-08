@@ -549,9 +549,11 @@ _CONTRACT_RULES = (
         canonical_reference=(
             "application_sdk/execution/_temporal/preflight_gate.py — the deprecated-alias "
             "block at the end of it. The five symbols PR #3685 renamed that the SDK still "
-            "serves resolve as aliases that warn and are removed in v3.40.0, so an import "
-            "of one is working code on a deadline rather than an incompatibility. Correct "
-            "looks like the replacement each deprecation notice names."
+            "serves resolve as aliases that warn. Their notices name v3.40.0, which has "
+            "already shipped: removal is deferred until the apps still on them migrate, and "
+            "no release is scheduled for it. An import of one is working code that will "
+            "break when that removal lands, not a current incompatibility. Correct looks "
+            "like the replacement each deprecation notice names."
         ),
         name="PreflightRemovedGateContract",
         scope=RuleScope.APP,
@@ -561,7 +563,7 @@ _CONTRACT_RULES = (
         since="0.27.0",
         short_description="Migrate off the renamed gate-classification helpers.",
         full_description="Migrate off the renamed gate-classification helpers.",
-        rationale="SDK PR #3685 renamed the old gate contract. The five affected symbols the SDK still serves are deprecated aliases until v3.40.0, so a hit is a migration window rather than proof of current incompatibility — WARN, not BLOCK.",
+        rationale="SDK PR #3685 renamed the old gate contract. The five affected symbols the SDK still serves are deprecated aliases. Their notices name v3.40.0, which has already shipped; removal is deferred until the apps still on them migrate, with no release scheduled. A hit is working code that will break when that removal lands, not proof of current incompatibility — WARN, not BLOCK.",
         remediation_reference=RemediationReference(
             kind=RemediationKind.GUIDE,
             target="docs/preflight-guide.md",
