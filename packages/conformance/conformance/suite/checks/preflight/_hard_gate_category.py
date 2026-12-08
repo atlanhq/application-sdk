@@ -30,7 +30,11 @@ from __future__ import annotations
 
 import ast
 
-from conformance.suite.checks._ast_common import leaf_name, make_finding
+from conformance.suite.checks._ast_common import (
+    SDK_APP_BASE_NAMES,
+    leaf_name,
+    make_finding,
+)
 from conformance.suite.schema.findings import Finding
 
 from ._common import Registry, Source
@@ -79,11 +83,46 @@ def _declares_hard(value: ast.expr | None) -> bool:
     )
 
 
+def _derives_from_sdk_app(
+    checker: _Checker,
+    src: Source,
+    cls: ast.ClassDef,
+    seen: frozenset[int] = frozenset(),
+) -> bool:
+    """Whether *cls* is an SDK ``App``-family class, directly or through app bases.
+
+    The SDK reads ``preflight_gate_mode`` off the app class only, so the same
+    attribute on an unrelated class (a settings holder, say) is not a posture.
+    """
+    if id(cls) in seen:
+        return False
+    for base in cls.bases:
+        name = _qualified(src, base)
+        if (
+            name.startswith("application_sdk.")
+            and name.rsplit(".", 1)[-1] in SDK_APP_BASE_NAMES
+        ):
+            return True
+        resolved = checker.symbol(src, base)
+        if (
+            resolved is not None
+            and isinstance(resolved[1], ast.ClassDef)
+            and _derives_from_sdk_app(
+                checker, resolved[0], resolved[1], seen | {id(cls)}
+            )
+        ):
+            return True
+    return False
+
+
 def declares_hard_gate(reg: Registry) -> bool:
-    """Whether any class in the app declares the hard gate posture."""
+    """Whether an app class declares the hard gate posture."""
+    checker = _Checker(reg)
     for src in reg.sources:
         for cls in ast.walk(src.tree):
-            if not isinstance(cls, ast.ClassDef):
+            if not isinstance(cls, ast.ClassDef) or not _derives_from_sdk_app(
+                checker, src, cls
+            ):
                 continue
             for stmt in cls.body:
                 if isinstance(stmt, ast.AnnAssign):

@@ -111,6 +111,34 @@ def test_silent_without_a_declared_posture(tmp_path: Path) -> None:
     assert [f for f in findings if f.rule_id == "F021"] == []
 
 
+def test_silent_when_an_unrelated_class_says_hard(tmp_path: Path) -> None:
+    """Only the app class carries the posture; a settings holder does not."""
+    app = (
+        _HARD_APP.format(mode='"soft"')
+        + '\n\nclass Settings:\n    preflight_gate_mode = "hard"\n'
+    )
+    (tmp_path / "app.py").write_text(app)
+    (tmp_path / "handler.py").write_text(
+        _handler(_TIMEOUT_CHECK.format(error='AppTimeoutError(message="x")'))
+    )
+    paths = [tmp_path / "app.py", tmp_path / "handler.py"]
+    assert [f for f in scan_all(paths, tmp_path) if f.rule_id == "F021"] == []
+
+
+def test_reads_hard_posture_from_an_app_base_in_another_file(tmp_path: Path) -> None:
+    (tmp_path / "base.py").write_text(_HARD_APP.format(mode='"hard"'))
+    (tmp_path / "app.py").write_text(
+        "from base import MyApp\n\n\nclass Leaf(MyApp):\n    pass\n"
+    )
+    (tmp_path / "handler.py").write_text(
+        _handler(_TIMEOUT_CHECK.format(error='AppTimeoutError(message="x")'))
+    )
+    paths = sorted(tmp_path.glob("*.py"))
+    assert [f.rule_id for f in scan_all(paths, tmp_path) if f.rule_id == "F021"] == [
+        "F021"
+    ]
+
+
 @pytest.mark.parametrize(
     "error",
     [
