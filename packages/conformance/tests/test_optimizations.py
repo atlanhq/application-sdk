@@ -47,7 +47,28 @@ def test_o001_silent_in_contract_template_build_hook() -> None:
 
 
 @pytest.mark.parametrize(
-    "file", ["scripts/build_config.py", "app/worker/build_config.py"]
+    "file", ["contract/merge_manifest.py", "/repo/checkout/contract/merge_manifest.py"]
+)
+def test_o001_silent_in_contract_post_generate_hook(file: str) -> None:
+    """A hook directly in contract/ runs on system python3 via post-generate.sh,
+    outside the app venv: orjson is not importable there, so stdlib json is right."""
+    src = (
+        "import json\n\n"
+        "def merge(path):\n"
+        "    manifest = json.loads(path.read_text())\n"
+        "    return json.dumps(manifest, indent=2)\n"
+    )
+    assert scan_text(src, file) == []
+
+
+@pytest.mark.parametrize(
+    "file",
+    [
+        "scripts/build_config.py",
+        "app/worker/build_config.py",
+        "contract_tools/build_config.py",
+        "contract/hooks/build_config.py",
+    ],
 )
 def test_o001_fires_outside_contract_template_build_hook(file: str) -> None:
     src = (
