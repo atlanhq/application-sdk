@@ -538,11 +538,11 @@ The gate reaches the handler through one seam, `PreflightTransport` (`applicatio
 
 The gate runs the handler through the shared preflight runner, `run_preflight` (`application_sdk/preflight/runner.py`). The runner owns what every surface must do the same way:
 
-- **Budget.** It resolves credentials under the budget, tells the handler what is left in `PreflightInput.timeout_seconds`, and abandons the call at that deadline rather than awaiting it. A probe parked in a thread keeps running after that; the per-app offload cap and the `offload.stranded_threads` gauge contain it.
-- **Cancellation.** Cancelling the gate cancels the handler's probe.
+- **Budget.** The gate's own steps and credential resolution spend the same budget: resolution gets what the steps left, less the handler's floor. The runner tells the handler what is left in `PreflightInput.timeout_seconds`, and abandons the call at that deadline rather than awaiting it. A probe parked in a thread keeps running after that; the per-app offload cap and the `offload.stranded_threads` gauge contain it.
+- **Cancellation.** Cancelling the gate cancels the handler's probe at its next await point. Work the probe parked in a thread (`run_in_thread`) keeps running until it returns, unless the operation itself honours cancellation; the per-app offload cap contains it.
 - **Tier filter.** A row outside the requested tiers is no verdict.
 - **Typed output.** A handler that returns anything but a `PreflightOutput` gave no verdict. The gate reports it like a handler that raised: an unverifiable source, `INTERNAL`.
-- **Row text.** It redacts the free text on the handler's rows (`PreflightCheck.message`, `PreflightOutput.message`), and masks the value of every secret-named credential it resolved wherever it appears in a row.
+- **Row text.** It pattern-redacts and length-caps the free text on the handler's rows and their typed errors (`PreflightCheck.message`, `PreflightOutput.message`, and the errors' `message`, `suggested_action` and `cause_repr`). It also masks the value of every secret-named credential it resolved: a value of four characters or more wherever it appears, a shorter one only where it stands as a token of its own, not inside a longer word.
 - **Platform checks.** Rows the platform adds after the verdict, such as the gate's object-store checks.
 
 The runner reports what happened and decides nothing; the gate decides with `gate_action()` (`application_sdk/preflight/policy.py`). Steps only the gate has, the unidentifiable-connection block and the `one_workflow_per_connection` lookup, run as the gate's own steps before the handler. The runner imports no Temporal, storage or worker module, so the api distribution ships it. HTTP `/check` and SDR test-connection still run the handler themselves.

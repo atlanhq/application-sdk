@@ -241,14 +241,18 @@ _EXISTING_RULES: tuple[RuleDefinition, ...] = (
             "The SDK emits one 'Preflight gate outcome' row per run and levels it "
             "from the verdict: ERROR when the run is blocked or the source is "
             "unverifiable, WARNING when a run proceeds with a failed check (FND-901). "
-            "A handler WARNING about the same failure duplicates that row."
+            "A handler WARNING about the same failure duplicates that row. The "
+            "rule matches every WARNING in the handler's reach, so a recovery or "
+            "progress line is flagged too: move it to INFO or DEBUG."
         ),
         short_description=(
             "logger.warning() inside preflight_check — duplicates the SDK's outcome row"
         ),
         full_description=(
             "A ``logger.warning(...)`` call inside a ``Handler.preflight_check`` "
-            "override duplicates the row the SDK already emits. The SDK owns "
+            "override that reports a failure duplicates the row the SDK already "
+            "emits. The rule does not read the message, so a WARNING about "
+            "progress or recovery is flagged as well. The SDK owns "
             "preflight outcome logging: it emits one ``Preflight gate outcome`` row "
             "per run, levelled from the verdict (ERROR when the run is blocked or the "
             "source is unverifiable, WARNING when a run proceeds with a failed check) "

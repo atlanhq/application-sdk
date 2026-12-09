@@ -96,7 +96,7 @@ Retryability alone does not justify returning `READY` after a failed probe. Demo
 
 ## F014
 
-**Contract:** output fields and logs exclude raw secrets and unsafe exception representations. On the gate, the SDK's preflight runner redacts the free text on the handler's rows and masks the value of every secret-named credential it resolved. `/check` and SDR test-connection do not run through the runner yet, so keep raw exception text off the row there. The handler's own logs are always the handler's to keep clean.
+**Contract:** output fields and logs exclude raw secrets and unsafe exception representations. On the gate, the SDK's preflight runner redacts and caps the free text on the handler's rows and their typed errors, and masks the value of every secret-named credential it resolved: one of four characters or more wherever it appears, a shorter one only where it stands as a token of its own. `/check` and SDR test-connection do not run through the runner yet, so keep raw exception text off the row there. The handler's own logs are always the handler's to keep clean.
 
 **Investigate:** follow values to serialized checks, aggregate errors and traceback locals without exposing real credentials. **Fix:** use safe messages and SDK sanitization at the relevant boundary; retain stable diagnostic codes. **Verify:** inject unique synthetic secrets into exceptions and inspect every output and log sink. Static matching cannot certify arbitrary sanitizers or every external logging sink. Traceback warnings consider credential reads in the associated try operations or log expression, excluding unrelated locals and nested definitions. They indicate potential exposure when diagnostic rendering is enabled, not proof that a configured sink emits secrets.
 

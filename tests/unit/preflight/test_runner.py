@@ -419,3 +419,141 @@ class TestRowRedaction:
         once = redact_rows(output, _CREDS).checks[0].message
         twice = redact_rows(output, _CREDS).checks[0].message
         assert once == twice
+
+
+class TestShortSecrets:
+    """A secret under four characters is masked where it stands as a token."""
+
+    def test_a_bare_short_password_is_masked(self) -> None:
+        output = PreflightOutput(
+            status=PreflightStatus.NOT_READY,
+            checks=[
+                PreflightCheck(
+                    name="auth", passed=False, message="authentication rejected: abc"
+                )
+            ],
+        )
+        redact_rows(output, [HandlerCredential(key="password", value="abc")])
+        assert output.checks[0].message == "authentication rejected: ***"
+
+    def test_a_one_letter_token_leaves_words_readable(self) -> None:
+        output = PreflightOutput(
+            status=PreflightStatus.NOT_READY,
+            checks=[
+                PreflightCheck(
+                    name="auth", passed=False, message="token t was rejected"
+                )
+            ],
+        )
+        redact_rows(output, [HandlerCredential(key="token", value="t")])
+        assert output.checks[0].message == "token *** was rejected"
+
+    def test_a_short_secret_is_masked_in_typed_errors(self) -> None:
+        error = AuthError(message="rejected: abc").to_failure_details()
+        output = PreflightOutput(
+            status=PreflightStatus.NOT_READY,
+            checks=[PreflightCheck(name="auth", passed=False, error=error)],
+        )
+        redact_rows(output, [HandlerCredential(key="password", value="abc")])
+        check_error = output.checks[0].error
+        assert check_error is not None
+        assert check_error.message == "rejected: ***"
+
+
+class TestRowTextCap:
+    """Every free-text field on the rows is capped, typed errors included."""
+
+    async def test_oversized_text_is_capped_on_every_field(self) -> None:
+        long = "x" * 10_000
+        error = AuthError(message=long, suggested_action=long).to_failure_details()
+        output = PreflightOutput(
+            status=PreflightStatus.NOT_READY,
+            message=long,
+            error=error,
+            checks=[
+                PreflightCheck(name="auth", passed=False, message=long, error=error)
+            ],
+        )
+        run = await _run(_returns(output))
+        assert isinstance(run, Verdict)
+        check = run.output.checks[0]
+        assert check.error is not None and run.output.error is not None
+        for text in (
+            run.output.message,
+            check.message,
+            check.error.message,
+            check.error.suggested_action,
+            run.output.error.message,
+        ):
+            assert text is not None
+            assert len(text) < 2_100
+            assert "chars elided" in text
+
+
+class TestOutsideTiersIsRedacted:
+    async def test_the_rejected_output_carries_no_secret(self) -> None:
+        output = PreflightOutput(
+            status=PreflightStatus.READY,
+            checks=[
+                PreflightCheck(
+                    name="scan",
+                    passed=False,
+                    tier=CheckTier.WARMUP,
+                    message=f"scan failed with {_SECRET}",
+                )
+            ],
+        )
+        run = await _run(_returns(output), tiers=frozenset({CheckTier.PREFLIGHT}))
+        assert isinstance(run, OutsideTiers)
+        assert _SECRET not in run.output.checks[0].message
+
+
+class TestSurfaceStepsSpendTheBudget:
+    async def test_credential_wait_is_what_the_steps_left(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        clock = _Clock()
+        waited: list[float] = []
+
+        async def slow_step(_: RunBudget) -> None:
+            clock.now += 14.0
+
+        real_wait_for = asyncio.wait_for
+
+        async def recording_wait_for(aw: Awaitable[object], timeout: float) -> object:
+            waited.append(timeout)
+            return await real_wait_for(aw, timeout)
+
+        monkeypatch.setattr(runner.asyncio, "wait_for", recording_wait_for)
+        await _run(
+            _returns(PreflightOutput(status=PreflightStatus.READY)),
+            seconds=30,
+            clock=clock,
+            surface_steps=(slow_step,),
+        )
+        # 30s budget, 1s handler floor, 14s spent by the step.
+        assert waited == [15.0]
+
+    async def test_steps_that_spend_the_allowance_skip_resolution(self) -> None:
+        clock = _Clock()
+        resolved: list[bool] = []
+
+        async def slow_step(_: RunBudget) -> None:
+            clock.now += 29.5
+
+        async def resolve() -> list[HandlerCredential]:
+            resolved.append(True)
+            return list(_CREDS)
+
+        transport = _returns(PreflightOutput(status=PreflightStatus.READY))
+        run = await _run(
+            transport,
+            seconds=30,
+            clock=clock,
+            resolve=resolve,
+            surface_steps=(slow_step,),
+        )
+        assert isinstance(run, CredentialsFailed)
+        assert run.deadline_reached is True
+        assert resolved == []
+        assert transport.inputs == []

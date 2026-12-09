@@ -18,9 +18,13 @@ steps. The runner owns what must behave the same on every surface:
   :class:`~application_sdk.handler.contracts.PreflightOutput` has given no
   verdict; the runner reports it as the handler's own fault.
 - **Row text.** Free text on the handler's rows (``PreflightCheck.message``,
-  ``PreflightOutput.message``, often a handler's ``str(exc)``) is redacted at
-  the runner's boundary, and the value of every secret-named credential the run
-  resolved is masked wherever it appears in a row.
+  ``PreflightOutput.message``, the typed errors' ``message``,
+  ``suggested_action`` and ``cause_repr``, often a handler's ``str(exc)``) is
+  pattern-redacted and length-capped at the runner's boundary. The value of
+  every secret-named credential the run resolved is masked too: one of
+  :data:`_MIN_MASKED_SECRET_LEN` characters or more wherever it appears, a
+  shorter one wherever it stands as a token of its own (masking a one-letter
+  password inside every word would destroy the message).
 - **Platform checks.** Checks the platform adds after the handler's verdict
   (object-store access on the gate) append their own rows.
 
@@ -37,6 +41,7 @@ can import it.
 from __future__ import annotations
 
 import asyncio
+import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
@@ -79,8 +84,9 @@ __all__ = [
 #: secret store being slow.
 MIN_HANDLER_SECONDS = 1.0
 
-#: Shortest credential value masked by its literal text in row text. Shorter
-#: values (a port, a flag) would mask ordinary words in the message.
+#: Shortest secret value masked wherever its text appears in a row. A shorter
+#: one is masked only where it stands as a token of its own: masked as a
+#: substring, a one-letter password would mask that letter in every word.
 _MIN_MASKED_SECRET_LEN = 4
 _MASK = "***"
 
@@ -221,18 +227,26 @@ PreflightRun = Verdict | HandlerRaised | TimedOut | OutsideTiers | CredentialsFa
 
 
 def _secret_values(credentials: Sequence[HandlerCredential]) -> list[str]:
-    """Values of secret-named credentials, longest first, long enough to mask."""
+    """Values of secret-named credentials, longest first.
+
+    A value made only of the mask's own character is left out: masking it
+    would rewrite the masks already in the text, and it carries nothing a
+    reader could use.
+    """
     values = {
         c.value
         for c in credentials
-        if is_secret_name(c.key) and len(c.value) >= _MIN_MASKED_SECRET_LEN
+        if is_secret_name(c.key) and c.value.strip(_MASK[0])
     }
     return sorted(values, key=len, reverse=True)
 
 
 def _mask(text: str, secrets: Sequence[str]) -> str:
     for secret in secrets:
-        text = text.replace(secret, _MASK)
+        if len(secret) >= _MIN_MASKED_SECRET_LEN:
+            text = text.replace(secret, _MASK)
+        else:
+            text = re.sub(rf"(?<!\w){re.escape(secret)}(?!\w)", _MASK, text)
     return text
 
 
@@ -242,18 +256,18 @@ def _redact_text(text: str, secrets: Sequence[str]) -> str:
 
 
 def _mask_details(details: FailureDetails, secrets: Sequence[str]) -> FailureDetails:
-    """*details* with every literal secret masked in its free text.
+    """*details* with its free text capped and every literal secret masked.
 
     ``FailureDetails`` pattern-redacts its own ``message`` and
-    ``suggested_action`` and its ``cause_repr`` is built redacted; a pattern
-    cannot see a bare password, which only the resolved credentials name.
-    Returns *details* itself when nothing changed.
+    ``suggested_action`` but does not cap them, and a pattern cannot see a
+    bare password, which only the resolved credentials name. Returns *details*
+    itself when nothing changed.
     """
     update = {
         name: masked
         for name in ("message", "suggested_action", "cause_repr")
         if isinstance(value := getattr(details, name), str)
-        and (masked := _mask(value, secrets)) != value
+        and (masked := _redact_text(value, secrets)) != value
     }
     return details.model_copy(update=update) if update else details
 
@@ -275,11 +289,10 @@ def redact_rows(
 ) -> PreflightOutput:
     """Redact the handler-authored text on *result*, in place, and return it.
 
-    ``FailureDetails`` already pattern-redacts its ``message`` and
-    ``suggested_action`` where it is built; this covers the free text it does
-    not (``PreflightCheck.message``, ``PreflightOutput.message``), caps it, and
-    masks the literal value of every secret-named credential in *credentials*
-    across all of it. Idempotent.
+    Pattern-redacts and caps every free-text field on the rows and their typed
+    errors, and masks the value of every secret-named credential in
+    *credentials* across all of it (see :func:`_mask` for how a short value is
+    matched). Idempotent.
     """
     secrets = _secret_values(credentials)
     result.message = _redact_text(result.message, secrets)
@@ -365,8 +378,9 @@ async def run_preflight(
 
     1. Each of ``surface_steps``, in the run's budget. A step that stops the
        run raises, and that raise leaves this function unchanged.
-    2. ``resolve_credentials``, waited on for the budget less the handler's
-       floor (:func:`_min_handler_seconds`). A raise is
+    2. ``resolve_credentials``, waited on until the budget less the handler's
+       floor (:func:`_min_handler_seconds`), measured from the run's start, so
+       the steps' time counts. A raise, or no time left, is
        :class:`CredentialsFailed`.
     3. ``build_input(credentials, handler_budget)``, where ``handler_budget``
        is what is left, less every platform check's reserve, floored to whole
@@ -375,8 +389,8 @@ async def run_preflight(
     4. The handler call through *transport*, bound to a per-invocation
        ``HandlerContext`` and waited on for ``handler_budget`` seconds. A raise
        is :class:`HandlerRaised`, an overrun :class:`TimedOut`.
-    5. The typed-output check, then the tier filter
-       (:class:`OutsideTiers`), then row redaction.
+    5. The typed-output check, then row redaction, then the tier filter
+       (:class:`OutsideTiers`).
     6. Each of ``platform_checks``, appending its rows.
 
     Cancelling the caller cancels the handler's call. Never decides what the
@@ -385,10 +399,21 @@ async def run_preflight(
     for step in surface_steps:
         await step(budget)
 
+    # Measured from the run's start, so time the surface steps spent comes out
+    # of it: a slow step must not stretch the run past its budget.
     resolution_deadline = budget.seconds - _min_handler_seconds(budget.seconds)
+    resolution_left = resolution_deadline - budget.elapsed()
+    if resolution_left <= 0:
+        return CredentialsFailed(
+            exc=TimeoutError(
+                "The surface's own steps spent the time credential resolution "
+                "was allowed"
+            ),
+            deadline_reached=True,
+        )
     try:
         credentials = await asyncio.wait_for(
-            resolve_credentials(), timeout=resolution_deadline
+            resolve_credentials(), timeout=resolution_left
         )
     # conformance: ignore[E004] not swallowed: returned as a typed CredentialsFailed the surface attributes
     except Exception as e:  # noqa: BLE001 — returned as a typed fact the surface attributes
@@ -434,6 +459,8 @@ async def run_preflight(
         return HandlerRaised(
             exc=_untyped_output(result, app_name), handler_budget=handler_budget
         )
+    # Before anything leaves the runner with the handler's rows on it.
+    redact_rows(result, all_creds)
     # Post-call tier check: a handler that ran checks it was told not to (they
     # do not reliably filter) gave no verdict about the requested tiers. Never
     # a silent drop.
@@ -445,7 +472,6 @@ async def run_preflight(
             output=result,
             handler_budget=handler_budget,
         )
-    redact_rows(result, all_creds)
 
     platform_failed = False
     for check in platform_checks:

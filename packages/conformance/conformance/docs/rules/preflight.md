@@ -207,7 +207,8 @@ guide](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance
 **Rationale:** The SDK emits one 'Preflight gate outcome' row per run and levels it from the verdict:
 ERROR when the run is blocked or the source is unverifiable, WARNING when a run proceeds
 with a failed check (FND-901). A handler WARNING about the same failure duplicates that
-row.
+row. The rule matches every WARNING in the handler's reach, so a recovery or progress
+line is flagged too: move it to INFO or DEBUG.
 
 ### What correct looks like
 
@@ -224,11 +225,12 @@ row.
   data. A probe arm that already returns a typed PreflightCheck clears E004 with no log
   at all (FND-2628). Found in FND-2569.
 
-A `logger.warning(...)` call inside a `Handler.preflight_check` override duplicates the
-row the SDK already emits. The SDK owns preflight outcome logging: it emits one
-`Preflight gate outcome` row per run, levelled from the verdict (ERROR when the run is
-blocked or the source is unverifiable, WARNING when a run proceeds with a failed check)
-and stamped with `failure.audience` from the typed error.
+A `logger.warning(...)` call inside a `Handler.preflight_check` override that reports a
+failure duplicates the row the SDK already emits. The rule does not read the message, so
+a WARNING about progress or recovery is flagged as well. The SDK owns preflight outcome
+logging: it emits one `Preflight gate outcome` row per run, levelled from the verdict
+(ERROR when the run is blocked or the source is unverifiable, WARNING when a run
+proceeds with a failed check) and stamped with `failure.audience` from the typed error.
 
 Remediation: express the failure through the typed check result —
 `PreflightCheck(passed=False, error=<AppError>.to_failure_details())` — and delete the
