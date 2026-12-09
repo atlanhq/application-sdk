@@ -170,6 +170,8 @@ Delegates to `Handler.fetch_metadata(MetadataInput)`.
 
 ### `POST /workflows/v1/start`
 
+> **Deprecated, removed in v4.0.0.** Production starts runs through Automation Engine, not this route. In tests, start a run with `AppExecutor` from `application_sdk.testing.integration.fixtures` (see [Shared Integration Fixtures](../guides/integration-fixtures.md)). Every call logs a deprecation WARNING naming the app, and the route is marked deprecated in the OpenAPI schema.
+
 Start a workflow run.
 
 **Query param:** `?entrypoint=<name>` (optional). When set, it selects a specific `@entrypoint`-decorated method. When omitted, the app's **default** entry point is resolved: the single `run()`/`@entrypoint` when there is only one, otherwise the one marked `default=True`, otherwise the alphabetically first. Only an app with entry points and no resolvable default returns HTTP 400 (`"entrypoint is required for this app."`).

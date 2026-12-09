@@ -522,9 +522,13 @@ class TestStartWorkflowRouting:
             assert started_name.endswith(":extract"), (
                 f"Expected :extract, got {started_name!r}"
             )
+            # The route itself is deprecated (FND-6204), so it warns for that;
+            # the canonical selector must not add the workflow_type notice.
             assert not any(
-                issubclass(w.category, DeprecationWarning) for w in caught
-            ), "Canonical ?entrypoint= path must not emit DeprecationWarning"
+                issubclass(w.category, DeprecationWarning)
+                and "workflow_type" in str(w.message)
+                for w in caught
+            ), "Canonical ?entrypoint= path must not emit the workflow_type notice"
         finally:
             patcher.stop()
 
@@ -1243,6 +1247,49 @@ class TestStartWorkflowExtras:
             )
             assert response.status_code == 200
             assert response.json()["correlation_id"] == "trace-9999"
+        finally:
+            patcher.stop()
+
+    def test_deprecated_start_still_starts_the_workflow(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """FND-6204: a call warns and logs that the route is deprecated, and
+        still dispatches the run."""
+        from application_sdk.app.base import App
+        from application_sdk.handler import workflow_routes
+
+        logged: list[str] = []
+
+        class _Log:
+            def warning(self, msg: str, *args: object, **_: object) -> None:
+                logged.append(msg % args)
+
+            def _ignore(self, *_: object, **__: object) -> None:
+                return None
+
+            debug = info = error = _ignore
+
+        monkeypatch.setattr(workflow_routes, "logger", _Log())
+
+        class _DeprecatedStartApp(App):
+            async def run(self, input: _RoutingInput) -> _RoutingOutput:
+                return _RoutingOutput()
+
+        client, mock_client, patcher = self._wire(_DeprecatedStartApp)
+        try:
+            with pytest.warns(
+                DeprecationWarning, match="POST /workflows/v1/start is deprecated"
+            ):
+                response = client.post("/workflows/v1/start", json={"name": "x"})
+            assert response.status_code == 200
+            assert mock_client.start_workflow.await_count == 1
+            notices = [
+                line
+                for line in logged
+                if "POST /workflows/v1/start is deprecated" in line
+            ]
+            assert len(notices) == 1
+            assert notices[0].startswith("App start-extras: ")
         finally:
             patcher.stop()
 
