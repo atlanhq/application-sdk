@@ -97,43 +97,34 @@ class TestTheDeprecatedInput:
         assert "'atlan-your-app' is ignored" in warning
         assert "ghcr.io/atlanhq/atlan-app-template" in warning
 
-    def test_the_input_never_changes_the_name(self, tmp_path: Path) -> None:
+    def test_the_input_never_changes_the_name(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
         names: set[str] = set()
-        for requested in ["", "atlan-your-app", "atlan-app-template", "other"]:
-            out = tmp_path / f"out-{len(names)}-{requested or 'empty'}"
-            assert (
-                main(
-                    [
-                        "--repository",
-                        _TEMPLATE,
-                        "--requested",
-                        requested,
-                        "--github-output",
-                        str(out),
-                    ]
-                )
-                == 0
-            )
+        for i, requested in enumerate(
+            ["", "atlan-your-app", "atlan-app-template", "other"]
+        ):
+            out = tmp_path / f"out-{i}"
+            monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+            assert main(["--repository", _TEMPLATE, "--requested", requested]) == 0
             names.add(out.read_text(encoding="utf-8"))
         assert names == {"repository=ghcr.io/atlanhq/atlan-app-template\n"}
 
 
 class TestCli:
-    def test_it_writes_the_output_and_prints_the_warning(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    """``main`` exactly as build-app-image calls it: no output flag, the step's
+    ``$GITHUB_OUTPUT`` in the environment."""
+
+    def test_it_appends_the_output_to_github_output_and_prints_the_warning(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
         out = tmp_path / "github_output"
         out.write_text("earlier=1\n", encoding="utf-8")
-        rc = main(
-            [
-                "--repository",
-                _TEMPLATE,
-                "--requested",
-                "atlan-your-app",
-                "--github-output",
-                str(out),
-            ]
-        )
+        monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+        rc = main(["--repository", _TEMPLATE, "--requested", "atlan-your-app"])
         assert rc == 0
         assert out.read_text(encoding="utf-8") == (
             "earlier=1\nrepository=ghcr.io/atlanhq/atlan-app-template\n"
@@ -141,26 +132,34 @@ class TestCli:
         stdout = capsys.readouterr().out
         assert stdout.startswith("::warning title=app-image-name ignored::")
 
-    def test_no_warning_line_for_a_matching_name(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    def test_without_github_output_it_prints_the_output(
+        self, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
     ) -> None:
-        main(
-            [
-                "--repository",
-                _TEMPLATE,
-                "--requested",
-                "atlan-app-template",
-                "--github-output",
-                str(tmp_path / "o"),
-            ]
+        monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+        assert main(["--repository", _TEMPLATE]) == 0
+        assert "repository=ghcr.io/atlanhq/atlan-app-template\n" in (
+            capsys.readouterr().out
         )
+
+    def test_no_warning_line_for_a_matching_name(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
+    ) -> None:
+        monkeypatch.setenv("GITHUB_OUTPUT", str(tmp_path / "o"))
+        main(["--repository", _TEMPLATE, "--requested", "atlan-app-template"])
         assert "::warning" not in capsys.readouterr().out
 
-    def test_a_bad_repository_fails_loudly(
-        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    def test_a_bad_repository_fails_loudly_and_sets_nothing(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        capsys: pytest.CaptureFixture[str],
     ) -> None:
         out = tmp_path / "o"
-        rc = main(["--repository", "nope", "--github-output", str(out)])
+        monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+        rc = main(["--repository", "nope"])
         assert rc == 1
         assert "::error::" in capsys.readouterr().err
         assert not out.exists()

@@ -317,6 +317,11 @@ runs:
         COMMIT: ${{ github.sha }}
         SDK_REF: ${{ inputs.application-sdk-ref }}
         IMAGE_REPOSITORY: ${{ steps.image-name.outputs.repository }}
+        # Through env: for the same reason as SDK_REF: both are caller inputs,
+        # and a `${{ }}` inside run: is spliced into the script before bash
+        # parses it.
+        APP_NAME: ${{ inputs.app-name }}
+        TAG_SUFFIX: ${{ inputs.tag-suffix }}
       run: |
         TAG=$(python3 "${DERIVE_TAG}" \
           --commit "${COMMIT}" \
@@ -325,7 +330,7 @@ runs:
         IMAGE_BASE="${IMAGE_REPOSITORY}:${TAG}"
         # Suffix is empty for every caller that does not build per-architecture,
         # so IMAGE is unchanged for them.
-        IMAGE="${IMAGE_BASE}${{ inputs.tag-suffix }}"
+        IMAGE="${IMAGE_BASE}${TAG_SUFFIX}"
         # When a base-image-ref is supplied (apps-sdk cross-repo dispatch),
         # build the connector FROM that image via the BASE_IMAGE build-arg
         # so the SDK PR's rebuilt runtime base is exercised. Append the flag
@@ -399,8 +404,8 @@ runs:
           --tag "${IMAGE}" \
           --push \
           "${BUILD_ARGS[@]}" \
-          --cache-from "type=gha,scope=sdr-${{ inputs.app-name }}${{ inputs.tag-suffix }}" \
-          --cache-to "type=gha,mode=max,scope=sdr-${{ inputs.app-name }}${{ inputs.tag-suffix }},ignore-error=true" \
+          --cache-from "type=gha,scope=sdr-${APP_NAME}${TAG_SUFFIX}" \
+          --cache-to "type=gha,mode=max,scope=sdr-${APP_NAME}${TAG_SUFFIX},ignore-error=true" \
           .
         echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
         echo "image_base=${IMAGE_BASE}" >> "$GITHUB_OUTPUT"

@@ -30,9 +30,10 @@ names the image actually used, so the caller knows to drop the input.
 from __future__ import annotations
 
 import argparse
-import os
 import re
 import sys
+
+from _gha import set_output
 
 #: The registry every e2e image is pushed to. The install guard fails closed
 #: only for this registry, which is why the name here must be exact.
@@ -88,11 +89,6 @@ def main(argv: list[str] | None = None) -> int:
         default="",
         help="the caller's deprecated app-image-name input; never used as the name",
     )
-    parser.add_argument(
-        "--github-output",
-        default=os.environ.get("GITHUB_OUTPUT", ""),
-        help="file to append repository=<image repository> to (default: $GITHUB_OUTPUT)",
-    )
     args = parser.parse_args(argv)
     try:
         name = image_repository(args.repository)
@@ -104,9 +100,8 @@ def main(argv: list[str] | None = None) -> int:
         # stdout: the runner reads workflow commands from it.
         print(f"::warning title=app-image-name ignored::{warning}", flush=True)
     print(f"e2e image repository: {name}", flush=True)
-    if args.github_output:
-        with open(args.github_output, "a", encoding="utf-8") as fh:
-            fh.write(f"repository={name}\n")
+    # The step output build-app-image reads as steps.image-name.outputs.repository.
+    set_output("repository", name)
     return 0
 
 

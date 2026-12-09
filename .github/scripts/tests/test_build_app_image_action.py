@@ -395,18 +395,22 @@ def test_pkl_is_downloaded_for_the_runners_architecture() -> None:
 
 def test_buildx_cache_scope_is_unchanged() -> None:
     text = _BUILD_ACTION.read_text(encoding="utf-8")
-    # `[^",]` rather than `\S`: the scope interpolates `${{ inputs.app-name }}`,
-    # which contains spaces — but it must still stop at the comma, because the
+    # `[^",]` rather than `\S`: the scope must stop at the comma, because the
     # cache spec is a CSV of attributes and `scope` is only one of them. Reading
     # to the closing quote instead swept a later attribute into the "scope" and
     # reported a change the build never made.
     scopes = set(re.findall(r"scope=([^\",]+)", text))
-    expected = "sdr-${{ inputs.app-name }}${{ inputs.tag-suffix }}"
+    expected = "sdr-${APP_NAME}${TAG_SUFFIX}"
     assert scopes == {expected}, (
         f"buildx cache scope changed to {scopes}. The scope was `sdr-<app-name>` "
         "before the build was extracted from sdr-e2e; changing it silently "
         "discards every connector's warm `uv sync` layer."
     )
+    # The two variables are the same two inputs as before, read through env:
+    # rather than spliced into the script.
+    build = step_named(yaml.safe_load(text), "Build and push PR image")
+    assert build["env"]["APP_NAME"] == "${{ inputs.app-name }}"
+    assert build["env"]["TAG_SUFFIX"] == "${{ inputs.tag-suffix }}"
     # `tag-suffix` defaults to empty, so for every caller that does not build
     # per-architecture the scope resolves to the byte-identical string it always
     # was — the suffix buys per-arch isolation without costing anyone a cold build.
@@ -646,3 +650,13 @@ def test_app_image_name_is_optional_so_callers_may_drop_it(action_path: Path) ->
     assert declared["required"] is False
     assert declared["default"] == ""
     assert "Deprecated" in declared["description"]
+
+
+def test_the_build_step_splices_no_caller_input_into_its_script() -> None:
+    # A `${{ }}` in run: is expanded into the script text before bash parses it,
+    # so a caller input there can run `$(...)`. Inputs reach the script via env:.
+    build = step_named(load_workflow(_BUILD_ACTION), "Build and push PR image")
+    assert "${{" not in build["run"], (
+        "the build step's run: interpolates an expression again; pass it "
+        "through env: instead"
+    )
