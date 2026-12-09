@@ -1,0 +1,34 @@
+/// Policy-sync entrypoint contract for the snake-input-packages example.
+///
+/// Its name has a hyphen, so the bundle also emits its `_input.py` under
+/// `app/generated/policy_sync/`.
+amends "../../src/App.pkl"
+
+name = "policy-sync"
+displayName = "Policy Sync"
+icon = "https://atlan.com/favicon.ico"
+hasCredentialConfig = false
+
+pipeline {
+  publish = null
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Settings"] {
+      inputs {
+        ["policy-guid"] = new TextInput {
+          title = "Policy GUID"
+          placeholderText = "00000000-0000-0000-0000-000000000000"
+          helpText = "The policy to sync."
+        }
+        ["batch-size"] = new NumericInput {
+          title = "Batch size"
+          helpText = "Assets linked per request."
+          default = 100
+          width = 4
+        }
+      }
+    }
+  }
+}

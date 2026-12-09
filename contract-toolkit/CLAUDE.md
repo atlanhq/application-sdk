@@ -73,6 +73,7 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `pools`: `pools` map (preferred) — named hot/cold worker pools with per-pool `cooldownPeriod` and resources.
 - `system-app`: `type = "system"` — no `entrypoints` block or card, no credential config, no `uiConfig`; typed `inputs` render `_input.py` with no manifest, and `contract/generated/input.pkl`, the caller node (its planned toolkit home, `src/system/<name>.pkl`, does not exist yet).
 - `system-bundle`: `type = "system"` with two UI-less system sub-contracts; each renders an importable `app/generated/<ep_snake>/`, `contract/generated/<ep>/input.pkl`, and a `SystemAppE2ETest` e2e base.
+- `snake-input-packages`: `emitSnakeCaseInputPackages` — a hyphenated bundle entrypoint's `_input.py` also renders under an importable `app/generated/<ep_snake>/`; its kebab dir drops `__init__.py`.
 - `system-triggers`: `type = "system"` bundle whose entrypoints declare `schedules` / `events`; `atlan.yaml` renders an `entrypoints` block with `marketplace_card: false` so Local Marketplace reconciles the triggers.
 - `connection-ref`: `ConnectionRefInput` widget, `pipeline.publish = null`.
 - `connection-tree`: `ConnectionTreeSelector` widget, with and without its optional settings.

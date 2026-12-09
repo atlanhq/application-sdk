@@ -315,6 +315,54 @@ emitAppYaml: Boolean = true
 /// Whether to re-export entrypoint contract artifacts in multi-entrypoint mode.
 emitGeneratedArtifacts: Boolean = true
 
+/// Whether a multi-entrypoint bundle also emits each hyphenated entrypoint's
+/// input model as an importable snake_case package.
+///
+/// Default: `false`, which leaves every generated file unchanged.
+///
+/// A bundle writes each entrypoint's files to `app/generated/<entrypoint>/`,
+/// using the kebab-case wire name. A hyphen cannot appear in an `import`
+/// statement, so app code cannot import `app/generated/query-miner/_input.py`
+/// with static typing. Set this to `true` when the app's own code imports its
+/// generated input models, for example to annotate an `@entrypoint` or subclass
+/// the generated class.
+///
+/// What changes: for every entrypoint whose name contains a hyphen and whose
+/// contract renders an `_input.py`, the bundle also writes
+/// `app/generated/<entrypoint_snake>/_input.py`, byte-identical to the kebab
+/// copy, and an empty `app/generated/<entrypoint_snake>/__init__.py`
+/// (`query-miner` → `query_miner`). App code then imports
+/// `from app.generated.query_miner._input import QueryMinerAppInputContract`.
+/// The SDK's input-contract resolvers already try
+/// `app.generated.<entrypoint_snake>._input` first, so they serve this module.
+///
+/// The same entrypoint's kebab-case `app/generated/<entrypoint>/__init__.py` is
+/// no longer emitted. It marked a package that no `import` statement can name,
+/// and ruff's default rules reject it (N999, invalid module name). The snake_case
+/// package replaces it.
+///
+/// What does not change: every other file in the kebab-case
+/// `app/generated/<entrypoint>/` directory, including its own `_input.py`. The
+/// SDK still reads each entrypoint's manifest and configmaps there by file
+/// name, and conformance K004 still finds `_input.py` there. The snake_case
+/// directory holds no `manifest.json`, so tools that list entrypoints by their
+/// manifest do not count it.
+///
+/// Skipped entrypoints:
+/// - a name with no hyphen, which is already importable;
+/// - an entrypoint with no `contract`, or whose contract renders no `_input.py`;
+/// - a UI-less system entrypoint, whose directory is already snake_case.
+///
+/// Caveat: once the SDK finds the snake_case module, an entrypoint that was
+/// served its runtime input type (because no generated module was importable)
+/// is served the generated `AppInputContract` instead. Compare the
+/// `/workflows/v1/input-contract` response before and after turning this on.
+///
+/// Refused on a single-entrypoint app, whose `app/generated/_input.py` is
+/// already importable, and with `emitGeneratedArtifacts = false`, which emits
+/// no entrypoint files.
+emitSnakeCaseInputPackages: Boolean = false
+
 // ── WORKFLOW TYPE ────────────────────────────────────────────────────────────
 
 /// Temporal workflow type written to `manifest.json` as `workflow_type`.
@@ -5753,6 +5801,26 @@ local function bundleInputPy(entrypointName: String, file: FileOutput): FileOutp
       file.text.replaceFirst(bundleInputClassDecl, "\nclass \(cls)(") + "\n\nAppInputContract = \(cls)\n")
   }
 
+// FND-6070: whether `emitSnakeCaseInputPackages` adds an importable
+// `app/generated/<ep_snake>/` package for this entrypoint. A name with no hyphen
+// is already importable under its own dir, and a UI-less system entrypoint's dir
+// is already snake_case (`bundleEntrypointDir`), so both are skipped. Two
+// entrypoints whose snake names collide (`foo-bar`, `foo_bar`) also share a class
+// name, which `_bundleInputClassNameCheck` already refuses.
+local function emitsSnakeInputPackage(ep: Entrypoint): Boolean =
+  emitSnakeCaseInputPackages
+    && ep.contract != null
+    && ep.name.contains("-")
+    && !isUiLessSystemEntrypoint(ep)
+
+local _snakeCaseInputPackagesCheck: Any =
+  if (!emitSnakeCaseInputPackages) null
+  else if (entrypoints.isEmpty)
+    throw("App.pkl: emitSnakeCaseInputPackages = true on a single-entrypoint app. Its app/generated/_input.py is already importable as app.generated._input, so the setting would do nothing. Remove emitSnakeCaseInputPackages, or set it on the bundle root of a multi-entrypoint app.")
+  else if (!emitGeneratedArtifacts)
+    throw("App.pkl: emitSnakeCaseInputPackages = true with emitGeneratedArtifacts = false. No entrypoint files are emitted, so there is no _input.py to make importable. Remove one of the two settings.")
+  else null
+
 local bundleContractEntrypointNames: List<String> =
   entrypoints.toList().filter((e) -> e.contract != null).map((e) -> e.name)
 
@@ -5972,6 +6040,7 @@ output =
   let (_bundleSchemaCheck = _bundleArtifactSchemaCheck)
   let (_e2eOverridesOutputCheck = _e2eOverridesCheck)
   let (_bundleInputNameCheck = _bundleInputClassNameCheck)
+  let (_snakeInputPackagesCheck = _snakeCaseInputPackagesCheck)
   let (_treeSelectionCheck = _treeSelectionWidgetCheck)
   let (_stringMapCheck = _stringMapWidgetCheck)
   let (_treeFilterCheck = _treeFilterModeCheck)
@@ -6061,7 +6130,11 @@ output =
                 // generator below replaces it. Every other file relocates as before.
                 when (normalizeContractFileName(fileName) != ""
                       && normalizeContractFileName(fileName) != "_e2e_base.py"
-                      && !isCredentialFile(entrypoint, fileName)) {
+                      && !isCredentialFile(entrypoint, fileName)
+                      // FND-6070: with a snake_case package, the kebab-case dir is
+                      // no longer marked as a package (see emitSnakeCaseInputPackages).
+                      && !(emitsSnakeInputPackage(entrypoint)
+                           && normalizeContractFileName(fileName) == "__init__.py")) {
                   [bundleEntrypointFilePath(entrypoint, fileName)] =
                     if (normalizeContractFileName(fileName) == "_input.py") bundleInputPy(entrypoint.name, fileOutput)
                     else if (isSystemSubContract(entrypoint) && fileName == entrypoint.contract!!.inputContractPath)
@@ -6072,6 +6145,18 @@ output =
                 }
               }
               ["app/generated/\(bundleEntrypointDir(entrypoint))/_e2e_base.py"] = generateBundleE2EBasePy(entrypoint)
+              // FND-6070: the same input model again under a snake_case package,
+              // so app code can import it. The kebab-case copy above stays.
+              when (emitsSnakeInputPackage(entrypoint)) {
+                for (fileName, fileOutput in entrypoint.contract!!.output.files) {
+                  when (normalizeContractFileName(fileName) == "_input.py") {
+                    ["app/generated/\(entrypoint.name.replaceAll("-", "_"))/_input.py"] =
+                      bundleInputPy(entrypoint.name, fileOutput)
+                    ["app/generated/\(entrypoint.name.replaceAll("-", "_"))/__init__.py"] =
+                      new FileOutput { text = "" }
+                  }
+                }
+              }
             }
           }
         }

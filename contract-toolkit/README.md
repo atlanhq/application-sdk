@@ -107,6 +107,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/card-split/`](examples/card-split/) — two entrypoints where only one is a visible tile: `extract` pins its ID with `packageId`, `extract-lineage` sets `marketplaceCard = false` and stays routable.
 - [`examples/behind-the-scenes/`](examples/behind-the-scenes/) — single-entrypoint app with `marketplaceCard = false`: routable, no visible tile, and it keeps its default `package_id`. Also sets root `e2eOverrides` (`connectionType` / `connectionCategory`) for an app with no `connector`.
 - [`examples/system-app/`](examples/system-app/) — `type = "system"`: an in-tenant app started by other apps' DAG nodes. No `entrypoints` block, no card, no credential config, no manifest. Typed `inputs` (string, number, enum, bounded list/map, nested object) render `_input.py` without a `uiConfig`. They also render `contract/generated/input.pkl`, the typed DAG node for callers. Its planned toolkit home, `src/system/<name>.pkl`, does not exist yet, so callers cannot import it through the toolkit today.
+- [`examples/snake-input-packages/`](examples/snake-input-packages/) — `emitSnakeCaseInputPackages`: a hyphenated bundle entrypoint's `_input.py` also renders under an importable `app/generated/<entrypoint_snake>/` package.
 - [`examples/system-bundle/`](examples/system-bundle/) — `type = "system"` with two entrypoints, each a UI-less system sub-contract with its own `inputs`. Each renders `app/generated/<entrypoint_snake>/` (importable), `contract/generated/<entrypoint>/input.pkl`, and an `_e2e_base.py` extending `SystemAppE2ETest`.
 - [`examples/system-triggers/`](examples/system-triggers/) — `type = "system"` bundle whose entrypoints declare `schedules` and streaming `events`. `atlan.yaml` renders an `entrypoints` block listing those entrypoints (`type: utility`, `marketplace_card: false`), so Local Marketplace reconciles the triggers and no card appears.
 - [`examples/deploy/`](examples/deploy/) — single-pool deployment: KEDA, resources, env, and per-pool `overrides` under `deploy.pools["default"]`.
@@ -533,6 +534,17 @@ app/generated/
 **Per-entrypoint input classes:** each `{entrypoint}/_input.py` declares `<PascalCase(entrypoint)>AppInputContract` (`crawler` → `CrawlerAppInputContract`, `miner` → `MinerAppInputContract`) and keeps `AppInputContract = <that class>` as an alias, so existing imports still work. Single-entrypoint apps still get `class AppInputContract`. See [docs/reference.md](docs/reference.md#multi-entrypoint-bundle).
 
 See [`examples/bundle/`](examples/bundle/) for a runnable example.
+
+**Importable input models for hyphenated entrypoints (FND-6070):** a bundle writes each entrypoint's files under its kebab-case wire name (`app/generated/policy-sync/`). A hyphen cannot appear in an `import` statement, so app code cannot import that `_input.py` with static typing. Set `emitSnakeCaseInputPackages = true` on the bundle root when the app's own code imports its generated input models. Default `false`: no generated file changes.
+
+- For each entrypoint whose name has a hyphen and whose contract renders an `_input.py`, the bundle also writes `app/generated/<entrypoint_snake>/_input.py` (byte-identical to the kebab copy) and an empty `app/generated/<entrypoint_snake>/__init__.py`. App code imports `from app.generated.policy_sync._input import PolicySyncAppInputContract`.
+- That entrypoint's kebab-case dir no longer gets an `__init__.py`: it marked a package no `import` can name, and ruff's default rules reject it (N999). Every other kebab-case file stays, including `_input.py` (conformance K004 checks it) and the manifest and configmaps the SDK serves by file name.
+- A name with no hyphen, an entrypoint with no `contract` or no `_input.py`, and a UI-less system entrypoint (already snake_case) are skipped.
+- The SDK's input-contract resolvers already try `app.generated.<entrypoint_snake>._input` first. An entrypoint that was served its runtime input type, because no generated module was importable, is served the generated `AppInputContract` instead. Compare `/workflows/v1/input-contract` before and after.
+- This replaces a `contract/post-generate.sh` step that moves each `_input.py` into `app/<entrypoint_snake>/`.
+- Refused on a single-entrypoint app (its `app/generated/_input.py` already imports) and with `emitGeneratedArtifacts = false`.
+
+See [`examples/snake-input-packages/`](examples/snake-input-packages/).
 
 **System bundles (FND-3563):** a bundle entrypoint is a *UI-less system entrypoint* when its contract (or the bundle root) sets `type = "system"` and the contract declares no `uiConfig`. Only these entrypoints change layout; every other entrypoint renders byte-for-byte as before.
 

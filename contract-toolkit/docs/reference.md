@@ -1271,6 +1271,7 @@ Set `entrypoints` to serve multiple marketplace tiles from one deployment. Per-e
 | `packageId` | String? | `"@atlan/{name}"` (null for a multi-entrypoint or system app) | Single-entrypoint apps only: the tile's stable ID, rendered as `package_id`; never changes visibility. Set it to keep a legacy package ID; `null` renders none. Refused on a multi-entrypoint app (use `Entrypoint.packageId`) and on a system app. See [Marketplace Tiles](#marketplace-tiles). |
 | `emitAtlanYaml` | Boolean | `true` | Emit `atlan.yaml`. |
 | `emitGeneratedArtifacts` | Boolean | `true` | Re-export entrypoint contract files. |
+| `emitSnakeCaseInputPackages` | Boolean | `false` | Also emit each hyphenated entrypoint's `_input.py` under an importable `app/generated/<entrypoint_snake>/` package. See [Importable input models](#importable-input-models-for-hyphenated-entrypoints). |
 
 **Entrypoint class:**
 
@@ -1308,6 +1309,27 @@ app/generated/
 Credential files are hoisted by matching `connectorConfigName`. If two entrypoints produce the same filename with different content, generation fails — use unique `connectorConfigName` values for genuinely different credentials.
 
 **Per-entrypoint input class names:** in a bundle, each entrypoint's `_input.py` declares its class as `<PascalCase(entrypoint name)>AppInputContract` (`crawler` → `CrawlerAppInputContract`, `query-miner` → `QueryMinerAppInputContract`; `-` and `_` both split words) and ends with `AppInputContract = <that class>`, so existing `from app.generated.<entrypoint>._input import AppInputContract` imports keep working. Give each entrypoint a distinct class name so tools that key contracts by class name (the conformance contract ledger) do not conflate them; import the unique name in new code. Generation fails when two entrypoints map to the same class name (`foo-bar` and `foo_bar`) or a name does not start with a letter. Single-entrypoint contracts are unchanged: `app/generated/_input.py` still declares `class AppInputContract` and emits no alias.
+
+#### Importable input models for hyphenated entrypoints
+
+A bundle writes each entrypoint's files under its kebab-case wire name, for example `app/generated/policy-sync/`. A hyphen cannot appear in an `import` statement, so app code cannot import that `_input.py` with static typing (an `importlib` assignment is not a valid type annotation for pyright, and a subclass of an `importlib` base is `Any`). Set `emitSnakeCaseInputPackages = true` on the bundle root when the app's own code imports its generated input models.
+
+Default: `false`, which leaves every generated file unchanged.
+
+With `true`, for each entrypoint whose name contains a hyphen and whose contract renders an `_input.py`:
+
+- `app/generated/<entrypoint_snake>/_input.py` is added, byte-identical to `app/generated/<entrypoint>/_input.py` (`policy-sync` → `policy_sync`), with an empty `app/generated/<entrypoint_snake>/__init__.py`. App code imports `from app.generated.policy_sync._input import PolicySyncAppInputContract`.
+- `app/generated/<entrypoint>/__init__.py` is no longer emitted. It marked a package that no `import` statement can name, and ruff's default rules reject it (N999, invalid module name).
+
+Unchanged: every other file in the kebab-case dir, including its `_input.py`, which conformance K004 checks, and the manifest and configmaps the SDK reads there by file name. The snake_case dir holds no `manifest.json`, so tools that list entrypoints by manifest (the SDK's generated-tree readers, conformance's entrypoint scans) do not count it.
+
+Skipped: a name with no hyphen (already importable), an entrypoint with no `contract` or whose contract renders no `_input.py`, and a UI-less system entrypoint, whose dir is already snake_case.
+
+Caveat: the SDK's input-contract resolvers (`_published_input_contract`, `_marketplace_entrypoint_contract`) try `app.generated.<entrypoint_snake>._input` first. An entrypoint that was served its runtime input type, because no generated module was importable, is served the generated `AppInputContract` once this is on. Compare `/workflows/v1/input-contract` before and after. The setting replaces a `contract/post-generate.sh` step that moves each `_input.py` into `app/<entrypoint_snake>/`.
+
+Refused at `pkl eval`: on a single-entrypoint app, whose `app/generated/_input.py` already imports as `app.generated._input`, and with `emitGeneratedArtifacts = false`, which emits no entrypoint files.
+
+See `examples/snake-input-packages`.
 
 **System bundles (FND-3563):** a bundle entrypoint is a *UI-less system entrypoint* when its contract (or the bundle root) sets `type = "system"` and the contract declares no `uiConfig`. Only these entrypoints change layout; every other entrypoint renders byte-for-byte as before.
 
