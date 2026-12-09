@@ -1,0 +1,52 @@
+/// Extra-files example: hand-maintained files written verbatim under
+/// `app/generated/`, declared in the contract instead of copied by a
+/// `contract/post-generate.sh` step (`cp contract/<file> app/generated/`).
+///
+/// - Bundle root `extraFiles`: a hand-written credential form (the `extract`
+///   contract sets `hasCredentialConfig = false`, so the toolkit generates none
+///   and nothing collides). The bundle's `app/generated/__init__.py` needs no
+///   entry: the toolkit emits it because an entrypoint has a `contract`.
+/// - The `extract` entrypoint's contract sets its own `extraFiles`; like every
+///   file that contract generates, it lands in `app/generated/extract/`.
+/// - The `tile` entrypoint has no `contract`: its setup form, credential config
+///   and manifest are hand-maintained in `tiles/tile/`, and `Entrypoint.extraFiles`
+///   copies the whole directory with a glob read.
+///
+/// A path that would replace a generated file or escape `app/generated/` is
+/// refused; see tests/extra_files_test.pkl.
+///
+/// Generated layout:
+///   app/generated/__init__.py                              ← generated (bundle root)
+///   app/generated/atlan-connectors-extra-files.json        ← root extraFiles (verbatim)
+///   app/generated/extract/{extract.json,manifest.json,...} ← generated
+///   app/generated/extract/queries/tables.sql               ← contract extraFiles
+///   app/generated/tile/{atlan-tile.json,manifest.json}     ← Entrypoint.extraFiles
+amends "../../src/App.pkl"
+
+import "extract.pkl" as Extract
+
+name = "extra-files"
+displayName = "Extra Files Example"
+icon = "https://assets.atlan.com/assets/download.svg"
+hasCredentialConfig = false
+
+extraFiles {
+  ["atlan-connectors-extra-files.json"] = read("forms/atlan-connectors-extra-files.json")
+}
+
+entrypoints {
+  new Entrypoint {
+    name = "extract"
+    displayName = "Extract"
+    contract = Extract
+  }
+  new Entrypoint {
+    name = "tile"
+    displayName = "Tile"
+    extraFiles {
+      for (path, resource in read*("tiles/tile/*.json")) {
+        [path.split("/").last] = resource
+      }
+    }
+  }
+}

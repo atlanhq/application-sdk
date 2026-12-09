@@ -8,6 +8,9 @@ name = "miner"
 displayName = "Query Miner"
 icon = "https://assets.atlan.com/assets/snowflake.svg"
 hasCredentialConfig = false
+// The miner's setup form gets its own logo; the shared credential config keeps
+// the app-level one, which must match across entrypoints.
+workflowConfigLogo = "https://assets.atlan.com/assets/ph-gear-light.svg"
 
 // The same app-level block the crawler declares. Aliases are app-level in the SDK
 // (`App.legacy_workflow_types` is one map across entry points), so every entry point's
