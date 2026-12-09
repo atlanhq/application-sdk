@@ -3827,7 +3827,7 @@ unchanged.
 | `keepSelectionOnExtraChange` | `SqlTree` | `ui.shouldKeepSelectionOnExtraChange`. Unset emits no key. |
 | `includeDefault = false` | `SqlTree` | Drop `"default": "{}"`. |
 | `defaultValue` | `CustomWidget` | Top-level `default`. |
-| `default = ""` | multi-select `DropDown` | Renders `"default": ""` (no pre-selection). Any other hand-set default on a multi-select is still refused. |
+| `default = ""` | multi-select `DropDown` | Renders `"default": ""` (no pre-selection). Nested only: refused on a top-level input, whose `_input.py` field is a list. Any other hand-set default on a multi-select is still refused. |
 
 ### Refusals
 
@@ -3841,7 +3841,8 @@ Generation fails, naming the composer and key, when:
 - a `fieldMappings` value names a key no case draws;
 - a `CriteriaBuilder` input is named by no option, or an option names a key
   that is not one of its `inputs`;
-- a top-level `TextInput` or `ConditionalInput` sets `emitUiWidget = false`;
+- a top-level `TextInput` or `ConditionalInput` sets `emitUiWidget = false`, or a
+  top-level multi-select `DropDown` sets `default = ""`;
 - `cases`, a case's `inputs`, `CriteriaBuilder.inputs` or `criteria` is empty.
 
 See [`examples/asset-selection/`](../examples/asset-selection/).

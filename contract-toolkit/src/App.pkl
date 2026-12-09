@@ -5876,6 +5876,8 @@ local _composerWidgetCheck: Any =
     else if ((u is Widgets.TextInput && !(u as Widgets.TextInput).emitUiWidget)
       || (u is Widgets.ConditionalInput && !(u as Widgets.ConditionalInput).emitUiWidget))
       List("Top-level input '\(k)' sets `emitUiWidget = false`. Without `ui.widget` the form cannot draw it; that setting is only for an input nested in an AssetSelection case.")
+    else if (u is Widgets.DropDown && (u as Widgets.DropDown).multiSelect && (u as Widgets.DropDown).default == "")
+      List("Top-level multi-select DropDown '\(k)' sets `default = \"\"`. Its `_input.py` field is a list, which an empty string does not validate as; leave `default` unset. `default = \"\"` is only for a row nested in a CriteriaBuilder.")
     else List()))
   if (problems.isEmpty) null
   else throw(problems.join("\n"))

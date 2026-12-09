@@ -279,6 +279,13 @@ facts {
     )
   }
 
+  ["a top-level multi-select DropDown with default = \"\" is refused"] {
+    err(withAssetSelection("strategy", regexOnly, new Mapping {
+      ["regex"] = plain("Regex")
+      ["types"] = new App.DropDown { title = "Types"; multiSelect = true; default = ""; possibleValues { ["a"] = "A" } }
+    }, null)).contains("Top-level multi-select DropDown 'types' sets `default = \"\"`.")
+  }
+
   ["the new knobs leave a default TextInput, SqlTree and CustomWidget unchanged"] {
     let (m = render(withAssetSelection("strategy", regexOnly, regexTop, null)))
     let (p = parser.parse(m["app/generated/composer-check.json"])["config"]["properties"])
