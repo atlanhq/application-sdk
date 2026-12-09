@@ -151,6 +151,7 @@ facts {
       "atlan.yaml", "app.yaml",
       "app/generated/atlan-connectors-bundle.json",
       "app/generated/crawler/crawler.json",
+      "app/generated/crawler/bundle.json",
       "app/generated/crawler/manifest.json",
       "app/generated/crawler/_input.py",
       "app/generated/crawler/__init__.py",

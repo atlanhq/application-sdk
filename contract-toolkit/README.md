@@ -102,7 +102,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/minimal/`](examples/minimal/) — smallest possible contract; uses all defaults. Start here.
 - [`examples/tree-filters/`](examples/tree-filters/) — extraction app whose include/exclude filters are tree pickers with `treeSelection = true`; `AppInputContract` extends `TreeSelectionExtractionInput`.
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
-- [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders.
+- [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders; a `workflowConfigAliases` copy of the crawler's form, a per-entrypoint `workflowConfigLogo` on the miner, and `FieldSpec.addonBefore` on the shared host field.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
 - [`examples/card-split/`](examples/card-split/) — two entrypoints where only one is a visible tile: `extract` pins its ID with `packageId`, `extract-lineage` sets `marketplaceCard = false` and stays routable.
 - [`examples/behind-the-scenes/`](examples/behind-the-scenes/) — single-entrypoint app with `marketplaceCard = false`: routable, no visible tile, and it keeps its default `package_id`. Also sets root `e2eOverrides` (`connectionType` / `connectionCategory`) for an app with no `connector`.
@@ -135,6 +135,12 @@ Three-line SDR CI shim (`app_name`, `app_image`, `app_port`). Derived entirely f
 
 UI form schema fetched by the frontend during "Setup Workflow". Contains `properties` (form fields with widget types), `steps` (wizard progression), and `anyOf` (conditional visibility rules).
 
+`workflowConfigAliases { "legacy-name" }` also writes the file as
+`app/generated/legacy-name.json` (byte-identical) so a legacy configmap name
+keeps resolving, and `workflowConfigLogo` sets this file's top-level `logo`
+without touching the shared credential config's. See
+[`docs/reference.md`](docs/reference.md#other-apppkl-properties).
+
 ### Credential Config (`app/generated/atlan-connectors-{name}.json`)
 
 Auth form schema. Contains common fields (host, port), auth-type radio, and nested input panes per auth type. Auth panes are hidden by default and revealed via `anyOf` rules when the corresponding auth type is selected.
@@ -150,7 +156,9 @@ For frontend's credential file-reference input, use
 references, while typed reference values (for example secret-store keys or
 `objectstore://` paths) remain plain strings. The generated JSON emits the
 selected upload widget plus `ui.accept`, `ui.fileMetadata`, and opt-in
-`ui.removeBeforeUpload` when the widget is emitted. When
+`ui.removeBeforeUpload` when the widget is emitted. `addonBefore = "https://"`
+shows fixed text before the input (`ui.addonBefore`; display only), and
+`defaultValue = ""` emits an explicit empty `default`. When
 `credentialAuthOptions` has a single entry, the auth-type radio is auto-hidden —
 the generated default is still emitted, so no form input is required.
 For `credentialUrlGroup` forms, the visible auth panes live inside

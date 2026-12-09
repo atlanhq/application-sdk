@@ -218,6 +218,7 @@ under `streaming` and is meaningless outside AE's current implementation.
 |---|---|---|---|
 | `maxRetries` | `Int` (≥ 0) | `3` | Redelivery bound for the batch path. **Inert under `streaming.enabled`, and suppressed from the rendered manifest** — the streaming path reads neither it nor `ack_paths`; a run's retries are Temporal's, set by AE. |
 | `ackPaths` | `Listing<String>` | `new Listing {}` | JSONPaths to the ack parquet. Empty renders AE's fire-and-forget `[""]`, never `[]` — and `[""]` is still rendered under streaming, because AE rejects a workflow whose event trigger has no `ack_paths` at all. **Declaring a real path alongside `streaming.enabled` is refused at eval time** — see Caveats. |
+| `minIntervalSeconds` | `Int` (≥ 30)? | `null` | Rate-limit floor for the batch path: AE fires the workflow at most once every N seconds. Rendered as `trigger_config.min_interval_seconds` after `ack_paths`; `null` omits the key and AE applies its own default (600). Lower it, to AE's floor of 30, for near-real-time push-fire (AE suggests raising `maxRetries` to match). Below 30 is refused (AE rejects it). **Declaring it alongside `streaming.enabled` is refused at eval time** — the streaming path dispatches before AE's rate-limit check. |
 | `streaming.enabled` | `Boolean` | `false` | Route this trigger to the streaming shell instead of a per-batch top-level run. |
 
 `enabled` is the whole surface. There is deliberately **no size or timing knob**: AE
@@ -371,6 +372,9 @@ reading any other `$.event.*` path fails its node with `did not match any value`
   the DAG produced its output" and behave as fire-and-forget. That costs events, not
   latency, so it is refused rather than silently voided. Drop `ackPaths`, or drop
   `streaming`.
+- **`minIntervalSeconds` together with `streaming.enabled` is refused at eval time.**
+  It bounds how often AE starts a fresh top-level run, and a streaming trigger is
+  routed before that check, so the value would render and be ignored.
 - **Handle `batch = null`.** Over AE's inline cap only the key is sent. A workflow that
   reads `batch` alone applies nothing and reports success, and Kafka is already acked
   by then — see *Your streaming workflow must handle both delivery forms* above. An
@@ -1333,6 +1337,8 @@ See [`examples/system-triggers/`](examples/system-triggers/).
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `workflowConfigName` | String | `name` | Workflow configmap name / output filename. |
+| `workflowConfigLogo` | String | `logo` | Top-level `logo` of the workflow config only. Use it to give one bundle entrypoint's setup form its own logo while the shared credential config (which must be byte-identical across entrypoints) keeps the app `logo`. Changes no other file or key. The SDK's configmap route serves only the file's `config`, not `logo`, and the tile icon comes from `iconUrl`, so this keeps the generated file what the app commits rather than changing what the SDK route shows. Refused on a bundle root. |
+| `workflowConfigAliases` | Listing<String> | `[]` | Extra file names for the workflow config: each writes a byte-identical copy to `app/generated/<alias>.json` (`app/generated/<entrypoint>/<alias>.json` in a bundle), so a legacy configmap name still resolves on the SDK's configmap route. The copy's `id` stays `workflowConfigName` (the route matches the file stem and serves only `config`). Each alias is one more setup form in the directory: when no single file names the entrypoint, the SDK serves the alphabetically first with a warning (the copies are identical). Refused on a bundle root, with no `uiConfig`, and for a name that is not lowercase kebab-case, starts with `atlan-connectors-` / `csa-connectors-`, is `manifest`, repeats, or collides with the workflow or a credential config. |
 | `credentialFieldName` | String? | `"{name}_credential"` | Credential ref field in Input class. Null to omit. |
 | `atlanYamlOverrides` | Mapping<String, Any> | `{}` | Deep overrides applied to the rendered `atlan.yaml` after typed fields and `metadata`. May not set `entrypoints`, and neither may `metadata` (both refused at `pkl eval`): the typed fields render that block. See [Marketplace Tiles](#marketplace-tiles). |
 | `manifestTopLevelArgs` | Mapping<String, String> | `{"credential_guid": "credential-guid", "connection": "connection"}` | Explicit top-level extract args. |
@@ -1457,7 +1463,7 @@ class FieldSpec {
   fileTypes: Listing<String>?            // For upload widgets: accepted extensions or MIME types
   fileMetadata: Boolean = true           // For upload widgets: emit metadata JSON mode
   removeBeforeUpload: Boolean = false    // For upload widgets: emit legacy remove-before-upload flag
-  defaultValue: String?                  // Pre-filled value
+  defaultValue: String?                  // Pre-filled value; "" renders an explicit empty default
   validationRegex: String?               // Regex pattern
   width: Int = 8                         // Grid: 8=full, 4=half, 2=quarter
   rows: Int?                             // TextInput rows; set 1 for compact pasted-newline fields
@@ -1466,6 +1472,7 @@ class FieldSpec {
   message: String?                       // Inline validation message below field
   validationRules: Listing<Dynamic>?     // Validation rules (e.g., required, min, max)
   byocDisabled: Boolean?                 // Emit BYOCdisabled for frontend credential UIs
+  addonBefore: String?                   // Fixed text before the input (ui.addonBefore), e.g. "https://"
   includeUiWidget: Boolean = true
   includeUiLabel: Boolean = true
   includeUiHidden: Boolean = true
@@ -1481,6 +1488,16 @@ Use `isHidden = true` for fields with fixed values that users should never see o
 new FieldSpec { name = "host"; defaultValue = "https://api.example.com"; isHidden = true }
 new FieldSpec { name = "port"; fieldType = "number"; defaultValue = "443"; isHidden = true }
 ```
+
+`addonBefore` renders `ui.addonBefore` (just before `ui.rules`) when non-null:
+fixed text shown before the input, such as `"https://"` on a host field that
+takes a scheme-less host. It is display only — the submitted value does not
+include it, so the app adds the prefix itself. Nothing else changes.
+
+`defaultValue` is rendered whenever it is set, including `""`:
+`defaultValue = ""` emits an explicit `"default": ""` on a text field, which
+some legacy credential forms carry. Unset emits no `default` key. The value is
+also the field's default in the generated `_e2e_credential.py` body.
 
 The `rows` option is emitted under `ui.rows` when non-null. Use it with
 `fieldType = "textarea"` for compact multiline-capable fields, for example

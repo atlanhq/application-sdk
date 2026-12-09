@@ -513,6 +513,48 @@ additionalCredentialConfigs: Listing<CredentialConfig> = new Listing {}
 /// The workflow configmap name (e.g., "redshift").
 workflowConfigName: String = name
 
+/// The top-level `logo` of the workflow config (`app/generated/{workflowConfigName}.json`).
+/// Default: the app's `logo`, so output is unchanged unless set.
+///
+/// Use it to give one bundle entrypoint's setup form its own logo while the
+/// credential config, which every entrypoint shares and which must be
+/// byte-identical across them, keeps the app-level `logo`. Only the workflow
+/// config's `logo` changes: not the credential config, `atlan.yaml`
+/// (`iconUrl`) or any other key.
+///
+/// Caveat: the SDK's configmap route serves only the file's `config` (and
+/// `defaultConnectorType`), not its top-level `logo`; the marketplace tile icon
+/// comes from `iconUrl`. Set this to keep the generated file what the app
+/// commits, not to change what the setup page shows through the SDK route.
+/// Refused on a multi-entrypoint bundle root, which renders no workflow config.
+workflowConfigLogo: String = logo
+
+/// Extra file names the workflow config is also written under, each as
+/// `app/generated/<alias>.json` (in a bundle,
+/// `app/generated/<entrypoint>/<alias>.json`). Default: none.
+///
+/// Use it to keep a legacy configmap name resolving, e.g. a slug older
+/// workflows or the frontend still request, so the SDK's configmap route finds
+/// a file with that stem. Each alias is a byte-identical copy of the workflow
+/// config: its `id` stays `workflowConfigName` (the route serves only the
+/// file's `config`, under the requested stem, so `id` is not what it matches).
+/// Nothing else changes: the manifest, `_input.py` and the credential config
+/// are untouched.
+///
+/// Caveat: each alias is one more setup form in the directory. The SDK picks
+/// an entrypoint's form by name when exactly one file names the entrypoint
+/// (`<entrypoint>.json` or `*-<entrypoint>.json`), and otherwise falls back to
+/// the alphabetically first file with a warning. The copies are identical, so
+/// the form served is the same either way.
+///
+/// Refused at eval on a bundle root (declare it on the entrypoint's
+/// `contract`), with no `uiConfig` (no workflow config to copy), and for a name
+/// that is not lowercase kebab-case, starts with `atlan-connectors-` /
+/// `csa-connectors-` (served as a credential template), is `manifest`, repeats,
+/// or collides with the workflow config, the primary credential config or an
+/// additional credential config.
+workflowConfigAliases: Listing<String> = new Listing {}
+
 /// UI configuration for the workflow setup form.
 /// Required for single-entrypoint apps (when `entrypoints` is empty).
 uiConfig: Widgets.UIConfig?
@@ -945,6 +987,10 @@ class FieldSpec {
   /// Whether file upload fields should remove the prior upload before accepting a replacement.
   removeBeforeUpload: Boolean = false
 
+  /// The field's `default`. Rendered whenever set, including `""`: set
+  /// `defaultValue = ""` to emit an explicit empty default (`"default": ""`)
+  /// on a text field. A `number` field needs a numeric string. The value is
+  /// also the field's default in the generated `_e2e_credential.py` body.
   defaultValue: String?
 
   validationRegex: String?
@@ -976,6 +1022,12 @@ class FieldSpec {
   validationRules: Listing<Dynamic>?
 
   byocDisabled: Boolean?
+
+  /// Fixed text shown before the input (`ui.addonBefore`), e.g. `"https://"`
+  /// on a host field that takes a scheme-less host. Omitted when null.
+  /// Display only: the submitted value does not include it, so the app adds
+  /// the prefix itself. Changes only this field's `ui`.
+  addonBefore: String?
 }
 
 /// A credential field whose visibility/label/placeholder is driven by a compound boolean filter.
@@ -2694,6 +2746,7 @@ local function renderField(f: FieldSpec): Mapping<String, Any> = new Mapping {
       when (f.fieldType == "fileUpload" || f.fieldType == "credentialFileInput") { ["fileMetadata"] = f.fileMetadata }
       when ((f.fieldType == "fileUpload" || f.fieldType == "credentialFileInput") && f.removeBeforeUpload) { ["removeBeforeUpload"] = true }
     }
+    when (f.addonBefore != null) { ["addonBefore"] = f.addonBefore }
     when (f.validationRules != null) {
       ["rules"] = f.validationRules
     }
@@ -3409,6 +3462,16 @@ class EventTriggerConfig {
 
   ackPaths: Listing<String> = new Listing {}
 
+  /// Rate-limit floor for the batch path: AE fires the workflow at most once
+  /// every N seconds (`trigger_config.min_interval_seconds`). Default `null`:
+  /// the key is omitted and AE applies its own default (600 seconds).
+  ///
+  /// Lower it, to AE's floor of 30, for near-real-time push-fire; AE suggests
+  /// raising `maxRetries` to match, since the retry runway shrinks with it.
+  /// Only the trigger's `trigger_config` changes. Refused below 30 (AE rejects
+  /// it) and with `streaming.enabled`, whose dispatch path never reads it.
+  minIntervalSeconds: Int(this >= 30)?
+
   streaming: StreamingDispatch = new StreamingDispatch {}
 
   /// `ackPaths` is an explicit at-least-once durability assertion by the author, and
@@ -3426,6 +3489,15 @@ class EventTriggerConfig {
   hidden _ackShapeCheck: Any =
     if (streaming.enabled && !ackPaths.isEmpty)
       throw("EventTriggerConfig: ackPaths is inert when streaming.enabled = true (the streaming path writes no acks and has no watchdog backstop); drop ackPaths or drop streaming.")
+    else null
+
+  /// `minIntervalSeconds` bounds how often AE starts a fresh top-level run; a
+  /// streaming trigger is routed before that check, so the value would be
+  /// rendered and ignored. Refused, like `ackPaths` above, rather than shipped
+  /// as a key AE does not act on. Forced from the manifest renderer.
+  hidden _minIntervalShapeCheck: Any =
+    if (streaming.enabled && minIntervalSeconds != null)
+      throw("EventTriggerConfig: minIntervalSeconds is inert when streaming.enabled = true (the streaming path dispatches each micro-batch without AE's rate-limit check); drop minIntervalSeconds or drop streaming.")
     else null
 }
 
@@ -3553,6 +3625,7 @@ local manifestData: Mapping<String, Any> = new Mapping {
                 // Hidden properties are lazy — reference the validator so its `throw`
                 // fires at eval time rather than silently rendering an inert config.
                 let (_ackCheck = e.triggerConfig._ackShapeCheck)
+                let (_minIntervalCheck = e.triggerConfig._minIntervalShapeCheck)
                 new Mapping {
                   // Suppressed under streaming: the streaming path never reads it —
                   // a run's retries are Temporal's, set by AE, not per trigger — and a
@@ -3572,6 +3645,11 @@ local manifestData: Mapping<String, Any> = new Mapping {
                   // exempts streaming — and AE must ship first, everywhere.
                   ["ack_paths"] = if (e.triggerConfig.ackPaths.isEmpty) new Listing { "" }
                                   else e.triggerConfig.ackPaths
+                  // Omitted when unset so existing manifests stay byte-identical
+                  // and AE keeps its own default.
+                  when (e.triggerConfig.minIntervalSeconds != null) {
+                    ["min_interval_seconds"] = e.triggerConfig.minIntervalSeconds
+                  }
                   // Emitted only when streaming is on, so every existing (non-streaming)
                   // manifest stays byte-identical and AE keeps applying its own defaults.
                   when (e.triggerConfig.streaming.enabled) {
@@ -4025,7 +4103,7 @@ local workflowConfigOutput: FileOutput = new FileOutput {
   value = new Mapping {
     ["id"] = workflowConfigName
     ["name"] = displayName
-    ["logo"] = logo
+    ["logo"] = workflowConfigLogo
     ["config"] = connectorInjectedUiConfig
   }
   renderer = new JsonRenderer {}
@@ -5928,6 +6006,41 @@ local _additionalCredentialConfigsCheck: Any =
       + "`connectorDefault` or `namePlaceholder`, which only the hidden identity properties carry. Remove them.")
   else null
 
+/// Refuses `workflowConfigAliases` that would be dropped or would overwrite or
+/// shadow another generated file, and a `workflowConfigLogo` on a bundle root.
+local _workflowConfigAliasesCheck: Any =
+  let (aliases = workflowConfigAliases.toList())
+  let (badName = aliases.filter((a) -> !a.matches(Regex(#"[a-z][a-z0-9]*(-[a-z0-9]+)*"#))))
+  let (credentialPrefix = aliases.filter((a) -> a.startsWith("atlan-connectors-") || a.startsWith("csa-connectors-")))
+  let (dupes = aliases.filter((a) -> aliases.filter((b) -> b == a).length > 1).distinct)
+  let (reserved = List(workflowConfigName, "manifest", connectorConfigName)
+    + additionalCredentialConfigs.toList().map((c) -> c.name))
+  let (clashes = aliases.filter((a) -> reserved.contains(a)))
+  if (!entrypoints.isEmpty && workflowConfigLogo != logo)
+    throw("workflowConfigLogo is set on a multi-entrypoint bundle root, which renders no workflow config of "
+      + "its own, so it would be dropped. Set it on the `contract` of the entrypoint whose setup form it is for.")
+  else if (aliases.isEmpty) null
+  else if (!entrypoints.isEmpty)
+    throw("workflowConfigAliases \(aliases.join(", ")) are declared on a multi-entrypoint bundle root, which renders "
+      + "no workflow config of its own, so they would be dropped. Declare them on the `contract` of the "
+      + "entrypoint whose workflow config they copy.")
+  else if (uiConfig == null)
+    throw("workflowConfigAliases \(aliases.join(", ")) are declared on a contract with no uiConfig, which renders no "
+      + "workflow config to copy. Remove them or declare a uiConfig.")
+  else if (!badName.isEmpty)
+    throw("workflowConfigAliases name(s) \(badName.join(", ")) must be lowercase kebab-case (a-z, 0-9, "
+      + "single hyphens): each is a file stem under app/generated/.")
+  else if (!credentialPrefix.isEmpty)
+    throw("workflowConfigAliases name(s) \(credentialPrefix.join(", ")) start with `atlan-connectors-` or "
+      + "`csa-connectors-`, which the SDK treats as credential templates, not setup forms (and a bundle "
+      + "would hoist them as credential files). Pick another name.")
+  else if (!dupes.isEmpty)
+    throw("workflowConfigAliases declares \(dupes.join(", ")) more than once. Each name is one file.")
+  else if (!clashes.isEmpty)
+    throw("workflowConfigAliases name(s) \(clashes.join(", ")) collide with a file this contract already "
+      + "emits (the workflow config, manifest, or a credential config). Rename them.")
+  else null
+
 hidden _credentialConflictCheck: Any =
   if (!credentialConflictNames.isEmpty)
     throw("App.pkl found credential config filename(s) generated with different content: \(credentialConflictNames.join(", ")). "
@@ -5943,6 +6056,7 @@ output =
   let (_connectorCheck = connectorInvariant)
   let (_credCheck = _credentialConflictCheck)
   let (_addCredCheck = _additionalCredentialConfigsCheck)
+  let (_wfAliasCheck = _workflowConfigAliasesCheck)
   // Forced here because nothing that renders atlan.yaml reads it, so it would
   // otherwise never be evaluated.
   let (_sysAppCheck = _systemAppCheck)
@@ -5993,6 +6107,9 @@ output =
         // uiConfig-dependent runtime artifacts
         when (uiConfig != null) {
           ["app/generated/\(workflowConfigName).json"] = workflowConfigOutput
+          for (alias in workflowConfigAliases) {
+            ["app/generated/\(alias).json"] = workflowConfigOutput
+          }
           when (primaryConfigmapWritten) {
             ["app/generated/\(connectorConfigName).json"] = credentialConfigOutput
           }
