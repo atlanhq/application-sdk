@@ -112,6 +112,35 @@ facts {
         && minimalApp.output.files.toMap().every((k, f) -> amended.output.files[k].text == f.text)
   }
 
+  ["Refused, bundle-wide: an entrypoint contract's extraFiles sharing a JSON stem, or a path, with another declaration"] {
+    err((example) { entrypoints { [0] { contract = (extract) { extraFiles { ["atlan-tile.json"] = "{}" } } } } })
+      .contains("entrypoint \"extract\" contract extraFiles \"atlan-tile.json\" (app/generated/extract/atlan-tile.json) has the same file name")
+    err((example) { entrypoints { [0] { extraFiles { ["queries/tables.sql"] = "x" } } } })
+      .contains("extraFiles declares app/generated/extract/queries/tables.sql more than once")
+    err((example) {
+      entrypoints {
+        [0] { contract = (extract) { extraFiles { ["dup.json"] = "{\"a\":1}" } } }
+        new App.Entrypoint { name = "extract2"; contract = (extract) { name = "extract2"; extraFiles { ["dup.json"] = "{\"a\":2}" } } }
+      }
+    }).contains("contract extraFiles \"dup.json\" (app/generated/extract2/dup.json) has the same file name")
+  }
+
+  ["Refused: an entrypoint name that would take Entrypoint.extraFiles outside app/generated/"] {
+    err((example) { entrypoints { [1] { name = "../../evil" } } })
+      .contains("entrypoint \"../../evil\" extraFiles \"atlan-tile.json\"")
+  }
+
+  ["Refused: a path that differs from a generated file only in case"] {
+    err(withRootFile("extract/Manifest.json"))
+      .contains("extraFiles \"extract/Manifest.json\" (app/generated/extract/Manifest.json) would replace a file the toolkit generates.")
+  }
+
+  ["Refused: a contract file name the bundle re-export rewrites"] {
+    err((example) { entrypoints { [0] { contract = (extract) { uiConfig = null; extraFiles { ["_input.py"] = "" } } } } })
+      .contains("entrypoint \"extract\" contract extraFiles \"_input.py\": a bundle re-exports an entrypoint contract's files and rewrites")
+    renders((example) { entrypoints { [0] { contract = (extract) { uiConfig = null } } } })
+  }
+
   ["Refused: app-level and entrypoint-level declarations of the same path"] {
     err(withRootFile("tile/manifest.json"))
       .contains("extraFiles declares app/generated/tile/manifest.json more than once")

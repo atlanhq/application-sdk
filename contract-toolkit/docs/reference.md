@@ -1337,7 +1337,7 @@ replace a `contract/post-generate.sh` step that runs `cp contract/<file> app/gen
 
 | Property | Where the path is relative to |
 |---|---|
-| `extraFiles` (app level) | `app/generated/`. On an entrypoint's `contract` in a bundle, the file moves with the rest of that contract's files to `app/generated/<entrypoint>/`. |
+| `extraFiles` (app level) | `app/generated/`. On an entrypoint's `contract` in a bundle, the file moves with the rest of that contract's files to `app/generated/<entrypoint>/`, and like them it is not written when the bundle sets `emitGeneratedArtifacts = false`. |
 | `Entrypoint.extraFiles` | `app/generated/<entrypoint>/` (`<entrypoint_snake>/` for a UI-less system entrypoint). Use it for an entrypoint with no `contract`. |
 
 **Default.** Empty. An empty mapping leaves the output byte-identical.
@@ -1360,7 +1360,7 @@ extraFiles {
 }
 ```
 
-**Use it for:**
+**Use it for** files the toolkit cannot generate yet. Each case below is a migration pattern, not the target design. Prefer a typed property whenever one covers the file, and expect these to move to typed properties as the toolkit gains them:
 
 - a hand-written credential form, with `hasCredentialConfig = false` so the
   toolkit generates none;
@@ -1383,14 +1383,22 @@ extraFiles {
 
 - a path that is not a plain relative path. Each segment must be non-empty, must
   not start with `.`, and may use only `A-Z a-z 0-9 . _ -`. That rules out a
-  leading `/`, `..`, `.`, `\` and hidden files, so a file cannot be written
-  outside its directory;
+  leading `/`, `..`, `.`, `\` and hidden files. For `Entrypoint.extraFiles` the
+  entrypoint name, which is the directory, is checked too. So a file cannot be
+  written outside its directory;
 - a path that collides with a file the toolkit generates. That includes the
-  hoisted credential configs and every entrypoint's relocated files;
-- the same output path declared twice, for example app-level `extraFiles["tile/x.json"]`
+  hoisted credential configs and every entrypoint's relocated files. The comparison ignores case,
+  since `Manifest.json` overwrites `manifest.json` on a case-insensitive filesystem;
+- on an entrypoint's `contract` in a bundle, a file named `_input.py`,
+  `_e2e_base.py`, `manifest.json` or the contract's credential config name. The
+  bundle rewrites, drops or hoists these by name, so they would not land verbatim.
+  Declare them on `Entrypoint.extraFiles` instead;
+- the same output path declared twice, across app-level, entrypoint-level and
+  entrypoint contract `extraFiles`. For example, app-level `extraFiles["tile/x.json"]`
   and the `tile` entrypoint's `extraFiles["x.json"]`.
 - a `.json` file whose name (stem) another JSON file under `app/generated/`
-  already uses, with different content (`manifest.json` excepted). The SDK serves
+  already uses, with different content. This is checked bundle-wide, entrypoint
+  contracts' `extraFiles` included (`manifest.json` excepted). The SDK serves
   `/workflows/v1/configmap/{stem}` from the first `app/generated/**/<stem>.json`
   it finds, so two such files would make the served one depend on filesystem order.
 

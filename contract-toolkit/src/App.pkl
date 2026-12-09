@@ -331,7 +331,8 @@ emitGeneratedArtifacts: Boolean = true
 /// Output: one file per entry. On a single-entrypoint app and on a bundle root
 /// the path is under `app/generated/`. On an entrypoint's `contract` in a
 /// bundle it is relocated, like every file that contract generates, to
-/// `app/generated/<entrypoint>/`. For an entrypoint with no `contract`, use
+/// `app/generated/<entrypoint>/` (and, like them, is not written when the bundle
+/// sets `emitGeneratedArtifacts = false`). For an entrypoint with no `contract`, use
 /// `Entrypoint.extraFiles`. Nothing the toolkit generates changes, and an empty
 /// mapping (the default) leaves the output byte-identical.
 ///
@@ -6016,6 +6017,22 @@ local extraFileDecls: List<ExtraFileDecl> =
     value = e.value
   }))
 
+/// Each bundle entrypoint contract's own `extraFiles`, at the path the bundle
+/// relocates them to. They are already among `toolkitOutputFiles` (the bundle
+/// re-exports them with the contract's other files), so they are listed here
+/// only for the bundle-wide duplicate and stem checks.
+local contractExtraFileDecls: List<ExtraFileDecl> =
+  if (!emitGeneratedArtifacts) List()
+  else entrypoints.toList().filter((ep) -> ep.contract != null).flatMap((ep) ->
+    let (m = ep.contract!!.getPropertyOrNull("extraFiles"))
+    if (!(m is Mapping)) List()
+    else (m as Mapping).toMap().entries.map((e) -> new ExtraFileDecl {
+      owner = "entrypoint \"\(ep.name)\" contract extraFiles"
+      path = e.key as String
+      outputPath = "app/generated/\(bundleEntrypointDir(ep))/\(e.key)"
+      value = e.value as String|Resource
+    }))
+
 local function verbatimFile(v: String|Resource): FileOutput =
   if (v is Resource)
     let (r = v as Resource)
@@ -6028,14 +6045,33 @@ local extraFileOutputs: Map<String, FileOutput> =
 /// Refuse a verbatim file that would escape `app/generated/`, replace a file the
 /// toolkit generates, or collide with another verbatim file. Forced in `output`.
 local _extraFilesCheck: Any =
-  if (extraFileDecls.isEmpty) null
+  let (verbatimDecls = extraFileDecls + contractExtraFileDecls)
+  if (verbatimDecls.isEmpty) null
   else
-    let (badPaths = extraFileDecls.filter((d) -> !d.path.matches(extraFilePathRegex))
+    // The whole path under app/generated/ is checked, so an entrypoint name
+    // (the directory of `Entrypoint.extraFiles`) cannot escape it either.
+    let (badPaths = extraFileDecls
+      .filter((d) -> !d.path.matches(extraFilePathRegex)
+        || !d.outputPath.drop("app/generated/".length).matches(extraFilePathRegex))
       .map((d) -> "\(d.owner) \"\(d.path)\""))
-    let (generated = toolkitOutputFiles.keys)
-    let (collisions = extraFileDecls.filter((d) -> generated.contains(d.outputPath))
+    // The bundle re-export rewrites, drops or hoists a contract file by name, so
+    // a contract's verbatim file with one of these names would not land verbatim.
+    let (rewrittenNames = Set("_input.py", "_e2e_base.py", "manifest.json"))
+    let (rewritten = entrypoints.toList().filter((ep) -> ep.contract != null).flatMap((ep) ->
+      contractExtraFileDecls.filter((d) -> d.outputPath.startsWith("app/generated/\(bundleEntrypointDir(ep))/")
+        && (rewrittenNames.contains(d.path) || isCredentialFile(ep, "app/generated/\(d.path)")))
+      .map((d) -> "\(d.owner) \"\(d.path)\"")))
+    // Compared case-insensitively: on a case-insensitive filesystem `Manifest.json`
+    // overwrites `manifest.json`.
+    let (generated = toolkitOutputFiles.keys.map((k) -> k.toLowerCase()))
+    let (contractExtraPaths = contractExtraFileDecls.map((d) -> d.outputPath.toLowerCase()).toSet())
+    // A path already taken by a contract's own extraFiles is a duplicate
+    // declaration, not a generated file; the duplicate check below reports it.
+    let (collisions = extraFileDecls
+      .filter((d) -> generated.contains(d.outputPath.toLowerCase())
+        && !contractExtraPaths.contains(d.outputPath.toLowerCase()))
       .map((d) -> "\(d.owner) \"\(d.path)\" (\(d.outputPath))"))
-    let (outputPaths = extraFileDecls.map((d) -> d.outputPath))
+    let (outputPaths = verbatimDecls.map((d) -> d.outputPath.toLowerCase()))
     let (dupes = outputPaths.filter((o) -> outputPaths.filter((x) -> x == o).length > 1).distinct)
     // The SDK serves `/workflows/v1/configmap/{stem}` from the first
     // `app/generated/**/<stem>.json` it finds, so two JSON files with one stem
@@ -6046,7 +6082,7 @@ local _extraFilesCheck: Any =
       + extraFileDecls.filter((d) -> d.outputPath.endsWith(".json"))
         .map((d) -> Pair(d.outputPath, verbatimFile(d.value).text)))
     let (stemOf = (p: String) -> p.split("/").last.dropLast(".json".length))
-    let (stemClashes = extraFileDecls
+    let (stemClashes = verbatimDecls
       .filter((d) -> d.outputPath.endsWith(".json") && stemOf.apply(d.outputPath) != "manifest")
       .filter((d) -> let (mine = verbatimFile(d.value).text)
         allJson.any((o) -> o.first != d.outputPath && stemOf.apply(o.first) == stemOf.apply(d.outputPath)
@@ -6056,13 +6092,18 @@ local _extraFilesCheck: Any =
       throw("\(badPaths.join(", ")): an extraFiles path must be relative to app/generated/ (or to the "
         + "entrypoint's directory), with non-empty segments that do not start with `.` and use only "
         + "A-Z a-z 0-9 . _ - (no leading `/`, no `..`, no `\\`).")
+    else if (!rewritten.isEmpty)
+      throw("\(rewritten.join(", ")): a bundle re-exports an entrypoint contract's files and rewrites, drops "
+        + "or hoists `_input.py`, `_e2e_base.py`, `manifest.json` and the contract's credential config by "
+        + "name, so this file would not be written verbatim. Declare it on `Entrypoint.extraFiles` or the "
+        + "bundle root's `extraFiles` instead.")
     else if (!collisions.isEmpty)
       throw("\(collisions.join(", ")) would replace a file the toolkit generates. extraFiles only adds "
         + "files. To ship a hand-written form instead of the generated one, stop generating it (for a "
         + "credential config, `hasCredentialConfig = false`) or rename the file.")
     else if (!dupes.isEmpty)
-      throw("extraFiles declares \(dupes.join(", ")) more than once (app-level and entrypoint-level "
-        + "extraFiles resolve to the same path). Declare each file once.")
+      throw("extraFiles declares \(dupes.join(", ")) more than once (app-level, entrypoint-level and "
+        + "entrypoint contract extraFiles resolve to the same path). Declare each file once.")
     else if (!stemClashes.isEmpty)
       throw("\(stemClashes.join(", ")) has the same file name as another JSON file under app/generated/ "
         + "with different content. The SDK serves configmaps by file stem from anywhere under "
