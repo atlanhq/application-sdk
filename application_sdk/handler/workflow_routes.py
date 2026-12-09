@@ -42,6 +42,7 @@ from application_sdk.common.dispatch import (
     resolve_dispatch_workflow_id,
 )
 from application_sdk.common.errors import InvalidWorkflowIdError
+from application_sdk.handler.contracts import _pop_inline_credentials
 from application_sdk.handler.request_contract import (
     RequestContractError,
     read_json_object,
@@ -339,6 +340,17 @@ class _StartRequest(NamedTuple):
     explicit_workflow_id: str | None
 
 
+def _declared_field_names(model: type[PydanticBaseModel]) -> frozenset[str]:
+    """Every top-level key *model* validates by name: field names and string aliases."""
+    names: set[str] = set()
+    for name, field in model.model_fields.items():
+        names.add(name)
+        for alias in (field.alias, field.validation_alias):
+            if isinstance(alias, str):
+                names.add(alias)
+    return frozenset(names)
+
+
 async def _parse_start_request(
     request: Request,
     app_name: str,
@@ -410,12 +422,21 @@ async def _parse_start_request(
             detail=f"App class {app_cls.__name__} entry point has no input type.",
         )
 
+    # Absent and null are the same to the normaliser: both lift flat keys.
+    sent_flat = body.get("credentials") is None
     body = normalize(body)
-    if "credentials" in body:
-        # Always strip raw credentials — never pass through to Temporal
-        # history. Credentials are resolved at runtime via DaprCredentialVault
-        # using credential_guid.
-        del body["credentials"]
+    # Always strip raw credentials — never pass through to Temporal history.
+    # Credentials are resolved at runtime via DaprCredentialVault using
+    # credential_guid. A flat v2 body's lifted top-level keys (password,
+    # username, extra, ...) go too, as on /workflows/v1/validate, unless the
+    # input type declares the field: an ``extra="allow"`` input would
+    # otherwise carry every undeclared one into history.
+    if (
+        _pop_inline_credentials(
+            body, sent_flat=sent_flat, keep=_declared_field_names(input_type)
+        )
+        is not None
+    ):
         logger.debug("Stripped inline credentials from /start request body")
 
     # The body is the caller's workflow configuration: a misfit is the
@@ -802,8 +823,14 @@ def _require_configured(
     return configured
 
 
-def register_workflow_routes(app: FastAPI, source: WorkflowRoutesSource) -> None:
-    """Register the workflow lifecycle routes (start, stop, result, status) on *app*."""
+def register_workflow_routes(
+    app: FastAPI, source: WorkflowRoutesSource, *, include_start: bool = True
+) -> None:
+    """Register the workflow lifecycle routes (start, stop, result, status) on *app*.
+
+    *include_start* False leaves out ``POST /workflows/v1/start`` (it then
+    answers 404): the handler service registers it in combined mode only.
+    """
 
     def workflow_config() -> WorkflowClientConfig:
         return source.workflow_config
@@ -813,9 +840,11 @@ def register_workflow_routes(app: FastAPI, source: WorkflowRoutesSource) -> None
         Depends(_require_configured(workflow_config, _START_NOT_CONFIGURED))
     ]
 
-    @app.post("/workflows/v1/start", dependencies=start_configured)
-    async def start_workflow(request: Request) -> JSONResponse:
-        return await _start_workflow(source, request)
+    if include_start:
+
+        @app.post("/workflows/v1/start", dependencies=start_configured)
+        async def start_workflow(request: Request) -> JSONResponse:
+            return await _start_workflow(source, request)
 
     @app.post("/workflows/v1/stop/{workflow_id}/{run_id:path}", dependencies=configured)
     async def stop_workflow(workflow_id: str, run_id: str) -> JSONResponse:

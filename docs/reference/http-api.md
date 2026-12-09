@@ -172,6 +172,8 @@ Delegates to `Handler.fetch_metadata(MetadataInput)`.
 
 Start a workflow run.
 
+**Served in combined mode only** (`ATLAN_APP_MODE=combined`: `run_dev_combined()`, local dev and tests). A handler-mode service answers 404: the route is unauthenticated, and production starts runs through Automation Engine, which submits to Temporal by task queue. A service built directly with `create_app_handler_service()` serves it only with `serve_workflow_start=True`. The consolidated API host never serves it.
+
 **Query param:** `?entrypoint=<name>` (optional). When set, it selects a specific `@entrypoint`-decorated method. When omitted, the app's **default** entry point is resolved: the single `run()`/`@entrypoint` when there is only one, otherwise the one marked `default=True`, otherwise the alphabetically first. Only an app with entry points and no resolvable default returns HTTP 400 (`"entrypoint is required for this app."`).
 
 > **Pass it explicitly on a multi-entrypoint app.** Omitting it does not fail — it silently starts whichever entry point resolves as default, so a caller (or a test) meaning to start the miner can start the crawler instead and see a success response. See [Entry points](../concepts/entry-points.md#default-entrypoint-resolution) for the full resolution table.
@@ -428,6 +430,8 @@ Returns a Dapr `DROP` status, instructing the sidecar to drop the event without 
 
 Provision credentials into the local in-memory vault for local development. Used by `run_dev_combined()`.
 
+Served only when the app server runs with `ATLAN_ENABLE_DEV_LOCAL_VAULT=true` and a `local` deployment name (`ATLAN_DEPLOYMENT_NAME` unset, empty or `local`). `run_dev_combined()` sets the flag; on any other server the path answers 404. A body that is not a JSON object answers 422.
+
 **Request body:** Raw credential dict (same fields as the `credentials` array, but as a flat dict).
 
 **Response:**
@@ -439,7 +443,7 @@ Provision credentials into the local in-memory vault for local development. Used
 }
 ```
 
-This endpoint requires `ATLAN_DEPLOYMENT_NAME=local` — requests with any other deployment name receive HTTP 403. It should never be exposed in production.
+Never set `ATLAN_ENABLE_DEV_LOCAL_VAULT` on a deployed worker: the route writes plaintext secrets to the working directory, and no SDK route has its own auth.
 
 ---
 

@@ -11,6 +11,7 @@ create_activity_from_task(). The activity:
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import dataclasses
 from collections.abc import Callable
 from datetime import timedelta
@@ -18,6 +19,7 @@ from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 from temporalio import activity
+from temporalio.exceptions import FailureError
 from typing_extensions import deprecated
 
 from application_sdk._runtime.progress import ProgressTracker, bind_progress_tracker
@@ -42,6 +44,7 @@ from application_sdk.execution._temporal._failure_wire import (
     _redacted_cause_chain,
     _sever_cause_chain,
     _to_application_error,
+    _untyped_to_application_error,
 )
 from application_sdk.execution._temporal.run_flags import CLEANUP_ENV
 from application_sdk.execution.progress import (
@@ -908,7 +911,22 @@ def create_activity_from_task(
                     _typed = classify_disk_full_oserror(e)
                 if _typed is not None:
                     raise _to_application_error(_typed) from _redacted_cause_chain(e)
-                raise
+                # Temporal-native failures (including its CancelledError) keep
+                # their own wire handling, and a BrokenExecutor must reach the
+                # worker as itself so it fails the worker.
+                if isinstance(e, (FailureError, concurrent.futures.BrokenExecutor)):
+                    raise
+                # Any other untyped exception would reach history through
+                # Temporal's default converter, which writes str(e) and every
+                # __cause__ verbatim — a driver error can quote its DSN. Record
+                # the same shape (class name as the wire type, retryable, e's
+                # own stack trace) with the text redacted and capped.
+                _cause = e.__cause__
+                raise _untyped_to_application_error(
+                    e, non_retryable=False
+                ).with_traceback(e.__traceback__) from (
+                    _redacted_cause_chain(_cause) if _cause is not None else None
+                )
 
             finally:
                 try:

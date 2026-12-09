@@ -41,6 +41,9 @@ with workflow.unsafe.imports_passed_through():
         PreconditionError,
         SourceUnavailableError,
     )
+    from application_sdk.execution._temporal._failure_wire import (
+        _translate_activity_failures,
+    )
     from application_sdk.execution._temporal.preflight_persist import (
         worker_app_identity,
     )
@@ -643,6 +646,13 @@ def build_sdr_activities(
     :class:`SdrStorageCheck`. Every context carries the app's
     :class:`~application_sdk.handler.context.AppIdentity`.
 
+    Each activity fails through
+    :func:`~application_sdk.execution._temporal._failure_wire._translate_activity_failures`,
+    the translation the ``@task`` wrapper applies: a typed ``AppError`` reaches
+    the workflow as an ``ApplicationError`` carrying its ``FailureDetails``
+    envelope and its own retryability, and every failure's message and cause
+    chain are redacted before they reach history.
+
     Activities registered here have closure access to ``handler``; they
     are resolved by name from the workflows in :data:`SDR_WORKFLOWS`.
     """
@@ -650,6 +660,7 @@ def build_sdr_activities(
     app = worker_app_identity(app_name)
 
     @activity.defn(name=SDR_TEST_AUTH_ACTIVITY)
+    @_translate_activity_failures
     async def test_auth(input: AuthInput) -> AuthOutput:
         input.credentials = (
             await SdrCredentialSource(input.agent_json, input.credentials).resolve()
@@ -664,6 +675,7 @@ def build_sdr_activities(
             return await run_test_auth(input, context)
 
     @activity.defn(name=SDR_PREFLIGHT_ACTIVITY)
+    @_translate_activity_failures
     async def preflight_check(input: PreflightInput) -> PreflightOutput:
         # One crash boundary for the whole surface: a raise anywhere on this
         # path — the secret-store probe, credential resolution, or the handler
@@ -719,6 +731,7 @@ def build_sdr_activities(
         return output
 
     @activity.defn(name=SDR_FETCH_METADATA_ACTIVITY)
+    @_translate_activity_failures
     async def fetch_metadata(input: MetadataInput) -> MetadataOutput:
         input.credentials = (
             await SdrCredentialSource(input.agent_json, input.credentials).resolve()

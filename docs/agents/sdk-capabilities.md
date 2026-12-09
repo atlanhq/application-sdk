@@ -7270,7 +7270,7 @@ HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service
 #### `register_workflow_routes`
 
 - **Import:** `from application_sdk.handler.workflow_routes import register_workflow_routes`
-- **Signature:** `register_workflow_routes(app: FastAPI, source: WorkflowRoutesSource) -> None`
+- **Signature:** `register_workflow_routes(app: FastAPI, source: WorkflowRoutesSource, *, include_start: bool = True) -> None`
 - **Summary:** Register the workflow lifecycle routes (start, stop, result, status) on *app*.
 - **Defined in:** `application_sdk/handler/workflow_routes.py`
 
