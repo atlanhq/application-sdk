@@ -1,0 +1,15 @@
+{
+  "icon": "https://assets.atlan.com/assets/download.svg",
+  "helpdeskLink": "",
+  "logo": "https://assets.atlan.com/assets/download.svg",
+  "connector": "postgres",
+  "skipCredentialsTest": false,
+  "restCredentialTemplate": "{}",
+  "config": {
+    "properties": {
+      "host": {"type": "string", "required": true, "ui": {"label": "Host", "grid": 6}},
+      "username": {"type": "string", "required": true, "ui": {"label": "Username", "grid": 4}},
+      "password": {"type": "string", "required": true, "ui": {"label": "Password", "widget": "password", "grid": 4}}
+    }
+  }
+}
