@@ -2,6 +2,48 @@
 
 Releases from earlier major versions are archived in [docs/changelog/](https://github.com/atlanhq/application-sdk/tree/main/docs/changelog), one file per major.
 
+## v3.64.0 (December 09, 2026)
+
+Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.63.1...v3.64.0
+
+### Features
+
+- publish the gate policy as data and generate the doc tables from it [FND-4100] (#5458) (by @cmgrote in [6b47d87](https://github.com/atlanhq/application-sdk/commit/6b47d87))
+- catch a hard gate that can never block on a NOT_READY's category [FND-4121] (#5465) (by @cmgrote in [c53675a](https://github.com/atlanhq/application-sdk/commit/c53675a))
+- decide a started run in one pure gate_action() [FND-4101] (#5471) (by @cmgrote in [a6a8db5](https://github.com/atlanhq/application-sdk/commit/a6a8db5))
+- declare every preflight setting in one App.preflight_posture [FND-4123] (#5473) (by @cmgrote in [be7dead](https://github.com/atlanhq/application-sdk/commit/be7dead))
+- record the gate's decision on every outcome row [FND-4104] (#5474) (by @cmgrote in [ecf58cc](https://github.com/atlanhq/application-sdk/commit/ecf58cc))
+
+### Bug Fixes
+
+- give network paths the UNC form in convert_to_extended_path (#5435) (by @dharmareddy06 in [aa6e300](https://github.com/atlanhq/application-sdk/commit/aa6e300))
+- bound a failure's traceback bytes so its typed details survive the server's size limit (#5468) (by @connectivity-ai[bot] in [ab1dd93](https://github.com/atlanhq/application-sdk/commit/ab1dd93))
+
+### Refactoring
+
+- deprecate the _preflight_outcome re-exports in preflight_gate [FND-4122] (#5455) (by @cmgrote in [75e85ba](https://github.com/atlanhq/application-sdk/commit/75e85ba))
+- remove the four unused 3.40.0 gate aliases and F015's env-var half [FND-4111] (#5470) (by @cmgrote in [a99fcd1](https://github.com/atlanhq/application-sdk/commit/a99fcd1))
+- route the gate activity and workflow frame through one gate_action() call [FND-4102] (#5475) (by @cmgrote in [1345815](https://github.com/atlanhq/application-sdk/commit/1345815))
+
+### Chores
+
+- lock file maintenance (#5431) (by @renovate[bot] in [7608e0b](https://github.com/atlanhq/application-sdk/commit/7608e0b))
+- update softprops/action-gh-release action to v3.0.5 (#5437) (by @renovate[bot] in [bad0f2f](https://github.com/atlanhq/application-sdk/commit/bad0f2f))
+- lock file maintenance (#5434) (by @renovate[bot] in [5bf1fde](https://github.com/atlanhq/application-sdk/commit/5bf1fde))
+- clear 4 vulnerabilities (httpx2) (#5436) (by @connectivity-ai[bot] in [fc6b8f5](https://github.com/atlanhq/application-sdk/commit/fc6b8f5))
+- lock file maintenance (#5439) (by @renovate[bot] in [cbc418e](https://github.com/atlanhq/application-sdk/commit/cbc418e))
+- lock file maintenance (#5448) (by @renovate[bot] in [75ae6a5](https://github.com/atlanhq/application-sdk/commit/75ae6a5))
+- lock file maintenance (#5449) (by @renovate[bot] in [94964ab](https://github.com/atlanhq/application-sdk/commit/94964ab))
+- lock file maintenance (#5450) (by @renovate[bot] in [5986f5d](https://github.com/atlanhq/application-sdk/commit/5986f5d))
+- describe legacy contract bases as removed in toolkit 1.0.0 [FND-5548] (#5210) (by @vaibhavatlan in [2588110](https://github.com/atlanhq/application-sdk/commit/2588110))
+- lock file maintenance (#5453) (by @renovate[bot] in [9370567](https://github.com/atlanhq/application-sdk/commit/9370567))
+- lock file maintenance (#5466) (by @renovate[bot] in [6987dc2](https://github.com/atlanhq/application-sdk/commit/6987dc2))
+
+### Other Changes
+
+- test(preflight): pin F015's symbol list and the gate's restated categories to the SDK [FND-4099] (#5467) (by @cmgrote in [44fe477](https://github.com/atlanhq/application-sdk/commit/44fe477))
+
+
 ## v3.63.1 (December 05, 2026)
 
 Full Changelog: https://github.com/atlanhq/application-sdk/compare/v3.63.0...v3.63.1

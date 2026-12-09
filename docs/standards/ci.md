@@ -169,7 +169,9 @@ guards exist to catch. Don't add one; a sub-minute suite is cheaper than that
 failure mode. `sdk-gate.yaml` calls the workflow on every PR and merge-queue
 entry, independent of its path-based change detection, and the required
 `SDK Gate` check fails when either job (`pytest .github/scripts/tests` or
-`test module size`) fails (FND-5739). Neither job is a ruleset context of
+`test-root guards`) fails (FND-5739). `test-root guards` runs the guards that
+read every test root, module size and wall-clock asserts, with no
+`bump-version` skip (FND-5877, FND-6119). Neither job is a ruleset context of
 its own, so renaming one needs no ruleset change. The pyright-on-`.github/scripts`,
 ANN401 and `application_sdk` C901/PLR0915 baseline checks below do not run in
 this workflow: their pre-commit hooks run in the required `Pre-commit Checks`
@@ -1773,7 +1775,10 @@ rule for a uv major, so both halves of the bump land in that PR together.
 
 Regex-managed majors (pkl, the uv cache key, an app's own `customManagers`) are
 proposed like any other major. Only the app-contract-toolkit and SDK majors are
-disabled in the fleet preset, as opt-in migrations (FND-4903).
+disabled in the fleet preset, as opt-in migrations (FND-4903). The one exception
+is the toolkit's 0.x to 1.x step (FND-5568): a repo on 0.x gets it on its own
+auto-merged `app-contract-toolkit 1.0` PR, and toolkit majors are disabled
+again once the repo is on 1.x.
 
 **What this record is not.** It is not a change to the org baseline. Security
 owns the baseline, and they need to amend it or acknowledge this exception

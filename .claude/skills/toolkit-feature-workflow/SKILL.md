@@ -29,8 +29,9 @@ affected generated surface against the relevant consumer class.
    - DAG/default nodes: typed nodes, node ids, dependencies, task queues, workflow/activity labels.
    - generated SDK input: `_input.py` names, defaults, types, `ExtractionInput` collisions.
    - bundle/root metadata: the `App.pkl` `entrypoints` listing, generated `atlan.yaml`, shared credentials.
-   - legacy modules (`NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl`, `Credential.pkl`,
-     `Renderers.pkl`): frozen and removed in toolkit 1.0.0. New behavior goes in `App.pkl` only.
+   - removed modules (`NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl`, `Credential.pkl`,
+     `Renderers.pkl`) and `emitEntrypoints`: removed in toolkit 1.0.0. Flag any PR that
+     reintroduces one; new behavior goes in `App.pkl` only.
    - examples/docs/release metadata: generated output, docs, changelog, PR title.
 3. Run only relevant validations, but treat them as mandatory once the surface is
    affected. Do not approve over an unrun mandatory check.
