@@ -63,6 +63,8 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `minimal`: smallest possible contract; uses all defaults. Start here.
 - `tree-filters`: include/exclude filter tree pickers with `treeSelection = true`;
   the input class extends `TreeSelectionExtractionInput`.
+- `list-or-map`: filters typed with `listOrMap = true` — a bounded list-or-map
+  `_input.py` field (payload-safe, no opt-out) and its `_coerce_list_or_map` validator.
 - `full`: shows every overridable feature: JDBC URL auth, all pipeline steps,
   diverse widgets, UIRules, extraNodes.
 - `bundle`: multi-entrypoint app (crawler + miner); shared credential configmap;

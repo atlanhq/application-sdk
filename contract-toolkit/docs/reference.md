@@ -2221,7 +2221,7 @@ form looks the same:
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `SqlTree` | `sqltree` | `dict[str, Any]` | `sqlQuery`, `cred`, `excludePatterns`, `databaseExcludePatterns`, `desc`, `multiSelect` (emits `ui.multiple`), `dependsOn` (scope to sibling field), `databasesUnselectable` (lock DB-level selection), `additionalPropertiesToIncludeInCredentialBody`, `validationRules`, `includeDefault`, `placeholderText` |
-| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true` | Legacy API tree. Emits `{}` as the config default; generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)) |
+| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true` | Legacy API tree. Emits `{}` as the config default; generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)), `listOrMap` (see [List-or-map selections](#list-or-map-selections-listormap)) |
 | `ApiTreeSelect` | `apiTreeSelect` | `dict[str, Any]` | Workflows-v2 API tree selector used by Power BI-style metadata pickers. Emits `{}` as the config default; generated input also accepts JSON object strings. `credentialType`, `cred`, `metadataTemplate`, `metadataTransformer`, `strict`, `multiSelect`, `desc`, `placeholderText` |
 | `DsnTreeMap` | `dsnTreeMap` | `dict[str, Any]` | Maps DSN names to connection qualified names. `mapConfig` carries heading/content/input/connection labels. `placeholderText` applies to the input on every DSN row. |
 | `GlossarySelector` | `GlossarySelector` | `str` | Glossary picker. `selectorMode = "multiple"`, `showGlossaryIcon`, `showGlossaryCount`, `placeholderText` |
@@ -3992,6 +3992,83 @@ from application_sdk.contracts.types import TreeSelection
   Its filters are `TreeSelection | str` and keep every level of the tree. A JSON-object string, the form the Automation Engine sends, is decoded into the tree, so `'{"cat": {"ns": {"t": {}}}}'` arrives as a dict. `None`, regex strings and legacy quoted-CSV strings are handled as in `ExtractionInput`. The SQL-injection check still applies, including its nesting-depth limit (trees deeper than 5 levels are refused). A `FilterMap`-shaped value (`{"db": ["schema"]}`, its JSON string, or a list) is refused: its values are regex patterns, not selected nodes. In this mode every filter widget must be a tree widget that sets `treeSelection`, or a `TextInput` (a regex fills the `str` arm); any other filter widget fails evaluation. The class is for apps that read the filters themselves: `SqlMetadataExtractor` and `SqlApp` refuse it with `SqlTreeFilterInputUnsupportedError`, because their task inputs keep two levels. Setting the flag on these widgets was ignored before, so a contract that already sets it changes base class on upgrade. See [`examples/tree-filters/`](../examples/tree-filters/).
 - **Minimum versions for the filter case:** the first contract-toolkit release after 0.33.0 (on 0.33.0 and earlier the flag is ignored on these two widgets, with no error), and the first SDK release that includes `TreeSelectionExtractionInput` (3.47.0 and earlier do not; on those the generated `_input.py` fails at import with `ImportError`). Raise the SDK floor to that release in the same change that sets the flag.
 
+
+---
+
+## List-or-map selections (`listOrMap`)
+
+`listOrMap: Boolean = false` on `APITree`, and on a `ConditionalInput` with
+`baseWidgetType = "apitree"`. `ListOrMapField` is the same type for
+`App.inputs`.
+
+**Why.** Some filters take their value in two shapes. In direct mode the tree
+picker posts a map keyed by ID (`{"id-1": {}}`). In agent mode the user types
+either a JSON list of IDs (`["id-1"]`) or a JSON object (`{"id-1": []}`).
+`dict[str, Any]` fits all of them but is refused by the SDK's payload-safety
+check (`PayloadSafetyError [AAF-CTR-002]`). `TreeSelection` refuses the list
+and the list-valued map. The only way out was an `allow_unbounded_fields=True`
+opt-out spliced in after generation, or a hand-maintained `_input.py`.
+`listOrMap = true` types the field so that every one of those shapes
+validates, with no opt-out:
+
+```python
+from application_sdk.contracts.types import MaxItems, TreeSelection
+...
+    include_workspaces: (
+        Annotated[list[str], MaxItems(1000)]
+        | Annotated[
+            dict[str, Annotated[list[str], MaxItems(1000)] | TreeSelection],
+            MaxItems(1000),
+        ]
+    ) = Field(default_factory=dict)
+```
+
+Every level is bounded and every leaf is a string or an empty map, so the
+payload-safety check accepts it. There is deliberately no knob that turns the
+check off.
+
+**What changes.** Only `_input.py`:
+
+- the field type above, plus the `TreeSelection` import;
+- the field gets its own `mode="before"` validator, `_coerce_list_or_map`,
+  instead of the shared `_coerce_json_object_strings`:
+  - `None` and a blank string become `{}` (no restriction);
+  - a string holding a JSON list or object is decoded;
+  - any other string, either not JSON (`"ws-1"`, an unrendered
+    `"{{include-workspaces}}"`) or JSON of another shape (`"5"`, `"true"`), is
+    passed through unchanged. It then fails validation instead of widening the
+    selection, and an app subclass's own `mode="before"` validator still sees
+    what the form posted.
+
+**What does not change.**
+
+- The value: `{"id": {}}`, `{"id": {"child": {}}}`, `{"id": []}`,
+  `{"id": ["x"]}` and `["id"]` all reach the app exactly as posted.
+- A list is never turned into a map. What a list means (IDs, regex patterns) is
+  the app's decision. The SDK's `ExtractionInput` reads a list as
+  `{".*": list}`, while an ID filter reads it as IDs.
+- The workflow config, credential config, manifest and widget UI are
+  byte-identical to the `listOrMap = false` output.
+
+**Caveats.**
+
+- Default `false` keeps `dict[str, Any]`, so existing apps are unaffected until
+  they opt in.
+- A map value that is neither a list of strings nor a tree (`{"id": 5}`,
+  `{"id": [1]}`) is a validation error.
+- Minimum SDK: the first release after 3.43.0, as for `treeSelection`, because
+  the module imports `TreeSelection`.
+- Refused at evaluation:
+  - on a `ConditionalInput` whose `baseWidgetType` is not `"apitree"`;
+  - together with `treeSelection` or `stringMap`;
+  - on a field the SDK base class already declares, such as `include-filter` /
+    `exclude-filter` on an extraction app. The toolkit does not emit that
+    field, so the flag would do nothing. Use `treeSelection` there.
+- `App.inputs` can declare `new ListOrMapField {}` for a system app's caller
+  arg. It renders the same type with no coercion validator, because callers
+  pass real JSON.
+
+See [`examples/list-or-map/`](../examples/list-or-map/).
 
 ---
 

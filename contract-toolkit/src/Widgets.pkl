@@ -1233,6 +1233,42 @@ class APITree extends UIElement {
   /// change.
   hidden treeSelection: Boolean = false
 
+  /// Types the generated `_input.py` field as a selection given either as a
+  /// bounded list of keys or as a bounded map keyed by them:
+  ///
+  /// ```python
+  /// Annotated[list[str], MaxItems(1000)]
+  /// | Annotated[
+  ///     dict[str, Annotated[list[str], MaxItems(1000)] | TreeSelection],
+  ///     MaxItems(1000),
+  /// ]
+  /// ```
+  ///
+  /// Use it for a filter whose value can arrive as a list of IDs
+  /// (`["id-1", "id-2"]`, typed by hand in agent mode) or as a map keyed by ID
+  /// (`{"id-1": {}}` from the tree picker, `{"id-1": []}` from a hand-written
+  /// JSON object). Every one of those validates unchanged: the in-app value is
+  /// the value the form posted. Unlike `dict[str, Any]`, the type passes the
+  /// SDK's payload-safety check without an `allow_unbounded_fields` opt-out:
+  /// every level is bounded and every leaf is a string or an empty map.
+  ///
+  /// The field gets its own `mode="before"` validator, `_coerce_list_or_map`:
+  /// `None` and a blank string become `{}`, and a string holding a JSON list or
+  /// object is decoded. Any other string (not JSON, or JSON of another shape)
+  /// is passed through unchanged, so it fails validation rather than widening
+  /// the selection, and an app subclass's own validator still sees what the
+  /// form posted. A list stays a list: what a list means (IDs, patterns) is the
+  /// app's decision, so the toolkit does not turn it into a map.
+  ///
+  /// Default `false` keeps the existing `dict[str, Any]` type. The workflow
+  /// config, manifest and widget UI are unchanged; only `_input.py` changes.
+  /// Like `treeSelection`, it needs the first SDK release after 3.43.0 (the
+  /// generated module imports `TreeSelection`). Evaluation fails if it is set
+  /// together with `treeSelection`, or on a field the SDK base class declares
+  /// (`include-filter` / `exclude-filter` on an extraction app), which the
+  /// toolkit does not emit.
+  hidden listOrMap: Boolean = false
+
   fixed ui {
     widget = "apitree"
     flattenValue = flatten
@@ -1657,6 +1693,14 @@ class ConditionalInput extends UIElement {
   /// `APITree.treeSelection`; evaluation fails if it is set with any other base
   /// widget. Default `false` keeps the existing type.
   hidden treeSelection: Boolean = false
+
+  /// For `baseWidgetType = "apitree"`: types the generated `_input.py` field as
+  /// a bounded list of keys or a bounded map keyed by them, instead of
+  /// `Annotated[dict[str, Any], MaxItems(1000)]`. Same behaviour and caveats as
+  /// `APITree.listOrMap`; evaluation fails if it is set with any other base
+  /// widget, together with `treeSelection` or `stringMap`, or on a field the SDK
+  /// base class declares. Default `false` keeps the existing type.
+  hidden listOrMap: Boolean = false
 
   hidden uiType: String?
 
