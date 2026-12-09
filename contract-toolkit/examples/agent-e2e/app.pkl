@@ -87,18 +87,25 @@ uiConfig = new UIConfig {
         ["connection"] = new ConnectionCreator {
           title = ""
         }
+        // Preflight runs in both modes; on an SDR it is dispatched to the
+        // customer's worker (sdr:preflight_check). Conformance P075 requires it
+        // in the agent branch of every non-miner SDR entrypoint.
+        ["preflight-check"] = new SageV2 {
+          title = ""
+        }
       }
     }
   }
-  // Direct mode needs the credential-guid; agent mode needs the AgentSelector payload.
+  // Direct mode needs the credential-guid; agent mode needs the AgentSelector
+  // payload. Both require the preflight check before the workflow is saved.
   rules {
     new UIRule {
       whenInputs { ["extraction-method"] = "direct" }
-      required { "credential-guid" }
+      required { "credential-guid"; "preflight-check" }
     }
     new UIRule {
       whenInputs { ["extraction-method"] = "agent" }
-      required { "agent-json" }
+      required { "agent-json"; "preflight-check" }
     }
   }
 }

@@ -3576,6 +3576,25 @@ unchanged: a sqltree `multiSelect` still emits `multiple`. Both
 
 ---
 
+## AgentSelector — Test Authentication
+
+`AgentSelector.allowTestAuthentication` (`Boolean`, default `true`) emits
+`ui.showTestAuthentication` on the generated `agent-json` property. The setup
+form shows the SDR **Test Authentication** action (button plus auto-fire on
+validate, create and edit flows) only when it is `true` and the agent's
+worker reports an SDK at or above the interactive-setup floor.
+
+- **Default:** `true`, the same as `CredentialInput.allowTestAuthentication`,
+  so SDR credentials can be tested before they are saved. Contracts that never
+  set it now emit `"showTestAuthentication": true` on regenerate; before this
+  default, an unset value emitted nothing and the button stayed hidden.
+- **When to change it:** set `false` only for an app whose worker cannot serve
+  `sdr:test_auth`.
+- **What does not change:** the credential form, `agentConfigEntries`, the
+  manifest and `_input.py` are unaffected.
+- **Conformance:** P074 blocks an SDR app (`self_deployed_runtime: true`)
+  whose agent widget does not emit `showTestAuthentication: true`.
+
 ## AgentSelector — PKL Reserved Keywords
 
 `AgentSelector.agentConfigEntries` accepts `Listing<Any>` to support nested objects that need `"default"` or `"hidden"` as JSON keys.
