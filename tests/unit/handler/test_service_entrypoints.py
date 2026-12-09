@@ -1319,3 +1319,213 @@ class TestBundleMarketplaceEntrypoints:
             assert resp.json()["detail"] == "No manifest available"
         finally:
             svc_module.CONTRACT_GENERATED_DIR = original
+
+
+def _contract_body(field: str) -> str:
+    """An ``_input.py`` body whose ``AppInputContract`` declares *field*."""
+    return (
+        "from pydantic import BaseModel\n"
+        "\n"
+        "\n"
+        "class AppInputContract(BaseModel):\n"
+        f"    {field}: str = ''\n"
+    )
+
+
+def _schema_fields(contract: type | None) -> set[str]:
+    assert contract is not None
+    return set(contract.model_json_schema()["properties"])
+
+
+@pytest.mark.usefixtures("clean_app_registry", "clean_task_registry")
+class TestKebabGeneratedInputContract:
+    """The toolkit writes a bundle entry point's ``_input.py`` under its
+    kebab-case name, ``app/generated/<entrypoint>/_input.py``. The resolvers
+    also try that path, after the snake-case and relocated candidates, so an
+    app no longer has to move the file into ``app/<entrypoint_snake>/``."""
+
+    @staticmethod
+    def _ep(name: str):
+        from application_sdk.app.entrypoint import EntryPointMetadata
+
+        return EntryPointMetadata(
+            name=name,
+            input_type=_RoutingInput,
+            output_type=_RoutingOutput,
+            method_name=name.replace("-", "_"),
+        )
+
+    @staticmethod
+    def _marketplace_dir(
+        root: Path, monkeypatch: pytest.MonkeyPatch, name: str
+    ) -> None:
+        """A bundle generated dir holding only *name*'s ``manifest.json``."""
+        from application_sdk.handler import service as svc_module
+
+        generated = root / "contract-generated"
+        (generated / name).mkdir(parents=True)
+        (generated / name / "manifest.json").write_text("{}")
+        monkeypatch.setattr(svc_module, "CONTRACT_GENERATED_DIR", generated)
+
+    # -- _published_input_contract (registry entry points) -----------------
+
+    def test_published_resolves_kebab_generated_dir(
+        self, tmp_path: Path, write_generated_package: _WriteGeneratedPackage
+    ) -> None:
+        from application_sdk.handler.service import _published_input_contract
+
+        write_generated_package(tmp_path, "asset-sweep", _contract_body("kebab_field"))
+        contract = _published_input_contract(self._ep("asset-sweep"))
+        assert _schema_fields(contract) == {"kebab_field"}
+
+    def test_published_prefers_snake_over_kebab(
+        self, tmp_path: Path, write_generated_package: _WriteGeneratedPackage
+    ) -> None:
+        """An app that already ships the snake-case package resolves as before."""
+        from application_sdk.handler.service import _published_input_contract
+
+        write_generated_package(tmp_path, "asset-sweep", _contract_body("kebab_field"))
+        write_generated_package(tmp_path, "asset_sweep", _contract_body("snake_field"))
+        contract = _published_input_contract(self._ep("asset-sweep"))
+        assert _schema_fields(contract) == {"snake_field"}
+
+    def test_published_missing_kebab_falls_back_to_input_type(
+        self, tmp_path: Path, write_generated_package: _WriteGeneratedPackage
+    ) -> None:
+        from application_sdk.handler.service import _published_input_contract
+
+        write_generated_package(tmp_path, "other-ep", _contract_body("other"))
+        assert _published_input_contract(self._ep("asset-sweep")) is _RoutingInput
+
+    def test_published_broken_kebab_contract_raises(
+        self, tmp_path: Path, write_generated_package: _WriteGeneratedPackage
+    ) -> None:
+        """A kebab ``_input.py`` that fails to import surfaces its error, as
+        the snake-case one does."""
+        from application_sdk.handler.service import _published_input_contract
+
+        write_generated_package(
+            tmp_path, "asset-sweep", "import _fnd6082_missing_dep\n"
+        )
+        with pytest.raises(ModuleNotFoundError):
+            _published_input_contract(self._ep("asset-sweep"))
+
+    # -- _marketplace_entrypoint_contract (bundle entry points) -------------
+
+    def test_marketplace_resolves_kebab_generated_dir(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        write_generated_package: _WriteGeneratedPackage,
+    ) -> None:
+        from application_sdk.handler.service import _marketplace_entrypoint_contract
+
+        self._marketplace_dir(tmp_path, monkeypatch, "business-lineage")
+        write_generated_package(
+            tmp_path / "src", "business-lineage", _contract_body("kebab_field")
+        )
+        contract = _marketplace_entrypoint_contract("business-lineage")
+        assert _schema_fields(contract) == {"kebab_field"}
+
+    def test_marketplace_resolves_kebab_dir_in_a_namespace_package(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        write_generated_package: _WriteGeneratedPackage,
+    ) -> None:
+        """A toolkit release without ``app/generated/__init__.py`` still
+        resolves: ``app.generated`` imports as a namespace package."""
+        import importlib
+
+        from application_sdk.handler.service import _marketplace_entrypoint_contract
+
+        self._marketplace_dir(tmp_path, monkeypatch, "business-lineage")
+        src = tmp_path / "src"
+        write_generated_package(src, "business-lineage", _contract_body("kebab_field"))
+        (src / "app" / "generated" / "__init__.py").unlink()
+        importlib.invalidate_caches()
+        contract = _marketplace_entrypoint_contract("business-lineage")
+        assert _schema_fields(contract) == {"kebab_field"}
+
+    def test_marketplace_prefers_relocated_over_kebab(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        write_generated_package: _WriteGeneratedPackage,
+    ) -> None:
+        """An app that still relocates into ``app/<snake>/`` resolves as before."""
+        from application_sdk.handler.service import _marketplace_entrypoint_contract
+
+        self._marketplace_dir(tmp_path, monkeypatch, "business-lineage")
+        src = tmp_path / "src"
+        write_generated_package(src, "business-lineage", _contract_body("kebab_field"))
+        write_generated_package(
+            src, "business_lineage", _contract_body("relocated"), parts=("app",)
+        )
+        contract = _marketplace_entrypoint_contract("business-lineage")
+        assert _schema_fields(contract) == {"relocated"}
+
+    def test_marketplace_missing_kebab_returns_none(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        write_generated_package: _WriteGeneratedPackage,
+    ) -> None:
+        from application_sdk.handler.service import _marketplace_entrypoint_contract
+
+        self._marketplace_dir(tmp_path, monkeypatch, "business-lineage")
+        write_generated_package(tmp_path / "src", "other-ep", _contract_body("other"))
+        assert _marketplace_entrypoint_contract("business-lineage") is None
+
+    def test_marketplace_route_serves_kebab_contract(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        write_generated_package: _WriteGeneratedPackage,
+    ) -> None:
+        """End to end: the input-contract route answers 200 with the kebab-path
+        schema for a bundle's marketplace entry point."""
+        self._marketplace_dir(tmp_path, monkeypatch, "export-all")
+        write_generated_package(
+            tmp_path / "src", "export-all", _contract_body("delivery_type")
+        )
+        svc = create_app_handler_service(
+            _TestHandler(),
+            app_name="bundle-kebab-test",
+            app_class=TestBundleMarketplaceEntrypoints._bundle_app(),
+        )
+        resp = TestClient(svc, raise_server_exceptions=False).get(
+            "/workflows/v1/input-contract?entrypoint=export-all"
+        )
+        assert resp.status_code == 200
+        assert set(resp.json()["properties"]) == {"delivery_type"}
+
+    # -- tree_input_contract (consolidated API host) -----------------------
+
+    def test_tree_resolves_kebab_generated_dir(
+        self, tmp_path: Path, write_generated_package: _WriteGeneratedPackage
+    ) -> None:
+        from application_sdk.handler.metadata_routes import tree_input_contract
+
+        src = tmp_path / "src"
+        write_generated_package(src, "pm-linking", _contract_body("kebab_field"))
+        generated = src / "app" / "generated"
+        (generated / "pm-linking" / "manifest.json").write_text("{}")
+        contract = tree_input_contract(generated, "app", "pm-linking")
+        assert _schema_fields(contract) == {"kebab_field"}
+
+    def test_tree_missing_kebab_404s(
+        self, tmp_path: Path, write_generated_package: _WriteGeneratedPackage
+    ) -> None:
+        from fastapi import HTTPException
+
+        from application_sdk.handler.metadata_routes import tree_input_contract
+
+        src = tmp_path / "src"
+        write_generated_package(src, "other-ep", _contract_body("other"))
+        generated = src / "app" / "generated"
+        (generated / "pm-linking").mkdir()
+        (generated / "pm-linking" / "manifest.json").write_text("{}")
+        with pytest.raises(HTTPException) as exc:
+            tree_input_contract(generated, "app", "pm-linking")
+        assert exc.value.status_code == 404
