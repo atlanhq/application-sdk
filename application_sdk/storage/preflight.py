@@ -13,6 +13,11 @@ Public entry point::
 
 This function is a no-op when SDR mode is not active.
 
+The non-raising checkers below also back the storage *platform check* each
+worker surface registers on the preflight runner
+(:class:`application_sdk.preflight.platform.StoragePlatformCheck`). The API
+host registers none: it has no app object store.
+
 Timeout:
     Each per-store probe is bounded by ``ATLAN_SDR_PREFLIGHT_TIMEOUT_SECS``
     (default: 30 s).  A blackholed endpoint that would otherwise stall the

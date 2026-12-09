@@ -1166,16 +1166,32 @@ class TestSdrPreflightObjectStoreChecks:
         assert result.message == "Configured object store is not accessible."
         assert result.resolved_message == "Configured object store is not accessible."
 
-    async def test_failed_check_does_not_upgrade_partial(self) -> None:
-        """A handler PARTIAL/NOT_READY verdict is left untouched on failure."""
+    @pytest.mark.parametrize("status", ["PARTIAL", "NOT_READY"])
+    async def test_failed_check_downgrades_partial_but_keeps_a_not_ready_reason(
+        self, status: str
+    ) -> None:
+        """One storage rule for every surface (FND-4116): PARTIAL proceeds like
+        READY, so a failed store downgrades it to NOT_READY with the banner on
+        the store. A handler NOT_READY keeps its own reason.
+
+        Before FND-4116 SDR left PARTIAL untouched while the gate downgraded
+        it; this test pinned the old SDR half."""
+        from application_sdk.errors.leaves import PreconditionError
         from application_sdk.storage.preflight import ObjectStoreCheckResult
 
-        class _PartialHandler(_StubHandler):
+        own = PreconditionError(message="handler's own reason").to_failure_details()
+
+        class _VerdictHandler(_StubHandler):
             async def preflight_check(self, input: PreflightInput) -> PreflightOutput:
                 self.preflight_input = input
-                return PreflightOutput(status=PreflightStatus.PARTIAL, checks=[])
+                return PreflightOutput(
+                    status=PreflightStatus[status],
+                    message="handler's own reason",
+                    error=own,
+                    checks=[],
+                )
 
-        handler = _PartialHandler()
+        handler = _VerdictHandler()
         preflight = self._preflight(handler)
 
         results = [
@@ -1195,10 +1211,15 @@ class TestSdrPreflightObjectStoreChecks:
         ):
             result = await preflight(PreflightInput(credentials=[]))
 
-        # PARTIAL is preserved — the downgrade only fires from READY.
-        assert result.status == PreflightStatus.PARTIAL
+        assert result.status == PreflightStatus.NOT_READY
         # Reachable marker + the failed probe row.
         assert len(result.checks) == 2
+        if status == "PARTIAL":
+            assert result.error == result.checks[1].error
+            assert result.message == "Configured object store is not accessible."
+        else:
+            assert result.error == own
+            assert result.message == "handler's own reason"
 
     async def test_augmentation_never_breaks_handler_result(self) -> None:
         """An unexpected error in the object-store check is a no-op."""

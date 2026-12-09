@@ -410,6 +410,15 @@ class MyHandler(Handler):
             ...
 ```
 
+### Which app a call is for
+
+Read the app's identity from the context, never from `application_sdk.constants`:
+
+- `self.context.app_name`: the app this call serves.
+- `self.context.app_id` and `self.context.app_version`: its marketplace id and release, or `None` where the surface does not know them.
+
+On the consolidated API host one process serves many apps, so the module-level `APPLICATION_NAME`, `APP_ID` and `APPLICATION_VERSION` name the host, not the app a request is for. The context is set per call on every surface: HTTP, SDR and the preflight gate.
+
 ## Error Handling
 
 Raise a typed `AppError` leaf from `application_sdk.errors` to return a structured HTTP error response. The server picks the status from the leaf's category: `InvalidInputError` answers 400, `AuthError` 401, `AppPermissionDeniedError` 403, `NotFoundError` 404, `PreconditionError` 412, `SourceUnavailableError` 503. A FastAPI `HTTPException` you raise deliberately passes through with its own status and detail; any other exception answers 500.

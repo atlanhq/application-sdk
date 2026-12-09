@@ -26,7 +26,15 @@ steps. The runner owns what must behave the same on every surface:
   shorter one wherever it stands as a token of its own (masking a one-letter
   password inside every word would destroy the message).
 - **Platform checks.** Checks the platform adds after the handler's verdict
-  (object-store access on the gate) append their own rows.
+  append their own rows. Each surface registers its own: the worker surfaces
+  an object-store check (``storage/preflight.py``), SDR its secret-store row
+  too, and the API host none, since it has no app object store.
+
+What differs between surfaces comes in as plugins, so the runner holds no
+surface code: a :class:`CredentialSource` (the gate and SDR read the worker's
+secret store, HTTP and the host take the request's own credentials), the
+platform checks, and the :class:`~application_sdk.handler.context.AppIdentity`
+the run is for. Nothing here reads the process's own app name, id or version.
 
 The runner collects facts and decides nothing. Whether a verdict blocks,
 proceeds or defers is :func:`application_sdk.preflight.policy.gate_action`'s
@@ -44,14 +52,14 @@ import asyncio
 import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
-from typing import Protocol, TypeVar
+from dataclasses import dataclass, field
+from typing import Protocol
 
 from application_sdk.errors.base import is_secret_name, redact_and_cap
 from application_sdk.errors.leaves import AppTimeoutError, InternalError
 from application_sdk.errors.wire import FailureDetails
 from application_sdk.handler._warmup import _abandon, rows_outside_tiers
-from application_sdk.handler.context import bind_invocation_context
+from application_sdk.handler.context import AppIdentity, bind_invocation_context
 from application_sdk.handler.contracts import (
     CheckTier,
     HandlerCredential,
@@ -63,11 +71,14 @@ from application_sdk.preflight.transport import PreflightTransport
 
 __all__ = [
     "MIN_HANDLER_SECONDS",
+    "CredentialSource",
     "CredentialsFailed",
     "HandlerRaised",
     "OutsideTiers",
     "PlatformCheck",
     "PreflightRun",
+    "RequestCredentials",
+    "ResolvedCredentials",
     "RunBudget",
     "SurfaceStep",
     "TimedOut",
@@ -89,8 +100,6 @@ MIN_HANDLER_SECONDS = 1.0
 #: substring, a one-letter password would mask that letter in every word.
 _MIN_MASKED_SECRET_LEN = 4
 _MASK = "***"
-
-_C = TypeVar("_C")
 
 
 def _min_handler_seconds(budget_seconds: float) -> float:
@@ -131,6 +140,62 @@ class RunBudget:
 
     def remaining(self) -> float:
         return self.seconds - self.elapsed()
+
+
+@dataclass(frozen=True)
+class ResolvedCredentials:
+    """The credentials one run hands the handler.
+
+    ``credentials`` is the single-triple list every surface has had;
+    ``by_name`` is the named groups an app with ``credential_ref_fields``
+    reads instead (the gate fills it; the other surfaces leave it empty).
+    """
+
+    credentials: list[HandlerCredential] = field(default_factory=list)
+    by_name: dict[str, list[HandlerCredential]] = field(default_factory=dict)
+
+    def all(self) -> list[HandlerCredential]:
+        """Every credential, the list then each named group.
+
+        What the invocation context carries and what row redaction masks, so
+        a secret in any group is masked, not only the ones in the list.
+        """
+        return [
+            *self.credentials,
+            *(c for group in self.by_name.values() for c in group),
+        ]
+
+
+class CredentialSource(Protocol):
+    """Where one surface's credentials come from. One per surface.
+
+    The runner awaits :meth:`resolve` under the run's budget, less the
+    handler's floor, so a slow store ends the run as the surface's own fault
+    and not the source's. A raise is reported as :class:`CredentialsFailed`;
+    the surface decides what it means.
+    """
+
+    async def resolve(self) -> ResolvedCredentials: ...
+
+
+class RequestCredentials:
+    """The credentials a request carried, already resolved.
+
+    The source for HTTP ``/check`` on the worker and on the API host. The host
+    has no secret store, so a request's own credentials are all it has.
+    """
+
+    def __init__(
+        self,
+        credentials: Sequence[HandlerCredential],
+        by_name: dict[str, list[HandlerCredential]] | None = None,
+    ) -> None:
+        self._resolved = ResolvedCredentials(
+            credentials=list(credentials), by_name=dict(by_name or {})
+        )
+
+    async def resolve(self) -> ResolvedCredentials:
+        return self._resolved
 
 
 class SurfaceStep(Protocol):
@@ -368,11 +433,11 @@ async def _call_within(
 async def run_preflight(
     transport: PreflightTransport,
     *,
-    app_name: str,
+    app: AppIdentity,
     budget: RunBudget,
     tiers: frozenset[CheckTier],
-    resolve_credentials: Callable[[], Awaitable[_C]],
-    build_input: Callable[[_C, int], tuple[PreflightInput, list[HandlerCredential]]],
+    credentials: CredentialSource,
+    build_input: Callable[[ResolvedCredentials, int], PreflightInput],
     surface_steps: Sequence[SurfaceStep] = (),
     platform_checks: Sequence[PlatformCheck] = (),
 ) -> PreflightRun:
@@ -382,17 +447,17 @@ async def run_preflight(
 
     1. Each of ``surface_steps``, in the run's budget. A step that stops the
        run raises, and that raise leaves this function unchanged.
-    2. ``resolve_credentials``, waited on until the budget less the handler's
-       floor (:func:`_min_handler_seconds`), measured from the run's start, so
-       the steps' time counts. A raise, or no time left, is
+    2. ``credentials.resolve()``, waited on until the budget less the
+       handler's floor (:func:`_min_handler_seconds`), measured from the run's
+       start, so the steps' time counts. A raise, or no time left, is
        :class:`CredentialsFailed`.
-    3. ``build_input(credentials, handler_budget)``, where ``handler_budget``
-       is what is left, less every platform check's reserve, floored to whole
-       seconds and at least 1. It returns the handler's input and every
-       credential in it (for the invocation context and the row mask).
+    3. ``build_input(resolved, handler_budget)``, where ``handler_budget`` is
+       what is left, less every platform check's reserve, floored to whole
+       seconds and at least 1.
     4. The handler call through *transport*, bound to a per-invocation
-       ``HandlerContext`` and waited on for ``handler_budget`` seconds. A raise
-       is :class:`HandlerRaised`, an overrun :class:`TimedOut`.
+       ``HandlerContext`` for *app* that carries every resolved credential,
+       and waited on for ``handler_budget`` seconds. A raise is
+       :class:`HandlerRaised`, an overrun :class:`TimedOut`.
     5. The typed-output check, then row redaction, then the tier filter
        (:class:`OutsideTiers`).
     6. Each of ``platform_checks``, appending its rows.
@@ -416,8 +481,8 @@ async def run_preflight(
             deadline_reached=True,
         )
     try:
-        credentials = await asyncio.wait_for(
-            resolve_credentials(), timeout=resolution_left
+        resolved = await asyncio.wait_for(
+            credentials.resolve(), timeout=resolution_left
         )
     # conformance: ignore[E004] not swallowed: returned as a typed CredentialsFailed the surface attributes
     except Exception as e:  # noqa: BLE001 — returned as a typed fact the surface attributes
@@ -436,10 +501,12 @@ async def run_preflight(
     # its floor.
     reserved = sum(check.reserve_seconds(remaining) for check in platform_checks)
     handler_budget = max(1, int(remaining - reserved))
-    preflight_input, all_creds = build_input(credentials, handler_budget)
+    preflight_input = build_input(resolved, handler_budget)
+    all_creds = resolved.all()
+    app_name = app.name
 
     try:
-        with bind_invocation_context(app_name, all_creds):
+        with bind_invocation_context(app, all_creds):
             answered, result = await _call_within(
                 transport, preflight_input, handler_budget
             )

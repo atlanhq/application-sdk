@@ -456,7 +456,7 @@ Interactive SDR preflight (`sdr:preflight_check`) maps those buckets onto existi
 | Deployment store, `connectivity / unknown` | `SourceUnavailableError` | USER | yes |
 | Upstream Atlan upload proxy, `connectivity / unknown` | `DependencyUnavailableError` | PLATFORM | yes |
 
-Customer-facing `suggested_action` is kept on every leaf. When a READY handler is downgraded because an object-store probe failed, the aggregate `PreflightOutput.error` / `message` banner is pinned to that object-store row — not the first failed check overall, which can be a non-fatal secret-store row.
+Customer-facing `suggested_action` is kept on every leaf. A failed object-store probe downgrades a `READY` or `PARTIAL` verdict to `NOT_READY`, the same rule the preflight gate applies, and pins the aggregate `PreflightOutput.error` / `message` banner to that object-store row — not the first failed check overall, which can be a non-fatal secret-store row. A verdict the handler already returned `NOT_READY` keeps its own reason and banner.
 
 **Timeout override:**
 
@@ -1003,7 +1003,10 @@ class MyConnector(App):
 A failed probe appends a typed, platform-attributed check (`objectStoreAccess:<store>`, with a
 relocation rejection stamped `DEPENDENCY_UNAVAILABLE_STORAGE_RELOCATION`) and downgrades a
 `READY` or `PARTIAL` verdict to `NOT_READY` — so `gate_mode` still decides whether it
-blocks; soft mode reports it as `would_block`.
+blocks; soft mode reports it as `would_block`. SDR test-connection applies the same rule
+(`application_sdk.preflight.platform.downgrade_on_storage_failure`): each worker surface
+registers its own storage platform check on the preflight runner, and the API host registers
+none, since it has no app object store.
 
 The storage floor is reserved out of the budget advertised to the handler
 (`PreflightInput.timeout_seconds`), capped at half of it — the opt-in extra never squeezes out the

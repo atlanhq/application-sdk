@@ -27,14 +27,14 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.discovery` | Dynamic App and Handler loading from "module.path:ClassName" strings at container startup | 5 |
 | `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 87 |
 | `application_sdk.execution` | Task/workflow execution — retry, heartbeat, sandbox, AppWorker, Temporal client | 69 |
-| `application_sdk.handler` | HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service factory | 127 |
+| `application_sdk.handler` | HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service factory | 128 |
 | `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 57 |
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
 | `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 157 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
-| `application_sdk.preflight` | _(no description)_ | 37 |
+| `application_sdk.preflight` | _(no description)_ | 42 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
@@ -6612,6 +6612,13 @@ HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service
 - **Summary:** Metadata output for BI / API connectors (apitree widget).
 - **Defined in:** `application_sdk/handler/contracts.py`
 
+#### `AppIdentity`
+
+- **Import:** `from application_sdk.handler.context import AppIdentity`
+- **Signature:** `class AppIdentity(name: str, app_id: str | None = None, version: str | None = None) -> None`
+- **Summary:** Which app a handler invocation runs for.
+- **Defined in:** `application_sdk/handler/context.py`
+
 #### `AppManifest`
 
 - **Import:** `from application_sdk.handler.manifest import AppManifest`
@@ -7080,7 +7087,7 @@ HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service
 #### `bind_invocation_context`
 
 - **Import:** `from application_sdk.handler.context import bind_invocation_context`
-- **Signature:** `bind_invocation_context(app_name: str, credentials: list[Any]) -> Iterator[HandlerContext]`
+- **Signature:** `bind_invocation_context(app_name: str | AppIdentity, credentials: list[Any]) -> Iterator[HandlerContext]`
 - **Summary:** Build and bind a per-invocation :class:`HandlerContext` for the block.
 - **Defined in:** `application_sdk/handler/context.py`
 
@@ -9526,6 +9533,13 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Summary:** Credential resolution raised before the handler was called.
 - **Defined in:** `application_sdk/preflight/runner.py`
 
+#### `CredentialSource`
+
+- **Import:** `from application_sdk.preflight.runner import CredentialSource`
+- **Signature:** `class CredentialSource`
+- **Summary:** Where one surface's credentials come from. One per surface.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
 #### `GateAction`
 
 - **Import:** `from application_sdk.preflight.policy import GateAction`
@@ -9610,12 +9624,33 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Summary:** How a preflight surface calls an app's preflight handler.
 - **Defined in:** `application_sdk/preflight/transport.py`
 
+#### `RequestCredentials`
+
+- **Import:** `from application_sdk.preflight.runner import RequestCredentials`
+- **Signature:** `class RequestCredentials(credentials: Sequence[HandlerCredential], ...)`
+- **Summary:** The credentials a request carried, already resolved.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `ResolvedCredentials`
+
+- **Import:** `from application_sdk.preflight.runner import ResolvedCredentials`
+- **Signature:** `class ResolvedCredentials(credentials: list[HandlerCredential] = list(), ...)`
+- **Summary:** The credentials one run hands the handler.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
 #### `RunBudget`
 
 - **Import:** `from application_sdk.preflight.runner import RunBudget`
 - **Signature:** `class RunBudget(seconds: float, started: float, clock: Callable[[], float] = time.monotonic) -> None`
 - **Summary:** The run's whole budget, and the clock it is measured on.
 - **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `StoragePlatformCheck`
+
+- **Import:** `from application_sdk.preflight.platform import StoragePlatformCheck`
+- **Signature:** `class StoragePlatformCheck`
+- **Summary:** Object-store access as a platform check on the preflight runner.
+- **Defined in:** `application_sdk/preflight/platform.py`
 
 #### `SurfaceStep`
 
@@ -9667,6 +9702,13 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Signature:** `describe() -> Mapping[FailureCategory, CategoryPolicy]`
 - **Summary:** Return the gate's behaviour for every category, in declaration order.
 - **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `downgrade_on_storage_failure`
+
+- **Import:** `from application_sdk.preflight.platform import downgrade_on_storage_failure`
+- **Signature:** `downgrade_on_storage_failure(result: PreflightOutput, error: FailureDetails, *, message: str | None = None) -> bool`
+- **Summary:** The one rule for a failed store: ``READY`` and ``PARTIAL`` become ``NOT_READY``.
+- **Defined in:** `application_sdk/preflight/platform.py`
 
 #### `gate_action`
 

@@ -50,7 +50,7 @@ with workflow.unsafe.imports_passed_through():
         emit_preflight_check_outcome,
         emit_preflight_crash_outcome,
     )
-    from application_sdk.handler.context import bind_invocation_context
+    from application_sdk.handler.context import AppIdentity, bind_invocation_context
     from application_sdk.handler.contracts import (
         AuthInput,
         AuthOutput,
@@ -64,6 +64,11 @@ with workflow.unsafe.imports_passed_through():
     )
     from application_sdk.infrastructure.context import get_infrastructure
     from application_sdk.observability.logger_adaptor import get_logger
+    from application_sdk.preflight.platform import (
+        StoragePlatformCheck,
+        downgrade_on_storage_failure,
+    )
+    from application_sdk.preflight.runner import ResolvedCredentials, RunBudget
     from application_sdk.storage.preflight import check_object_store_access
 
 if TYPE_CHECKING:
@@ -365,76 +370,151 @@ class _SdrBinding:
     app_package: str = "app"
 
 
-async def _resolve_agent_credentials(
-    agent_json: AgentCredentialSpec,
-) -> list[HandlerCredential]:
-    """Resolve an SDR ``agent_json`` *reference* to concrete credentials.
+class SecretStoreUnusableError(Exception):
+    """The customer's secret store cannot yield the credentials (a FATAL probe).
+
+    Raised by :meth:`SdrCredentialSource.resolve` instead of resolving: the
+    probe already proved resolution would fail or has nothing to resolve.
+    Carries the probe's row, which the preflight activity turns into its
+    ``NOT_READY`` verdict.
+    """
+
+    def __init__(self, result: SecretStoreCheckResult, row: PreflightCheck) -> None:
+        super().__init__(result.message)
+        self.result = result
+        self.row = row
+
+
+class SdrCredentialSource:
+    """SDR's :class:`~application_sdk.preflight.runner.CredentialSource`.
 
     SDR (customer-infra) connectors receive their credential as an agent-json
-    reference — the real secret lives in the customer's Dapr / K8s secret store
-    and only the worker can dereference it (``secret-path``). Mirrors the
-    injected preflight gate's resolution: the caller only invokes this for a
-    *populated* spec (``is_populated()``), matching the population gate in
-    :meth:`CredentialRef.resolve`, so an empty spec never resolves to a bundle of
-    empty strings. The already-parsed :class:`AgentCredentialSpec` (validated at
-    the input parse boundary) is wrapped in a :class:`CredentialRef` and resolved
-    against the worker's secret store *before* the handler runs. The resolved values are returned as the same
-    v3 ``[{key, value}]`` :class:`HandlerCredential` list the handler consumes on
-    the HTTP path, so ``input.credentials`` round-trips identically regardless of
-    how the credential arrived.
+    *reference*: the real secret lives in the customer's Dapr / K8s secret
+    store and only the worker can dereference it (``secret-path``). A
+    populated spec (``is_populated()``, the same population gate as
+    :meth:`CredentialRef.resolve`) is resolved against the worker's secret
+    store before the handler runs, into the same v3 ``[{key, value}]``
+    :class:`HandlerCredential` list the handler gets over HTTP, so
+    ``input.credentials`` round-trips identically however the credential
+    arrived. An unpopulated or absent spec passes the input's own
+    ``credentials`` through, so an empty spec never resolves to a bundle of
+    empty strings.
+
+    With ``probe_secret_store`` (preflight only) it first probes the store
+    (:func:`check_secret_store_access`) and keeps the row on
+    :attr:`secret_store_row` for :class:`SecretStoreCheck` to add. A FATAL
+    probe raises :class:`SecretStoreUnusableError`. A non-fatal one reuses the
+    bundle the probe already fetched, so a preflight costs one store
+    round-trip, not two.
 
     Raises:
-        DependencyUnavailableError: A reference is present but no secret store is
-            available to dereference it — an infra failure, not an empty-credential
-            state. Raising (rather than calling the handler with empty creds)
-            avoids misattributing the failure as an auth error.
+        DependencyUnavailableError: A reference is present but no secret store
+            is available to dereference it — an infra failure, not an
+            empty-credential state. Raising (rather than calling the handler
+            with empty creds) avoids misattributing the failure as an auth
+            error.
     """
-    ref = CredentialRef(agent_spec=agent_json)
-    infra = get_infrastructure()
-    secret_store = infra.secret_store if infra is not None else None
-    if secret_store is None:
-        raise DependencyUnavailableError(
-            message="No secret store available to resolve SDR agent credentials",
-            service="secret_store",
+
+    def __init__(
+        self,
+        agent_json: AgentCredentialSpec | None,
+        credentials: list[HandlerCredential],
+        *,
+        probe_secret_store: bool = False,
+    ) -> None:
+        self._agent_json = (
+            agent_json if agent_json is not None and agent_json.is_populated() else None
         )
-    raw = await CredentialResolver(secret_store).resolve_raw(ref) or {}
-    return HandlerCredential.list_from_raw(raw)
+        self._credentials = credentials
+        self._probe = probe_secret_store
+        self.secret_store_row: PreflightCheck | None = None
+
+    async def resolve(self) -> ResolvedCredentials:
+        if self._agent_json is None:
+            return ResolvedCredentials(credentials=list(self._credentials))
+        infra = get_infrastructure()
+        secret_store = infra.secret_store if infra is not None else None
+        if self._probe:
+            # SDR-only: verify the customer secret store first. A FATAL result
+            # (the store is down, or the config can't reach a bundle) stops
+            # here: resolving would itself raise, or has nothing to resolve. A
+            # non-fatal one (a reachable store that resolved nothing) is kept
+            # as a failed row, but the run goes on: every field falls back to
+            # its literal value (see _substitute), so a customer who put raw
+            # secrets directly in the workflow config can still connect.
+            result = await check_secret_store_access(self._agent_json, secret_store)
+            self.secret_store_row = _secret_store_check_row(result)
+            if result.fatal:
+                raise SecretStoreUnusableError(result, self.secret_store_row)
+            if result.resolved is not None:
+                return ResolvedCredentials(
+                    credentials=HandlerCredential.list_from_raw(result.resolved)
+                )
+        if secret_store is None:
+            raise DependencyUnavailableError(
+                message="No secret store available to resolve SDR agent credentials",
+                service="secret_store",
+            )
+        ref = CredentialRef(agent_spec=self._agent_json)
+        raw = await CredentialResolver(secret_store).resolve_raw(ref) or {}
+        return ResolvedCredentials(credentials=HandlerCredential.list_from_raw(raw))
 
 
-async def _append_object_store_checks(output: PreflightOutput) -> None:
-    """Fold SDR object-store access probes into a handler's ``PreflightOutput``.
+class SecretStoreCheck:
+    """SDR-only platform check: the secret-store row, first among the rows.
 
-    Runs the customer object-store access check (deployment store + upstream
-    Atlan upload proxy) and appends one ``PreflightCheck`` per probed store to
-    ``output.checks`` so they render as UI check rows alongside the handler's own
-    source/credential checks.  A failed probe carries a typed leaf matched to
-    the classifier bucket and store role (permission → ``AppPermissionDeniedError``,
-    auth → ``AuthError``, deployment availability → ``SourceUnavailableError``,
-    upstream availability → ``DependencyUnavailableError``) so the message,
-    remediation, and probe evidence surface in the UI and route to the right
-    audience.
-
-    No-op when not in SDR mode (``check_object_store_access`` returns ``[]`` when
-    ``ENABLE_ATLAN_UPLOAD`` is falsy).  If any object-store check fails and the
-    handler reported ``READY``, the verdict is downgraded to ``NOT_READY``; an
-    already ``NOT_READY``/``PARTIAL`` verdict is left untouched. The aggregate
-    banner is pinned to the object-store row that triggered the downgrade, not
-    the first failed check in ``output.checks`` (a non-fatal secret-store row
-    may already be present).
-
-    Never raises — any unexpected error is logged and the handler's own result is
-    returned unchanged.
+    The probe itself runs before the handler, inside
+    :class:`SdrCredentialSource`, because its bundle is what the handler is
+    called with. This check only places the row it recorded. It never
+    downgrades: a non-fatal row is advisory, and a fatal one never reaches a
+    handler verdict.
     """
-    try:
+
+    def __init__(self, source: SdrCredentialSource) -> None:
+        self._source = source
+
+    def reserve_seconds(self, remaining: float) -> float:
+        return 0.0
+
+    async def append(self, result: PreflightOutput, budget: RunBudget) -> bool:
+        if self._source.secret_store_row is not None:
+            result.checks.insert(0, self._source.secret_store_row)
+        return False
+
+
+class SdrStorageCheck(StoragePlatformCheck):
+    """SDR's object-store platform check, for the test-connection UI.
+
+    Probes the customer object stores (deployment store + upstream Atlan
+    upload proxy) and appends one row per probed store, so they render as UI
+    check rows beside the handler's own source and credential checks. A failed
+    probe carries a typed leaf matched to the classifier bucket and store role
+    (permission → ``AppPermissionDeniedError``, auth → ``AuthError``,
+    deployment availability → ``SourceUnavailableError``, upstream availability
+    → ``DependencyUnavailableError``) so the message, remediation and probe
+    evidence surface in the UI and route to the right audience.
+
+    No-op when not in SDR mode (``check_object_store_access`` returns ``[]``
+    when ``ENABLE_ATLAN_UPLOAD`` is falsy). Unlike the gate's check it probes
+    behind a ``NOT_READY`` verdict too: the person testing the connection
+    wants every row, and there is no run budget to save. A failed store
+    downgrades the verdict by the one storage rule
+    (:func:`~application_sdk.preflight.platform.downgrade_on_storage_failure`,
+    ``READY`` and ``PARTIAL`` both), pinning the banner and its message to the
+    store that failed rather than the first failed row (a non-fatal
+    secret-store row may come first). Never raises.
+    """
+
+    async def _append(self, result: PreflightOutput, budget: RunBudget) -> bool:
         start = time.monotonic()
         results = await check_object_store_access(get_infrastructure())
         elapsed_ms = (time.monotonic() - start) * 1000.0
         if not results:
-            return
+            return False
 
         # SDR mode confirmed (a worker is executing this activity), so the
         # deployment is reachable — surface that as the first check row.
-        output.checks.insert(
+        result.checks.insert(
             0,
             PreflightCheck(
                 name=_SDR_REACHABLE_CHECK_NAME,
@@ -443,70 +523,57 @@ async def _append_object_store_checks(output: PreflightOutput) -> None:
             ),
         )
 
-        first_failed_object_store: PreflightCheck | None = None
-        for result in results:
+        first_failed: PreflightCheck | None = None
+        for probe in results:
             name = _OBJECT_STORE_CHECK_NAMES.get(
-                result.label, f"{result.label} object store"
+                probe.label, f"{probe.label} object store"
             )
             error: AppError | None = None
-            if result.passed:
+            if probe.passed:
                 message = _OBJECT_STORE_SUCCESS_MESSAGES.get(
-                    result.label, "Configured object store is accessible."
+                    probe.label, "Configured object store is accessible."
                 )
             else:
                 # Simple, non-technical failure copy for the UI; the detailed
                 # probe cause + engineer hint go to the worker log.
                 message = _OBJECT_STORE_FAILURE_MESSAGES.get(
-                    result.label, "Configured object store is not accessible."
+                    probe.label, "Configured object store is not accessible."
                 )
                 # A failed access probe on a row the customer is about to see is
                 # not informational — warn, and actually carry the classifier's
                 # engineer-facing hint (its only other reader is the boot path).
                 logger.warning(
                     "SDR object-store check failed (%s): %s | hint: %s",
-                    result.label,
-                    result.message,
-                    result.hint or "(none)",
+                    probe.label,
+                    probe.message,
+                    probe.hint or "(none)",
                 )
                 # Bucket+role → taxonomy leaf. suggested_action stays the
                 # customer-facing next step; the engineer hint is logged above.
                 # ``hint`` is passed only so the not-configured branch can use the
                 # probe's own "add a Dapr component" guidance as the customer step.
                 error = _object_store_failure(
-                    label=result.label,
-                    error_class=result.error_class,
-                    binding_name=result.binding_name,
+                    label=probe.label,
+                    error_class=probe.error_class,
+                    binding_name=probe.binding_name,
                     message=message,
-                    hint=result.hint,
+                    hint=probe.hint,
                 )
             check = PreflightCheck(
                 name=name,
-                passed=result.passed,
+                passed=probe.passed,
                 message=message,
                 error=error,
             )
-            if not result.passed and first_failed_object_store is None:
-                first_failed_object_store = check
-            output.checks.append(check)
+            if not probe.passed and first_failed is None:
+                first_failed = check
+            result.checks.append(check)
 
-        output.total_duration_ms += elapsed_ms
-        if (
-            first_failed_object_store is not None
-            and output.status == PreflightStatus.READY
-        ):
-            output.status = PreflightStatus.NOT_READY
-            # Pin the banner to the object-store row that triggered the
-            # downgrade. A non-fatal secret-store failure is inserted before
-            # this function runs, so scanning ``output.checks`` for the first
-            # failed row would copy that earlier row instead.
-            output.error = first_failed_object_store.error
-            output.message = first_failed_object_store.resolved_message
-    except Exception:
-        # Must never break the handler's own preflight result.
-        logger.warning(
-            "SDR preflight: object-store access check augmentation failed; "
-            "leaving handler result unchanged",
-            exc_info=True,
+        result.total_duration_ms += elapsed_ms
+        if first_failed is None or first_failed.error is None:
+            return False
+        return downgrade_on_storage_failure(
+            result, first_failed.error, message=first_failed.resolved_message
         )
 
 
@@ -562,30 +629,35 @@ def build_sdr_activities(
     the worker uses the default ``app`` for both. ``preflight_check`` still calls
     the app-level ``Handler`` directly.
 
-    When the input carries an ``agent_json`` reference (SDR / customer-infra
-    connections, where the credential is a ``secret-path`` reference the worker
-    dereferences via its own secret store), the activity resolves it to concrete
-    ``HandlerCredential``s *before* binding the context — mirroring the injected
-    preflight gate. Inputs without ``agent_json`` (the HTTP / direct path and
-    non-SDR callers) pass their already-resolved ``credentials`` through
-    unchanged.
+    Credentials come from :class:`SdrCredentialSource`, SDR's one credential
+    source: an ``agent_json`` reference (SDR / customer-infra connections,
+    where the credential is a ``secret-path`` reference the worker
+    dereferences via its own secret store) is resolved to concrete
+    ``HandlerCredential``s *before* binding the context; inputs without one
+    (the HTTP / direct path and non-SDR callers) pass their already-resolved
+    ``credentials`` through unchanged. ``preflight_check`` also registers
+    SDR's two platform checks, :class:`SecretStoreCheck` and
+    :class:`SdrStorageCheck`. Every context carries the app's
+    :class:`~application_sdk.handler.context.AppIdentity`.
 
     Activities registered here have closure access to ``handler``; they
     are resolved by name from the workflows in :data:`SDR_WORKFLOWS`.
     """
     binding = _SdrBinding(handler=handler, app_name=app_name, app_package=app_package)
+    app = AppIdentity.of_this_process(app_name)
 
     @activity.defn(name=SDR_TEST_AUTH_ACTIVITY)
     async def test_auth(input: AuthInput) -> AuthOutput:
-        if input.agent_json is not None and input.agent_json.is_populated():
-            input.credentials = await _resolve_agent_credentials(input.agent_json)
+        input.credentials = (
+            await SdrCredentialSource(input.agent_json, input.credentials).resolve()
+        ).credentials
         run_test_auth = resolve_handler_op(
             binding.handler,
             "test_auth",
             input.entrypoint,
             app_package=binding.app_package,
         )
-        with bind_invocation_context(binding.app_name, input.credentials) as context:
+        with bind_invocation_context(app, input.credentials) as context:
             return await run_test_auth(input, context)
 
     @activity.defn(name=SDR_PREFLIGHT_ACTIVITY)
@@ -608,59 +680,32 @@ def build_sdr_activities(
             raise
 
     async def _preflight_check_body(input: PreflightInput) -> PreflightOutput:
-        secret_row: PreflightCheck | None = None
-        if input.agent_json is not None and input.agent_json.is_populated():
-            # SDR-only: verify the customer secret store first. A failure is
-            # either FATAL (credentials can't resolve — the store is down, or the
-            # config can't reach a bundle) or not.
-            #
-            # A FATAL result short-circuits to NOT_READY with a clear reason:
-            # resolving credentials would itself raise (or has nothing to
-            # resolve), so there is nothing for the connectivity checks to try.
-            #
-            # A non-fatal result (reachable store that resolved nothing) is kept
-            # as a failed row for visibility, but the run continues: every field
-            # falls back to its literal value (see _substitute), so a customer who
-            # put raw secrets directly in the workflow config can still connect.
-            #
-            # On the non-fatal path check_secret_store_access already fetched and
-            # substituted the bundle, so reuse ``secret_result.resolved`` instead
-            # of resolving again — one store round-trip per preflight, not two.
-            infra = get_infrastructure()
-            secret_store = infra.secret_store if infra is not None else None
-            secret_result = await check_secret_store_access(
-                input.agent_json, secret_store
+        # SDR's three plugins; FND-4114 hands the same ones to the runner.
+        credentials = SdrCredentialSource(
+            input.agent_json, input.credentials, probe_secret_store=True
+        )
+        platform_checks = (SecretStoreCheck(credentials), SdrStorageCheck())
+        # SDR has no budget of its own; the activity's start-to-close bounds it.
+        budget = RunBudget(
+            seconds=_PREFLIGHT_START_TO_CLOSE.total_seconds(),
+            started=time.monotonic(),
+        )
+        try:
+            input.credentials = (await credentials.resolve()).credentials
+        except SecretStoreUnusableError as e:
+            output = PreflightOutput(
+                status=PreflightStatus.NOT_READY,
+                message=e.result.message,
+                error=e.row.error,
+                checks=[],
             )
-            secret_row = _secret_store_check_row(secret_result)
-            if secret_result.fatal:
-                output = PreflightOutput(
-                    status=PreflightStatus.NOT_READY,
-                    message=secret_result.message,
-                    error=secret_row.error,
-                    checks=[secret_row],
-                )
-                await _append_object_store_checks(output)
-                emit_preflight_check_outcome(
-                    logger,
-                    binding.app_name,
-                    output,
-                    surface=PreflightSurface.SDR,
-                    entrypoint=input.entrypoint,
-                )
-                return output
-            if secret_result.resolved is not None:
-                input.credentials = HandlerCredential.list_from_raw(
-                    secret_result.resolved
-                )
-            else:
-                input.credentials = await _resolve_agent_credentials(input.agent_json)
-        with bind_invocation_context(binding.app_name, input.credentials):
-            output = await binding.handler.preflight_check(input)
+        else:
+            with bind_invocation_context(app, input.credentials):
+                output = await binding.handler.preflight_check(input)
         # SDR-only: fold the secret-store + object-store access checks into the
         # interactive preflight so they show up as UI check rows. Non-raising.
-        if secret_row is not None:
-            output.checks.insert(0, secret_row)
-        await _append_object_store_checks(output)
+        for check in platform_checks:
+            await check.append(output, budget)
         emit_preflight_check_outcome(
             logger,
             binding.app_name,
@@ -672,8 +717,9 @@ def build_sdr_activities(
 
     @activity.defn(name=SDR_FETCH_METADATA_ACTIVITY)
     async def fetch_metadata(input: MetadataInput) -> MetadataOutput:
-        if input.agent_json is not None and input.agent_json.is_populated():
-            input.credentials = await _resolve_agent_credentials(input.agent_json)
+        input.credentials = (
+            await SdrCredentialSource(input.agent_json, input.credentials).resolve()
+        ).credentials
         input = mirror_template_key(input)
         run_fetch_metadata = resolve_handler_op(
             binding.handler,
@@ -681,7 +727,7 @@ def build_sdr_activities(
             input.entrypoint,
             app_package=binding.app_package,
         )
-        with bind_invocation_context(binding.app_name, input.credentials) as context:
+        with bind_invocation_context(app, input.credentials) as context:
             return await run_fetch_metadata(input, context)
 
     return [test_auth, preflight_check, fetch_metadata]
