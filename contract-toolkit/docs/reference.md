@@ -2237,7 +2237,9 @@ form looks the same:
 | `InfoBanner` | `infoBanner` | omitted by default | Static markdown banner with `bannerType`, `content`, optional `iconName`, `hideBannerIcon`, and `linkConfig`. Defaults to `includeInManifest=false` and `includeInInput=false`. Use `widgetName = "InfoBanner"` for credential banners that need that casing. |
 | `Switcher` | `switcher` | `bool` | Boolean switch with `switchTitle`, `defaultSelection`, optional `begin`, and `toastConfig`. Can be used in credential configs through `NamedWidget`. |
 | `ConditionalInput` | configurable | `str` or `dict` | `baseWidgetType` (default `"radio"`), `conditions`, sqltree/connection/credential-specific properties, generic InfoBanner props, `outputValueType` for object-returning branches, and `stringMap` (see [String-map conditionals](#string-map-conditionals-stringmap)) |
-| `CustomWidget` | `<widgetName>` | `str` | Escape hatch for bespoke frontend components. `widgetName` picks the component; `props` pass through verbatim into the `ui` object. Use sparingly — prefer typed widgets. |
+| `CustomWidget` | `<widgetName>` | `str` | Escape hatch for bespoke frontend components. `widgetName` picks the component; `props` pass through verbatim into the `ui` object; optional `defaultValue` renders a top-level `default`. Use sparingly — prefer typed widgets. |
+| `AssetSelection` | `AssetSelection` | omitted | Composer that draws other inputs, per case. `cases` (`AssetSelectionCase`: `property`, `value`, `inputs`), `fieldMappings`. See [Composer widgets](#composer-widgets-assetselection-and-criteriabuilder). |
+| `CriteriaBuilder` | `CriteriaBuilder` | omitted | Composer whose rows each edit one nested input. `inputs`, `criteria` (`CriteriaGroup` / `CriteriaOption`). See [Composer widgets](#composer-widgets-assetselection-and-criteriabuilder). |
 
 ##### SageV2 warmup
 
@@ -3684,6 +3686,165 @@ Emits:
 - Connector-specific frontend components that won't be reused elsewhere.
 - Prefer adding a typed widget class to `Widgets.pkl` if the component is reusable across connectors.
 - Presentational widgets (banners, warnings) still emit a Python field on `AppInputContract` (defaulting to `str = ""`). The value is whatever the frontend posts back — usually empty — so the app code can ignore it.
+
+### `defaultValue`
+
+`defaultValue: (String|Boolean|Int)?` renders a top-level `default` next to
+`ui`. Unset (the default) emits no key, so existing output is unchanged. Use it
+to reproduce a hand-authored form that carries one, such as `""` on a text row
+inside a `CriteriaBuilder`. The generated `_input.py` field stays `str = ""`.
+
+### Section header
+
+A section header is a `CustomWidget` with no value:
+
+```pkl
+["audit-trail"] = new CustomWidget {
+  title = ""
+  required = null          // no `required` key
+  widgetName = "header"
+  includeInManifest = false
+  includeInInput = false
+  props {
+    ["label"] = "Audit Trail"
+    ["class"] = "text-sm font-bold mb-2"
+  }
+}
+```
+
+renders `{"type": "string", "ui": {"widget": "header", "label": "Audit Trail", "class": "text-sm font-bold mb-2"}}`
+and no manifest arg or `_input.py` field.
+
+---
+
+## Composer widgets: AssetSelection and CriteriaBuilder
+
+A composer is one widget that draws several other inputs. It holds no value of
+its own. Each key it draws is a view onto a **top-level input of the same form**,
+which you declare as usual, usually with `hide = true`. That top-level input
+owns the value:
+
+- the frontend's form-key set is built from top-level properties, so only a
+  top-level key is saved;
+- Heracles substitutes its `{{key}}` manifest arg;
+- `_input.py` types it.
+
+So a composer is never a manifest arg, an `_input.py` field or an e2e
+substitution (`includeInManifest` and `includeInInput` are fixed to `false`;
+setting either to `true` fails a type constraint). Both composers render no
+`required`, `ui.hidden` or `ui.grid` key by default. Place a composer in its
+step like any input, and list it in a `UIRule`'s `required` to show it only in
+some states.
+
+### `AssetSelection`
+
+The asset-selection composer (frontend `AssetSelection`) draws the include and
+exclude trees and the regex inputs of a SQL connector, with a different set per
+extraction strategy or method.
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `title` / `helpText` | String | — / `""` | `ui.label` / `ui.help`. |
+| `cases` | `Listing<AssetSelectionCase>` | — (at least one) | One condition per case. |
+| `fieldMappings` | `Mapping<String, String>?` | null | `ui.fieldMappings`: the composer's own regex slot names (e.g. `include-database-regex`) to the form keys that hold them here (e.g. `catalog-include-regex`). Unset emits no key. |
+
+`AssetSelectionCase`:
+
+| Property | Type | Description |
+|---|---|---|
+| `property` | String | Form key whose value selects the case. Must be a top-level input. |
+| `value` | String | Value of `property` that selects the case. |
+| `inputs` | `Mapping<String, UIElement>` (non-empty) | The inputs drawn for this case, rendered as the condition's `properties`. Each key must be a top-level input. |
+
+```pkl
+["asset-selection"] = new AssetSelection {
+  title = "Asset selection"
+  helpText = "Select the assets you want to crawl."
+  fieldMappings { ["include-database-regex"] = "catalog-include-regex" }
+  cases {
+    new AssetSelectionCase {
+      property = "extract-strategy"
+      value = "system-tables"
+      inputs {
+        ["catalog-include-regex"] = new TextInput {
+          title = ""
+          emitUiLabel = false; emitUiHidden = false; emitUiHelp = false
+          defaultValue = ""
+          placeholderText = null
+          validationRules { new { type = "regexp" } }
+        }
+        ["include-filter"] = new SqlTree { /* ... */ }
+      }
+    }
+  }
+}
+["catalog-include-regex"] = new TextInput { title = "Catalog include regex"; hide = true; defaultValue = "" }
+["include-filter"] = new TextInput { title = "Include filter"; hide = true; defaultValue = "{}" }
+```
+
+renders
+
+```json
+"asset-selection": {
+  "type": "conditional",
+  "ui": {"widget": "AssetSelection", "label": "Asset selection", "help": "...",
+         "fieldMappings": {"include-database-regex": "catalog-include-regex"}},
+  "conditions": [
+    {"property": "extract-strategy", "value": "system-tables",
+     "properties": {"catalog-include-regex": {"type": "string", "required": false,
+                    "ui": {"widget": "input", "grid": 8, "rules": [{"type": "regexp"}]},
+                    "default": ""}, "include-filter": {"...": "..."}}}
+  ]
+}
+```
+
+### `CriteriaBuilder`
+
+A criteria-builder block (frontend `CriteriaBuilder`): the user adds rows, each a
+criterion and an operator, and each row edits one nested input.
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `title` / `helpText` | String | — / `""` | `ui.label` / `ui.help`. |
+| `inputs` | `Mapping<String, UIElement>` | — (non-empty) | The inputs the rows edit, rendered as `properties`. Each key must be a top-level input. |
+| `criteria` | `Listing<CriteriaGroup>` | — (non-empty) | `ui.criteria`. `CriteriaGroup { label; options }`, `CriteriaOption { label; field }`. |
+
+Every `inputs` key must be the `field` of some option, and every option's
+`field` must be an `inputs` key.
+
+### Nested-input knobs
+
+Inputs drawn inside a composer usually carry fewer `ui` keys than a top-level
+input. These knobs exist for them; each default leaves existing output
+unchanged.
+
+| Knob | On | Effect |
+|---|---|---|
+| `emitUiLabel` / `emitUiHidden` / `emitUiHelp` / `emitUiGrid = false` | any `UIElement` | Drop that `ui` key. |
+| `required = null` | any `UIElement` | Drop the `required` key. |
+| `placeholderText = null` | `TextInput` | Drop `ui.placeholder` (default `""` renders `"placeholder": ""`). |
+| `emitUiWidget = false` | `TextInput`, `ConditionalInput` | Drop `ui.widget`. Refused on a top-level input, which the form could not draw. |
+| `keepSelectionOnExtraChange` | `SqlTree` | `ui.shouldKeepSelectionOnExtraChange`. Unset emits no key. |
+| `includeDefault = false` | `SqlTree` | Drop `"default": "{}"`. |
+| `defaultValue` | `CustomWidget` | Top-level `default`. |
+| `default = ""` | multi-select `DropDown` | Renders `"default": ""` (no pre-selection). Any other hand-set default on a multi-select is still refused. |
+
+### Refusals
+
+Generation fails, naming the composer and key, when:
+
+- a nested key is not a top-level input of the form (the frontend would drop
+  its value on save);
+- a composer draws its own key;
+- an `AssetSelectionCase.property` is not a top-level input (the case could
+  never be selected);
+- a `fieldMappings` value names a key no case draws;
+- a `CriteriaBuilder` input is named by no option, or an option names a key
+  that is not one of its `inputs`;
+- a top-level `TextInput` or `ConditionalInput` sets `emitUiWidget = false`;
+- `cases`, a case's `inputs`, `CriteriaBuilder.inputs` or `criteria` is empty.
+
+See [`examples/asset-selection/`](../examples/asset-selection/).
 
 ---
 

@@ -113,6 +113,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/pools/`](examples/pools/) — `pools` map (preferred): named hot/cold worker pools with per-pool KEDA `cooldownPeriod` and resources.
 - [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget, `pipeline.publish = null`.
 - [`examples/connection-tree/`](examples/connection-tree/) — `ConnectionTreeSelector` widget: connections picked from a tree grouped by connector, with and without its optional settings.
+- [`examples/asset-selection/`](examples/asset-selection/) — composer widgets: an `AssetSelection` with per-strategy nested inputs and `fieldMappings`, a `CriteriaBuilder` with typed criteria, and a `CustomWidget` section header. The nested keys are also hidden top-level inputs, which own the values.
 - [`examples/publish-controls/`](examples/publish-controls/) — publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
@@ -661,6 +662,29 @@ For an object-valued `ConditionalInput` whose widget stores a flat string map �
 | `Widgets.CloudProvider` | `CloudProvider` | `str` |
 | `Widgets.CustomWidget` | `<widgetName>` | `str` |
 | `Widgets.Sage` / `Widgets.SageV2` | `sage`/`sageV2` | `str` |
+| `Widgets.AssetSelection` | `AssetSelection` | omitted |
+| `Widgets.CriteriaBuilder` | `CriteriaBuilder` | omitted |
+
+`AssetSelection` and `CriteriaBuilder` are composers: one widget that draws
+several other inputs. `AssetSelection` renders a `type: "conditional"` property
+with one condition per `AssetSelectionCase` (`property`, `value`, `inputs`), each
+carrying its own nested `properties`, plus optional `fieldMappings`.
+`CriteriaBuilder` renders a `type: "object"` property with nested `inputs` and
+typed `criteria` (`CriteriaGroup` / `CriteriaOption`). A composer holds no value:
+each nested key must also be a top-level input of the form (usually
+`hide = true`), which owns the value, its manifest arg and its `_input.py`
+field, so the composer itself is never a manifest arg or `_input.py` field.
+Generation fails when a nested key has no top-level input, when a case's
+`property` is not an input, when a `fieldMappings` value names no nested key,
+or when a criteria option and the builder's `inputs` disagree. Nested inputs
+usually turn off `emitUiLabel` / `emitUiHidden` / `emitUiHelp`; `TextInput` and
+`ConditionalInput` also take `emitUiWidget = false` (nested only), `TextInput`
+takes `placeholderText = null`, `SqlTree` takes `keepSelectionOnExtraChange`,
+`CustomWidget` takes `defaultValue`, and a multi-select `DropDown` takes
+`default = ""`. A section header is a `CustomWidget { widgetName = "header";
+required = null; includeInManifest = false; includeInInput = false }`. See
+[Composer widgets](docs/reference.md#composer-widgets-assetselection-and-criteriabuilder)
+and the [`asset-selection`](examples/asset-selection/) example.
 
 `SageV2.warmup` (default `false`) declares that the app's handler overrides
 `Handler.warmup`, so the setup UI runs the warmup flow (poll `/warmup`, then

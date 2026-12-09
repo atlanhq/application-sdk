@@ -1,0 +1,287 @@
+// Tests for the composer widgets `AssetSelection` and `CriteriaBuilder`, the
+// nested-input emission knobs they rely on, and a `CustomWidget` header.
+//
+// A composer holds no value: every key it draws is a view onto a top-level
+// input of the same form. So the composer is never a manifest arg or an
+// `_input.py` field, and a nested key with no top-level input is refused.
+
+amends "pkl:test"
+
+import "pkl:json"
+import "../examples/asset-selection/app.pkl" as example
+import "../src/App.pkl" as App
+
+local parser = new json.Parser { useMapping = true }
+
+local form = parser.parse(example.output.files["app/generated/asset-selection.json"].text)["config"]
+local props = form["properties"]
+local manifestArgs = parser.parse(example.output.files["app/generated/manifest.json"].text)["dag"]["extract"]["inputs"]["args"]
+local inputPy: String = example.output.files["app/generated/_input.py"].text
+local subsPy: String = example.output.files["app/generated/_e2e_substitutions.py"].text
+
+local function err(m: Module): String =
+  module.catch(() -> m.output.files.toMap().mapValues((_, f) -> f.text))
+
+local function render(m: Module) = m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local function plain(t: String) = new App.TextInput { title = t; hide = true; defaultValue = "" }
+
+// A contract with one AssetSelection drawing `nested` under `strategy = a`.
+local function withAssetSelection(caseProperty: String, nested: Mapping<String, App.UIElement>, topLevel: Mapping<String, App.UIElement>, mappings: Mapping<String, String>?) = (App) {
+  name = "composer-check"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  uiConfig = new App.UIConfig {
+    tasks {
+      ["Metadata"] {
+        inputs {
+          ["strategy"] = new App.Radio { title = "Strategy"; possibleValues { ["a"] = "A" }; default = "a" }
+          ["asset-selection"] = new App.AssetSelection {
+            title = "Assets"
+            fieldMappings = mappings
+            cases {
+              new App.AssetSelectionCase {
+                property = caseProperty
+                value = "a"
+                inputs = nested
+              }
+            }
+          }
+          ...topLevel
+        }
+      }
+    }
+  }
+}
+
+// A contract with one CriteriaBuilder.
+local function withCriteria(nested: Mapping<String, App.UIElement>, fields: List<String>, topLevel: Mapping<String, App.UIElement>) = (App) {
+  name = "composer-check"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  uiConfig = new App.UIConfig {
+    tasks {
+      ["Metadata"] {
+        inputs {
+          ["scope"] = new App.CriteriaBuilder {
+            title = "Scope"
+            inputs = nested
+            criteria {
+              new App.CriteriaGroup {
+                label = "Name"
+                options {
+                  for (f in fields) {
+                    new App.CriteriaOption { label = f; field = f }
+                  }
+                }
+              }
+            }
+          }
+          ...topLevel
+        }
+      }
+    }
+  }
+}
+
+local regexOnly = new Mapping<String, App.UIElement> { ["regex"] = plain("") }
+local regexTop = new Mapping<String, App.UIElement> { ["regex"] = plain("Regex") }
+
+facts {
+  ["AssetSelection renders a conditional with one nested properties block per case"] {
+    let (a = props["asset-selection"])
+      a["type"] == "conditional"
+      && !a.containsKey("required")
+      && !a.containsKey("default")
+      && a["ui"] == new Mapping {
+        ["widget"] = "AssetSelection"
+        ["label"] = "Asset selection"
+        ["help"] = "Select the assets you want to crawl, or filter out the ones you don't."
+        ["fieldMappings"] = new Mapping {
+          ["include-database-regex"] = "database-include-regex"
+          ["exclude-database-regex"] = "database-exclude-regex"
+        }
+      }
+      && a["conditions"].toList().map((c) -> "\(c["property"])=\(c["value"])")
+        == List("extract-strategy=information-schema", "extract-strategy=account-usage")
+      && a["conditions"][0]["properties"].keys.toList()
+        == List("database-include-regex", "database-exclude-regex", "include-filter", "exclude-filter")
+  }
+
+  ["a nested input renders without label, help or hidden flag, and the knobs drop placeholder and widget"] {
+    let (cases = props["asset-selection"]["conditions"])
+      cases[0]["properties"]["database-include-regex"] == new Mapping {
+        ["type"] = "string"
+        ["required"] = false
+        ["ui"] = new Mapping {
+          ["widget"] = "input"
+          ["grid"] = 8
+          ["rules"] = new Listing { new Mapping { ["type"] = "regexp" } }
+        }
+        ["default"] = ""
+      }
+      && !cases[1]["properties"]["database-include-regex"]["ui"].containsKey("widget")
+      && cases[1]["properties"]["database-include-regex"]["ui"]["feedback"] == true
+      && cases[1]["properties"]["include-filter"]["ui"] == new Mapping {}
+      && cases[1]["properties"]["include-filter"]["conditions"][0]["ui"]["widget"] == "sqltree"
+  }
+
+  ["SqlTree keepSelectionOnExtraChange renders shouldKeepSelectionOnExtraChange"] {
+    let (tree = props["asset-selection"]["conditions"][0]["properties"]["include-filter"])
+      tree["ui"]["shouldKeepSelectionOnExtraChange"] == true
+      && !tree.containsKey("default")
+      && !tree.containsKey("required")
+  }
+
+  ["CriteriaBuilder renders an object with nested properties and typed criteria"] {
+    let (s = props["sync-scope"])
+      s["type"] == "object"
+      && !s.containsKey("required")
+      && s["ui"]["widget"] == "CriteriaBuilder"
+      && s["ui"]["criteria"].toList().map((g) -> g["label"]) == List("Asset type", "Qualified name", "GUID")
+      && s["ui"]["criteria"][0]["options"][0] == new Mapping { ["label"] = "Is one of"; ["field"] = "scope-asset-type-is-one-of" }
+      && s["properties"].keys.toList() == List("scope-asset-type-is-one-of", "scope-qualified-name-starts-with", "scope-guid-is-one-of")
+  }
+
+  ["a multi-select DropDown takes an empty default and a CustomWidget renders its default"] {
+    let (rows = props["sync-scope"]["properties"])
+      rows["scope-asset-type-is-one-of"]["default"] == ""
+      && rows["scope-asset-type-is-one-of"]["ui"]["mode"] == "multiple"
+      && rows["scope-guid-is-one-of"] == new Mapping {
+        ["type"] = "string"
+        ["ui"] = new Mapping {
+          ["widget"] = "TextInput"
+          ["placeholder"] = "One GUID per line"
+          ["autoSize"] = new Mapping { ["minRows"] = 1; ["maxRows"] = 8 }
+        }
+        ["default"] = ""
+      }
+  }
+
+  ["a CustomWidget header with required = null renders only type and ui"] {
+    props["audit-header"] == new Mapping {
+      ["type"] = "string"
+      ["ui"] = new Mapping {
+        ["widget"] = "header"
+        ["label"] = "Audit trail"
+        ["class"] = "text-sm font-bold mb-2"
+      }
+    }
+  }
+
+  ["composers sit in their step in declaration order and can be listed in a rule"] {
+    form["steps"][0]["properties"].toList().take(4) == List("extraction-method", "extract-strategy", "asset-selection", "include-filter")
+    form["anyOf"][0]["required"].toList() == List("sync-scope", "audit-header", "audit-database")
+  }
+
+  ["composers are never a manifest arg, an _input.py field or an e2e substitution"] {
+    !manifestArgs.containsKey("asset_selection")
+    !manifestArgs.containsKey("sync_scope")
+    !manifestArgs.containsKey("audit_header")
+    !inputPy.contains("asset_selection") && !inputPy.contains("sync_scope") && !inputPy.contains("audit_header")
+    !subsPy.contains("asset_selection") && !subsPy.contains("sync_scope")
+  }
+
+  ["the top-level inputs a composer draws keep their manifest args and _input.py fields"] {
+    manifestArgs["database_include_regex"] == "{{database-include-regex}}"
+    manifestArgs["scope_guid_is_one_of"] == "{{scope-guid-is-one-of}}"
+    inputPy.contains("    database_include_regex: str = \"\"\n")
+    inputPy.contains("    scope_guid_is_one_of: str = \"\"\n")
+  }
+
+  ["a composer whose nested keys are all top-level inputs generates"] {
+    render(withAssetSelection("strategy", regexOnly, regexTop, null)).containsKey("app/generated/composer-check.json")
+    render(withCriteria(regexOnly, List("regex"), regexTop)).containsKey("app/generated/composer-check.json")
+  }
+
+  ["an AssetSelection nested key with no top-level input is refused"] {
+    err(withAssetSelection("strategy", regexOnly, new Mapping {}, null)).contains(
+      "AssetSelection 'asset-selection' draws 'regex' in its case strategy = a, but 'regex' is not a top-level input of this form. The frontend saves only top-level form keys, so the value would be dropped."
+    )
+  }
+
+  ["an AssetSelection case on a property that is not an input is refused"] {
+    err(withAssetSelection("no-such-input", regexOnly, regexTop, null)).contains(
+      "AssetSelection 'asset-selection' has a case on 'no-such-input', which is not a top-level input of this form, so the case can never be selected."
+    )
+  }
+
+  ["an AssetSelection fieldMappings value no case draws is refused"] {
+    err(withAssetSelection("strategy", regexOnly, regexTop, new Mapping { ["include-database-regex"] = "missing" })).contains(
+      "AssetSelection 'asset-selection' maps fieldMappings['include-database-regex'] to 'missing', which no case draws."
+    )
+  }
+
+  ["an AssetSelection that draws itself is refused"] {
+    err(withAssetSelection("strategy", new Mapping { ["asset-selection"] = plain("") }, new Mapping {}, null)).contains(
+      "AssetSelection 'asset-selection' draws itself in its case strategy = a."
+    )
+  }
+
+  ["an AssetSelection with no cases, or a case with no inputs, is refused"] {
+    err((App) {
+      name = "composer-check"
+      icon = "https://example.com/icon.svg"
+      hasCredentialConfig = false
+      uiConfig = new App.UIConfig {
+        tasks { ["M"] { inputs { ["a"] = new App.AssetSelection { title = "A" } } } }
+      }
+    }).contains("Type constraint `!isEmpty` violated.")
+    err(withAssetSelection("strategy", new Mapping {}, regexTop, null)).contains("Type constraint `!isEmpty` violated.")
+  }
+
+  ["a composer cannot be opted into the manifest or _input.py"] {
+    err((App) {
+      name = "composer-check"
+      icon = "https://example.com/icon.svg"
+      hasCredentialConfig = false
+      uiConfig = new App.UIConfig {
+        tasks {
+          ["M"] {
+            inputs {
+              ["s"] = new App.Radio { title = "S"; possibleValues { ["a"] = "A" } }
+              ["regex"] = plain("Regex")
+              ["a"] = new App.AssetSelection {
+                title = "A"
+                includeInManifest = true
+                cases { new App.AssetSelectionCase { property = "s"; value = "a"; inputs = regexOnly } }
+              }
+            }
+          }
+        }
+      }
+    }).contains("Type constraint `!this` violated.")
+  }
+
+  ["a CriteriaBuilder nested key with no top-level input is refused"] {
+    err(withCriteria(regexOnly, List("regex"), new Mapping {})).contains(
+      "CriteriaBuilder 'scope' draws 'regex', but 'regex' is not a top-level input of this form."
+    )
+  }
+
+  ["a CriteriaBuilder input that no option edits is refused"] {
+    err(withCriteria(new Mapping { ["regex"] = plain(""); ["other"] = plain("") }, List("regex"),
+      new Mapping { ["regex"] = plain("R"); ["other"] = plain("O") })).contains(
+      "CriteriaBuilder 'scope' declares the input 'other', but no criteria option edits it, so a user can never reach it."
+    )
+  }
+
+  ["a CriteriaBuilder option for a key that is not one of its inputs is refused"] {
+    err(withCriteria(regexOnly, List("regex", "missing"), regexTop)).contains(
+      "CriteriaBuilder 'scope' has a criteria option for 'missing', which is not one of its `inputs`."
+    )
+  }
+
+  ["a top-level input with emitUiWidget = false is refused"] {
+    err(withAssetSelection("strategy", regexOnly,
+      new Mapping { ["regex"] = (plain("Regex")) { emitUiWidget = false } }, null)).contains(
+      "Top-level input 'regex' sets `emitUiWidget = false`."
+    )
+  }
+
+  ["the new knobs leave a default TextInput, SqlTree and CustomWidget unchanged"] {
+    let (m = render(withAssetSelection("strategy", regexOnly, regexTop, null)))
+    let (p = parser.parse(m["app/generated/composer-check.json"])["config"]["properties"])
+      p["regex"]["ui"]["widget"] == "input" && p["regex"]["ui"]["placeholder"] == ""
+  }
+}

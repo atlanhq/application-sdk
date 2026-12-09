@@ -76,6 +76,9 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `system-triggers`: `type = "system"` bundle whose entrypoints declare `schedules` / `events`; `atlan.yaml` renders an `entrypoints` block with `marketplace_card: false` so Local Marketplace reconciles the triggers.
 - `connection-ref`: `ConnectionRefInput` widget, `pipeline.publish = null`.
 - `connection-tree`: `ConnectionTreeSelector` widget, with and without its optional settings.
+- `asset-selection`: composer widgets — `AssetSelection` (per-case nested inputs,
+  `fieldMappings`), `CriteriaBuilder` (typed criteria) and a `CustomWidget` header;
+  the nested keys are hidden top-level inputs that own the values.
 - `publish-controls`: publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - `fanin`: multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - `ae-activities`: `FetchEntitiesNode`, `MergeNode` and generic `ActivityNode` in
