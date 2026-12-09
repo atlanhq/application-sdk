@@ -101,6 +101,7 @@ typealias InputRepeater = Widgets.InputRepeater
 typealias Repeater = Widgets.Repeater
 typealias Schedule = Widgets.Schedule
 typealias CustomWidget = Widgets.CustomWidget
+typealias HideCondition = Widgets.HideCondition
 
 // ── DEPLOYMENT TYPE RE-EXPORTS ────────────────────────────────────────────────
 // Typealiases so amending contracts write `new DeployConfig { }`, `new KedaConfig { }`, etc.
@@ -4028,8 +4029,68 @@ local workflowConfigOutput: FileOutput = new FileOutput {
     ["logo"] = logo
     ["config"] = connectorInjectedUiConfig
   }
-  renderer = new JsonRenderer {}
+  renderer = new JsonRenderer {
+    // `UIElement.hideWhen`: the field renders as a conditional with hide
+    // conditions in front of every key it already renders. Elements without it
+    // render unchanged.
+    converters {
+      [Widgets.UIElement] = (u) -> if (u.hideWhen == null) u else renderHideWhen(u)
+    }
+  }
 }
+
+local function renderHideCondition(c: Widgets.HideCondition, width: Int): Mapping<String, Any> = new Mapping {
+  when (c.allOf != null) {
+    ["filter"] = new Mapping {
+      ["$and"] = c.allOf!!.toMap().entries.map((e) -> new Mapping { [e.first] = e.second })
+    }
+  } else {
+    ["property"] = c.property
+    ["value"] = c.value
+  }
+  ["ui"] = new Mapping {
+    ["widget"] = ""
+    ["hidden"] = true
+    ["grid"] = width
+  }
+}
+
+local function renderHideWhen(u: Widgets.UIElement): Mapping<String, Any> =
+  let (rendered = u.toMap())
+  new Mapping {
+    ["type"] = "conditional"
+    ["conditions"] = u.hideWhen!!.toList().map((c) -> renderHideCondition(c, u.width))
+    for (k, v in rendered) {
+      when (k != "type") { [k] = v }
+    }
+  }
+
+// `hideWhen` refusals, over the top-level inputs. Forced from `output`.
+local _hideWhenCheck: Any =
+  let (props = uiConfig?.properties ?? Map())
+  let (topKeys = props.keys)
+  let (problems = props.entries.filter((e) -> e.second.hideWhen != null).flatMap((e) ->
+    let (k = e.first)
+    let (u = e.second)
+    (if (u is Widgets.ConditionalInput)
+      List("'\(k)' sets hideWhen, but it is a ConditionalInput: add the hide conditions to its `conditions` instead.")
+    else List())
+    + (if (u.hide)
+      List("'\(k)' sets both hide = true and hideWhen. The frontend treats a base hidden field as a hard hide that no condition can lift; leave the field visible and list every state that hides it in hideWhen.")
+    else List())
+    + u.hideWhen!!.toList().flatMap((c) ->
+      if ((c.property == null) == (c.allOf == null))
+        List("'\(k)' has a hideWhen condition with \(if (c.property == null) "neither" else "both") `property` / `value` and `allOf`; set exactly one.")
+      else if (c.property != null && c.value == null)
+        List("'\(k)' has a hideWhen condition on '\(c.property)' with no `value`.")
+      else if (c.allOf != null && c.allOf!!.isEmpty)
+        List("'\(k)' has a hideWhen condition with an empty `allOf`.")
+      else
+        (if (c.property != null) List(c.property!!) else c.allOf!!.keys.toList())
+          .filter((p) -> !topKeys.contains(p))
+          .map((p) -> "'\(k)' has a hideWhen condition on '\(p)', which is not a top-level input of this form, so it can never match."))))
+  if (problems.isEmpty) null
+  else throw(problems.join("\n"))
 
 local manifestOutput: FileOutput = new FileOutput {
   value = manifestData
@@ -5974,6 +6035,7 @@ output =
   let (_bundleInputNameCheck = _bundleInputClassNameCheck)
   let (_treeSelectionCheck = _treeSelectionWidgetCheck)
   let (_stringMapCheck = _stringMapWidgetCheck)
+  let (_hideWhenFormCheck = _hideWhenCheck)
   let (_treeFilterCheck = _treeFilterModeCheck)
   let (_e2eCredOutput = generateE2ECredentialPy())
   let (_e2eSubsOutput = generateE2ESubstitutionsPy())
