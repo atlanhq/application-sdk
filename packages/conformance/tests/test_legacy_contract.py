@@ -15,11 +15,13 @@ Naming conventions
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from textwrap import dedent
 
 from conformance.suite.checks.legacy_contract import discover, scan_path
 from conformance.suite.rules import get_rule
+from conformance.suite.runner import main
 from conformance.suite.schema.catalog import rule_help_uri
 from conformance.suite.schema.disposition import EnforcementTier, RuleScope
 
@@ -883,7 +885,7 @@ def test_k001_rule_metadata() -> None:
     """K001 has the correct tier, scope, mechanism, and orthogonal_gate."""
     rule = get_rule("K001")
     assert rule.name == "ContractAmendsLegacyModule"
-    assert rule.tier == EnforcementTier.WARN
+    assert rule.tier == EnforcementTier.BLOCK
     assert rule.scope == RuleScope.APP
     assert rule.autofixable is False
     assert rule.orthogonal_gate == "pkl-eval"
@@ -894,8 +896,74 @@ def test_k002_rule_metadata() -> None:
     """K002 has the correct tier, scope, mechanism, and orthogonal_gate."""
     rule = get_rule("K002")
     assert rule.name == "LegacyContractApi"
-    assert rule.tier == EnforcementTier.WARN
+    assert rule.tier == EnforcementTier.BLOCK
     assert rule.scope == RuleScope.APP
     assert rule.autofixable is False
     assert rule.orthogonal_gate == "pkl-eval"
     assert rule.help_uri == rule_help_uri("K002")
+
+
+# ---------------------------------------------------------------------------
+# Gate behaviour at BLOCK tier (FND-5561)
+# ---------------------------------------------------------------------------
+
+# The shape a bundle contract on the legacy base takes: the import line is a
+# K002 finding and each ``(X) {`` object body built on it is a K001 finding.
+_LEGACY_BUNDLE = dedent("""\
+    amends "@app-contract-toolkit/App.pkl"
+
+    import "@app-contract-toolkit/NativeApp.pkl" as Legacy
+
+    entry = (Legacy) {
+      name = "extract"
+    }
+""")
+
+_LEGACY_BUNDLE_SUPPRESSED = dedent("""\
+    amends "@app-contract-toolkit/App.pkl"
+
+    // conformance: ignore[K002] bundle migration tracked in FND-0000
+    import "@app-contract-toolkit/NativeApp.pkl" as Legacy
+
+    entry = (Legacy) { // conformance: ignore[K001] bundle migration tracked in FND-0000
+      name = "extract"
+    }
+""")
+
+
+def _detect(tmp_path: Path, contract: str) -> tuple[int, dict]:
+    """Run the K001/K002 gate on an app repo whose contract is *contract*."""
+    (tmp_path / "pyproject.toml").write_text(
+        '[project]\nname = "my-connector"\nversion = "0.1.0"\n', encoding="utf-8"
+    )
+    _write_repo(tmp_path, {"contract/app.pkl": contract})
+    out = tmp_path / "report.sarif"
+    exit_code = main(
+        ["--repo", str(tmp_path), "--rule", "K001,K002", "--output", str(out)]
+    )
+    return exit_code, json.loads(out.read_text(encoding="utf-8"))
+
+
+def test_unsuppressed_legacy_contract_fails_the_gate(tmp_path: Path) -> None:
+    """At BLOCK tier an unsuppressed K001/K002 finding fails the run."""
+    exit_code, sarif = _detect(tmp_path, _LEGACY_BUNDLE)
+    results = sarif["runs"][0]["results"]
+    assert sorted(r["ruleId"] for r in results) == ["K001", "K002"]
+    assert all(r["level"] == "error" for r in results)
+    assert all(not r.get("suppressions") for r in results)
+    assert exit_code == 1
+
+
+def test_suppressed_block_finding_does_not_fail_the_gate(tmp_path: Path) -> None:
+    """A justified directive still clears a BLOCK-tier K001/K002 finding.
+
+    An app carrying a tracked exception keeps a green gate after the
+    promotion: the finding stays in the SARIF, at ``error`` level, in its own
+    suppressed category, and the exit code is 0.
+    """
+    exit_code, sarif = _detect(tmp_path, _LEGACY_BUNDLE_SUPPRESSED)
+    results = sarif["runs"][0]["results"]
+    assert sorted(r["ruleId"] for r in results) == ["K001", "K002"]
+    assert all(r["level"] == "error" for r in results)
+    assert all(r.get("suppressions") for r in results)
+    assert exit_code == 0

@@ -88,7 +88,8 @@ auto-detects scope from ``[project].name`` in ``pyproject.toml``).
 
 Suppression
 -----------
-Both rules are WARN-tier and can be suppressed with a pkl-style directive:
+Both rules are BLOCK-tier (FND-5561; promoted from WARN once the fleet was on
+``App.pkl``) and a finding can be suppressed with a pkl-style directive:
 
     // conformance: ignore[K001] intentional: phased migration tracked in BLDX-XXXX
 
@@ -123,7 +124,7 @@ RULES: tuple[RuleDefinition, ...] = (
         fix_locus=FixLocus.CONTRACT,
         scope=RuleScope.APP,
         name="ContractAmendsLegacyModule",
-        tier=EnforcementTier.WARN,
+        tier=EnforcementTier.BLOCK,
         category="contract-toolkit",
         autofixable=False,
         since="0.9.0",
@@ -138,7 +139,18 @@ RULES: tuple[RuleDefinition, ...] = (
             "may silently carry stale or incorrectly structured fields.  "
             "Migrating to App.pkl before v1.0 removes the blast radius of the "
             "hard cutover and aligns every app with the one supported workflow "
-            "for contract evolution (BLDX-1479)."
+            "for contract evolution (BLDX-1479). "
+            "BLOCK, because contract-toolkit 1.0.0 deletes these modules "
+            "(FND-5561): a contract still built on one stops evaluating, so "
+            "the app can no longer regenerate its artifacts or release. "
+            "Promoted once the fleet census showed every active app on App.pkl "
+            "or with a migration in flight; a pull-request or merge-queue run "
+            "compares with its base and excuses inherited findings, so the "
+            "block is aimed at a change that adds a legacy contract back. "
+            "A justified inline suppression still clears a finding. "
+            "Customer impact: an app whose contract no longer evaluates cannot "
+            "ship a fix or a release, so the customer waits on a toolkit "
+            "migration before any change reaches the tenant."
         ),
         short_description=(
             "Contract is built on a legacy toolkit module (NativeApp.pkl, "
@@ -239,7 +251,7 @@ RULES: tuple[RuleDefinition, ...] = (
         fix_locus=FixLocus.CONTRACT,
         scope=RuleScope.APP,
         name="LegacyContractApi",
-        tier=EnforcementTier.WARN,
+        tier=EnforcementTier.BLOCK,
         category="contract-toolkit",
         autofixable=False,
         since="0.9.0",
@@ -255,7 +267,18 @@ RULES: tuple[RuleDefinition, ...] = (
             "Their presence in a contract that claims to amend App.pkl (or that "
             "will be migrated to App.pkl) indicates that the migration is "
             "incomplete.  When any of these knobs remain after the amends line is "
-            "changed, pkl eval fails, blocking CI (BLDX-1479)."
+            "changed, pkl eval fails, blocking CI (BLDX-1479). "
+            "BLOCK, because contract-toolkit 1.0.0 deletes these modules "
+            "(FND-5561): a contract still built on one stops evaluating, so "
+            "the app can no longer regenerate its artifacts or release. "
+            "Promoted once the fleet census showed every active app on App.pkl "
+            "or with a migration in flight; a pull-request or merge-queue run "
+            "compares with its base and excuses inherited findings, so the "
+            "block is aimed at a change that adds a legacy contract back. "
+            "A justified inline suppression still clears a finding. "
+            "Customer impact: an app whose contract no longer evaluates cannot "
+            "ship a fix or a release, so the customer waits on a toolkit "
+            "migration before any change reaches the tenant."
         ),
         short_description=(
             "Contract uses NativeApp-only APIs (flatManifestArgs, "
