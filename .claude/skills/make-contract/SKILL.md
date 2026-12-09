@@ -117,6 +117,11 @@ your-app/
 - **Multi-entrypoint / bundle:** each entrypoint's artifacts render under
   `app/generated/{entrypoint-name}/`; the root `atlan.yaml` / `app.yaml` own the
   bundle. See the `bundle` and `card-split` examples.
+  If app code imports a hyphenated entrypoint's input model, set
+  `emitSnakeCaseInputPackages = true` on the bundle root and import
+  `app.generated.<entrypoint_snake>._input`; don't relocate `_input.py` in
+  `contract/post-generate.sh` or import it through `importlib`. See the
+  `snake-input-packages` example.
 - An extra credential config is declared with `additionalCredentialConfigs`,
   not in a second contract amending `Credential.pkl` (legacy, removed in
   toolkit 1.0.0): in `contract/app.pkl` for a single-entrypoint app; for a

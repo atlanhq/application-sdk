@@ -1,0 +1,21 @@
+# AUTO-GENERATED from contract/app.pkl — DO NOT EDIT MANUALLY.
+# To regenerate: pkl eval -m . contract/app.pkl
+name: extra-files
+display_name: Extra Files Example
+type: connector
+execution_mode: native
+icon_url: https://assets.atlan.com/assets/download.svg
+visibility: public
+build_tag: v1
+self_deployed_runtime: true
+entrypoints:
+- name: extract
+  display_name: Extract
+  icon_url: https://assets.atlan.com/assets/download.svg
+  type: connector
+  marketplace_card: true
+- name: tile
+  display_name: Tile
+  icon_url: https://assets.atlan.com/assets/download.svg
+  type: connector
+  marketplace_card: true

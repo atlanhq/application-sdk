@@ -70,6 +70,8 @@ events {
     triggerConfig = new EventTriggerConfig {
       maxRetries = 3
       ackPaths { "$.extract.outputs.ack_path" }
+      // Fire at most once a minute (AE default 600, floor 30).
+      minIntervalSeconds = 60
     }
   }
   new EventTriggerSpec {
