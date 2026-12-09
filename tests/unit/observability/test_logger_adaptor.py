@@ -6,7 +6,9 @@ Other areas live beside it in ``test_logger_adaptor_*.py``.
 """
 
 import asyncio
+import contextvars
 import gc
+import gzip
 import os
 import threading
 import time
@@ -16,6 +18,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from unittest import mock
 
+import orjson
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -902,8 +905,15 @@ def _live_store_sink(
 
 
 def _wait_for_requested_flush(owner: AtlanLoggerAdapter) -> None:
+    """Wait until the flush ``error()`` requested is over.
+
+    Waits for the request only, not for an empty buffer: a record no
+    requested flush covers (an INFO line logged by anything else meanwhile)
+    stays buffered until the periodic flush, ten seconds on, and waiting for
+    it would count that flush as one more upload.
+    """
     deadline = time.monotonic() + 10
-    while owner._flush_request is not None or owner._buffer:
+    while owner._flush_request is not None:
         assert time.monotonic() < deadline, "requested flush hung"
         time.sleep(0.01)
 
@@ -922,10 +932,26 @@ class TestWorkerThreadErrorFlush:
         the calling thread.
         """
         uploads: list[str] = []
+        # Rows uploaded by a flush error() requested. A periodic flush's
+        # upload is kept out, so it cannot stand in for a lost rerun on a
+        # slow run.
+        requested_uploads: list[list[str]] = []
+        in_requested_flush: contextvars.ContextVar[bool] = contextvars.ContextVar(
+            "in_requested_flush", default=False
+        )
         all_logged = threading.Event()
 
         async def _counting_upload(local_path: str, remote_key: str) -> None:
             uploads.append(threading.current_thread().name)
+            if in_requested_flush.get():
+                with gzip.open(local_path, "rb") as batch:
+                    requested_uploads.append(
+                        [
+                            orjson.loads(line)["message"]
+                            for line in batch
+                            if line.strip()
+                        ]
+                    )
             # Held only on the observability loop: an upload on the logging
             # thread itself (the old behaviour) would wait on its own errors.
             if threading.current_thread().name == THREAD_NAME:
@@ -939,16 +965,31 @@ class TestWorkerThreadErrorFlush:
                 owner.error("bad row %d", i)
 
         with _live_store_sink(tmp_path, _counting_upload) as owner:
-            try:
-                with ThreadPoolExecutor(max_workers=1) as pool:
-                    pool.submit(_log_errors).result(timeout=30)
-            finally:
-                all_logged.set()
-            _wait_for_requested_flush(owner)
+            run_requested_flush = owner._run_requested_flush
 
-        assert 1 <= len(uploads) <= 2, f"{len(uploads)} uploads"
+            async def _marked_requested_flush(request) -> None:
+                in_requested_flush.set(True)
+                await run_requested_flush(request)
+
+            with mock.patch.object(
+                owner, "_run_requested_flush", _marked_requested_flush
+            ):
+                try:
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        pool.submit(_log_errors).result(timeout=30)
+                finally:
+                    all_logged.set()
+                _wait_for_requested_flush(owner)
+
+        assert 1 <= len(requested_uploads) <= 2, f"{len(requested_uploads)} uploads"
         # Uploaded on the observability loop, not on the logging thread.
         assert set(uploads) == {THREAD_NAME}
+        # The requested flushes carried every row, in order: none was left
+        # for the periodic flush.
+        rows = [
+            m for batch in requested_uploads for m in batch if m.startswith("bad row ")
+        ]
+        assert rows == [f"bad row {i}" for i in range(100)]
         console = capsys.readouterr()
         assert "bad row 99" in console.out + console.err
 
