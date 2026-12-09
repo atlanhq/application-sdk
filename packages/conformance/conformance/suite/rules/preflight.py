@@ -547,14 +547,13 @@ _CONTRACT_RULES = (
     RuleDefinition(
         id="F015",
         canonical_reference=(
-            "application_sdk/execution/_temporal/preflight_gate.py — the gate's live "
-            "configuration surface, and the deprecated-alias block at the end of it. "
-            "Two states share this rule: ATLAN_PREFLIGHT_GATE_MODE is already inert, so "
-            "a deployment still setting it is dead configuration to delete now; the nine "
-            "symbols PR #3685 renamed still resolve, as aliases that warn and are removed "
-            "in v3.40.0, so an import of one is working code on a deadline rather than an "
-            "incompatibility. Correct looks like the posture declared on "
-            "App.preflight_gate_mode and the replacement each deprecation notice names."
+            "application_sdk/execution/_temporal/preflight_gate.py — the deprecated-alias "
+            "block at the end of it. The five symbols PR #3685 renamed that the SDK still "
+            "serves resolve as aliases that warn. Their notices name v3.40.0, which has "
+            "already shipped: removal is deferred until the apps still on them migrate, and "
+            "no release is scheduled for it. An import of one is working code that will "
+            "break when that removal lands, not a current incompatibility. Correct looks "
+            "like the replacement each deprecation notice names."
         ),
         name="PreflightRemovedGateContract",
         scope=RuleScope.APP,
@@ -562,9 +561,9 @@ _CONTRACT_RULES = (
         category="preflight-gate",
         orthogonal_gate="tests",
         since="0.27.0",
-        short_description="Migrate the inert mode override and the renamed gate-classification helpers.",
-        full_description="Migrate the inert mode override and the renamed gate-classification helpers.",
-        rationale="SDK PR #3685 renamed the old gate contract. The nine affected symbols are served as deprecated aliases until v3.40.0 and ATLAN_PREFLIGHT_GATE_MODE no longer does anything, so a hit is a migration window rather than proof of current incompatibility — WARN, not BLOCK.",
+        short_description="Migrate off the renamed gate-classification helpers.",
+        full_description="Migrate off the renamed gate-classification helpers.",
+        rationale="SDK PR #3685 renamed the old gate contract. The five affected symbols the SDK still serves are deprecated aliases. Their notices name v3.40.0, which has already shipped; removal is deferred until the apps still on them migrate, with no release scheduled. A hit is working code that will break when that removal lands, not proof of current incompatibility — WARN, not BLOCK.",
         remediation_reference=RemediationReference(
             kind=RemediationKind.GUIDE,
             target="docs/preflight-guide.md",
@@ -681,6 +680,70 @@ _CONTRACT_RULES = (
             "Customer impact: a reviewed, justified carve-out silently turns into an "
             "unexplained finding on the next conformance run, and the developer has "
             "no signal that the stale directive is the cause."
+        ),
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.GUIDE,
+            target="docs/preflight-guide.md",
+        ),
+    ),
+    RuleDefinition(
+        id="F021",
+        canonical_reference=(
+            "atlan-mysql-app app/handler.py — every failed check in "
+            "`_run_preflight_probes` carries a leaf the hard gate blocks on: "
+            "`PreflightAuthError` (an AuthError subclass) for a rejected login. A "
+            "hard-mode app that types a failed check as an AppTimeoutError has a "
+            "gate that records would_block on it and never blocks."
+        ),
+        name="HardGateNonBlockingVerdict",
+        scope=RuleScope.APP,
+        tier=EnforcementTier.WARN,
+        category="preflight-gate",
+        autofixable=False,
+        orthogonal_gate="tests",
+        since="0.66.0",
+        short_description=(
+            "A hard-mode app types a failed preflight check in a category the hard gate never blocks on"
+        ),
+        full_description=(
+            "In an app that declares "
+            "``preflight_posture = Posture(gate_mode=PreflightGateMode.HARD)``, or "
+            'the deprecated ``preflight_gate_mode = "hard"`` (or '
+            "``PreflightGateMode.HARD``), flags a failed ``PreflightCheck(error=...)``, "
+            "or a ``PreflightOutput`` that is not READY with an aggregate ``error=``, "
+            "whose typed error is in a category a hard gate proceeds on: anything "
+            "outside the SDK's blocking policy "
+            "(``application_sdk.preflight.policy.BLOCKING``), such as TIMEOUT, "
+            "DEPENDENCY_UNAVAILABLE, RESOURCE_EXHAUSTED, CANCELLED, ALREADY_EXISTS, "
+            "DATA_INTEGRITY or UNIMPLEMENTED. When that failure is the verdict's "
+            "attributed one, the hard gate lets the run proceed and records only "
+            "``would_block``, so the app's hard posture never blocks on it. The "
+            "error resolves from ``X(...)``, ``X(...).to_failure_details()`` or "
+            "``FailureDetails(category=FailureCategory.X, ...)``, with ``X`` an SDK "
+            "leaf or an app class deriving from one; an error the analysis cannot "
+            "resolve is not flagged.\n"
+            "\n"
+            "INTERNAL is exempt. A NOT_READY carrying ``InternalError`` comes from "
+            'the "classify, else fall back to ``InternalError``" pattern: an '
+            "unclassified failure is the app's bug, not the customer's, so "
+            "proceeding is the intended outcome. Classify the failure if it should "
+            "block.\n"
+            "\n"
+            "Remediation: when the signal is deterministic and the customer can act "
+            "on it, raise a leaf in a blocking category (AuthError, "
+            "AppPermissionDeniedError, InvalidInputError, PreconditionError, "
+            "NotFoundError; SourceUnavailableError and RateLimitedError block on the "
+            "gate's final attempt). Otherwise accept that the gate warns and "
+            "proceeds, and suppress the line with a justification saying so. At "
+            "runtime the gate logs one warning per app and entrypoint when a hard "
+            "gate proceeds on a NOT_READY verdict because of its category."
+        ),
+        rationale=(
+            "Customer impact: a hard gate is the app's promise that a run against a "
+            "source it cannot use is stopped before extraction. A check typed in a "
+            "category the gate never blocks on breaks that promise silently: the "
+            "run proceeds, fails later on the same fault, and the only trace is a "
+            "would_block row nobody reads before release."
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.GUIDE,

@@ -1,16 +1,13 @@
 // Tests for background-job schedules (DISTR-815).
 //
 // When an app declares `schedules`, the toolkit renders a `triggers.schedules`
-// block into `manifest.json` (AE ScheduleTrigger shape). The feature lives in
-// BOTH schemas (App.pkl and NativeApp.pkl) while the toolkit migrates from
-// NativeApp.pkl to App.pkl. When `schedules` is empty, no `triggers` key is
-// emitted.
+// block into `manifest.json` (AE ScheduleTrigger shape). When `schedules` is
+// empty, no `triggers` key is emitted.
 
 amends "pkl:test"
 
 import "pkl:json"
 import "../src/App.pkl" as App
-import "../src/NativeApp.pkl" as NativeApp
 import "../src/Connectors.pkl"
 
 local parser = new json.Parser { useMapping = true }
@@ -174,120 +171,6 @@ local appFirehoseFilterManifest = parser.parse(
   appFirehoseFilter.output.files["app/generated/manifest.json"].text
 )
 
-// ── NativeApp.pkl ───────────────────────────────────────────────────────────
-
-local nativeWithSchedules = (NativeApp) {
-  name = "native-with-schedules"
-  displayName = "Native With Schedules"
-  connector = Connectors.API
-  icon = "https://example.com/icon.svg"
-  workflowType = "NativeWithSchedulesWorkflow"
-  hasPublishStep = false
-  hasPublishInputFields = false
-
-  schedules {
-    new NativeApp.ScheduleSpec {
-      name = "policy-eval-daily"
-      cronExpression = "0 0 * * *"
-    }
-  }
-
-  events {
-    new NativeApp.EventTriggerSpec {
-      name = "cdc-user-entity"
-      source = new NativeApp.EventSource {
-        name = "atlan-kafka"
-        topic = "native.cdc.user_entity"
-      }
-      triggerConfig = new NativeApp.EventTriggerConfig {
-        ackPaths { "$.sync.outputs.ack_path" }
-      }
-    }
-  }
-}
-
-local nativeNoSchedules = (NativeApp) {
-  name = "native-no-schedules"
-  displayName = "Native No Schedules"
-  connector = Connectors.API
-  icon = "https://example.com/icon.svg"
-  workflowType = "NativeNoSchedulesWorkflow"
-  hasPublishStep = false
-  hasPublishInputFields = false
-}
-
-// Events-only (no schedules) NativeApp — same case as appEventsOnly.
-local nativeEventsOnly = (NativeApp) {
-  name = "native-events-only"
-  displayName = "Native Events Only"
-  connector = Connectors.API
-  icon = "https://example.com/icon.svg"
-  workflowType = "NativeEventsOnlyWorkflow"
-  hasPublishStep = false
-  hasPublishInputFields = false
-
-  events {
-    new NativeApp.EventTriggerSpec {
-      name = "cdc-user-entity"
-      source = new NativeApp.EventSource {
-        name = "atlan-kafka"
-        topic = "native.cdc.user_entity"
-      }
-      triggerConfig = new NativeApp.EventTriggerConfig {
-        ackPaths { "$.extract.outputs.ack_path" }
-      }
-    }
-  }
-}
-
-local nativeManifest = parser.parse(
-  nativeWithSchedules.output.files["manifest.json"].text
-)
-local nativeNoSchedManifest = parser.parse(
-  nativeNoSchedules.output.files["manifest.json"].text
-)
-// NativeApp firehose equivalent — same DISTR-502 case as appFirehoseFilter.
-local nativeFirehoseFilter = (NativeApp) {
-  name = "native-firehose-filter"
-  displayName = "Native Firehose Filter"
-  connector = Connectors.API
-  icon = "https://example.com/icon.svg"
-  workflowType = "NativeFirehoseFilterWorkflow"
-  hasPublishStep = false
-  hasPublishInputFields = false
-
-  events {
-    new NativeApp.EventTriggerSpec {
-      name = "atlas-query-entities"
-      source = new NativeApp.EventSource {
-        name = "atlan-kafka"
-        topic = "ATLAS_ENTITIES"
-      }
-      filterRules {
-        new NativeApp.FilterRuleSpec {
-          field = "message.entity.typeName"
-          operator = "eq"
-          value = "Query"
-        }
-        new NativeApp.FilterRuleSpec {
-          field = "message.entity.guid"
-          operator = "exists"
-        }
-      }
-      triggerConfig = new NativeApp.EventTriggerConfig {
-        ackPaths { "$.enrich.outputs.ack_path" }
-      }
-    }
-  }
-}
-
-local nativeEventsOnlyManifest = parser.parse(
-  nativeEventsOnly.output.files["manifest.json"].text
-)
-local nativeFirehoseFilterManifest = parser.parse(
-  nativeFirehoseFilter.output.files["manifest.json"].text
-)
-
 facts {
   // ── App.pkl ───────────────────────────────────────────────────────────────
   ["App renders triggers.schedules from declared schedules"] {
@@ -358,48 +241,6 @@ facts {
   ["App omits filter_rules entirely when none declared (existing manifests unchanged)"] {
     !appEventsOnlyManifest["triggers"]["events"][0].containsKey("filter_rules")
     !appManifest["triggers"]["events"][0].containsKey("filter_rules")
-  }
-
-  // ── NativeApp.pkl ───────────────────────────────────────────────────────────
-  ["NativeApp renders triggers.schedules from declared schedules"] {
-    nativeManifest["triggers"]["schedules"].length == 1
-    nativeManifest["triggers"]["schedules"][0]["name"] == "policy-eval-daily"
-    nativeManifest["triggers"]["schedules"][0]["cron_expression"] == "0 0 * * *"
-  }
-
-  ["NativeApp schedule defaults are UTC + ACTIVE"] {
-    nativeManifest["triggers"]["schedules"][0]["timezone"] == "UTC"
-    nativeManifest["triggers"]["schedules"][0]["status"] == "ACTIVE"
-  }
-
-  ["NativeApp renders triggers.events from declared events"] {
-    nativeManifest["triggers"]["events"].length == 1
-    nativeManifest["triggers"]["events"][0]["name"] == "cdc-user-entity"
-    nativeManifest["triggers"]["events"][0]["source"]["topic"] == "native.cdc.user_entity"
-    nativeManifest["triggers"]["events"][0]["trigger_config"]["ack_paths"][0] == "$.sync.outputs.ack_path"
-    nativeManifest["triggers"]["events"][0]["status"] == "ACTIVE"
-  }
-
-  ["NativeApp events-only: renders triggers.events with schedules ABSENT"] {
-    nativeEventsOnlyManifest["triggers"].containsKey("events")
-    nativeEventsOnlyManifest["triggers"]["events"].length == 1
-    nativeEventsOnlyManifest["triggers"]["events"][0]["source"]["topic"] == "native.cdc.user_entity"
-    !nativeEventsOnlyManifest["triggers"].containsKey("schedules")
-  }
-
-  ["NativeApp omits triggers when neither schedules nor events are declared"] {
-    !nativeNoSchedManifest.containsKey("triggers")
-  }
-
-  ["NativeApp renders filter_rules, scalar value inline, exists without value"] {
-    nativeFirehoseFilterManifest["triggers"]["events"][0]["filter_rules"].length == 2
-    nativeFirehoseFilterManifest["triggers"]["events"][0]["filter_rules"][0]["operator"] == "eq"
-    nativeFirehoseFilterManifest["triggers"]["events"][0]["filter_rules"][0]["value"] == "Query"
-    !nativeFirehoseFilterManifest["triggers"]["events"][0]["filter_rules"][1].containsKey("value")
-  }
-
-  ["NativeApp omits filter_rules entirely when none declared"] {
-    !nativeEventsOnlyManifest["triggers"]["events"][0].containsKey("filter_rules")
   }
 
   // `name` is the reconcile identity key downstream (Local Marketplace keys AE

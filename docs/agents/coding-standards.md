@@ -118,8 +118,8 @@ verdict was reached.
 
 - **Source-attributable** (`gate_classification="source_unverifiable"`) — a `NOT_READY`
   verdict, anything the handler raises (typed or not), a probe overrunning
-  `App.preflight_gate_timeout_seconds`, a killed attempt whose earlier attempt left typed
-  evidence, or a provably absent credential. Subject to `preflight_gate_mode`: soft reports
+  `Posture.gate_timeout_seconds`, a killed attempt whose earlier attempt left typed
+  evidence, or a provably absent credential. Subject to the posture's `gate_mode`: soft reports
   `would_block` and proceeds; hard aborts the run only when the attributed failure's category
   is `AUTH`, `PERMISSION`, `INVALID_INPUT`, `PRECONDITION`, `NOT_FOUND` or (on the final
   attempt only) `SOURCE_UNAVAILABLE` or `RATE_LIMITED`, and otherwise reports `would_block` and proceeds — it
@@ -148,7 +148,10 @@ a typed retryable error as an advisory row, never by raising one and never by re
 
 Every gated run emits a structured `Preflight gate outcome` event
 (`outcome ∈ {proceeded, blocked, would_block, no_verdict, skipped}`), plus a
-`Preflight gate posture` event per app at worker boot. An app that declares a warmup
+`Preflight gate posture` event per app at worker boot. Every row but `skipped`
+also carries `gate_decision` (`blocked` / `proceeded`) and `gate_decision_reason`
+(the `GateReason` of the `gate_action()` row that decided), passed to
+`gate_outcome_row` by the site that enforced it; `/check` and SDR rows never do. An app that declares a warmup
 also stamps `gate_tier` and `warmup_outcome` on its rows (plus `warmup_duration_ms` /
 `warmup_transitions` once the wait has ended); every new row key must be added to
 `_KNOWN_EXTRA_KEYS`, or it is dropped before export and cannot be queried.

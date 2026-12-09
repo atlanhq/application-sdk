@@ -695,6 +695,143 @@ class TestGuardWiring:
 
 
 # ---------------------------------------------------------------------------
+# Per-train semver §4 — the toolkit's next breaking change cuts 1.0.0 (FND-5563)
+# ---------------------------------------------------------------------------
+
+_TOOLKIT_PKL = 'amends "pkl:Project"\npackage {{\n  version = "{v}"\n}}\n'
+_CONFORMANCE_PY = '[project]\nversion = "{v}"\n'
+
+
+def _released_repo(repo: Path, train: Train, current: str, subject: str) -> Train:
+    """A repo released at ``<train tag>current`` plus one commit on the train."""
+    root = train.pathspec[0].removesuffix("/**")
+    content = (_TOOLKIT_PKL if train is CONTRACT_TOOLKIT else _CONFORMANCE_PY).format(
+        v=current
+    )
+    _init(repo)
+    _commit(repo, "chore: init", {train.version_file: content})
+    _git(repo, "tag", train.release_tag(current))
+    _commit(repo, subject, {f"{root}/changed.txt": "x\n"})
+    return dataclasses.replace(train, release_notes_file=str(repo / "notes.md"))
+
+
+class TestZeroMajorFlag:
+    def test_only_the_toolkit_opts_out(self) -> None:
+        assert CONFORMANCE.zero_major_breaking_bumps_minor is True
+        assert CONTRACT_TOOLKIT.zero_major_breaking_bumps_minor is False
+        assert [
+            t.name for t in TRAINS.values() if not t.zero_major_breaking_bumps_minor
+        ] == ["contract-toolkit"]
+
+    def test_default_keeps_semver_4(self) -> None:
+        assert release_train.bump_version("0.65.3", "major") == "0.66.0"
+        assert (
+            release_train.bump_version(
+                "0.65.3", "major", zero_major_breaking_bumps_minor=True
+            )
+            == "0.66.0"
+        )
+
+    def test_opted_out_breaking_on_zero_major_cuts_one(self) -> None:
+        assert (
+            release_train.bump_version(
+                "0.41.0", "major", zero_major_breaking_bumps_minor=False
+            )
+            == "1.0.0"
+        )
+
+    @pytest.mark.parametrize(
+        ("kind", "expected"), [("minor", "0.42.0"), ("patch", "0.41.1")]
+    )
+    def test_opted_out_minor_and_patch_are_unchanged(
+        self, kind: str, expected: str
+    ) -> None:
+        assert (
+            release_train.bump_version(
+                "0.41.0", kind, zero_major_breaking_bumps_minor=False
+            )
+            == expected
+        )
+
+    def test_opted_out_past_one_still_bumps_major(self) -> None:
+        assert (
+            release_train.bump_version(
+                "1.0.0", "major", zero_major_breaking_bumps_minor=False
+            )
+            == "2.0.0"
+        )
+
+
+@pytest.mark.usefixtures("guards_pass")
+class TestTrainBumpsOnZeroMajor:
+    """bump() wires each train's flag through, end to end against real git."""
+
+    @pytest.mark.parametrize(
+        ("subject", "expected"),
+        [
+            ("feat(contract-toolkit)!: declare the 1.0 API", "1.0.0"),
+            ("feat(contract-toolkit): a widget", "0.42.0"),
+            ("fix(contract-toolkit): a widget", "0.41.1"),
+        ],
+    )
+    def test_contract_toolkit(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        outputs: dict[str, str],
+        subject: str,
+        expected: str,
+    ) -> None:
+        train = _released_repo(tmp_path, CONTRACT_TOOLKIT, "0.41.0", subject)
+        monkeypatch.chdir(tmp_path)
+        release_train.bump(train, _REPO)
+        assert outputs["new"] == expected
+        assert outputs["tag"] == f"contract-toolkit-v{expected}"
+        assert (
+            f'  version = "{expected}"' in (tmp_path / train.version_file).read_text()
+        )
+        changelog = (tmp_path / train.changelog).read_text()
+        assert f"## [{expected}]" in changelog
+
+    def test_contract_toolkit_breaking_lands_in_breaking_changes(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch, outputs: dict[str, str]
+    ) -> None:
+        train = _released_repo(
+            tmp_path,
+            CONTRACT_TOOLKIT,
+            "0.41.0",
+            "feat(contract-toolkit)!: declare the 1.0 API",
+        )
+        monkeypatch.chdir(tmp_path)
+        release_train.bump(train, _REPO)
+        changelog = (tmp_path / train.changelog).read_text()
+        assert "## [1.0.0]" in changelog
+        assert "### Breaking changes\n\n- declare the 1.0 API" in changelog
+
+    @pytest.mark.parametrize(
+        ("subject", "expected"),
+        [
+            ("feat(conformance)!: drop a rule", "0.66.0"),
+            ("feat(conformance): add a rule", "0.66.0"),
+            ("fix(conformance): a rule", "0.65.4"),
+        ],
+    )
+    def test_conformance_keeps_semver_4(
+        self,
+        tmp_path: Path,
+        monkeypatch: pytest.MonkeyPatch,
+        outputs: dict[str, str],
+        subject: str,
+        expected: str,
+    ) -> None:
+        train = _released_repo(tmp_path, CONFORMANCE, "0.65.3", subject)
+        monkeypatch.chdir(tmp_path)
+        release_train.bump(train, _REPO)
+        assert outputs["new"] == expected
+        assert outputs["tag"] == f"conformance-v{expected}"
+
+
+# ---------------------------------------------------------------------------
 # publish-meta — the publish workflow's entry point
 # ---------------------------------------------------------------------------
 

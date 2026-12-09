@@ -189,8 +189,8 @@ creatorOrg: String?
 ///     which would otherwise be dropped without a word;
 ///   - refuses `schedules` / `events` on the system app's own root or on an
 ///     entrypoint whose contract has no `uiConfig` (no manifest to carry them);
-///     `emitEntrypoints = false` with trigger-bearing entrypoints; and a trigger-bearing entrypoint
-///     whose `type` is `system` or `connector` (set `utility` or similar);
+///     and a trigger-bearing entrypoint whose `type` is `system` or `connector`
+///     (set `utility` or similar);
 ///   - renders each bundle entrypoint's `manifest.json` against the bundle's
 ///     `taskQueuePrefix`, replacing the sub-contract's own: one worker on one
 ///     queue serves every entrypoint.
@@ -308,19 +308,6 @@ atlanYamlOverrides: Mapping<String, Any> = new Mapping {}
 
 /// Whether to emit `atlan.yaml` in the output.
 emitAtlanYaml: Boolean = true
-
-/// @Deprecated — removed in 1.0.0. Delete the `emitEntrypoints = false` line: on a
-/// non-system app, or a system bundle with trigger-bearing entrypoints, the toolkit
-/// generates the `entrypoints:` block. Set `packageId` / `marketplaceCard` only to
-/// keep the tile's current ID / visibility (see "Marketplace Tiles" in
-/// `docs/reference.md`). A `type = "system"` app with no trigger-bearing entrypoint
-/// renders no block either way (see `emitsEntrypointsBlock`), so deleting the line
-/// changes nothing there. `tests/emit_entrypoints_replacement_test.pkl` pins the
-/// generated block for a single-entrypoint app.
-///
-/// When `true` (default), all entrypoints are emitted into the `entrypoints:` block
-/// of `atlan.yaml`. When `false`, the block is suppressed entirely.
-emitEntrypoints: Boolean = true
 
 /// Whether to emit `app.yaml` in the output.
 emitAppYaml: Boolean = true
@@ -5259,7 +5246,7 @@ local systemTriggerEntrypoints: List<Entrypoint> =
 
 /// Whether `atlan.yaml` carries an `entrypoints` block.
 ///
-/// A non-system app always does (unless `emitEntrypoints = false`).
+/// A non-system app always does.
 ///
 /// A system app does only when at least one bundle entrypoint's contract
 /// declares `schedules` or `events`, and the block then lists ONLY those
@@ -5277,7 +5264,7 @@ local systemTriggerEntrypoints: List<Entrypoint> =
 /// before. That also keeps the top-level `type = "system"` out of a synthesized
 /// entrypoint: GM and CI publish do not accept `system` as an entrypoint type.
 local emitsEntrypointsBlock: Boolean =
-  emitEntrypoints && (!isSystemApp || !systemTriggerEntrypoints.isEmpty)
+  !isSystemApp || !systemTriggerEntrypoints.isEmpty
 
 /// Refuses every untyped route to a tile's identity or visibility, so `packageId`
 /// and `marketplaceCard` are the only ones:
@@ -5309,10 +5296,10 @@ local _entrypointCardCheck: Any =
 ///   - an entrypoint with triggers whose contract generates no `manifest.json`
 ///     (no `uiConfig`): the triggers live only in the manifest, so they would
 ///     be dropped;
-///   - trigger-bearing entrypoints with `emitAtlanYaml = false` or
-///     `emitEntrypoints = false`: the block that carries them to Local
-///     Marketplace would be suppressed; or with `emitGeneratedArtifacts =
-///     false`: the listed entrypoints' manifests would not be emitted;
+///   - trigger-bearing entrypoints with `emitAtlanYaml = false`: the block that
+///     carries them to Local Marketplace would be suppressed; or with
+///     `emitGeneratedArtifacts = false`: the listed entrypoints' manifests would
+///     not be emitted;
 ///   - a trigger-bearing entrypoint with `type` `system` (GM and CI publish
 ///     reject it) or `connector` (the default; a system app's entrypoint is not
 ///     a connector): set `type = "utility"` or another non-connector type.
@@ -5340,8 +5327,6 @@ local _systemAppCheck: Any =
       throw("App.pkl: type = \"system\" with emitAtlanYaml = false, but entrypoint(s) \(systemTriggerEntrypoints.map((ep) -> ep.name)) declare schedules or events. Local Marketplace learns entrypoints only from atlan.yaml, so their triggers would never be reconciled. Remove emitAtlanYaml = false.")
     else if (!emitGeneratedArtifacts && !systemTriggerEntrypoints.isEmpty)
       throw("App.pkl: type = \"system\" with emitGeneratedArtifacts = false, but entrypoint(s) \(systemTriggerEntrypoints.map((ep) -> ep.name)) declare schedules or events. atlan.yaml lists them, but their app/generated/<entrypoint>/manifest.json, which carries the triggers and the bundle's task queue, would not be emitted, so Local Marketplace could not reconcile them. Remove emitGeneratedArtifacts = false.")
-    else if (!emitEntrypoints && !systemTriggerEntrypoints.isEmpty)
-      throw("App.pkl: type = \"system\" with emitEntrypoints = false, but entrypoint(s) \(systemTriggerEntrypoints.map((ep) -> ep.name)) declare schedules or events. Local Marketplace learns entrypoints only from atlan.yaml's `entrypoints` block, so their triggers would never be reconciled. Remove emitEntrypoints = false.")
     else if (!_noManifest.isEmpty)
       throw("App.pkl: type = \"system\" entrypoint(s) \(_noManifest.map((ep) -> ep.name)) declare schedules or events, but their contract generates no manifest.json (it has no uiConfig). Triggers render only into manifest.json, so they would be dropped. Give the entrypoint's contract a uiConfig, or remove its schedules and events.")
     else if (!_badType.isEmpty)
@@ -5953,16 +5938,7 @@ hidden _credentialConflictCheck: Any =
 // OUTPUT BLOCK
 // ────────────────────────────────────────────────────────────────────────────
 
-/// Prints the eval-time deprecation warning for `emitEntrypoints = false`.
-/// Pkl (0.33) prints nothing for a `@Deprecated` property, set or read; it warns
-/// only when a deprecated method is called, so `output` calls this one when
-/// `emitEntrypoints` is false. An explicit `emitEntrypoints = true` equals the
-/// default and cannot be detected. Returns null; generated output is unchanged.
-@Deprecated { message = "emitEntrypoints is removed in app-contract-toolkit 1.0.0; delete the `emitEntrypoints = false` line. A non-system app, or a system bundle with triggers, then renders the entrypoints block: set `packageId` / `marketplaceCard` only to keep the tile's current ID / visibility (see \"Marketplace Tiles\" in docs/reference.md). A system app without triggers renders no block either way" }
-local function emitEntrypointsNotice(): Null = null
-
 output =
-  let (_emitEntrypointsDeprecation = if (emitEntrypoints) null else emitEntrypointsNotice())
   let (_jdbcCheck = jdbcInvariant)
   let (_connectorCheck = connectorInvariant)
   let (_credCheck = _credentialConflictCheck)

@@ -385,13 +385,14 @@ a killed attempt that left no evidence. A consumer must attribute from `details[
 treat `checks` as supplementary, never index `checks[0]`.
 
 `details[0]` is `_primary_failure()` in `application_sdk/handler/_preflight_outcome.py`: the
-verdict's aggregate `result.error` when set, else the most decisive failed check (a deterministic
-blocking category such as `AUTH` first, then the first `SOURCE_UNAVAILABLE` or `RATE_LIMITED`
-check, then the first typed error).
+verdict's aggregate `result.error` when set, else the most decisive failed check (the first in
+<!-- gate-policy:deterministic-blocking -->`AUTH`, `PERMISSION`, `NOT_FOUND`, `INVALID_INPUT`, `PRECONDITION`<!-- /gate-policy -->, then the first in
+<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->, then the first typed error;
+the sets are `application_sdk.preflight.policy`).
 Before FND-3774 it was the first failed check, so a verdict mixing an unreachable or timed-out row
 with a later `AUTH` row now names the `AUTH` row. Since FND-3774 a hard gate also raises
-`PreflightNoVerdict` on a non-final attempt whose `details[0]` is `SOURCE_UNAVAILABLE` or
-`RATE_LIMITED`, so that
+`PreflightNoVerdict` on a non-final attempt whose `details[0]` is in
+<!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->, so that
 marker now appears on ordinary runs, not only with storage verification opted in.
 
 ## Submission-time validation: `/workflows/v1/validate` and `/start`'s 422
@@ -517,6 +518,34 @@ pass or a failure, and must not branch on `source_state`, which is the
 source's own display label. The strings are shipped values: renaming one is a
 breaking change for the UI and the dashboards, adding one is not.
 
+## The gate row's decision (`gate_decision`, `gate_decision_reason`)
+
+| | |
+|---|---|
+| **Produced by** | `gate_outcome_row()` in `application_sdk/execution/_temporal/preflight_gate.py`, from the `GateAction` that `gate_action()` returns and the gate enforces (the activity and the workflow frame each call it once per decision); the vocabularies are `GateDecision` and `GateReason` in `application_sdk/preflight/policy.py` |
+| **Shape** | Two keys on the `Preflight gate outcome` log row. `gate_decision` is `blocked` / `proceeded` (`deferred` is in the vocabulary, but a deferring attempt emits no row). `gate_decision_reason` is the `GateReason` value of the `gate_action()` table row that decided: `ready`, `soft_posture`, `blocking_category`, `non_blocking_category`, `unidentifiable_connection`, `duplicate_workflow`, `gate_broken`, `deprecated_fail_open`, `warmup_posture` (`retried_category` and `storage_retry` are deferrals, so no row carries them). Present on every row the worker gate decided on; absent on a `skipped` row, which ran no gate |
+| **Read by** | Dashboards built on the gate row (connector-pulse's preflight boards). Additive: a reader that ignores the keys sees the row it always did |
+| **Pinned by** | `TestTheVocabulary`, `TestTheActivityRow` and `TestTheWorkflowFrameRow` in `tests/unit/execution/test_preflight_gate_decision.py`; the warmup rows in `TestUnavailable` and `TestTheCeiling` in `tests/unit/execution/test_preflight_warmup.py` |
+
+A NOT_READY verdict reads the same whether the gate stopped the run or let it
+go on: soft mode, a hard gate on a category it does not block on, and a
+`warmup_exhausted` row under either warmup posture all carry it. `outcome`
+already says `blocked` or `would_block` for a verdict, but not for
+`warmup_exhausted`, and reading it as a decision needs the category policy.
+`gate_decision` states the decision directly, and `gate_decision_reason` names
+why, so a reader never re-derives the policy.
+
+Only the worker gate writes these keys. The interactive surfaces, HTTP
+`/workflows/v1/check` (including the hosted `/check`) and the SDR
+`sdr:preflight_check` activity, return the handler's verdict and decide no run,
+so their `Preflight check outcome` rows and the `/check` response never carry
+them. The host's SDK version can also differ from the worker's, so a decision
+reported there could disagree with the one the run got.
+
+The strings are shipped values: renaming one is a breaking change for the
+dashboards, adding one is not. The persisted preflight-results row
+(`payload.preflight`, above) does not carry the decision.
+
 ## The streaming event-trigger contract (`trigger_config` keys ↔ `$.event.*` args)
 
 This one runs **both ways**, which is why it is here rather than only in the
@@ -525,7 +554,7 @@ produces the event shape an app's DAG reads through paths the toolkit renders.
 
 | | |
 |---|---|
-| **Produced by (toolkit → AE)** | The `triggers.events[].trigger_config` block rendered by `contract-toolkit/src/App.pkl` and `NativeApp.pkl` from `EventTriggerConfig` |
+| **Produced by (toolkit → AE)** | The `triggers.events[].trigger_config` block rendered by `contract-toolkit/src/App.pkl` from `EventTriggerConfig` |
 | **Produced by (AE → app)** | `event_context` in `automation_engine/workflows/streaming_batch.py`, constructed there and nowhere else; `workflows/executor.py` forwards it unchanged into `$.event.*` |
 | **Key (toolkit → AE)** | `streaming_enabled`, `ack_paths`; `max_retries` is deliberately **not** rendered under streaming |
 | **Key (AE → app)** | Exactly four: `batch_key` (always set), `batch` (the events inline, or `null` above AE's inline cap), `event_count`, `topic` |

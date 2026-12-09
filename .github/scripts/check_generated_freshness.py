@@ -21,10 +21,11 @@ drift decision) and is unit-tested in
 
 Exit codes:
   * 0 — artifacts are fresh, OR the check is genuinely not-applicable (no
-        an evaluable pkl root, ``pkl`` not installed, or a ``git`` invocation
+        Pkl contract in contract/, ``pkl`` not installed, or a ``git`` invocation
         failed — all infra/absence, not a broken contract), OR opted out
         (``--check-freshness false``).
-  * 1 — the contract cannot be verified fresh: either drift (regeneration
+  * 1 — the contract cannot be verified fresh (a Pkl project without
+        ``contract/app.pkl`` included): either drift (regeneration
         changed tracked files or produced untracked ones under the
         generated-output paths) OR an evaluable root exists but ``pkl eval``
         failed, so it does not regenerate at all. The latter used to degrade to
@@ -120,15 +121,15 @@ def check_freshness(contract_dir: str = "contract") -> tuple[str, list[str]]:
       * ``"drift"``       — regeneration changed/created output files (``changed_paths``).
       * ``"eval_failed"`` — an evaluable contract exists but ``pkl eval`` failed,
                             so it does not regenerate. A real breakage → fails red.
-      * ``"na"``          — genuinely nothing to check: no evaluable pkl root,
+      * ``"na"``          — genuinely nothing to check: no Pkl contract,
                             ``pkl`` not installed (``OSError``), or a ``git``
                             invocation failed. Infra/absence, treated as pass.
     """
-    # Ask for ROOTS, not for app.pkl. An app with one root per entrypoint
-    # (crawler.pkl + miner.pkl) has no app.pkl and used to return "na" here —
-    # a silent pass — before regenerate() was ever called. The skip has to be
-    # decided by the same discovery the regeneration uses, or the two disagree
-    # about what "nothing to generate" means.
+    # Ask eval_roots, not for app.pkl: a Pkl project WITHOUT app.pkl must reach
+    # regenerate(), which fails it as an error, instead of returning "na" (a
+    # silent pass) here. The skip has to be decided by the same discovery the
+    # regeneration uses, or the two disagree about what "nothing to generate"
+    # means.
     roots = eval_roots(contract_dir)
     if not roots:
         print(
@@ -151,11 +152,10 @@ def check_freshness(contract_dir: str = "contract") -> tuple[str, list[str]]:
 
     if not regenerated:
         # a root exists (checked above) and regenerate() did not raise OSError
-        # (pkl is runnable), so it returned False because `pkl eval` (or a
-        # swap) failed for the contract, or for at least one root of a
-        # multi-root contract — the committed contract does not fully
-        # regenerate. That is the exact silent-degrade this gate must catch, not
-        # an inconclusive skip: fail red. regenerate() already logged the eval
+        # (pkl is runnable), so it returned False because contract/app.pkl is
+        # missing, or `pkl eval` (or the swap) failed — the committed contract
+        # does not regenerate. That is the exact silent-degrade this gate must
+        # catch, not an inconclusive skip: fail red. regenerate() already logged the eval
         # error and main() emits the actionable ::error::, so no annotation here
         # (avoids a duplicate). On a Renovate toolkit bump, renovate_pkl_sync
         # fails too, which holds the PR on the required Tests Gate; this gate is

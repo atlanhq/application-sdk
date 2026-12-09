@@ -243,9 +243,8 @@ def check_substitution_round_trip(subs_path: Path) -> list[str]:
     return errors
 
 
-# ConditionalInput(stringMap = true) in the `full` example. App.pkl and
-# NativeApp.pkl emit the same validator text (pinned by
-# tests/conditional_string_map_test.pkl), so this covers both paths.
+# ConditionalInput(stringMap = true) in the `full` example (the rendered shape is
+# pinned by tests/conditional_string_map_test.pkl).
 _STRING_MAP_INPUT = EXAMPLES_DIR / "full" / "app" / "generated" / "_input.py"
 _STRING_MAP_FIELD = "dsn_mapping"
 _QN = "default/snowflake/1/DB"

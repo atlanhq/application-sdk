@@ -1,6 +1,6 @@
 [project]
 name = "atlan-application-sdk"
-version = "3.63.1"
+version = "3.64.0"
 description = "Atlan Application SDK is a Python library for developing applications on the Atlan Platform"
 license = "Apache-2.0"
 authors = [
@@ -21,7 +21,7 @@ classifiers = [
 ]
 keywords = ["atlan", "sdk", "platform", "app", "development"]
 dependencies = [
-    "atlan-application-sdk-api==3.63.1",
+    "atlan-application-sdk-api==3.64.0",
     # The OTLP gRPC exporters only, not the opentelemetry-exporter-otlp meta
     # package: that also pulls the HTTP exporter, which nothing imports.
     "opentelemetry-exporter-otlp-proto-grpc>=1.45.0,<2.0.0",
@@ -470,6 +470,8 @@ exclude = [
     "application_sdk/handler/request_contract.py",
     "application_sdk/handler/routes.py",
     "application_sdk/handler/service_errors.py",
+    "application_sdk/preflight/__init__.py",
+    "application_sdk/preflight/policy.py",
     "application_sdk/storage/__init__.py",
     "application_sdk/storage/_budget.py",
     "application_sdk/storage/_classify.py",

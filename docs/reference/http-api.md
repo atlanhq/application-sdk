@@ -70,7 +70,7 @@ Delegates to `Handler.preflight_check(PreflightInput)`.
 
 An app *has a warmup* when its handler overrides `Handler.warmup`, or when the entry point has a `warmup` module hook. `not_ready` always wins over `pending`. A `pending` verdict means the checks that ran passed, or failed only advisorily, but the `warmup` checks have not run. `preflight.warmup` explains it: the probe's `WarmupObservation` (`state` and `source_state`, plus `queued_queries` and `next_poll_seconds` when set), or `null` for a `["preflight"]` request, which never probes. `preflight.warmup` is present on every `pending` verdict and on a `not_ready` verdict from a request that probed; otherwise it is absent. The envelope `success` is `true` on a `pending` verdict even when no check ran.
 
-The probe is bounded by the app's `preflight_warmup_probe_timeout_seconds` (default 10s). A probe still running at that point reads as `warming`. An `unavailable` probe turns the verdict into `not_ready` with the message "The source reported its compute as unavailable (…)".
+The probe is bounded by the app's `Posture.warmup_probe_timeout_seconds` (default 10s). A probe still running at that point reads as `warming`. An `unavailable` probe turns the verdict into `not_ready` with the message "The source reported its compute as unavailable (…)".
 
 `tiers: ["preflight", "warmup"]` against a source that is still resuming:
 
@@ -121,7 +121,7 @@ Probe the source's compute once, the probe that `warmup`-tier checks wait on. St
 
 **Request body:** Same as `/check`, so the UI sends one payload to both routes. The route does not act on `tiers`.
 
-**Response:** the handler's `WarmupObservation` under `data`, plus `ceiling_seconds`, the app's `preflight_warmup_ceiling_seconds` (default 600), so the UI has a stop condition of its own. The envelope message is `Warmup <state>`:
+**Response:** the handler's `WarmupObservation` under `data`, plus `ceiling_seconds`, the app's `Posture.warmup_ceiling_seconds` (default 600), so the UI has a stop condition of its own. The envelope message is `Warmup <state>`:
 
 ```json
 {

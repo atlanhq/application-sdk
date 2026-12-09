@@ -34,7 +34,10 @@ from application_sdk._context_errors import (  # re-exported; defined in the api
 )
 from application_sdk._runtime import run_holds
 from application_sdk._runtime.offload import run_in_thread
-from application_sdk.app._app_config_validation import validate_app_config
+from application_sdk.app._app_config_validation import (
+    resolve_preflight_posture,
+    validate_app_config,
+)
 from application_sdk.app._ep_registration import (
     _apply_app_registration,
     _build_entry_points,
@@ -115,6 +118,7 @@ from application_sdk.outputs.fetch_failures import (
     FETCH_FAILURES_LAYOUT,
     FETCH_FAILURES_TRUNCATED_METRIC,
 )
+from application_sdk.preflight.policy import Posture
 from application_sdk.storage import _app_tasks
 from application_sdk.storage._app_tasks import _cleanup_ref_key
 from application_sdk.version import __version__ as _SDK_VERSION
@@ -1122,10 +1126,41 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
     The expiry is app-level, not per-alias. A contract-carrying app declares the
     same value as the manifest block's ``removal_version``; K015 compares them."""
 
+    preflight_posture: ClassVar[Posture] = Posture()
+    """The app's preflight posture: every per-app preflight setting, in one value.
+
+    A :class:`~application_sdk.preflight.policy.Posture`. Every field defaults
+    to the SDK default, so declare only what changes::
+
+        preflight_posture = Posture(gate_mode=PreflightGateMode.HARD)
+
+        preflight_posture = Posture(
+            gate_mode=PreflightGateMode.HARD,
+            gate_timeout_seconds=250,
+            gate_max_attempts=1,
+        )
+
+    It replaces the seven ``preflight_*`` ClassVars below, which still work
+    until v4.0.0: a class that sets one gets its posture built from them, on top
+    of the posture it inherits, and a DeprecationWarning. A class that declares
+    this gets those seven names set from it, so code reading
+    ``MyApp.preflight_gate_mode`` keeps seeing the declared value. Declare one
+    or the other on a class, not both; when both are declared this one wins.
+    Inherited like any ClassVar: a subclass that declares nothing keeps its
+    parent's posture.
+
+    :attr:`one_workflow_per_connection` is a separate setting: it guards a
+    connection's saved state in every posture, so it is not part of the
+    posture."""
+
     preflight_gate_mode: ClassVar["PreflightGateMode | Literal['hard', 'soft']"] = (
         "soft"
     )
     """Preflight gate posture, a :class:`~application_sdk.handler.contracts.PreflightGateMode`.
+
+    .. deprecated:: 3.64
+        Use ``preflight_posture = Posture(gate_mode=...)``. Will be removed in
+        v4.0.0.
 
     Soft (default) never blocks — a ``NOT_READY`` verdict lets the run proceed
     and is emitted as ``outcome="would_block"`` on the gate outcome event so it
@@ -1150,12 +1185,19 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
     or the deprecated fail-open categories: a probe that
     overruns :attr:`preflight_gate_timeout_seconds` and an untyped handler crash
     (``INTERNAL``) are reported, a missing credential typed ``NOT_FOUND`` blocks.
-    Failures of the gate's own plumbing (secret
+    A hard gate that proceeds on a ``NOT_READY`` verdict because of its
+    category logs a warning once per entrypoint (``INTERNAL`` aside, which is
+    the intended fallback for an unclassified failure); conformance F021 flags
+    the same check statically. Failures of the gate's own plumbing (secret
     store outage, rate limit, worker unavailable) always fail open, in both
     postures — a platform blip must not fail a healthy run."""
 
     preflight_gate_timeout_seconds: ClassVar[int] = 150
     """Seconds the preflight handler gets to run all its checks.
+
+    .. deprecated:: 3.64
+        Use ``preflight_posture = Posture(gate_timeout_seconds=...)``. Will be removed in
+        v4.0.0.
 
     Clamped to 5-300s. Note this bounds the *whole* handler call, not each check —
     one slow probe can consume the budget and leave the rest unrun. The SDK
@@ -1177,6 +1219,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
     preflight_gate_max_attempts: ClassVar[int] = 2
     """Attempts the gate activity may take. Clamped to 1-3.
 
+    .. deprecated:: 3.64
+        Use ``preflight_posture = Posture(gate_max_attempts=...)``. Will be removed in
+        v4.0.0.
+
     In hard mode a ``SOURCE_UNAVAILABLE`` or ``RATE_LIMITED`` failure is
     retried: it blocks only on the final attempt, so a source unreachable or
     rate-limited for a moment gets the next attempt to answer. Every other source fault, handler crash and budget
@@ -1190,6 +1236,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
 
     preflight_warmup_ceiling_seconds: ClassVar[int] = 600
     """How long the gate waits, from gate start, for the source's warmup.
+
+    .. deprecated:: 3.64
+        Use ``preflight_posture = Posture(warmup_ceiling_seconds=...)``. Will be removed in
+        v4.0.0.
 
     Read only when a run's first :meth:`Handler.warmup
     <application_sdk.handler.base.Handler.warmup>` probe is not ``READY`` —
@@ -1207,6 +1257,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
     preflight_warmup_probe_timeout_seconds: ClassVar[int] = 10
     """How long one ``warmup`` probe should take on warm compute.
 
+    .. deprecated:: 3.64
+        Use ``preflight_posture = Posture(warmup_probe_timeout_seconds=...)``. Will be removed in
+        v4.0.0.
+
     Passed to the handler as ``WarmupInput.probe_timeout_seconds`` and enforced
     around each probe; it also sizes each poll activity. Floor 1s, at most the
     ceiling."""
@@ -1214,6 +1268,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
     preflight_warmup_mode = PreflightGateMode.SOFT
     """Whether a warmup that never got ready blocks the run, independent of
     :attr:`preflight_gate_mode`.
+
+    .. deprecated:: 3.64
+        Use ``preflight_posture = Posture(warmup_mode=...)``. Will be removed in
+        v4.0.0.
 
     Applies to the two outcomes the gate attributes to the source's compute:
     ``UNAVAILABLE`` and the ceiling. ``SOFT`` (default) reports them and lets
@@ -1251,6 +1309,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
 
     preflight_verify_storage: ClassVar[bool] = False
     """Also verify the run's artifact object store(s) in the preflight gate.
+
+    .. deprecated:: 3.64
+        Use ``preflight_posture = Posture(verify_storage=...)``. Will be removed in
+        v4.0.0.
 
     ``False`` (default) keeps the gate source-only. ``True`` opts in to probing
     every store the run will upload artifacts to — a write, a HEAD, and a
@@ -1361,8 +1423,12 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         # Before the registered-skip: a template or abstract base reports its
         # own bad declarations too. Warn-only until v4.0.0. Not in the
         # workflow sandbox, which re-imports app modules on every run.
-        if not workflow.unsafe.in_sandbox():
+        in_sandbox = workflow.unsafe.in_sandbox()
+        if not in_sandbox:
             validate_app_config(cls)
+        # Always, the sandbox included: the workflow reads the posture there.
+        # Only the deprecation warning is skipped in the sandbox.
+        resolve_preflight_posture(cls, warn=not in_sandbox)
 
         # Skip if already registered (check own __dict__ only, not inherited)
         if cls.__dict__.get("_app_registered", False):
@@ -2420,6 +2486,7 @@ async def _run_preflight_gate(
         )
         from application_sdk.errors.categories import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
             Audience,
+            FailureCategory,
         )
         from application_sdk.errors.wire import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
             FailureDetails,
@@ -2429,7 +2496,6 @@ async def _run_preflight_gate(
             WARMUP_TRANSITIONS_MAX,
             PreflightClassification,
             PreflightGateInput,
-            PreflightRowOutcome,
             WarmupOutcome,
             WarmupPoll,
             WarmupTransition,
@@ -2438,7 +2504,6 @@ async def _run_preflight_gate(
             classify_gate_failure,
             coerce_gate_mode,
             frame_death_details,
-            gate_blocks,
             gate_budget_seconds,
             gate_heartbeat_timings,
             gate_outcome_level,
@@ -2455,6 +2520,9 @@ async def _run_preflight_gate(
             warmup_unavailable_details,
             warmup_waiting_details,
         )
+        from application_sdk.handler._preflight_outcome import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
+            PreflightRowOutcome,
+        )
         from application_sdk.handler._warmup import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
             warmup_ceiling_seconds as _warmup_ceiling_seconds,
         )
@@ -2470,10 +2538,33 @@ async def _run_preflight_gate(
             WarmupObservation,
             WarmupState,
         )
+        from application_sdk.preflight.policy import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
+            Attempt,
+            GateAction,
+            GateActionKind,
+            GateVerdict,
+            Posture,
+            VerdictKind,
+            gate_action,
+        )
 
     entry = entrypoint or "<implicit>"
     mode = coerce_gate_mode(gate_mode)
+    warmup_posture = coerce_gate_mode(warmup_mode)
     budget, _ = gate_budget_seconds(budget_seconds)
+    # Every decision this frame makes about the run is gate_action(verdict,
+    # posture, attempt), the same call the gate activity makes: the frame only
+    # classifies what it saw into a GateVerdict, so a category follows one
+    # policy whichever frame sees it (FND-4102). The frame decides after the
+    # activity's retries are spent and the warmup phase has none, so its
+    # attempt is always the final one.
+    posture = Posture(gate_mode=mode, warmup_mode=warmup_posture)
+    final_attempt = Attempt(final=True)
+
+    def _decide(
+        kind: VerdictKind, category: FailureCategory | None = None
+    ) -> GateAction:
+        return gate_action(GateVerdict(kind, category), posture, final_attempt)
 
     def _emit_row(
         outcome: PreflightRowOutcome,
@@ -2482,6 +2573,7 @@ async def _run_preflight_gate(
         duration_ms: float,
         *,
         attempt: int,
+        decision: GateAction | None,
         checks: list[PreflightCheck] | None = None,
         audience: str | None = None,
         primary: FailureDetails | None = None,
@@ -2502,6 +2594,7 @@ async def _run_preflight_gate(
             duration_ms=duration_ms,
             budget_seconds=budget,
             attempt=attempt,
+            decision=decision,
             audience=audience,
             primary=primary,
             tier=tier,
@@ -2522,6 +2615,7 @@ async def _run_preflight_gate(
             PreflightClassification.NOT_RUN,
             0.0,
             attempt=0,
+            decision=None,
         )
 
     if not workflow.patched("preflight-gate"):
@@ -2545,7 +2639,7 @@ async def _run_preflight_gate(
         Re-raises the activity's deliberate block unchanged; otherwise
         classifies from the chain, fails open on the gate's own plumbing, and
         blocks or reports anything attributed to the source, as
-        ``gate_blocks`` decides from the posture and the evidence's category.
+        :func:`gate_action` decides from the posture and the evidence's category.
         """
         # The activity emits the blocked outcome event before it raises; the
         # workflow re-raises the deliberate block unchanged.
@@ -2559,6 +2653,7 @@ async def _run_preflight_gate(
                 failure.classification,
                 _elapsed_ms(),
                 attempt=failure.attempt,
+                decision=_decide(VerdictKind.GATE_BROKEN),
                 audience=Audience.APP_OWNER.value,
                 # The plumbing error's own details[0], read off the chain by
                 # classify_gate_failure when it can be parsed — _plumbing_error
@@ -2572,13 +2667,15 @@ async def _run_preflight_gate(
             )
             return
         evidence = failure.evidence or frame_death_details(e, app_name, budget)
-        blocks = gate_blocks(mode, evidence.category)
+        decision = _decide(VerdictKind.NOT_READY, evidence.category)
+        blocks = decision.action is GateActionKind.BLOCK
         _emit_row(
             PreflightRowOutcome.BLOCKED if blocks else PreflightRowOutcome.WOULD_BLOCK,
             evidence.code,
             failure.classification,
             _elapsed_ms(),
             attempt=failure.attempt,
+            decision=decision,
             checks=failure.checks,
             audience=evidence.audience.value,
             primary=evidence,
@@ -2596,7 +2693,6 @@ async def _run_preflight_gate(
         warmup_probe_timeout_seconds, ceiling
     )
     dispatched_at = workflow.now()
-    warmup_posture = coerce_gate_mode(warmup_mode)
     deadline = dispatched_at + timedelta(seconds=ceiling)
     transitions: list[WarmupTransition] = []
     warmup_s2c, warmup_sc2 = warmup_activity_timeouts(probe_timeout)
@@ -2634,13 +2730,15 @@ async def _run_preflight_gate(
         on the source like any handler raise, so category gating under the
         gate posture."""
         _set_health_line("")
-        blocks = gate_blocks(mode, error.category)
+        decision = _decide(VerdictKind.NOT_READY, error.category)
+        blocks = decision.action is GateActionKind.BLOCK
         _emit_row(
             PreflightRowOutcome.BLOCKED if blocks else PreflightRowOutcome.WOULD_BLOCK,
             error.code,
             PreflightClassification.SOURCE_UNVERIFIABLE,
             _elapsed_ms(),
             attempt=0,
+            decision=decision,
             audience=error.audience.value,
             primary=error,
             tier=CheckTier.WARMUP,
@@ -2768,6 +2866,7 @@ async def _run_preflight_gate(
             PreflightClassification.GATE_BROKEN,
             _elapsed_ms(),
             attempt=0,
+            decision=_decide(VerdictKind.GATE_BROKEN),
             audience=Audience.APP_OWNER.value,
             exc_info=True,
             tier=CheckTier.WARMUP,
@@ -2790,10 +2889,15 @@ async def _run_preflight_gate(
 
     # UNAVAILABLE, or still warming at the ceiling: the WARMUP checks cannot
     # run, and the reason is the source's compute. The warmup posture alone
-    # decides here, not gate_blocks: both are SOURCE_UNAVAILABLE, which
-    # gate_blocks would block on, and waiting for compute is the warmup
+    # decides here, never the category: both are SOURCE_UNAVAILABLE, which a
+    # hard gate would block on, and waiting for compute is the warmup
     # posture's call (FND-3036, FND-3774).
-    blocks = warmup_posture.enforces
+    decision = _decide(
+        VerdictKind.WARMUP_UNAVAILABLE
+        if seen.state is WarmupState.UNAVAILABLE
+        else VerdictKind.WARMUP_EXHAUSTED
+    )
+    blocks = decision.action is GateActionKind.BLOCK
     if seen.state is WarmupState.UNAVAILABLE:
         evidence = warmup_unavailable_details(seen, app_name)
         _emit_row(
@@ -2802,6 +2906,7 @@ async def _run_preflight_gate(
             PreflightClassification.SOURCE_UNVERIFIABLE,
             _elapsed_ms(),
             attempt=0,
+            decision=decision,
             audience=evidence.audience.value,
             primary=evidence,
             tier=CheckTier.WARMUP,
@@ -2816,6 +2921,7 @@ async def _run_preflight_gate(
             PreflightClassification.SOURCE_UNVERIFIABLE,
             _elapsed_ms(),
             attempt=0,
+            decision=decision,
             audience=evidence.audience.value,
             primary=evidence,
             tier=CheckTier.WARMUP,

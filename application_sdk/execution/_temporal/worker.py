@@ -53,6 +53,7 @@ from application_sdk.contracts.events import (
     EventTypes,
     WorkerStartEventData,
 )
+from application_sdk.errors.categories import FailureCategory
 from application_sdk.execution._temporal._activity_errors import (
     WorkerActivityNameCollisionError,
     WorkerInterceptorDuplicateError,
@@ -81,6 +82,7 @@ from application_sdk.execution.settings import (
 from application_sdk.infrastructure.bindings import BindingUnavailableError
 from application_sdk.observability.cgroup import memory_limit_bytes
 from application_sdk.observability.logger_adaptor import get_logger
+from application_sdk.preflight import policy as _gate_policy
 from application_sdk.storage._observability_sink import (
     install_observability_store_sink,
 )
@@ -278,11 +280,28 @@ async def _log_worker_fatal_error(exc: BaseException) -> None:
     )
 
 
+def _category_prose(categories: frozenset[FailureCategory]) -> str:
+    """The categories as ``"auth, permission, not found"``, in declaration order."""
+    return ", ".join(
+        category.name.lower().replace("_", " ")
+        for category in FailureCategory
+        if category in categories
+    )
+
+
+#: The hard-mode boot log's category lists, rendered from the gate policy so the
+#: line a worker prints at startup cannot restate a different policy than the
+#: one it enforces.
+_HARD_GATE_DETERMINISTIC_PROSE = _category_prose(_gate_policy.DETERMINISTIC_BLOCKING)
+_HARD_GATE_RETRIED_PROSE = _category_prose(_gate_policy.RETRIED)
+
+
 def _resolve_verify_storage(app_cls: type | None) -> bool:
     """Whether this app opted the gate into verifying its artifact storage.
 
-    Reads :attr:`App.preflight_verify_storage` directly rather than through a
-    ``getattr`` default: the base class declares it, so a default here could
+    Reads :attr:`App.preflight_posture` (its ``verify_storage``, which the class
+    builds from the deprecated ``preflight_verify_storage`` when an app still
+    declares that) directly rather than through a ``getattr`` default: the base class declares it, so a default here could
     only paper over the SDK renaming its own attribute — the one failure worth
     surfacing loudly at boot.
 
@@ -299,7 +318,7 @@ def _resolve_verify_storage(app_cls: type | None) -> bool:
     """
     if app_cls is None:
         return False
-    return bool(app_cls.preflight_verify_storage)
+    return bool(app_cls.preflight_posture.verify_storage)
 
 
 class AppWorker:
@@ -999,7 +1018,7 @@ def create_worker(
 
         mode = resolve_gate_mode(app_cls)
         budget_seconds, budget_complaint = gate_budget_seconds(
-            None if app_cls is None else app_cls.preflight_gate_timeout_seconds
+            None if app_cls is None else app_cls.preflight_posture.gate_timeout_seconds
         )
         if budget_complaint:
             logger.warning(
@@ -1008,7 +1027,7 @@ def create_worker(
                 budget_seconds,
             )
         attempts, attempts_complaint = gate_attempts(
-            None if app_cls is None else app_cls.preflight_gate_max_attempts
+            None if app_cls is None else app_cls.preflight_posture.gate_max_attempts
         )
         if attempts_complaint:
             logger.warning(
@@ -1025,18 +1044,21 @@ def create_worker(
             logger.info(
                 "Preflight gate is HARD for app %r — the run WILL abort before "
                 "extraction on a NOT_READY verdict or an unverifiable source "
-                "whose failure the customer can act on (auth, permission, "
-                "invalid input, precondition, not found, a source still "
-                "unavailable or rate-limited on the final attempt). Anything else — a probe "
+                "whose failure the customer can act on (%s; on the gate's final "
+                "attempt also %s). Anything else — a probe "
                 "overrunning the %ds budget, a handler crash — is reported and "
                 "the run proceeds, as do gate "
                 "plumbing failures. This is the per-app opt-in; the default "
                 "posture is soft (report only, never block).",
                 name,
+                _HARD_GATE_DETERMINISTIC_PROSE,
+                _HARD_GATE_RETRIED_PROSE,
                 budget_seconds,
             )
         ceiling, ceiling_complaint = warmup_ceiling_seconds(
-            None if app_cls is None else app_cls.preflight_warmup_ceiling_seconds
+            None
+            if app_cls is None
+            else app_cls.preflight_posture.warmup_ceiling_seconds
         )
         if ceiling_complaint:
             logger.warning(
@@ -1045,7 +1067,9 @@ def create_worker(
                 ceiling,
             )
         probe_timeout, probe_complaint = warmup_probe_timeout_seconds(
-            None if app_cls is None else app_cls.preflight_warmup_probe_timeout_seconds,
+            None
+            if app_cls is None
+            else app_cls.preflight_posture.warmup_probe_timeout_seconds,
             ceiling,
         )
         if probe_complaint:
