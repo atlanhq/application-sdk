@@ -130,20 +130,31 @@ class FailureDetails(BaseModel):
         the Automation Engine and every log row, so redacting where it is built
         covers every consumer at once — including the ones not written yet.
         Idempotent, so an envelope replayed off the wire is unchanged.
-        ``evidence`` is handled below by key name instead: it is structured,
-        and a secret-named key is a producer bug worth rejecting, not masking.
+        ``evidence`` is handled below: a secret-named top-level key is a
+        producer bug worth rejecting, and every value is redacted.
         """
         return v if v is None else redact_secrets(v)
 
     @field_validator("evidence")
     @classmethod
     def _no_secret_keys(cls, v: dict[str, Any]) -> dict[str, Any]:
+        """Reject secret-named top-level keys, then redact every value.
+
+        Evidence values are the producing leaf's dataclass fields, and string
+        fields such as ``endpoint`` or ``network_error`` routinely carry a
+        driver message or a connection string. Redacting here, where the
+        envelope is built, covers ``AppError.to_failure_details()``, the
+        reconstruction leaf and a replayed envelope alike, instead of each
+        caller remembering to. Nested secret-named keys are masked and a
+        pydantic model or dataclass value is walked as the mapping it
+        serialises to (:func:`redact_evidence_value`). Idempotent.
+        """
         bad = secret_named_evidence_keys(v)
         if bad:
             raise ValueError(  # stdlib-interop: pydantic field_validator requires ValueError
                 f"evidence keys may not use secret-named fields: {sorted(bad)}"
             )
-        return v
+        return _redact_evidence(v)
 
 
 # ── Reverse lookup: FailureDetails → AppError ────────────────────────────────

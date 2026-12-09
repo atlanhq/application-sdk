@@ -249,7 +249,11 @@ the envelope's routing, code and evidence unchanged. A registered leaf must
 take the base fields as constructor keywords; `register_wire_leaf` rejects an
 `init=False` leaf whose hand-written `__init__` does not. When a verdict cannot serialise — in practice a connector leaf with a
 secret-named evidence field — `degraded_failure_details(err)` drops evidence,
-never routing.
+never routing. Every evidence value is redacted where the envelope is built:
+the `FailureDetails` `evidence` validator masks the value under any nested
+secret-named key and redacts every string, walking a pydantic model or a
+dataclass as the mapping it serialises to, so a producer never redacts its own
+evidence fields.
 
 ---
 
