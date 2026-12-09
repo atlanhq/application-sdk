@@ -113,7 +113,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/pools/`](examples/pools/) — `pools` map (preferred): named hot/cold worker pools with per-pool KEDA `cooldownPeriod` and resources.
 - [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget, `pipeline.publish = null`.
 - [`examples/connection-tree/`](examples/connection-tree/) — `ConnectionTreeSelector` widget: connections picked from a tree grouped by connector, with and without its optional settings.
-- [`examples/wire-only-inputs/`](examples/wire-only-inputs/) — `pipeline.extract.wireOnlyInputs`: extract args with no setup-form property, each with a bounded `_input.py` field (a filter map and a string).
+- [`examples/wire-only-inputs/`](examples/wire-only-inputs/) — `pipeline.extract.wireOnlyInputs`: extract args with no setup-form property, each with a bounded `_input.py` field (a filter map and a string); `wireOnlyArgs` for an arg the app types itself.
 - [`examples/publish-controls/`](examples/publish-controls/) — publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.

@@ -690,9 +690,12 @@ local wireOnlyInputFields: List<Pair<String, InputsPkg.InputField>> =
 // `allow_unbounded_fields` opt-out would let import. Forced from `output`.
 local _wireOnlyInputsCheck: Any =
   let (wire = if (pipeline.extract == null) Map() else pipeline.extract!!.wireOnlyInputs.toMap())
-  if (wire.isEmpty) null
+  let (argsOnly = if (pipeline.extract == null) List() else pipeline.extract!!.wireOnlyArgs.toList())
+  if (wire.isEmpty && argsOnly.isEmpty) null
   else
-    let (keys = wire.keys.toList())
+    let (typedKeys = wire.keys.toList())
+    let (keys = typedKeys + argsOnly)
+    let (dupes = keys.filter((k) -> keys.filter((j) -> toPyName(j) == toPyName(k)).length > 1).distinct)
     let (uiKeys = (uiConfig?.properties ?? Map()).keys)
     let (uiPy = uiKeys.map((k) -> toPyFieldName(k)))
     let (reservedArgs = Set("app_name", "credential", "agent_json", "extraction_method")
@@ -703,15 +706,17 @@ local _wireOnlyInputsCheck: Any =
           Set("output_dir", "checkpoint_dir", "load_to_atlan", "publish_dry_run") else Set()))
     let (clashUi = keys.filter((k) -> uiKeys.contains(k) || uiPy.contains(toPyFieldName(k))))
     let (clashArgs = keys.filter((k) -> reservedArgs.contains(toPyName(k))))
-    let (clashFields = keys.filter((k) -> reservedFields.contains(toPyFieldName(k))))
-    let (opaque = keys.filter((k) -> wire[k].opaque))
-    let (objects = keys.filter((k) -> !wire[k].opaque && !wire[k].nestedClasses.isEmpty))
+    let (clashFields = typedKeys.filter((k) -> reservedFields.contains(toPyFieldName(k))))
+    let (opaque = typedKeys.filter((k) -> wire[k].opaque))
+    let (objects = typedKeys.filter((k) -> !wire[k].opaque && !wire[k].nestedClasses.isEmpty))
     if (uiConfig == null)
-      throw("pipeline.extract.wireOnlyInputs \(keys.join(", ")) needs a uiConfig: the extract args are rendered into manifest.json, which a contract without a uiConfig does not emit.")
+      throw("pipeline.extract.wireOnlyInputs / wireOnlyArgs \(keys.join(", ")) need a uiConfig: the extract args are rendered into manifest.json, which a contract without a uiConfig does not emit.")
+    else if (!dupes.isEmpty)
+      throw("pipeline.extract.wireOnlyInputs / wireOnlyArgs declare \(dupes.join(", ")) more than once (keys are compared as snake_case arg names). Declare each wire-only key once.")
     else if (!clashUi.isEmpty)
-      throw("pipeline.extract.wireOnlyInputs key(s) \(clashUi.join(", ")) are also setup-form inputs, which already render the extract arg and the `_input.py` field. Declare each input in one place.")
+      throw("pipeline.extract.wireOnlyInputs / wireOnlyArgs key(s) \(clashUi.join(", ")) are also setup-form inputs, which already render the extract arg and the `_input.py` field. Declare each input in one place.")
     else if (!clashArgs.isEmpty)
-      throw("pipeline.extract.wireOnlyInputs key(s) \(clashArgs.join(", ")) would render an extract arg the node already owns (app_name, credential, agent_json, extraction_method, or a streaming batch key). Rename them.")
+      throw("pipeline.extract.wireOnlyInputs / wireOnlyArgs key(s) \(clashArgs.join(", ")) would render an extract arg the node already owns (app_name, credential, agent_json, extraction_method, or a streaming batch key). Rename them.")
     else if (!clashFields.isEmpty)
       throw("pipeline.extract.wireOnlyInputs key(s) \(clashFields.join(", ")) are already declared by the generated input class (base \(inputBaseClass), credential or publish fields). Rename them.")
     else if (!opaque.isEmpty)
@@ -2450,6 +2455,21 @@ class ExtractStep {
   /// (`app_name`, `credential`, `agent_json`, `extraction_method`), and an
   /// `ObjectField`.
   wireOnlyInputs: Mapping<KebabCase, InputsPkg.InputField> = new Mapping {}
+
+  /// Extract args that have no setup-form property and no generated `_input.py`
+  /// field, as kebab-case form keys.
+  ///
+  /// Use it instead of `wireOnlyInputs` when no bounded `InputField` describes the
+  /// value, for example a legacy filter tree whose leaves can be a list, `"*"` or
+  /// a nested object. Each key renders `"<key_snake>": "{{<key>}}"` in the extract
+  /// node's `args`, after the form args and any `wireOnlyInputs`. Nothing else
+  /// changes: the generated input class does not declare the field, so the app's
+  /// own input subclass must, or a class with `extra="forbid"` rejects the key and
+  /// one without drops it.
+  ///
+  /// Default: empty. Refused: a key that is a setup-form input, a key also in
+  /// `wireOnlyInputs` or listed twice, and an arg name the extract node reserves.
+  wireOnlyArgs: Listing<KebabCase> = new Listing {}
 }
 
 /// Query Intelligence step — opt-in. Extends `QueryIntelligenceNode` with no
@@ -4053,6 +4073,9 @@ local function generateExtractNode(): Mapping<String, Any> =
         }
         // Args with no form property; collisions are refused by _wireOnlyInputsCheck.
         for (wireKey, _ in step.wireOnlyInputs) {
+          [toPyName(wireKey)] = "{{" + wireKey + "}}"
+        }
+        for (wireKey in step.wireOnlyArgs) {
           [toPyName(wireKey)] = "{{" + wireKey + "}}"
         }
       }

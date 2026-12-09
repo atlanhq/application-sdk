@@ -38,9 +38,29 @@ local function withWire(wire: Mapping<String, App.InputField>, hasUi: Boolean) =
 
 facts {
   ["each wire-only input renders a {{key}} extract arg after the form args"] {
-    args.keys.toList().takeLast(4) == List("include_filter", "enable_lineage", "include_filter_legacy", "temp_table_regex_legacy")
+    args.keys.toList().takeLast(5) == List("include_filter", "enable_lineage", "include_filter_legacy", "temp_table_regex_legacy", "exclude_filter_legacy")
     args["include_filter_legacy"] == "{{include-filter-legacy}}"
     args["temp_table_regex_legacy"] == "{{temp-table-regex-legacy}}"
+  }
+
+  ["a wire-only arg renders the extract arg and no _input.py field"] {
+    args["exclude_filter_legacy"] == "{{exclude-filter-legacy}}"
+    !inputPy.contains("exclude_filter_legacy")
+  }
+
+  ["a key in both wireOnlyInputs and wireOnlyArgs, or listed twice, is refused"] {
+    err((withWire(new Mapping { ["include-filter-rest"] = filterMap }, true)) {
+      pipeline { extract { wireOnlyArgs { "include-filter-rest" } } }
+    }).contains("pipeline.extract.wireOnlyInputs / wireOnlyArgs declare include-filter-rest more than once")
+    err((withWire(new Mapping {}, true)) {
+      pipeline { extract { wireOnlyArgs { "a-b"; "a-b" } } }
+    }).contains("declare a-b more than once")
+  }
+
+  ["a wire-only arg that is a setup-form input is refused"] {
+    err((withWire(new Mapping {}, true)) { pipeline { extract { wireOnlyArgs { "mode" } } } }).contains(
+      "pipeline.extract.wireOnlyInputs / wireOnlyArgs key(s) mode are also setup-form inputs"
+    )
   }
 
   ["each wire-only input renders a bounded _input.py field after the form fields"] {
@@ -66,13 +86,13 @@ facts {
 
   ["a wire-only key that is also a setup-form input is refused"] {
     err(withWire(new Mapping { ["mode"] = new App.StringField { default = "" } }, true)).contains(
-      "pipeline.extract.wireOnlyInputs key(s) mode are also setup-form inputs"
+      "pipeline.extract.wireOnlyInputs / wireOnlyArgs key(s) mode are also setup-form inputs"
     )
   }
 
   ["a wire-only key on a name the extract node reserves is refused"] {
     err(withWire(new Mapping { ["agent-json"] = new App.StringField { default = "" } }, true)).contains(
-      "pipeline.extract.wireOnlyInputs key(s) agent-json would render an extract arg the node already owns"
+      "pipeline.extract.wireOnlyInputs / wireOnlyArgs key(s) agent-json would render an extract arg the node already owns"
     )
   }
 
@@ -96,7 +116,7 @@ facts {
 
   ["wire-only inputs on a contract with no uiConfig are refused"] {
     err(withWire(new Mapping { ["include-filter-rest"] = filterMap }, false)).contains(
-      "needs a uiConfig: the extract args are rendered into manifest.json"
+      "need a uiConfig: the extract args are rendered into manifest.json"
     )
   }
 

@@ -811,6 +811,7 @@ class ExtractStep {
     startToCloseTimeoutSeconds = 86400   // 1-day default (base DAGNode default)
   }
   wireOnlyInputs: Mapping<KebabCase, InputField> = new Mapping {}  // see "Wire-only extract inputs"
+  wireOnlyArgs: Listing<KebabCase> = new Listing {}                // arg only; the app types the field
 }
 
 class ParseQueriesStep {                 // wraps QueryIntelligenceNode
@@ -930,6 +931,23 @@ The field must be bounded; there is no opt-out. Generation fails when a key:
 - is or contains a `JsonObjectField` (an unbounded `dict[str, Any]`) or an
   `ObjectField`;
 - is declared on a contract with no `uiConfig` (no manifest is emitted).
+
+**When no bounded type fits: `wireOnlyArgs`.** `pipeline.extract.wireOnlyArgs:
+Listing<KebabCase>` renders the `{{key}}` extract arg alone, after any
+`wireOnlyInputs`, and adds no `_input.py` field. Use it for a value no bounded
+`InputField` describes, such as a legacy filter tree whose leaves can be a list,
+`"*"` or a nested object. The app's own input subclass must declare the field:
+a generated class with `extra="forbid"` rejects the key, and one without drops
+it. A key listed twice, in both properties, or matching a setup-form input or a
+reserved arg is refused.
+
+```pkl
+pipeline {
+  extract {
+    wireOnlyArgs { "exclude-filter-legacy" }  // "exclude_filter_legacy": "{{exclude-filter-legacy}}"
+  }
+}
+```
 
 See [`examples/wire-only-inputs/`](../examples/wire-only-inputs/).
 

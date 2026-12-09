@@ -19,7 +19,8 @@
           "include_filter": "{{include-filter}}",
           "enable_lineage": "{{enable-lineage}}",
           "include_filter_legacy": "{{include-filter-legacy}}",
-          "temp_table_regex_legacy": "{{temp-table-regex-legacy}}"
+          "temp_table_regex_legacy": "{{temp-table-regex-legacy}}",
+          "exclude_filter_legacy": "{{exclude-filter-legacy}}"
         }
       },
       "error_handling": {

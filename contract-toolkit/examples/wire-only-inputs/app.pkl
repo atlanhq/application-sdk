@@ -4,7 +4,8 @@
 /// The form draws one include filter. A legacy-workflow migration also writes
 /// strategy-specific copies of it into the stored config, which the form never
 /// shows. Each wire-only input renders a `{{key}}` extract arg, so Heracles
-/// substitutes the stored value, and a bounded `_input.py` field.
+/// substitutes the stored value, and a bounded `_input.py` field. A wire-only
+/// arg renders the extract arg alone, for a value the app types itself.
 amends "../../src/App.pkl"
 
 import "../../src/Connectors.pkl"
@@ -31,6 +32,10 @@ pipeline {
         doc = "Wire-only: written by a legacy-workflow migration."
       }
     }
+    // A legacy filter tree no bounded field type describes (its leaves can be a
+    // list, "*" or a nested object): only the extract arg is rendered, and the
+    // app's own input subclass declares the field.
+    wireOnlyArgs { "exclude-filter-legacy" }
   }
 }
 
