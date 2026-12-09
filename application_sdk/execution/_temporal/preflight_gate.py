@@ -164,6 +164,8 @@ with workflow.unsafe.imports_passed_through():
         CHECK_MATRIX_KEY,
         GATE_ATTEMPTS_KEY,
         GATE_CLASSIFICATION_KEY,
+        GATE_DECISION_KEY,
+        GATE_DECISION_REASON_KEY,
         GATE_DURATION_KEY,
         GATE_MODE_KEY,
         GATE_TIER_KEY,
@@ -901,6 +903,30 @@ _V3_35_FAIL_OPEN_CATEGORIES: frozenset[FailureCategory] = (
 GATE_NEVER_BLOCKING_CATEGORIES: frozenset[FailureCategory] = _policy.NEVER_BLOCKING
 
 
+def gate_decision(
+    kind: _policy.VerdictKind,
+    *,
+    mode: PreflightGateMode,
+    category: FailureCategory | None = None,
+    warmup_mode: PreflightGateMode = PreflightGateMode.SOFT,
+) -> _policy.GateAction:
+    """The :func:`~application_sdk.preflight.policy.gate_action` a gate row records.
+
+    Asked as the final attempt. A row is emitted only once the gate has stopped
+    deferring: the activity raises ``PreflightNoVerdict``, with no row, on an
+    attempt that defers, and the workflow frame decides after every attempt has
+    run. So the answer here is the one the row's run was actually given, and
+    the caller enforces this same object rather than asking twice. Stamped on
+    the row as ``gate_decision`` and ``gate_decision_reason`` by
+    :func:`gate_outcome_row`.
+    """
+    return _policy.gate_action(
+        _policy.GateVerdict(kind, category),
+        _policy.Posture(gate_mode=mode, warmup_mode=warmup_mode),
+        _policy.Attempt(final=True),
+    )
+
+
 def gate_blocks(mode: PreflightGateMode, category: FailureCategory) -> bool:
     """Whether a gate in ``mode`` blocks the run on a failure in ``category``.
 
@@ -908,13 +934,13 @@ def gate_blocks(mode: PreflightGateMode, category: FailureCategory) -> bool:
     and the attributed failure's category must say so. Soft never blocks; hard
     blocks only on :data:`GATE_BLOCKING_CATEGORIES`, and anything else is
     reported as ``would_block`` and the run proceeds. The final attempt's
-    answer from :func:`~application_sdk.preflight.policy.gate_action`.
+    answer from :func:`~application_sdk.preflight.policy.gate_action`; a caller
+    that also emits the row uses :func:`gate_decision`, so the row records the
+    decision it enforced.
     """
     return (
-        _policy.gate_action(
-            _policy.GateVerdict(_policy.VerdictKind.NOT_READY, category),
-            _policy.Posture(gate_mode=mode),
-            _policy.Attempt(final=True),
+        gate_decision(
+            _policy.VerdictKind.NOT_READY, mode=mode, category=category
         ).action
         is _policy.GateActionKind.BLOCK
     )
@@ -1005,6 +1031,10 @@ GATE_OUTCOME_ROW_KEYS: tuple[str, ...] = (
 )
 """Every key a ``Preflight gate outcome`` row carries, whichever frame emits it."""
 
+GATE_DECISION_ROW_KEYS: tuple[str, ...] = (GATE_DECISION_KEY, GATE_DECISION_REASON_KEY)
+"""The keys every row the gate decided on carries: all but ``skipped``, which
+ran no gate and so decided nothing."""
+
 
 def gate_outcome_row(
     *,
@@ -1018,6 +1048,7 @@ def gate_outcome_row(
     duration_ms: float,
     budget_seconds: int,
     attempt: int,
+    decision: _policy.GateAction | None,
     audience: str | None = None,
     primary: FailureDetails | None = None,
     tier: CheckTier | None = None,
@@ -1032,6 +1063,13 @@ def gate_outcome_row(
     ``failure.audience``: only the rows of a run that waited on a warmup carry
     them. ``warmup_duration_ms`` and ``warmup_transitions`` follow once the wait
     has ended — a ``warming`` row has neither.
+
+    ``decision`` is the :class:`~application_sdk.preflight.policy.GateAction`
+    the caller enforced (:func:`gate_decision`), stamped as ``gate_decision``
+    and ``gate_decision_reason`` so a reader can tell a stopped run from one
+    that went on past a NOT_READY verdict without knowing the app's posture.
+    Required, so no emit site can forget it; ``None`` only for a ``skipped``
+    row, where no gate ran.
     """
     row: dict[str, Any] = {
         "app_name": app_name,
@@ -1046,6 +1084,9 @@ def gate_outcome_row(
         GATE_TIMEOUT_KEY: int(budget_seconds),
         GATE_ATTEMPTS_KEY: attempt,
     }
+    if decision is not None:
+        row[GATE_DECISION_KEY] = decision.decision.value
+        row[GATE_DECISION_REASON_KEY] = decision.reason.value
     if audience is not None:
         row[_outcome.FAILURE_AUDIENCE_KEY] = audience
     if tier is not None:
@@ -2282,6 +2323,7 @@ def build_preflight_gate_activity(
             reason: str,
             verdict: PreflightOutput,
             classification: PreflightClassification,
+            decision: _policy.GateAction,
             audience: str | None = None,
             primary: FailureDetails | None = None,
             exc_info: BaseException | None = None,
@@ -2349,6 +2391,7 @@ def build_preflight_gate_activity(
                 duration_ms=round((time.monotonic() - started) * 1000, 1),
                 budget_seconds=int(budget),
                 attempt=_current_attempt(),
+                decision=decision,
                 audience=audience,
                 primary=primary,
                 tier=row_tier,
@@ -2414,6 +2457,7 @@ def build_preflight_gate_activity(
                     leaf.code,
                     unverifiable,
                     PreflightClassification.DEPRECATED_FAIL_OPEN,
+                    gate_decision(_policy.VerdictKind.DEPRECATED_FAIL_OPEN, mode=mode),
                     audience=leaf.audience.value,
                     # The rendered verdict's primary, not leaf.to_failure_details():
                     # a leaf whose evidence cannot be serialised raises there, and
@@ -2431,7 +2475,12 @@ def build_preflight_gate_activity(
                 raise _build_no_verdict_error(
                     unverifiable, app_name, _current_attempt()
                 )
-            blocks = gate_blocks(mode, block_error.details[0].category)
+            decision = gate_decision(
+                _policy.VerdictKind.NOT_READY,
+                mode=mode,
+                category=block_error.details[0].category,
+            )
+            blocks = decision.action is _policy.GateActionKind.BLOCK
             _emit_outcome(
                 _outcome.PreflightRowOutcome.BLOCKED
                 if blocks
@@ -2439,6 +2488,7 @@ def build_preflight_gate_activity(
                 block_error.details[0].code,
                 unverifiable,
                 PreflightClassification.SOURCE_UNVERIFIABLE,
+                decision,
                 audience=block_error.details[0].audience.value,
                 primary=block_error.details[0],
                 # The exception, not exc_info=True: on the budget-overrun path this
@@ -2527,6 +2577,7 @@ def build_preflight_gate_activity(
                 block_error.details[0].code,
                 verdict,
                 PreflightClassification.VERDICT,
+                gate_decision(_policy.VerdictKind.DUPLICATE_WORKFLOW, mode=mode),
                 primary=block_error.details[0],
                 audience=block_error.details[0].audience.value,
                 exc_info=block_error,
@@ -2583,6 +2634,9 @@ def build_preflight_gate_activity(
                     block_error.details[0].code,
                     unidentifiable,
                     PreflightClassification.VERDICT,
+                    gate_decision(
+                        _policy.VerdictKind.UNIDENTIFIABLE_CONNECTION, mode=mode
+                    ),
                     primary=block_error.details[0],
                     audience=block_error.details[0].audience.value,
                     exc_info=block_error,
@@ -2769,7 +2823,12 @@ def build_preflight_gate_activity(
                     raise _build_no_verdict_error(result, app_name, _current_attempt())
                 # Decided on details[0], the failure the row's reason names, so
                 # the row and the decision cannot point at different checks.
-                blocks = gate_blocks(mode, block_error.details[0].category)
+                decision = gate_decision(
+                    _policy.VerdictKind.NOT_READY,
+                    mode=mode,
+                    category=block_error.details[0].category,
+                )
+                blocks = decision.action is _policy.GateActionKind.BLOCK
                 _emit_outcome(
                     _outcome.PreflightRowOutcome.BLOCKED
                     if blocks
@@ -2777,6 +2836,7 @@ def build_preflight_gate_activity(
                     block_error.details[0].code,
                     result,
                     PreflightClassification.VERDICT,
+                    decision,
                     audience=block_error.details[0].audience.value,
                     primary=block_error.details[0],
                     exc_info=block_error if blocks else None,
@@ -2802,6 +2862,7 @@ def build_preflight_gate_activity(
                 proceeded.code if proceeded is not None else result.status.value,
                 result,
                 PreflightClassification.VERDICT,
+                gate_decision(_policy.VerdictKind.READY, mode=mode),
                 primary=proceeded,
             )
             return result

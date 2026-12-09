@@ -55,6 +55,7 @@ __all__ = [
     "GateAction",
     "GateActionKind",
     "GateBehaviour",
+    "GateDecision",
     "GateReason",
     "GateVerdict",
     "Posture",
@@ -446,12 +447,39 @@ class GateReason(Enum):
     call (FND-3036, FND-3774)."""
 
 
+class GateDecision(Enum):
+    """What the gate did with a run, as the outcome row's ``gate_decision`` says.
+
+    The wire form of :class:`GateActionKind`. A NOT_READY verdict reads the same
+    whether the gate stopped the run or let it go on, so the row states which
+    one it did. Only the worker gate writes it: HTTP ``/check`` and the SDR
+    test-connection return a verdict and decide nothing, so their rows never
+    carry it. Values are shipped wire strings and must not be reworded.
+    """
+
+    BLOCKED = "blocked"
+    """The run failed with ``PreflightFailed``."""
+
+    PROCEEDED = "proceeded"
+    """The run went on, whatever the verdict said."""
+
+    DEFERRED = "deferred"
+    """This attempt handed the decision to the next one. A deferring attempt
+    emits no row today, so no row carries this value yet; it is listed so the
+    vocabulary covers every :class:`GateActionKind`."""
+
+
 @dataclass(frozen=True)
 class GateAction:
     """:func:`gate_action`'s answer: what the gate does, and which row said so."""
 
     action: GateActionKind
     reason: GateReason
+
+    @property
+    def decision(self) -> GateDecision:
+        """:attr:`action` as the outcome row's ``gate_decision`` wire value."""
+        return _DECISION_OF[self.action]
 
 
 def _category_action(
@@ -521,5 +549,14 @@ _BEHAVIOUR_OF: Mapping[GateActionKind, GateBehaviour] = MappingProxyType(
         GateActionKind.BLOCK: GateBehaviour.BLOCK,
         GateActionKind.DEFER: GateBehaviour.RETRY,
         GateActionKind.PROCEED: GateBehaviour.PROCEED,
+    }
+)
+
+
+_DECISION_OF: Mapping[GateActionKind, GateDecision] = MappingProxyType(
+    {
+        GateActionKind.BLOCK: GateDecision.BLOCKED,
+        GateActionKind.DEFER: GateDecision.DEFERRED,
+        GateActionKind.PROCEED: GateDecision.PROCEEDED,
     }
 )

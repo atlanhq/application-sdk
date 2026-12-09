@@ -104,6 +104,8 @@ __all__ = [
     "flush_otlp_logs",
     "GATE_ATTEMPTS_KEY",
     "GATE_CLASSIFICATION_KEY",
+    "GATE_DECISION_KEY",
+    "GATE_DECISION_REASON_KEY",
     "GATE_DURATION_KEY",
     "GATE_MODE_KEY",
     "GATE_TIER_KEY",
@@ -126,6 +128,13 @@ CHECK_MATRIX_KEY = "check_matrix"
 GATE_MODE_KEY = "gate_mode"
 GATE_CLASSIFICATION_KEY = "gate_classification"
 GATE_TIMEOUT_KEY = "gate_timeout_seconds"
+
+# What the gate did with the run (``blocked`` / ``proceeded``) and which row of
+# ``application_sdk.preflight.policy.gate_action``'s table decided it (FND-4104).
+# A NOT_READY verdict reads the same whether the run stopped or went on; these
+# say which. Only the worker gate's rows carry them, never ``/check``'s.
+GATE_DECISION_KEY = "gate_decision"
+GATE_DECISION_REASON_KEY = "gate_decision_reason"
 
 # The gate's *own* measurement of how long it took, and which attempt produced
 # the row. Per-check ``duration_ms`` inside ``check_matrix`` is written by the
@@ -295,6 +304,8 @@ _KNOWN_EXTRA_KEYS = frozenset(
         CHECK_MATRIX_KEY,
         GATE_MODE_KEY,
         GATE_CLASSIFICATION_KEY,
+        GATE_DECISION_KEY,
+        GATE_DECISION_REASON_KEY,
         GATE_TIMEOUT_KEY,
         GATE_DURATION_KEY,
         GATE_ATTEMPTS_KEY,

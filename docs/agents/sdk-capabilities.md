@@ -31,10 +31,10 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 57 |
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
-| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 155 |
+| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 157 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
-| `application_sdk.preflight` | _(no description)_ | 22 |
+| `application_sdk.preflight` | _(no description)_ | 23 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
@@ -8901,6 +8901,20 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
 
+#### `GATE_DECISION_KEY`
+
+- **Import:** `from application_sdk.observability.logger_adaptor import GATE_DECISION_KEY`
+- **Signature:** `GATE_DECISION_KEY`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/logger_adaptor.py`
+
+#### `GATE_DECISION_REASON_KEY`
+
+- **Import:** `from application_sdk.observability.logger_adaptor import GATE_DECISION_REASON_KEY`
+- **Signature:** `GATE_DECISION_REASON_KEY`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/logger_adaptor.py`
+
 #### `GATE_DURATION_KEY`
 
 - **Import:** `from application_sdk.observability.logger_adaptor import GATE_DURATION_KEY`
@@ -9524,6 +9538,13 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Import:** `from application_sdk.preflight.policy import GateBehaviour`
 - **Signature:** `class GateBehaviour`
 - **Summary:** What the gate does with a started run on a failure in one category.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `GateDecision`
+
+- **Import:** `from application_sdk.preflight.policy import GateDecision`
+- **Signature:** `class GateDecision`
+- **Summary:** What the gate did with a run, as the outcome row's ``gate_decision`` says.
 - **Defined in:** `application_sdk/preflight/policy.py`
 
 #### `GateReason`

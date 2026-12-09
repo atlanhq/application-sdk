@@ -2503,8 +2503,8 @@ async def _run_preflight_gate(
             classify_gate_failure,
             coerce_gate_mode,
             frame_death_details,
-            gate_blocks,
             gate_budget_seconds,
+            gate_decision,
             gate_heartbeat_timings,
             gate_outcome_level,
             gate_outcome_row,
@@ -2538,6 +2538,11 @@ async def _run_preflight_gate(
             WarmupObservation,
             WarmupState,
         )
+        from application_sdk.preflight.policy import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
+            GateAction,
+            GateActionKind,
+            VerdictKind,
+        )
 
     entry = entrypoint or "<implicit>"
     mode = coerce_gate_mode(gate_mode)
@@ -2550,6 +2555,7 @@ async def _run_preflight_gate(
         duration_ms: float,
         *,
         attempt: int,
+        decision: GateAction | None,
         checks: list[PreflightCheck] | None = None,
         audience: str | None = None,
         primary: FailureDetails | None = None,
@@ -2570,6 +2576,7 @@ async def _run_preflight_gate(
             duration_ms=duration_ms,
             budget_seconds=budget,
             attempt=attempt,
+            decision=decision,
             audience=audience,
             primary=primary,
             tier=tier,
@@ -2590,6 +2597,7 @@ async def _run_preflight_gate(
             PreflightClassification.NOT_RUN,
             0.0,
             attempt=0,
+            decision=None,
         )
 
     if not workflow.patched("preflight-gate"):
@@ -2613,7 +2621,7 @@ async def _run_preflight_gate(
         Re-raises the activity's deliberate block unchanged; otherwise
         classifies from the chain, fails open on the gate's own plumbing, and
         blocks or reports anything attributed to the source, as
-        ``gate_blocks`` decides from the posture and the evidence's category.
+        ``gate_decision`` decides from the posture and the evidence's category.
         """
         # The activity emits the blocked outcome event before it raises; the
         # workflow re-raises the deliberate block unchanged.
@@ -2627,6 +2635,7 @@ async def _run_preflight_gate(
                 failure.classification,
                 _elapsed_ms(),
                 attempt=failure.attempt,
+                decision=gate_decision(VerdictKind.GATE_BROKEN, mode=mode),
                 audience=Audience.APP_OWNER.value,
                 # The plumbing error's own details[0], read off the chain by
                 # classify_gate_failure when it can be parsed — _plumbing_error
@@ -2640,13 +2649,17 @@ async def _run_preflight_gate(
             )
             return
         evidence = failure.evidence or frame_death_details(e, app_name, budget)
-        blocks = gate_blocks(mode, evidence.category)
+        decision = gate_decision(
+            VerdictKind.NOT_READY, mode=mode, category=evidence.category
+        )
+        blocks = decision.action is GateActionKind.BLOCK
         _emit_row(
             PreflightRowOutcome.BLOCKED if blocks else PreflightRowOutcome.WOULD_BLOCK,
             evidence.code,
             failure.classification,
             _elapsed_ms(),
             attempt=failure.attempt,
+            decision=decision,
             checks=failure.checks,
             audience=evidence.audience.value,
             primary=evidence,
@@ -2702,13 +2715,17 @@ async def _run_preflight_gate(
         on the source like any handler raise, so category gating under the
         gate posture."""
         _set_health_line("")
-        blocks = gate_blocks(mode, error.category)
+        decision = gate_decision(
+            VerdictKind.NOT_READY, mode=mode, category=error.category
+        )
+        blocks = decision.action is GateActionKind.BLOCK
         _emit_row(
             PreflightRowOutcome.BLOCKED if blocks else PreflightRowOutcome.WOULD_BLOCK,
             error.code,
             PreflightClassification.SOURCE_UNVERIFIABLE,
             _elapsed_ms(),
             attempt=0,
+            decision=decision,
             audience=error.audience.value,
             primary=error,
             tier=CheckTier.WARMUP,
@@ -2836,6 +2853,7 @@ async def _run_preflight_gate(
             PreflightClassification.GATE_BROKEN,
             _elapsed_ms(),
             attempt=0,
+            decision=gate_decision(VerdictKind.GATE_BROKEN, mode=mode),
             audience=Audience.APP_OWNER.value,
             exc_info=True,
             tier=CheckTier.WARMUP,
@@ -2858,10 +2876,17 @@ async def _run_preflight_gate(
 
     # UNAVAILABLE, or still warming at the ceiling: the WARMUP checks cannot
     # run, and the reason is the source's compute. The warmup posture alone
-    # decides here, not gate_blocks: both are SOURCE_UNAVAILABLE, which
-    # gate_blocks would block on, and waiting for compute is the warmup
+    # decides here, never the category: both are SOURCE_UNAVAILABLE, which a
+    # hard gate would block on, and waiting for compute is the warmup
     # posture's call (FND-3036, FND-3774).
-    blocks = warmup_posture.enforces
+    decision = gate_decision(
+        VerdictKind.WARMUP_UNAVAILABLE
+        if seen.state is WarmupState.UNAVAILABLE
+        else VerdictKind.WARMUP_EXHAUSTED,
+        mode=mode,
+        warmup_mode=warmup_posture,
+    )
+    blocks = decision.action is GateActionKind.BLOCK
     if seen.state is WarmupState.UNAVAILABLE:
         evidence = warmup_unavailable_details(seen, app_name)
         _emit_row(
@@ -2870,6 +2895,7 @@ async def _run_preflight_gate(
             PreflightClassification.SOURCE_UNVERIFIABLE,
             _elapsed_ms(),
             attempt=0,
+            decision=decision,
             audience=evidence.audience.value,
             primary=evidence,
             tier=CheckTier.WARMUP,
@@ -2884,6 +2910,7 @@ async def _run_preflight_gate(
             PreflightClassification.SOURCE_UNVERIFIABLE,
             _elapsed_ms(),
             attempt=0,
+            decision=decision,
             audience=evidence.audience.value,
             primary=evidence,
             tier=CheckTier.WARMUP,
