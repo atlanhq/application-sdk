@@ -716,7 +716,9 @@ def test_k035_below_floor(tmp_path: Path, resolved: str) -> None:
 
 
 @pytest.mark.parametrize("resolved", ["1.0.0-rc.1", "1.0.0-alpha", "v1.0.0-beta.2"])
-def test_k035_prerelease_of_the_floor_is_below_it(tmp_path: Path, resolved: str) -> None:
+def test_k035_prerelease_of_the_floor_is_below_it(
+    tmp_path: Path, resolved: str
+) -> None:
     """A SemVer prerelease sorts before its release, so 1.0.0-rc.1 is below the
     1.0.0 floor even though its numeric part equals it."""
     files = _clean_files()
