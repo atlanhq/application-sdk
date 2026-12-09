@@ -630,6 +630,13 @@ Hard mode applies to every outcome the gate can attribute to the **source**, not
 a platform blip must not fail a healthy run. The gate stamps which of the two happened as
 `gate_classification` on the outcome event, so the two are separable downstream.
 
+Every outcome row the gate decided on also says what it did with the run: `gate_decision` is
+`blocked` or `proceeded`, and `gate_decision_reason` names why (`soft_posture`,
+`blocking_category`, `non_blocking_category`, `warmup_posture`, `gate_broken`, and so on). A
+`NOT_READY` verdict reads the same whether the run stopped or went on, so read the decision rather
+than the verdict. Only the worker gate writes these two keys: `/check` and the SDR test-connection
+return the handler's verdict and decide no run.
+
 Among source-attributed outcomes, hard mode blocks only on a failure the customer can act on: the
 attributed `FailureDetails.category` (`details[0]`, the failure the row's `reason` names) must be
 one of <!-- gate-policy:blocking -->`AUTH`, `PERMISSION`, `NOT_FOUND`, `INVALID_INPUT`, `PRECONDITION`, `RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy --> (`policy.BLOCKING`). Anything else
