@@ -64,6 +64,10 @@ local notObject = (plain) { workflowConfigReplacement = read("fixtures/config_re
 local noConfig = (plain) { credentialConfigReplacement = read("fixtures/config_replacement/no_config.json") }
 local wrongId = (plain) { workflowConfigReplacement = read("fixtures/config_replacement/wrong_id.json") }
 local wrongIdControl = (wrongId) { workflowConfigName = "other" }
+local wfExtraTopLevel = (replaced) { workflowConfigExtraTopLevel { ["parallelism"] = 4 } }
+local wfHiddenMethod = (replaced) { hiddenExtractionMethod { task = "Setup" } }
+local credExtraTopLevel = (replaced) { credentialExtraTopLevel { ["sageTemplate"] = "x" } }
+local credBeforeConfig = (replaced) { credentialTopLevelBeforeConfig { ["appServiceURL"] = "x" } }
 
 facts {
   ["both files are written verbatim"] {
@@ -108,6 +112,16 @@ facts {
   ["refused when the file has no config object"] {
     err(noConfig).contains("credentialConfigReplacement")
     err(noConfig).contains("is not a JSON object with a `config` object")
+  }
+
+  ["refused: a workflow config knob the replacement would drop"] {
+    err(wfExtraTopLevel).contains("workflowConfigReplacement is set together with workflowConfigExtraTopLevel")
+    err(wfHiddenMethod).contains("workflowConfigReplacement is set together with workflowConfigExtraTopLevel or hiddenExtractionMethod")
+  }
+
+  ["refused: a credential top-level knob the replacement would drop"] {
+    err(credExtraTopLevel).contains("credentialConfigReplacement is set together with credentialExtraTopLevel")
+    err(credBeforeConfig).contains("credentialConfigReplacement is set together with credentialExtraTopLevel or credentialTopLevelBeforeConfig")
   }
 
   ["refused when the form id differs from workflowConfigName"] {

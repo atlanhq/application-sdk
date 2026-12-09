@@ -1,0 +1,136 @@
+amends "pkl:test"
+
+import "../src/App.pkl" as App
+import "../examples/own-extract-node/app.pkl" as example
+
+// A bundle entrypoint's `_e2e_base.py` requires the extract node whether the
+// built-in step renders it or the contract declares `extraNodes["extract"]`.
+
+local placeholderUi = new App.UIConfig {
+  tasks {
+    ["Configuration"] {
+      inputs {
+        ["placeholder"] = new App.TextInput { title = "Placeholder"; hide = true; defaultValue = "" }
+      }
+    }
+  }
+}
+
+local function activityExtract(n: String) = new App.ActivityNode {
+  activityName = "execute_workflow"
+  displayName = "Extract"
+  appName = n
+  inputs {
+    ["workflow_type"] = "x:sync"
+    ["app_name"] = n
+    ["task_queue"] = "atlan-x-{deployment_name}"
+    ["args"] = new Mapping {}
+  }
+}
+
+// extract = null and an extraNodes["extract"] ActivityNode (an AE activity node).
+local ownActivityExtract = (App) {
+  name = "sync"
+  displayName = "Sync"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  pipeline { extract = null; publish = null }
+  extraNodes { ["extract"] = activityExtract("sync") }
+  uiConfig = placeholderUi
+}
+
+// The same with a workflow DAGNode, and a publish step kept.
+local ownDagExtract = (App) {
+  name = "sync"
+  displayName = "Sync"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  pipeline { extract = null }
+  extraNodes {
+    ["extract"] = new App.DAGNode {
+      displayName = "Extract"
+      workflowType = "x:sync"
+      appName = "sync"
+    }
+  }
+  uiConfig = placeholderUi
+}
+
+// Control: no extract node at all (extract = null, nothing in extraNodes).
+local noExtract = (App) {
+  name = "sync"
+  displayName = "Sync"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  pipeline { extract = null; publish = null }
+  extraNodes {
+    ["fetch"] = new App.DAGNode {
+      displayName = "Fetch"
+      workflowType = "x:fetch"
+      appName = "sync"
+    }
+  }
+  uiConfig = placeholderUi
+}
+
+// Control: the built-in extract step, no publish.
+local builtInExtract = (App) {
+  name = "sync"
+  displayName = "Sync"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  pipeline { publish = null }
+  uiConfig = placeholderUi
+}
+
+local function bundleOf(c: App) = (App) {
+  name = "x"
+  displayName = "X"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  argoPackageNames { "@atlan/x" }
+  entrypoints {
+    new App.Entrypoint {
+      name = "sync"
+      displayName = "Sync"
+      source = "snowflake"
+      sourceCategory = "database"
+      contract = c
+    }
+  }
+}
+
+local function base(c: App): String = bundleOf(c).output.files["app/generated/sync/_e2e_base.py"].text
+local function manifest(c: App): String = bundleOf(c).output.files["app/generated/sync/manifest.json"].text
+
+facts {
+  ["an extraNodes extract ActivityNode is a required DAG node"] {
+    base(ownActivityExtract).contains("    required_dag_nodes = (\"extract\",)\n")
+  }
+
+  ["an extraNodes extract DAGNode is required alongside publish"] {
+    base(ownDagExtract).contains("    required_dag_nodes = (\"extract\", \"publish\")\n")
+  }
+
+  ["control: an entrypoint with no extract node still requires none"] {
+    base(noExtract).contains("    required_dag_nodes = ()\n")
+  }
+
+  ["control: the built-in extract gives the same line as an extraNodes extract"] {
+    base(builtInExtract).contains("    required_dag_nodes = (\"extract\",)\n")
+    base(builtInExtract) == base(ownActivityExtract)
+  }
+
+  ["only _e2e_base.py reads the extraNodes extract: the manifest renders the declared node"] {
+    manifest(ownActivityExtract).contains("\"node_type\": \"activity\"")
+    manifest(ownActivityExtract).contains("\"args\": {}")
+    !manifest(noExtract).contains("\"extract\"")
+  }
+
+  ["the own-extract-node example requires extract on both entrypoints"] {
+    example.output.files["app/generated/sync/_e2e_base.py"].text
+      .contains("    required_dag_nodes = (\"extract\",)\n")
+    example.output.files["app/generated/crawler/_e2e_base.py"].text
+      .contains("    required_dag_nodes = (\"extract\", \"publish\")\n")
+  }
+}
