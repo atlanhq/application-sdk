@@ -49,6 +49,7 @@ from application_sdk._runtime.progress import current_progress_tracker
 from application_sdk._storage_keys import (
     UnsafeRelativeKeyError,
     has_unsafe_segment,
+    require_non_root_key,
     require_safe_relative_key,
 )
 from application_sdk.contracts.types import FileReference, StorageTier
@@ -847,13 +848,16 @@ async def download(
 
     Returns:
         :class:`~application_sdk.contracts.storage.DownloadOutput`
+
+    Raises:
+        StorageRootKeyError: *storage_path* is empty or names the store root
+            (``"/"``, ``"./local/tmp"``); as a prefix that is the whole bucket.
     """
     from application_sdk.contracts.storage import (  # noqa: PLC0415 — circular: storage modules are imported transitively across the SDK
         DownloadOutput,
     )
     from application_sdk.storage.ops import (  # noqa: PLC0415 — circular: storage/__init__.py loads sibling modules
         _resolve_store,
-        normalize_key,
     )
     from application_sdk.storage.reference import (  # noqa: PLC0415 — circular: reference imports storage siblings that import this module
         _default_materialize_dir,
@@ -863,8 +867,10 @@ async def download(
         _Reuse,
     )
 
+    # "", "/" and the staging root all normalise to "", which as a prefix
+    # lists every object in the bucket: refuse it before resolving a store.
+    norm_path = require_non_root_key(storage_path, field="storage_path")
     resolved = _resolve_store(store)
-    norm_path = normalize_key(storage_path)
     # The bytes move through the same engine the interceptor materialises
     # with, so what this leaves on disk — files plus their local ``.sha256``
     # sidecars — is what a later materialise of the returned ref recognises

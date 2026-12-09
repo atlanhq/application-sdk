@@ -28,6 +28,7 @@ from application_sdk._context_errors import (
     UpstreamObjectStoreNotConfiguredError,
 )
 from application_sdk._runtime.offload import run_best_effort, run_in_thread
+from application_sdk._storage_keys import require_non_root_key
 from application_sdk.constants import (
     ASSET_VALIDATION_MAX_ITEMS_PER_AXIS,
     CLEANUP_BASE_PATHS,
@@ -693,13 +694,17 @@ async def download(
     input: DownloadInput,
 ) -> DownloadOutput:
     """Body of :meth:`App.download`; see its docstring."""
-    store = app.context.upstream_storage or app.context.storage
-    if store is None:
-        raise ObjectStoreNotConfiguredError()
     # Resolve storage_path: explicit field takes precedence over ref.storage_path
     storage_path = input.storage_path
     if not storage_path and input.ref is not None:
         storage_path = input.ref.storage_path or ""
+    # Neither set (an ephemeral ref, or a bare DownloadInput) resolves to the
+    # store root, which as a prefix is the whole bucket: refuse it before any
+    # store is resolved. DownloadInput refuses a root value that is set.
+    require_non_root_key(storage_path, field="storage_path")
+    store = app.context.upstream_storage or app.context.storage
+    if store is None:
+        raise ObjectStoreNotConfiguredError()
 
     # A ref this run produced keeps its tier, so its TRANSIENT output is
     # still cleaned up; any other key is not the run's to delete (FND-3815).
