@@ -1,4 +1,4 @@
-"""K003–K010 and K035 — generated-artifact freshness and toolkit hygiene.
+"""K003–K010, K035 and K036 — generated-artifact freshness and toolkit hygiene.
 
 A repo-level (``scan_all``) check under the **K** series that guards the *outputs*
 of ``pkl eval`` (``atlan.yaml``, ``app/generated/**``) and the toolkit dependency
@@ -33,6 +33,10 @@ What each rule catches — all **deterministic, no pkl toolchain required**:
   a version below :data:`TOOLKIT_FLOOR` (1.0.0, the release that removed the
   legacy contract modules).  A fixed floor, not the baseline: K007 follows the
   latest release, K035 never moves with it.
+* **K036 PostGenerateHook** — the app ships ``contract/post-generate.sh``, or a
+  ``generate`` poe task in ``pyproject.toml`` runs one.  Generated output must be
+  exactly what ``pkl eval`` emits; a step the toolkit cannot express is a toolkit
+  feature request, not an app-side hook.
 
 K007/K008 read the canonical base + latest version from the baked-in
 ``data/toolkit_baseline.json`` (``_toolkit_baseline``): the SDK's toolkit source
@@ -50,7 +54,9 @@ Suppression
 Rules anchored on pkl source (``PklProject`` / ``app.pkl``: K003/K004/K007/K008/
 K010/K035) reuse the ``// conformance: ignore[...]`` parser from ``legacy_contract``.
 Rules anchored on the artifact file (K005/K009) use the ``# conformance:
-ignore[...] <reason>`` form (both ``.yaml`` and ``.py`` use ``#``).
+ignore[...] <reason>`` form (both ``.yaml`` and ``.py`` use ``#``).  K036 uses
+the same ``#`` form: in the script header for the hook file, and on the line
+(or the line above) in ``pyproject.toml`` for the generate-task wiring.
 """
 
 from __future__ import annotations
@@ -58,6 +64,7 @@ from __future__ import annotations
 import json
 import re
 import sys
+import tomllib
 from pathlib import Path
 
 from conformance.suite.checks._ast_common import (
@@ -65,6 +72,9 @@ from conformance.suite.checks._ast_common import (
     _make_pkl_finding_suppressed,
     _parse_pkl_directives,
     make_cli_main,
+    make_toml_finding,
+    parse_toml_suppressions,
+    safe_read_text,
     yaml_comment_start,
 )
 from conformance.suite.checks._toolkit_baseline import ToolkitBaseline, load_baseline
@@ -132,6 +142,14 @@ _SCAFFOLD_PLACEHOLDER_RE = re.compile(
 
 # K010 — E2E scaffolding module that ``pkl eval`` emits for a single-entrypoint app.
 _E2E_BASE_OUTPUT = "app/generated/_e2e_base.py"
+
+# K036 — the app-owned post-processing hook the SDK regeneration path used to
+# run after ``pkl eval``.  FND-6083 removes the last fleet copies; K036 keeps
+# one from coming back.  The generate-task names are the ones the SDK's
+# regeneration scripts treat as "the repo's generate task".
+_POST_GENERATE_HOOK = "contract/post-generate.sh"
+_POST_GENERATE_HOOK_RE = re.compile(r"post-generate\.sh\b")
+_GENERATE_TASK_NAME_RE = re.compile(r"^generate([-_].*)?$")
 
 # YAML artifacts (``atlan.yaml`` / ``app.yaml`` / ``app/generated/**/*.yaml``)
 # get comment-aware scanning: a ``{token}`` inside a ``#`` comment is prose,
@@ -999,12 +1017,130 @@ def _scan_e2e_scaffolding(root: Path, present: set[str]) -> list[Finding]:
 
 
 # ---------------------------------------------------------------------------
+# K036 post-generate hook
+# ---------------------------------------------------------------------------
+
+
+def _generate_task_strings(body: object) -> list[str]:
+    """Every shell-command string in one ``[tool.poe.tasks]`` task body.
+
+    Covers poe's string shapes (a bare string, ``cmd``, ``shell``, ``script``)
+    and ``sequence`` (a list of strings or of task tables).  Anything else
+    yields nothing, which only withholds a finding.
+    """
+    if isinstance(body, str):
+        return [body]
+    if isinstance(body, list):
+        out: list[str] = []
+        for item in body:
+            out.extend(_generate_task_strings(item))
+        return out
+    if isinstance(body, dict):
+        out = []
+        for key in ("cmd", "shell", "script", "sequence"):
+            out.extend(_generate_task_strings(body.get(key)))
+        return out
+    return []
+
+
+def _wires_post_generate_hook(pyproject_text: str) -> bool:
+    """True when a ``generate`` poe task runs :data:`_POST_GENERATE_HOOK`."""
+    try:
+        data = tomllib.loads(pyproject_text)
+    except tomllib.TOMLDecodeError:
+        return False
+    tool = data.get("tool")
+    poe = tool.get("poe") if isinstance(tool, dict) else None
+    tasks = poe.get("tasks") if isinstance(poe, dict) else None
+    if not isinstance(tasks, dict):
+        return False
+    return any(
+        _POST_GENERATE_HOOK_RE.search(command)
+        for name, body in tasks.items()
+        if _GENERATE_TASK_NAME_RE.match(str(name))
+        for command in _generate_task_strings(body)
+    )
+
+
+def _first_line_matching(text: str, pattern: re.Pattern[str]) -> int:
+    """1-based line of the first *pattern* match in *text*; 1 when absent."""
+    for lineno, line in enumerate(text.splitlines(), start=1):
+        if pattern.search(line):
+            return lineno
+    return 1
+
+
+def _scan_post_generate_hook(root: Path, present: set[str]) -> list[Finding]:
+    """K036 — the app keeps a ``contract/post-generate.sh``, or its ``generate``
+    poe task runs one.
+
+    Gated on any ``contract/`` file being in the scan, like the sibling K rules,
+    so a repo that excludes ``contract/`` (or has none) is never scanned.
+    """
+    if not any(rel.startswith("contract/") for rel in present):
+        return []
+    findings: list[Finding] = []
+
+    if _POST_GENERATE_HOOK in present:
+        try:
+            text = (root / _POST_GENERATE_HOOK).read_text(encoding="utf-8")
+        except (OSError, UnicodeDecodeError):
+            text = ""
+        suppressed, justification = _hash_suppressed(text, "K036")
+        findings.append(
+            Finding(
+                rule_id="K036",
+                file=_POST_GENERATE_HOOK,
+                line=1,
+                column=1,
+                message=(
+                    f"'{_POST_GENERATE_HOOK}' post-processes the generated "
+                    f"contract artifacts outside the toolkit. Generated output "
+                    f"must be exactly what 'pkl eval' emits: express each step in "
+                    f"contract/app.pkl with a toolkit feature (extraFiles for a "
+                    f"hand-owned file, credentialExtraTopLevel or "
+                    f"workflowConfigExtraTopLevel for unmodelled keys, and so on), "
+                    f"regenerate with the repo's generate task, then delete the "
+                    f"script and any generate-task line that runs it. Suppress "
+                    f"in the script header with: "
+                    f"# conformance: ignore[K036] <reason>"
+                ),
+                snippet=None,
+                suppressed=suppressed,
+                suppression_justification=justification,
+            )
+        )
+
+    if "pyproject.toml" in present:
+        text = safe_read_text(root / "pyproject.toml") or ""
+        if _wires_post_generate_hook(text):
+            findings.append(
+                make_toml_finding(
+                    rule_id="K036",
+                    file="pyproject.toml",
+                    line=_first_line_matching(text, _POST_GENERATE_HOOK_RE),
+                    column=1,
+                    message=(
+                        f"The generate poe task runs '{_POST_GENERATE_HOOK}'. "
+                        f"Generated output must be exactly what "
+                        f"'pkl eval' emits: move the step into contract/app.pkl "
+                        f"with a toolkit feature, then drop it from the generate "
+                        f"task. Suppress with: # conformance: ignore[K036] <reason>"
+                    ),
+                    suppressions=parse_toml_suppressions(text),
+                )
+            )
+    return findings
+
+
+# ---------------------------------------------------------------------------
 # Scan API
 # ---------------------------------------------------------------------------
 
 
 def scan_all(paths: list[Path], root: Path) -> list[Finding]:
-    """Run the K003–K010 generated-artifact / toolkit rules over *paths*.
+    """Run the K003–K010, K035 and K036 generated-artifact / toolkit rules over
+    *paths*.
 
     ``paths`` is the post-exclusion discovery list; membership gates each rule so
     excluding ``contract/`` disables the whole check for a repo.
@@ -1023,23 +1159,25 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
     findings.extend(_scan_toolkit_dependency(root, present, baseline))
     findings.extend(_scan_placeholders(root, present))
     findings.extend(_scan_e2e_scaffolding(root, present))
+    findings.extend(_scan_post_generate_hook(root, present))
     return findings
 
 
 def discover(root: Path) -> list[Path]:
     """Return the contract source + generated artifacts under *root*.
 
-    Only the repo-root ``contract/``, ``atlan.yaml`` / ``app.yaml``, and
-    ``app/generated/`` are considered — the app layout — so nested toolkit
+    Only the repo-root ``contract/``, ``atlan.yaml`` / ``app.yaml``,
+    ``pyproject.toml`` (K036 reads its generate task), and ``app/generated/``
+    are considered — the app layout — so nested toolkit
     examples in the SDK are never scanned (and APP scope drops them anyway).
     """
     out: list[Path] = []
     contract = root / "contract"
-    for name in ("PklProject", "PklProject.deps.json", "app.pkl"):
+    for name in ("PklProject", "PklProject.deps.json", "app.pkl", "post-generate.sh"):
         candidate = contract / name
         if candidate.is_file():
             out.append(candidate)
-    for name in ("atlan.yaml", "app.yaml"):
+    for name in ("atlan.yaml", "app.yaml", "pyproject.toml"):
         candidate = root / name
         if candidate.is_file():
             out.append(candidate)

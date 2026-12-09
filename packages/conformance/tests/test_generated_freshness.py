@@ -827,6 +827,174 @@ def test_k035_rule_metadata() -> None:
 
 
 # ---------------------------------------------------------------------------
+# K036 — contract/post-generate.sh hook (FND-6110)
+# ---------------------------------------------------------------------------
+
+_HOOK = "#!/bin/sh\nset -e\ncp contract/extra.json app/generated/\n"
+
+
+def _pyproject(generate: str) -> str:
+    """A pyproject.toml whose ``[tool.poe.tasks]`` holds *generate* verbatim."""
+    return (
+        '[project]\nname = "atlan-demo-app"\n\n'
+        "[tool.poe.tasks]\n"
+        f"generate = {generate}\n"
+        'test = "pytest"\n'
+    )
+
+
+def _hook_findings(tmp_path: Path, files: dict[str, str]) -> list:
+    return [f for f in _scan(tmp_path, files) if f.rule_id == "K036"]
+
+
+def test_k036_hook_file(tmp_path: Path) -> None:
+    files = _clean_files()
+    files["contract/post-generate.sh"] = _HOOK
+    findings = _hook_findings(tmp_path, files)
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.file == "contract/post-generate.sh"
+    assert finding.line == 1
+    assert not finding.suppressed
+    assert "extraFiles" in finding.message
+    assert "ignore[K036]" in finding.message
+
+
+@pytest.mark.parametrize(
+    "generate",
+    [
+        '"pkl eval -m . contract/app.pkl && sh contract/post-generate.sh"',
+        '{ shell = "pkl eval -m . contract/app.pkl\\nbash contract/post-generate.sh" }',
+        '{ cmd = "sh contract/post-generate.sh" }',
+        '{ sequence = ["pkl eval -m . contract/app.pkl", '
+        '{ cmd = "sh contract/post-generate.sh" }] }',
+        '["pkl eval -m . contract/app.pkl", "./contract/post-generate.sh"]',
+    ],
+)
+def test_k036_generate_task_runs_the_hook(tmp_path: Path, generate: str) -> None:
+    """Every poe task shape that runs the hook is flagged, file or no file."""
+    files = _clean_files()
+    files["pyproject.toml"] = _pyproject(generate)
+    findings = _hook_findings(tmp_path, files)
+    assert len(findings) == 1
+    assert findings[0].file == "pyproject.toml"
+    assert findings[0].line == 5  # the generate line
+    assert "generate poe task" in findings[0].message
+
+
+def test_k036_named_generate_variant_is_read(tmp_path: Path) -> None:
+    files = _clean_files()
+    files["pyproject.toml"] = (
+        "[tool.poe.tasks]\n"
+        'generate-contract = "pkl eval -m . contract/app.pkl"\n'
+        'generate_post = "sh contract/post-generate.sh"\n'
+    )
+    assert len(_hook_findings(tmp_path, files)) == 1
+
+
+def test_k036_hook_and_wiring_each_reported(tmp_path: Path) -> None:
+    files = _clean_files()
+    files["contract/post-generate.sh"] = _HOOK
+    files["pyproject.toml"] = _pyproject(
+        '"pkl eval -m . contract/app.pkl && sh contract/post-generate.sh"'
+    )
+    assert sorted(f.file for f in _hook_findings(tmp_path, files)) == [
+        "contract/post-generate.sh",
+        "pyproject.toml",
+    ]
+
+
+@pytest.mark.parametrize(
+    "pyproject",
+    [
+        # A plain generate task: pkl eval plus a formatter.
+        _pyproject(
+            '{ shell = "pkl eval -m . contract/app.pkl && uvx ruff format '
+            'app/generated/*.py" }'
+        ),
+        # A task other than generate that mentions the hook is not the wiring.
+        "[tool.poe.tasks]\n"
+        'generate = "pkl eval -m . contract/app.pkl"\n'
+        'legacy = "sh contract/post-generate.sh"\n',
+        # Unparseable TOML withholds a finding rather than guessing.
+        "[tool.poe.tasks\ngenerate = 'sh contract/post-generate.sh'\n",
+        # No poe tasks at all.
+        '[project]\nname = "atlan-demo-app"\n',
+    ],
+)
+def test_k036_clean_pyproject_no_finding(tmp_path: Path, pyproject: str) -> None:
+    files = _clean_files()
+    files["pyproject.toml"] = pyproject
+    assert _hook_findings(tmp_path, files) == []
+
+
+def test_k036_no_contract_dir_is_a_noop(tmp_path: Path) -> None:
+    """The SDK, or any repo without contract/, is never scanned for the wiring."""
+    files = {"pyproject.toml": _pyproject('"sh contract/post-generate.sh"')}
+    assert _hook_findings(tmp_path, files) == []
+
+
+def test_k036_excluded_contract_dir_is_a_noop(tmp_path: Path) -> None:
+    """Excluding contract/ from the scan disables K036 with the rest of the check."""
+    files = _clean_files()
+    files["contract/post-generate.sh"] = _HOOK
+    files["pyproject.toml"] = _pyproject('"sh contract/post-generate.sh"')
+    for rel, content in files.items():
+        p = tmp_path / rel
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(content, encoding="utf-8")
+    paths = [
+        p
+        for p in discover(tmp_path)
+        if not p.relative_to(tmp_path).as_posix().startswith("contract/")
+    ]
+    assert [f for f in scan_all(paths, tmp_path) if f.rule_id == "K036"] == []
+
+
+def test_k036_hook_file_suppressed_in_header(tmp_path: Path) -> None:
+    files = _clean_files()
+    files["contract/post-generate.sh"] = (
+        "#!/bin/sh\n# conformance: ignore[K036] waits on a toolkit feature\n"
+        "cp contract/extra.json app/generated/\n"
+    )
+    findings = _hook_findings(tmp_path, files)
+    assert len(findings) == 1
+    assert findings[0].suppressed
+    assert findings[0].suppression_justification == "waits on a toolkit feature"
+
+
+def test_k036_generate_task_suppressed(tmp_path: Path) -> None:
+    files = _clean_files()
+    files["pyproject.toml"] = (
+        "[tool.poe.tasks]\n"
+        "# conformance: ignore[K036] waits on a toolkit feature\n"
+        'generate = "pkl eval -m . contract/app.pkl && sh contract/post-generate.sh"\n'
+    )
+    findings = _hook_findings(tmp_path, files)
+    assert len(findings) == 1
+    assert findings[0].suppressed
+
+
+def test_k036_hook_does_not_trip_banner_or_placeholder_rules(tmp_path: Path) -> None:
+    """Scanning the hook and pyproject.toml adds K036 only: neither file is a
+    generated artifact, so K005/K009 must not read them."""
+    files = _clean_files()
+    files["contract/post-generate.sh"] = _HOOK + "echo {app_name}\n"
+    files["pyproject.toml"] = _pyproject('"pkl eval -m . contract/app.pkl"')
+    assert _ids(_scan(tmp_path, files)) == ["K036"]
+
+
+def test_k036_rule_metadata() -> None:
+    rule = get_rule("K036")
+    assert rule.name == "PostGenerateHook"
+    # WARN until FND-6083 removes the last fleet hooks; then BLOCK.
+    assert rule.tier == EnforcementTier.WARN
+    assert rule.scope == RuleScope.APP
+    assert rule.autofixable is False
+    assert "BLOCK" in rule.rationale
+
+
+# ---------------------------------------------------------------------------
 # K008 — non-canonical toolkit source
 # ---------------------------------------------------------------------------
 
