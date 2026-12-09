@@ -450,6 +450,8 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
     # an app's contract/ and atlan.yaml, which the SDK does not have.
     # K034: main-worker keda/vpa overrides — they live in an app's contract/ and
     # atlan.yaml, which the SDK does not have.
+    # K035: the toolkit version floor — reads the app's contract/PklProject and
+    # its lock; the SDK publishes the toolkit and depends on no copy of it.
     # E020: HTTP-failure-to-empty-return — the harm (publishing a partial crawl as
     # complete) is a connector extract/publish concern; the SDK's matching sites are
     # legitimate best-effort infra (health/metric scrapes), not crawlers (BLDX-1503).
@@ -587,6 +589,7 @@ def test_catalog_app_scoped_rules_are_the_expected_set() -> None:
         "K032",
         "K033",
         "K034",
+        "K035",
         "P004",
         "P005",
         "P008",
@@ -1048,7 +1051,8 @@ def test_catalog_k_series_present() -> None:
     disabled on an app that resolves credentials), and K031 (a pinned
     ATLAN_TASK_QUEUE in the deploy env), and K032/K033 (a @task(pool=) naming a
     pool the app does not deploy, and a deployed pool no task routes to), and
-    K034 (main-worker keda/vpa overrides of the platform defaults)."""
+    K034 (main-worker keda/vpa overrides of the platform defaults), and K035
+    (the toolkit dependency resolving below the 1.0.0 floor) (FND-5567)."""
     rules = load_catalog()
     k_ids = {r.id for r in rules if r.id.startswith("K")}
     expected = {
@@ -1080,6 +1084,7 @@ def test_catalog_k_series_present() -> None:
         "K032",
         "K033",
         "K034",
+        "K035",
     }
     missing = expected - k_ids
     assert not missing, f"Missing K-series rules: {missing}"
