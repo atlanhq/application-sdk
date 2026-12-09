@@ -1459,7 +1459,11 @@ jobs:
     # true: certify now also runs on main pushes (see its `if:`), which is
     # exactly when this job can fire, so 'success' is always reachable and
     # 'skipped' no longer means "never checked".
-    if: ${{ !failure() && !cancelled() && needs.merge.result == 'success' && needs.security-scan.result == 'success' && needs.certify.result == 'success' && github.ref == 'refs/heads/main' && needs.prepare.outputs.enable_sdr == 'true' }}
+    #
+    # Reference-repo exemption (FND-6094): atlanhq/atlan-app-template (repo ID
+    # 1171587589) is a reference repo, not a deployable app, so it never
+    # deploys. See `publish` for why the repository ID, and the site list.
+    if: ${{ !failure() && !cancelled() && needs.merge.result == 'success' && needs.security-scan.result == 'success' && needs.certify.result == 'success' && github.ref == 'refs/heads/main' && needs.prepare.outputs.enable_sdr == 'true' && github.repository_id != '1171587589' }}
     runs-on: ubuntu-slim
     timeout-minutes: 5
     strategy:
@@ -1493,7 +1497,18 @@ jobs:
   publish:
     name: Publish to Marketplace
     needs: [prepare, merge, security-scan, certify]
-    if: ${{ !failure() && !cancelled() && needs.prepare.result == 'success' && needs.merge.result == 'success' && needs.security-scan.result == 'success' && needs.certify.result == 'success' && inputs.publish }}
+    # Reference-repo exemption (FND-6094): atlanhq/atlan-app-template (repo ID
+    # 1171587589) is a reference repo, not a deployable app. Its release tags,
+    # builds, certifies and scans like any app's, but publishes nothing to the
+    # marketplace: this job is skipped. Matched on the repository ID, which in
+    # a reusable workflow is always the caller's and is set by GitHub: a
+    # rename, recreate, fork or generated repo gets a new ID, and no input,
+    # variable or file lets an app opt in. The other sites, all pinned by
+    # .github/scripts/tests/test_reference_repo_exemption.py:
+    #   build-and-publish-app.yaml: app-deployment-dispatcher
+    #   tests-reusable.yaml: discover-e2e, the scorecard's two
+    #     configured-clouds steps, the e2e-verdict hold
+    if: ${{ !failure() && !cancelled() && needs.prepare.result == 'success' && needs.merge.result == 'success' && needs.security-scan.result == 'success' && needs.certify.result == 'success' && inputs.publish && github.repository_id != '1171587589' }}
     # The Twingate client needs systemd, apt and a tun device, which the
     # ubuntu-slim container runner does not provide.
     runs-on: ubuntu-latest

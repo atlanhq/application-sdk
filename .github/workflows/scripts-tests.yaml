@@ -19,9 +19,12 @@ name: CI script tests
 #   * test_module_size.py holds every test root (tests/unit, .github/scripts/tests,
 #     packages/conformance/tests) to the module line limit. It lives here, not
 #     in tests/unit, so a PR touching only one root still runs it (FND-5877).
-#     The module-size job runs it with no bump-version skip;
-#     test_this_guard_runs_on_every_pr fails if this workflow gains a filter
-#     or that job gains an `if:`.
+#   * test_no_wall_clock_asserts.py holds the same three roots to no assertion
+#     on elapsed wall-clock time. It moved here from tests/unit for the same
+#     reason (FND-6119).
+#     The test-root-guards job runs both with no bump-version skip; each
+#     module's test_this_guard_runs_on_every_pr fails if this workflow gains a
+#     filter or that job gains an `if:`.
 #
 # A filter would have to enumerate every file those guards inspect and stay in
 # sync with every call site added later — which is precisely the bookkeeping the
@@ -35,7 +38,7 @@ name: CI script tests
 # was a standalone `pull_request` workflow until then, and nothing required it
 # (FND-4245 meant to). Its check runs are named
 # "CI script tests / pytest .github/scripts/tests" and
-# "CI script tests / test module size".
+# "CI script tests / test-root guards".
 #
 # The shrink-only baselines (pyright on .github/scripts, ANN401, C901/PLR0915)
 # do not run here. Their pre-commit hooks run in the required `Pre-commit
@@ -78,14 +81,14 @@ jobs:
       - name: Run script tests
         run: uv run --frozen --extra workflows python -m pytest .github/scripts/tests -q
 
-  # The module-size guard, again, with no bump-version skip (FND-5877). The
-  # pytest job above runs it too, but skips bump-version branches, and nothing
-  # stops such a branch from touching a test root. This job costs one runner
-  # and a sub-second test, so every PR runs the guard.
-  # test_module_size.py::test_this_guard_runs_on_every_pr fails if this job
-  # gains an `if:`.
-  module-size:
-    name: test module size
+  # The guards that read every test root, again, with no bump-version skip:
+  # module size (FND-5877) and wall-clock asserts (FND-6119). The pytest job
+  # above runs them too, but skips bump-version branches, and nothing stops
+  # such a branch from touching a test root. This job costs one runner and a
+  # few seconds of tests, so every PR runs the guards. Each module's
+  # test_this_guard_runs_on_every_pr fails if this job gains an `if:`.
+  test-root-guards:
+    name: test-root guards
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
@@ -95,5 +98,5 @@ jobs:
         with:
           version: "0.13.10"
 
-      - name: Check test module sizes
-        run: uv run --frozen --extra workflows python -m pytest .github/scripts/tests/test_module_size.py -q
+      - name: Check test module sizes and wall-clock asserts
+        run: uv run --frozen --extra workflows python -m pytest .github/scripts/tests/test_module_size.py .github/scripts/tests/test_no_wall_clock_asserts.py -q

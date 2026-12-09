@@ -33,8 +33,10 @@ Inlined shell with branching cannot be regression-tested (see
 Safety contract — this can never make CI *worse* than the prior behaviour
 (tests reading the committed manifest):
 
-  * Self-skip: no ``contract/app.pkl`` (non-standard layouts) -> exit 0,
-    nothing touched.
+  * Self-skip: no Pkl contract in ``contract/`` (neither ``app.pkl`` nor
+    ``PklProject``) -> exit 0, nothing touched. A Pkl project without
+    ``app.pkl`` is reported as an error by the shared regeneration and then
+    handled like any other failed regeneration below.
   * App-level eval failure: warn and leave the committed artifacts untouched
     so tests run against the committed manifest exactly as before.
   * Drift is warn-only in app-level mode; it never fails the job.
@@ -49,16 +51,10 @@ path, which is the one that bakes the artifacts. See FND-1777.
 
 Regeneration is ``renovate_pkl_sync.regenerate_tree``, the SDK's single shared
 regeneration (FND-4736). Eval writes into a temp dir and is placed by
-``pkl_contract_layout.swap_outputs``,
-which handles both contract families: ``App.pkl`` (output keys prefixed
-``app/generated/``) and ``NativeApp.pkl`` / ``NativeAppBundle.pkl`` (unprefixed
-keys relative to the generated dir). This used to eval ``-m .`` straight into the
-working tree, which only ever placed the prefixed family — a native-family app
-scattered its artifacts across the repo root, tripped the
-"emitted no app/generated" guard, and had its committed artifacts restored, so
-tests silently ran against the committed manifest and BLDX-1493 did nothing for
-most of the fleet. Temp-dir eval also means nothing is touched until the output
-is known-good, so the clean/restore dance the in-place version needed is gone.
+``pkl_contract_layout.swap_outputs`` (``App.pkl`` output, keys prefixed
+``app/generated/``; the unprefixed output of a legacy contract is refused).
+Temp-dir eval means nothing is touched until the output is known-good, so a
+failed regeneration leaves the committed artifacts exactly as they were.
 """
 
 from __future__ import annotations
@@ -69,8 +65,8 @@ import subprocess
 import sys
 from pathlib import Path
 
-# Placement of eval output is family-dependent and shared with
-# renovate_pkl_sync.py / check_generated_freshness.py — see that module.
+# Placement of eval output is shared with renovate_pkl_sync.py /
+# check_generated_freshness.py — see that module.
 sys.path.insert(0, str(Path(__file__).parent))
 from pkl_contract_layout import (  # noqa: E402
     CALLER_NODE_PATHSPEC,
@@ -80,7 +76,7 @@ from pkl_contract_layout import (  # noqa: E402
 )
 
 # The regeneration itself is the SDK's single shared one (FND-4736).
-from renovate_pkl_sync import regenerate_tree  # noqa: E402
+from renovate_pkl_sync import eval_roots, regenerate_tree  # noqa: E402
 
 # Everything a contract can emit, relative to the repo root, as git pathspecs.
 # Mirrors the cleanup/stage list in contract-toolkit/scripts/regenerate-all.sh
@@ -92,8 +88,8 @@ OUTPUT_PATHS = [GENERATED_DIR, CALLER_NODE_PATHSPEC, *ROOT_FILES]
 
 # Toolkit properties that switch a root file's emission off. Setting one to
 # ``false`` is documented toolkit surface — ``contract-toolkit/src/App.pkl``
-# (``emitAtlanYaml``:217, ``emitAppYaml``:228), ``NativeAppBundle.pkl`` for
-# ``emitAtlanYaml``, and ``contract-toolkit/docs/reference.md`` — so a committed
+# (``emitAtlanYaml``, ``emitAppYaml``) and ``contract-toolkit/docs/reference.md``
+# — so a committed
 # copy of an opted-out file is hand-maintained, never an artifact the toolkit
 # lost. See ``opted_out_root_files``.
 ROOT_FILE_EMIT_FLAGS = {"atlan.yaml": "emitAtlanYaml", "app.yaml": "emitAppYaml"}
@@ -155,10 +151,8 @@ def opted_out_root_files(contract_dir: str, names: list[str]) -> set[str]:
     one whose output we are judging.
 
     Anything other than a clean ``false`` means "not opted out", which is the
-    conservative answer: it leaves the finding in place. That covers a contract
-    family without the property (``NativeApp.pkl`` has neither flag,
-    ``NativeAppBundle.pkl`` only ``emitAtlanYaml``), where the probe exits
-    non-zero, as well as a toolkit that removed the flag entirely. A probe can
+    conservative answer: it leaves the finding in place. That covers a
+    toolkit without the property, where the probe exits non-zero. A probe can
     therefore never manufacture a green; it can only withdraw a finding the app
     explicitly asked for."""
     opted_out = set()
@@ -290,8 +284,11 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     contract_dir = args.contract_dir
-    if not (Path(contract_dir) / "app.pkl").exists():
-        print(f"::notice::No {contract_dir}/app.pkl — skipping contract regeneration.")
+    if not eval_roots(contract_dir):
+        print(
+            f"::notice::No Pkl contract in {contract_dir}/ — skipping contract "
+            "regeneration."
+        )
         return 0
 
     sdk_mode = bool(args.sdk_toolkit_src)
@@ -335,8 +332,9 @@ def main(argv: list[str] | None = None) -> int:
         )
         return 0
     if result.status != "ok":
-        # swap_outputs warns with the specific reason (no generated artifacts in
-        # the output, or a generated dir it declined to write to).
+        # regenerate_tree / swap_outputs already reported the specific reason
+        # (no app.pkl in a Pkl project, no generated artifacts in the output,
+        # or legacy unprefixed output it declined to place).
         if sdk_mode:
             print(
                 "::error::pkl eval with the SDK PR's contract-toolkit produced "
