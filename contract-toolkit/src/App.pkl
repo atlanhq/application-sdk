@@ -2383,6 +2383,36 @@ class ExtractStep {
   errorHandling: ErrorHandlingConfig? = new ErrorHandlingConfig {
     startToCloseTimeoutSeconds = 86400
   }
+
+  /// Whether the extract node passes the setup form to the workflow in
+  /// `inputs.args`. Default `true`.
+  ///
+  /// `true` renders the usual args: `app_name`, `credential`, the SDR routing
+  /// pair (`agent_json`, `extraction_method`) and one `{{field}}` per form field
+  /// with `includeInManifest`.
+  ///
+  /// `false` renders `"args": {}`. Use it for an entrypoint whose workflow takes
+  /// no form input, such as an event- or schedule-triggered job whose form exists
+  /// only because App.pkl renders a manifest alongside a `uiConfig`. It replaces
+  /// hand-writing the extract node as an `extraNodes["extract"]` `ActivityNode`
+  /// with empty args, or a hook that blanks the args after generation.
+  ///
+  /// Only the extract node's `args` change. The node id, `activity_name`,
+  /// display name, `app_name`, `workflow_type`, `task_queue` and `error_handling`
+  /// are the same, and so are the form JSON, `_input.py` and every other node.
+  /// `app_name` is still the node's own `app_name` and `inputs.app_name`; it is
+  /// just not repeated in `args`.
+  ///
+  /// Refused at generation when the args would drop something a user or the
+  /// platform supplies:
+  /// - an event trigger with `streaming.enabled` (the streaming run reads its
+  ///   batch from the args);
+  /// - a `uiConfig` property with `includeInManifest = true` (its value would
+  ///   reach nothing). A placeholder field declares `includeInManifest = false`;
+  ///   an `AgentSelector` can't, so it can't be combined with `false`;
+  /// - `hasCredentialConfig = true` (the credential form would be collected and
+  ///   never passed).
+  formArgs: Boolean = true
 }
 
 /// Query Intelligence step — opt-in. Extends `QueryIntelligenceNode` with no
@@ -3906,12 +3936,38 @@ local workflowTypeResolved: String =
     .replaceAll(Regex("([a-z0-9])([A-Z])"), "$1-$2")
     .toLowerCase()
 
+/// Refuses `pipeline.extract.formArgs = false` where empty args would silently
+/// drop a value: a streaming trigger's batch, a form field that is meant for the
+/// manifest, or a credential form. Read from `generateExtractNode`, so it applies
+/// exactly when the built-in extract node renders.
+local _extractFormArgsCheck: Any =
+  if (pipeline.extract == null || pipeline.extract!!.formArgs) null
+  else
+    let (manifestFields = (uiConfig?.properties ?? Map()).filter((_, p) -> p.includeInManifest).keys.toList())
+    if (events.toList().any((e) -> e.triggerConfig.streaming.enabled))
+      throw("pipeline.extract.formArgs = false is set on an entrypoint with a streaming event trigger. "
+        + "The streaming run reads its batch from the extract node's args (`batch` / `batch_key`), "
+        + "so empty args would start a run that applies nothing. Keep formArgs = true, or move the "
+        + "argless job to its own entrypoint.")
+    else if (!manifestFields.isEmpty)
+      throw("pipeline.extract.formArgs = false renders the extract node with empty args, but uiConfig "
+        + "property \(manifestFields.join(", ")) has includeInManifest = true, so its value would be "
+        + "collected on the setup form and reach nothing. Set includeInManifest = false on each "
+        + "(a placeholder field that exists only so a manifest renders), or keep formArgs = true. "
+        + "An AgentSelector always reaches the manifest, so it can't be combined with formArgs = false.")
+    else if (hasCredentialConfig)
+      throw("pipeline.extract.formArgs = false renders the extract node with empty args, but "
+        + "hasCredentialConfig = true, so the credential form would be collected and never passed "
+        + "(`credential` is one of the args). Set hasCredentialConfig = false, or keep formArgs = true.")
+    else null
+
 local function generateExtractNode(): Mapping<String, Any> =
   let (step = pipeline.extract!!)
   let (_extractEhCheck = validateWorkflowNodeErrorHandling(step.errorHandling, "pipeline.extract.errorHandling"))
   let (topLevelFormFields = manifestTopLevelArgs.toMap().values.toList())
   let (_streamingEpCheck = _streamingEntrypointCheck)
   let (_isStreaming = events.toList().any((e) -> e.triggerConfig.streaming.enabled))
+  let (_formArgsCheck = _extractFormArgsCheck)
   new Mapping {
     ["activity_name"] = "execute_workflow"
     ["activity_display_name"] = step.displayName ?? "Extract \(displayName) Metadata"
@@ -3926,7 +3982,10 @@ local function generateExtractNode(): Mapping<String, Any> =
       ["app_id"] = ""
       ["argo_workflow_slug"] = ""
       ["task_queue"] = "\(taskQueuePrefix)-{deployment_name}"
-      ["args"] = new Mapping {
+      // `formArgs = false`: the workflow takes no form input, so no args at all.
+      // `_extractFormArgsCheck` (above) has refused every contract where that
+      // would drop a value a user or the platform supplies.
+      ["args"] = if (!step.formArgs) new Mapping {} else new Mapping {
         // The streaming run carries its batch in these args; nothing else does.
         // Without this the streaming workflow starts with no events to apply.
         // Reserved while streaming, like app_name/agent_json/extraction_method above:

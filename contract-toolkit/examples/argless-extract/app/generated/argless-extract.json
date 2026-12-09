@@ -1,0 +1,32 @@
+{
+  "id": "argless-extract",
+  "name": "Argless Extract",
+  "logo": "https://assets.atlan.com/assets/snowflake.svg",
+  "config": {
+    "properties": {
+      "placeholder": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "input",
+          "label": "Placeholder",
+          "hidden": true,
+          "help": "",
+          "placeholder": "",
+          "grid": 8
+        },
+        "default": ""
+      }
+    },
+    "steps": [
+      {
+        "title": "Configuration",
+        "description": "Event-triggered; there is nothing to configure.",
+        "id": "configuration",
+        "properties": [
+          "placeholder"
+        ]
+      }
+    ]
+  }
+}

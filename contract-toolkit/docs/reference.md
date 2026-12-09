@@ -792,7 +792,7 @@ The typed `pipeline` block replaces per-flag properties. Each step is nullable t
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `pipeline.extract` | ExtractStep? | `new ExtractStep {}` | Extract node. `name` and `displayName` overridable. Null to omit (rare). |
+| `pipeline.extract` | ExtractStep? | `new ExtractStep {}` | Extract node. `name` and `displayName` overridable; `formArgs = false` renders empty args for a job that takes no form input. Null to omit (rare). |
 | `pipeline.parseQueries` | ParseQueriesStep? | null | Query Intelligence node (default-off). |
 | `pipeline.popularity` | PopularityStep? | null | Popularity node (default-off). |
 | `pipeline.lineage` | LineageStep? | null | Lineage app node (default-off). |
@@ -803,6 +803,32 @@ The typed `pipeline` block replaces per-flag properties. Each step is nullable t
 
 **Pipeline step classes:**
 
+**`ExtractStep.formArgs`** (default `true`) controls whether the built-in extract node passes the setup form to the workflow in `inputs.args`. With `true` the args are the usual set: `app_name`, `credential`, the SDR routing pair (`agent_json`, `extraction_method`) and one `{{field}}` per `uiConfig` property with `includeInManifest`.
+
+Set `formArgs = false` for an entrypoint whose workflow takes no form input, such as an event- or schedule-triggered job whose form exists only because App.pkl renders a manifest alongside a `uiConfig`. The node then renders `"args": {}`. This replaces hand-writing the extract node as an `extraNodes["extract"]` `ActivityNode` with empty args, or a `post-generate.sh` step that blanks the args.
+
+```pkl
+pipeline {
+  extract { formArgs = false }
+  publish = null
+}
+uiConfig = new UIConfig {
+  tasks { ["Configuration"] { inputs {
+    ["placeholder"] = new TextInput { hide = true; defaultValue = ""; includeInManifest = false }
+  } } }
+}
+```
+
+- **What changes:** only the extract node's `args`, in `manifest.json`.
+- **What doesn't change:** the node id (`extract`), `activity_name`, display name, `app_name` and `inputs.app_name`, `workflow_type`, `task_queue` and `error_handling`; the workflow config JSON, `_input.py`, the e2e files and every other node. `app_name` is no longer repeated inside `args`; the node's own `app_name` still carries the log identity.
+- **Refused at generation** (each would drop a value silently):
+  - an event trigger with `streaming.enabled`, because the streaming run reads its batch from the args;
+  - a `uiConfig` property with `includeInManifest = true`, because its value would be collected and passed nowhere. A placeholder field sets `includeInManifest = false`. An `AgentSelector` always reaches the manifest, so it can't be combined with `formArgs = false`;
+  - `hasCredentialConfig = true`, because `credential` is one of the dropped args.
+- **Caveat:** an `extraNodes` node that copies extract's args (for example an `ExtractCloneNode`, where available) inherits the empty args.
+
+See [`examples/argless-extract/`](../examples/argless-extract/).
+
 ```pkl
 class ExtractStep {
   name: String = "extract"               // override for non-extract apps (e.g. "apply")
@@ -810,6 +836,7 @@ class ExtractStep {
   errorHandling: ErrorHandlingConfig? = new ErrorHandlingConfig {
     startToCloseTimeoutSeconds = 86400   // 1-day default (base DAGNode default)
   }
+  formArgs: Boolean = true               // false: "args": {} (no form input)
 }
 
 class ParseQueriesStep {                 // wraps QueryIntelligenceNode
