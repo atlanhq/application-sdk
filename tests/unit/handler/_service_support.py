@@ -248,9 +248,13 @@ class _BetaOutput(Output, allow_unbounded_fields=True):  # type: ignore[call-arg
 # ---------------------------------------------------------------------------
 
 
-def _make_client(handler: Handler | None = None) -> TestClient:
+def _make_client(
+    handler: Handler | None = None, *, serve_workflow_start: bool = False
+) -> TestClient:
     handler = handler or _TestHandler()
-    app = create_app_handler_service(handler, app_name="test-app")
+    app = create_app_handler_service(
+        handler, app_name="test-app", serve_workflow_start=serve_workflow_start
+    )
     return TestClient(app)
 
 

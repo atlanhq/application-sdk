@@ -377,6 +377,7 @@ async def trivial_workflow_app(temporal_client, task_queue, reregister_app):
         app_class=TrivialApp,
         temporal_host="localhost:7233",
         task_queue=task_queue,
+        serve_workflow_start=True,
     )
     # Inject the already-connected client to avoid a second connection
     svc._service_state(app).temporal_client = temporal_client
@@ -408,6 +409,7 @@ async def long_running_workflow_app(temporal_client, task_queue, reregister_app)
         app_class=LongRunningApp,
         temporal_host="localhost:7233",
         task_queue=task_queue,
+        serve_workflow_start=True,
     )
     svc._service_state(app).temporal_client = temporal_client
 
@@ -511,6 +513,7 @@ async def credential_wf_client(temporal_client, task_queue, reregister_app):
         app_class=CredentialAwareApp,
         temporal_host="localhost:7233",
         task_queue=task_queue,
+        serve_workflow_start=True,
     )
     svc._service_state(app).temporal_client = temporal_client
 
@@ -641,6 +644,7 @@ async def multi_route_wf_client(temporal_client, task_queue, reregister_app):
         app_class=MultiRouteApp,
         temporal_host="localhost:7233",
         task_queue=task_queue,
+        serve_workflow_start=True,
     )
     svc._service_state(app).temporal_client = temporal_client
 

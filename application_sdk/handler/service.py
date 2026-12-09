@@ -8,7 +8,8 @@ Routes:
     POST /workflows/v1/check - Run preflight checks (optionally only some ``tiers``)
     POST /workflows/v1/warmup - Probe the source's compute once (stateless)
     POST /workflows/v1/metadata - Fetch metadata
-    POST /workflows/v1/start - Start workflow execution
+    POST /workflows/v1/start - Start workflow execution (only with
+        ``serve_workflow_start=True``: combined mode, never handler mode)
     POST /workflows/v1/stop/{workflow_id}/{run_id:path} - Stop workflow
     GET  /workflows/v1/result/{workflow_id} - Get workflow result
     GET  /workflows/v1/status/{workflow_id}/{run_id:path} - Get workflow status
@@ -1193,6 +1194,7 @@ def _register_worker_routes(
     event_triggers: list[EventTriggerConfig],
     subscriptions: list[SubscriptionConfig],
     normalize: _RequestNormalizer,
+    serve_workflow_start: bool,
 ) -> None:
     """Register the workflow, config/file, event, metadata and dev routes on *app*.
 
@@ -1209,6 +1211,7 @@ def _register_worker_routes(
             temporal_client=temporal_client,
             normalize=normalize,
         ),
+        include_start=serve_workflow_start,
     )
     register_object_routes(app, _worker_object_routes_source(state))
     register_event_routes(
@@ -1281,6 +1284,7 @@ def create_app_handler_service(
     prometheus_bind_address: str = "",
     workflow_max_timeout_hours: int | None = None,
     worker_health: WorkerHealthServer | None = None,
+    serve_workflow_start: bool = False,
 ) -> FastAPI:
     """Create a FastAPI app for a single handler.
 
@@ -1324,6 +1328,11 @@ def create_app_handler_service(
             readiness (:meth:`WorkerHealthServer.check_ready`, 503 when not
             ready), so both ports give one answer about the pod. ``None`` (the
             default, handler-only mode) keeps the static ``{"status": "ok"}``.
+        serve_workflow_start: Register ``POST /workflows/v1/start``. Off by
+            default: the route is unauthenticated, and production starts runs
+            through Automation Engine, which submits to Temporal by task queue.
+            ``application_sdk.main`` turns it on in combined mode only (local
+            dev and tests), so a handler-mode service answers 404 for it.
 
     Returns:
         Configured FastAPI application.
@@ -1501,6 +1510,7 @@ def create_app_handler_service(
         event_triggers=list(event_triggers or []),
         subscriptions=list(subscriptions or []),
         normalize=normalize,
+        serve_workflow_start=serve_workflow_start,
     )
 
     # ------------------------------------------------------------------
