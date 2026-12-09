@@ -1,0 +1,111 @@
+/// Credential-extra-group example: the shared `extra` group of a credential
+/// form, with its group knobs, plus a primary credential config without the
+/// hidden identity properties.
+///
+/// - `credentialSharedExtraFields` renders the shared `extra` group: a network
+///   mode select, a tenant id and a private-link list.
+/// - `credentialSharedExtraRules` makes `private_link` required only in
+///   private-link mode (`extra.anyOf`), so the form doesn't demand it on a
+///   public endpoint.
+/// - `credentialSharedExtraLabel` / `Header` / `NestedValue` set the group's
+///   `ui` label, drop its default "Advanced" header and add `nestedValue`.
+/// - `credentialIdentityProperties = false` leaves out the hidden `name` /
+///   `connector` / `connectorType` properties, for a legacy form that never had
+///   them.
+///
+/// Only `app/generated/atlan-connectors-credential-extra-group.json` reflects
+/// these knobs; `_input.py` and the e2e credential models are what the same
+/// fields render without them.
+amends "../../src/App.pkl"
+
+import "../../src/Connectors.pkl"
+
+name = "credential-extra-group"
+displayName = "Credential Extra Group Example"
+icon = "https://assets.atlan.com/assets/fullscreen-exit.svg"
+connector = Connectors.API
+
+credentialIdentityProperties = false
+
+credentialSharedExtraFields {
+  new FieldSpec {
+    name = "network_config"
+    displayName = "Network configuration"
+    fieldType = "select"
+    options { "public_endpoint"; "private_link" }
+    optionLabels {
+      ["public_endpoint"] = "Public Endpoint"
+      ["private_link"] = "Private Link"
+    }
+    defaultValue = "public_endpoint"
+    required = true
+    width = 4
+  }
+  new FieldSpec {
+    name = "tenant_id"
+    displayName = "Tenant ID"
+    required = true
+    width = 4
+  }
+  new FieldSpec {
+    name = "private_link"
+    displayName = "Private Link(s)"
+    helpText = "Private link list (comma separated)."
+    // Not required on its own: the private-link rule below requires it only
+    // in private-link mode.
+    required = false
+    width = 8
+  }
+}
+
+credentialSharedExtraLabel = "Service Principal"
+credentialSharedExtraHeader = null
+credentialSharedExtraNestedValue = false
+// One rule per network mode: the private link is required only in
+// private-link mode.
+credentialSharedExtraRules {
+  new UIRule {
+    whenInputs { ["network_config"] = "public_endpoint" }
+    required { "tenant_id" }
+  }
+  new UIRule {
+    whenInputs { ["network_config"] = "private_link" }
+    required { "tenant_id"; "private_link" }
+  }
+}
+
+credentialAuthOptions {
+  ["service_principal"] = new AuthOption {
+    label = "Service Principal"
+    fields {
+      new FieldSpec { name = "username"; displayName = "Client ID"; required = true; width = 4 }
+      new FieldSpec {
+        name = "password"
+        displayName = "Client Secret"
+        sensitive = true
+        required = true
+        width = 4
+      }
+    }
+  }
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Credentials"] {
+      inputs {
+        ["credential-guid"] = new CredentialInput {
+          title = "Credential"
+          credType = "atlan-connectors-credential-extra-group"
+        }
+      }
+    }
+    ["Configuration"] {
+      inputs {
+        ["connection"] = new ConnectionCreator {
+          placeholderText = "Connection Name"
+        }
+      }
+    }
+  }
+}

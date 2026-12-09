@@ -1,0 +1,11 @@
+{
+  "id": "atlan-tile",
+  "name": "Tile",
+  "logo": "https://assets.atlan.com/assets/download.svg",
+  "config": {
+    "properties": {
+      "notice": {"type": "string", "ui": {"widget": "banner", "label": "Hand-maintained setup form"}}
+    },
+    "steps": [{"id": "setup", "title": "Setup", "properties": ["notice"]}]
+  }
+}

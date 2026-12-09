@@ -1,0 +1,5 @@
+{
+  "className": "org.postgresql.Driver",
+  "url": "jdbc:postgresql://{{ host }}:{{ port | int }}/{{ extra.database }}",
+  "driverProperties": {"user": "{{ username }}", "password": {{ password | tojson }}}
+}
