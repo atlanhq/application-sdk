@@ -116,6 +116,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/publish-controls/`](examples/publish-controls/) — publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
+- [`examples/legacy-form-keys/`](examples/legacy-form-keys/) — legacy configmap parity without a post-generate hook: `FieldSpec.byocDisabledAtRoot`, a hidden single-mode `extraction-method` radio via `hiddenExtractionMethod`, and `anyOf: []` via `UIConfig.emitEmptyAnyOf`.
 - [`examples/agent-e2e/`](examples/agent-e2e/) — agent/SDR e2e codegen: `_e2e_credential.py` emits both `<Name>CredentialBody` (direct) and `<Name>AgentCredentialBody` (lightweight), plus an `extraction-method` ConditionalInput whose `overrideEnum` widens the substitutions `Literal` to `["direct", "agent"]`.
 - [`examples/scheduled/`](examples/scheduled/) — cron background job via `schedules`; renders `triggers.schedules` into `manifest.json` (multiple schedules, non-UTC timezone, a `PAUSED` one). See [Schedules](docs/reference.md#schedules-background-jobs).
 - [`examples/streaming/`](examples/streaming/) — streaming dispatch via `streaming.enabled`: AE starts one short run per Kafka micro-batch and hands it the batch (the generated input model reads it from `batch_key`), instead of a per-batch run that reads the Iceberg events table. Two streaming triggers and `streamingWorkflowType` on the entrypoint. Its own app because a streaming entrypoint cannot also carry schedules or batch triggers — one extract node cannot serve both shells. See [Streaming Dispatch](docs/reference.md#streaming-dispatch-on-event-triggers).
@@ -134,6 +135,8 @@ Three-line SDR CI shim (`app_name`, `app_image`, `app_port`). Derived entirely f
 ### Workflow Config (`app/generated/{name}.json`)
 
 UI form schema fetched by the frontend during "Setup Workflow". Contains `properties` (form fields with widget types), `steps` (wizard progression), and `anyOf` (conditional visibility rules).
+
+Legacy configmap parity, all off by default: `hiddenExtractionMethod` adds a hidden single-option `extraction-method` radio (workflow config only; the manifest and `_input.py` do not change), `UIConfig.emitEmptyAnyOf` renders `anyOf: []` when there are no rules, and `FieldSpec.byocDisabledAtRoot` renders a credential field's `BYOCdisabled` at the property root, after `ui`. See [docs/reference.md](docs/reference.md#legacy-workflow-and-credential-form-keys) and [`examples/legacy-form-keys/`](examples/legacy-form-keys/).
 
 ### Credential Config (`app/generated/atlan-connectors-{name}.json`)
 

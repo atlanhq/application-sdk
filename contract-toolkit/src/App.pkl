@@ -517,6 +517,58 @@ workflowConfigName: String = name
 /// Required for single-entrypoint apps (when `entrypoints` is empty).
 uiConfig: Widgets.UIConfig?
 
+/// A hidden, single-option `extraction-method` radio in the workflow config.
+///
+/// Some legacy workflow configmaps carry `extraction-method` even for a
+/// connector that runs in one mode, so the form always posts the mode. Set
+/// this to render that radio:
+///
+/// ```pkl
+/// hiddenExtractionMethod {
+///   task = "Credential"
+///   help = "Method for extracting metadata from the source"
+/// }
+/// ```
+///
+/// Default `null`: nothing is rendered. Set, the workflow config gains
+///
+/// ```json
+/// "extraction-method": {
+///   "type": "string", "enum": ["direct"], "default": "direct", "required": true,
+///   "ui": { "widget": "radio", "hidden": true, "label": "Extraction Method", "help": "..." }
+/// }
+/// ```
+///
+/// after every `uiConfig` property, and `"extraction-method"` is listed first
+/// in `task`'s step. Nothing else changes: it is not a `uiConfig` property, so
+/// the manifest still passes `extraction_method` from `{{extraction-method}}`
+/// as it does for any app that does not model the field, `_input.py` gains no
+/// field (the SDK base class declares `extraction_method`), and the e2e codegen
+/// is unchanged.
+///
+/// For a connector with more than one mode, model `extraction-method` in
+/// `uiConfig` instead (a `Radio` or an apitree-style `ConditionalInput`).
+///
+/// Refused when there is no `uiConfig` (including on a bundle root: set it on
+/// each entrypoint's `contract`), when `uiConfig` already declares
+/// `extraction-method`, or when `task` is not a `uiConfig.tasks` key.
+hiddenExtractionMethod: HiddenExtractionMethod?
+
+/// See `hiddenExtractionMethod`.
+class HiddenExtractionMethod {
+  /// The one mode the connector runs in: the radio's only option and its default.
+  mode: "direct"|"agent" = "direct"
+
+  /// The `uiConfig.tasks` key whose step lists the radio first.
+  task: String
+
+  /// `ui.label`.
+  label: String = "Extraction Method"
+
+  /// `ui.help`.
+  help: String = ""
+}
+
 /// Typed inputs that have no setup-form widget. System apps only (`type = "system"`).
 ///
 /// A system app is started by other apps' DAG nodes, so its inputs are the
@@ -976,6 +1028,15 @@ class FieldSpec {
   validationRules: Listing<Dynamic>?
 
   byocDisabled: Boolean?
+
+  /// `BYOCdisabled` at the property root, after `ui`.
+  ///
+  /// `byocDisabled` renders `ui.BYOCdisabled`; this renders the same key one
+  /// level up, where some legacy credential configmaps carry it. The two are
+  /// independent: set both to emit both. Unset (the default) emits nothing at
+  /// the root, so the field renders exactly as before. Only the credential
+  /// config changes; `_input.py` and the e2e credential codegen do not.
+  byocDisabledAtRoot: Boolean?
 }
 
 /// A credential field whose visibility/label/placeholder is driven by a compound boolean filter.
@@ -2707,6 +2768,8 @@ local function renderField(f: FieldSpec): Mapping<String, Any> = new Mapping {
       }
     }
   }
+
+  when (f.byocDisabledAtRoot != null) { ["BYOCdisabled"] = f.byocDisabledAtRoot }
 }
 
 local function renderConditionalField(cf: ConditionalFieldSpec): Mapping<String, Any> = new Mapping {
@@ -4021,12 +4084,66 @@ local connectorInjectedUiConfig: Widgets.UIConfig? =
     }
   }
 
+/// Refusals for `hiddenExtractionMethod`; forced from `output`, because a
+/// contract with no `uiConfig` never renders the workflow config.
+local _hiddenExtractionMethodCheck: Any =
+  if (hiddenExtractionMethod == null) null
+  else if (uiConfig == null)
+    throw("hiddenExtractionMethod is set on a contract with no uiConfig, so there is no workflow config to "
+      + "render it into. On a multi-entrypoint bundle, set it on the `contract` of each entrypoint whose form needs it.")
+  else if (uiConfig!!.properties.containsKey("extraction-method"))
+    throw("hiddenExtractionMethod is set, but uiConfig already declares `extraction-method`. Use one or the "
+      + "other: remove the uiConfig property, or unset hiddenExtractionMethod.")
+  else if (!uiConfig!!.tasks.containsKey(hiddenExtractionMethod!!.task))
+    throw("hiddenExtractionMethod.task = \"\(hiddenExtractionMethod!!.task)\" is not a uiConfig.tasks key. "
+      + "Use one of: \(uiConfig!!.tasks.keys.toList().join(", ")).")
+  else null
+
+/// The workflow config's `config`. The `UIConfig` itself unless
+/// `hiddenExtractionMethod` is set; then the same keys, in the same order, with
+/// the radio appended to `properties` and listed first in its task's step.
+local workflowConfigBody: Any =
+  if (hiddenExtractionMethod == null) connectorInjectedUiConfig
+  else
+    let (cfg = connectorInjectedUiConfig!!)
+    let (h = hiddenExtractionMethod!!)
+    new Mapping {
+      ["properties"] = new Mapping {
+        for (k, v in cfg.properties) { [k] = v }
+        ["extraction-method"] = new Mapping {
+          ["type"] = "string"
+          ["enum"] = List(h.mode)
+          ["default"] = h.mode
+          ["required"] = true
+          ["ui"] = new Mapping {
+            ["widget"] = "radio"
+            ["hidden"] = true
+            ["label"] = h.label
+            ["help"] = h.help
+          }
+        }
+      }
+      when (cfg.anyOf != null) { ["anyOf"] = cfg.anyOf }
+      ["steps"] = new Listing {
+        for (key, task in cfg.tasks) {
+          let (step = Widgets.resolveStep(key, task))
+            if (key != h.task) step
+            else new Mapping {
+              ["title"] = step.title
+              ["description"] = step.description
+              ["id"] = step.id
+              ["properties"] = List("extraction-method") + step.properties
+            }
+        }
+      }
+    }
+
 local workflowConfigOutput: FileOutput = new FileOutput {
   value = new Mapping {
     ["id"] = workflowConfigName
     ["name"] = displayName
     ["logo"] = logo
-    ["config"] = connectorInjectedUiConfig
+    ["config"] = workflowConfigBody
   }
   renderer = new JsonRenderer {}
 }
@@ -5975,6 +6092,7 @@ output =
   let (_treeSelectionCheck = _treeSelectionWidgetCheck)
   let (_stringMapCheck = _stringMapWidgetCheck)
   let (_treeFilterCheck = _treeFilterModeCheck)
+  let (_hiddenExtractionMethodOutputCheck = _hiddenExtractionMethodCheck)
   let (_e2eCredOutput = generateE2ECredentialPy())
   let (_e2eSubsOutput = generateE2ESubstitutionsPy())
   new ModuleOutput {

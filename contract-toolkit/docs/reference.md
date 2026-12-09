@@ -902,7 +902,75 @@ The auth-type radio's `ui.hidden` is auto-derived from `credentialAuthOptions.le
 | Property | Type | Description |
 |---|---|---|
 | `uiConfig` | UIConfig | Setup form definition with tasks, rules. |
+| `hiddenExtractionMethod` | HiddenExtractionMethod? | A hidden single-option `extraction-method` radio in the workflow config only; see [Legacy workflow and credential form keys](#legacy-workflow-and-credential-form-keys). |
 | `inputs` | Mapping<FieldName, InputField> | Typed inputs with no setup-form widget. System apps only; see [System App Inputs](#system-app-inputs). |
+
+#### Legacy workflow and credential form keys
+
+Three knobs reproduce keys a legacy marketplace configmap carries. All three
+are off by default, so contracts that do not set them generate byte-identical
+output. See [`examples/legacy-form-keys/`](../examples/legacy-form-keys/).
+
+| Knob | Default | Generated output when set | Unchanged |
+|---|---|---|---|
+| `FieldSpec.byocDisabledAtRoot: Boolean?` | unset: nothing at the root | `"BYOCdisabled": <value>` at the credential property's root, after `ui` | `ui.BYOCdisabled` (still from `byocDisabled`; set both to emit both), `_input.py`, e2e credential codegen |
+| `hiddenExtractionMethod: HiddenExtractionMethod?` | `null`: nothing | the radio below, appended after every `uiConfig` property, and `"extraction-method"` listed first in `task`'s step | manifest, `_input.py`, e2e codegen, credential config |
+| `UIConfig.emitEmptyAnyOf: Boolean` | `false`: no `anyOf` key when `rules` is empty | `"anyOf": []`, between `properties` and `steps` | everything else; no effect when `rules` is non-empty |
+
+```pkl
+credentialCommonFields {
+  new FieldSpec { name = "port"; fieldType = "number"; byocDisabled = true; byocDisabledAtRoot = true }
+}
+
+uiConfig {
+  tasks { ["Credential"] { inputs { ["credential-guid"] = new CredentialInput { credType = "atlan-connectors-x" } } } }
+  emitEmptyAnyOf = true
+}
+
+hiddenExtractionMethod {
+  task = "Credential"                 // the uiConfig.tasks key whose step lists the radio first
+  help = "Method for extracting metadata from the source"
+  // mode = "direct" (default) | "agent"; label = "Extraction Method" (default)
+}
+```
+
+`hiddenExtractionMethod` renders:
+
+```json
+"extraction-method": {
+  "type": "string",
+  "enum": ["direct"],
+  "default": "direct",
+  "required": true,
+  "ui": { "widget": "radio", "hidden": true, "label": "Extraction Method", "help": "..." }
+}
+```
+
+Use it for a connector that runs in one mode but whose legacy form still
+posts `extraction-method`. It is deliberately not a `uiConfig` property:
+
+- A modelled `extraction-method` makes the extract node pass the arg from the
+  form-field loop instead of the fallback slot, which moves it in
+  `manifest.json`.
+- It would also add a form field to the e2e substitutions.
+
+With `hiddenExtractionMethod`, the manifest still carries
+`"extraction_method": "{{extraction-method}}"` exactly as for any app that does
+not model the field. That template now resolves to the radio's value. For a
+connector with more than one mode, model `extraction-method` in `uiConfig`
+instead, as a `Radio` or an apitree-style `ConditionalInput` (see
+[`examples/agent-e2e/`](../examples/agent-e2e/)).
+
+Refused at generation:
+
+- with no `uiConfig`, including on a bundle root (set it on each entrypoint's
+  `contract`);
+- when `uiConfig` already declares `extraction-method`;
+- when `task` is not a `uiConfig.tasks` key. The error lists the keys.
+
+`emitEmptyAnyOf` pairs with removing `rules` when the legacy configmap had an
+empty `anyOf`. For example, a `whenInputs { ["extraction-method"] = "direct" }`
+rule that a post-generate hook used to overwrite with `[]`.
 
 ### Deploy Configuration
 
@@ -1466,6 +1534,7 @@ class FieldSpec {
   message: String?                       // Inline validation message below field
   validationRules: Listing<Dynamic>?     // Validation rules (e.g., required, min, max)
   byocDisabled: Boolean?                 // Emit BYOCdisabled for frontend credential UIs
+  byocDisabledAtRoot: Boolean?           // Emit BYOCdisabled at the property root, after ui (legacy shape)
   includeUiWidget: Boolean = true
   includeUiLabel: Boolean = true
   includeUiHidden: Boolean = true
@@ -1922,6 +1991,7 @@ class UIConfig {
   hidden tasks: Mapping<String, UIStep>           // Wizard steps
   fixed properties: Map<String, UIElement>         // (Generated) all fields flattened
   hidden rules: Listing<UIRule> = []               // Conditional visibility
+  hidden emitEmptyAnyOf: Boolean = false           // Emit anyOf: [] when rules is empty
   fixed anyOf: List<UIRule>?                       // (Generated) rules as list
   fixed steps: List<UIStep>                        // (Generated) steps from tasks
 }
