@@ -1,0 +1,43 @@
+/// Own-extract-node example — a bundle entrypoint that declares its extract node
+/// in `extraNodes` instead of through `pipeline.extract`.
+///
+/// `crawler` uses the built-in extract and publish steps. `sync` is event-triggered:
+/// it sets `pipeline { extract = null; publish = null }` and declares
+/// `extraNodes["extract"]` as an `ActivityNode` that calls `execute_workflow` with
+/// empty args. Its generated `_e2e_base.py` still requires the extract node to
+/// succeed: `required_dag_nodes = ("extract",)`, the same as the crawler's built-in
+/// extract, not `()`.
+///
+/// Generated layout:
+///   atlan.yaml, app.yaml
+///   app/generated/crawler/{own-extract-crawler.json, manifest.json, _input.py, _e2e_base.py, ...}
+///   app/generated/sync/{own-extract-sync.json, manifest.json, _input.py, _e2e_base.py, ...}
+amends "../../src/App.pkl"
+
+import "crawler.pkl" as Crawler
+import "sync.pkl" as Sync
+
+name = "own-extract"
+displayName = "Own Extract Node Example"
+icon = "https://assets.atlan.com/assets/snowflake.svg"
+hasCredentialConfig = false
+
+argoPackageNames { "@atlan/own-extract" }
+
+entrypoints {
+  new Entrypoint {
+    name = "crawler"
+    displayName = "Crawler"
+    source = "snowflake"
+    sourceCategory = "database"
+    contract = Crawler
+  }
+  new Entrypoint {
+    name = "sync"
+    displayName = "Event Sync"
+    source = "snowflake"
+    sourceCategory = "database"
+    marketplaceCard = false
+    contract = Sync
+  }
+}

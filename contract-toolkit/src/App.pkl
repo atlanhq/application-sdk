@@ -4685,9 +4685,19 @@ local function epProducesLineage(c: Typed): Boolean =
 // are legitimately Skipped by AE, and the harness's skip-tolerant gate is built
 // for exactly that. This reproduces the SDK's own ("extract", "publish") default
 // on a full crawler pipeline, and narrows it to ("extract",) on a miner.
+//
+// `extract` counts whether the built-in step renders it or the contract declares
+// it itself in `extraNodes["extract"]` (with `pipeline.extract = null`), which is
+// the documented way to hand-write the extract node. Reading only
+// `pipeline.extract` rendered `required_dag_nodes = ()` for those entrypoints, so
+// the suite asserted no node succeeded at all. Mirrors `epPublishes`, which
+// already counts an `extraNodes["publish"]` override.
+local function epRunsExtract(c: Typed): Boolean =
+  c.pipeline.extract != null || c.extraNodes.toMap().containsKey("extract")
+
 local function epRequiredDagNodes(c: Typed): String =
   let (parts = (new Listing {
-    when (c.pipeline.extract != null) { "\"extract\"" }
+    when (epRunsExtract(c)) { "\"extract\"" }
     when (epPublishes(c)) { "\"publish\"" }
   }).toList())
   // A 1-tuple needs its trailing comma or Python reads it as a parenthesised string.
