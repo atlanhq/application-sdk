@@ -4,7 +4,8 @@
 ///
 /// - Bundle root `extraFiles`: a hand-written credential form (the `extract`
 ///   contract sets `hasCredentialConfig = false`, so the toolkit generates none
-///   and nothing collides), and the `__init__.py` a bundle does not generate.
+///   and nothing collides). The bundle's `app/generated/__init__.py` needs no
+///   entry: the toolkit emits it because an entrypoint has a `contract`.
 /// - The `extract` entrypoint's contract sets its own `extraFiles`; like every
 ///   file that contract generates, it lands in `app/generated/extract/`.
 /// - The `tile` entrypoint has no `contract`: its setup form, credential config
@@ -15,7 +16,7 @@
 /// refused; see tests/extra_files_test.pkl.
 ///
 /// Generated layout:
-///   app/generated/__init__.py                              ← root extraFiles ("")
+///   app/generated/__init__.py                              ← generated (bundle root)
 ///   app/generated/atlan-connectors-extra-files.json        ← root extraFiles (verbatim)
 ///   app/generated/extract/{extract.json,manifest.json,...} ← generated
 ///   app/generated/extract/queries/tables.sql               ← contract extraFiles
@@ -31,7 +32,6 @@ hasCredentialConfig = false
 
 extraFiles {
   ["atlan-connectors-extra-files.json"] = read("forms/atlan-connectors-extra-files.json")
-  ["__init__.py"] = ""
 }
 
 entrypoints {

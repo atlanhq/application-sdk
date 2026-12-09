@@ -1268,6 +1268,36 @@ A scalar that reaches step 4 fails at `pkl eval`. It has no natural empty value,
 - A field name or `className` that is a Python keyword (`class`, `lambda`, `None`, ...).
 - A `JsonObjectField`, at any depth. Declare the shape with an `ObjectField`, or a `MapField` of a known value type.
 
+### emitInputContract
+
+`emitInputContract: Boolean = true`. Whether to write `app/generated/_input.py`,
+the typed input model.
+
+Set `false` for an entrypoint with no input model to generate: one whose form
+posts no arguments (an event- or schedule-triggered job), or an app that keeps
+its own hand-written input model and would otherwise delete the generated file
+after every generation. In a bundle, set it on the entrypoint's `contract`; only
+that entrypoint's `app/generated/<entrypoint>/_input.py` is skipped.
+
+**What changes:** `_input.py` is not written.
+
+**What does not:** `app/generated/__init__.py` (a bundle entrypoint's
+`app/generated/<entrypoint>/__init__.py`) is still emitted, so the generated tree
+stays a package. The workflow config, credential config, `manifest.json` and the
+e2e files are unchanged.
+
+**Caveats:** without the file the SDK serves no generated input contract for the
+entrypoint: its input-contract route falls back to the app's own types, or 404s.
+Conformance's missing-artifact check (K004, a warning) still expects `_input.py`;
+suppress it with a reason.
+
+**Refused at `pkl eval`:**
+
+- `emitInputContract = false` with non-empty `inputs`: they render only into `_input.py`, so they would be dropped.
+- `emitInputContract = false` on a multi-entrypoint bundle root, which renders no `_input.py` of its own. Set it on each entrypoint's `contract`.
+
+See [`examples/own-input-model/`](../examples/own-input-model/).
+
 ### System App Input Contract
 
 A system app has no manifest of its own: each caller declares the app's DAG node. Hand-written node classes such as `PopularityNode` restate the app's args and drift from them. A system app with `inputs` therefore also renders `contract/generated/input.pkl`: the node class callers add to their `extraNodes`, with one typed property per input.
@@ -1364,7 +1394,7 @@ Set `entrypoints` to serve multiple marketplace tiles from one deployment. Per-e
 | `marketplaceCard` | Boolean | `true` (`false` when `type = "system"`) | Whether the tile is shown; never changes `package_id`. Single-entrypoint: the implicit entrypoint's `marketplace_card`. Multi-entrypoint: the default for every `Entrypoint.marketplaceCard` left unset. See [Marketplace Tiles](#marketplace-tiles). |
 | `packageId` | String? | `"@atlan/{name}"` (null for a multi-entrypoint or system app) | Single-entrypoint apps only: the tile's stable ID, rendered as `package_id`; never changes visibility. Set it to keep a legacy package ID; `null` renders none. Refused on a multi-entrypoint app (use `Entrypoint.packageId`) and on a system app. See [Marketplace Tiles](#marketplace-tiles). |
 | `emitAtlanYaml` | Boolean | `true` | Emit `atlan.yaml`. |
-| `emitGeneratedArtifacts` | Boolean | `true` | Re-export entrypoint contract files. |
+| `emitGeneratedArtifacts` | Boolean | `true` | Re-export entrypoint contract files. When any entrypoint has a `contract`, also emit an empty `app/generated/__init__.py`, the package marker a single-entrypoint app gets, so `app.generated` is a regular package above the per-entrypoint packages. |
 | `extraFiles` | Mapping<String, String\|Resource> | `{}` | Files written verbatim under `app/generated/`. See [Verbatim Files](#verbatim-files-extrafiles). |
 
 **Entrypoint class:**
@@ -1391,6 +1421,7 @@ Bundle output layout:
 atlan.yaml                              # bundle-level (entrypoints listed)
 app.yaml
 app/generated/
+├── __init__.py                         # package marker (empty), as in single-entrypoint mode
 ├── atlan-connectors-{shared}.json      # hoisted from entrypoints, deduped by filename
 ├── {entrypoint1}/
 │   ├── __init__.py
@@ -1460,8 +1491,10 @@ extraFiles {
   toolkit generates none;
 - a hand-maintained tile, an entrypoint with no `contract`, whose setup form,
   credential config and manifest are files under `contract/`;
-- a bundle's `app/generated/__init__.py` (`["__init__.py"] = ""`), which bundle
-  mode does not generate.
+- the `app/generated/__init__.py` of a bundle whose entrypoints have no
+  `contract` (`["__init__.py"] = ""`). When any entrypoint has a `contract`, the
+  toolkit emits it (see `emitGeneratedArtifacts`) and declaring it is refused as a
+  collision.
 
 **Add-only.** It cannot replace or delete a file the toolkit generates.
 
@@ -1512,7 +1545,7 @@ subdirectory (`queries/tables.sql`, `data/x.json`).
 |---|---|
 | `cp contract/atlan-connectors-x.json app/generated/` | `extraFiles { ["atlan-connectors-x.json"] = read("atlan-connectors-x.json") }` in `contract/app.pkl`, plus `hasCredentialConfig = false` on the contract that would generate it |
 | `cp contract/tiles/t/*.json app/generated/t/` | `Entrypoint.extraFiles` on entrypoint `t`, with the glob read above |
-| `touch app/generated/__init__.py` (bundle) | `extraFiles { ["__init__.py"] = "" }` on the bundle root |
+| `touch app/generated/__init__.py` (bundle) | Nothing when an entrypoint has a `contract`: the toolkit emits it. Otherwise `extraFiles { ["__init__.py"] = "" }` on the bundle root |
 
 Delete the step, regenerate, and check that `app/generated/` is unchanged. Before
 this property, a contract could amend `output { files { ... } }` with `read()`

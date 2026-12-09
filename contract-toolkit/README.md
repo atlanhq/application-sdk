@@ -95,6 +95,13 @@ app/generated/
 
 The SDK auto-serves these from `ATLAN_CONTRACT_GENERATED_DIR`, defaulting to `app/generated`.
 
+An entrypoint with no input model to generate (it takes no form arguments, or
+the app keeps its own hand-written model) sets `emitInputContract = false`: the
+toolkit then writes no `_input.py`, and everything else, including
+`__init__.py`, is unchanged. See
+[`examples/own-input-model/`](examples/own-input-model/) and
+[`emitInputContract`](docs/reference.md#emitinputcontract).
+
 ## Curated Examples
 
 The `examples/` directory contains executable contracts that teach stable toolkit patterns.
@@ -104,7 +111,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
 - [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
-- [`examples/extra-files/`](examples/extra-files/) — `extraFiles` and `Entrypoint.extraFiles`: hand-maintained files written verbatim under `app/generated/` (a hand-written credential form, a bundle `__init__.py`, a contract-less tile's forms and manifest via a glob read), declared in the contract instead of copied by `contract/post-generate.sh`. See [Verbatim Files](docs/reference.md#verbatim-files-extrafiles).
+- [`examples/extra-files/`](examples/extra-files/) — `extraFiles` and `Entrypoint.extraFiles`: hand-maintained files written verbatim under `app/generated/` (a hand-written credential form, a contract-less tile's forms and manifest via a glob read), declared in the contract instead of copied by `contract/post-generate.sh`. See [Verbatim Files](docs/reference.md#verbatim-files-extrafiles).
 - [`examples/extra-top-level/`](examples/extra-top-level/) — `credentialExtraTopLevel`, `CredentialConfig.extraTopLevel` and `workflowConfigExtraTopLevel`: top-level configmap keys the platform reads but the toolkit does not model (a Jinja2 JDBC template read from a file, a parsed JSON preflight template, parallelism keys), declared in the contract instead of added by `contract/post-generate.sh`. See [Extra top-level keys](docs/reference.md#extra-top-level-keys-on-credential-and-workflow-configs).
 - [`examples/card-split/`](examples/card-split/) — two entrypoints where only one is a visible tile: `extract` pins its ID with `packageId`, `extract-lineage` sets `marketplaceCard = false` and stays routable.
 - [`examples/behind-the-scenes/`](examples/behind-the-scenes/) — single-entrypoint app with `marketplaceCard = false`: routable, no visible tile, and it keeps its default `package_id`. Also sets root `e2eOverrides` (`connectionType` / `connectionCategory`) for an app with no `connector`.
@@ -119,6 +126,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
 - [`examples/agent-e2e/`](examples/agent-e2e/) — agent/SDR e2e codegen: `_e2e_credential.py` emits both `<Name>CredentialBody` (direct) and `<Name>AgentCredentialBody` (lightweight), plus an `extraction-method` ConditionalInput whose `overrideEnum` widens the substitutions `Literal` to `["direct", "agent"]`.
+- [`examples/own-input-model/`](examples/own-input-model/) — `emitInputContract = false`: no `_input.py` for an entrypoint whose input model is hand-written or that takes no form arguments; `__init__.py` and every other file are still emitted.
 - [`examples/scheduled/`](examples/scheduled/) — cron background job via `schedules`; renders `triggers.schedules` into `manifest.json` (multiple schedules, non-UTC timezone, a `PAUSED` one). See [Schedules](docs/reference.md#schedules-background-jobs).
 - [`examples/streaming/`](examples/streaming/) — streaming dispatch via `streaming.enabled`: AE starts one short run per Kafka micro-batch and hands it the batch (the generated input model reads it from `batch_key`), instead of a per-batch run that reads the Iceberg events table. Two streaming triggers and `streamingWorkflowType` on the entrypoint. Its own app because a streaming entrypoint cannot also carry schedules or batch triggers — one extract node cannot serve both shells. See [Streaming Dispatch](docs/reference.md#streaming-dispatch-on-event-triggers).
 - [`examples/artifact-schemas/`](examples/artifact-schemas/) — data hand-off declarations via `artifactSchemas`; renders `app/generated/artifact_schemas.json` (parquet + NDJSON, nested paths, arrays of structs via the `[]` element step, an input artifact). See [Artifact Schemas](docs/reference.md#artifact-schemas-data-hand-off-declarations).
@@ -526,6 +534,7 @@ Output layout:
 atlan.yaml                                   # bundle-level (entrypoints listed)
 app.yaml
 app/generated/
+├── __init__.py                              # package marker, as in single-entrypoint mode
 ├── atlan-connectors-teradata.json           # hoisted from crawler, deduped
 ├── crawler/
 │   ├── __init__.py

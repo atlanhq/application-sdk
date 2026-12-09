@@ -66,12 +66,12 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `full`: shows every overridable feature: JDBC URL auth, all pipeline steps,
   diverse widgets, UIRules, extraNodes.
 - `bundle`: multi-entrypoint app (crawler + miner); shared credential configmap;
-  per-entrypoint artifact subfolders.
+  per-entrypoint artifact subfolders; a root `app/generated/__init__.py`.
 - `credential-configs`: `additionalCredentialConfigs` — more than one credential
   configmap per entrypoint, including a bare (wrapper-less) one; hoisted and deduped.
 - `extra-files`: `extraFiles` / `Entrypoint.extraFiles` — hand-maintained files written
-  verbatim under `app/generated/`: a hand-written credential form, a bundle `__init__.py`,
-  a contract-less tile copied with a glob read.
+  verbatim under `app/generated/`: a hand-written credential form and a contract-less
+  tile copied with a glob read.
 - `extra-top-level`: `credentialExtraTopLevel`, `CredentialConfig.extraTopLevel` and
   `workflowConfigExtraTopLevel` — unmodelled top-level configmap keys (a text template,
   a parsed JSON template, parallelism keys) written after `config`.
@@ -91,6 +91,7 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `behind-the-scenes`: single entrypoint with `marketplaceCard = false`; routable, hidden tile, keeps `package_id`; root `e2eOverrides` naming the e2e connection type.
 - `agent-e2e`: agent/SDR e2e codegen — direct and agent credential bodies, an
   `extraction-method` ConditionalInput.
+- `own-input-model`: `emitInputContract = false` — no `_input.py`; `__init__.py` and the rest still emitted.
 - `scheduled`: cron background job via `schedules`.
 - `streaming`: streaming dispatch via `streaming.enabled`.
 

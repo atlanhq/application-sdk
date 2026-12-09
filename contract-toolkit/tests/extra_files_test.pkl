@@ -30,7 +30,6 @@ facts {
   }
 
   ["A String is the file's content"] {
-    files["app/generated/__init__.py"].text == ""
     (minimalApp) { extraFiles { ["notes/README.txt"] = "contract/x.json" } }
       .output.files["app/generated/notes/README.txt"].text == "contract/x.json"
   }
@@ -52,7 +51,7 @@ facts {
       entrypoints { [0] { contract = (extract) { extraFiles = new Mapping {} } }; [1] { extraFiles = new Mapping {} } }
     })
       plain.output.files.keys == files.keys.filter((k) -> !k.endsWith("extra-files.json")
-          && k != "app/generated/__init__.py" && !k.contains("queries/") && !k.startsWith("app/generated/tile/"))
+          && !k.contains("queries/") && !k.startsWith("app/generated/tile/"))
         && plain.output.files.toMap().every((k, f) -> f.text == files[k].text)
   }
 
@@ -128,6 +127,14 @@ facts {
   ["Refused: an entrypoint name that would take Entrypoint.extraFiles outside app/generated/"] {
     err((example) { entrypoints { [1] { name = "../../evil" } } })
       .contains("entrypoint \"../../evil\" extraFiles \"atlan-tile.json\"")
+  }
+
+  ["Refused: a bundle `__init__.py` once an entrypoint has a contract (the toolkit emits it); allowed without one"] {
+    files["app/generated/__init__.py"].text == ""
+    err(withRootFile("__init__.py"))
+      .contains("extraFiles \"__init__.py\" (app/generated/__init__.py) would replace a file the toolkit generates.")
+    let (tileOnly = (example) { entrypoints { [0] { contract = null } } ; extraFiles { ["__init__.py"] = "" } })
+      tileOnly.output.files["app/generated/__init__.py"].text == ""
   }
 
   ["Refused: a path that differs from a generated file only in case"] {
