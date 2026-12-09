@@ -110,14 +110,19 @@ def test_rule_metadata(rule_id: str, name: str) -> None:
 def test_p074_fires_when_test_auth_is_not_enabled(tmp_path: Path) -> None:
     _write(
         tmp_path,
-        {"atlan.yaml": _SDR, "app/generated/crawler/x-crawler.json": _form(test_auth=None)},
+        {
+            "atlan.yaml": _SDR,
+            "app/generated/crawler/x-crawler.json": _form(test_auth=None),
+        },
     )
     findings = _ids(tmp_path, "P074")
     assert [f.file for f in findings] == ["app/generated/crawler/x-crawler.json"]
 
 
 def test_p074_fires_when_test_auth_is_disabled(tmp_path: Path) -> None:
-    _write(tmp_path, {"atlan.yaml": _SDR, "app/generated/x.json": _form(test_auth=False)})
+    _write(
+        tmp_path, {"atlan.yaml": _SDR, "app/generated/x.json": _form(test_auth=False)}
+    )
     assert _ids(tmp_path, "P074")
 
 
@@ -127,7 +132,10 @@ def test_p074_silent_when_enabled(tmp_path: Path) -> None:
 
 
 def test_p074_silent_on_non_sdr_app(tmp_path: Path) -> None:
-    _write(tmp_path, {"atlan.yaml": _NON_SDR, "app/generated/x.json": _form(test_auth=None)})
+    _write(
+        tmp_path,
+        {"atlan.yaml": _NON_SDR, "app/generated/x.json": _form(test_auth=None)},
+    )
     assert not _ids(tmp_path, "P074")
 
 
@@ -151,7 +159,9 @@ def test_p075_fires_when_agent_branch_omits_preflight(tmp_path: Path) -> None:
         tmp_path,
         {
             "atlan.yaml": _SDR,
-            "app/generated/crawler/x-crawler.json": _form(agent_required=("agent-json",)),
+            "app/generated/crawler/x-crawler.json": _form(
+                agent_required=("agent-json",)
+            ),
         },
     )
     findings = _ids(tmp_path, "P075")
@@ -160,7 +170,9 @@ def test_p075_fires_when_agent_branch_omits_preflight(tmp_path: Path) -> None:
 
 
 def test_p075_fires_when_preflight_is_not_declared(tmp_path: Path) -> None:
-    _write(tmp_path, {"atlan.yaml": _SDR, "app/generated/x.json": _form(preflight=False)})
+    _write(
+        tmp_path, {"atlan.yaml": _SDR, "app/generated/x.json": _form(preflight=False)}
+    )
     findings = _ids(tmp_path, "P075")
     assert len(findings) == 1
     assert "declares no preflight-check" in findings[0].message
@@ -261,7 +273,9 @@ def test_p076_silent_on_non_sdr_app(tmp_path: Path) -> None:
         tmp_path,
         {
             "atlan.yaml": _NON_SDR,
-            "app/generated/atlan-connectors-x.json": _template({"token": _field("input")}),
+            "app/generated/atlan-connectors-x.json": _template(
+                {"token": _field("input")}
+            ),
         },
     )
     assert not _ids(tmp_path, "P076")

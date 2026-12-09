@@ -1021,9 +1021,10 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="P077",
         canonical_reference=(
-            "application_sdk application_sdk/common/sensitive_fields.py — the SDR "
-            "literal-secret guard ships in the SDK; an app complies once its uv.lock "
-            "resolves a release that includes it."
+            "application_sdk application_sdk/credentials/agent.py — the SDR agent "
+            "credential resolver, which refuses a typed-in value for a sensitive "
+            "field from the guard release on; an app complies once its uv.lock "
+            "resolves that release or newer."
         ),
         fix_locus=FixLocus.PACKAGING,
         scope=RuleScope.APP,

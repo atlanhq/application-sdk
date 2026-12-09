@@ -1495,7 +1495,7 @@ def _check_p075(root: Path) -> list[Finding]:
                 message=(
                     f"{rel}: the SDR entrypoint form {reason}, so a self-deployed "
                     "workflow is saved without its preflight. Declare the "
-                    "preflight-check widget (SageV2) and add \"preflight-check\" to the "
+                    'preflight-check widget (SageV2) and add "preflight-check" to the '
                     "agent UIRule's required set in contract/app.pkl, then re-run the "
                     "repo's generate task."
                 ),
