@@ -463,7 +463,16 @@ credentialAuthRules: Listing<Dynamic>?
 /// Placeholder text for the auth-type radio button.
 credentialAuthPlaceholder: String?
 
-/// Help text under the auth-type radio button.
+/// Help text under the auth-type radio button (`auth-type.ui.help`). Omitted
+/// when null.
+///
+/// Rendered on both forms of the radio: the plain auth-type radio and the JDBC
+/// URL form's (`credentialUrlGroup`). Earlier toolkit versions rendered it only
+/// on the JDBC form, so a plain-radio contract that set it got no `help` key;
+/// regenerating such a contract now adds `ui.help` to the credential config.
+/// Nothing else changes: not the radio's `enum`/`default`, the `anyOf` rules,
+/// or the submitted credential body. An additional credential config sets the same
+/// key with `CredentialConfig.authHelp`.
 credentialAuthHelp: String?
 
 /// Grid width for the auth-type radio button.
@@ -1106,6 +1115,10 @@ class CredentialConfig {
   authRules: Listing<Dynamic>?
   authPlaceholder: String?
   authWidth: Int?
+
+  /// Help text under the auth-type radio (`auth-type.ui.help`). Omitted when
+  /// null. The primary config takes it from `credentialAuthHelp`.
+  authHelp: String?
 
   /// Auth-type options hidden during credential creation.
   authHiddenEnumListForCreating: Listing<String>?
@@ -3218,6 +3231,7 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
   authRules = credentialAuthRules
   authPlaceholder = credentialAuthPlaceholder
   authWidth = credentialAuthWidth
+  authHelp = credentialAuthHelp
   authHiddenEnumListForCreating = credentialAuthHiddenEnumListForCreating
   namePlaceholder = credentialNamePlaceholder
   connectorDefault = credentialConnectorDefault
@@ -3285,6 +3299,7 @@ local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDB
             ["widget"] = "radio"
             ["hidden"] = authHidden
             ["label"] = c.authTitle
+            when (c.authHelp != null) { ["help"] = c.authHelp }
             when (c.authRules != null) { ["rules"] = c.authRules }
             when (c.authPlaceholder != null) { ["placeholder"] = c.authPlaceholder }
             when (c.authWidth != null) { ["grid"] = c.authWidth }

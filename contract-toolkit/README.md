@@ -153,6 +153,10 @@ selected upload widget plus `ui.accept`, `ui.fileMetadata`, and opt-in
 `ui.removeBeforeUpload` when the widget is emitted. When
 `credentialAuthOptions` has a single entry, the auth-type radio is auto-hidden —
 the generated default is still emitted, so no form input is required.
+`credentialAuthHelp` renders as the radio's `ui.help` on both the plain
+auth-type radio and the `credentialUrlGroup` one (earlier versions rendered it
+only on the latter); `CredentialConfig.authHelp` does the same for an
+additional credential config.
 For `credentialUrlGroup` forms, the visible auth panes live inside
 `jdbcUrl.properties`; root-level auth panes are hidden merge targets for agent
 credential overrides. For sources whose JDBC URL separates its parameters with
