@@ -67,6 +67,9 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
   diverse widgets, UIRules, extraNodes.
 - `bundle`: multi-entrypoint app (crawler + miner); shared credential configmap;
   per-entrypoint artifact subfolders.
+- `credential-extra-group`: the shared `extra` group's knobs
+  (`credentialSharedExtraLabel` / `Header` / `NestedValue` / `Rules`) and
+  `credentialIdentityProperties = false` on the primary credential config.
 - `credential-configs`: `additionalCredentialConfigs` — more than one credential
   configmap per entrypoint, including a bare (wrapper-less) one; hoisted and deduped.
 - `deploy`: single-pool migration example — KEDA, resources, env, pool-level `overrides`; shows v0.16.x → v0.17.0 migration path.

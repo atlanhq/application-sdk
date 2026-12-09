@@ -883,6 +883,11 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `credentialConnectorType` | String | `"rest"` | Default connector type (`"jdbc"`, `"rest"`). |
 | `credentialCommonFields` | Listing<CredentialFieldEntry> | `[]` | Fields shared across all auth types. |
 | `credentialSharedExtraFields` | Listing<CredentialFieldEntry> | `[]` | Fields under shared top-level `extra`. |
+| `credentialSharedExtraLabel` | String | `""` | `extra.ui.label` of the shared group. See [Shared extra group knobs](#shared-extra-group-knobs). |
+| `credentialSharedExtraHeader` | String? | `"Advanced"` | `extra.ui.header`; `null` omits it. |
+| `credentialSharedExtraNestedValue` | Boolean? | null | `extra.ui.nestedValue`, after `hidden`; null omits it. |
+| `credentialSharedExtraRules` | Listing<UIRule> | `[]` | Conditional-required rules rendered as `extra.anyOf`; each names only shared extra fields. |
+| `credentialIdentityProperties` | Boolean | `true` | `false` omits the hidden `name` / `connector` / `connectorType` properties of the primary config. |
 | `credentialAuthOptions` | Mapping<String, AuthOption>? | null | Auth type options. |
 | `credentialAuthTitle` | String | `"Authentication"` | Auth radio label. |
 | `credentialAuthDefault` | String? | null | Default auth type (defaults to first key). |
@@ -1589,6 +1594,82 @@ available regardless of auth type instead of being duplicated in every option.
 option (`"Configuration"` for Azure AD, `"Domain Configuration"` for NTLM).
 `AuthOption` is `open` — see `JDBCUrlAuthOption` below for the JDBC-URL subclass.
 
+#### Shared extra group knobs
+
+The shared `extra` group renders as a nested pane:
+
+```json
+"extra": {
+  "type": "object",
+  "ui": {"widget": "nested", "label": "", "header": "Advanced", "hidden": false},
+  "properties": { ... }
+}
+```
+
+Four knobs change it. Each default reproduces the shape above, so a contract
+that sets none of them generates unchanged output.
+
+| Knob (`CredentialConfig` mirror) | Default | Renders |
+|---|---|---|
+| `credentialSharedExtraLabel` (`sharedExtraLabel`) | `""` | `ui.label` |
+| `credentialSharedExtraHeader` (`sharedExtraHeader`) | `"Advanced"` | `ui.header`; `null` omits it |
+| `credentialSharedExtraNestedValue` (`sharedExtraNestedValue`) | `null` | `ui.nestedValue`, after `hidden`; `null` omits it |
+| `credentialSharedExtraRules` (`sharedExtraRules`) | `[]` | `anyOf`, after `properties`; empty omits it |
+
+Each `UIRule` renders as `{"properties": {<field>: {"const": <value>}},
+"required": [...]}`, the shape `uiConfig.rules` uses for the setup form. Use the
+rules when which `extra` fields are required depends on another `extra` field.
+For example, a network-mode select makes a private-link list required only in
+private mode:
+
+```pkl
+credentialSharedExtraRules {
+  new UIRule {
+    whenInputs { ["network_config"] = "public_endpoint" }
+    required { "tenant_id" }
+  }
+  new UIRule {
+    whenInputs { ["network_config"] = "private_link" }
+    required { "tenant_id"; "private_link" }
+  }
+}
+```
+
+Leave a mode-dependent field's own `required` off; the rules add the requirement
+per mode.
+
+What doesn't change: the fields inside the group, the top-level auth-type
+`config.anyOf`, `_input.py` and the e2e credential models.
+
+Refused at generation:
+* A knob set when the group isn't rendered: there are no shared extra fields,
+  or the config uses `credentialUrlGroup`.
+* A rule whose `whenInputs` key or `required` entry isn't a shared extra field.
+  The form could never satisfy it.
+
+Before these knobs, a form that needed them was patched after generation. A
+`NamedProperty` in `credentialSharedExtraFields` can't express them: it renders
+inside `extra.properties`, not on the group.
+
+#### `credentialIdentityProperties`
+
+By default the primary credential config carries three hidden properties,
+`name`, `connector` and `connectorType`. `credentialIdentityProperties = false`
+leaves them out, as `CredentialConfig.identityProperties` does for an additional
+config.
+
+Use it only to reproduce a legacy credential form that never had them. The
+frontend submits these properties in every credential body, so removing them
+changes what new credentials of this type carry. Nothing else changes: the
+envelope keys, the auth-type radio, the panes, `_input.py` and the e2e
+credential models are the same either way.
+
+With `false`, `credentialConnectorDefault` and a non-default
+`credentialNamePlaceholder` are refused, since only the hidden properties carry
+them.
+
+Example: `examples/credential-extra-group/`.
+
 ### NamedWidget — UIElement in credential forms
 
 ```pkl
@@ -1689,6 +1770,10 @@ class CredentialConfig {
   authOptions: Mapping<String, AuthOption>      // Radio options + nested panes + anyOf rules
   commonFields: Listing<CredentialFieldEntry> = []
   sharedExtraFields: Listing<CredentialFieldEntry> = []
+  sharedExtraLabel: String = ""                 // extra.ui.label
+  sharedExtraHeader: String? = "Advanced"       // extra.ui.header; null omits it
+  sharedExtraNestedValue: Boolean?              // extra.ui.nestedValue; null omits it
+  sharedExtraRules: Listing<UIRule> = []        // extra.anyOf; see "Shared extra group knobs"
   authTitle: String = "Authentication"
   authDefault: String?                          // Defaults to the first authOptions key
   authRules: Listing<Dynamic>?; authPlaceholder: String?; authWidth: Int?

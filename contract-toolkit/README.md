@@ -103,6 +103,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/tree-filters/`](examples/tree-filters/) — extraction app whose include/exclude filters are tree pickers with `treeSelection = true`; `AppInputContract` extends `TreeSelectionExtractionInput`.
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
 - [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders.
+- [`examples/credential-extra-group/`](examples/credential-extra-group/) — the shared `extra` group's knobs (`credentialSharedExtraLabel` / `Header` / `NestedValue` / `Rules`, a conditional-required `extra.anyOf`) and `credentialIdentityProperties = false` on the primary credential config.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
 - [`examples/card-split/`](examples/card-split/) — two entrypoints where only one is a visible tile: `extract` pins its ID with `packageId`, `extract-lineage` sets `marketplaceCard = false` and stays routable.
 - [`examples/behind-the-scenes/`](examples/behind-the-scenes/) — single-entrypoint app with `marketplaceCard = false`: routable, no visible tile, and it keeps its default `package_id`. Also sets root `e2eOverrides` (`connectionType` / `connectionCategory`) for an app with no `connector`.
@@ -164,6 +165,17 @@ and every per-mode/per-auth condition, and the frontend's
 `AdvancedJDBCUrlGroup.vue` rewrites the separators before parsing the URL. The
 flag is opt-in, defaults to `false`, and is omitted (not emitted as `false`)
 when unset, so existing generated output is unchanged.
+
+The shared `extra` group (`credentialSharedExtraFields`) has its own knobs. Each default reproduces the group as it has always rendered, so contracts that don't set them generate unchanged output:
+
+- `credentialSharedExtraLabel` (default `""`) sets `extra.ui.label`.
+- `credentialSharedExtraHeader` (default `"Advanced"`) sets `extra.ui.header`; `null` omits it.
+- `credentialSharedExtraNestedValue` (default `null`, omitted) emits `extra.ui.nestedValue` after `hidden`.
+- `credentialSharedExtraRules` (default empty) is a listing of `UIRule`, rendered as `extra.anyOf` after `extra.properties` in the same `{"properties": {<field>: {"const": <value>}}, "required": [...]}` shape as `uiConfig.rules`. Use it when which `extra` fields are required depends on another `extra` field, such as a network-mode select that makes a private-link list required only in private mode.
+
+The knobs change only the `extra` group: the fields inside it, the top-level auth-type `anyOf`, `_input.py` and the e2e credential models are unchanged. Setting one when the group isn't rendered (no shared extra fields, or `credentialUrlGroup`) is refused, and so is a rule that names a field outside the group. `CredentialConfig` mirrors them as `sharedExtraLabel` / `sharedExtraHeader` / `sharedExtraNestedValue` / `sharedExtraRules`.
+
+`credentialIdentityProperties = false` leaves the hidden `name` / `connector` / `connectorType` properties out of the primary config, as `CredentialConfig.identityProperties` does for an additional one. Use it only to reproduce a legacy form that never had them: the frontend submits these properties in every credential body. With `false`, `credentialConnectorDefault` and a non-default `credentialNamePlaceholder` are refused. See [`examples/credential-extra-group/`](examples/credential-extra-group/).
 
 ### Manifest (`app/generated/manifest.json`)
 
