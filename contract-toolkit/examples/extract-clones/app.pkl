@@ -1,0 +1,80 @@
+/// Extract-clones example: one setup form feeding several workflows of the
+/// same app, with the DAG in declaration order.
+///
+/// DAG:
+///   extract ──→ transform ──→ publish             (lineage)
+///   history-extract ──→ qi                         (parallel root)
+///
+/// - `history-extract` is an `ExtractCloneNode`: the extract node's inputs
+///   under its own workflow type. It is a DAG root, so it starts alongside
+///   `extract`, and it inherits extract's error handling.
+/// - `transform` is a follow-on clone: it waits on `extract`, reads extract's
+///   raw output through `extraArgs`, and sets `inheritRouting = false` so it
+///   runs on Atlan's own workers even when extract runs on an agent.
+/// - `extraNodesOrder = "declared"` keeps the `publish` override after `qi`,
+///   where it is declared, instead of moving it to the built-in publish slot.
+///   Automation Engine starts nodes that become ready together in key order.
+amends "../../src/App.pkl"
+
+name = "extract-clones"
+displayName = "Extract Clones Example"
+icon = "https://assets.atlan.com/assets/fullscreen-exit.svg"
+hasCredentialConfig = false
+workflowType = "extract-clones:extract"
+
+pipeline {
+  extract {
+    errorHandling = new ErrorHandlingConfig { startToCloseTimeoutSeconds = 172800 }
+  }
+  publish = null
+}
+
+extraNodesOrder = "declared"
+
+extraNodes {
+  ["qi"] = new QueryIntelligenceNode {
+    upstream = "history-extract"
+    vendorName = "example"
+    sqlKey = "query_text"
+    inputPrefix = "$.history-extract.outputs.query_history_prefix"
+    outputPrefix = "$.history-extract.outputs.query_intelligence_output_prefix"
+  }
+  ["publish"] = new PublishNode {
+    upstream = "transform"
+  }
+  ["history-extract"] = new ExtractCloneNode {
+    workflowType = "extract-clones:history"
+    displayName = "Extract Query History"
+  }
+  ["transform"] = new ExtractCloneNode {
+    workflowType = "extract-clones:transform"
+    displayName = "Transform Lineage"
+    dependsOn { "extract" }
+    errorHandling = new ErrorHandlingConfig {
+      startToCloseTimeoutSeconds = 259200
+      maximumAttempts = 3
+    }
+    // Source-free and credential-free, so it stays on Atlan's workers.
+    inheritRouting = false
+    extraArgs {
+      ["raw_prefix"] = "$.extract.outputs.raw_prefix"
+      ["connection_qualified_name"] = "$.extract.outputs.connection_qualified_name"
+    }
+  }
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Configuration"] {
+      inputs {
+        ["connection"] = new ConnectionCreator {
+          placeholderText = "Connection Name"
+        }
+        ["lookback-days"] = new NumericInput {
+          title = "Lookback Days"
+          default = 30
+        }
+      }
+    }
+  }
+}
