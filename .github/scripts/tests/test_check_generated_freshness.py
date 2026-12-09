@@ -263,35 +263,36 @@ def test_untracked_output_ignored_by_gitignore_still_caught(repo, monkeypatch):
     assert mod.main([]) == 1
 
 
-# ── multi-root contracts reach the gate ──────────────────────────────────────
+# ── a Pkl project without contract/app.pkl fails red ─────────────────────────
 
 
-def test_multi_root_app_is_checked_not_skipped(repo, monkeypatch):
-    """A one-root-per-entrypoint app (crawler.pkl + miner.pkl) has no app.pkl.
-    The gate used to return "na" on that — a silent pass — before regenerate()
-    was ever called, which is the exact failure this check exists to catch.
-    """
+def test_pkl_project_without_app_pkl_fails_red(
+    repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """A Pkl project with no app.pkl (the retired one-root-per-entrypoint
+    shape) must not read as "nothing to check": the gate reaches the shared
+    regeneration, which reports the missing root, and fails red (FND-5565)."""
     (repo / "contract" / "app.pkl").unlink()
+    (repo / "contract" / "PklProject").write_text('amends "pkl:Project"\n')
     (repo / "contract" / "crawler.pkl").write_text(
         'amends "@app-contract-toolkit/NativeApp.pkl"\n'
     )
-    called: list[str] = []
 
-    def fake_regenerate(contract_dir):
-        called.append(contract_dir)
-        (repo / "app" / "generated" / "crawler").mkdir(parents=True, exist_ok=True)
-        (repo / "app" / "generated" / "crawler" / "_input.py").write_text("drifted\n")
-        return True
+    def no_eval(
+        cmd: list[str], *, check: bool = False
+    ) -> subprocess.CompletedProcess[str]:
+        if cmd[:2] == ["pkl", "eval"]:
+            pytest.fail(f"nothing must be evaluated without app.pkl: {cmd}")
+        return subprocess.run(cmd, check=check, text=True, capture_output=True)
 
-    monkeypatch.setattr(mod, "regenerate", fake_regenerate)
-    status, changed = mod.check_freshness("contract")
-    assert called == ["contract"]  # regenerate() actually ran
-    assert status == "drift"
-    assert any("crawler" in c for c in changed)
+    monkeypatch.setattr(sync, "run", no_eval)
+
+    assert mod.check_freshness("contract") == ("eval_failed", [])
+    assert "has no app.pkl (found: crawler.pkl)" in capsys.readouterr().out
 
 
 def test_no_evaluable_root_is_still_na(repo, monkeypatch):
-    """An imported module is not a root: nothing to generate, still a pass."""
+    """No app.pkl and no PklProject: not a Pkl contract, still a pass."""
     (repo / "contract" / "app.pkl").unlink()
     (repo / "contract" / "credentials.pkl").write_text('name = "creds"\n')
     monkeypatch.setattr(mod, "regenerate", lambda d: pytest.fail("must not regenerate"))

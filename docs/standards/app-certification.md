@@ -60,7 +60,7 @@ the app's own CI (`tests.yaml`, the marketplace-releases e2e reusables, …).
 From the app checkout's root, the step regenerates the contract with the SDK's
 own regeneration: the same function the generated-freshness check and
 Renovate's toolkit bump use (`renovate_pkl_sync.regenerate`). That is
-`pkl eval` of `contract/app.pkl` (or each per-entrypoint root), then the app's
+`pkl eval` of `contract/app.pkl` (a Pkl project without one fails), then the app's
 `contract/post-generate.sh` if it has one, then ruff on generated Python. It
 never runs the app's own `poe generate`: that is app-defined shell, and a
 second generator is how committed output drifted from what the gates expect.
