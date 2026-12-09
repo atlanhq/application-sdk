@@ -28,7 +28,7 @@ from application_sdk._context_errors import (
     UpstreamObjectStoreNotConfiguredError,
 )
 from application_sdk._runtime.offload import run_best_effort, run_in_thread
-from application_sdk._storage_keys import require_non_root_key
+from application_sdk._storage_keys import StorageRootKeyError, require_non_root_key
 from application_sdk.constants import (
     ASSET_VALIDATION_MAX_ITEMS_PER_AXIS,
     CLEANUP_BASE_PATHS,
@@ -1119,10 +1119,37 @@ class _StorageSweep:
         else:
             self.errors += 1
 
+    def refuse_root(self, path: str, *, field: str) -> bool:
+        """Whether *path* names the store root; if so, count a skip and log it.
+
+        ``""``, ``"/"``, ``"//"`` and the staging root all normalise to the
+        store root, and listing that prefix lists every app's keys in the
+        deployment store. Such a path is never deleted under: the sweep
+        counts one skip and logs at ERROR, since the ref that carried it is
+        malformed.
+        """
+        try:
+            require_non_root_key(path, field=field)
+        except StorageRootKeyError:
+            self.skipped += 1
+            logger.error(
+                "Not deleting under %s: it names the object store root, so the "
+                "delete would reach every app's keys in the deployment store",
+                field,
+            )
+            return True
+        return False
+
     async def delete_listing(self, prefix: str, *, spare_durable: bool) -> int:
-        """Delete every key under *prefix*; return how many durable aliases it spared."""
+        """Delete every key under *prefix*; return how many durable aliases it spared.
+
+        A *prefix* that names the store root is refused (:meth:`refuse_root`)
+        and nothing is listed.
+        """
         import obstore as obs  # noqa: PLC0415 — lazy: heavy Rust ext; keep out of the workflow-sandbox import set
 
+        if self.refuse_root(prefix, field="prefix"):
+            return 0
         aliased = 0
         # async for: each page is fetched off the loop. A plain
         # ``for`` drives the same ListStream synchronously, blocking
@@ -1183,6 +1210,10 @@ class _StorageSweep:
             or getattr(ref, "tier", StorageTier.TRANSIENT) != StorageTier.TRANSIENT
         ):
             self.skipped += 1
+            return
+        # "/" (what transfer.upload and App.download put on a ref made from
+        # the store root) or "//" would list, and delete, the whole store.
+        if self.refuse_root(storage_path, field="storage_path"):
             return
         if storage_path.endswith("/"):
             # Directory ref — stream-and-delete sub-keys.
