@@ -706,7 +706,9 @@ _CONTRACT_RULES = (
             "A hard-mode app types a failed preflight check in a category the hard gate never blocks on"
         ),
         full_description=(
-            'In an app that declares ``preflight_gate_mode = "hard"`` (or '
+            "In an app that declares "
+            "``preflight_posture = Posture(gate_mode=PreflightGateMode.HARD)``, or "
+            'the deprecated ``preflight_gate_mode = "hard"`` (or '
             "``PreflightGateMode.HARD``), flags a failed ``PreflightCheck(error=...)``, "
             "or a ``PreflightOutput`` that is not READY with an aggregate ``error=``, "
             "whose typed error is in a category a hard gate proceeds on: anything "

@@ -34,7 +34,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 155 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
-| `application_sdk.preflight` | _(no description)_ | 21 |
+| `application_sdk.preflight` | _(no description)_ | 22 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
@@ -9544,7 +9544,7 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 
 - **Import:** `from application_sdk.preflight.policy import Posture`
 - **Signature:** `class Posture(gate_mode: PreflightGateMode = PreflightGateMode.SOFT, ...)`
-- **Summary:** The app's declared gate posture.
+- **Summary:** The app's declared preflight posture: every per-app preflight setting.
 - **Defined in:** `application_sdk/preflight/policy.py`
 
 #### `VerdictKind`
@@ -9562,6 +9562,13 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Defined in:** `application_sdk/preflight/policy.py`
 
 ### Functions
+
+#### `coerce_gate_mode`
+
+- **Import:** `from application_sdk.preflight.policy import coerce_gate_mode`
+- **Signature:** `coerce_gate_mode(declared: object) -> PreflightGateMode`
+- **Summary:** The posture a declared gate or warmup mode value resolves to.
+- **Defined in:** `application_sdk/preflight/policy.py`
 
 #### `describe`
 

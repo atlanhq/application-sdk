@@ -37,12 +37,14 @@ The configuration settings in the table below are checked when the class is defi
 
 | Setting | Accepted |
 |---|---|
-| `preflight_gate_mode`, `artifact_validation_mode` | `"hard"` or `"soft"` (or `PreflightGateMode`). Anything else resolves to soft. |
-| `preflight_gate_timeout_seconds` | `int`, 5-300 |
-| `preflight_gate_max_attempts` | `int`, 1-3 |
-| `preflight_warmup_ceiling_seconds` | `int`, at least 30 |
-| `preflight_warmup_probe_timeout_seconds` | `int`, 1 up to the ceiling |
-| `preflight_verify_storage` | `bool` (`"no"` is truthy) |
+| `preflight_posture` | a `Posture`. Its `gate_timeout_seconds` is an `int` 5-300, `gate_max_attempts` 1-3, `warmup_ceiling_seconds` at least 30, `warmup_probe_timeout_seconds` 1 up to the ceiling, and `verify_storage` a `bool`. `Posture` itself refuses a mode that is not a `PreflightGateMode`. Declared alongside a deprecated `preflight_*` setting with a different value, that setting is ignored and reported. |
+| `artifact_validation_mode` | `"hard"` or `"soft"` (or `PreflightGateMode`). Anything else resolves to soft. |
+| `preflight_gate_mode` (deprecated) | `"hard"` or `"soft"` (or `PreflightGateMode`). Anything else resolves to soft. |
+| `preflight_gate_timeout_seconds` (deprecated) | `int`, 5-300 |
+| `preflight_gate_max_attempts` (deprecated) | `int`, 1-3 |
+| `preflight_warmup_ceiling_seconds` (deprecated) | `int`, at least 30 |
+| `preflight_warmup_probe_timeout_seconds` (deprecated) | `int`, 1 up to the ceiling |
+| `preflight_verify_storage` (deprecated) | `bool` (`"no"` is truthy) |
 | `name` | `str` of letters, digits, `.`, `_`, `-` |
 | `version`, `description` | `str` |
 | `tags` | `dict[str, str]` or `None` |
@@ -555,8 +557,8 @@ runtime; `start_to_close` is the correct in-flight bound.
 Distinct from the SDR object-store preflight above, a connector can run a `preflight_check`
 handler at the start of every extraction workflow, before any of its own tasks. Enforcement is a **gate** property,
 not a handler property: the handler always returns the honest verdict, and the gate decides what
-to do with a `NOT_READY` verdict. The posture is set per app via the `preflight_gate_mode`
-`ClassVar`:
+to do with a `NOT_READY` verdict. The posture is the `gate_mode` of the app's declared
+`preflight_posture` (see [Declaring the posture](#declaring-the-posture)):
 
 - **soft** (default): never blocks — a `NOT_READY` verdict lets the run proceed and is emitted as
   `outcome="would_block"` (with `gate_mode="soft"` and the per-check `check_matrix`) on the gate
@@ -567,9 +569,59 @@ to do with a `NOT_READY` verdict. The posture is set per app via the `preflight_
   opt-in for apps whose checks are trusted to gate real runs.
 
 ```python
+from application_sdk.handler.contracts import PreflightGateMode
+from application_sdk.preflight.policy import Posture
+
+
 class MyConnector(App):
-    preflight_gate_mode = "hard"   # checks are trusted to block runs
+    preflight_posture = Posture(gate_mode=PreflightGateMode.HARD)  # checks are trusted to block runs
 ```
+
+#### Declaring the posture
+
+Every per-app preflight setting is one field of a single `Posture`
+(`application_sdk.preflight.policy`), declared as `preflight_posture`. Each field defaults to the
+SDK default, so an app names only what it changes. The same value is what the gate's decision,
+`gate_action()`, reads.
+
+| `Posture` field | Default | Replaces the deprecated ClassVar |
+|---|---|---|
+| `gate_mode` | `PreflightGateMode.SOFT` | `preflight_gate_mode` |
+| `warmup_mode` | `PreflightGateMode.SOFT` | `preflight_warmup_mode` |
+| `gate_timeout_seconds` | `150` (clamped 5-300) | `preflight_gate_timeout_seconds` |
+| `gate_max_attempts` | `2` (clamped 1-3) | `preflight_gate_max_attempts` |
+| `warmup_ceiling_seconds` | `600` (floor 30, no cap) | `preflight_warmup_ceiling_seconds` |
+| `warmup_probe_timeout_seconds` | `10` (floor 1, at most the ceiling) | `preflight_warmup_probe_timeout_seconds` |
+| `verify_storage` | `False` | `preflight_verify_storage` |
+
+The seven ClassVars still work until v4.0.0. A class that sets one gets a `DeprecationWarning`,
+and its posture is the one it inherits with those fields replaced. A class that declares
+`preflight_posture` gets the seven names set from it, so code that reads
+`MyConnector.preflight_gate_mode` still sees the declared mode. Migrating is mechanical:
+
+```python
+# Before (deprecated)
+class MyConnector(App):
+    preflight_gate_mode = "hard"
+    preflight_gate_timeout_seconds = 250
+    preflight_gate_max_attempts = 1
+
+# After
+class MyConnector(App):
+    preflight_posture = Posture(
+        gate_mode=PreflightGateMode.HARD,
+        gate_timeout_seconds=250,
+        gate_max_attempts=1,
+    )
+```
+
+Declare one form per class, not both: when both are declared, `preflight_posture` wins and a
+deprecated setting with a different value is reported at class definition. A subclass that
+declares nothing keeps its parent's posture.
+
+`one_workflow_per_connection` is not part of the posture: it maps entrypoints to the automation
+engine's app names, and it blocks in every posture, so the gate's decision never reads it (see
+[One published workflow per connection](#one-published-workflow-per-connection)).
 
 #### What hard mode covers
 
@@ -591,7 +643,7 @@ untyped `NOT_READY` verdict is attributed to `PRECONDITION`, so it still blocks.
 fix, an exhausted rate limit for whoever is spending it. On an earlier attempt a hard gate raises
 the retryable `PreflightNoVerdict` marker instead and emits no row, so a source that was
 unreachable or rate-limited for a moment gets the next attempt
-(`App.preflight_gate_max_attempts`, default 2) to answer `READY`. Soft mode never retries, because it
+(`Posture.gate_max_attempts`, default 2) to answer `READY`. Soft mode never retries, because it
 never blocks. A source that is **cold** rather than down (a paused warehouse, a queued cluster)
 must not raise `SOURCE_UNAVAILABLE` for that: it reports `COLD`, `WARMING` or `QUEUED` from
 `Handler.warmup`, which the gate polls and the warmup posture decides (see
@@ -785,18 +837,20 @@ open as a deprecated raise. A hard-mode app that raises or returns
 
 #### Sizing the check budget
 
-The handler gets `preflight_gate_timeout_seconds` (default 150, clamped 5-300) to run all its
+The handler gets `Posture.gate_timeout_seconds` (default 150, clamped 5-300) to run all its
 checks, and the SDK **enforces** it — the gate cancels `preflight_check` when it elapses.
-`preflight_gate_max_attempts` (default 2, clamped 1-3) sets the retries for the gate's own
+`Posture.gate_max_attempts` (default 2, clamped 1-3) sets the retries for the gate's own
 retryable plumbing, a store probe or a credential lookup; a handler fault is a verdict on the
 attempt it happens, except that a hard gate defers a `SOURCE_UNAVAILABLE` or `RATE_LIMITED` fault
 to its final attempt (see [Preflight Gate Posture](#preflight-gate-posture)). Both Temporal timeouts derive from the pair:
 
 ```python
 class MyConnector(App):
-    preflight_gate_mode = "hard"
-    preflight_gate_timeout_seconds = 250   # this source's catalog probe is genuinely slow
-    preflight_gate_max_attempts = 1        # a retry cannot rescue a slow check
+    preflight_posture = Posture(
+        gate_mode=PreflightGateMode.HARD,
+        gate_timeout_seconds=250,  # this source's catalog probe is genuinely slow
+        gate_max_attempts=1,  # a retry cannot rescue a slow check
+    )
 ```
 
 The budget bounds the **whole handler call**, not each check, and it is a **deadline, not a
@@ -810,23 +864,25 @@ Some checks cannot run until the source's compute is ready — a suspended wareh
 queue drained. An app marks those checks `tier=CheckTier.WARMUP` and overrides `Handler.warmup`
 (see [Check tiers and warmup](handlers.md#check-tiers-and-warmup)). That is the whole opt-in: an
 app that does not override `warmup` never enters this phase, because the default answers `READY`.
-Three declarations tune it:
+Three `Posture` fields tune it:
 
 ```python
 class MyConnector(App):
-    preflight_warmup_ceiling_seconds = 1800      # default 600, floor 30s, no cap
-    preflight_warmup_probe_timeout_seconds = 10  # default 10, floor 1s, at most the ceiling
-    preflight_warmup_mode = PreflightGateMode.HARD  # default SOFT; no annotation
+    preflight_posture = Posture(
+        warmup_ceiling_seconds=1800,  # default 600, floor 30s, no cap
+        warmup_probe_timeout_seconds=10,  # default 10, floor 1s, at most the ceiling
+        warmup_mode=PreflightGateMode.HARD,  # default SOFT
+    )
 ```
 
 The ceiling is how long the gate waits for `READY`, measured from gate start. The wait holds no
-worker slot, so it can be far longer than `preflight_gate_timeout_seconds`, and the gate uses all
+worker slot, so it can be far longer than `gate_timeout_seconds`, and the gate uses all
 of it only while the source keeps reporting it is not ready. The probe timeout is how long one
 `warmup` call may take on warm compute: it reaches the handler as
 `WarmupInput.probe_timeout_seconds`, is enforced around every probe, and sizes each probe activity
 (the probe timeout plus 10s of credential-resolution and scheduling headroom).
-`preflight_warmup_mode` decides whether a warmup that never got ready blocks the run, independent
-of `preflight_gate_mode` (below).
+`warmup_mode` decides whether a warmup that never got ready blocks the run, independent
+of `gate_mode` (below).
 
 The gate runs it like this:
 
@@ -904,7 +960,7 @@ what it recorded. Every new run records the patch marker.
 
 The handler certifies the *source*; nothing certifies the store the run will upload its
 artifacts to — and a run that cannot upload is doomed however healthy the source is. Setting
-`preflight_verify_storage = True` opts the app into probing every configured artifact store
+`verify_storage=True` in the posture opts the app into probing every configured artifact store
 inside the gate, in whatever budget the handler left: a plain write, a HEAD, and a
 **multipart-forced** write. The multipart probe matters because uploads above the writer's part
 size (8 MiB by default; `ATLAN_STORAGE_UPLOAD_PART_SIZE_BYTES`) go out as multipart, and a store
@@ -921,8 +977,10 @@ evidence (`http_status`, `provider_code`, and a credential-free `target`); see
 
 ```python
 class MyConnector(App):
-    preflight_gate_mode = "hard"
-    preflight_verify_storage = True   # a run that cannot upload should not extract
+    preflight_posture = Posture(
+        gate_mode=PreflightGateMode.HARD,
+        verify_storage=True,  # a run that cannot upload should not extract
+    )
 ```
 
 !!! warning "Deployment prerequisite: abort-incomplete-multipart lifecycle rule"
@@ -937,12 +995,12 @@ class MyConnector(App):
 
 A failed probe appends a typed, platform-attributed check (`objectStoreAccess:<store>`, with a
 relocation rejection stamped `DEPENDENCY_UNAVAILABLE_STORAGE_RELOCATION`) and downgrades a
-`READY` or `PARTIAL` verdict to `NOT_READY` — so `preflight_gate_mode` still decides whether it
+`READY` or `PARTIAL` verdict to `NOT_READY` — so `gate_mode` still decides whether it
 blocks; soft mode reports it as `would_block`.
 
 The storage floor is reserved out of the budget advertised to the handler
 (`PreflightInput.timeout_seconds`), capped at half of it — the opt-in extra never squeezes out the
-source check the gate exists for, so an app declaring a small `preflight_gate_timeout_seconds`
+source check the gate exists for, so an app declaring a small `gate_timeout_seconds`
 keeps a usable handler budget and simply gets the skip below. Every path that leaves storage
 unmeasured — too little budget, no infrastructure context, a checker that failed — appends a
 failed `objectStoreAccess:skipped` advisory row stamped `OBJECT_STORE_NOT_VERIFIED`, so
@@ -976,10 +1034,11 @@ sizing probes to that field is sizing to the real deadline. Three rules follow:
   event loop cannot be interrupted, so it escapes the budget and also stalls the worker's other
   activities. Run blocking drivers in a thread.
 
-The posture is read from `preflight_gate_mode` alone. There is no deploy-time override: the worker
-bakes the attribute into the gate activity and the workflow reads the same attribute for its own
-rows, so the two can never disagree about whether a run should have been blocked. Any value other
-than the literal `hard` resolves to soft, so a typo never blocks a run by accident. The worker logs
+The posture is read from the app class alone. There is no deploy-time override: the worker
+bakes it into the gate activity and the workflow reads the same class for its own rows, so the two
+can never disagree about whether a run should have been blocked. A deprecated `preflight_gate_mode`
+with any value other than the literal `hard` resolves to soft, so a typo never blocks a run by
+accident; `Posture` refuses anything but a `PreflightGateMode`. The worker logs
 an INFO line per hard app at boot. Start soft, then flip to `hard` once connector-pulse
 `would_block` rows show the checks track real workflow failures. See the `adopt-preflight-gate`
 skill for the full adoption flow.
@@ -996,7 +1055,7 @@ class MyMiner(App):
 
 For a listed entrypoint the gate asks the automation engine for the connection's other published
 workflows of that app and blocks the run if there is one, naming it. Unlike the posture above this
-blocks in **every** `preflight_gate_mode`, and a failed look at the engine is retried and then
+blocks in **every** gate mode, and a failed look at the engine is retried and then
 blocks on the final attempt rather than failing open: the check guards data, not source readiness.
 It is skipped on a self-deployed runtime and for a run that names no connection. The setup
 dialog's check is not covered, since `PreflightInput` carries neither a slug nor a connection name;

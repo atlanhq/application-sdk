@@ -60,6 +60,7 @@ __all__ = [
     "Posture",
     "VerdictKind",
     "WarmupBehaviour",
+    "coerce_gate_mode",
     "describe",
     "gate_action",
 ]
@@ -297,16 +298,77 @@ class GateVerdict:
             raise ValueError(f"a {self.kind.value} verdict needs its category")
 
 
+def coerce_gate_mode(declared: object) -> PreflightGateMode:
+    """The posture a declared gate or warmup mode value resolves to.
+
+    Only the enum member or the literal ``"hard"``, case and whitespace aside,
+    enforces. Anything else resolves to soft: blocking is a deliberate opt-in and
+    a typo must never abort a run.
+    """
+    if isinstance(declared, PreflightGateMode):
+        return declared
+    if isinstance(declared, str) and declared.strip().lower() == "hard":
+        return PreflightGateMode.HARD
+    return PreflightGateMode.SOFT
+
+
 @dataclass(frozen=True)
 class Posture:
-    """The app's declared gate posture."""
+    """The app's declared preflight posture: every per-app preflight setting.
+
+    Declared once on the App class as ``preflight_posture``; every field
+    defaults to the SDK's default, so an app names only what it changes::
+
+        class MyApp(App):
+            preflight_posture = Posture(gate_mode=PreflightGateMode.HARD)
+
+    The same value is what :func:`gate_action` reads. The numbers are kept as
+    declared: the worker clamps each one into its range at boot and logs what it
+    used, and the App class reports an out-of-range value when it is defined.
+
+    ``App.one_workflow_per_connection`` is not here. It maps entrypoints to the
+    automation engine's names for the app, which is data rather than a posture,
+    and it blocks in every posture, so :func:`gate_action` never needs it.
+    """
 
     gate_mode: PreflightGateMode = PreflightGateMode.SOFT
-    """``App.preflight_gate_mode``: whether a verdict blocks the run."""
+    """Whether a verdict blocks the run. Soft (default) reports a failure as
+    ``would_block`` and proceeds; hard blocks on :data:`BLOCKING`."""
 
     warmup_mode: PreflightGateMode = PreflightGateMode.SOFT
-    """``App.preflight_warmup_mode``: whether a warmup that is UNAVAILABLE or
-    reaches its ceiling blocks the run."""
+    """Whether a warmup that is UNAVAILABLE or reaches its ceiling blocks the
+    run, independent of :attr:`gate_mode`."""
+
+    gate_timeout_seconds: int = 150
+    """Seconds the handler gets to run all its checks. Clamped to 5-300. It
+    bounds the whole handler call, not each check; an overrun is a ``TIMEOUT``,
+    which a hard gate reports rather than blocks."""
+
+    gate_max_attempts: int = 2
+    """Attempts the gate activity may take. Clamped to 1-3. A hard gate blocks
+    on :data:`RETRIED` only on the final one."""
+
+    warmup_ceiling_seconds: int = 600
+    """How long the gate waits, from gate start, for the source's warmup. Read
+    only when the first ``Handler.warmup`` probe is not READY. Floor 30s, no
+    cap."""
+
+    warmup_probe_timeout_seconds: int = 10
+    """How long one ``Handler.warmup`` probe may take. Floor 1s, at most the
+    ceiling."""
+
+    verify_storage: bool = False
+    """Also probe the run's artifact object store(s) in the gate: a write, a
+    HEAD and a multipart-forced write. Opt-in."""
+
+    def __post_init__(self) -> None:
+        for name in ("gate_mode", "warmup_mode"):
+            if not isinstance(getattr(self, name), PreflightGateMode):
+                raise TypeError(
+                    f"Posture.{name} must be a PreflightGateMode "
+                    f"(PreflightGateMode.HARD or PreflightGateMode.SOFT), "
+                    f"got {getattr(self, name)!r}"
+                )
 
 
 @dataclass(frozen=True)

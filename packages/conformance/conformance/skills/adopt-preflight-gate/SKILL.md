@@ -5,8 +5,8 @@ description: >
   preflight gate safely. The gate runs the app's preflight_check handler as a
   mandatory activity at the start of every extraction workflow and always reports the
   verdict; by default it is soft (every outcome is reported but the run
-  proceeds), and blocking real runs is a per-app opt-in (preflight_gate_mode =
-  "hard"). Hard mode applies to everything the gate can attribute to the
+  proceeds), and blocking real runs is a per-app opt-in (preflight_posture =
+  Posture(gate_mode=PreflightGateMode.HARD)). Hard mode applies to everything the gate can attribute to the
   source — a NOT_READY verdict, anything the handler raises, a probe
   overrunning the enforced budget, a running attempt Temporal had to kill, a
   provably absent credential — but blocks only when the attributed failure's
@@ -19,8 +19,8 @@ description: >
   that is cold, warming or queued is reported from Handler.warmup, never raised;
   and the deprecated fail-open categories are never raised. Classifies the app's
   rollout bucket, sizes the check budget
-  (preflight_gate_timeout_seconds, default 150s, ceiling 300s) and retry attempts
-  (preflight_gate_max_attempts) against what the handler actually costs, sizing
+  (Posture.gate_timeout_seconds, default 150s, ceiling 300s) and retry attempts
+  (Posture.gate_max_attempts) against what the handler actually costs, sizing
   from SDK-measured gate_duration_ms rather than handler-authored check durations,
   fixes name collisions, audits the handler's status logic against the new
   semantics, runs an interactive check-design session with the developer
@@ -48,7 +48,7 @@ outputs:
   - uv.lock + pyproject.toml (floor raised to >=3.24.1 — the gate plus the budget knobs — then pinned to the resolved latest outside the release cooldown, with the whole lock refreshed via `uv lock --upgrade`; the no-verdict/budget semantics need the first release after CNCT-99, so read the changelog rather than assuming the floor covers them)
   - app/handler.py (status logic per the agreed check tree; typed errors on failed checks)
   - app/failures.py (every app-specific typed class in one module — created or extended, shared with /typed-failures)
-  - app/<app>.py (preflight_gate_mode, plus preflight_gate_timeout_seconds / preflight_gate_max_attempts when the default budget does not fit)
+  - app/<app>.py (one `preflight_posture = Posture(...)`: gate_mode, plus gate_timeout_seconds / gate_max_attempts when the default budget does not fit; replaces any deprecated preflight_* ClassVars the app still sets)
   - deleted app-owned preflight @task + call sites (collision class, plus any duplicate readiness activities the developer agrees to consolidate — always with a coverage diff)
   - contract/app.pkl + regenerated app/generated/ (only if form-only metadata keys must move onto the input contract)
   - updated unit tests covering every verdict path
@@ -84,7 +84,7 @@ status. Read its `app/handler.py` before proposing changes.
   `{app}:preflight`, which calls the app's one `Handler.preflight_check`.
 - `PreflightOutput.status` is the gate verdict: `NOT_READY` is reported
   (as `outcome="would_block"`), and **aborts the run** only when the app has
-  opted into hard mode (`preflight_gate_mode = "hard"`, typed `PreflightFailed`,
+  opted into hard mode (`Posture(gate_mode=PreflightGateMode.HARD)`, typed `PreflightFailed`,
   red activity). A hard gate defers a `NOT_READY` whose primary failure is
   `SOURCE_UNAVAILABLE` or `RATE_LIMITED` to its next attempt with no row, and
   reports and blocks on it only at the final attempt; `READY` and `PARTIAL` proceed. `PARTIAL` is display-only — use
@@ -127,7 +127,7 @@ status. Read its `app/handler.py` before proposing changes.
 - Behavior to say plainly: by default the gate is **soft** — a handler that
   returns `NOT_READY` does **not** block the run; the verdict is always
   reported (as `outcome="would_block"`) but the run proceeds. Blocking real
-  runs is a per-app opt-in (`preflight_gate_mode = "hard"`, next section) taken
+  runs is a per-app opt-in (`Posture(gate_mode=PreflightGateMode.HARD)`, next section) taken
   once the app's checks are trusted.
 - The two surfaces receive **credentials** differently — a nuance the "one
   implementation" principle hides. The UI's Test-Connection sends credentials
@@ -158,16 +158,36 @@ returns the honest verdict; the gate decides what to do with `NOT_READY`:
 Opting in is deliberately explicit and deliberately small:
 
 ```python
+from application_sdk.handler.contracts import PreflightGateMode
+from application_sdk.preflight.policy import Posture
+
+
 class MyApp(App):
-    preflight_gate_mode = "hard"   # git-blamed: checks are trusted to block runs
+    # git-blamed: checks are trusted to block runs
+    preflight_posture = Posture(gate_mode=PreflightGateMode.HARD)
 ```
 
-The attribute is the only source of the posture; there is no deploy-time env
-override (the former `ATLAN_PREFLIGHT_GATE_MODE` is in the removed-env-var
-registry and warns at boot if still set). Any value other than the literal
-`hard` resolves to soft, so malformed config never blocks a run by accident. The
-worker and the workflow both read the attribute, so the two frames cannot
-disagree. The worker logs an INFO line per hard app at boot, and emits a
+`preflight_posture` is the only source of the posture, and it holds every
+per-app preflight setting (see "Declaring the posture" in
+`docs/concepts/apps.md`); there is no deploy-time env override (the former
+`ATLAN_PREFLIGHT_GATE_MODE` is in the removed-env-var registry and warns at boot
+if still set). The worker and the workflow both read the app class, so the two
+frames cannot disagree.
+
+**An app on the seven deprecated ClassVars** (`preflight_gate_mode`,
+`preflight_gate_timeout_seconds`, `preflight_gate_max_attempts`,
+`preflight_warmup_ceiling_seconds`, `preflight_warmup_probe_timeout_seconds`,
+`preflight_warmup_mode`, `preflight_verify_storage`) still works until v4.0.0,
+with a `DeprecationWarning` at class definition. Move them into one `Posture`
+during adoption: `preflight_gate_mode = "hard"` becomes
+`gate_mode=PreflightGateMode.HARD`, and each other name drops its
+`preflight_` prefix (`preflight_verify_storage` becomes `verify_storage`).
+Drop the `Literal` / `ClassVar` imports the old lines needed. Keep app tests
+that assert `MyApp.preflight_gate_mode == "hard"`: a declared posture sets that
+name. Rewrite a test that asserts `"preflight_gate_timeout_seconds" not in
+vars(MyApp)` to read `MyApp.preflight_posture` instead, because a declared
+posture writes all seven names onto the class. Not before the SDK release that
+ships `Posture`'s settings; on an older SDK keep the ClassVars. The worker logs an INFO line per hard app at boot, and emits a
 queryable `Preflight gate posture` event per app carrying the resolved mode and
 budget.
 
@@ -188,7 +208,7 @@ frame is never a silent proceed. The outcome event carries `gate_classification`
 
 ## The check budget — size it before flipping to hard
 
-`Handler.preflight_check` gets `App.preflight_gate_timeout_seconds` (default 150,
+`Handler.preflight_check` gets `Posture.gate_timeout_seconds` (default 150,
 clamped 5-300) and the SDK **enforces** it: the gate cancels the handler when it
 elapses. An overrun is a `TIMEOUT`, which hard mode reports and does not block,
 so a budget below the handler's real cost quietly turns a hard gate into a
@@ -200,7 +220,7 @@ handler returning in 3s holds its worker slot for 3s regardless of the budget. S
 a generous budget costs nothing on a healthy run; it only changes the run that
 would otherwise have been cut short.
 
-`App.preflight_gate_max_attempts` (default 2, clamped 1-3) sets the retries. A
+`Posture.gate_max_attempts` (default 2, clamped 1-3) sets the retries. A
 retry exists for the gate's own plumbing — a secret-store blip, a worker that died
 mid-attempt — not for the source: a handler fault is a verdict on the attempt it
 happens, so a second attempt never rescues a slow probe or a transient. Both
@@ -210,9 +230,11 @@ wants `1`: at the 300s ceiling, two attempts reserve a ~10 minute
 
 ```python
 class MyApp(App):
-    preflight_gate_mode = "hard"
-    preflight_gate_timeout_seconds = 250   # this source's probe is genuinely slow
-    preflight_gate_max_attempts = 1        # a retry won't rescue a slow check
+    preflight_posture = Posture(
+        gate_mode=PreflightGateMode.HARD,
+        gate_timeout_seconds=250,  # this source's probe is genuinely slow
+        gate_max_attempts=1,  # a retry won't rescue a slow check
+    )
 ```
 
 What the skill checks during adoption:
@@ -265,7 +287,7 @@ Rules the skill enforces during adoption:
   `deprecated_fail_open` row, and F008 flags it. Wait for a `Retry-After` only when it
   fits inside `input.timeout_seconds` with margin.
 - Soft is the default landing state with two exit conditions, both required
-  before adding `preflight_gate_mode = "hard"`:
+  before declaring `Posture(gate_mode=PreflightGateMode.HARD)`:
   1. the app's `would_block` rows track real workflow failures (the checks are
      right, not just loud), and
   2. the app's p99 `gate_duration_ms` sits comfortably inside its declared
@@ -303,8 +325,8 @@ getting ready — cancelled, or its worker lost mid-wait. Count it, and every
 plumbing and stays there. A `broken` row with no `gate_tier` is a run whose
 first probe activity failed; the gate ran every tier in one dispatch, so that
 row carries a real verdict and counts like any other. A `warmup_exhausted` or warmup `unavailable` row
-stamps `gate_mode` with the app's `preflight_warmup_mode`, the posture that
-decided it, not with `preflight_gate_mode`.
+stamps `gate_mode` with the posture's `warmup_mode`, the setting that
+decided it, not with its `gate_mode`.
 
 Every key above the `gate_tier` row is present on **every** outcome, the workflow-emitted rows included, so
 parse unconditionally rather than branching on field presence — a branch
@@ -1017,8 +1039,8 @@ embedded Dapr locally) — not a real verdict, re-run. `source_unverifiable` on 
   orphaned attempt writes that row minutes after the workflow already failed open.
   The signature is `blocked` and `no_verdict` on the same `workflow_run_id`, both
   at attempt 1.
-- Raising `preflight_gate_timeout_seconds` toward the ceiling while leaving
-  `preflight_gate_max_attempts` at 2 → at 300s that reserves a ~10 minute
+- Raising `gate_timeout_seconds` toward the ceiling while leaving
+  `gate_max_attempts` at 2 → at 300s that reserves a ~10 minute
   `schedule_to_close`, and a retry cannot rescue a systematically slow check
   anyway. Pair a large budget with `1`.
 - Mis-set `entrypoint` default in `preflight_check` → multi-entrypoint runs

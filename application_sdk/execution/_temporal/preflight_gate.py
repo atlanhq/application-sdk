@@ -1167,24 +1167,24 @@ def coerce_gate_mode(declared: object) -> PreflightGateMode:
 
     Only the enum member or the literal ``"hard"``, case and whitespace aside,
     enforces. Anything else resolves to soft: blocking is a deliberate opt-in and
-    a typo must never abort a run.
+    a typo must never abort a run. The rule lives in
+    :func:`application_sdk.preflight.policy.coerce_gate_mode`, which the App
+    class also uses to build its :class:`~application_sdk.preflight.policy.Posture`.
     """
-    if isinstance(declared, PreflightGateMode):
-        return declared
-    if isinstance(declared, str) and declared.strip().lower() == "hard":
-        return PreflightGateMode.HARD
-    return PreflightGateMode.SOFT
+    return _policy.coerce_gate_mode(declared)
 
 
 def resolve_gate_mode(app_cls: type[App] | None) -> PreflightGateMode:
     """One app's gate posture, from its class alone.
 
-    There is no deploy-time override: the worker bakes this into the activity
-    and the workflow reads the same attribute, so the two frames cannot disagree.
+    Read from ``App.preflight_posture``, which the class builds from the
+    deprecated ``preflight_gate_mode`` when an app still declares that. There
+    is no deploy-time override: the worker bakes this into the activity and the
+    workflow reads the same class, so the two frames cannot disagree.
     """
     if app_cls is None:
         return PreflightGateMode.SOFT
-    return coerce_gate_mode(app_cls.preflight_gate_mode)
+    return app_cls.preflight_posture.gate_mode
 
 
 def gate_retry_policy(attempts: int | str | None) -> RetryPolicy:

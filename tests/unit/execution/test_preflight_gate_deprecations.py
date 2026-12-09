@@ -377,12 +377,19 @@ class TestResolveGateEnforcementShim:
 
     def test_it_tracks_the_enum_rather_than_reimplementing_it(self) -> None:
         """The shim must not drift from the posture the gate actually applies."""
+        from application_sdk.app.base import App
         from application_sdk.execution._temporal.preflight_gate import resolve_gate_mode
         from application_sdk.execution._temporal.worker import _resolve_gate_enforcement
 
         for mode in ("hard", "soft", "nonsense", None):
-            app = self._app(mode)
-            assert _resolve_gate_enforcement(app) is resolve_gate_mode(app).enforces
+            # A real App subclass: resolve_gate_mode reads the posture the
+            # class builds from the deprecated ClassVar, the shim the ClassVar.
+            with pytest.warns(DeprecationWarning, match="preflight_gate_mode"):
+                app = type("_App", (App,), {"preflight_gate_mode": mode})
+            with warnings.catch_warnings():
+                warnings.simplefilter("ignore", DeprecationWarning)
+                enforces = _resolve_gate_enforcement(app)
+            assert enforces is resolve_gate_mode(app).enforces
 
 
 class TestResolveGateEnforcementEnvLever:
