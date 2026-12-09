@@ -44,6 +44,13 @@ from application_sdk.errors.wire import (
     redacted_validation_reason,
     register_wire_leaf,
 )
+
+# ``redact_evidence_value`` is re-exported: importable from here before FND-6127
+# moved evidence redaction into the ``FailureDetails`` envelope (Symbol Removal
+# Check).
+from application_sdk.errors.wire import (
+    redact_evidence_value as redact_evidence_value,
+)
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.templates.contracts.sql_metadata import (
     ExtractionTaskInput,
