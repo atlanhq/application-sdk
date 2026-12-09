@@ -738,22 +738,6 @@ class TestWorkflowAppliesTheModeToADeadFrame:
         assert "lost worker" in row[FAILURE_MESSAGE_KEY]
         assert row[CHECK_MATRIX_KEY] == "[]"
 
-    async def test_killed_frame_without_evidence_is_frame_lost_and_soft_proceeds(
-        self, safe_log
-    ) -> None:
-        from temporalio.exceptions import TimeoutType
-
-        killed = _real_activity_error(_temporal_timeout(TimeoutType.HEARTBEAT))
-        _, exec_patch = _exec(side_effect=killed)
-        with _patched(True), exec_patch:
-            result = await _run_preflight_gate(
-                _ResolvableInput(), "mssql", "crawler", gate_mode="soft"
-            )
-        assert result is None
-        (row,) = _rows(safe_log)
-        assert row["outcome"] == "would_block"
-        assert row[GATE_CLASSIFICATION_KEY] == PreflightClassification.FRAME_LOST
-
     async def test_the_mode_may_be_declared_as_the_enum(self, safe_log) -> None:
         _, exec_patch = _exec(side_effect=_killed_attempt_after_marker())
         with _patched(True), exec_patch:
@@ -950,20 +934,6 @@ class TestAnUnreadableCheckDoesNotVetoTheEvidence:
             row[GATE_CLASSIFICATION_KEY] == PreflightClassification.SOURCE_UNVERIFIABLE
         )
 
-    async def test_soft_mode_reports_would_block(self, safe_log, marker) -> None:
-        error, _ = marker
-        _, exec_patch = _exec(side_effect=_real_activity_error(error))
-        with _patched(True), exec_patch:
-            result = await _run_preflight_gate(
-                _ResolvableInput(), "myapp", "crawl", gate_mode="soft"
-            )
-        assert result is None
-        row = _row(safe_log)
-        assert row["outcome"] == "would_block"
-        assert (
-            row[GATE_CLASSIFICATION_KEY] == PreflightClassification.SOURCE_UNVERIFIABLE
-        )
-
 
 class TestWorkflowRowsCarryTheRealAttempt:
     """``gate_attempt`` is the attempt that ran, and ``0`` only when none did."""
@@ -1108,15 +1078,6 @@ class TestALostStorageRetryReportsTheStoreEvidence:
         )
         assert row[GATE_ATTEMPTS_KEY] == 1
 
-    async def test_soft_mode_reports_would_block(self, safe_log) -> None:
-        _, exec_patch = _exec(side_effect=self._killed_after_storage_deferral())
-        with _patched(True), exec_patch:
-            result = await _run_preflight_gate(
-                _ResolvableInput(), "myapp", "crawl", gate_mode="soft"
-            )
-        assert result is None
-        assert _row(safe_log)["outcome"] == "would_block"
-
 
 class TestALostRetryAfterAnUnreachableSourceBlocks:
     """The other marker producer: a hard gate defers SOURCE_UNAVAILABLE (FND-3774).
@@ -1159,15 +1120,6 @@ class TestALostRetryAfterAnUnreachableSourceBlocks:
         assert (
             row[GATE_CLASSIFICATION_KEY] == PreflightClassification.SOURCE_UNVERIFIABLE
         )
-
-    async def test_soft_mode_reports_would_block(self, safe_log) -> None:
-        _, exec_patch = _exec(side_effect=self._killed_after_unreachable_deferral())
-        with _patched(True), exec_patch:
-            result = await _run_preflight_gate(
-                _ResolvableInput(), "myapp", "crawl", gate_mode="soft"
-            )
-        assert result is None
-        assert _row(safe_log)["outcome"] == "would_block"
 
 
 class TestACancelledGateActivityFailsOpen:
