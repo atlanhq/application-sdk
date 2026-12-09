@@ -1131,14 +1131,19 @@ class _StorageSweep:
         try:
             require_non_root_key(path, field=field)
         except StorageRootKeyError:
+            is_root = True
+        else:
+            is_root = False
+        if is_root:
+            # Logged outside the except: the guard's traceback says nothing
+            # the message does not, and the refusal is the ERROR, not a crash.
             self.skipped += 1
             logger.error(
                 "Not deleting under %s: it names the object store root, so the "
                 "delete would reach every app's keys in the deployment store",
                 field,
             )
-            return True
-        return False
+        return is_root
 
     async def delete_listing(self, prefix: str, *, spare_durable: bool) -> int:
         """Delete every key under *prefix*; return how many durable aliases it spared.
