@@ -164,7 +164,10 @@ exits non-zero.
 Checks that don't apply to an app skip cleanly (➖) so non-conforming apps are
 never hard-failed before they onboard. In particular, an app with no
 `tests/unit/` directory skips both the unit and coverage checks (➖), and an
-app with no `contract/app.pkl` skips the contract-drift check. An app whose
+app with no Pkl contract (neither `contract/app.pkl` nor `contract/PklProject`)
+skips the contract-drift check. A `contract/PklProject` without
+`contract/app.pkl` does **not** skip: the regeneration reports the missing root
+and the check fails. An app whose
 dependencies fail to install does **not** skip: the checks it cannot run count
 as failed, so an app is never published uncertified.
 
