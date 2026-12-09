@@ -30,7 +30,7 @@ local preModeConnectionJson = """
       "help": "",
       "placeholder": "Connection Name",
       "grid": 8,
-      "connector": "dbt"
+      "connector": "example"
     }
   }
 
@@ -39,7 +39,7 @@ local preModeConnectionJson = """
 local connectionBase = new Widgets.ConnectionCreator {
   placeholderText = "Connection Name"
   required = true
-  connectorType = "dbt"
+  connectorType = "example"
 }
 local connectionMode = (connectionBase) { mode = "multiple" }
 
@@ -54,12 +54,12 @@ local sageCredWarmup = (sageBase) { cred = "api-credential-guid"; warmup = true 
 
 // ── APITree string default ───────────────────────────────────────────────────
 
-local treeBase = new Widgets.APITree { title = "Include"; credentialType = "atlan-connectors-dbt" }
+local treeBase = new Widgets.APITree { title = "Include"; credentialType = "atlan-connectors-example" }
 local treeString = (treeBase) { default = "{}" }
 
 local function treeApp(treeDefault: Mapping<String, Any>|String) = (App) {
-  name = "dbt-gaps-test"
-  displayName = "dbt Gaps Test"
+  name = "legacy-keys-test"
+  displayName = "Legacy Keys Test"
   connector = Connectors.POSTGRES
   icon = "https://example.com/icon.svg"
 
@@ -70,7 +70,7 @@ local function treeApp(treeDefault: Mapping<String, Any>|String) = (App) {
           ["connection"] = new App.ConnectionCreator { placeholderText = "Connection Name"; mode = "multiple" }
           ["include-filter"] = new App.APITree {
             title = "Include"
-            credentialType = "atlan-connectors-dbt-gaps-test"
+            credentialType = "atlan-connectors-legacy-keys-test"
             default = treeDefault
           }
           ["preflight-check"] = new App.SageV2 { title = ""; cred = "api-credential-guid" }
@@ -84,7 +84,7 @@ local function allFiles(m) = m.output.files.toMap().mapValues((_, f) -> f.text)
 
 local stringApp = treeApp("{}")
 local objectApp = treeApp(new Mapping {})
-local stringConfig = parse(stringApp.output.files["app/generated/dbt-gaps-test.json"].text)
+local stringConfig = parse(stringApp.output.files["app/generated/legacy-keys-test.json"].text)
 
 facts {
   ["ConnectionCreator: unset mode renders byte-identical to the pre-knob widget"] {
@@ -127,6 +127,6 @@ facts {
   ["APITree: a string default that is not a JSON object is refused"] {
     module.catch(() -> allFiles(treeApp("[]"))).contains("isJsonObjectText")
     module.catch(() -> allFiles(treeApp("none"))).contains("isJsonObjectText")
-    allFiles(treeApp("{\"proj\": {}}")).containsKey("app/generated/dbt-gaps-test.json")
+    allFiles(treeApp("{\"proj\": {}}")).containsKey("app/generated/legacy-keys-test.json")
   }
 }

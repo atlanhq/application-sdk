@@ -2291,7 +2291,7 @@ do not set them generate byte-identical output.
 ["include-filter"] = new APITree {
   title = "Include Metadata"
   cred = "api-credential-guid"
-  credentialType = "atlan-connectors-dbt"
+  credentialType = "atlan-connectors-example"
   default = "{}"
 }
 ["preflight-check-api"] = new SageV2 {
@@ -2320,6 +2320,7 @@ Only `ui` (or the property `default`) changes. The manifest, `_input.py` (the
 already accepts `"{}"`), the credential config and the e2e codegen do not.
 Key order follows the legacy configmap, not the order `Widget` declares its
 properties, so a migrated contract regenerates the same bytes the hook wrote.
+See [`examples/legacy-widget-keys/`](../examples/legacy-widget-keys/).
 
 The flag lives in the contract, not in the handler service, because the
 served form must match the committed contract. The v1 `Sage` widget does not

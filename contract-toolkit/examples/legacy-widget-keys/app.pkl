@@ -1,0 +1,76 @@
+/// Legacy widget keys example — three widget properties that reproduce keys
+/// some legacy workflow configmaps carry, each unset by default:
+///
+///   - `ConnectionCreator.mode`: `ui.mode`, verbatim, after `ui.connector`.
+///   - `SageV2.cred`: `ui.credential`, the form property Heracles reads the
+///     credential GUID from while the workflow is being created.
+///   - `APITree.default = "{}"`: a string default instead of the object `{}`,
+///     for a filter whose manifest arg is a string template.
+///
+/// `_input.py`, the manifest and the e2e codegen are the same as without them.
+amends "../../src/App.pkl"
+
+import "../../src/Connectors.pkl"
+
+name = "legacy-widget-keys"
+displayName = "Legacy Widget Keys Example"
+connector = Connectors.POSTGRES
+icon = "https://assets.atlan.com/assets/fullscreen-exit.svg"
+
+credentialAuthOptions {
+  ["basic"] = new AuthOption {
+    label = "Basic"
+    fields {
+      new FieldSpec { name = "username"; displayName = "Username"; width = 4 }
+      new FieldSpec { name = "password"; sensitive = true; displayName = "Password"; width = 4 }
+    }
+  }
+}
+
+uiConfig {
+  tasks {
+    ["Credential"] {
+      inputs {
+        ["api-credential-guid"] = new CredentialInput {
+          title = ""
+          credType = "atlan-connectors-legacy-widget-keys"
+        }
+      }
+    }
+    ["Connection"] {
+      inputs {
+        ["connection"] = new ConnectionCreator {
+          placeholderText = "Connection Name"
+          mode = "multiple"
+        }
+      }
+    }
+    ["Metadata"] {
+      inputs {
+        // `treeSelection` keeps `_input.py` payload-safe; the filters' JSON-string
+        // coercion accepts the "{}" default.
+        ["include-filter"] = new APITree {
+          title = "Include Projects"
+          cred = "api-credential-guid"
+          credentialType = "atlan-connectors-legacy-widget-keys"
+          treeSelection = true
+          default = "{}"
+        }
+        ["exclude-filter"] = new APITree {
+          title = "Exclude Projects"
+          cred = "api-credential-guid"
+          credentialType = "atlan-connectors-legacy-widget-keys"
+          treeSelection = true
+          default = "{}"
+        }
+        ["preflight-check"] = new SageV2 {
+          title = ""
+          checks {
+            new Dynamic { id = 1; name = "accountCheck"; title = "Access to Account" }
+          }
+          cred = "api-credential-guid"
+        }
+      }
+    }
+  }
+}

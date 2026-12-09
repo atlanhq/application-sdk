@@ -23,14 +23,10 @@ uiConfig = new UIConfig {
           credentialType = "atlan-connectors-tree-filters"
           treeSelection = true
         }
-        // `default = "{}"` renders the config default as the string "{}"
-        // instead of the object {}, for a manifest arg that is a string
-        // template ("{{exclude-filter}}"). `_input.py` is unchanged.
         ["exclude-filter"] = new APITree {
           title = "Exclude Metadata"
           credentialType = "atlan-connectors-tree-filters"
           treeSelection = true
-          default = "{}"
         }
       }
     }

@@ -101,6 +101,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 
 - [`examples/minimal/`](examples/minimal/) — smallest possible contract; uses all defaults. Start here.
 - [`examples/tree-filters/`](examples/tree-filters/) — extraction app whose include/exclude filters are tree pickers with `treeSelection = true`; `AppInputContract` extends `TreeSelectionExtractionInput`.
+- [`examples/legacy-widget-keys/`](examples/legacy-widget-keys/) — legacy workflow-configmap widget keys: `ConnectionCreator.mode`, `SageV2.cred` (`ui.credential`) and a string `APITree.default`.
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
 - [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
@@ -676,7 +677,8 @@ setup; `ConnectionCreator.mode` renders `ui.mode` after `ui.connector`; and
 `APITree.default = "{}"` renders a string default instead of the object `{}`,
 for a filter whose manifest arg is a string template. `_input.py` and the
 manifest do not change. See
-[docs/reference.md](docs/reference.md#legacy-widget-keys-connectioncreatormode-sagev2cred-apitree-string-default).
+[docs/reference.md](docs/reference.md#legacy-widget-keys-connectioncreatormode-sagev2cred-apitree-string-default)
+and [`examples/legacy-widget-keys/`](examples/legacy-widget-keys/).
 
 `ConditionalInput` with `baseWidgetType = "apitree"` takes the apitree props
 `metadataTemplateKey`, `metadataTransformerTemplateKey`, `flatten`, `strict`,

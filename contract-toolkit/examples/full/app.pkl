@@ -184,10 +184,8 @@ uiConfig = new UIConfig {
     }
     ["Connection"] {
       inputs {
-        // `mode` renders `ui.mode` after `ui.connector`, verbatim.
         ["connection"] = new ConnectionCreator {
           placeholderText = "Connection Name"
-          mode = "multiple"
         }
       }
     }
@@ -367,12 +365,9 @@ uiConfig = new UIConfig {
         // Preflight checks; keep the SageV2 widget last in the final step.
         // warmup = true declares that the app's handler overrides
         // Handler.warmup, so the setup UI runs the warmup flow first.
-        // `cred` renders `ui.credential`: the form property Heracles reads
-        // the credential GUID from while the workflow is being created.
         ["preflight-check"] = new SageV2 {
           title = ""
           warmup = true
-          cred = "credential-guid"
         }
       }
     }
