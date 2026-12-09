@@ -147,9 +147,13 @@ def test_k003_dependency_absent_from_lock(tmp_path: Path) -> None:
 
 
 def test_k003_broad_pin_satisfied_no_finding(tmp_path: Path) -> None:
-    """A broad pin (@0) is satisfied by any resolved 0.y.z — not drift."""
+    """A major-only pin (@N) is satisfied by any resolved N.y.z — not drift.
+
+    The major tracks the committed baseline so a toolkit major bump does not
+    turn this into a pin/lock mismatch.
+    """
     files = _clean_files()
-    files["contract/PklProject"] = _pkl_project(version="0")
+    files["contract/PklProject"] = _pkl_project(version=_LATEST.split(".")[0])
     assert [f for f in _scan(tmp_path, files) if f.rule_id == "K003"] == []
 
 

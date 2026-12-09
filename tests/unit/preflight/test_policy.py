@@ -97,15 +97,11 @@ class TestDescribe:
         self,
         category: FailureCategory,
         final_attempt: bool,
-        monkeypatch: pytest.MonkeyPatch,
     ) -> None:
-        """Each hard-mode cell is what ``gate_blocks`` and ``_defers_to_retry``
-        decide for that category on that attempt."""
-        monkeypatch.setattr(
-            preflight_gate, "_is_final_attempt", lambda attempts: final_attempt
-        )
+        """Each hard-mode cell is what the gate decides for that category on
+        that attempt: the retry deferral, then ``gate_blocks``."""
         mode = PreflightGateMode.HARD
-        if preflight_gate._defers_to_retry(mode, category, attempts=2):
+        if category in policy.RETRIED and not final_attempt:
             expected = GateBehaviour.RETRY
         elif preflight_gate.gate_blocks(mode, category):
             expected = GateBehaviour.BLOCK

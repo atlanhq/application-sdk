@@ -3,7 +3,7 @@
   "pyright_version": "1.1.414",
   "totals": {
     "error": 255,
-    "warning": 4723
+    "warning": 4719
   },
   "files": {
     ".github/scripts/_gh_refs.py": {
@@ -580,9 +580,6 @@
     },
     ".github/scripts/tests/test_renovate_concurrency.py": {
       "warning:reportUnknownMemberType": 1
-    },
-    ".github/scripts/tests/test_renovate_first_party_group.py": {
-      "warning:reportUnknownMemberType": 4
     },
     ".github/scripts/tests/test_renovate_fleet_scan.py": {
       "error:reportArgumentType": 1,
