@@ -35,6 +35,7 @@ import "Inputs.pkl" as InputsPkg
 import "PyFormat.pkl" as PyFormatPkg
 import "SdkNames.pkl" as SdkNamesPkg
 import "Widgets.pkl"
+import "pkl:json" as JsonPkg
 
 // ── CONNECTOR RE-EXPORT ───────────────────────────────────────────────────────
 // Re-export the Connectors module so amending contracts can reference connector
@@ -436,6 +437,35 @@ hasCredentialConfig: Boolean = !isSystemApp
 /// Name for the credential configmap (e.g., "atlan-connectors-redshift").
 connectorConfigName: String = "atlan-connectors-\(name)"
 
+/// Ship a hand-maintained file as `app/generated/<connectorConfigName>.json`
+/// instead of the credential config the toolkit renders from the `credential*`
+/// properties. Default `null` (the generated config).
+///
+/// Use it only for a legacy credential form the typed properties cannot
+/// express (custom frontend widgets, nested per-auth objects with their own
+/// pickers), where the app would otherwise copy the file over the generated one
+/// in `post-generate.sh`. Prefer `credentialUrlGroup`, `NamedWidget` /
+/// `NamedProperty` entries or `additionalCredentialConfigs` when they fit.
+///
+/// ```pkl
+/// credentialConfigReplacement = read("atlan-connectors-fivetran.json")
+/// ```
+///
+/// The file is written as is (`Resource.text`). Everything else the typed
+/// credential properties drive is unchanged: the `_input.py` credential field,
+/// `_e2e_credential.py`, `connector_config_name` in `_e2e_base.py`. Keep those
+/// properties describing the same credential body; the toolkit can't compare
+/// them with the file. In a bundle, set it on the entrypoint's `contract`; the
+/// file is hoisted and deduplicated like a generated one, so two entrypoints
+/// that share `connectorConfigName` must ship identical content.
+///
+/// Refused at generation: on a bundle root; when the primary credential config
+/// is not generated (`hasCredentialConfig = false`, no `credentialAuthOptions`,
+/// or no `uiConfig`); when the file is not a JSON object with a `config` object.
+/// Invalid JSON fails with the JSON parser's error. To ship a credential form
+/// with no typed counterpart at all, keep `hasCredentialConfig = false`.
+credentialConfigReplacement: Resource?
+
 /// Default connector type for credentials (e.g., "jdbc", "rest").
 credentialConnectorType: String = "rest"
 
@@ -516,6 +546,32 @@ workflowConfigName: String = name
 /// UI configuration for the workflow setup form.
 /// Required for single-entrypoint apps (when `entrypoints` is empty).
 uiConfig: Widgets.UIConfig?
+
+/// Ship a hand-maintained file as `app/generated/<workflowConfigName>.json`
+/// instead of the setup form the toolkit renders from `uiConfig`. Default `null`
+/// (the generated form).
+///
+/// Use it only for a legacy form the widget catalog cannot express (custom
+/// frontend widgets, config-level `anyOf` rules across tasks), where the app
+/// would otherwise copy the file over the generated one in `post-generate.sh`.
+/// Prefer extending the widget catalog when the gap is one widget.
+///
+/// ```pkl
+/// workflowConfigReplacement = read("fivetran.json")
+/// ```
+///
+/// The file is written as is (`Resource.text`), so the output is byte-identical
+/// to it. `uiConfig` is still required and still drives everything else it
+/// drives: `manifest.json` args, `_input.py`, `_e2e_substitutions.py`. Keep it in
+/// step with the file's fields; the toolkit can't compare them. In a bundle, set
+/// it on the entrypoint's `contract`: the file moves with that contract's files.
+///
+/// Refused at generation: on a bundle root; with no `uiConfig` (no form is
+/// generated, so there is nothing to replace); when the file is not a JSON object
+/// with a `config` object; and when its `id` differs from `workflowConfigName`
+/// (the SDK serves the form by file stem and the e2e setup-route check compares
+/// that `id` with the card id). Invalid JSON fails with the JSON parser's error.
+workflowConfigReplacement: Resource?
 
 /// Typed inputs that have no setup-form widget. System apps only (`type = "system"`).
 ///
@@ -4021,25 +4077,71 @@ local connectorInjectedUiConfig: Widgets.UIConfig? =
     }
   }
 
-local workflowConfigOutput: FileOutput = new FileOutput {
-  value = new Mapping {
-    ["id"] = workflowConfigName
-    ["name"] = displayName
-    ["logo"] = logo
-    ["config"] = connectorInjectedUiConfig
+local workflowConfigOutput: FileOutput =
+  if (workflowConfigReplacement != null)
+    new FileOutput { text = workflowConfigReplacement!!.text }
+  else new FileOutput {
+    value = new Mapping {
+      ["id"] = workflowConfigName
+      ["name"] = displayName
+      ["logo"] = logo
+      ["config"] = connectorInjectedUiConfig
+    }
+    renderer = new JsonRenderer {}
   }
-  renderer = new JsonRenderer {}
-}
 
 local manifestOutput: FileOutput = new FileOutput {
   value = manifestData
   renderer = new JsonRenderer {}
 }
 
-local credentialConfigOutput: FileOutput = new FileOutput {
-  value = generateCredentialConfig()
-  renderer = new JsonRenderer {}
-}
+local credentialConfigOutput: FileOutput =
+  if (credentialConfigReplacement != null)
+    new FileOutput { text = credentialConfigReplacement!!.text }
+  else new FileOutput {
+    value = generateCredentialConfig()
+    renderer = new JsonRenderer {}
+  }
+
+/// The parsed top level of a replacement file, or null when it is not a JSON object.
+local function replacementTopLevel(r: Resource): Map<String, Any>? =
+  let (parsed = new JsonPkg.Parser { useMapping = true }.parse(r.text))
+  if (parsed is Mapping) (parsed as Mapping).toMap() else null
+
+/// Refuses a `workflowConfigReplacement` / `credentialConfigReplacement` that
+/// would be dropped, or that the SDK could not serve as the form it replaces.
+local _configReplacementCheck: Any =
+  let (wf = workflowConfigReplacement)
+  let (cred = credentialConfigReplacement)
+  if (wf == null && cred == null) null
+  else if (!entrypoints.isEmpty)
+    throw("workflowConfigReplacement / credentialConfigReplacement is set on a multi-entrypoint bundle root, "
+      + "which renders no setup form or credential config of its own, so the file would be dropped. "
+      + "Set it on the `contract` of the entrypoint whose form it replaces.")
+  else if (wf != null && uiConfig == null)
+    throw("workflowConfigReplacement is set but uiConfig is null, so no workflow config is generated and "
+      + "there is nothing to replace. Declare the uiConfig the form's fields correspond to (it still drives "
+      + "manifest.json and _input.py), or drop workflowConfigReplacement.")
+  else if (cred != null && !primaryConfigmapWritten)
+    throw("credentialConfigReplacement is set but the primary credential config is not generated "
+      + "(it needs uiConfig, hasCredentialConfig = true and credentialAuthOptions), so there is nothing "
+      + "to replace. Declare the typed credential properties that describe its body, or drop "
+      + "credentialConfigReplacement.")
+  else
+    let (wfTop = if (wf != null) replacementTopLevel(wf!!) else null)
+    let (credTop = if (cred != null) replacementTopLevel(cred!!) else null)
+    if (wf != null && (wfTop == null || !(wfTop!!.getOrNull("config") is Mapping)))
+      throw("workflowConfigReplacement \(wf!!.uri) is not a JSON object with a `config` object. The SDK "
+        + "serves a setup form's `config`, so the file would render no form.")
+    else if (wfTop != null && wfTop!!.containsKey("id") && wfTop!!["id"] != workflowConfigName)
+      throw("workflowConfigReplacement \(wf!!.uri) has id \"\(wfTop!!["id"])\" but is written as "
+        + "\(workflowConfigName).json. The SDK serves the form by file stem and the e2e setup-route check "
+        + "compares its id with the card id, so they must match. Set workflowConfigName = "
+        + "\"\(wfTop!!["id"])\", or change the file's id.")
+    else if (cred != null && (credTop == null || !(credTop!!.getOrNull("config") is Mapping)))
+      throw("credentialConfigReplacement \(cred!!.uri) is not a JSON object with a `config` object. The SDK "
+        + "serves a credential config's `config`, so the file would render no form.")
+    else null
 
 // ── _input.py generation ──────────────────────────────────────────────────────
 
@@ -5943,6 +6045,7 @@ output =
   let (_connectorCheck = connectorInvariant)
   let (_credCheck = _credentialConflictCheck)
   let (_addCredCheck = _additionalCredentialConfigsCheck)
+  let (_replacementCheck = _configReplacementCheck)
   // Forced here because nothing that renders atlan.yaml reads it, so it would
   // otherwise never be evaluated.
   let (_sysAppCheck = _systemAppCheck)

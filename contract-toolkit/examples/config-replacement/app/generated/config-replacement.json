@@ -1,0 +1,44 @@
+{
+  "id": "config-replacement",
+  "name": "Config Replacement",
+  "logo": "https://assets.atlan.com/assets/snowflake.svg",
+  "config": {
+    "properties": {
+      "credential-guid": {
+        "type": "string",
+        "ui": {
+          "widget": "credential",
+          "label": "Credential",
+          "credentialType": "atlan-connectors-config-replacement"
+        }
+      },
+      "connection": {
+        "type": "string",
+        "required": true,
+        "ui": {
+          "widget": "connection",
+          "label": "Connection"
+        }
+      },
+      "source-notice": {
+        "ui": {
+          "widget": "VendorSetupNotice",
+          "link": "https://example.com/setup",
+          "hidden": false
+        }
+      }
+    },
+    "steps": [
+      {
+        "id": "setup",
+        "title": "Setup",
+        "properties": ["credential-guid", "source-notice"]
+      },
+      {
+        "id": "connection",
+        "title": "Connection",
+        "properties": ["connection"]
+      }
+    ]
+  }
+}

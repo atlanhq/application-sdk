@@ -1,0 +1,9 @@
+{
+  "id": "rep",
+  "name": "Rep",
+  "config": {
+    "properties": {
+      "notice": { "ui": { "widget": "CustomNotice" } }
+    }
+  }
+}

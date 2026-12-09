@@ -893,6 +893,7 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `credentialAuthHiddenEnumListForCreating` | Listing<String>? | null | Auth-type enum values hidden during credential creation. |
 | `credentialNamePlaceholder` | String | `"Host Name"` | Placeholder for hidden credential `name` field. |
 | `credentialUrlGroup` | AdvancedJDBCUrlGroup? | null | Opt-in JDBC Host↔URL credential form. Requires all `credentialAuthOptions` to be `JDBCUrlAuthOption`. |
+| `credentialConfigReplacement` | Resource? | null | Ship a hand-maintained file as `<connectorConfigName>.json` instead of the generated credential config. See [Replacing a generated form](#replacing-a-generated-form-with-a-hand-maintained-file). |
 | `additionalCredentialConfigs` | Listing<CredentialConfig> | `[]` | Extra credential configmaps beyond `<connectorConfigName>.json`; `wrapper` / `identityProperties` reproduce legacy shapes. See [CredentialConfig](#credentialconfig--additional-credential-configmaps). |
 
 The auth-type radio's `ui.hidden` is auto-derived from `credentialAuthOptions.length == 1` — when the connector declares a single auth option, the radio is hidden and the default value is still emitted. No manual flag is required. An additional `CredentialConfig` can override this per config with `authHidden` (see [CredentialConfig](#credentialconfig--additional-credential-configmaps)).
@@ -902,7 +903,30 @@ The auth-type radio's `ui.hidden` is auto-derived from `credentialAuthOptions.le
 | Property | Type | Description |
 |---|---|---|
 | `uiConfig` | UIConfig | Setup form definition with tasks, rules. |
+| `workflowConfigReplacement` | Resource? | Ship a hand-maintained file as `<workflowConfigName>.json` instead of the form rendered from `uiConfig`. Default `null`. See [Replacing a generated form](#replacing-a-generated-form-with-a-hand-maintained-file). |
 | `inputs` | Mapping<FieldName, InputField> | Typed inputs with no setup-form widget. System apps only; see [System App Inputs](#system-app-inputs). |
+
+#### Replacing a generated form with a hand-maintained file
+
+`workflowConfigReplacement: Resource?` and `credentialConfigReplacement: Resource?` (both default `null`) ship a hand-maintained JSON file in place of the setup form the toolkit renders as `<workflowConfigName>.json`, or the credential config it renders as `<connectorConfigName>.json`. Use them only for a legacy form the widget catalog and the `credential*` properties cannot express, such as custom frontend widgets, config-level `anyOf` rules across tasks, or a credential nested under per-auth objects with their own pickers. They replace a `post-generate.sh` step that copies the file over the generated one. Prefer extending the catalog when the gap is one widget.
+
+```pkl
+workflowConfigReplacement = read("fivetran.json")
+credentialConfigReplacement = read("atlan-connectors-fivetran.json")
+```
+
+- **What changes:** the replaced file is written as is (`Resource.text`), so it is byte-identical to the source.
+- **What doesn't change:** `uiConfig` and the `credential*` properties are still required, and they still drive `manifest.json` (extract args), `_input.py`, `_e2e_substitutions.py`, `_e2e_credential.py` and `connector_config_name`. Keep them describing the same fields as the files; the toolkit can't compare them.
+- **Bundles:** set them on the entrypoint's `contract`. The workflow form moves to `app/generated/<entrypoint>/` with that contract's files. The credential config is hoisted and deduplicated like a generated one, so entrypoints sharing `connectorConfigName` must ship identical content.
+- **Refused at generation:**
+  - on a multi-entrypoint bundle root;
+  - `workflowConfigReplacement` with no `uiConfig`, since no form is generated;
+  - `credentialConfigReplacement` when the primary credential config is not generated (`hasCredentialConfig = false`, no `credentialAuthOptions`, or no `uiConfig`). To ship a credential form with no typed counterpart, keep `hasCredentialConfig = false`;
+  - a file that is not a JSON object with a `config` object (invalid JSON fails with the parser's error);
+  - a workflow form whose `id` differs from `workflowConfigName`, because the SDK serves the form by file stem and the e2e setup-route check compares that `id` with the card id.
+- **Not covered:** adding a file the toolkit does not generate. Each property replaces exactly one generated file.
+
+See [`examples/config-replacement/`](../examples/config-replacement/).
 
 ### Deploy Configuration
 

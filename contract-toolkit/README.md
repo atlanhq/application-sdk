@@ -116,6 +116,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/publish-controls/`](examples/publish-controls/) — publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
+- [`examples/config-replacement/`](examples/config-replacement/) — `workflowConfigReplacement` / `credentialConfigReplacement`: hand-maintained setup and credential forms shipped verbatim in place of the generated ones.
 - [`examples/agent-e2e/`](examples/agent-e2e/) — agent/SDR e2e codegen: `_e2e_credential.py` emits both `<Name>CredentialBody` (direct) and `<Name>AgentCredentialBody` (lightweight), plus an `extraction-method` ConditionalInput whose `overrideEnum` widens the substitutions `Literal` to `["direct", "agent"]`.
 - [`examples/scheduled/`](examples/scheduled/) — cron background job via `schedules`; renders `triggers.schedules` into `manifest.json` (multiple schedules, non-UTC timezone, a `PAUSED` one). See [Schedules](docs/reference.md#schedules-background-jobs).
 - [`examples/streaming/`](examples/streaming/) — streaming dispatch via `streaming.enabled`: AE starts one short run per Kafka micro-batch and hands it the batch (the generated input model reads it from `batch_key`), instead of a per-batch run that reads the Iceberg events table. Two streaming triggers and `streamingWorkflowType` on the entrypoint. Its own app because a streaming entrypoint cannot also carry schedules or batch triggers — one extract node cannot serve both shells. See [Streaming Dispatch](docs/reference.md#streaming-dispatch-on-event-triggers).
@@ -135,11 +136,15 @@ Three-line SDR CI shim (`app_name`, `app_image`, `app_port`). Derived entirely f
 
 UI form schema fetched by the frontend during "Setup Workflow". Contains `properties` (form fields with widget types), `steps` (wizard progression), and `anyOf` (conditional visibility rules).
 
+A legacy form the widget catalog cannot express can be shipped verbatim with `workflowConfigReplacement = read("<file>.json")` instead of copying it over the generated one in `post-generate.sh`. `uiConfig` still drives the manifest and `_input.py`. See [Replacing a generated form](docs/reference.md#replacing-a-generated-form-with-a-hand-maintained-file).
+
 ### Credential Config (`app/generated/atlan-connectors-{name}.json`)
 
 Auth form schema. Contains common fields (host, port), auth-type radio, and nested input panes per auth type. Auth panes are hidden by default and revealed via `anyOf` rules when the corresponding auth type is selected.
 
 Credentials are shared — a user creates credentials once and reuses them across crawler and miner workflows.
+
+`credentialConfigReplacement = read("<file>.json")` ships a hand-maintained credential config verbatim instead of the generated one, for a legacy form the `credential*` properties cannot express. The typed properties stay declared: they drive `_input.py` and the e2e credential codegen. It is refused when no primary credential config is generated; keep `hasCredentialConfig = false` for a form with no typed counterpart. See [Replacing a generated form](docs/reference.md#replacing-a-generated-form-with-a-hand-maintained-file).
 
 Credential `FieldSpec` values render to frontend widget schemas. For boolean
 credential checkboxes, use `fieldType = "checkbox"`; the generated JSON keeps
