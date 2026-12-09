@@ -2112,6 +2112,23 @@ class GateCredentialSource:
         return ResolvedCredentials(credentials=HandlerCredential.list_from_raw(raw))
 
 
+def worker_app_identity(app_name: str) -> AppIdentity:
+    """*app_name* with this worker process's own app id and version.
+
+    Only for a surface whose process runs exactly one app (a worker): the API
+    host serves many, so its process values name the host. Called once, when
+    the surface is built, never per invocation. An unset ``ATLAN_APP_ID`` or
+    version reads as ``None``.
+    """
+    from application_sdk import constants  # noqa: PLC0415 — read at build time, not import time
+
+    return AppIdentity(
+        name=app_name,
+        app_id=constants.APP_ID or None,
+        version=constants.APPLICATION_VERSION or None,
+    )
+
+
 def _gate_preflight_input(
     input: PreflightGateInput,
     resolved: ResolvedCredentials,
@@ -2168,7 +2185,7 @@ def build_preflight_gate_activity(
     context and the persisted verdict read its id and version from here, never
     from module scope. Omitted, it is ``app_name`` with this worker process's
     own id and version, read once now
-    (:meth:`~application_sdk.handler.context.AppIdentity.of_this_process`); a
+    (:func:`worker_app_identity`); a
     worker runs one app, so the two agree. Its ``name`` must be ``app_name``.
 
     ``one_workflow_per_connection`` is ``App.one_workflow_per_connection``: the
@@ -2229,7 +2246,7 @@ def build_preflight_gate_activity(
         enforce=enforce,
         default=PreflightGateMode.SOFT,
     )
-    app = identity or AppIdentity.of_this_process(app_name)
+    app = identity or worker_app_identity(app_name)
     if app.name != app_name:
         raise ValueError(
             f"identity names app {app.name!r}, not the gate's app {app_name!r}"
@@ -2870,7 +2887,7 @@ def build_preflight_warmup_activity(
 
     ``identity`` is as for :func:`build_preflight_gate_activity`.
     """
-    app = identity or AppIdentity.of_this_process(app_name)
+    app = identity or worker_app_identity(app_name)
 
     @activity.defn(name=preflight_warmup_activity_name(app_name))
     async def preflight_warmup(input: PreflightGateInput) -> WarmupPoll:
@@ -3152,6 +3169,21 @@ _DEPRECATED_CONSTANTS: dict[str, _deprecation.DeprecatedName] = {
         "PreflightClassification.VERDICT",
         "the enum member carrying the same wire value",
     ),
+    # The process's own app id and version, which this module re-exported
+    # until the gate took its identity from its build (FND-4116).
+    "APP_ID": (
+        "APP_ID is deprecated; use application_sdk.constants.APP_ID, or "
+        "HandlerContext.app_id for the app a handler call is for, instead — the "
+        "gate reads its app identity from build_preflight_gate_activity(identity=) "
+        "since FND-4116. Will be removed in v4.0.0."
+    ),
+    "APPLICATION_VERSION": (
+        "APPLICATION_VERSION is deprecated; use "
+        "application_sdk.constants.APPLICATION_VERSION, or HandlerContext.app_version "
+        "for the app a handler call is for, instead — the gate reads its app "
+        "identity from build_preflight_gate_activity(identity=) since FND-4116. "
+        "Will be removed in v4.0.0."
+    ),
     # The re-exports of ``handler._preflight_outcome`` (FND-4122). Each value is
     # one complete notice string, not a ``(replacement, why)`` tuple: the
     # factory's ``remove_in`` below is the older aliases' 3.40.0, and a
@@ -3312,6 +3344,8 @@ _DEPRECATED_CONSTANTS: dict[str, _deprecation.DeprecatedName] = {
 #: check sees the one object, not a copy. The symbol gate reads this map too, to
 #: follow each name to its definition.
 _LAZY: dict[str, tuple[str, str]] = {
+    "APP_ID": ("application_sdk.constants", "APP_ID"),
+    "APPLICATION_VERSION": ("application_sdk.constants", "APPLICATION_VERSION"),
     "_CLIENT_FAULT_CATEGORIES": (
         "application_sdk.handler._preflight_outcome",
         "_CLIENT_FAULT_CATEGORIES",
@@ -3444,6 +3478,8 @@ if TYPE_CHECKING:
     # the module globals, still reaches ``__getattr__``, and still warns.
     _GATE_BROKEN_CATEGORIES: frozenset[FailureCategory]
     CLASSIFICATION_VERDICT: str
+    APP_ID: str
+    APPLICATION_VERSION: str
 
     # A type-checking import, so each re-export keeps its real type (a class,
     # an enum or a function, not just ``object``). It binds nothing at runtime.

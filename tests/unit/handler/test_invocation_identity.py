@@ -18,15 +18,3 @@ class TestInvocationIdentity:
     def test_a_bare_name_leaves_id_and_version_unset(self) -> None:
         with bind_invocation_context("app-b", []) as ctx:
             assert (ctx.app_name, ctx.app_id, ctx.app_version) == ("app-b", None, None)
-
-    def test_this_process_reads_the_process_values(self, monkeypatch) -> None:
-        monkeypatch.setattr("application_sdk.constants.APP_ID", "proc-id")
-        monkeypatch.setattr("application_sdk.constants.APPLICATION_VERSION", "2.0.0")
-        assert AppIdentity.of_this_process("app-c") == AppIdentity(
-            "app-c", app_id="proc-id", version="2.0.0"
-        )
-
-    def test_unset_process_values_read_as_none(self, monkeypatch) -> None:
-        monkeypatch.setattr("application_sdk.constants.APP_ID", "")
-        monkeypatch.setattr("application_sdk.constants.APPLICATION_VERSION", "")
-        assert AppIdentity.of_this_process("app-d") == AppIdentity("app-d")

@@ -109,23 +109,6 @@ class AppIdentity:
     version: str | None = None
     """The app's own release version."""
 
-    @classmethod
-    def of_this_process(cls, name: str) -> AppIdentity:
-        """*name* with this process's own app id and version.
-
-        Only for a surface whose process runs exactly one app (a worker). Read
-        once, when the surface is built, never per invocation. An unset
-        ``ATLAN_APP_ID`` reads as ``None``.
-        """
-        from application_sdk.constants import (  # noqa: PLC0415 — read at build time, not import time
-            APP_ID,
-            APPLICATION_VERSION,
-        )
-
-        return cls(
-            name=name, app_id=APP_ID or None, version=APPLICATION_VERSION or None
-        )
-
 
 @dataclass
 class HandlerContext:

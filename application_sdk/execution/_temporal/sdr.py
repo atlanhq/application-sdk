@@ -50,7 +50,7 @@ with workflow.unsafe.imports_passed_through():
         emit_preflight_check_outcome,
         emit_preflight_crash_outcome,
     )
-    from application_sdk.handler.context import AppIdentity, bind_invocation_context
+    from application_sdk.handler.context import bind_invocation_context
     from application_sdk.handler.contracts import (
         AuthInput,
         AuthOutput,
@@ -644,7 +644,11 @@ def build_sdr_activities(
     are resolved by name from the workflows in :data:`SDR_WORKFLOWS`.
     """
     binding = _SdrBinding(handler=handler, app_name=app_name, app_package=app_package)
-    app = AppIdentity.of_this_process(app_name)
+    from application_sdk.execution._temporal.preflight_gate import (  # noqa: PLC0415 — preflight_gate imports this module lazily; keep the load order one-way
+        worker_app_identity,
+    )
+
+    app = worker_app_identity(app_name)
 
     @activity.defn(name=SDR_TEST_AUTH_ACTIVITY)
     async def test_auth(input: AuthInput) -> AuthOutput:

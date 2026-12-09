@@ -91,3 +91,34 @@ class TestGateIdentity:
             build_preflight_gate_activity(
                 _RecordingHandler(), "myapp", identity=AppIdentity("other-app")
             )
+
+
+class TestWorkerAppIdentity:
+    def test_it_reads_the_process_values(self, monkeypatch) -> None:
+        from application_sdk.execution._temporal.preflight_gate import (
+            worker_app_identity,
+        )
+
+        monkeypatch.setattr("application_sdk.constants.APP_ID", "proc-id")
+        monkeypatch.setattr("application_sdk.constants.APPLICATION_VERSION", "2.0.0")
+        assert worker_app_identity("app-c") == AppIdentity(
+            "app-c", app_id="proc-id", version="2.0.0"
+        )
+
+    def test_unset_process_values_read_as_none(self, monkeypatch) -> None:
+        from application_sdk.execution._temporal.preflight_gate import (
+            worker_app_identity,
+        )
+
+        monkeypatch.setattr("application_sdk.constants.APP_ID", "")
+        monkeypatch.setattr("application_sdk.constants.APPLICATION_VERSION", "")
+        assert worker_app_identity("app-d") == AppIdentity("app-d")
+
+    def test_the_deprecated_reexports_still_resolve(self) -> None:
+        from application_sdk import constants
+        from application_sdk.execution._temporal import preflight_gate
+
+        with pytest.warns(DeprecationWarning, match="Will be removed in v4.0.0"):
+            assert preflight_gate.APP_ID == constants.APP_ID
+        with pytest.warns(DeprecationWarning, match="Will be removed in v4.0.0"):
+            assert preflight_gate.APPLICATION_VERSION == constants.APPLICATION_VERSION
