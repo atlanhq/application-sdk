@@ -17,7 +17,9 @@
           "agent_json": "{{agent-json}}",
           "extraction_method": "{{extraction-method}}",
           "connection": "{{connection}}",
-          "connections": "{{connections}}"
+          "connections": "{{connections}}",
+          "source_connection": "{{source-connection}}",
+          "source_connections": "{{source-connections}}"
         }
       },
       "error_handling": {

@@ -4109,6 +4109,16 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
         new InputsPkg.ConnectionRefField { nullable = true })
     else if (u is Widgets.TagsInput || u is Widgets.InputRepeater)
       new InputsPkg.ListField { items = new InputsPkg.StringField {} }
+    else if (u is Widgets.ConnectionSelector
+             && (u as Widgets.ConnectionSelector).multiSelect
+             && (u as Widgets.ConnectionSelector).emitMode)
+      // Rendered `ui.mode = "multiple"`: the widget submits a LIST of
+      // connection qualified names, so a `str` field rejected every
+      // multi-select value under the SDK's strict input validation. Typed like
+      // a multiSelect DropDown. Without the rendered mode (`emitMode = false`)
+      // the frontend draws a single-select picker, so that case and the
+      // single-select one keep the `str` fallback below.
+      new InputsPkg.ListField { items = new InputsPkg.StringField {} }
     else if (u is Widgets.DropDown)
       (if ((u as Widgets.DropDown).multiSelect)
         new InputsPkg.ListField { items = new InputsPkg.StringField {} }
@@ -4143,7 +4153,7 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
     else if (u is Widgets.NestedInput || u is Widgets.APITree || u is Widgets.ApiTreeSelect || u is Widgets.DsnTreeMap || u is Widgets.AgentSelector)
       new InputsPkg.JsonObjectField { coerceJsonString = true }
     else
-      // ConnectionSelector, ConnectionTreeSelector, CredentialInput, PasswordInput, TextBoxInput,
+      // ConnectionSelector (single-select), ConnectionTreeSelector, CredentialInput, PasswordInput, TextBoxInput,
       // CloudProvider, Sage, SageV2, InfoBanner, GlossarySelector, CustomWidget, ...
       new InputsPkg.StringField { default = "" })
   (base) {
