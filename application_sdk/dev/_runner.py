@@ -285,8 +285,10 @@ async def _run_dev_combined_inner(
     # Opt in to the dev-only /workflows/v1/dev/local-vault route, which the
     # credential auto-provisioning below and `poe provision-credentials` call.
     # The handler service registers it only on this opt-in (plus a local
-    # deployment name). setdefault keeps an explicit "false".
-    os.environ.setdefault(_DEV_LOCAL_VAULT_ENV, "true")
+    # deployment name). An explicit value is kept, so "false" opts out; an
+    # empty one is not an opt-out (the SDK reads it as unset), so it is filled.
+    if not os.environ.get(_DEV_LOCAL_VAULT_ENV, "").strip():
+        os.environ[_DEV_LOCAL_VAULT_ENV] = "true"
 
     # Build infrastructure via the standard Dapr path. ``run_dev_combined``
     # has already started an embedded ``daprd`` (via ``embedded_dapr``) and

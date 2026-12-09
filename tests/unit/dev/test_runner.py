@@ -540,10 +540,17 @@ class TestRunDevCombinedLocalVaultOptIn:
         assert len(seen) == 1
         return seen[0]
 
+    @pytest.mark.parametrize(
+        "preset", [None, "", "  "], ids=["unset", "empty", "blank"]
+    )
     async def test_sets_the_opt_in_before_the_service_starts(
-        self, monkeypatch: pytest.MonkeyPatch
+        self, monkeypatch: pytest.MonkeyPatch, preset: str | None
     ) -> None:
-        monkeypatch.delenv("ATLAN_ENABLE_DEV_LOCAL_VAULT", raising=False)
+        """An empty value is not an opt-out: the SDK reads it as unset."""
+        if preset is None:
+            monkeypatch.delenv("ATLAN_ENABLE_DEV_LOCAL_VAULT", raising=False)
+        else:
+            monkeypatch.setenv("ATLAN_ENABLE_DEV_LOCAL_VAULT", preset)
         assert await self._run(monkeypatch) == "true"
 
     async def test_keeps_an_explicit_opt_out(
