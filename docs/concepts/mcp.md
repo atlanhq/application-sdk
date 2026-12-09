@@ -197,7 +197,19 @@ ENABLE_MCP=true
 
 ### Error Handling
 
+Let a failing tool raise; do not put the exception text into the tool's output. The caller is an AI client outside your pod, and anything a tool returns lands in its transcript. The SDK wraps every tool in an error boundary:
+
+| The tool raises | The MCP client receives |
+|---|---|
+| a typed `AppError` (e.g. `AuthError`) | its `CATEGORY.CODE` and its `message`, with credentials redacted. The `cause` is not sent. |
+| a `fastmcp.exceptions.ToolError` | its text, with credentials redacted |
+| anything else | a fixed `Tool '<name>' failed with an internal error`. None of the exception's text is sent. |
+
+The full failure, redacted, with its traceback, goes to the SDK logger. To give the caller an actionable message, raise a typed `AppError` with a message that holds no secrets:
+
 ```python
+from application_sdk.errors import AuthError
+
 class ProcessInput(Input):
     data_id: str
 
@@ -205,13 +217,13 @@ class ProcessOutput(Output):
     message: str
 
 @task
-@mcp_tool(description="Safe data processing with error handling")
+@mcp_tool(description="Process a data item")
 async def process_data(self, input: ProcessInput) -> ProcessOutput:
     try:
         result = await process_data_safely(input.data_id)
-        return ProcessOutput(message=f"Processed successfully: {result}")
-    except Exception as e:
-        return ProcessOutput(message=f"Processing failed: {e}")
+    except PermissionError as e:
+        raise AuthError(message="The source rejected the credentials", cause=e) from e
+    return ProcessOutput(message=f"Processed successfully: {result}")
 ```
 
 ### Performance Considerations

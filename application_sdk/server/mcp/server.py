@@ -12,15 +12,86 @@ from collections.abc import Callable
 from typing import Any
 
 from fastmcp import FastMCP
+from fastmcp.exceptions import ToolError
 from fastmcp.server.http import StarletteWithLifespan
 
 from application_sdk.constants import MCP_METADATA_KEY
+from application_sdk.errors.base import (
+    AppError,
+    redact_secrets,
+    safe_traceback,
+    sanitize_cause_repr,
+)
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.server.mcp.models import MCPMetadata
 
 __all__ = [
     "MCPServer",
 ]
+
+logger = get_logger(__name__)
+
+
+def _tool_error_for(exc: Exception, tool_name: str, app_name: str) -> ToolError:
+    """Log a tool's failure through the SDK logger and build what the caller sees.
+
+    The MCP caller is an AI client outside the pod, so it gets the same answer
+    the handler routes give an HTTP caller:
+
+    - an ``AppError`` → its ``CATEGORY.CODE`` and its redacted ``message``
+      (never ``str(exc)``, which for a legacy error also carries the cause);
+    - a ``ToolError`` the tool raised on purpose → its text, redacted;
+    - anything else → a fixed message that names the tool and nothing more.
+
+    The full (redacted, capped) failure and traceback go to the SDK logger, the
+    only server-side record of the call.
+    """
+    # conformance: ignore[L009] boundary handler logs the redacted exception and traceback then answers the MCP caller with a sanitized ToolError; the log is the only server-side record.
+    logger.error(
+        "MCP tool %s failed for app %s: %s\n%s",
+        tool_name,
+        app_name,
+        sanitize_cause_repr(exc),
+        safe_traceback(exc),
+    )
+    if isinstance(exc, AppError):
+        return ToolError(f"{exc.qualified_code}: {redact_secrets(exc.message)}")
+    if isinstance(exc, ToolError):
+        return ToolError(redact_secrets(str(exc)))
+    return ToolError(f"Tool {tool_name!r} failed with an internal error")
+
+
+def _guard_tool_errors(
+    tool_name: str, app_name: str, func: Callable[..., Any]
+) -> Callable[..., Any]:
+    """Wrap a tool callable so no raw exception text reaches the MCP caller.
+
+    fastmcp answers an unhandled exception with ``str(exc)``, and logs its
+    traceback through its own stdlib logger, outside the SDK's redaction. The
+    wrapper turns every failure into the sanitized ``ToolError`` from
+    :func:`_tool_error_for` (``from None``, so the original is not chained),
+    which fastmcp passes through as-is and logs without a traceback.
+    ``functools.wraps`` keeps the signature fastmcp builds the schema from.
+    """
+    if inspect.iscoroutinefunction(func):
+
+        @functools.wraps(func)
+        async def _guarded_async(*args: object, **kwargs: object) -> object:
+            try:
+                return await func(*args, **kwargs)
+            except Exception as exc:  # noqa: BLE001 — the MCP error boundary: logged, then answered as a sanitized ToolError
+                raise _tool_error_for(exc, tool_name, app_name) from None
+
+        return _guarded_async
+
+    @functools.wraps(func)
+    def _guarded_sync(*args: object, **kwargs: object) -> object:
+        try:
+            return func(*args, **kwargs)
+        except Exception as exc:  # noqa: BLE001 — the MCP error boundary: logged, then answered as a sanitized ToolError
+            raise _tool_error_for(exc, tool_name, app_name) from None
+
+    return _guarded_sync
 
 
 def _bind_task_for_mcp(app_name: str, task_meta: Any) -> Callable[..., Any]:
@@ -81,11 +152,14 @@ class MCPServer:
 
         self.logger = get_logger(__name__)
 
-        # FastMCP Server
+        # FastMCP Server. Every tool is wrapped by _guard_tool_errors;
+        # mask_error_details is the backstop for a failure outside that
+        # wrapper, so fastmcp never answers with an exception's own text.
         self.server = FastMCP(
             name=f"{application_name} MCP",
             instructions=instructions,
             on_duplicate="error",
+            mask_error_details=True,
         )
 
     async def register_tools_from_registry(self, app_name: str) -> None:
@@ -128,7 +202,11 @@ class MCPServer:
                     mcp_metadata.description,
                 )
                 self.server.tool(
-                    _bind_task_for_mcp(app_name, task_meta),
+                    _guard_tool_errors(
+                        mcp_metadata.name,
+                        app_name,
+                        _bind_task_for_mcp(app_name, task_meta),
+                    ),
                     name=mcp_metadata.name,
                     description=mcp_metadata.description,
                     *mcp_metadata.args,
