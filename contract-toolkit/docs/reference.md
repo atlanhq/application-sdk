@@ -893,6 +893,9 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `credentialAuthHiddenEnumListForCreating` | Listing<String>? | null | Auth-type enum values hidden during credential creation. |
 | `credentialNamePlaceholder` | String | `"Host Name"` | Placeholder for hidden credential `name` field. |
 | `credentialUrlGroup` | AdvancedJDBCUrlGroup? | null | Opt-in JDBC Host↔URL credential form. Requires all `credentialAuthOptions` to be `JDBCUrlAuthOption`. |
+| `credentialIcon` / `credentialLogo` / `credentialHelpdeskLink` | String? | null | Envelope of the primary credential config; default the app's `icon` / `logo` / `helpdeskLink`. See [Reproducing a legacy credential config](#reproducing-a-legacy-credential-config). |
+| `credentialOmitDefaultConnectorType` | Boolean | `false` | Leave `defaultConnectorType` out of the primary credential config. |
+| `credentialTopLevelBeforeConfig` | Mapping<String, Any> | `{}` | Extra top-level keys between the envelope and `config`. Owned keys refused. |
 | `additionalCredentialConfigs` | Listing<CredentialConfig> | `[]` | Extra credential configmaps beyond `<connectorConfigName>.json`; `wrapper` / `identityProperties` reproduce legacy shapes. See [CredentialConfig](#credentialconfig--additional-credential-configmaps). |
 
 The auth-type radio's `ui.hidden` is auto-derived from `credentialAuthOptions.length == 1` — when the connector declares a single auth option, the radio is hidden and the default value is still emitted. No manual flag is required. An additional `CredentialConfig` can override this per config with `authHidden` (see [CredentialConfig](#credentialconfig--additional-credential-configmaps)).
@@ -1800,7 +1803,8 @@ When `credentialUrlGroup != null`, the credential JSON emits:
 The renderer also emits each auth pane at the credential root as a hidden merge
 target for agent credential overrides. These root-level panes are not the
 visible credential UI; the visible JDBC auth panes live under
-`jdbcUrl.properties.<authKey>`.
+`jdbcUrl.properties.<authKey>`. `authMergeTargets = false` leaves them out (see
+[Reproducing a legacy credential config](#reproducing-a-legacy-credential-config)).
 
 ### Classes
 
@@ -1819,12 +1823,19 @@ class AdvancedJDBCUrlGroup {
   extraHeader: String = "Advanced"           // Header on the shared extra section
   connectByLabel: String = "Connect by"
   connectByRules: Listing<Dynamic>           // Defaults to [{required:true, message:"Please select..."}]
+  authMergeTargets: Boolean = true           // false: no hidden top-level auth-pane copies
+  baseUiProtocol: Boolean = true             // false: no `protocol` on the base jdbcUrl.ui
+  urlOmitAddonBeforeFromValue: Boolean = false  // true: ui.shouldOmitAddOnBeforeFromValue on the compiled URL
+  branchOrder: "mode"|"auth" = "mode"        // order of the jdbcUrl conditions
 }
+
+class UrlDerivedFieldSpec extends FieldSpec {}  // extraFields entry disabled in URL mode, like host/port
 
 class JDBCUrlAuthOption extends AuthOption {
   urlPartMapping: UrlPartMapping             // Per-auth-type URL mapping
   extractionModes: Listing<"direct"|"agent"> = { "direct"; "agent" }
   nestedLabel: String                        // Required (no default) — distinct from `label`
+  urlBranchGroup: String?                    // share one `$or` condition per mode with same-group options
 }
 
 class UrlPartMapping {
@@ -1903,6 +1914,28 @@ Enforced at generation time; all throw with clear messages:
 2. `credentialUrlGroup != null` → `credentialAuthOptions` must be non-empty.
 3. `credentialUrlGroup != null` → every option must be a `JDBCUrlAuthOption`
    (not a plain `AuthOption`).
+4. Options sharing a `urlBranchGroup` must have the same `urlPartMapping` and
+   `extractionModes`.
+
+### Reproducing a legacy credential config
+
+A legacy hand-written JDBC credential config usually differs from the default render in a few fixed ways. Each knob below reproduces one of them. All default to today's output, so an existing contract is unchanged.
+
+| Knob | Default | Changes |
+|---|---|---|
+| `credentialIcon` / `credentialLogo` / `credentialHelpdeskLink` (module) | `null` (the app's `icon` / `logo` / `helpdeskLink`) | The credential config's envelope only; the setup form, `atlan.yaml` and the card keep the app's values. |
+| `credentialOmitDefaultConnectorType` (module) | `false` | `true` leaves `defaultConnectorType` out. The SDK configmap route surfaces it only when present. Refused with a non-default `credentialConnectorType`, which would be dropped. |
+| `credentialTopLevelBeforeConfig` (module) | `{}` | Extra top-level keys between the envelope and `config`, in declaration order (legacy `appServiceURL`, `skipCredentialsTest`, `*Template` keys). Refused: a key the toolkit renders (`icon`, `helpdeskLink`, `logo`, `connector`, `defaultConnectorType`, `config`). |
+| `AdvancedJDBCUrlGroup.authMergeTargets` | `true` | `false` drops the hidden top-level auth-pane copies. Only safe when every `agentConfigEntries` override targets `jdbcUrl.properties.<auth>` (as `generatedAgentJsonEntries` does). |
+| `AdvancedJDBCUrlGroup.baseUiProtocol` | `true` | `false` leaves `protocol` off the base `jdbcUrl.ui`. Every condition still carries it, and the frontend applies a matching condition's `ui` over the base. |
+| `AdvancedJDBCUrlGroup.urlOmitAddonBeforeFromValue` | `false` | `true` emits `ui.shouldOmitAddOnBeforeFromValue: true` on both compiled-URL conditions, so the stored URL has no `urlAddonBefore` prefix. |
+| `AdvancedJDBCUrlGroup.branchOrder` | `"mode"` | `"auth"` orders the `jdbcUrl` conditions by auth option (or group) in declaration order, agent before direct, instead of all agent branches then all direct ones. |
+| `JDBCUrlAuthOption.urlBranchGroup` | `null` | Options sharing a group render one condition per mode whose filter is an `$or` of their `$and` pairs; a group of one renders an `$or` with one member. Members must share `urlPartMapping` and `extractionModes` (refused otherwise). Which branch matches a given auth type is unchanged. |
+| `UrlDerivedFieldSpec` (an `extraFields` entry) | — | A `FieldSpec` the URL fills in: rendered like `hostField` (required in Host mode, disabled in URL mode). A plain `FieldSpec` stays editable in both modes. |
+
+The module-level knobs are refused on a multi-entrypoint bundle root and when the primary credential config is not generated. Keep `credentialFieldName = null` when migrating an app that shipped the form verbatim with `hasCredentialConfig = false`, so `_input.py` gains no credential field. The only other new file is `_e2e_credential.py`, the e2e credential body codegen every generated credential config gets.
+
+See [`examples/jdbc-legacy-credential/`](../examples/jdbc-legacy-credential/).
 
 ### Parity testing
 

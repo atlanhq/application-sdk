@@ -80,6 +80,8 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `fanin`: multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - `ae-activities`: `FetchEntitiesNode`, `MergeNode` and generic `ActivityNode` in
   `extraNodes`; AE activity nodes mixed with a `DAGNode`, no `extract` step.
+- `jdbc-legacy-credential`: a `credentialUrlGroup` credential config reproducing a legacy
+  hand-written shape with the opt-in envelope, top-level and branch knobs.
 - `artifact-schemas`: `artifactSchemas` data hand-off declarations — parquet + NDJSON, nested paths, arrays of structs (`[]` element step), an input artifact.
 - `card-split`: two entrypoints where only one is a visible tile (`marketplaceCard = false` on the other).
 - `behind-the-scenes`: single entrypoint with `marketplaceCard = false`; routable, hidden tile, keeps `package_id`; root `e2eOverrides` naming the e2e connection type.

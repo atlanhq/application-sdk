@@ -116,6 +116,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/publish-controls/`](examples/publish-controls/) — publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
+- [`examples/jdbc-legacy-credential/`](examples/jdbc-legacy-credential/) — a `credentialUrlGroup` credential config reproducing a legacy hand-written shape: envelope overrides, no `defaultConnectorType`, keys before `config`, no merge targets, grouped `$or` branches, a URL-derived extra field.
 - [`examples/agent-e2e/`](examples/agent-e2e/) — agent/SDR e2e codegen: `_e2e_credential.py` emits both `<Name>CredentialBody` (direct) and `<Name>AgentCredentialBody` (lightweight), plus an `extraction-method` ConditionalInput whose `overrideEnum` widens the substitutions `Literal` to `["direct", "agent"]`.
 - [`examples/scheduled/`](examples/scheduled/) — cron background job via `schedules`; renders `triggers.schedules` into `manifest.json` (multiple schedules, non-UTC timezone, a `PAUSED` one). See [Schedules](docs/reference.md#schedules-background-jobs).
 - [`examples/streaming/`](examples/streaming/) — streaming dispatch via `streaming.enabled`: AE starts one short run per Kafka micro-batch and hands it the batch (the generated input model reads it from `batch_key`), instead of a per-batch run that reads the Iceberg events table. Two streaming triggers and `streamingWorkflowType` on the entrypoint. Its own app because a streaming entrypoint cannot also carry schedules or batch triggers — one extract node cannot serve both shells. See [Streaming Dispatch](docs/reference.md#streaming-dispatch-on-event-triggers).
@@ -164,6 +165,16 @@ and every per-mode/per-auth condition, and the frontend's
 `AdvancedJDBCUrlGroup.vue` rewrites the separators before parsing the URL. The
 flag is opt-in, defaults to `false`, and is omitted (not emitted as `false`)
 when unset, so existing generated output is unchanged.
+
+A legacy hand-written JDBC credential config can usually be generated instead of
+shipped verbatim. Opt-in knobs reproduce its shape: `credentialIcon` /
+`credentialLogo` / `credentialHelpdeskLink` (a credential envelope that differs
+from the setup form's), `credentialOmitDefaultConnectorType`,
+`credentialTopLevelBeforeConfig` (legacy keys ahead of `config`), and on the
+group `authMergeTargets = false`, `baseUiProtocol = false`,
+`urlOmitAddonBeforeFromValue`, `branchOrder = "auth"` with
+`JDBCUrlAuthOption.urlBranchGroup`, and `UrlDerivedFieldSpec` extra fields. Each
+defaults to today's output. See [Reproducing a legacy credential config](docs/reference.md#reproducing-a-legacy-credential-config).
 
 ### Manifest (`app/generated/manifest.json`)
 

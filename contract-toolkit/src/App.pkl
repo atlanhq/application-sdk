@@ -439,6 +439,42 @@ connectorConfigName: String = "atlan-connectors-\(name)"
 /// Default connector type for credentials (e.g., "jdbc", "rest").
 credentialConnectorType: String = "rest"
 
+/// Leave `defaultConnectorType` out of the primary credential config. Default
+/// `false` (it is emitted, from `credentialConnectorType`).
+///
+/// Use it only to reproduce a legacy credential config that never had the key.
+/// The SDK's configmap route returns `defaultConnectorType` only when the file
+/// has one, so leaving it out changes nothing else the SDK serves. Refused when
+/// `credentialConnectorType` is set to anything but its default `"rest"`, since
+/// that value would be dropped.
+credentialOmitDefaultConnectorType: Boolean = false
+
+/// Top-level `icon` / `logo` / `helpdeskLink` of the primary credential config.
+/// Default `null`: the app's `icon`, `logo` and `helpdeskLink`.
+///
+/// Set them when the credential form shows a different icon or help link than
+/// the setup form, as many legacy credential configs do. Only the credential
+/// config changes; the setup form, `atlan.yaml` and the card keep the app's
+/// values. Additional configs have the same fields on `CredentialConfig`.
+credentialIcon: String?
+credentialLogo: String?
+credentialHelpdeskLink: String?
+
+/// Extra top-level keys of the primary credential config, written after the
+/// envelope (`icon` ... `connector` / `defaultConnectorType`) and before
+/// `config`, in declaration order. Default empty: nothing is written.
+///
+/// Use it for legacy keys the platform reads from the credential configmap but
+/// the toolkit does not model, such as `appServiceURL`, `skipCredentialsTest`
+/// and the `*Template` keys, when a legacy file has them ahead of `config`.
+/// Values are rendered as JSON (`null` values are omitted).
+///
+/// Refused at generation: a key the toolkit renders (`icon`, `helpdeskLink`,
+/// `logo`, `connector`, `defaultConnectorType`, `config`; set the typed property
+/// instead), and any declaration when the primary credential config is not
+/// generated.
+credentialTopLevelBeforeConfig: Mapping<String, Any> = new Mapping {}
+
 /// Fields shared across all auth types.
 credentialCommonFields: Listing<CredentialFieldEntry> = new Listing {}
 
@@ -915,7 +951,7 @@ entrypoints: Listing<Entrypoint> = new Listing {}
 typealias FieldType = "text"|"password"|"textarea"|"select"|"number"|"checkbox"|"url"|"email"|"inputRepeater"|"fileUpload"|"credentialFileInput"
 
 /// A single credential field definition.
-class FieldSpec {
+open class FieldSpec {
   name: String
 
   displayName: String = name.replaceAll("_", " ").replaceAll("-", " ").capitalize()
@@ -1152,6 +1188,18 @@ class UrlPartMapping {
 class JDBCUrlAuthOption extends AuthOption {
   urlPartMapping: UrlPartMapping
 
+  /// Render this option's `jdbcUrl` condition together with every other option
+  /// of the same group, as one branch per extraction mode whose filter is an
+  /// `$or` of the members' `$and` pairs. Default `null`: one `$and` branch per
+  /// option and mode.
+  ///
+  /// Use it only to reproduce a legacy form that grouped auth types sharing a
+  /// URL shape. A group of one renders an `$or` with a single member. The branch
+  /// `ui` is the same for every member, so members must have the same
+  /// `urlPartMapping` and `extractionModes`; generation refuses a group that
+  /// doesn't. Which branch matches a given auth type and mode is unchanged.
+  urlBranchGroup: String?
+
   extractionModes: Listing<String(this == "direct" || this == "agent")> = new Listing {
     "direct"
     "agent"
@@ -1161,6 +1209,14 @@ class JDBCUrlAuthOption extends AuthOption {
 
   nestedHidden = true
 }
+
+/// A `credentialUrlGroup.extraFields` entry that is part of the URL: editable
+/// and validated in Host mode, disabled in URL mode, exactly like `hostField` and
+/// `portField`. Renders as a `conditional` field keyed on `connectBy`.
+///
+/// Use it for a field the URL fills in, such as the database name. A plain
+/// `FieldSpec` stays editable in both modes.
+class UrlDerivedFieldSpec extends FieldSpec {}
 
 class AdvancedJDBCUrlGroup {
   protocol: String = ""
@@ -1192,6 +1248,34 @@ class AdvancedJDBCUrlGroup {
   extraFields: Listing<FieldSpec|ConditionalFieldSpec> = new Listing {}
 
   extraHeader: String = "Advanced"
+
+  /// Emit a hidden top-level copy of each auth pane next to `jdbcUrl`, as an
+  /// agent merge target. Default `true`.
+  ///
+  /// `false` leaves them out; the visible panes inside `jdbcUrl.properties` are
+  /// unchanged. Use it to reproduce a legacy form that has no top-level copies.
+  /// Only safe when every `AgentSelector.agentConfigEntries` override for this
+  /// config targets `jdbcUrl.properties.<auth>` (as `generatedAgentJsonEntries`
+  /// does), not a top-level `properties.<auth>`.
+  authMergeTargets: Boolean = true
+
+  /// Emit `protocol` on the base `jdbcUrl.ui` block. Default `true`.
+  ///
+  /// Every per-mode, per-auth condition carries `protocol` either way, and the
+  /// frontend applies a matching condition's `ui` over the base. `false`
+  /// reproduces a legacy form whose base block has none.
+  baseUiProtocol: Boolean = true
+
+  /// Emit `ui.shouldOmitAddOnBeforeFromValue = true` on the compiled-URL field,
+  /// so the frontend's input does not prepend `urlAddonBefore` to the stored
+  /// value. Default `false` (omitted).
+  urlOmitAddonBeforeFromValue: Boolean = false
+
+  /// Order of the `jdbcUrl` conditions. Default `"mode"`: every agent branch,
+  /// then every direct branch. `"auth"`: auth options (or `urlBranchGroup`
+  /// groups) in declaration order, each with its agent branch before its direct
+  /// branch. Only the order changes.
+  branchOrder: "mode"|"auth" = "mode"
 
   connectByLabel: String = "Connect by"
 
@@ -2845,6 +2929,65 @@ local function connectByFilter(connectBy: String, options: Mapping<String, AuthO
   }
 }
 
+/// One `jdbcUrl` condition source: an ungrouped option (a single key, rendered
+/// as a bare `$and`) or a `urlBranchGroup` (its keys, rendered as an `$or`).
+/// Units keep declaration order, a group at its first member's position.
+local class JdbcBranchUnit {
+  keys: List<String>
+  grouped: Boolean
+}
+
+local function jdbcBranchUnits(options: Mapping<String, AuthOption>): List<JdbcBranchUnit> =
+  let (allKeys = options.keys.toList())
+  let (groupOf = (k: String) -> (options[k] as JDBCUrlAuthOption).urlBranchGroup)
+  allKeys.fold(List(), (acc: List<JdbcBranchUnit>, k: String) ->
+    let (g = groupOf.apply(k))
+    if (g == null) acc.add(new JdbcBranchUnit { keys = List(k); grouped = false })
+    else if (allKeys.takeWhile((x) -> x != k).any((x) -> groupOf.apply(x) == g)) acc
+    else
+      let (members = allKeys.filter((x) -> groupOf.apply(x) == g))
+      acc.add(new JdbcBranchUnit { keys = members; grouped = true }))
+
+local function unitModes(options: Mapping<String, AuthOption>, unit: JdbcBranchUnit): List<String> =
+  (options[unit.keys.first] as JDBCUrlAuthOption).extractionModes.toList()
+
+/// Members of a `urlBranchGroup` share one branch `ui`, so they must agree on
+/// `urlPartMapping` and `extractionModes`.
+local function jdbcBranchGroupCheck(options: Mapping<String, AuthOption>): Any =
+  let (bad = jdbcBranchUnits(options).filter((u) -> u.grouped).filter((u) ->
+    let (first = options[u.keys.first] as JDBCUrlAuthOption)
+    u.keys.any((k) ->
+      let (o = options[k] as JDBCUrlAuthOption)
+      renderUrlPartMapping(o.urlPartMapping, "x") != renderUrlPartMapping(first.urlPartMapping, "x")
+        || o.extractionModes.toList().toSet() != first.extractionModes.toList().toSet())))
+  if (bad.isEmpty) null
+  else throw("urlBranchGroup \"\((options[bad.first.keys.first] as JDBCUrlAuthOption).urlBranchGroup)\" groups "
+    + "\(bad.first.keys.join(", ")), which differ in urlPartMapping or extractionModes. A group renders one "
+    + "jdbcUrl condition per mode with one `ui`, so its members must share both. Split the group.")
+
+local function renderJdbcUnitBranch(
+  group: AdvancedJDBCUrlGroup,
+  options: Mapping<String, AuthOption>,
+  unit: JdbcBranchUnit,
+  mode: String
+): Mapping<String, Any> =
+  let (first = options[unit.keys.first] as JDBCUrlAuthOption)
+  if (!unit.grouped) renderJdbcBranch(group, unit.keys.first, first, mode)
+  else
+    let (single = renderJdbcBranch(group, unit.keys.first, first, mode).toMap())
+    single.put("filter", new Dynamic {
+      `$or` {
+        for (k in unit.keys) {
+          new Dynamic {
+            `$and` {
+              new Dynamic { ["extraction-method"] = mode }
+              new Dynamic { ["\(nsFor(mode)).auth-type"] = k }
+            }
+          }
+        }
+      }
+    }).toMapping()
+
 local function renderJdbcBranch(
   group: AdvancedJDBCUrlGroup,
   authKey: String,
@@ -2888,6 +3031,7 @@ local function renderCompiledUrlField(
         ["rules"] = new Listing {
           new Dynamic { required = true; message = "Please enter a valid URL" }
         }
+        when (group.urlOmitAddonBeforeFromValue) { ["shouldOmitAddOnBeforeFromValue"] = true }
       }
     }
     new Mapping {
@@ -2897,6 +3041,7 @@ local function renderCompiledUrlField(
         ["label"] = group.urlLabel
         ["addonBefore"] = group.urlAddonBefore
         ["disabled"] = true
+        when (group.urlOmitAddonBeforeFromValue) { ["shouldOmitAddOnBeforeFromValue"] = true }
       }
     }
   }
@@ -2960,7 +3105,10 @@ local function renderJdbcAuthTypeField(options: Mapping<String, AuthOption>): Ma
     }
   }
 
-local function renderJdbcExtraSection(group: AdvancedJDBCUrlGroup): Mapping<String, Any> = new Mapping {
+local function renderJdbcExtraSection(
+  group: AdvancedJDBCUrlGroup,
+  options: Mapping<String, AuthOption>
+): Mapping<String, Any> = new Mapping {
   ["type"] = "object"
   ["ui"] = new Mapping {
     ["widget"] = "nested"
@@ -2970,7 +3118,9 @@ local function renderJdbcExtraSection(group: AdvancedJDBCUrlGroup): Mapping<Stri
   }
   ["properties"] = new Mapping {
     for (f in group.extraFields) {
-      [f.name] = renderAnyFieldStripped(f)
+      [f.name] =
+        if (f is UrlDerivedFieldSpec) renderHostOrPortField(f as FieldSpec, options, false)
+        else renderAnyFieldStripped(f)
     }
   }
 }
@@ -2980,15 +3130,29 @@ local function renderJdbcUrlField(
   options: Mapping<String, AuthOption>
 ): Mapping<String, Any> = new Mapping {
   ["type"] = "conditional"
-  ["conditions"] = new Listing {
-    for (mode in activeModes(options)) {
-      for (authKey, opt in options) {
-        when ((opt as JDBCUrlAuthOption).extractionModes.toList().contains(mode)) {
-          renderJdbcBranch(group, authKey, opt as JDBCUrlAuthOption, mode)
+  ["conditions"] =
+    let (_groupCheck = jdbcBranchGroupCheck(options))
+    let (units = jdbcBranchUnits(options))
+    if (group.branchOrder == "mode")
+      new Listing {
+        for (mode in activeModes(options)) {
+          for (unit in units) {
+            when (unitModes(options, unit).contains(mode)) {
+              renderJdbcUnitBranch(group, options, unit, mode)
+            }
+          }
         }
       }
-    }
-  }
+    else
+      new Listing {
+        for (unit in units) {
+          for (mode in List("agent", "direct")) {
+            when (unitModes(options, unit).contains(mode)) {
+              renderJdbcUnitBranch(group, options, unit, mode)
+            }
+          }
+        }
+      }
   ["properties"] = new Mapping {
     ["extra.compiled_url"] = renderCompiledUrlField(group, options)
     ["host"] = renderHostOrPortField(group.hostField, options, false)
@@ -2998,14 +3162,14 @@ local function renderJdbcUrlField(
       [authKey] = renderJdbcAuthOption(opt)
     }
     when (!group.extraFields.isEmpty) {
-      ["extra"] = renderJdbcExtraSection(group)
+      ["extra"] = renderJdbcExtraSection(group, options)
     }
   }
   ["ui"] = new Mapping {
     ["widget"] = "AdvancedJDBCUrlGroup"
     ["urlPropertyId"] = "credential-guid.extra.compiled_url"
     ["connectByPropertyId"] = "credential-guid.connectBy"
-    ["protocol"] = group.protocol
+    when (group.baseUiProtocol) { ["protocol"] = group.protocol }
     ["urlPartPropertyIdMapping"] = new Mapping {}
     when (group.isDelimitedBySemicolons) {
       ["isDelimitedBySemicolons"] = true
@@ -3210,6 +3374,9 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
   name = connectorConfigName
   connector = module.connector?.value
   connectorType = credentialConnectorType
+  icon = credentialIcon
+  logo = credentialLogo
+  helpdeskLink = credentialHelpdeskLink
   authOptions = credentialAuthOptions!!
   commonFields = credentialCommonFields
   sharedExtraFields = credentialSharedExtraFields
@@ -3226,6 +3393,17 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
 /// Render one credential configmap. `urlGroup` is the primary's JDBC Host↔URL
 /// form (`credentialUrlGroup`); additional configs pass null.
 local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDBCUrlGroup?): Mapping<String, Any> =
+  renderCredentialConfigWith(c, urlGroup, false, new Mapping {})
+
+/// `omitConnectorType` and `beforeConfig` are the primary's
+/// `credentialOmitDefaultConnectorType` / `credentialTopLevelBeforeConfig`;
+/// additional configs pass `false` and an empty mapping.
+local function renderCredentialConfigWith(
+  c: CredentialConfig,
+  urlGroup: AdvancedJDBCUrlGroup?,
+  omitConnectorType: Boolean,
+  beforeConfig: Mapping<String, Any>
+): Mapping<String, Any> =
   // Same rule as `credentialAuthHidden` (a one-option radio adds nothing),
   // unless the config forces it.
   let (authHidden = c.authHidden ?? (c.authOptions.length == 1))
@@ -3235,7 +3413,13 @@ local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDB
     ["helpdeskLink"] = c.helpdeskLink ?? helpdeskLink
     ["logo"] = c.logo ?? logo
     ["connector"] = c.connector ?? connector?.value
-    ["defaultConnectorType"] = c.connectorType ?? "rest"
+    when (!omitConnectorType) {
+      ["defaultConnectorType"] = c.connectorType ?? "rest"
+    }
+  }
+  // Owned keys are refused by `_credentialTopLevelCheck`.
+  for (k, v in beforeConfig) {
+    [k] = v
   }
   ["config"] = new Mapping {
     ["properties"] = new Mapping {
@@ -3267,8 +3451,10 @@ local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDB
         ["jdbcUrl"] = renderJdbcUrlField(urlGroup!!, c.authOptions)
         // Top-level copies are agent merge targets only. The visible JDBC auth
         // panes live inside jdbcUrl.properties.
-        for (k, opt in c.authOptions) {
-          [k] = renderJdbcAuthMergeTargetOption(opt)
+        when (urlGroup!!.authMergeTargets) {
+          for (k, opt in c.authOptions) {
+            [k] = renderJdbcAuthMergeTargetOption(opt)
+          }
         }
       }
       when (urlGroup == null) {
@@ -3333,7 +3519,41 @@ local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDB
 
 local function generateCredentialConfig(): Mapping<String, Any> =
   let (_ = jdbcInvariant)
-  renderCredentialConfig(primaryCredentialConfig, credentialUrlGroup)
+  renderCredentialConfigWith(
+    primaryCredentialConfig, credentialUrlGroup,
+    credentialOmitDefaultConnectorType, credentialTopLevelBeforeConfig)
+
+local beforeConfigOwnedKeys: Map<String, String> = Map(
+  "icon", "credentialIcon (or icon)",
+  "helpdeskLink", "credentialHelpdeskLink (or helpdeskLink)",
+  "logo", "credentialLogo (or logo)",
+  "connector", "connector",
+  "defaultConnectorType", "credentialConnectorType / credentialOmitDefaultConnectorType",
+  "config", "the credential* auth and field properties"
+)
+
+/// Refuses primary-credential knobs that would be dropped or would collide with
+/// a key the toolkit renders. Forced from `output`.
+local _credentialTopLevelCheck: Any =
+  let (declared = !credentialTopLevelBeforeConfig.isEmpty || credentialOmitDefaultConnectorType
+    || credentialIcon != null || credentialLogo != null || credentialHelpdeskLink != null)
+  let (owned = credentialTopLevelBeforeConfig.keys.toList().filter((k) -> beforeConfigOwnedKeys.containsKey(k)))
+  if (!declared) null
+  else if (!entrypoints.isEmpty)
+    throw("credentialTopLevelBeforeConfig / credentialOmitDefaultConnectorType / credentialIcon / credentialLogo / "
+      + "credentialHelpdeskLink is set on a multi-entrypoint bundle root, which renders no credential config of its "
+      + "own. Set it on the `contract` of the entrypoint that owns the credential config.")
+  else if (!primaryConfigmapWritten)
+    throw("credentialTopLevelBeforeConfig / credentialOmitDefaultConnectorType / credentialIcon / credentialLogo / "
+      + "credentialHelpdeskLink is set but the primary credential config is not generated (it needs uiConfig, "
+      + "hasCredentialConfig = true and credentialAuthOptions), so the setting would be dropped.")
+  else if (!owned.isEmpty)
+    throw("credentialTopLevelBeforeConfig key(s) \(owned.join(", ")) are rendered by the toolkit. Set "
+      + owned.map((k) -> beforeConfigOwnedKeys[k]).join(", ") + " instead.")
+  else if (credentialOmitDefaultConnectorType && credentialConnectorType != "rest")
+    throw("credentialOmitDefaultConnectorType = true leaves defaultConnectorType out, but credentialConnectorType = "
+      + "\"\(credentialConnectorType)\" is set and would be dropped. Remove credentialConnectorType, or keep the key.")
+  else null
 
 // ── Manifest / DAG generation ─────────────────────────────────────────────────
 
@@ -5943,6 +6163,7 @@ output =
   let (_connectorCheck = connectorInvariant)
   let (_credCheck = _credentialConflictCheck)
   let (_addCredCheck = _additionalCredentialConfigsCheck)
+  let (_credTopLevelCheck = _credentialTopLevelCheck)
   // Forced here because nothing that renders atlan.yaml reads it, so it would
   // otherwise never be evaluated.
   let (_sysAppCheck = _systemAppCheck)
