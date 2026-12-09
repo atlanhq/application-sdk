@@ -10,7 +10,6 @@ here is reached as ``SqlApp.<name>``.
 
 from __future__ import annotations
 
-import dataclasses
 import time
 from typing import TYPE_CHECKING
 
@@ -42,7 +41,6 @@ from application_sdk.errors.wire import (
     FailureDetails,
     degraded_failure_details,
     error_from_failure_details,
-    redact_evidence_value,
     redacted_validation_reason,
     register_wire_leaf,
 )
@@ -71,14 +69,6 @@ logger = get_logger(__name__)
 # ``TIMEOUT_SQL_PROBE``, which has no leaf any more; it rebuilds on the generic
 # envelope-routed leaf with the category the envelope recorded.
 register_wire_leaf(SqlProbeTimeoutError)
-
-# Field names every ``AppError`` declares on the base dataclass — the typed-error
-# redactor skips these (they are handled individually) and redacts only the
-# per-leaf custom fields, mirroring what ``to_failure_details()`` treats as
-# evidence.
-_BASE_ERROR_FIELD_NAMES: frozenset[str] = frozenset(
-    f.name for f in dataclasses.fields(AppError)
-)
 
 # The one implementation lives with the shared SQL failure classifier; bound
 # under the private name the probe code has always used.
@@ -300,15 +290,13 @@ class _SqlPrimeAuthMixin(_SqlEntityIOMixin):
 
         An already-typed root cause keeps its verdict — if a connector took
         the trouble to raise a typed ``AppError``, that beats anything string
-        matching can infer. But the typed path reaches ``to_failure_details()``
-        without the redaction the plain-driver path gets, so a connection
-        string in the message or a custom evidence field would serialise onto
-        the wire verbatim. Redact before returning, as the sibling string path
-        already does.
+        matching can infer. It is returned as-is: the ``FailureDetails``
+        envelope it serialises to redacts ``message``, ``suggested_action`` and
+        every evidence value where it is built.
         """
         root = _root_cause(exc)
         if isinstance(root, AppError):
-            return _SqlPrimeAuthMixin._redact_typed_error(root)
+            return root
         # Classify on the base class names too, as ``load()`` does: a driver's
         # per-SQLSTATE subclass is named for the code, not the failure kind.
         return _SqlPrimeAuthMixin._classify_probe_strings(
@@ -317,25 +305,6 @@ class _SqlPrimeAuthMixin(_SqlEntityIOMixin):
             cause=root,
             class_names=exception_class_names(type(root)),
         )
-
-    @staticmethod
-    def _redact_typed_error(err: AppError) -> AppError:
-        """Redact everything on a typed error that serialises onto the wire.
-
-        Only ``cause_repr`` is sanitised by ``to_failure_details()``; the
-        ``message``, ``suggested_action`` and per-leaf evidence fields are
-        not. Redact them in place so the wire envelope (and the Temporal
-        payload) never carries a secret the producer embedded in any field —
-        a base wire field or a nested evidence structure alike.
-        """
-        err.message = redact_secrets(err.message)
-        if err.suggested_action is not None:
-            err.suggested_action = redact_secrets(err.suggested_action)
-        for f in dataclasses.fields(err):
-            if f.name in _BASE_ERROR_FIELD_NAMES:
-                continue
-            setattr(err, f.name, redact_evidence_value(getattr(err, f.name)))
-        return err
 
     @staticmethod
     def _classify_probe_strings(
