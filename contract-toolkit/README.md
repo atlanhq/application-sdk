@@ -111,6 +111,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
 - [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders; a `workflowConfigAliases` copy of the crawler's form, a per-entrypoint `workflowConfigLogo` on the miner, and `FieldSpec.addonBefore` on the shared host field.
 - [`examples/credential-extra-group/`](examples/credential-extra-group/) — the shared `extra` group's knobs (`credentialSharedExtraLabel` / `Header` / `NestedValue` / `Rules`, a conditional-required `extra.anyOf`) and `credentialIdentityProperties = false` on the primary credential config.
+- [`examples/credential-reveal-field/`](examples/credential-reveal-field/) — a host and port revealed by a network-mode select in the shared `extra` group: `FieldSpec.conditions` and `uiDisabled`, a form-wide `credentialRules` entry in `config.anyOf`, and `credentialSharedExtraBefore` to render the group above the host.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
 - [`examples/auth-type-aliases/`](examples/auth-type-aliases/) — reproducing a legacy credential form: `AuthOption.nestedRequired = false` renders `required: false` on an auth pane, and `CredentialConfig.authTypeAliases` adds `anyOf` branches for legacy auth types the radio no longer offers. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
 - [`examples/connector-type-default/`](examples/connector-type-default/) — `credentialConnectorTypeDefault` and `CredentialConfig.connectorTypeDefault`: a `default` on the credential form's hidden `connectorType` property.
@@ -223,6 +224,15 @@ The shared `extra` group (`credentialSharedExtraFields`) has its own knobs. Each
 The knobs change only the `extra` group: the fields inside it, the top-level auth-type `anyOf`, `_input.py` and the e2e credential models are unchanged. Setting one when the group isn't rendered (no shared extra fields, or `credentialUrlGroup`) is refused, and so is a rule that names a field outside the group. `CredentialConfig` mirrors them as `sharedExtraLabel` / `sharedExtraHeader` / `sharedExtraNestedValue` / `sharedExtraRules`.
 
 `credentialIdentityProperties = false` leaves the hidden `name` / `connector` / `connectorType` properties out of the primary config, as `CredentialConfig.identityProperties` does for an additional one. Use it only to reproduce a legacy form that never had them: the frontend submits these properties in every credential body. With `false`, `credentialConnectorDefault` and a non-default `credentialNamePlaceholder` are refused. See [`examples/credential-extra-group/`](examples/credential-extra-group/).
+
+A common field can be revealed by another field's value, for example a host shown only when a network-mode select in the shared `extra` group picks a private endpoint. All default to today's output:
+
+- `FieldSpec.conditions` (default `null`) is a listing of `Condition`. When set, the field renders as `"type": "conditional"` with `conditions` before `ui`. Unlike `ConditionalFieldSpec`, it keeps its typed base `ui`, its `default` and its line in the e2e credential model. An empty listing is refused.
+- `FieldSpec.uiDisabled` (default `null`, omitted) renders `ui.disabled`, for a field shown read-only.
+- `credentialRules` (default empty) is a listing of `UIRule` appended to `config.anyOf` after the auth-type branches. A `whenInputs` key names a top-level property or `extra.<field>`; a `required` entry names a top-level property. Refused with `credentialUrlGroup` and for a name the form doesn't render.
+- `credentialSharedExtraBefore` (default `null`: last) renders the shared `extra` group just before the named common field. Refused when no group renders or the name isn't a common field.
+
+Only the credential config changes; `_input.py` and the e2e credential models are unchanged. `CredentialConfig` mirrors the last two as `rules` / `sharedExtraBefore`. See [Revealed fields and form-wide rules](docs/reference.md#revealed-fields-and-form-wide-rules) and [`examples/credential-reveal-field/`](examples/credential-reveal-field/).
 
 ### Manifest (`app/generated/manifest.json`)
 

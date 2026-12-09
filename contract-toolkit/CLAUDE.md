@@ -70,6 +70,9 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `credential-extra-group`: the shared `extra` group's knobs
   (`credentialSharedExtraLabel` / `Header` / `NestedValue` / `Rules`) and
   `credentialIdentityProperties = false` on the primary credential config.
+- `credential-reveal-field`: a common field revealed by a shared-extra select
+  (`FieldSpec.conditions` / `uiDisabled`), a form-wide `credentialRules` entry
+  in `config.anyOf`, and `credentialSharedExtraBefore`.
 - `credential-configs`: `additionalCredentialConfigs` — more than one credential
   configmap per entrypoint, including a bare (wrapper-less) one; hoisted and deduped.
 - `auth-type-aliases`: a legacy credential form — `AuthOption.nestedRequired`
