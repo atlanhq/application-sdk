@@ -292,11 +292,14 @@ uiConfig = new UIConfig {
           }
         }
         // DateInput → `int` (epoch seconds) in both `_input.py` and
-        // `_e2e_substitutions.py`; the substitution default is 0.
+        // `_e2e_substitutions.py`. `default` also renders a top-level
+        // `"default": 0` next to `ui` (legacy configmap shape) and sets both
+        // Python defaults; unset, no key is emitted and they default to 0.
         ["modified_since"] = new DateInput {
           title = "Modified since"
           helpText = "Only extract assets modified on or after this date."
           width = 4
+          default = 0
         }
         // FileUploader → `FileReference | None` in `_input.py` and
         // `dict[str, Any] | None` (default None) in `_e2e_substitutions.py`.

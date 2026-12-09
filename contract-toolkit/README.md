@@ -578,6 +578,7 @@ Used inside `uiConfig.tasks` — reference them as `Widgets.*`:
 | `Widgets.TextBoxInput` | `TextInput` | `str` |
 | `Widgets.PasswordInput` | `password` | `str` |
 | `Widgets.NumericInput` | `inputNumber` | `int` |
+| `Widgets.DateInput` | `date` | `int` (epoch seconds) |
 | `Widgets.InputRepeater` | `inputRepeater` | `list[str]` |
 | `Widgets.Repeater` | `Repeater` | `list[dict]` |
 
@@ -586,6 +587,13 @@ JSON or regex validation (`new { type = "json"; formatOnBlur = true }` or
 `new { type = "regex"; pattern = "^[a-z0-9_]+$" }`). It renders into `ui.validation`
 and is UI-only — separate from `validationRules`. See `docs/reference.md` and the
 [`full`](examples/full/) example.
+
+`DateInput.default` (optional `Int`) adds a top-level `"default": <n>` next to
+`ui`, the shape some legacy workflow configmaps carry on each date property. It
+also becomes the default of the generated `_input.py` and `_e2e_substitutions.py`
+`int` fields (`0` when unset). Unset, no key is emitted. `ui.default`, the date
+the picker opens on, still comes from `defaultDay`. See
+[DateInput](docs/reference.md#dateinput-top-level-default).
 
 ### Selection
 

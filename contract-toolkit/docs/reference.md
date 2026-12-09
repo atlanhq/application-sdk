@@ -762,7 +762,7 @@ Only `_e2e_credential.py` carries both classes; the credential configmap (`atlan
 
 > **ConditionalInput value space:** when an `extraction-method` (or any radio `ConditionalInput`) exposes extra options via a condition's `overrideEnum`, the generated `_e2e_substitutions.py` types that field as the **union** of `baseEnum` and every `overrideEnum` (e.g. `Literal["direct", "agent"]`), so an agent-mode e2e run can submit `"agent"`.
 
-> **DateInput and FileUploader:** `_e2e_substitutions.py` types a `DateInput` as `int` (default `0`) and a `FileUploader` as `dict[str, Any] | None` (default `None`), matching the `int` and `FileReference | None` fields `_input.py` declares for them. The harness substitutes the dumped default into the DAG arg, so a `str` default of `""` would fail the app's own input validation on a default e2e submission.
+> **DateInput and FileUploader:** `_e2e_substitutions.py` types a `DateInput` as `int` (default `0`, or its `default` when set) and a `FileUploader` as `dict[str, Any] | None` (default `None`), matching the `int` and `FileReference | None` fields `_input.py` declares for them. The harness substitutes the dumped default into the DAG arg, so a `str` default of `""` would fail the app's own input validation on a default e2e submission.
 
 > **multiSelect DropDown — `defaultSelection`, never a stringified `default`:** a `DropDown` with `multiSelect = true` submits a *list* of keys, so `_e2e_substitutions.py` types it `list[str]` (never `Literal[...]`, which describes a single choice).
 >
@@ -2293,10 +2293,51 @@ the frontend renderer shape.
 
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
-| `DateInput` | `date` | `int` | Epoch seconds. `past`, `future`, `defaultDay` |
+| `DateInput` | `date` | `int` | Epoch seconds. `past`, `future`, `defaultDay`, `default` (see below) |
 | `KeygenInput` | `keygen` | `str` | Generates unique key. `placeholderText` |
 | `Schedule` | `schedule` | `str` | Cron schedule picker |
 | `CloudProvider` | `CloudProvider` | `str` | AWS/GCP/Azure |
+
+##### DateInput top-level default
+
+`DateInput` has two defaults:
+
+- `defaultDay` (default `0`) renders `ui.default`, the day the picker opens on.
+- `default` (optional `Int`, unset by default) renders the property's top-level
+  `default`, next to `ui`.
+
+Leave `default` unset unless you are reproducing a legacy workflow configmap
+that carries a top-level default on each date property:
+
+```pkl
+["create-date-after-filter"] = new DateInput {
+  title = "Object create date (after)"
+  past = -11000
+  future = 1000
+  defaultDay = -11000
+  default = 0
+}
+```
+
+renders
+
+```json
+"create-date-after-filter": {
+  "type": "number",
+  "required": false,
+  "ui": { "widget": "date", "...": "...", "default": -11000 },
+  "default": 0
+}
+```
+
+What changes when it is set:
+
+- The workflow config gains `"default": <n>` at the property root, after `ui`.
+- The generated `_input.py` field becomes `int = <n>`, and the
+  `_e2e_substitutions.py` field `Field(default=<n>, ...)`. Unset, both stay `0`.
+
+What does not change: `ui.default`, the manifest, and every other key of the
+property. Unset, the property renders exactly as before the property existed.
 
 ---
 
