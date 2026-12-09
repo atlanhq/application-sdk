@@ -28,6 +28,9 @@ extraNodes {
         ["sqlCoalesceNodeStatus"] = null
         ["sqlCoalesceProjectId"] = null
       }
+      // Publish's missing-connection guard; rendered as
+      // `delete_missing_connection` after `root_attrs`.
+      deleteMissingConnection = true
     }
     args {
       // Must be ABSENT, not false: publish's lineage-type handling morphs

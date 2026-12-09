@@ -146,6 +146,45 @@ facts {
     ) != null
   }
 
+  // ---- deleteMissingConnection ------------------------------------------------
+
+  // Unset omits the key, so every spec written before the field existed renders
+  // the same text and publish applies its own default (false).
+  ["deleteMissingConnection defaults to null and omits the key"] {
+    new App.ZeroOutSpec { exclude {} }.deleteMissingConnection == null
+    new App.PublishNode { zeroOutConfig = coalesceSpec }.args["zero_out_config"].text
+      == #"{"exclude":["Process","ColumnProcess"],"attrs":{"sqlCoalesceNodeStatus":null,"sqlCoalesceProjectId":null},"root_attrs":{}}"#
+  }
+
+  // Rendered under the publish app's wire name, after root_attrs.
+  ["deleteMissingConnection = true renders delete_missing_connection after root_attrs"] {
+    new App.PublishNode {
+      zeroOutConfig = (coalesceSpec) { deleteMissingConnection = true }
+    }.args["zero_out_config"].text
+      == #"{"exclude":["Process","ColumnProcess"],"attrs":{"sqlCoalesceNodeStatus":null,"sqlCoalesceProjectId":null},"root_attrs":{},"delete_missing_connection":true}"#
+  }
+
+  ["deleteMissingConnection = false renders the key explicitly"] {
+    new App.PublishNode {
+      zeroOutConfig = (coalesceSpec) { deleteMissingConnection = false }
+    }.args["zero_out_config"].text.endsWith(#""root_attrs":{},"delete_missing_connection":false}"#)
+  }
+
+  ["deleteMissingConnection reaches the generated publish node"] {
+    zeroOutOverrideArgs["zero_out_config"]["delete_missing_connection"] == true
+    zeroOutPublishArgs["zero_out_config"].toMap().containsKey("delete_missing_connection") == false
+  }
+
+  // Publish types the field as a bool; a templated string would fail its
+  // validation at run time, so the type refuses it at generation.
+  ["deleteMissingConnection refuses a non-Boolean"] {
+    module.catch(() ->
+      new App.PublishNode {
+        zeroOutConfig = (coalesceSpec) { deleteMissingConnection = "{{delete-missing}}" }
+      }.args["zero_out_config"].text
+    ).contains("Boolean")
+  }
+
   // ---- Direct class instances -------------------------------------------------
 
   ["PublishNode omits zero_out_config by default"] {
