@@ -338,8 +338,14 @@ emitGeneratedArtifacts: Boolean = true
 /// Add-only: it cannot delete or replace a file the toolkit generates. A path
 /// that collides with one is refused, as is a path that is absolute, empty, has
 /// an empty, `.` or `..` segment (or any segment starting with `.`), or uses a
-/// character outside `A-Z a-z 0-9 . _ -`. Regeneration replaces `app/generated/`
-/// wholesale, so removing an entry removes its file.
+/// character outside `A-Z a-z 0-9 . _ -`; so is a `.json` file whose stem
+/// another JSON file under `app/generated/` already uses with other content,
+/// since the SDK serves configmaps by stem. Regeneration replaces
+/// `app/generated/` wholesale, so removing an entry removes its file.
+///
+/// Caveat: the SDK treats a non-credential `*.json` directly in a form's
+/// directory as a candidate setup form. Put data files in a subdirectory or
+/// give them another extension.
 extraFiles: Mapping<String, String|Resource> = new Mapping {}
 
 // ── WORKFLOW TYPE ────────────────────────────────────────────────────────────
@@ -6031,6 +6037,21 @@ local _extraFilesCheck: Any =
       .map((d) -> "\(d.owner) \"\(d.path)\" (\(d.outputPath))"))
     let (outputPaths = extraFileDecls.map((d) -> d.outputPath))
     let (dupes = outputPaths.filter((o) -> outputPaths.filter((x) -> x == o).length > 1).distinct)
+    // The SDK serves `/workflows/v1/configmap/{stem}` from the first
+    // `app/generated/**/<stem>.json` it finds, so two JSON files with one stem
+    // in different directories make the served one depend on filesystem order.
+    // Identical content is harmless (as for hoisted credential configs).
+    let (allJson = generated.toList().filter((p) -> p.startsWith("app/generated/") && p.endsWith(".json"))
+      .map((p) -> Pair(p, toolkitOutputFiles[p].text))
+      + extraFileDecls.filter((d) -> d.outputPath.endsWith(".json"))
+        .map((d) -> Pair(d.outputPath, verbatimFile(d.value).text)))
+    let (stemOf = (p: String) -> p.split("/").last.dropLast(".json".length))
+    let (stemClashes = extraFileDecls
+      .filter((d) -> d.outputPath.endsWith(".json") && stemOf.apply(d.outputPath) != "manifest")
+      .filter((d) -> let (mine = verbatimFile(d.value).text)
+        allJson.any((o) -> o.first != d.outputPath && stemOf.apply(o.first) == stemOf.apply(d.outputPath)
+          && o.second != mine))
+      .map((d) -> "\(d.owner) \"\(d.path)\" (\(d.outputPath))"))
     if (!badPaths.isEmpty)
       throw("\(badPaths.join(", ")): an extraFiles path must be relative to app/generated/ (or to the "
         + "entrypoint's directory), with non-empty segments that do not start with `.` and use only "
@@ -6042,6 +6063,10 @@ local _extraFilesCheck: Any =
     else if (!dupes.isEmpty)
       throw("extraFiles declares \(dupes.join(", ")) more than once (app-level and entrypoint-level "
         + "extraFiles resolve to the same path). Declare each file once.")
+    else if (!stemClashes.isEmpty)
+      throw("\(stemClashes.join(", ")) has the same file name as another JSON file under app/generated/ "
+        + "with different content. The SDK serves configmaps by file stem from anywhere under "
+        + "app/generated/, so which one is served would depend on filesystem order. Rename the file.")
     else null
 
 // ────────────────────────────────────────────────────────────────────────────

@@ -1389,6 +1389,20 @@ extraFiles {
   hoisted credential configs and every entrypoint's relocated files;
 - the same output path declared twice, for example app-level `extraFiles["tile/x.json"]`
   and the `tile` entrypoint's `extraFiles["x.json"]`.
+- a `.json` file whose name (stem) another JSON file under `app/generated/`
+  already uses, with different content (`manifest.json` excepted). The SDK serves
+  `/workflows/v1/configmap/{stem}` from the first `app/generated/**/<stem>.json`
+  it finds, so two such files would make the served one depend on filesystem order.
+
+**Caveat: a verbatim JSON file can be picked as a setup form.** The SDK treats
+every `*.json` directly in `app/generated/` (single-entrypoint) or
+`app/generated/<entrypoint>/` as a candidate setup form, except `manifest.json`,
+`artifact_schemas.json` and the `atlan-connectors-` / `csa-connectors-` credential
+stems. It serves the candidate named for the entrypoint, then the only candidate,
+and otherwise the alphabetically first. So a JSON file that is not a form, written
+beside a form whose name does not identify the entrypoint, can be served as the
+setup form. Give such data files another extension, or put them in a
+subdirectory (`queries/tables.sql`, `data/x.json`).
 
 **Migrating a `cp` hook:**
 

@@ -18,7 +18,7 @@
 ///   app/generated/__init__.py                              ← root extraFiles ("")
 ///   app/generated/atlan-connectors-extra-files.json        ← root extraFiles (verbatim)
 ///   app/generated/extract/{extract.json,manifest.json,...} ← generated
-///   app/generated/extract/query-templates.json             ← contract extraFiles
+///   app/generated/extract/queries/tables.sql               ← contract extraFiles
 ///   app/generated/tile/{atlan-tile.json,manifest.json}     ← Entrypoint.extraFiles
 amends "../../src/App.pkl"
 

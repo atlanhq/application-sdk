@@ -15,7 +15,7 @@ connector = Connectors.POSTGRES
 hasCredentialConfig = false
 
 extraFiles {
-  ["query-templates.json"] = read("forms/query-templates.json")
+  ["queries/tables.sql"] = read("queries/tables.sql")
 }
 
 uiConfig = new UIConfig {

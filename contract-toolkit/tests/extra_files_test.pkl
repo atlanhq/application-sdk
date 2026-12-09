@@ -36,9 +36,9 @@ facts {
   }
 
   ["A contract's extraFiles relocate with its files to app/generated/<entrypoint>/"] {
-    files["app/generated/extract/query-templates.json"].text
-      == read("../examples/extra-files/forms/query-templates.json").text
-    extract.output.files.containsKey("app/generated/query-templates.json")
+    files["app/generated/extract/queries/tables.sql"].text
+      == read("../examples/extra-files/queries/tables.sql").text
+    extract.output.files.containsKey("app/generated/queries/tables.sql")
   }
 
   ["Entrypoint.extraFiles land in that entrypoint's directory; a glob read copies a directory"] {
@@ -52,7 +52,7 @@ facts {
       entrypoints { [0] { contract = (extract) { extraFiles = new Mapping {} } }; [1] { extraFiles = new Mapping {} } }
     })
       plain.output.files.keys == files.keys.filter((k) -> !k.endsWith("extra-files.json")
-          && k != "app/generated/__init__.py" && !k.contains("query-templates") && !k.startsWith("app/generated/tile/"))
+          && k != "app/generated/__init__.py" && !k.contains("queries/") && !k.startsWith("app/generated/tile/"))
         && plain.output.files.toMap().every((k, f) -> f.text == files[k].text)
   }
 
@@ -90,6 +90,26 @@ facts {
     err(withRootFile("")).contains("an extraFiles path must be relative")
     err((example) { entrypoints { [1] { extraFiles { ["../x.json"] = "" } } } })
       .contains("entrypoint \"tile\" extraFiles \"../x.json\": an extraFiles path must be relative")
+  }
+
+  ["Refused: a JSON file whose stem another JSON file under app/generated/ already uses, with other content"] {
+    err(withRootFile("other/extract.json"))
+      .contains("extraFiles \"other/extract.json\" (app/generated/other/extract.json) has the same file name as another JSON file under app/generated/ with different content.")
+    err((example) { entrypoints { [1] { extraFiles { ["atlan-connectors-extra-files.json"] = "{}" } } } })
+      .contains("entrypoint \"tile\" extraFiles \"atlan-connectors-extra-files.json\" (app/generated/tile/atlan-connectors-extra-files.json) has the same file name")
+  }
+
+  ["Control: the same stem with identical content, and manifest.json in a tile, are allowed"] {
+    renders((example) { entrypoints { [1] { extraFiles {
+      ["atlan-connectors-extra-files.json"] = read("../examples/extra-files/forms/atlan-connectors-extra-files.json")
+    } } } })
+    files.containsKey("app/generated/tile/manifest.json")
+  }
+
+  ["An app-side output.files amend still adds a file and leaves every generated file unchanged"] {
+    let (amended = (minimalApp) { output { files { ["app/generated/x.txt"] = new FileOutput { text = "x" } } } })
+      amended.output.files["app/generated/x.txt"].text == "x"
+        && minimalApp.output.files.toMap().every((k, f) -> amended.output.files[k].text == f.text)
   }
 
   ["Refused: app-level and entrypoint-level declarations of the same path"] {
