@@ -2338,6 +2338,7 @@ What changes when it is set:
 
 What does not change: `ui.default`, the manifest, and every other key of the
 property. Unset, the property renders exactly as before the property existed.
+See [`examples/date-default/`](../examples/date-default/).
 
 ---
 

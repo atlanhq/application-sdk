@@ -238,8 +238,7 @@
           "min": -14,
           "max": 0,
           "default": 0
-        },
-        "default": 0
+        }
       },
       "mapping_file": {
         "type": "string",
