@@ -146,11 +146,12 @@ call detect-fix-recheck
 
 _Read by `remediate-finding` when `finding.area == "contract-toolkit"`._
 
-All K-series rules are **WARN-tier except K001, K002, K003, K009, K011, K012, and K015 (BLOCK)** —
+All K-series rules are **WARN-tier except K001, K002, K003, K009, K011, K012, K015, and K032 (BLOCK)** —
 the WARN rules surface only under `--strict` mode, while K001/K002 (legacy
 contract module or API), K003 (pin/lock drift),
 K009 (unresolved scaffold placeholder), K011 (missing `app_id`), K012
-(missing `generate` poe task), and K015 (legacy-alias contract/code drift) are
+(missing `generate` poe task), K015 (legacy-alias contract/code drift), and K032
+(`@task(pool=)` naming an undeployed pool) are
 FAILING results that must be remediated even
 in default mode.
 Before proposing any edit, read the actual lines around `finding.line` in
