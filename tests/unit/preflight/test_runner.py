@@ -1,0 +1,421 @@
+"""The shared preflight runner (FND-4113), driven directly through a transport.
+
+The gate's own tests (``tests/unit/execution/test_preflight_gate_*``) run the
+same code through the gate activity and pin what the gate decides from each
+fact. These pin the facts themselves, without Temporal: what the runner
+reports for each way a handler call can end, and that it decides nothing.
+"""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import Awaitable, Callable
+
+import pytest
+
+from application_sdk.errors.leaves import AuthError, InternalError
+from application_sdk.handler.contracts import (
+    ALL_CHECK_TIERS,
+    CheckTier,
+    HandlerCredential,
+    PreflightCheck,
+    PreflightInput,
+    PreflightOutput,
+    PreflightStatus,
+    WarmupInput,
+    WarmupObservation,
+    WarmupState,
+)
+from application_sdk.preflight import runner
+from application_sdk.preflight.runner import (
+    CredentialsFailed,
+    HandlerRaised,
+    OutsideTiers,
+    RunBudget,
+    TimedOut,
+    Verdict,
+    redact_rows,
+    run_preflight,
+)
+
+_SECRET = "hunter2-synthetic-secret"
+_CREDS = [
+    HandlerCredential(key="password", value=_SECRET),
+    HandlerCredential(key="username", value="svc-user"),
+]
+
+
+class _Transport:
+    """Answers with whatever *answer* returns for the input it is given."""
+
+    def __init__(self, answer: Callable[[PreflightInput], Awaitable[object]]) -> None:
+        self._answer = answer
+        self.inputs: list[PreflightInput] = []
+
+    async def preflight_check(self, input: PreflightInput) -> PreflightOutput:
+        self.inputs.append(input)
+        return await self._answer(input)  # type: ignore[return-value]
+
+    async def warmup(self, input: WarmupInput) -> WarmupObservation:
+        return WarmupObservation(state=WarmupState.READY)
+
+
+def _returns(output: object) -> _Transport:
+    async def answer(_: PreflightInput) -> object:
+        return output
+
+    return _Transport(answer)
+
+
+async def _creds() -> list[HandlerCredential]:
+    return list(_CREDS)
+
+
+def _build(
+    creds: list[HandlerCredential], seconds: int
+) -> tuple[PreflightInput, list[HandlerCredential]]:
+    return PreflightInput(credentials=creds, timeout_seconds=seconds), creds
+
+
+class _Clock:
+    """A monotonic clock the test moves by hand."""
+
+    def __init__(self) -> None:
+        self.now = 1000.0
+
+    def __call__(self) -> float:
+        return self.now
+
+
+async def _run(
+    transport: _Transport,
+    *,
+    seconds: float = 30.0,
+    clock: Callable[[], float] | None = None,
+    tiers: frozenset[CheckTier] = ALL_CHECK_TIERS,
+    resolve: Callable[[], Awaitable[list[HandlerCredential]]] = _creds,
+    **kwargs: object,
+) -> runner.PreflightRun:
+    clock = clock or _Clock()
+    return await run_preflight(
+        transport,
+        app_name="myapp",
+        budget=RunBudget(seconds=seconds, started=clock(), clock=clock),
+        tiers=tiers,
+        resolve_credentials=resolve,
+        build_input=_build,
+        **kwargs,  # type: ignore[arg-type]
+    )
+
+
+class TestAVerdict:
+    async def test_a_typed_verdict_is_reported_as_returned(self) -> None:
+        output = PreflightOutput(
+            status=PreflightStatus.READY,
+            checks=[PreflightCheck(name="reachable", passed=True)],
+        )
+        run = await _run(_returns(output))
+        assert isinstance(run, Verdict)
+        assert run.output is output
+        assert run.platform_failed is False
+
+    async def test_a_verdict_with_no_rows_passes_through(self) -> None:
+        # A handler with nothing to probe answers READY with no rows; the
+        # runner neither invents a row nor refuses the verdict.
+        run = await _run(_returns(PreflightOutput(status=PreflightStatus.READY)))
+        assert isinstance(run, Verdict)
+        assert run.output.checks == []
+
+    async def test_a_not_ready_verdict_is_a_fact_not_a_decision(self) -> None:
+        # The runner never raises or blocks on a verdict: deciding is
+        # gate_action()'s, on the surface.
+        output = PreflightOutput(
+            status=PreflightStatus.NOT_READY,
+            checks=[
+                PreflightCheck(
+                    name="auth",
+                    passed=False,
+                    error=AuthError(message="bad password").to_failure_details(),
+                )
+            ],
+        )
+        run = await _run(_returns(output))
+        assert isinstance(run, Verdict)
+        assert run.output.status is PreflightStatus.NOT_READY
+
+
+class TestTypedOutput:
+    @pytest.mark.parametrize("returned", [None, {"status": "READY"}, True])
+    async def test_an_untyped_return_is_the_handlers_fault(
+        self, returned: object
+    ) -> None:
+        run = await _run(_returns(returned))
+        assert isinstance(run, HandlerRaised)
+        assert isinstance(run.exc, InternalError)
+        assert type(returned).__name__ in run.exc.message
+        assert "not a PreflightOutput" in run.exc.message
+
+    async def test_a_raise_is_reported_with_the_exception(self) -> None:
+        boom = AuthError(message="denied")
+
+        async def answer(_: PreflightInput) -> object:
+            raise boom
+
+        run = await _run(_Transport(answer))
+        assert isinstance(run, HandlerRaised)
+        assert run.exc is boom
+
+
+class TestBudget:
+    async def test_the_handler_is_told_what_is_left(self) -> None:
+        clock = _Clock()
+
+        async def slow_vault() -> list[HandlerCredential]:
+            clock.now += 7.5
+            return list(_CREDS)
+
+        transport = _returns(PreflightOutput(status=PreflightStatus.READY))
+        run = await _run(transport, seconds=30, clock=clock, resolve=slow_vault)
+        assert isinstance(run, Verdict)
+        assert run.handler_budget == 22
+        assert transport.inputs[0].timeout_seconds == 22
+
+    async def test_an_overrun_is_abandoned_at_the_deadline(self) -> None:
+        cancelled = asyncio.Event()
+
+        async def hangs(_: PreflightInput) -> object:
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
+            return PreflightOutput(status=PreflightStatus.READY)
+
+        run = await _run(_Transport(hangs), seconds=2.5)
+        assert isinstance(run, TimedOut)
+        assert run.handler_budget == 2
+        assert "2s budget" in run.exc.message
+        await asyncio.wait_for(cancelled.wait(), timeout=5)
+
+    async def test_a_handler_that_swallows_cancel_cannot_hold_the_run(self) -> None:
+        released = asyncio.Event()
+
+        async def stubborn(_: PreflightInput) -> object:
+            # Swallows the runner's cancel and keeps going until the test lets
+            # it finish, so the loop can close cleanly.
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                await released.wait()
+            return PreflightOutput(status=PreflightStatus.READY)
+
+        run = await asyncio.wait_for(
+            _run(_Transport(stubborn), seconds=2.5), timeout=10
+        )
+        assert isinstance(run, TimedOut)
+        released.set()
+        await asyncio.sleep(0)
+
+    async def test_a_platform_reserve_comes_out_of_the_advertised_budget(
+        self,
+    ) -> None:
+        class _Reserving:
+            def reserve_seconds(self, remaining: float) -> float:
+                return 10.0
+
+            async def append(self, result: PreflightOutput, budget: RunBudget) -> bool:
+                return False
+
+        transport = _returns(PreflightOutput(status=PreflightStatus.READY))
+        run = await _run(transport, seconds=30, platform_checks=(_Reserving(),))
+        assert isinstance(run, Verdict)
+        assert transport.inputs[0].timeout_seconds == 20
+
+    async def test_the_handler_budget_is_at_least_one_second(self) -> None:
+        clock = _Clock()
+
+        async def slow_vault() -> list[HandlerCredential]:
+            clock.now += 29.8
+            return list(_CREDS)
+
+        transport = _returns(PreflightOutput(status=PreflightStatus.READY))
+        run = await _run(transport, seconds=30, clock=clock, resolve=slow_vault)
+        assert isinstance(run, Verdict)
+        assert run.handler_budget == 1
+
+
+class TestCredentials:
+    async def test_a_resolver_raise_is_reported_not_raised(self) -> None:
+        boom = RuntimeError("vault down")
+
+        async def broken() -> list[HandlerCredential]:
+            raise boom
+
+        transport = _returns(PreflightOutput(status=PreflightStatus.READY))
+        run = await _run(transport, resolve=broken)
+        assert isinstance(run, CredentialsFailed)
+        assert run.exc is boom
+        assert run.deadline_reached is False
+        assert transport.inputs == []
+
+    async def test_a_resolver_that_spends_its_deadline_says_so(self) -> None:
+        async def hung() -> list[HandlerCredential]:
+            await asyncio.sleep(30)
+            return []
+
+        # Real clock: the deadline is the loop's. A 2s budget leaves the
+        # handler its 1s floor, so resolution gets 1s.
+        transport = _returns(PreflightOutput(status=PreflightStatus.READY))
+        run = await run_preflight(
+            transport,
+            app_name="myapp",
+            budget=RunBudget(seconds=2.0, started=runner.time.monotonic()),
+            tiers=ALL_CHECK_TIERS,
+            resolve_credentials=hung,
+            build_input=_build,
+        )
+        assert isinstance(run, CredentialsFailed)
+        assert isinstance(run.exc, TimeoutError)
+        assert run.deadline_reached is True
+        assert transport.inputs == []
+
+
+class TestTierFilter:
+    async def test_a_row_outside_the_requested_tiers_is_no_verdict(self) -> None:
+        output = PreflightOutput(
+            status=PreflightStatus.READY,
+            checks=[PreflightCheck(name="scan", passed=True, tier=CheckTier.WARMUP)],
+        )
+        run = await _run(_returns(output), tiers=frozenset({CheckTier.PREFLIGHT}))
+        assert isinstance(run, OutsideTiers)
+        assert run.names == ["scan"]
+        assert "outside the requested tiers: scan" in run.exc.message
+
+    async def test_platform_checks_do_not_run_without_a_verdict(self) -> None:
+        appended: list[PreflightOutput] = []
+
+        class _Recording:
+            def reserve_seconds(self, remaining: float) -> float:
+                return 0.0
+
+            async def append(self, result: PreflightOutput, budget: RunBudget) -> bool:
+                appended.append(result)
+                return False
+
+        output = PreflightOutput(
+            status=PreflightStatus.READY,
+            checks=[PreflightCheck(name="scan", passed=True, tier=CheckTier.WARMUP)],
+        )
+        await _run(
+            _returns(output),
+            tiers=frozenset({CheckTier.PREFLIGHT}),
+            platform_checks=(_Recording(),),
+        )
+        assert appended == []
+
+
+class TestSteps:
+    async def test_surface_steps_run_in_order_before_the_handler(self) -> None:
+        order: list[str] = []
+
+        async def answer(_: PreflightInput) -> object:
+            order.append("handler")
+            return PreflightOutput(status=PreflightStatus.READY)
+
+        async def first(_: RunBudget) -> None:
+            order.append("first")
+
+        async def second(_: RunBudget) -> None:
+            order.append("second")
+
+        await _run(_Transport(answer), surface_steps=(first, second))
+        assert order == ["first", "second", "handler"]
+
+    async def test_a_step_that_stops_the_run_raises_through(self) -> None:
+        class _Stop(Exception):
+            pass
+
+        async def stop(_: RunBudget) -> None:
+            raise _Stop
+
+        transport = _returns(PreflightOutput(status=PreflightStatus.READY))
+        with pytest.raises(_Stop):
+            await _run(transport, surface_steps=(stop,))
+        assert transport.inputs == []
+
+    async def test_a_failed_platform_check_is_reported(self) -> None:
+        class _Failing:
+            def reserve_seconds(self, remaining: float) -> float:
+                return 0.0
+
+            async def append(self, result: PreflightOutput, budget: RunBudget) -> bool:
+                result.checks.append(PreflightCheck(name="store", passed=False))
+                result.status = PreflightStatus.NOT_READY
+                return True
+
+        run = await _run(
+            _returns(PreflightOutput(status=PreflightStatus.READY)),
+            platform_checks=(_Failing(),),
+        )
+        assert isinstance(run, Verdict)
+        assert run.platform_failed is True
+        assert [c.name for c in run.output.checks] == ["store"]
+
+
+class TestRowRedaction:
+    async def test_a_handlers_str_exc_is_redacted_on_the_row(self) -> None:
+        # The handler put a raw exception string on the deprecated free-text
+        # field: a URL with a token in its query and the bare password.
+        raw = (
+            "connect failed: https://db.example.test/x?token=abc123 "
+            f"password rejected: {_SECRET}"
+        )
+        output = PreflightOutput(
+            status=PreflightStatus.NOT_READY,
+            message=raw,
+            checks=[PreflightCheck(name="auth", passed=False, message=raw)],
+        )
+        run = await _run(_returns(output))
+        assert isinstance(run, Verdict)
+        for text in (run.output.message, run.output.checks[0].message):
+            assert _SECRET not in text
+            assert "abc123" not in text
+            assert "connect failed" in text
+
+    async def test_the_secret_is_masked_inside_typed_errors_too(self) -> None:
+        error = AuthError(message=f"rejected {_SECRET}").to_failure_details()
+        output = PreflightOutput(
+            status=PreflightStatus.NOT_READY,
+            error=error,
+            checks=[PreflightCheck(name="auth", passed=False, error=error)],
+        )
+        run = await _run(_returns(output))
+        assert isinstance(run, Verdict)
+        assert run.output.error is not None
+        assert _SECRET not in run.output.error.message
+        check_error = run.output.checks[0].error
+        assert check_error is not None
+        assert _SECRET not in check_error.message
+
+    def test_non_secret_credentials_are_left_readable(self) -> None:
+        output = PreflightOutput(
+            status=PreflightStatus.NOT_READY,
+            checks=[
+                PreflightCheck(
+                    name="grant", passed=False, message="svc-user lacks SELECT"
+                )
+            ],
+        )
+        redact_rows(output, _CREDS)
+        assert output.checks[0].message == "svc-user lacks SELECT"
+
+    def test_redaction_is_idempotent(self) -> None:
+        output = PreflightOutput(
+            status=PreflightStatus.NOT_READY,
+            checks=[
+                PreflightCheck(name="auth", passed=False, message=f"bad {_SECRET}")
+            ],
+        )
+        once = redact_rows(output, _CREDS).checks[0].message
+        twice = redact_rows(output, _CREDS).checks[0].message
+        assert once == twice

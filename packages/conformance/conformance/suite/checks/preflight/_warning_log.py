@@ -49,9 +49,9 @@ def scan(reg: Registry) -> list[Finding]:
                     rule_id=_F005,
                     node=node,
                     message=(
-                        "logger.warning() inside preflight_check — a preflight "
-                        "failure logged at WARNING is invisible under the "
-                        "customer's default ERROR log filter (FND-901). Return "
+                        "logger.warning() inside preflight_check — a handler "
+                        "WARNING duplicates the outcome row the SDK emits and "
+                        "levels from the verdict (FND-901). Return "
                         "the failure through the typed check result "
                         "(PreflightCheck(passed=False, error=...)) and let the "
                         "gate log the outcome at the right level; use INFO/DEBUG "

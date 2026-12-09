@@ -796,7 +796,10 @@ class TestPreflightGateMultiCredential:
         )
         with (
             _infra_patches(resolver),
-            mock.patch(f"{_GATE}.bind_invocation_context") as bind,
+            # The runner binds the handler's invocation context (FND-4113).
+            mock.patch(
+                "application_sdk.preflight.runner.bind_invocation_context"
+            ) as bind,
         ):
             await gate(self._input())
         bound_values = {c.value for c in bind.call_args.args[1]}
@@ -1092,3 +1095,38 @@ class TestGateFallsBackToConnectionCredentialGuid:
         assert inp.credential_guid == ""
         attrs = inp.model_dump(mode="json", by_alias=True)["connection"]["attributes"]
         assert attrs["defaultCredentialGuid"] == "conn-guid"
+
+
+class TestAnUntypedReturnIsAnAppFault:
+    """FND-4113: the runner enforces the handler's typed output.
+
+    A handler that returns something other than a ``PreflightOutput`` used to
+    crash the gate after the call and fail the run open as plumbing. It is the
+    handler's own fault, so it now reads as an unverifiable source, like a
+    handler that raised.
+    """
+
+    async def test_soft_mode_reports_an_unverifiable_source(
+        self, capture_preflight_outcomes
+    ) -> None:
+        from application_sdk.observability.logger_adaptor import (
+            GATE_CLASSIFICATION_KEY,
+        )
+
+        class _Untyped(DefaultHandler):
+            async def preflight_check(self, input: Any) -> Any:
+                return {"status": "READY"}
+
+        gate = build_preflight_gate_activity(
+            _Untyped(), app_name="myapp", mode=PreflightGateMode.SOFT
+        )
+        result = await gate(PreflightGateInput())
+        assert result.status is PreflightStatus.NOT_READY
+        (check,) = result.checks
+        assert check.error is not None
+        assert check.error.category is FailureCategory.INTERNAL
+        assert "not a PreflightOutput" in check.error.message
+        assert (
+            capture_preflight_outcomes.one[GATE_CLASSIFICATION_KEY]
+            == "source_unverifiable"
+        )

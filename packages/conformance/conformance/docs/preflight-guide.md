@@ -42,7 +42,7 @@ Retryability alone does not justify returning `READY` after a failed probe. Demo
 
 ## F005
 
-**Contract:** returned typed results must carry the failure; a warning log cannot substitute for gate evidence.
+**Contract:** returned typed results must carry the failure; a warning log cannot substitute for gate evidence. The SDK emits one outcome row per run and levels it from the verdict, so a handler WARNING about the same failure duplicates the row.
 
 **Investigate:** determine whether the warning describes failure, progress or recovery, and whether the SDK emits the final outcome. **Fix:** return typed failure evidence and remove redundant failure logging; preserve useful progress at the appropriate level. A best-effort cleanup helper called from `preflight_check` (close a client, release a session) has no `PreflightCheck` to return: WARNING is forbidden, DEBUG/INFO do not clear E004 even through a redaction helper, and the jointly valid log is sanitized `logger.error` or `logger.critical`; typed failure remains preferred when the caller can carry it. **Verify:** capture blocked and advisory outcomes and inspect their severity and fields. A warning call by itself does not prove the workflow lost its failure.
 
@@ -96,7 +96,7 @@ Retryability alone does not justify returning `READY` after a failed probe. Demo
 
 ## F014
 
-**Contract:** output fields and logs exclude raw secrets and unsafe exception representations.
+**Contract:** output fields and logs exclude raw secrets and unsafe exception representations. On the gate, the SDK's preflight runner redacts the free text on the handler's rows and masks the value of every secret-named credential it resolved. `/check` and SDR test-connection do not run through the runner yet, so keep raw exception text off the row there. The handler's own logs are always the handler's to keep clean.
 
 **Investigate:** follow values to serialized checks, aggregate errors and traceback locals without exposing real credentials. **Fix:** use safe messages and SDK sanitization at the relevant boundary; retain stable diagnostic codes. **Verify:** inject unique synthetic secrets into exceptions and inspect every output and log sink. Static matching cannot certify arbitrary sanitizers or every external logging sink. Traceback warnings consider credential reads in the associated try operations or log expression, excluding unrelated locals and nested definitions. They indicate potential exposure when diagnostic rendering is enabled, not proof that a configured sink emits secrets.
 

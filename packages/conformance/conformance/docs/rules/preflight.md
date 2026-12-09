@@ -202,21 +202,19 @@ guide](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance
 
 **Tier:** `warn` · **Scope:** `app` · **Category:** `preflight-gate` · **Autofixable:** — · **Since:** 0.24.0
 
-> logger.warning() inside preflight_check — failure invisible under the default ERROR filter
+> logger.warning() inside preflight_check — duplicates the SDK's outcome row
 
-**Rationale:** The customer-facing run-log view filters at ERROR by default, so a preflight failure a
-handler logs at WARNING is invisible on exactly the runs where the customer needs to see
-why the source was not ready (FND-901). The SDK gate emits the single 'Preflight gate
-outcome' row and levels it from the verdict — a handler-authored WARNING is both the
-wrong level and a duplicate record.
+**Rationale:** The SDK emits one 'Preflight gate outcome' row per run and levels it from the verdict:
+ERROR when the run is blocked or the source is unverifiable, WARNING when a run proceeds
+with a failed check (FND-901). A handler WARNING about the same failure duplicates that
+row.
 
 ### What correct looks like
 
 - **Compliant example:** atlan-mysql-app app/handler.py — the failed auth probe inside `preflight_check` logs at
   DEBUG and puts the customer-facing outcome in the PreflightCheck's typed error
-  instead. The comment there states why: the gate levels the verdict row itself, and a
-  handler-authored WARNING is both a duplicate and invisible under the customer's
-  default ERROR filter.
+  instead. The comment there states why: the SDK levels the verdict row itself, so a
+  handler-authored WARNING duplicates the row.
 - **Migrate with:** the `adopt-preflight-gate` skill (`skills-dir`)
 - **Interacts with:** Meets E004 on a broad catch inside the gate's reach. A best-effort cleanup helper called
   from preflight_check (close a client, release a session) that catches Exception cannot
@@ -226,11 +224,11 @@ wrong level and a duplicate record.
   data. A probe arm that already returns a typed PreflightCheck clears E004 with no log
   at all (FND-2628). Found in FND-2569.
 
-A `logger.warning(...)` call inside a `Handler.preflight_check` override logs below the
-customer log view's default ERROR filter, so a failed probe reported this way never
-reaches the customer. The gate owns preflight outcome logging: it emits one `Preflight
-gate outcome` row per run and logs it at ERROR when the run is blocked or the source is
-unverifiable, stamped with `failure.audience` from the typed error.
+A `logger.warning(...)` call inside a `Handler.preflight_check` override duplicates the
+row the SDK already emits. The SDK owns preflight outcome logging: it emits one
+`Preflight gate outcome` row per run, levelled from the verdict (ERROR when the run is
+blocked or the source is unverifiable, WARNING when a run proceeds with a failed check)
+and stamped with `failure.audience` from the typed error.
 
 Remediation: express the failure through the typed check result —
 `PreflightCheck(passed=False, error=<AppError>.to_failure_details())` — and delete the

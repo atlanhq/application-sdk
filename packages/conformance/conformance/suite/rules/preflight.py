@@ -227,9 +227,8 @@ _EXISTING_RULES: tuple[RuleDefinition, ...] = (
         canonical_reference=(
             "atlan-mysql-app app/handler.py — the failed auth probe inside `preflight_check` "
             "logs at DEBUG and puts the customer-facing outcome in the PreflightCheck's typed "
-            "error instead. The comment there states why: the gate levels the verdict row "
-            "itself, and a handler-authored WARNING is both a duplicate and invisible under "
-            "the customer's default ERROR filter."
+            "error instead. The comment there states why: the SDK levels the verdict row "
+            "itself, so a handler-authored WARNING duplicates the row."
         ),
         scope=RuleScope.APP,
         name="PreflightFailureLoggedAsWarning",
@@ -239,23 +238,21 @@ _EXISTING_RULES: tuple[RuleDefinition, ...] = (
         orthogonal_gate="tests",
         since="0.24.0",
         rationale=(
-            "The customer-facing run-log view filters at ERROR by default, so a "
-            "preflight failure a handler logs at WARNING is invisible on exactly the "
-            "runs where the customer needs to see why the source was not ready "
-            "(FND-901). The SDK gate emits the single 'Preflight gate outcome' row "
-            "and levels it from the verdict — a handler-authored WARNING is both the "
-            "wrong level and a duplicate record."
+            "The SDK emits one 'Preflight gate outcome' row per run and levels it "
+            "from the verdict: ERROR when the run is blocked or the source is "
+            "unverifiable, WARNING when a run proceeds with a failed check (FND-901). "
+            "A handler WARNING about the same failure duplicates that row."
         ),
         short_description=(
-            "logger.warning() inside preflight_check — failure invisible under the default ERROR filter"
+            "logger.warning() inside preflight_check — duplicates the SDK's outcome row"
         ),
         full_description=(
             "A ``logger.warning(...)`` call inside a ``Handler.preflight_check`` "
-            "override logs below the customer log view's default ERROR filter, so a "
-            "failed probe reported this way never reaches the customer. The gate owns "
+            "override duplicates the row the SDK already emits. The SDK owns "
             "preflight outcome logging: it emits one ``Preflight gate outcome`` row "
-            "per run and logs it at ERROR when the run is blocked or the source is "
-            "unverifiable, stamped with ``failure.audience`` from the typed error.\n"
+            "per run, levelled from the verdict (ERROR when the run is blocked or the "
+            "source is unverifiable, WARNING when a run proceeds with a failed check) "
+            "and stamped with ``failure.audience`` from the typed error.\n"
             "\n"
             "Remediation: express the failure through the typed check result — "
             "``PreflightCheck(passed=False, error=<AppError>.to_failure_details())`` — "

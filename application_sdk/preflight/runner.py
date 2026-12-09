@@ -1,0 +1,455 @@
+"""The preflight runner: one way to run an app's handler checks, for every surface.
+
+A surface (the Temporal gate today; HTTP ``/check`` and SDR test-connection
+next, FND-4114) hands :func:`run_preflight` a transport, a budget and its own
+steps. The runner owns what must behave the same on every surface:
+
+- **Budget.** Credential resolution runs under the budget, the handler is told
+  what is left (less any platform check's reserve), and the handler call is
+  waited on with ``asyncio.wait`` for exactly that long and abandoned at the
+  deadline, never awaited past it. A probe parked in a thread keeps running
+  after the abandon; the per-app offload cap and the
+  ``offload.stranded_threads`` gauge (:mod:`application_sdk._runtime.offload`)
+  contain it, so the runner keeps no ledger of its own.
+- **Cancellation.** Cancelling the caller cancels the handler's probe too
+  (FND-5716), so a retry never starts a second probe beside a live one.
+- **Tier filter.** A row outside the requested tiers is no verdict about them.
+- **Typed output.** A handler that returns anything but a
+  :class:`~application_sdk.handler.contracts.PreflightOutput` has given no
+  verdict; the runner reports it as the handler's own fault.
+- **Row text.** Free text on the handler's rows (``PreflightCheck.message``,
+  ``PreflightOutput.message``, often a handler's ``str(exc)``) is redacted at
+  the runner's boundary, and the value of every secret-named credential the run
+  resolved is masked wherever it appears in a row.
+- **Platform checks.** Checks the platform adds after the handler's verdict
+  (object-store access on the gate) append their own rows.
+
+The runner collects facts and decides nothing. Whether a verdict blocks,
+proceeds or defers is :func:`application_sdk.preflight.policy.gate_action`'s
+decision, made by the surface from the :data:`PreflightRun` this returns. Steps
+that only one surface has (the gate's unidentifiable-connection block and its
+one-workflow-per-connection lookup) come in as ``surface_steps``.
+
+Nothing here imports Temporal, storage or worker code, so the api distribution
+can import it.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import time
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from typing import Protocol, TypeVar
+
+from application_sdk.errors.base import is_secret_name, redact_and_cap
+from application_sdk.errors.leaves import AppTimeoutError, InternalError
+from application_sdk.errors.wire import FailureDetails
+from application_sdk.handler._warmup import _abandon, rows_outside_tiers
+from application_sdk.handler.context import bind_invocation_context
+from application_sdk.handler.contracts import (
+    CheckTier,
+    HandlerCredential,
+    PreflightCheck,
+    PreflightInput,
+    PreflightOutput,
+)
+from application_sdk.preflight.transport import PreflightTransport
+
+__all__ = [
+    "MIN_HANDLER_SECONDS",
+    "CredentialsFailed",
+    "HandlerRaised",
+    "OutsideTiers",
+    "PlatformCheck",
+    "PreflightRun",
+    "RunBudget",
+    "SurfaceStep",
+    "TimedOut",
+    "Verdict",
+    "redact_rows",
+    "run_preflight",
+]
+
+#: Floor on what is left for the handler after credential resolution. Below
+#: this there is no point calling the handler: resolution has eaten the
+#: budget, which is a plumbing problem, not evidence about the source. Without
+#: the floor a slow vault would hand the handler a sliver of budget, the
+#: handler would time out, and the result would blame the source for the
+#: secret store being slow.
+MIN_HANDLER_SECONDS = 1.0
+
+#: Shortest credential value masked by its literal text in row text. Shorter
+#: values (a port, a flag) would mask ordinary words in the message.
+_MIN_MASKED_SECRET_LEN = 4
+_MASK = "***"
+
+_C = TypeVar("_C")
+
+
+def _min_handler_seconds(budget_seconds: float) -> float:
+    """The floor, capped at half the budget.
+
+    The floor exists to reject a *sliver* of remaining budget. It must never
+    exceed half of what was granted, or it would reject budgets it was meant to
+    accept and turn every run into a fail-open.
+    """
+    return min(MIN_HANDLER_SECONDS, budget_seconds / 2)
+
+
+def _deadline_reached(elapsed: float, deadline: float) -> bool:
+    """Whether ``elapsed`` reached ``deadline`` as the event loop sees it.
+
+    asyncio fires a timer up to one clock resolution early, so a ``wait_for``
+    that expired on the loop's clock can read a hair short on a fresh
+    ``time.monotonic()`` reading. On Windows that resolution is about 15 ms,
+    enough to misreport a budget the loop did spend as a socket timeout.
+    """
+    return elapsed >= deadline - time.get_clock_info("monotonic").resolution
+
+
+@dataclass(frozen=True)
+class RunBudget:
+    """The run's whole budget, and the clock it is measured on.
+
+    ``started`` is a reading of ``clock`` taken when the surface began the run,
+    so the surface's own steps spend the same budget the handler does.
+    """
+
+    seconds: float
+    started: float
+    clock: Callable[[], float] = time.monotonic
+
+    def elapsed(self) -> float:
+        return self.clock() - self.started
+
+    def remaining(self) -> float:
+        return self.seconds - self.elapsed()
+
+
+class SurfaceStep(Protocol):
+    """A step one surface runs before the handler, in the run's budget.
+
+    Returns to let the run go on. To stop it, the step records its own outcome
+    and raises; the runner does not catch it.
+    """
+
+    def __call__(self, budget: RunBudget, /) -> Awaitable[None]: ...
+
+
+class PlatformCheck(Protocol):
+    """A check the platform adds to the handler's verdict, as rows of its own."""
+
+    def reserve_seconds(self, remaining: float) -> float:
+        """Seconds to hold back from the handler's advertised budget, given
+        what is left of the run's budget once credentials resolved."""
+        ...
+
+    async def append(self, result: PreflightOutput, budget: RunBudget) -> bool:
+        """Append this check's rows to *result* in what is left of *budget*.
+
+        Returns ``True`` when a row failed and the check downgraded the
+        verdict. Never raises: a check that cannot run says so in a row.
+        """
+        ...
+
+
+@dataclass(frozen=True)
+class Verdict:
+    """The handler answered with a typed verdict about the requested tiers.
+
+    ``output`` carries the redacted handler rows and every platform row.
+    ``platform_failed`` is ``True`` when a platform check failed and
+    downgraded the verdict.
+    """
+
+    output: PreflightOutput
+    handler_budget: int
+    platform_failed: bool = False
+
+
+@dataclass(frozen=True)
+class HandlerRaised:
+    """The handler raised, or returned something that is not a verdict.
+
+    ``exc`` is what it raised; for a non-``PreflightOutput`` return it is an
+    :class:`~application_sdk.errors.leaves.InternalError` naming the type.
+    Either is the handler's statement (or fault), never the surface's plumbing.
+    """
+
+    exc: Exception
+    handler_budget: int
+
+
+@dataclass(frozen=True)
+class TimedOut:
+    """The handler did not answer within its budget; the call was abandoned."""
+
+    exc: AppTimeoutError
+    handler_budget: int
+
+
+@dataclass(frozen=True)
+class OutsideTiers:
+    """The handler returned rows outside the requested tiers.
+
+    No verdict about those tiers. ``exc`` is the internal error that says so;
+    the surface decides what that means for the run.
+    """
+
+    names: list[str]
+    exc: InternalError
+    output: PreflightOutput
+    handler_budget: int
+
+
+@dataclass(frozen=True)
+class CredentialsFailed:
+    """Credential resolution raised before the handler was called.
+
+    ``deadline_reached`` is ``True`` when resolution spent the time it was
+    allowed (the budget less the handler's floor). The surface decides which
+    failures are a provable credential absence and which are plumbing.
+    """
+
+    exc: Exception
+    deadline_reached: bool
+
+
+PreflightRun = Verdict | HandlerRaised | TimedOut | OutsideTiers | CredentialsFailed
+"""What one run found. The surface decides what each means for its caller."""
+
+
+def _secret_values(credentials: Sequence[HandlerCredential]) -> list[str]:
+    """Values of secret-named credentials, longest first, long enough to mask."""
+    values = {
+        c.value
+        for c in credentials
+        if is_secret_name(c.key) and len(c.value) >= _MIN_MASKED_SECRET_LEN
+    }
+    return sorted(values, key=len, reverse=True)
+
+
+def _mask(text: str, secrets: Sequence[str]) -> str:
+    for secret in secrets:
+        text = text.replace(secret, _MASK)
+    return text
+
+
+def _redact_text(text: str, secrets: Sequence[str]) -> str:
+    """Pattern redaction and the length cap, then the literal secret mask."""
+    return _mask(redact_and_cap(text), secrets) if text else text
+
+
+def _mask_details(details: FailureDetails, secrets: Sequence[str]) -> FailureDetails:
+    """*details* with every literal secret masked in its free text.
+
+    ``FailureDetails`` pattern-redacts its own ``message`` and
+    ``suggested_action`` and its ``cause_repr`` is built redacted; a pattern
+    cannot see a bare password, which only the resolved credentials name.
+    Returns *details* itself when nothing changed.
+    """
+    update = {
+        name: masked
+        for name in ("message", "suggested_action", "cause_repr")
+        if isinstance(value := getattr(details, name), str)
+        and (masked := _mask(value, secrets)) != value
+    }
+    return details.model_copy(update=update) if update else details
+
+
+def _redact_row(check: PreflightCheck, secrets: Sequence[str]) -> PreflightCheck:
+    update: dict[str, object] = {}
+    message = _redact_text(check.message, secrets)
+    if message != check.message:
+        update["message"] = message
+    if check.error is not None:
+        error = _mask_details(check.error, secrets)
+        if error is not check.error:
+            update["error"] = error
+    return check.model_copy(update=update) if update else check
+
+
+def redact_rows(
+    result: PreflightOutput, credentials: Sequence[HandlerCredential] = ()
+) -> PreflightOutput:
+    """Redact the handler-authored text on *result*, in place, and return it.
+
+    ``FailureDetails`` already pattern-redacts its ``message`` and
+    ``suggested_action`` where it is built; this covers the free text it does
+    not (``PreflightCheck.message``, ``PreflightOutput.message``), caps it, and
+    masks the literal value of every secret-named credential in *credentials*
+    across all of it. Idempotent.
+    """
+    secrets = _secret_values(credentials)
+    result.message = _redact_text(result.message, secrets)
+    result.checks = [_redact_row(check, secrets) for check in result.checks]
+    if result.error is not None:
+        result.error = _mask_details(result.error, secrets)
+    return result
+
+
+def _untyped_output(result: object, app_name: str) -> InternalError:
+    return InternalError(
+        message=(
+            f"Preflight handler returned {type(result).__name__}, not a PreflightOutput"
+        ),
+        app_name=app_name,
+        retryable=False,
+        component="preflight_handler",
+    )
+
+
+def _outside_tiers_error(names: list[str], app_name: str) -> InternalError:
+    return InternalError(
+        message=(
+            "Preflight handler returned checks outside the requested tiers: "
+            f"{', '.join(sorted(names))}"
+        ),
+        app_name=app_name,
+        retryable=False,
+        component="preflight_handler",
+    )
+
+
+async def _call_within(
+    transport: PreflightTransport, preflight_input: PreflightInput, seconds: int
+) -> tuple[bool, object]:
+    """Call the handler and wait at most *seconds* for it.
+
+    Returns ``(True, result)`` when it answered, ``(False, None)`` when it did
+    not. Raises what the handler raised.
+
+    Deliberately not ``asyncio.wait_for``: it cancels the handler and then
+    *awaits* it, so a handler that swallows ``CancelledError`` either returns
+    a value (``wait_for`` hands it back and the budget is never enforced) or
+    keeps running past the caller's own deadline. Waiting on the task instead
+    lets the run classify *at* the deadline, whatever the handler does.
+    """
+    check = asyncio.ensure_future(transport.preflight_check(preflight_input))
+    try:
+        done, _ = await asyncio.wait({check}, timeout=seconds)
+    except asyncio.CancelledError:
+        # The caller itself was cancelled (a workflow cancel, a heartbeat
+        # timeout, a worker shutdown, a client gone). asyncio.wait never
+        # cancels what it waits on, so without this the handler's probe of
+        # the source runs on in the background and the next attempt starts a
+        # second one beside it. Same rule as bounded_warmup_probe.
+        _abandon(check)
+        raise
+    if done:
+        return True, check.result()
+    # Ask it to stop, but never await it: an uncooperative handler must not be
+    # able to hold the caller open. cancel() still cannot interrupt a probe
+    # parked in a thread; that thread runs on until it returns, contained by
+    # the per-app offload cap. _abandon also consumes any exception it later
+    # raises, which asyncio would otherwise log on GC.
+    _abandon(check)
+    return False, None
+
+
+async def run_preflight(
+    transport: PreflightTransport,
+    *,
+    app_name: str,
+    budget: RunBudget,
+    tiers: frozenset[CheckTier],
+    resolve_credentials: Callable[[], Awaitable[_C]],
+    build_input: Callable[[_C, int], tuple[PreflightInput, list[HandlerCredential]]],
+    surface_steps: Sequence[SurfaceStep] = (),
+    platform_checks: Sequence[PlatformCheck] = (),
+) -> PreflightRun:
+    """Run the handler's preflight checks once, in *budget*, and report what happened.
+
+    In order:
+
+    1. Each of ``surface_steps``, in the run's budget. A step that stops the
+       run raises, and that raise leaves this function unchanged.
+    2. ``resolve_credentials``, waited on for the budget less the handler's
+       floor (:func:`_min_handler_seconds`). A raise is
+       :class:`CredentialsFailed`.
+    3. ``build_input(credentials, handler_budget)``, where ``handler_budget``
+       is what is left, less every platform check's reserve, floored to whole
+       seconds and at least 1. It returns the handler's input and every
+       credential in it (for the invocation context and the row mask).
+    4. The handler call through *transport*, bound to a per-invocation
+       ``HandlerContext`` and waited on for ``handler_budget`` seconds. A raise
+       is :class:`HandlerRaised`, an overrun :class:`TimedOut`.
+    5. The typed-output check, then the tier filter
+       (:class:`OutsideTiers`), then row redaction.
+    6. Each of ``platform_checks``, appending its rows.
+
+    Cancelling the caller cancels the handler's call. Never decides what the
+    run does next.
+    """
+    for step in surface_steps:
+        await step(budget)
+
+    resolution_deadline = budget.seconds - _min_handler_seconds(budget.seconds)
+    try:
+        credentials = await asyncio.wait_for(
+            resolve_credentials(), timeout=resolution_deadline
+        )
+    # conformance: ignore[E004] not swallowed: returned as a typed CredentialsFailed the surface attributes
+    except Exception as e:  # noqa: BLE001 — returned as a typed fact the surface attributes
+        # asyncio.TimeoutError is the builtin TimeoutError, which a socket can
+        # raise too, so only the clock says whether the budget was spent.
+        return CredentialsFailed(
+            exc=e,
+            deadline_reached=_deadline_reached(budget.elapsed(), resolution_deadline),
+        )
+
+    remaining = budget.remaining()
+    # The one number the handler is told; the timeout message quotes it too,
+    # so what is enforced, reported and blamed is the same value. A platform
+    # check's reserve comes out of the *advertised* number: a handler that
+    # sizes its probes to it, as the docs say to, must still leave the check
+    # its floor.
+    reserved = sum(check.reserve_seconds(remaining) for check in platform_checks)
+    handler_budget = max(1, int(remaining - reserved))
+    preflight_input, all_creds = build_input(credentials, handler_budget)
+
+    try:
+        with bind_invocation_context(app_name, all_creds):
+            answered, result = await _call_within(
+                transport, preflight_input, handler_budget
+            )
+    # conformance: ignore[E004] not swallowed: returned as a typed HandlerRaised the surface attributes
+    except Exception as e:  # noqa: BLE001 — returned as a typed fact the surface attributes
+        return HandlerRaised(exc=e, handler_budget=handler_budget)
+
+    if not answered:
+        return TimedOut(
+            exc=AppTimeoutError(
+                message=(
+                    "Preflight checks did not finish within the "
+                    f"{handler_budget}s budget"
+                ),
+                app_name=app_name,
+                retryable=False,
+            ),
+            handler_budget=handler_budget,
+        )
+    if not isinstance(result, PreflightOutput):
+        return HandlerRaised(
+            exc=_untyped_output(result, app_name), handler_budget=handler_budget
+        )
+    # Post-call tier check: a handler that ran checks it was told not to (they
+    # do not reliably filter) gave no verdict about the requested tiers. Never
+    # a silent drop.
+    outside = rows_outside_tiers(result, tiers)
+    if outside:
+        return OutsideTiers(
+            names=outside,
+            exc=_outside_tiers_error(outside, app_name),
+            output=result,
+            handler_budget=handler_budget,
+        )
+    redact_rows(result, all_creds)
+
+    platform_failed = False
+    for check in platform_checks:
+        platform_failed = await check.append(result, budget) or platform_failed
+    return Verdict(
+        output=result, handler_budget=handler_budget, platform_failed=platform_failed
+    )
