@@ -67,10 +67,73 @@ def _files_mentioning_id() -> set[str]:
     return set(out.stdout.split())
 
 
-def test_every_site_carries_the_condition() -> None:
+def _top_level_terms(expression: str) -> tuple[list[str], bool]:
+    """Split a GitHub expression into its depth-0 ``&&`` terms.
+
+    Returns the terms (whitespace-normalised) and whether a depth-0 ``||``
+    appears. Parentheses and ``'...'`` string literals are skipped over, so a
+    ``||`` or ``&&`` inside a group or a string is not top-level.
+    """
+    text = expression.strip()
+    if text.startswith("${{") and text.endswith("}}"):
+        text = text[3:-2]
+    terms: list[str] = []
+    current: list[str] = []
+    depth = 0
+    in_string = False
+    has_top_level_or = False
+    i = 0
+    while i < len(text):
+        char = text[i]
+        pair = text[i : i + 2]
+        if in_string:
+            # GitHub escapes a quote inside a string literal as ''.
+            if pair == "''":
+                current.append(pair)
+                i += 2
+                continue
+            in_string = char != "'"
+        elif char == "'":
+            in_string = True
+        elif char == "(":
+            depth += 1
+        elif char == ")":
+            depth -= 1
+        elif depth == 0 and pair == "&&":
+            terms.append(" ".join("".join(current).split()))
+            current = []
+            i += 2
+            continue
+        elif depth == 0 and pair == "||":
+            has_top_level_or = True
+        current.append(char)
+        i += 1
+    terms.append(" ".join("".join(current).split()))
+    return terms, has_top_level_or
+
+
+def test_the_term_splitter_sees_only_top_level_operators() -> None:
+    assert _top_level_terms(f"${{{{ a && {CONDITION} }}}}") == (["a", CONDITION], False)
+    assert _top_level_terms(f"a || {CONDITION}")[1] is True
+    assert _top_level_terms(f"(a || b) && {CONDITION}") == (
+        ["(a || b)", CONDITION],
+        False,
+    )
+    assert _top_level_terms(f"!(a && {CONDITION})") == ([f"!(a && {CONDITION})"], False)
+    assert _top_level_terms("x == 'a || b' && y") == (["x == 'a || b'", "y"], False)
+
+
+def test_every_site_requires_the_condition() -> None:
+    # The condition must be a top-level `&&` term of an expression with no
+    # top-level `||`: only then does it veto the job or step on its own. A
+    # substring check would pass `... && inputs.publish || <condition>`,
+    # which publishes the template whenever the other terms hold.
     for workflow, job_name, step in SITES:
-        assert CONDITION in _site_if(workflow, job_name, step), (
-            f"{workflow}:{job_name}:{step} lost `{CONDITION}`"
+        terms, has_top_level_or = _top_level_terms(_site_if(workflow, job_name, step))
+        site = f"{workflow}:{job_name}:{step}"
+        assert not has_top_level_or, f"{site}: top-level `||` weakens `{CONDITION}`"
+        assert CONDITION in terms, (
+            f"{site}: `{CONDITION}` is not a required top-level `&&` term"
         )
 
 
