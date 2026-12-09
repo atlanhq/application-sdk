@@ -581,7 +581,7 @@ def _validate_workflow_input(raw_input: object, input_type: type[Input]) -> Inpu
     This does **not** loosen or bypass the typed contract. The payload is validated
     against exactly ``input_type`` — the same model the entry point declares — before
     any app code runs, and the fully typed, validated model is what every downstream
-    caller (preflight gate, ``_log_summary``, the entry point method) receives. The
+    caller (preflight gate, the entry point method) receives. The
     permissive annotation is confined to this generated wire boundary; there is no
     path by which a raw payload reaches app code, and app authors cannot opt into it.
 
@@ -759,24 +759,31 @@ def _correlation_id_for(run_id: str) -> str:
         return run_id
 
 
-def _log_input_summary(input_data: Input, context: AppContext) -> None:
-    """Log that the run has an input summary; never raises."""
+def _log_app_input(context: AppContext) -> None:
+    """Log that the run received its input, without the input itself.
+
+    No summary of the input is computed or attached: ``Input._log_summary``
+    judges field names only, so a value such as a URL carrying userinfo
+    would pass through unredacted to OTLP and the object-store log sink.
+    Every ``Input`` has public fields (``workflow_id``, ``app_name``, ...),
+    so the line is logged on every run.
+
+    Best-effort and never raises: it runs before ``_run``'s ``try/finally``,
+    so a logger failure escaping here would skip ``on_complete()``.
+    """
     try:
-        # The summary itself is not attached: ``_log_summary`` drops
-        # fields by name only, so a value such as a URL carrying
-        # userinfo would pass through unredacted to OTLP and the
-        # object-store log sink. It was never exported before either.
-        input_summary = input_data._log_summary()
-        if input_summary:
-            _safe_log(
-                "info",
-                "App input",
-                app_name=context.app_name,
-                run_id=str(context.run_id),
-                correlation_id=context.correlation_id,
-            )
+        _safe_log(
+            "info",
+            "App input",
+            app_name=context.app_name,
+            run_id=str(context.run_id),
+            correlation_id=context.correlation_id,
+        )
     except Exception:  # noqa: BLE001 — logged via _safe_log with exc_info=True; checker does not recognise _safe_log as a logger attribute call
-        _safe_log("warning", "Failed to log input summary", exc_info=True)
+        try:
+            _safe_log("warning", "Failed to log app input", exc_info=True)
+        except Exception:  # noqa: BLE001, S110 — the logger itself is failing; nothing left to report to, and this must not escape before _run's try/finally
+            pass
 
 
 def _log_run_failure(e: Exception, context: AppContext) -> None:
@@ -906,7 +913,7 @@ def _make_run(
         #
         # Placement is deliberate — this MUST stay above the setup and the outer
         # try/except below, for two reasons:
-        #   1. Downstream code (the preflight gate, _log_summary, the entry method)
+        #   1. Downstream code (the preflight gate, the entry method)
         #      requires a validated typed model; it must never see the raw dict the
         #      Any-annotated argument decodes to.
         #   2. It preserves pre-PR behavior: previously a bad payload failed during
@@ -946,7 +953,7 @@ def _make_run(
             run_id=str(run_id),
             correlation_id=context.correlation_id,
         )
-        _log_input_summary(validated, context)
+        _log_app_input(context)
 
         try:
             await _run_preflight_gate(
