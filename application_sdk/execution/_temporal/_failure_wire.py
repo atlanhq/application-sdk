@@ -1,27 +1,31 @@
 """Translate a typed failure into the ``ApplicationError`` an activity raises.
 
 A leaf of ``execution._temporal``: it imports nothing from ``application_sdk.app``,
-so the activity wrapper (``activities``) and the preflight gate
-(``preflight_gate``) can share it without the gate reaching the app package.
+so the activity wrapper (``activities``), the preflight gate
+(``preflight_gate``) and the SDR handler activities (``sdr``) can share it
+without the gate reaching the app package.
 """
 
 from __future__ import annotations
 
+import concurrent.futures
+import functools
+from collections.abc import Awaitable, Callable
 from types import TracebackType
-from typing import TYPE_CHECKING, Any
+from typing import Any, ParamSpec, TypeVar
 
 from temporalio.exceptions import FailureError
 
-from application_sdk.errors.base import redact_and_cap
+from application_sdk.errors.base import AppError, redact_and_cap
 from application_sdk.execution.errors import ApplicationError
 from application_sdk.observability.logger_adaptor import get_logger
-
-if TYPE_CHECKING:
-    from application_sdk.errors.base import AppError
 
 __all__: list[str] = []
 
 logger = get_logger(__name__)
+
+_P = ParamSpec("_P")
+_R = TypeVar("_R")
 
 # Temporal's failure serializer (_error_to_failure) recurses into __cause__ /
 # __context__ chains without a depth bound.  A deep or cyclic chain hits
@@ -233,3 +237,55 @@ def _to_application_error(e: AppError) -> ApplicationError:
         type=type(e).__name__,
         non_retryable=not e.effective_retryable,
     )
+
+
+def _translate_activity_failures(
+    fn: Callable[_P, Awaitable[_R]],
+) -> Callable[_P, Awaitable[_R]]:
+    """Fail an activity with the same redacted ``ApplicationError`` the ``@task`` wrapper raises.
+
+    For an activity body that is not a ``@task`` — the SDR handler activities —
+    and so does not pass through the ``@task`` wrapper's translation. Without
+    this, temporalio encodes whatever escapes the body itself: a typed
+    :class:`AppError` reaches history with no ``FailureDetails`` envelope, its
+    message and every cause's message verbatim, and as retryable whatever the
+    error's own ``effective_retryable`` says.
+
+    - An :class:`AppError` becomes :func:`_to_application_error` — its class
+      name as the wire ``type``, the ``FailureDetails`` envelope as
+      ``details[0]``, ``non_retryable=not e.effective_retryable`` and a
+      redacted, capped message.
+    - A Temporal-native ``FailureError`` (an ``ApplicationError`` already
+      translated, or Temporal's own ``CancelledError``) and a
+      ``BrokenExecutor`` pass through unchanged, as in the ``@task`` wrapper.
+    - Any other exception keeps the shape Temporal's default converter would
+      record (class name as the wire ``type``, retryable, its own traceback)
+      with the message redacted and capped by
+      :func:`_untyped_to_application_error`.
+
+    Every translated failure is raised ``from`` a :func:`_redacted_cause_chain`,
+    so no cause one level down reaches history unredacted either.
+    ``BaseException`` that is not an ``Exception`` (``asyncio.CancelledError``)
+    is not caught.
+
+    ``functools.wraps`` keeps the body's signature and annotations visible
+    (through ``__wrapped__``) to ``activity.defn``, which reads them to decode
+    the activity's input, so apply this beneath ``@activity.defn``.
+    """
+
+    @functools.wraps(fn)
+    async def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
+        try:
+            return await fn(*args, **kwargs)
+        # conformance: ignore[E004] exception translator: every branch re-raises; nothing is swallowed
+        except Exception as e:
+            if isinstance(e, AppError):
+                raise _to_application_error(e) from _redacted_cause_chain(e)
+            if isinstance(e, (FailureError, concurrent.futures.BrokenExecutor)):
+                raise
+            cause = e.__cause__
+            raise _untyped_to_application_error(e, non_retryable=False).with_traceback(
+                e.__traceback__
+            ) from (_redacted_cause_chain(cause) if cause is not None else None)
+
+    return wrapper
