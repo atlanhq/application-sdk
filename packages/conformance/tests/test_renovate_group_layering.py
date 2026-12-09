@@ -216,3 +216,9 @@ def test_toolkit_major_rule_spares_other_regex_managed_deps(repo_json: dict) -> 
 def test_unknown_match_condition_fails_loudly() -> None:
     with pytest.raises(AssertionError, match="matchFileNames"):
         _matches({"matchFileNames": ["x"]}, SDK, "minor")
+
+
+def test_unsupported_current_version_range_fails_loudly() -> None:
+    rule = {"matchDepNames": ["app-contract-toolkit"], "matchCurrentVersion": "^1.0.0"}
+    with pytest.raises(AssertionError, match="matchCurrentVersion"):
+        _matches(rule, TOOLKIT, "major")
