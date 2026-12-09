@@ -84,6 +84,15 @@ facts {
     props["advanced-config-strategy"]["type"] == "string"
   }
 
+  // The converter re-renders the element from its properties; an unset optional
+  // property must stay omitted, as it is without hideWhen, not become `null`.
+  ["hideWhen on a field with unset optional properties renders no null"] {
+    let (text = render(withField(new App.TextInput { title = "Field"; required = null; hideWhen { jdbc } }))["app/generated/hide-check.json"])
+    let (field = parser.parse(text)["config"]["properties"]["field"])
+      !text.contains("null")
+      && field.keys.toList() == List("type", "conditions", "ui")
+  }
+
   ["a valid hideWhen generates"] {
     render(withField(radioWith(new Listing { jdbc }))).containsKey("app/generated/hide-check.json")
   }
