@@ -1,0 +1,86 @@
+/// Auth-type-aliases example: reproducing a legacy credential form whose auth
+/// panes carry `required: false` and whose `anyOf` still accepts auth types the
+/// radio no longer offers.
+///
+/// - `AuthOption.nestedRequired = false` renders `required: false` on that
+///   option's nested pane, right after `type`. Shown on the primary config's
+///   `basic` option (its `token` option is left unset, so its pane has no
+///   `required`) and on the additional config's single `api` option.
+/// - `CredentialConfig.authTypeAliases` adds one `config.anyOf` branch per
+///   legacy auth type: `token` and `pat` credentials saved before the form
+///   folded them into `api` still validate, and require the `api` pane plus
+///   its `anyOfRequiredFields`. The radio still offers only `api`.
+///
+/// Generated layout:
+///   app/generated/atlan-connectors-auth-type-aliases.json         ← primary
+///   app/generated/atlan-connectors-auth-type-aliases-legacy.json  ← additional, with aliases
+///   app/generated/{auth-type-aliases.json,manifest.json,_input.py,...}
+amends "../../src/App.pkl"
+
+import "../../src/Connectors.pkl"
+
+name = "auth-type-aliases"
+displayName = "Auth Type Aliases Example"
+icon = "https://assets.atlan.com/assets/trino.svg"
+connector = Connectors.TRINO
+
+credentialCommonFields {
+  new FieldSpec { name = "host"; displayName = "Host"; placeholder = "db.example.com"; width = 8 }
+}
+
+credentialAuthOptions {
+  ["basic"] = new AuthOption {
+    label = "Basic"
+    nestedRequired = false
+    fields {
+      new FieldSpec { name = "username"; displayName = "Username"; width = 4 }
+      new FieldSpec { name = "password"; displayName = "Password"; sensitive = true; width = 4 }
+    }
+  }
+  ["token"] = new AuthOption {
+    label = "Token"
+    fields {
+      new FieldSpec { name = "password"; displayName = "Token"; sensitive = true; width = 8 }
+    }
+  }
+}
+
+additionalCredentialConfigs {
+  new CredentialConfig {
+    name = "atlan-connectors-auth-type-aliases-legacy"
+    identityProperties = false
+    commonFields {
+      new FieldSpec { name = "host"; displayName = "Host"; placeholder = "api.example.com"; width = 8 }
+    }
+    authOptions {
+      ["api"] = new AuthOption {
+        label = "API"
+        nestedRequired = false
+        anyOfRequiredFields { "host" }
+        fields {
+          new FieldSpec { name = "password"; displayName = "API token"; sensitive = true; width = 8 }
+        }
+      }
+    }
+    // Saved credentials of these legacy types fill the `api` pane.
+    authTypeAliases {
+      ["token"] = "api"
+      ["pat"] = "api"
+    }
+  }
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Credential"] {
+      inputs {
+        ["credential-guid"] = new CredentialInput {
+          credType = "atlan-connectors-auth-type-aliases"
+        }
+        ["legacy-credential-guid"] = new CredentialInput {
+          credType = "atlan-connectors-auth-type-aliases-legacy"
+        }
+      }
+    }
+  }
+}
