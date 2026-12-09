@@ -142,6 +142,38 @@ def _redacted_cause_chain(exc: BaseException) -> BaseException:
     return head
 
 
+def _untyped_to_application_error(
+    e: BaseException, *, non_retryable: bool
+) -> ApplicationError:
+    """Translate an exception that is not an :class:`AppError` into an ``ApplicationError``.
+
+    The shape Temporal's default failure converter would record for ``e`` — its
+    class name as the wire ``type`` — with the message redacted and capped by
+    :func:`redact_and_cap`, because that converter writes ``str(e)`` to
+    workflow history verbatim, and a driver error can quote its connection
+    string. A broken ``__str__`` yields a placeholder rather than a secondary
+    error that would replace the real one.
+
+    Args:
+        e: The exception to translate. Not mutated.
+        non_retryable: Whether the failure should stop Temporal's retries.
+
+    Returns:
+        The ``ApplicationError`` to raise. As with :func:`_to_application_error`,
+        callers raise it ``from`` a :func:`_redacted_cause_chain`, never ``from``
+        the original exception.
+    """
+    try:
+        text = str(e)
+    except Exception:  # noqa: BLE001 — a broken __str__ must not replace the real failure
+        text = f"<unprintable {type(e).__name__}>"
+    return ApplicationError(
+        redact_and_cap(text),
+        type=type(e).__name__,
+        non_retryable=non_retryable,
+    )
+
+
 def _to_application_error(e: AppError) -> ApplicationError:
     """Translate a typed :class:`AppError` into the ``ApplicationError`` we raise.
 

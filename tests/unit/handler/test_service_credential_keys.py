@@ -167,6 +167,7 @@ def _start_input(body: dict[str, Any], generated: Path) -> _FlatStartInput:
             generated,
             app_class=_FlatApp,
             temporal_host="temporal:7233",
+            serve_workflow_start=True,
         )
         response = client.post("/workflows/v1/start", json=body)
     assert response.status_code == 200, response.text

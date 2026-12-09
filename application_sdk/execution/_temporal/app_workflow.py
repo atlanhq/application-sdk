@@ -65,6 +65,11 @@ from application_sdk.contracts.types import FileReference, StoreTarget
 from application_sdk.errors.base import AppError as _NewAppError
 from application_sdk.errors.leaves import WORKER_EVICTED_TYPE
 from application_sdk.errors.leaves import InvalidInputError as _InvalidInputError
+from application_sdk.execution._temporal._failure_wire import (
+    _redacted_cause_chain,
+    _to_application_error,
+    _untyped_to_application_error,
+)
 from application_sdk.execution._temporal.activities import TaskContext
 from application_sdk.execution._temporal.eviction_retry import (
     execute_activity_with_eviction_retry,
@@ -806,18 +811,22 @@ def _log_run_failure(e: Exception, context: AppContext) -> None:
 
 
 def _as_application_error(e: Exception) -> ApplicationError:
-    """The ``ApplicationError`` a failure that is not already a Temporal one fails the run with."""
+    """The ``ApplicationError`` a failure that is not already a Temporal one fails the run with.
+
+    The message lands in workflow history and the Temporal UI, so it gets the
+    activity boundary's treatment: an ``AppError`` goes through the same
+    ``_to_application_error`` the activity wrapper uses (redacted and capped
+    message, guarded ``to_failure_details()``, severed cause chain), and any
+    other exception goes through ``_untyped_to_application_error``, which keeps
+    its class name as the wire ``type`` and redacts and caps its message. The caller raises the result ``from
+    _redacted_cause_chain(e)``, never ``from e``, so no cause link carries the
+    original text either. All of it is deterministic string work, so it is safe
+    in the workflow sandbox.
+    """
     if isinstance(e, _NewAppError):
-        return ApplicationError(
-            str(e),
-            e.to_failure_details(),
-            type=type(e).__name__,
-            non_retryable=not e.effective_retryable,
-        )
-    return ApplicationError(
-        str(e),
-        type=type(e).__name__,
-        non_retryable=not isinstance(e, RetryableError),
+        return _to_application_error(e)
+    return _untyped_to_application_error(
+        e, non_retryable=not isinstance(e, RetryableError)
     )
 
 
@@ -968,9 +977,13 @@ def _make_run(
                 raise
             _log_run_failure(e, context)
             lifted = _lift_non_retryable_activity_failure(e)
-            if lifted is None and isinstance(e, FailureError):
+            if lifted is not None:
+                # Both sides are already Temporal failures, whose text the
+                # activity boundary redacted before it reached history.
+                raise lifted from e
+            if isinstance(e, FailureError):
                 raise
-            raise (lifted or _as_application_error(e)) from e
+            raise _as_application_error(e) from _redacted_cause_chain(e)
 
         finally:
             await _complete_run(app_instance, context, start_time)

@@ -34,7 +34,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 157 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
-| `application_sdk.preflight` | _(no description)_ | 23 |
+| `application_sdk.preflight` | _(no description)_ | 37 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
@@ -7263,7 +7263,7 @@ HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service
 #### `register_workflow_routes`
 
 - **Import:** `from application_sdk.handler.workflow_routes import register_workflow_routes`
-- **Signature:** `register_workflow_routes(app: FastAPI, source: WorkflowRoutesSource) -> None`
+- **Signature:** `register_workflow_routes(app: FastAPI, source: WorkflowRoutesSource, *, include_start: bool = True) -> None`
 - **Summary:** Register the workflow lifecycle routes (start, stop, result, status) on *app*.
 - **Defined in:** `application_sdk/handler/workflow_routes.py`
 
@@ -9519,6 +9519,13 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Summary:** The gate's behaviour on a failure in one category, in every posture.
 - **Defined in:** `application_sdk/preflight/policy.py`
 
+#### `CredentialsFailed`
+
+- **Import:** `from application_sdk.preflight.runner import CredentialsFailed`
+- **Signature:** `class CredentialsFailed(exc: Exception, deadline_reached: bool) -> None`
+- **Summary:** Credential resolution raised before the handler was called.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
 #### `GateAction`
 
 - **Import:** `from application_sdk.preflight.policy import GateAction`
@@ -9561,12 +9568,75 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Summary:** What the gate found, and the category of the failure it is attributed to.
 - **Defined in:** `application_sdk/preflight/policy.py`
 
+#### `HandlerRaised`
+
+- **Import:** `from application_sdk.preflight.runner import HandlerRaised`
+- **Signature:** `class HandlerRaised(exc: Exception, handler_budget: int) -> None`
+- **Summary:** The handler raised, or returned something that is not a verdict.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `InProcessPreflightTransport`
+
+- **Import:** `from application_sdk.preflight.transport import InProcessPreflightTransport`
+- **Signature:** `class InProcessPreflightTransport(handler: Handler) -> None`
+- **Summary:** The default transport: call a ``Handler`` instance in this process.
+- **Defined in:** `application_sdk/preflight/transport.py`
+
+#### `OutsideTiers`
+
+- **Import:** `from application_sdk.preflight.runner import OutsideTiers`
+- **Signature:** `class OutsideTiers(names: list[str], exc: InternalError, output: PreflightOutput, handler_budget: int) -> None`
+- **Summary:** The handler returned rows outside the requested tiers.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `PlatformCheck`
+
+- **Import:** `from application_sdk.preflight.runner import PlatformCheck`
+- **Signature:** `class PlatformCheck`
+- **Summary:** A check the platform adds to the handler's verdict, as rows of its own.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
 #### `Posture`
 
 - **Import:** `from application_sdk.preflight.policy import Posture`
 - **Signature:** `class Posture(gate_mode: PreflightGateMode = PreflightGateMode.SOFT, ...)`
 - **Summary:** The app's declared preflight posture: every per-app preflight setting.
 - **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `PreflightTransport`
+
+- **Import:** `from application_sdk.preflight.transport import PreflightTransport`
+- **Signature:** `class PreflightTransport`
+- **Summary:** How a preflight surface calls an app's preflight handler.
+- **Defined in:** `application_sdk/preflight/transport.py`
+
+#### `RunBudget`
+
+- **Import:** `from application_sdk.preflight.runner import RunBudget`
+- **Signature:** `class RunBudget(seconds: float, started: float, clock: Callable[[], float] = time.monotonic) -> None`
+- **Summary:** The run's whole budget, and the clock it is measured on.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `SurfaceStep`
+
+- **Import:** `from application_sdk.preflight.runner import SurfaceStep`
+- **Signature:** `class SurfaceStep`
+- **Summary:** A step one surface runs before the handler, in the run's budget.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `TimedOut`
+
+- **Import:** `from application_sdk.preflight.runner import TimedOut`
+- **Signature:** `class TimedOut(exc: AppTimeoutError, handler_budget: int) -> None`
+- **Summary:** The handler did not answer within its budget; the call was abandoned.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `Verdict`
+
+- **Import:** `from application_sdk.preflight.runner import Verdict`
+- **Signature:** `class Verdict(output: PreflightOutput, handler_budget: int, platform_failed: bool = False) -> None`
+- **Summary:** The handler answered with a typed verdict about the requested tiers.
+- **Defined in:** `application_sdk/preflight/runner.py`
 
 #### `VerdictKind`
 
@@ -9611,6 +9681,20 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Summary:** The preflight gate's category policy: which failures block a run, as data.
 - **Defined in:** `application_sdk/preflight/policy.py`
 
+#### `redact_rows`
+
+- **Import:** `from application_sdk.preflight.runner import redact_rows`
+- **Signature:** `redact_rows(result: PreflightOutput, credentials: Sequence[HandlerCredential] = ()) -> PreflightOutput`
+- **Summary:** Redact the handler-authored text on *result*, in place, and return it.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `run_preflight`
+
+- **Import:** `from application_sdk.preflight.runner import run_preflight`
+- **Signature:** `run_preflight(transport: PreflightTransport, *, ...)`
+- **Summary:** Run the handler's preflight checks once, in *budget*, and report what happened.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
 ### Constants and Enums
 
 #### `ATTRIBUTION_RANKS`
@@ -9648,12 +9732,26 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/preflight/policy.py`
 
+#### `MIN_HANDLER_SECONDS`
+
+- **Import:** `from application_sdk.preflight.runner import MIN_HANDLER_SECONDS`
+- **Signature:** `MIN_HANDLER_SECONDS`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/runner.py`
+
 #### `NEVER_BLOCKING`
 
 - **Import:** `from application_sdk.preflight.policy import NEVER_BLOCKING`
 - **Signature:** `NEVER_BLOCKING: frozenset[FailureCategory]`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `PreflightRun`
+
+- **Import:** `from application_sdk.preflight.runner import PreflightRun`
+- **Signature:** `PreflightRun`
+- **Summary:** What one run found. The surface decides what each means for its caller.
+- **Defined in:** `application_sdk/preflight/runner.py`
 
 #### `RETRIED`
 

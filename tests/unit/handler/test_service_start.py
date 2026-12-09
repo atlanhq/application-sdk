@@ -201,9 +201,21 @@ class TestMetadataEndpoint:
 class TestStartWorkflowEndpoint:
     """Tests for POST /workflows/v1/start."""
 
+    def test_a_default_service_does_not_serve_start(self) -> None:
+        """FND-6203: without the opt-in, /start is not registered at all (404)."""
+        client = _make_client()
+        assert client.post("/workflows/v1/start", json={"name": "t"}).status_code == 404
+        # The rest of the workflow lifecycle stays served.
+        assert client.get("/workflows/v1/status/wf/run").status_code == 503
+
+    def test_the_opt_in_serves_start(self) -> None:
+        """FND-6203: ``serve_workflow_start=True`` (combined mode) registers /start."""
+        client = _make_client(serve_workflow_start=True)
+        assert client.post("/workflows/v1/start", json={"name": "t"}).status_code != 404
+
     def test_start_workflow_without_temporal_config_returns_503(self) -> None:
         # Service created without app_class → not configured
-        client = _make_client()
+        client = _make_client(serve_workflow_start=True)
         response = client.post(
             "/workflows/v1/start",
             json={"name": "test"},
@@ -230,6 +242,7 @@ class TestStartWorkflowEndpoint:
         handler = _TestHandler()
         app = create_app_handler_service(
             handler,
+            serve_workflow_start=True,
             app_name="start-test",
             app_class=_StartApp,
             temporal_host="",  # empty → not configured
@@ -264,6 +277,7 @@ class TestErrorInfoDisclosure:
         temporal.start_workflow = AsyncMock(side_effect=TypeError(leaked))
         svc = create_app_handler_service(
             _TestHandler(),
+            serve_workflow_start=True,
             app_name="type-error-test",
             app_class=_TypeErrorApp,
             temporal_host="temporal:7233",
@@ -305,6 +319,7 @@ class TestStartWorkflowRouting:
         handler = _TestHandler()
         svc = create_app_handler_service(
             handler,
+            serve_workflow_start=True,
             app_name="routing-test",
             app_class=app_cls,
             temporal_host="temporal:7233",
@@ -412,6 +427,7 @@ class TestStartWorkflowRouting:
 
         svc = create_app_handler_service(
             _TestHandler(),
+            serve_workflow_start=True,
             app_name="routing-test",
             app_class=_AliasApp,
             temporal_host="temporal:7233",
@@ -451,6 +467,7 @@ class TestStartWorkflowRouting:
 
         svc = create_app_handler_service(
             _TestHandler(),
+            serve_workflow_start=True,
             app_name="routing-test",
             app_class=_AliasedExtractApp,
             temporal_host="temporal:7233",
@@ -490,6 +507,7 @@ class TestStartWorkflowRouting:
         handler = _TestHandler()
         svc = create_app_handler_service(
             handler,
+            serve_workflow_start=True,
             app_name="precedence-test",
             app_class=_PrecedenceApp,
             temporal_host="temporal:7233",
@@ -551,6 +569,7 @@ class TestStartWorkflowRouting:
 
         svc = create_app_handler_service(
             _TestHandler(),
+            serve_workflow_start=True,
             app_name="routing-test",
             app_class=_QueryStrictApp,
             temporal_host="temporal:7233",
@@ -671,6 +690,7 @@ class TestStartWorkflowInvocability:
         handler = _TestHandler()
         svc = create_app_handler_service(
             handler,
+            serve_workflow_start=True,
             app_name="inv-test",
             app_class=app_cls,
             temporal_host="temporal:7233",
@@ -1196,6 +1216,7 @@ class TestStartWorkflowExtras:
 
         svc = create_app_handler_service(
             _TestHandler(),
+            serve_workflow_start=True,
             app_name="start-extras",
             app_class=app_cls,
             temporal_host="temporal:7233",
@@ -1351,6 +1372,7 @@ class TestStartWorkflowExecutionTimeout:
 
         svc = create_app_handler_service(
             _TestHandler(),
+            serve_workflow_start=True,
             app_name="timeout-test",
             app_class=app_cls,
             temporal_host="temporal:7233",

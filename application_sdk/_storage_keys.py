@@ -26,7 +26,9 @@ from application_sdk.errors.leaves import InvalidInputValueError
 __all__ = [
     "has_unsafe_segment",
     "normalize_key",
+    "require_non_root_key",
     "require_safe_relative_key",
+    "StorageRootKeyError",
     "UnsafeRelativeKeyError",
 ]
 
@@ -48,6 +50,28 @@ class UnsafeRelativeKeyError(InvalidInputValueError):
     code: ClassVar[str] = "INVALID_INPUT_UNSAFE_RELATIVE_KEY"
     message: str = (
         "Invalid key: it must be non-empty, with no '.' or '..' segment and no NUL"
+    )
+
+
+@dataclass(kw_only=True)
+class StorageRootKeyError(InvalidInputValueError):
+    """A caller-supplied key or prefix names the root of the store.
+
+    An empty key, ``"/"``, or the staging root itself (``./local/tmp``)
+    all normalise to ``""``. Used as a prefix, that is every object in the
+    bucket — every app's data — so a list, download or delete on it acts on
+    the whole store. Raised by :func:`require_non_root_key`, the one guard
+    every storage call that takes a caller-supplied key or prefix shares.
+
+    Still a ``ValueError``, so a pydantic validator that calls the guard
+    reports it as a validation error. The rejected value is never put in the
+    message: it is caller input.
+    """
+
+    code: ClassVar[str] = "INVALID_INPUT_STORAGE_ROOT_KEY"
+    message: str = (
+        "Invalid key: it is empty or names the store root, so the call would "
+        "act on every object in the store"
     )
 
 
@@ -144,4 +168,32 @@ def require_safe_relative_key(value: str, *, field: str) -> str:
     key = normalize_key(value)
     if not key or "\x00" in value or has_unsafe_segment(key):
         raise UnsafeRelativeKeyError(field=field)
+    return key
+
+
+def require_non_root_key(value: str | None, *, field: str) -> str:
+    """Return *value* as a normalised store key, or refuse the store root.
+
+    The shared root-key guard: every storage call that lists, downloads or
+    deletes under a caller-supplied key or prefix runs it before touching the
+    store. ``None``, ``""``, ``"/"``, ``"./local/tmp"`` and ``"./local/tmp/"``
+    all normalise (:func:`normalize_key`) to ``""``, which as a prefix lists
+    the whole bucket. Only the root is refused here; dot segments are
+    :func:`require_safe_relative_key`'s concern.
+
+    Args:
+        value: The caller-supplied key or prefix, or ``None`` when none was
+            given.
+        field: The input field it came from, carried on the error.
+
+    Returns:
+        The normalised key, never empty.
+
+    Raises:
+        StorageRootKeyError: *value* is ``None`` or normalises to ``""``. The
+            value is never put in the error.
+    """
+    key = normalize_key(value or "")
+    if not key:
+        raise StorageRootKeyError(field=field)
     return key
