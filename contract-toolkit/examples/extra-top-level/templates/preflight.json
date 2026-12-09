@@ -1,0 +1,12 @@
+{
+  "databaseCheck": {
+    "curls": [],
+    "IsV2": true,
+    "responseTemplate": ""
+  },
+  "permissionsCheck": {
+    "curls": [],
+    "IsV2": true,
+    "responseTemplate": ""
+  }
+}

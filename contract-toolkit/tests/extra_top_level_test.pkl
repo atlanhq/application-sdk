@@ -1,0 +1,145 @@
+// `credentialExtraTopLevel`, `CredentialConfig.extraTopLevel` and
+// `workflowConfigExtraTopLevel`: free-form top-level keys on the credential and
+// workflow configs, for keys the platform reads but the toolkit does not model.
+// They are written after `config` in declaration order, may not replace a key the
+// toolkit renders, and may not be declared where they would be dropped.
+
+amends "pkl:test"
+
+import "pkl:json"
+
+import "../examples/extra-top-level/app.pkl" as example
+import "../examples/minimal/app.pkl" as minimalApp
+import "../examples/full/app.pkl" as fullApp
+import "../examples/bundle/app.pkl" as bundleApp
+import "../examples/bundle/crawler.pkl" as bundleCrawler
+import "../src/App.pkl" as App
+
+local function parsed(m: Module, path: String): Mapping =
+  (new json.Parser { useMapping = true }.parse(m.output.files[path].text) as Mapping)
+
+local credPath = "app/generated/atlan-connectors-extra-top-level.json"
+local exportPath = "app/generated/atlan-connectors-extra-top-level-export.json"
+local wfPath = "app/generated/extra-top-level.json"
+
+local cred = parsed(example, credPath)
+local exportCred = parsed(example, exportPath)
+local wf = parsed(example, wfPath)
+
+/// Force every output file's text, the way `pkl eval -m` does.
+local function err(m: Module): String =
+  module.catch(() -> m.output.files.toMap().mapValues((_, f) -> f.text))
+
+local function renders(m: Module): Boolean =
+  m.output.files.toMap().mapValues((_, f) -> f.text).length > 0
+
+// The example minus every extra key: the baseline the extras are appended to.
+local plain = (example) {
+  credentialExtraTopLevel = new Mapping {}
+  workflowConfigExtraTopLevel = new Mapping {}
+  additionalCredentialConfigs {
+    [0] { extraTopLevel = new Mapping {} }
+  }
+}
+
+facts {
+  ["Credential extra keys follow `config`, in declaration order"] {
+    cred.keys.toList() == List("icon", "helpdeskLink", "logo", "connector", "defaultConnectorType", "config",
+      "TestAuthV2", "jdbcCredentialTemplate", "restCredentialTemplate", "sageTemplate")
+    cred["TestAuthV2"] == "true"
+    cred["restCredentialTemplate"] == "{}"
+  }
+
+  ["A text template is the file's exact text; a parsed JSON template keeps its key order"] {
+    cred["jdbcCredentialTemplate"] == read("../examples/extra-top-level/templates/jdbc.j2").text
+    cred["sageTemplate"].keys.toList() == List("databaseCheck", "permissionsCheck")
+    cred["sageTemplate"]["databaseCheck"]["IsV2"] == true
+    cred["sageTemplate"]["databaseCheck"]["curls"].isEmpty
+  }
+
+  ["Workflow config extra keys follow `config`, in declaration order"] {
+    wf.keys.toList() == List("id", "name", "logo", "config", "tables", "routines")
+    wf["tables"] == "10"
+  }
+
+  ["An additional credential config takes its own extraTopLevel"] {
+    exportCred.keys.toList().takeLast(2) == List("config", "restCredentialTemplate")
+  }
+
+  ["The extras only append: everything else is byte-identical to the contract without them"] {
+    example.output.files[credPath].text.startsWith(
+      plain.output.files[credPath].text.dropLast("\n}\n".length))
+    example.output.files[wfPath].text.startsWith(plain.output.files[wfPath].text.dropLast("\n}\n".length))
+    example.output.files["app/generated/manifest.json"].text == plain.output.files["app/generated/manifest.json"].text
+    example.output.files["app/generated/_input.py"].text == plain.output.files["app/generated/_input.py"].text
+    parsed(plain, credPath).keys.toList().last == "config"
+  }
+
+  ["A JDBC credentialUrlGroup form gets the extra keys too"] {
+    let (f = (fullApp) { credentialExtraTopLevel { ["TestAuthV2"] = "true" } })
+      let (c = parsed(f, "app/generated/atlan-connectors-full-featured.json"))
+        c.keys.toList().takeLast(2) == List("config", "TestAuthV2")
+          && c["config"]["properties"].containsKey("jdbcUrl")
+  }
+
+  ["Control: the example and the contract without extras both generate"] {
+    renders(example)
+    renders(plain)
+  }
+
+  ["Refused: a credential key the toolkit renders, naming the typed property"] {
+    err((example) { credentialExtraTopLevel { ["defaultConnectorType"] = "jdbc" } })
+      .contains("credentialExtraTopLevel sets \"defaultConnectorType\", which the toolkit renders itself. Set the typed property instead: \"defaultConnectorType\" -> `credentialConnectorType`")
+    err((example) { credentialExtraTopLevel { ["config"] = new Mapping {} } })
+      .contains("\"config\" -> `credentialAuthOptions / credentialCommonFields / credentialSharedExtraFields`")
+    err((example) { credentialExtraTopLevel { ["icon"] = "x" } }).contains("\"icon\" -> `icon`")
+  }
+
+  ["Refused: an additional config key the toolkit renders, even with wrapper = false"] {
+    err((example) { additionalCredentialConfigs { [0] { extraTopLevel { ["connector"] = "x" } } } })
+      .contains("additionalCredentialConfigs extraTopLevel sets key(s) the toolkit renders itself: atlan-connectors-extra-top-level-export: \"connector\" (set `connector`)")
+    err((example) { additionalCredentialConfigs { [0] { wrapper = false; extraTopLevel { ["defaultConnectorType"] = "x" } } } })
+      .contains("atlan-connectors-extra-top-level-export: \"defaultConnectorType\" (set `wrapper = true` and `connectorType`)")
+  }
+
+  ["Refused: a workflow config key the toolkit renders, naming the typed property"] {
+    err((example) { workflowConfigExtraTopLevel { ["id"] = "other" } })
+      .contains("workflowConfigExtraTopLevel sets \"id\", which the toolkit renders itself. Set the typed property instead: \"id\" -> `workflowConfigName`")
+    err((example) { workflowConfigExtraTopLevel { ["config"] = new Mapping {} } }).contains("\"config\" -> `uiConfig`")
+  }
+
+  ["Refused: credential keys on a contract that emits no primary credential config"] {
+    err((minimalApp) { credentialExtraTopLevel { ["TestAuthV2"] = "true" } })
+      .contains("credentialExtraTopLevel is set, but this contract emits no primary credential config")
+    err((example) { hasCredentialConfig = false })
+      .contains("credentialExtraTopLevel is set, but this contract emits no primary credential config")
+  }
+
+  ["Refused: workflow keys on a contract with no uiConfig"] {
+    err((example) { uiConfig = null; credentialExtraTopLevel = new Mapping {}; additionalCredentialConfigs = new Listing {} })
+      .contains("workflowConfigExtraTopLevel is set, but this contract has no uiConfig")
+  }
+
+  ["Refused: either mapping on a multi-entrypoint bundle root"] {
+    err((bundleApp) { workflowConfigExtraTopLevel { ["tables"] = "10" } })
+      .contains("are declared on a multi-entrypoint bundle root")
+    err((bundleApp) { credentialExtraTopLevel { ["TestAuthV2"] = "true" } })
+      .contains("are declared on a multi-entrypoint bundle root")
+    renders(bundleApp)
+  }
+
+  ["In a bundle, an entrypoint's keys reach the hoisted credential config and its own workflow config"] {
+    let (b = (bundleApp) {
+      entrypoints {
+        [0] {
+          contract = (bundleCrawler) {
+            credentialExtraTopLevel { ["TestAuthV2"] = "true" }
+            workflowConfigExtraTopLevel { ["tables"] = "10" }
+          }
+        }
+      }
+    })
+      parsed(b, "app/generated/atlan-connectors-bundle.json")["TestAuthV2"] == "true"
+      && parsed(b, "app/generated/crawler/crawler.json")["tables"] == "10"
+  }
+}

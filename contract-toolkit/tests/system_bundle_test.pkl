@@ -54,6 +54,7 @@ facts {
   ["System bundle renders one caller node per entrypoint under contract/generated/<ep>/"] {
     files.keys == Set(
       "atlan.yaml", "app.yaml",
+      "app/generated/__init__.py",
       "app/generated/usage_analysis/_input.py",
       "app/generated/usage_analysis/__init__.py",
       "app/generated/usage_analysis/_e2e_base.py",
@@ -149,6 +150,7 @@ facts {
   ["Non-system bundle output is unchanged"] {
     bundleApp.output.files.keys == Set(
       "atlan.yaml", "app.yaml",
+      "app/generated/__init__.py",
       "app/generated/atlan-connectors-bundle.json",
       "app/generated/crawler/crawler.json",
       "app/generated/crawler/manifest.json",
