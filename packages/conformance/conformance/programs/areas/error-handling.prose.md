@@ -456,14 +456,18 @@ outcome mirroring the error-handling shape in the reference app named by
 
 - **E009 ExceptBlockOnlyAssigns** — the `except` block only assigns a variable
   (a flag, a default) and logs nothing, so the failure sets state invisibly.
-  **Preflight typed-result exception:** when the handler records the failure in
-  a typed `PreflightCheck`/result that is returned or staged for return, keep
+  **Preflight typed-result exception:** inside F005's preflight scope (a
+  `preflight_check` override and the helpers it reaches), when the handler
+  records the failure in a typed `PreflightCheck`/result that is returned or
+  staged for return, keep
   that result and the fallback that produces it.  Log sanitized diagnostics at
   DEBUG (`sanitize_cause_repr(exc)` or `safe_traceback(exc)`) before the
   assignment; do not add a WARNING/ERROR or `exc_info=True`.  The check carries
   the customer-facing failure, a warning duplicates the gate's outcome, and a
   traceback can expose credential-bearing frame locals.  This DEBUG log is the
-  trace E009 requires; it does not replace the fallback.
+  trace E009 requires; it does not replace the fallback.  Outside that scope a
+  DEBUG line does not clear E004 under a broad `except Exception`: narrow the
+  catch, or use the WARNING form below.
 
   Outside that preflight case, add
   `logger.warning("<what failed>: %s", exc, exc_info=True)` before the

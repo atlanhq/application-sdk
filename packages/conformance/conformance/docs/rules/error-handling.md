@@ -569,12 +569,14 @@ no logging.  Outside preflight, log before the assignment: use `logger.warning(.
 exc_info=True)` when the exception can be logged without exposing secrets, or a
 recognized sanitizer at WARNING on a credential path.
 
-Preflight exception: when a handler records the failure in a typed
+Preflight exception: inside F005's preflight scope (a `preflight_check` override and the
+helpers it reaches), when the handler records the failure in a typed
 `PreflightCheck`/result that is returned or staged for return, keep that result and the
 fallback that produces it.  Log sanitized diagnostics at DEBUG
 (`sanitize_cause_repr(exc)` or `safe_traceback(exc)`) before the assignment, not at
 WARNING/ERROR or with `exc_info=True`: the check carries the customer-facing failure,
-and the traceback may expose credentials.
+and the traceback may expose credentials.  Outside that scope DEBUG does not clear E004
+under a broad `except Exception`: narrow the catch, or follow the guidance above.
 
 Not flagged: a stash the owning function provably re-raises (`error = exc` ... `if error
 is not None: raise error`), the same predicate E004 uses — the failure is deferred, not
