@@ -2486,6 +2486,7 @@ async def _run_preflight_gate(
         )
         from application_sdk.errors.categories import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
             Audience,
+            FailureCategory,
         )
         from application_sdk.errors.wire import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
             FailureDetails,
@@ -2504,7 +2505,6 @@ async def _run_preflight_gate(
             coerce_gate_mode,
             frame_death_details,
             gate_budget_seconds,
-            gate_decision,
             gate_heartbeat_timings,
             gate_outcome_level,
             gate_outcome_row,
@@ -2539,14 +2539,32 @@ async def _run_preflight_gate(
             WarmupState,
         )
         from application_sdk.preflight.policy import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
+            Attempt,
             GateAction,
             GateActionKind,
+            GateVerdict,
+            Posture,
             VerdictKind,
+            gate_action,
         )
 
     entry = entrypoint or "<implicit>"
     mode = coerce_gate_mode(gate_mode)
+    warmup_posture = coerce_gate_mode(warmup_mode)
     budget, _ = gate_budget_seconds(budget_seconds)
+    # Every decision this frame makes about the run is gate_action(verdict,
+    # posture, attempt), the same call the gate activity makes: the frame only
+    # classifies what it saw into a GateVerdict, so a category follows one
+    # policy whichever frame sees it (FND-4102). The frame decides after the
+    # activity's retries are spent and the warmup phase has none, so its
+    # attempt is always the final one.
+    posture = Posture(gate_mode=mode, warmup_mode=warmup_posture)
+    final_attempt = Attempt(final=True)
+
+    def _decide(
+        kind: VerdictKind, category: FailureCategory | None = None
+    ) -> GateAction:
+        return gate_action(GateVerdict(kind, category), posture, final_attempt)
 
     def _emit_row(
         outcome: PreflightRowOutcome,
@@ -2621,7 +2639,7 @@ async def _run_preflight_gate(
         Re-raises the activity's deliberate block unchanged; otherwise
         classifies from the chain, fails open on the gate's own plumbing, and
         blocks or reports anything attributed to the source, as
-        ``gate_decision`` decides from the posture and the evidence's category.
+        :func:`gate_action` decides from the posture and the evidence's category.
         """
         # The activity emits the blocked outcome event before it raises; the
         # workflow re-raises the deliberate block unchanged.
@@ -2635,7 +2653,7 @@ async def _run_preflight_gate(
                 failure.classification,
                 _elapsed_ms(),
                 attempt=failure.attempt,
-                decision=gate_decision(VerdictKind.GATE_BROKEN, mode=mode),
+                decision=_decide(VerdictKind.GATE_BROKEN),
                 audience=Audience.APP_OWNER.value,
                 # The plumbing error's own details[0], read off the chain by
                 # classify_gate_failure when it can be parsed — _plumbing_error
@@ -2649,9 +2667,7 @@ async def _run_preflight_gate(
             )
             return
         evidence = failure.evidence or frame_death_details(e, app_name, budget)
-        decision = gate_decision(
-            VerdictKind.NOT_READY, mode=mode, category=evidence.category
-        )
+        decision = _decide(VerdictKind.NOT_READY, evidence.category)
         blocks = decision.action is GateActionKind.BLOCK
         _emit_row(
             PreflightRowOutcome.BLOCKED if blocks else PreflightRowOutcome.WOULD_BLOCK,
@@ -2677,7 +2693,6 @@ async def _run_preflight_gate(
         warmup_probe_timeout_seconds, ceiling
     )
     dispatched_at = workflow.now()
-    warmup_posture = coerce_gate_mode(warmup_mode)
     deadline = dispatched_at + timedelta(seconds=ceiling)
     transitions: list[WarmupTransition] = []
     warmup_s2c, warmup_sc2 = warmup_activity_timeouts(probe_timeout)
@@ -2715,9 +2730,7 @@ async def _run_preflight_gate(
         on the source like any handler raise, so category gating under the
         gate posture."""
         _set_health_line("")
-        decision = gate_decision(
-            VerdictKind.NOT_READY, mode=mode, category=error.category
-        )
+        decision = _decide(VerdictKind.NOT_READY, error.category)
         blocks = decision.action is GateActionKind.BLOCK
         _emit_row(
             PreflightRowOutcome.BLOCKED if blocks else PreflightRowOutcome.WOULD_BLOCK,
@@ -2853,7 +2866,7 @@ async def _run_preflight_gate(
             PreflightClassification.GATE_BROKEN,
             _elapsed_ms(),
             attempt=0,
-            decision=gate_decision(VerdictKind.GATE_BROKEN, mode=mode),
+            decision=_decide(VerdictKind.GATE_BROKEN),
             audience=Audience.APP_OWNER.value,
             exc_info=True,
             tier=CheckTier.WARMUP,
@@ -2879,12 +2892,10 @@ async def _run_preflight_gate(
     # decides here, never the category: both are SOURCE_UNAVAILABLE, which a
     # hard gate would block on, and waiting for compute is the warmup
     # posture's call (FND-3036, FND-3774).
-    decision = gate_decision(
+    decision = _decide(
         VerdictKind.WARMUP_UNAVAILABLE
         if seen.state is WarmupState.UNAVAILABLE
-        else VerdictKind.WARMUP_EXHAUSTED,
-        mode=mode,
-        warmup_mode=warmup_posture,
+        else VerdictKind.WARMUP_EXHAUSTED
     )
     blocks = decision.action is GateActionKind.BLOCK
     if seen.state is WarmupState.UNAVAILABLE:
