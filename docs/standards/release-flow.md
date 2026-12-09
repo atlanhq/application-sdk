@@ -428,7 +428,29 @@ pathspec, a tag prefix, one version file and a changelog:
   `contract-toolkit-release.yml`) bumps from the conventional commits since the
   last release tag and opens the `bump-version-<train>` PR. "Breaking" is
   `conventional_breaking.declares_breaking_change`, the predicate the SDK's
-  `release.py` uses; on `0.x` a break bumps the minor.
+  `release.py` uses. On `0.x` a break bumps the minor (semver §4) unless the
+  train sets `zero_major_breaking_bumps_minor=False`; see below.
+- **Leaving 0.x is a per-train flag, not a version override.** Each `Train`
+  carries `zero_major_breaking_bumps_minor` (default `True`). Turning it off
+  is the reviewed decision that the package is ready for 1.0.0; after that the
+  train's next breaking change on `0.x` cuts `1.0.0`, and from `1.0.0` on a
+  break bumps the major as usual. There is no manual version input and the
+  version file is never hand-edited.
+
+  | Train | `zero_major_breaking_bumps_minor` | `0.x` + breaking change |
+  |---|---|---|
+  | `conformance` | `True` (default) | next minor, e.g. `0.65.3` → `0.66.0` |
+  | `contract-toolkit` | `False` (FND-5563) | `1.0.0` |
+
+  For `contract-toolkit` this means the 1.0.0 release is cut by the M5 PR
+  titled `feat(contract-toolkit)!: …`. Two consequences:
+  - **Only the `!` in the PR title counts.** PRs are squash-merged with the
+    title as the commit subject and a blank body, so a `BREAKING CHANGE:`
+    footer in the PR description never reaches the commit
+    `release_train.py` reads.
+  - **No other breaking toolkit change may land before M5.** Any
+    `!`-titled PR touching `contract-toolkit/**` now cuts 1.0.0 the moment it
+    merges and its release PR is merged.
 - `release_train.py publish-meta <train>` (in the `*-publish` workflows) reads
   the version and refuses a tag that is not `<prefix>X.Y.Z`. Only tags of that
   shape count as releases: a hand-pushed tag such as

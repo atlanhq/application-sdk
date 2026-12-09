@@ -41,6 +41,7 @@ from application_sdk.observability.logger_adaptor import (
     PREFLIGHT_SURFACE_KEY,
     AtlanLoggerAdapter,
 )
+from application_sdk.preflight import policy as _policy
 
 # Contract sentinel stamped as the primary FailureDetails.code on a fallback block
 # (a handler that returned NOT_READY without a typed check error). It replaces the
@@ -57,45 +58,16 @@ PREFLIGHT_FALLBACK_CODE = "PREFLIGHT_CHECK_FAILED"
 # reached a verdict vanishes from the numerator it belongs in.
 EMPTY_CHECK_MATRIX = "[]"
 
-# What a hard gate blocks on (FND-3040): failures that are deterministic, or that
-# outlasted the gate's retry, and that the customer can act on. Waiting will not
-# fix a wrong password or a missing grant, and a source still unreachable, or a
-# rate limit still exhausted, on the gate's final attempt (FND-3774) would fail
-# the run on that same fault later.
-# An allowlist, so a category added to FailureCategory later proceeds until
-# someone decides it should block. Defined here rather than in the gate because
-# :func:`_primary_failure` ranks by it on every surface; the gate re-exports it.
-GATE_BLOCKING_CATEGORIES: frozenset[FailureCategory] = frozenset(
-    {
-        FailureCategory.AUTH,
-        FailureCategory.PERMISSION,
-        FailureCategory.INVALID_INPUT,
-        FailureCategory.PRECONDITION,
-        FailureCategory.NOT_FOUND,
-        FailureCategory.SOURCE_UNAVAILABLE,
-        FailureCategory.RATE_LIMITED,
-    }
-)
-
-# The blocking categories a hard gate retries before it blocks (FND-3774): an
-# unreachable source or a 429 can be a blip, so only the final attempt's verdict
-# counts. Both block then, under their own category, because they send the
-# customer to different people: an outage to the source's operator, an
-# exhausted limit to whoever is spending it. A source that is cold rather than
-# unreachable reports that through ``Handler.warmup``, which the gate polls and
-# which never reaches here.
-GATE_RETRIED_CATEGORIES: frozenset[FailureCategory] = frozenset(
-    {FailureCategory.SOURCE_UNAVAILABLE, FailureCategory.RATE_LIMITED}
-)
+# What a hard gate blocks on, and which of those it retries first: the gate's
+# category policy, defined in application_sdk/preflight/policy.py and re-exported
+# here under the names the gate and its tests import. :func:`_primary_failure`
+# ranks by them on every surface.
+GATE_BLOCKING_CATEGORIES: frozenset[FailureCategory] = _policy.BLOCKING
+GATE_RETRIED_CATEGORIES: frozenset[FailureCategory] = _policy.RETRIED
 
 # The order :func:`_primary_failure` ranks failed checks' errors in when the
-# verdict has no aggregate: deterministic blocks, then retried blocks, then the
-# rest.
-_PRIMARY_CHECK_RANKS: tuple[frozenset[FailureCategory], ...] = (
-    GATE_BLOCKING_CATEGORIES - GATE_RETRIED_CATEGORIES,
-    GATE_RETRIED_CATEGORIES,
-    frozenset(FailureCategory),
-)
+# verdict has no aggregate: the gate's policy (``ATTRIBUTION_RANKS``).
+_PRIMARY_CHECK_RANKS: tuple[frozenset[FailureCategory], ...] = _policy.ATTRIBUTION_RANKS
 
 
 # Who must act, stamped on the outcome row (FND-901). Same key and values the log
@@ -487,15 +459,13 @@ def emit_preflight_check_outcome(
 #: failure; counting it as a crash would let setup-form typos dominate the
 #: crash series and the metric would stop measuring handler health. A
 #: consistency test pins this set against the HTTP mapping so the two
-#: judgements cannot drift.
-_CLIENT_FAULT_CATEGORIES = frozenset(
-    {
-        FailureCategory.AUTH,
-        FailureCategory.PERMISSION,
-        FailureCategory.NOT_FOUND,
+#: judgements cannot drift. Built on the gate's deterministic blocking set: a
+#: failure a hard gate blocks on because the customer can act on it is, by the
+#: same reasoning, the response working as designed, never a handler crash.
+_CLIENT_FAULT_CATEGORIES: frozenset[FailureCategory] = (
+    _policy.DETERMINISTIC_BLOCKING
+    | {
         FailureCategory.ALREADY_EXISTS,
-        FailureCategory.INVALID_INPUT,
-        FailureCategory.PRECONDITION,
         FailureCategory.RATE_LIMITED,
         FailureCategory.CANCELLED,
     }

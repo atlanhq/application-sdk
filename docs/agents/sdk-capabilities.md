@@ -31,9 +31,10 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 57 |
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
-| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 155 |
+| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 157 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
+| `application_sdk.preflight` | _(no description)_ | 23 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
@@ -8900,6 +8901,20 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
 
+#### `GATE_DECISION_KEY`
+
+- **Import:** `from application_sdk.observability.logger_adaptor import GATE_DECISION_KEY`
+- **Signature:** `GATE_DECISION_KEY`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/logger_adaptor.py`
+
+#### `GATE_DECISION_REASON_KEY`
+
+- **Import:** `from application_sdk.observability.logger_adaptor import GATE_DECISION_REASON_KEY`
+- **Signature:** `GATE_DECISION_REASON_KEY`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/observability/logger_adaptor.py`
+
 #### `GATE_DURATION_KEY`
 
 - **Import:** `from application_sdk.observability.logger_adaptor import GATE_DURATION_KEY`
@@ -9485,6 +9500,174 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Signature:** `PKL_VERSION: str`
 - **Summary:** The pkl version CI renders every contract with.
 - **Defined in:** `application_sdk/pkl_version.py`
+
+## `application_sdk.preflight`
+
+### Classes
+
+#### `Attempt`
+
+- **Import:** `from application_sdk.preflight.policy import Attempt`
+- **Signature:** `class Attempt(final: bool = True) -> None`
+- **Summary:** Which gate attempt is deciding.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `CategoryPolicy`
+
+- **Import:** `from application_sdk.preflight.policy import CategoryPolicy`
+- **Signature:** `class CategoryPolicy(category: FailureCategory, ...)`
+- **Summary:** The gate's behaviour on a failure in one category, in every posture.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `GateAction`
+
+- **Import:** `from application_sdk.preflight.policy import GateAction`
+- **Signature:** `class GateAction(action: GateActionKind, reason: GateReason) -> None`
+- **Summary:** :func:`gate_action`'s answer: what the gate does, and which row said so.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `GateActionKind`
+
+- **Import:** `from application_sdk.preflight.policy import GateActionKind`
+- **Signature:** `class GateActionKind`
+- **Summary:** What the gate does with a started run.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `GateBehaviour`
+
+- **Import:** `from application_sdk.preflight.policy import GateBehaviour`
+- **Signature:** `class GateBehaviour`
+- **Summary:** What the gate does with a started run on a failure in one category.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `GateDecision`
+
+- **Import:** `from application_sdk.preflight.policy import GateDecision`
+- **Signature:** `class GateDecision`
+- **Summary:** What the gate did with a run, as the outcome row's ``gate_decision`` says.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `GateReason`
+
+- **Import:** `from application_sdk.preflight.policy import GateReason`
+- **Signature:** `class GateReason`
+- **Summary:** Why :func:`gate_action` decided as it did: one value per row of its table.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `GateVerdict`
+
+- **Import:** `from application_sdk.preflight.policy import GateVerdict`
+- **Signature:** `class GateVerdict(kind: VerdictKind, category: FailureCategory | None = None) -> None`
+- **Summary:** What the gate found, and the category of the failure it is attributed to.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `Posture`
+
+- **Import:** `from application_sdk.preflight.policy import Posture`
+- **Signature:** `class Posture(gate_mode: PreflightGateMode = PreflightGateMode.SOFT, ...)`
+- **Summary:** The app's declared preflight posture: every per-app preflight setting.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `VerdictKind`
+
+- **Import:** `from application_sdk.preflight.policy import VerdictKind`
+- **Signature:** `class VerdictKind`
+- **Summary:** What the gate found, as :func:`gate_action` reads it.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `WarmupBehaviour`
+
+- **Import:** `from application_sdk.preflight.policy import WarmupBehaviour`
+- **Signature:** `class WarmupBehaviour`
+- **Summary:** What a warmup probe's raise in one category does to the gate's wait.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+### Functions
+
+#### `coerce_gate_mode`
+
+- **Import:** `from application_sdk.preflight.policy import coerce_gate_mode`
+- **Signature:** `coerce_gate_mode(declared: object) -> PreflightGateMode`
+- **Summary:** The posture a declared gate or warmup mode value resolves to.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `describe`
+
+- **Import:** `from application_sdk.preflight.policy import describe`
+- **Signature:** `describe() -> Mapping[FailureCategory, CategoryPolicy]`
+- **Summary:** Return the gate's behaviour for every category, in declaration order.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `gate_action`
+
+- **Import:** `from application_sdk.preflight.policy import gate_action`
+- **Signature:** `gate_action(verdict: GateVerdict, posture: Posture, attempt: Attempt) -> GateAction`
+- **Summary:** Decide what the gate does with a started run.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `policy`
+
+- **Import:** `from application_sdk.preflight import policy`
+- **Summary:** The preflight gate's category policy: which failures block a run, as data.
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+### Constants and Enums
+
+#### `ATTRIBUTION_RANKS`
+
+- **Import:** `from application_sdk.preflight.policy import ATTRIBUTION_RANKS`
+- **Signature:** `ATTRIBUTION_RANKS: tuple[frozenset[FailureCategory], ...]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `BLOCKING`
+
+- **Import:** `from application_sdk.preflight.policy import BLOCKING`
+- **Signature:** `BLOCKING: frozenset[FailureCategory]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `DEPRECATED_FAIL_OPEN`
+
+- **Import:** `from application_sdk.preflight.policy import DEPRECATED_FAIL_OPEN`
+- **Signature:** `DEPRECATED_FAIL_OPEN: frozenset[FailureCategory]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `DEPRECATED_FAIL_OPEN_REMOVED_IN`
+
+- **Import:** `from application_sdk.preflight.policy import DEPRECATED_FAIL_OPEN_REMOVED_IN`
+- **Signature:** `DEPRECATED_FAIL_OPEN_REMOVED_IN`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `DETERMINISTIC_BLOCKING`
+
+- **Import:** `from application_sdk.preflight.policy import DETERMINISTIC_BLOCKING`
+- **Signature:** `DETERMINISTIC_BLOCKING: frozenset[FailureCategory]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `NEVER_BLOCKING`
+
+- **Import:** `from application_sdk.preflight.policy import NEVER_BLOCKING`
+- **Signature:** `NEVER_BLOCKING: frozenset[FailureCategory]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `RETRIED`
+
+- **Import:** `from application_sdk.preflight.policy import RETRIED`
+- **Signature:** `RETRIED: frozenset[FailureCategory]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `WARMUP_TERMINAL`
+
+- **Import:** `from application_sdk.preflight.policy import WARMUP_TERMINAL`
+- **Signature:** `WARMUP_TERMINAL: frozenset[FailureCategory]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/policy.py`
 
 ## `application_sdk.server`
 

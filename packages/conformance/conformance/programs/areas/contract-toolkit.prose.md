@@ -73,7 +73,7 @@ description: >
   K034 (the main worker overrides the platform's keda or vpa defaults) is a
   migration rule (autofixable = false): whether an override is deliberate is
   the app owner's call, so the lane hands a brief to a human.
-  K003, K009, K011, K012, K015 and K032 are
+  K001, K002, K003, K009, K011, K012, K015 and K032 are
   BLOCK-tier (they fail the gate in default mode); the rest of the K-series is WARN.
 ---
 
@@ -87,8 +87,9 @@ findings in the working tree, classified by disposition and remediability.
 The fingerprint-set of all unsuppressed FAILING/WARNING K-series results in the
 current working tree, as reported by `suite.runner --series K`.
 
-All K-series rules are WARN-tier **except K003, K009, K011, K012, K015, and K032 (BLOCK)**.
-So in **default** mode this facet is empty *unless* a K003 (pin/lock drift),
+All K-series rules are WARN-tier **except K001, K002, K003, K009, K011, K012, K015, and K032 (BLOCK)**.
+So in **default** mode this facet is empty *unless* a K001 (contract built on a
+legacy module), K002 (NativeApp-only API or legacy import), K003 (pin/lock drift),
 K009 (unresolved scaffold placeholder), K011 (missing `app_id`), K012
 (missing `generate` poe task), K015 (legacy-alias contract/code drift), or K032
 (`@task(pool=)` naming an undeployed pool) finding is present — those are FAILING results
@@ -145,10 +146,12 @@ call detect-fix-recheck
 
 _Read by `remediate-finding` when `finding.area == "contract-toolkit"`._
 
-All K-series rules are **WARN-tier except K003, K009, K011, K012, and K015 (BLOCK)** —
-the WARN rules surface only under `--strict` mode, while K003 (pin/lock drift),
+All K-series rules are **WARN-tier except K001, K002, K003, K009, K011, K012, K015, and K032 (BLOCK)** —
+the WARN rules surface only under `--strict` mode, while K001/K002 (legacy
+contract module or API), K003 (pin/lock drift),
 K009 (unresolved scaffold placeholder), K011 (missing `app_id`), K012
-(missing `generate` poe task), and K015 (legacy-alias contract/code drift) are
+(missing `generate` poe task), K015 (legacy-alias contract/code drift), and K032
+(`@task(pool=)` naming an undeployed pool) are
 FAILING results that must be remediated even
 in default mode.
 Before proposing any edit, read the actual lines around `finding.line` in
@@ -1285,6 +1288,10 @@ propose an inline suppression comment — `// conformance: ignore[Kxxx]
 K017 Python, K018, K021, K027,
 K009 text artifact, K014, K029, K030, K031, K033 and K034 `atlan.yaml`, K032 Python; `#` comments) — on the violating line or
 the comment-only
-line directly above it when a legitimate exception exists (e.g. a K001 finding on
-a contract intentionally kept at the legacy module during a phased migration with
-a tracked follow-on ticket).  Route every suppression to residue for human audit.
+line directly above it when a legitimate exception exists (e.g. a K004 finding on
+an artifact the app deliberately hand-maintains).  Route every suppression to
+residue for human audit.  Never propose a suppression as the fix for a K001 or
+K002 finding: both are BLOCK-tier because toolkit 1.0.0 removes the legacy
+modules, so the only fix is the App.pkl migration above.  A K001/K002
+suppression that already exists is a human decision with a tracked migration
+ticket; leave it in place and route the finding to residue.

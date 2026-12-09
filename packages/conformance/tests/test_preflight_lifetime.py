@@ -105,12 +105,39 @@ def test_redacted_exception_message(tmp_path):
     )
 
 
-def test_removed_contract_is_upgrade_warning(tmp_path):
+def test_renamed_gate_helper_is_upgrade_warning(tmp_path):
     result = findings(
-        tmp_path, 'return os.getenv("ATLAN_PREFLIGHT_GATE_MODE")', "import os\n"
+        tmp_path,
+        "return resolve_gate_attempts(2)",
+        "from application_sdk.execution._temporal.preflight_gate import resolve_gate_attempts\n",
     )
     assert [f.rule_id for f in result] == ["F015"]
     assert "#3685" in result[0].message
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "CLASSIFICATION_GATE_BROKEN",
+        "CLASSIFICATION_SOURCE_UNVERIFIABLE",
+        "GATE_RETRY",
+        "UNVERIFIABLE_CHECK_NAME",
+    ],
+)
+def test_alias_the_sdk_removed_does_not_fire(tmp_path, name):
+    """FND-4111 removed these; the import already fails, so F015 stays quiet."""
+    assert not findings(
+        tmp_path,
+        f"return {name}",
+        f"from application_sdk.execution._temporal.preflight_gate import {name}\n",
+    )
+
+
+def test_inert_env_override_is_not_checked(tmp_path):
+    """The env half retired: the worker's removed-env-var warning covers it."""
+    assert not findings(
+        tmp_path, 'return os.getenv("ATLAN_PREFLIGHT_GATE_MODE")', "import os\n"
+    )
 
 
 def test_documenting_removed_name_does_not_fire(tmp_path):

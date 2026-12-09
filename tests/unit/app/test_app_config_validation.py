@@ -135,7 +135,12 @@ class TestBadDeclarationsWarn:
                 async def run(self, input: _In) -> _Out:
                     return _Out()
 
-        (hit,) = [w for w in caught if "preflight_gate_mode" in str(w.message)]
+        (hit,) = [
+            w
+            for w in caught
+            if "preflight_gate_mode" in str(w.message)
+            and f"will be an error in v{APP_CONFIG_ERROR_VERSION}" in str(w.message)
+        ]
         assert hit.filename == __file__
 
 

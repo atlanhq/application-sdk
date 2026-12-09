@@ -115,6 +115,9 @@ core = [
     "application_sdk.common.logger",
     "application_sdk.templates.contracts",
     "application_sdk.handler.metadata_routes",
+    # The gate's run decision (gate_action) and category policy: pure, so a
+    # host can answer what a run would do without a worker.
+    "application_sdk.preflight.policy",
 ]
 sql = [
     "application_sdk.clients.sql",

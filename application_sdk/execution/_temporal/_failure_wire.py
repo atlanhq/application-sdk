@@ -7,6 +7,7 @@ so the activity wrapper (``activities``) and the preflight gate
 
 from __future__ import annotations
 
+from types import TracebackType
 from typing import TYPE_CHECKING, Any
 
 from temporalio.exceptions import FailureError
@@ -34,6 +35,22 @@ logger = get_logger(__name__)
 # default limit of 1000.  Each stack trace is typically 1–5 KB, so 50 levels ≈
 # 50–250 KB — well inside Temporal's default 2 MB payload limit.
 _MAX_CHAIN_DEPTH = 50
+
+# Frames of traceback each mirrored cause link keeps (innermost first kept).
+# The mirror's stack traces are the largest part of a failure, and a server that
+# enforces a failure-size limit replaces an oversized one, dropping the typed
+# ``details`` envelope that retries, routing and display read. The raise site is
+# already on the top-level error, so a few innermost frames per link are enough.
+_MIRROR_TRACEBACK_FRAMES = 3
+
+
+def _last_frames(tb: TracebackType | None, keep: int) -> TracebackType | None:
+    """Return the sub-traceback of the innermost ``keep`` frames, without mutating ``tb``."""
+    frames: list[TracebackType] = []
+    while tb is not None:
+        frames.append(tb)
+        tb = tb.tb_next
+    return frames[-keep:][0] if frames else None
 
 
 def _sever_cause_chain(exc: BaseException) -> None:
@@ -104,7 +121,9 @@ def _redacted_cause_chain(exc: BaseException) -> BaseException:
         except Exception:  # noqa: BLE001 — a broken __str__ must not replace the real failure
             text = f"<unprintable {type(current).__name__}>"
         mirror = ApplicationError(redact_and_cap(text), type=type(current).__name__)
-        mirror.__traceback__ = current.__traceback__
+        mirror.__traceback__ = _last_frames(
+            current.__traceback__, _MIRROR_TRACEBACK_FRAMES
+        )
         mirror.__suppress_context__ = True
         if tail is None:
             head = mirror
