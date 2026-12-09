@@ -289,7 +289,9 @@ class TestCollapsedPlumbingIsNotACredentialProblem:
             else:
                 result = await gate(PreflightGateInput())
                 assert result.status is PreflightStatus.NOT_READY
-        assert handler.preflight_input is None, "handler ran with an unusable credential"
+        assert handler.preflight_input is None, (
+            "handler ran with an unusable credential"
+        )
         assert capture_preflight_outcomes.one["outcome"] == (
             "blocked" if mode is PreflightGateMode.HARD else "would_block"
         )

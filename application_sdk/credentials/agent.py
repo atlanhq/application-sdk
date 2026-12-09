@@ -948,7 +948,9 @@ async def check_secret_store_access(
     )
 
 
-def _literal_secret_result(fields: list[str], substituted: int) -> SecretStoreCheckResult:
+def _literal_secret_result(
+    fields: list[str], substituted: int
+) -> SecretStoreCheckResult:
     """The preflight row for a sensitive field left at the value as entered.
 
     A config gap, not an outage: fatal, not ``store_down``. Field names only.

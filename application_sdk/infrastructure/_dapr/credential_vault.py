@@ -174,9 +174,7 @@ def _reject_agent_literal_secrets(
         CredentialValidationError,
     )
 
-    auth_type = credential_config.get("authType") or credential_config.get(
-        "auth-type"
-    )
+    auth_type = credential_config.get("authType") or credential_config.get("auth-type")
     fields = literal_sensitive_fields(
         credential_config,
         from_store,

@@ -75,7 +75,9 @@ class TestNameRule:
 
 
 class TestTemplateRule:
-    def test_password_widget_marks_a_neutrally_named_field(self, tmp_path: Path) -> None:
+    def test_password_widget_marks_a_neutrally_named_field(
+        self, tmp_path: Path
+    ) -> None:
         directory = tmp_path / "widget"
         _write_template(
             directory,
@@ -117,7 +119,9 @@ class TestTemplateRule:
                                     "extra": {
                                         "type": "object",
                                         "properties": {
-                                            "gcp_key": _prop("TextInput", sensitive=True)
+                                            "gcp_key": _prop(
+                                                "TextInput", sensitive=True
+                                            )
                                         },
                                     }
                                 },
@@ -135,7 +139,11 @@ class TestTemplateRule:
         _write_template(
             directory,
             "demo-crawler.json",
-            {"properties": {"basic": {"type": "object", "properties": {"x": _prop("password")}}}},
+            {
+                "properties": {
+                    "basic": {"type": "object", "properties": {"x": _prop("password")}}
+                }
+            },
         )
         assert app_sensitive_fields(str(directory)) == frozenset()
 
@@ -145,7 +153,9 @@ class TestTemplateRule:
     def test_unreadable_template_is_skipped(self, tmp_path: Path) -> None:
         directory = tmp_path / "broken"
         directory.mkdir()
-        (directory / "atlan-connectors-demo.json").write_text("{not json", encoding="utf-8")
+        (directory / "atlan-connectors-demo.json").write_text(
+            "{not json", encoding="utf-8"
+        )
         assert app_sensitive_fields(str(directory)) == frozenset()
 
 

@@ -95,7 +95,7 @@ def _name_is_secret(key: str) -> bool:
     return _SEPARATORS_RE.sub("", leaf).lower().endswith(SECRET_NAME_SUFFIXES)
 
 
-def _template_paths(node: Any, prefix: str) -> Iterator[str]:
+def _template_paths(node: object, prefix: str) -> Iterator[str]:
     """Dotted paths of the masked or ``sensitive`` properties under *node*."""
     if not isinstance(node, Mapping):
         return
