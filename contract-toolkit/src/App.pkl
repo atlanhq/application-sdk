@@ -1032,6 +1032,18 @@ open class AuthOption {
   /// Width of the nested pane (`ui.grid`; 8 is full width). Omitted when null.
   nestedWidth: Int?
 
+  /// `required` on the nested pane, rendered right after its `type`. Default
+  /// `null` omits the key, as before.
+  ///
+  /// Use it only to reproduce a legacy credential form whose auth panes carried
+  /// `required: false`. Only the pane's own key changes: the pane's fields, the
+  /// auth-type radio and the `anyOf` rules (which still require this option's
+  /// key when its auth type is chosen) are the same either way. It applies
+  /// wherever the option renders as a nested pane, including the visible panes
+  /// of a `credentialUrlGroup` form; the top-level agent merge-target copies of
+  /// a JDBC option are not affected.
+  nestedRequired: Boolean?
+
   nestedExtraLabel: String = ""
 
   nestedExtraHeader: String? = "Advanced"
@@ -1128,6 +1140,26 @@ class CredentialConfig {
 
   /// Default for the hidden `connector` property. Requires `identityProperties`.
   connectorDefault: String?
+
+  /// Legacy auth-type values that validation still accepts, each mapped to the
+  /// `authOptions` key whose pane it requires. Default: none.
+  ///
+  /// Each entry renders one more `config.anyOf` branch, after the options' own
+  /// branches and in declaration order:
+  /// `{"properties": {"auth-type": {"const": <alias>}}, "required": [<option>, ...]}`,
+  /// where `required` is the option's key plus its `anyOfRequiredFields`, the
+  /// same as the option's own branch.
+  ///
+  /// Use it only when credentials already saved against this form carry an
+  /// auth type the radio no longer offers, e.g. a form whose `token` and `pat`
+  /// types were folded into one `api` option. Without the branch those saved
+  /// bodies match no `anyOf` rule. The radio's `enum`, `enumNames` and
+  /// `default` don't change, so a new credential can't pick an alias, and the
+  /// panes are the same. The primary config has no such knob.
+  ///
+  /// Refused when an alias is itself an `authOptions` key (it already has a
+  /// branch), or when it maps to a key `authOptions` doesn't have.
+  authTypeAliases: Mapping<String, String> = new Mapping {}
 }
 
 // ── JDBC URL credential types ─────────────────────────────────────────────────
@@ -2732,6 +2764,7 @@ local function renderAuthOptionWith(
   renderEntry: (CredentialFieldEntry) -> Any
 ): Mapping<String, Any> = new Mapping {
   ["type"] = "object"
+  when (opt.nestedRequired != null) { ["required"] = opt.nestedRequired }
   ["ui"] = new Mapping {
     ["widget"] = "nested"
     ["label"] = opt.nestedLabel
@@ -3226,6 +3259,7 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
 /// Render one credential configmap. `urlGroup` is the primary's JDBC Host↔URL
 /// form (`credentialUrlGroup`); additional configs pass null.
 local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDBCUrlGroup?): Mapping<String, Any> =
+  let (_aliasCheck = checkAuthTypeAliases(c))
   // Same rule as `credentialAuthHidden` (a one-option radio adds nothing),
   // unless the config forces it.
   let (authHidden = c.authHidden ?? (c.authOptions.length == 1))
@@ -3326,10 +3360,39 @@ local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDB
             }
           }
         }
+        // Legacy auth types that saved credentials still carry. Every target is
+        // an `authOptions` key: `checkAuthTypeAliases` refuses any other.
+        for (alias, target in c.authTypeAliases) {
+          new Mapping {
+            ["properties"] = new Mapping {
+              ["auth-type"] = new Mapping { ["const"] = alias }
+            }
+            ["required"] = new Listing {
+              target
+              for (field in c.authOptions[target].anyOfRequiredFields) {
+                field
+              }
+            }
+          }
+        }
       }
     }
   }
 }
+
+/// Refuse `authTypeAliases` entries that would duplicate an option's own
+/// `anyOf` branch or require a pane the form doesn't render.
+local function checkAuthTypeAliases(c: CredentialConfig): Any =
+  let (keys = c.authOptions.keys)
+  let (shadowing = c.authTypeAliases.keys.filter((a) -> keys.contains(a)).toList())
+  let (missing = c.authTypeAliases.toMap().filter((_, t) -> !keys.contains(t)).keys.toList())
+  if (!shadowing.isEmpty)
+    throw("Credential config \(c.name): authTypeAliases \(shadowing.join(", ")) are already authOptions keys, "
+      + "which have their own anyOf branch. An alias is only for a legacy auth type the radio no longer offers; remove it.")
+  else if (!missing.isEmpty)
+    throw("Credential config \(c.name): authTypeAliases \(missing.join(", ")) map to an option authOptions doesn't have "
+      + "(options: \(keys.toList().join(", "))). Map each alias to the option whose pane its saved credentials fill.")
+  else null
 
 local function generateCredentialConfig(): Mapping<String, Any> =
   let (_ = jdbcInvariant)

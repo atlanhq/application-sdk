@@ -1564,6 +1564,7 @@ open class AuthOption {
   nestedHidden: Boolean = true                                    // Hide nested auth pane by default
   nestedHelp: String?                                             // `ui.help` on the nested pane; omitted when null
   nestedWidth: Int?                                               // `ui.grid` on the nested pane; omitted when null
+  nestedRequired: Boolean?                                        // `required` on the nested pane, after `type`; omitted when null
   nestedExtraLabel: String = ""                                   // Label on the per-option `extra` nested section
   nestedExtraHeader: String? = "Advanced"                         // Header on `extra`; null omits it
 }
@@ -1573,6 +1574,15 @@ open class AuthOption {
 Use `NamedWidget` when a workflow-style `UIElement` needs a key inside
 the credential form. `fields`, `extraFields`, and `postExtraFields` all preserve
 declaration order.
+
+**`nestedRequired`.** `required` on the option's nested pane, rendered right
+after its `type`. Default `null` omits the key. Set `false` only to reproduce a
+legacy credential form whose auth panes carried `required: false`. Only the
+pane's own key changes: its fields, the auth-type radio and the `anyOf` rules
+(which still require the option's key when its auth type is chosen) are the same.
+It applies wherever the option renders as a nested pane, including the visible
+panes of a `credentialUrlGroup` form; the top-level agent merge-target copies of a
+JDBC option are not affected. See `examples/auth-type-aliases/`.
 
 Use `fieldType = "fileUpload"` for credential fields that should render the
 frontend upload-only credential widget. Use `fieldType = "credentialFileInput"`
@@ -1696,6 +1706,7 @@ class CredentialConfig {
   authHidden: Boolean?                          // Radio ui.hidden; null = hidden iff one authOption
   namePlaceholder: String?                      // Hidden `name` placeholder (default "Host Name"). Refused when !identityProperties
   connectorDefault: String?                     // Hidden `connector` default; refused when !identityProperties
+  authTypeAliases: Mapping<String, String> = {} // Legacy auth type -> option whose pane it requires; one extra anyOf branch each
 }
 ```
 
@@ -1710,6 +1721,25 @@ as for the primary, hidden exactly when `authOptions` has a single entry. Set
 only to reproduce a legacy credential form. Only `ui.hidden` changes: `enum`,
 `default` and the `anyOf` rules are emitted either way, so the submitted
 credential body is the same. The primary config has no such override.
+
+**`authTypeAliases`.** Legacy auth-type values that validation still accepts,
+each mapped to the `authOptions` key whose pane it requires. Default: none. Each
+entry renders one more `config.anyOf` branch, after the options' own branches and
+in declaration order:
+
+```json
+{"properties": {"auth-type": {"const": "<alias>"}}, "required": ["<option>", ...]}
+```
+
+`required` is the option's key plus its `anyOfRequiredFields`, the same as the
+option's own branch. Use it only when credentials already saved against the form
+carry an auth type the radio no longer offers, e.g. `token` and `pat` folded into
+one `api` option: without the branch, those saved bodies match no `anyOf` rule.
+The radio's `enum`, `enumNames` and `default` don't change, so a new credential
+can't pick an alias, and the panes are the same. Generation is refused when an
+alias is itself an `authOptions` key (it already has a branch) or maps to a key
+`authOptions` doesn't have. The primary config has no such knob. See
+`examples/auth-type-aliases/`.
 
 **`wrapper` and `identityProperties`.** By default an entry carries what the
 primary carries:
