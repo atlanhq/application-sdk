@@ -1,0 +1,193 @@
+/// `EventTriggerConfig.minIntervalSeconds`, `workflowConfigAliases`,
+/// `workflowConfigLogo`, `FieldSpec.addonBefore` and an explicit empty
+/// `FieldSpec.defaultValue`.
+amends "pkl:test"
+
+import "pkl:json"
+import "../src/App.pkl" as App
+import "../src/Connectors.pkl"
+import "../examples/bundle/app.pkl" as bundleApp
+import "../examples/scheduled/app.pkl" as scheduledApp
+
+local parser = new json.Parser { useMapping = true }
+
+local function outputText(m: App): Map<String, String> =
+  m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local function eventApp(cfg: App.EventTriggerConfig) = (App) {
+  name = "event-test"
+  displayName = "Event Test"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  streamingWorkflowType = if (cfg.streaming.enabled) "event-test:stream" else null
+  pipeline { publish = null }
+  uiConfig = new App.UIConfig {
+    tasks { ["Configuration"] { inputs { ["target"] = new App.TextInput { title = "Target" } } } }
+  }
+  events {
+    new App.EventTriggerSpec {
+      name = "changes"
+      source = new App.EventSource { name = "atlan-kafka"; topic = "example.topic" }
+      triggerConfig = cfg
+    }
+  }
+}
+
+local function triggerConfig(m: App): Mapping =
+  parser.parse(m.output.files["app/generated/manifest.json"].text)["triggers"]["events"][0]["trigger_config"]
+
+local function formApp(aliases: Listing<String>) = (App) {
+  name = "alias-test"
+  displayName = "Alias Test"
+  icon = "https://example.com/icon.svg"
+  connector = Connectors.TRINO
+  workflowConfigAliases = aliases
+  credentialAuthOptions {
+    ["basic"] = new App.AuthOption { label = "Basic"; fields { new App.FieldSpec { name = "username" } } }
+  }
+  uiConfig = new App.UIConfig {
+    tasks {
+      ["Credential"] {
+        inputs { ["credential-guid"] = new App.CredentialInput { credType = "atlan-connectors-alias-test" } }
+      }
+    }
+  }
+}
+
+local function refusal(m: App): String = module.catch(() -> outputText(m))
+
+local bundleRootAlias = (bundleApp) { workflowConfigAliases { "legacy" } }
+local bundleRootLogo = (bundleApp) { workflowConfigLogo = "https://example.com/other.svg" }
+local noUiAlias = (App) {
+  name = "no-ui"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  workflowConfigAliases { "legacy" }
+}
+
+local function hostField(f: App.FieldSpec) =
+  parser.parse(
+    (App) {
+      name = "field-test"
+      displayName = "Field Test"
+      icon = "https://example.com/icon.svg"
+      connector = Connectors.TRINO
+      credentialCommonFields { f }
+      credentialAuthOptions {
+        ["basic"] = new App.AuthOption { label = "Basic"; fields { new App.FieldSpec { name = "username" } } }
+      }
+      uiConfig = new App.UIConfig {
+        tasks {
+          ["Credential"] {
+            inputs { ["credential-guid"] = new App.CredentialInput { credType = "atlan-connectors-field-test" } }
+          }
+        }
+      }
+    }.output.files["app/generated/atlan-connectors-field-test.json"].text
+  )["config"]["properties"][f.name]
+
+facts {
+  // ── minIntervalSeconds ──────────────────────────────────────────────────
+  ["minIntervalSeconds renders trigger_config.min_interval_seconds after ack_paths"] {
+    triggerConfig(eventApp(new App.EventTriggerConfig { minIntervalSeconds = 30 }))["min_interval_seconds"] == 30
+    triggerConfig(eventApp(new App.EventTriggerConfig { minIntervalSeconds = 30 })).keys.toList()
+      == List("max_retries", "ack_paths", "min_interval_seconds")
+    triggerConfig(scheduledApp)["min_interval_seconds"] == 60
+  }
+
+  // Control: unset omits the key, so existing manifests are unchanged.
+  ["minIntervalSeconds unset omits the key"] {
+    !triggerConfig(eventApp(new App.EventTriggerConfig {})).containsKey("min_interval_seconds")
+  }
+
+  ["minIntervalSeconds below AE's floor of 30 is refused"] {
+    module.catchOrNull(() -> new App.EventTriggerConfig { minIntervalSeconds = 29 }.minIntervalSeconds) != null
+  }
+
+  ["minIntervalSeconds with streaming is refused"] {
+    refusal(eventApp(new App.EventTriggerConfig { minIntervalSeconds = 30; streaming { enabled = true } }))
+      .contains("minIntervalSeconds is inert when streaming.enabled = true")
+  }
+
+  // Control: the same streaming trigger without it generates.
+  ["streaming without minIntervalSeconds generates"] {
+    triggerConfig(eventApp(new App.EventTriggerConfig { streaming { enabled = true } }))["streaming_enabled"] == true
+  }
+
+  // ── workflowConfigAliases ───────────────────────────────────────────────
+  ["each alias is a byte-identical copy of the workflow config"] {
+    outputText(formApp(new Listing { "legacy-one"; "legacy-two" }))["app/generated/legacy-one.json"]
+      == outputText(formApp(new Listing {}))["app/generated/alias-test.json"]
+    outputText(formApp(new Listing { "legacy-one"; "legacy-two" }))["app/generated/legacy-two.json"]
+      == outputText(formApp(new Listing {}))["app/generated/alias-test.json"]
+  }
+
+  // Control: aliases add files and change none.
+  ["aliases change no other file"] {
+    let (with = outputText(formApp(new Listing { "legacy-one" })))
+    let (without = outputText(formApp(new Listing {})))
+      with.keys.difference(without.keys) == Set("app/generated/legacy-one.json")
+        && without.keys.every((k) -> with[k] == without[k])
+  }
+
+  ["bundle example writes the crawler's alias in its entrypoint directory"] {
+    bundleApp.output.files["app/generated/crawler/bundle.json"].text
+      == bundleApp.output.files["app/generated/crawler/crawler.json"].text
+  }
+
+  ["aliases are refused on a bundle root and with no uiConfig"] {
+    refusal(bundleRootAlias).contains("workflowConfigAliases legacy are declared on a multi-entrypoint bundle root")
+    refusal(noUiAlias).contains("workflowConfigAliases legacy are declared on a contract with no uiConfig")
+  }
+
+  ["alias names that are not kebab-case, credential-prefixed, repeated or colliding are refused"] {
+    refusal(formApp(new Listing { "Legacy_Name" })).contains("must be lowercase kebab-case")
+    refusal(formApp(new Listing { "../escape" })).contains("must be lowercase kebab-case")
+    refusal(formApp(new Listing { "atlan-connectors-x" })).contains("start with `atlan-connectors-` or `csa-connectors-`")
+    refusal(formApp(new Listing { "legacy"; "legacy" })).contains("declares legacy more than once")
+    refusal(formApp(new Listing { "alias-test" })).contains("collide with a file this contract already emits")
+    refusal(formApp(new Listing { "manifest" })).contains("collide with a file this contract already emits")
+  }
+
+  // ── workflowConfigLogo ──────────────────────────────────────────────────
+  ["workflowConfigLogo sets only the workflow config's logo"] {
+    parser.parse(bundleApp.output.files["app/generated/miner/miner.json"].text)["logo"]
+      == "https://assets.atlan.com/assets/ph-gear-light.svg"
+    parser.parse(bundleApp.output.files["app/generated/atlan-connectors-bundle.json"].text)["logo"]
+      == "https://assets.atlan.com/assets/snowflake.svg"
+  }
+
+  // Control: unset, the workflow config keeps the app logo.
+  ["workflowConfigLogo defaults to logo"] {
+    parser.parse(bundleApp.output.files["app/generated/crawler/crawler.json"].text)["logo"]
+      == "https://assets.atlan.com/assets/snowflake.svg"
+  }
+
+  ["workflowConfigLogo on a bundle root is refused"] {
+    refusal(bundleRootLogo).contains("workflowConfigLogo is set on a multi-entrypoint bundle root")
+  }
+
+  // ── FieldSpec.addonBefore and an explicit empty default ─────────────────
+  ["addonBefore renders ui.addonBefore just before ui.rules"] {
+    hostField(new App.FieldSpec {
+      name = "host"
+      addonBefore = "https://"
+      validationRules { new Dynamic { required = true; message = "Enter a host" } }
+    })["ui"].keys.toList() == List("widget", "label", "hidden", "grid", "addonBefore", "rules")
+    hostField(new App.FieldSpec { name = "host"; addonBefore = "https://" })["ui"]["addonBefore"] == "https://"
+  }
+
+  ["no addonBefore key when unset"] {
+    !hostField(new App.FieldSpec { name = "host" })["ui"].containsKey("addonBefore")
+  }
+
+  ["defaultValue = \"\" renders an explicit empty default; unset renders none"] {
+    hostField(new App.FieldSpec { name = "host"; defaultValue = "" })["default"] == ""
+    !hostField(new App.FieldSpec { name = "host" }).containsKey("default")
+  }
+
+  ["bundle example shows addonBefore on the shared credential's host"] {
+    let (cred = parser.parse(bundleApp.output.files["app/generated/atlan-connectors-bundle.json"].text))
+      cred["config"]["properties"]["host"]["ui"]["addonBefore"] == "https://"
+  }
+}
