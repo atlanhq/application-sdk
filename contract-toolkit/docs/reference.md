@@ -929,6 +929,8 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `credentialAuthWidth` | Int? | null | Grid width for auth-type radio. |
 | `credentialAuthHiddenEnumListForCreating` | Listing<String>? | null | Auth-type enum values hidden during credential creation. |
 | `credentialNamePlaceholder` | String | `"Host Name"` | Placeholder for hidden credential `name` field. |
+| `credentialConnectorDefault` | String? | null | Default for the hidden credential `connector` field. |
+| `credentialConnectorTypeDefault` | String? | null | `default` for the hidden credential `connectorType` field, rendered after its `ui`. See [Hidden connectorType default](#hidden-connectortype-default). |
 | `credentialUrlGroup` | AdvancedJDBCUrlGroup? | null | Opt-in JDBC Host↔URL credential form. Requires all `credentialAuthOptions` to be `JDBCUrlAuthOption`. |
 | `credentialConfigReplacement` | Resource? | null | Ship a hand-maintained file as `<connectorConfigName>.json` instead of the generated credential config. See [Replacing a generated form](#replacing-a-generated-form-with-a-hand-maintained-file). |
 | `credentialIcon` / `credentialLogo` / `credentialHelpdeskLink` | String? | null | Envelope of the primary credential config; default the app's `icon` / `logo` / `helpdeskLink`. See [Reproducing a legacy credential config](#reproducing-a-legacy-credential-config). |
@@ -938,6 +940,30 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `credentialExtraTopLevel` | Mapping<String, Any> | `{}` | Top-level keys the toolkit does not model (`jdbcCredentialTemplate`, `sageTemplate`, ...), written after `config`. See [Extra top-level keys](#extra-top-level-keys-on-credential-and-workflow-configs). |
 
 The auth-type radio's `ui.hidden` is auto-derived from `credentialAuthOptions.length == 1` — when the connector declares a single auth option, the radio is hidden and the default value is still emitted. No manual flag is required. An additional `CredentialConfig` can override this per config with `authHidden` (see [CredentialConfig](#credentialconfig--additional-credential-configmaps)).
+
+#### Hidden connectorType default
+
+Every credential form carries a hidden `connectorType` property, and the frontend
+submits it with every credential save. The top-level `defaultConnectorType`
+(`credentialConnectorType`) is only a fallback Heracles applies when a credential
+body has *no* `connectorType` key, so with an empty hidden field it never runs.
+Set `credentialConnectorTypeDefault` (or `connectorTypeDefault` on an additional
+`CredentialConfig`) when every saved credential must carry a type, e.g. `"dual"`
+for a JDBC connector whose credentials go through Heracles' JDBC merge:
+
+```pkl
+credentialConnectorType = "dual"
+credentialConnectorTypeDefault = "dual"
+```
+
+- **Default:** `null`. No `default` is rendered and existing forms are unchanged.
+  It is not derived from `credentialConnectorType`.
+- **Changes:** `config.properties.connectorType.default`, written after the
+  property's `ui` block.
+- **Does not change:** `defaultConnectorType`, `_input.py`, the manifest or the
+  e2e credential model.
+- **Refused:** on an additional config with `identityProperties = false`, which
+  has no hidden `connectorType` property.
 
 ### Workflow Config
 
@@ -2186,6 +2212,7 @@ class CredentialConfig {
   namePlaceholder: String?                      // Hidden `name` placeholder (default "Host Name"). Refused when !identityProperties
   connectorDefault: String?                     // Hidden `connector` default; refused when !identityProperties
   authTypeAliases: Mapping<String, String> = {} // Legacy auth type -> option whose pane it requires; one extra anyOf branch each
+  connectorTypeDefault: String?                 // Hidden `connectorType` default, after its `ui`; refused when !identityProperties
 }
 ```
 
@@ -2241,7 +2268,7 @@ it. Neither is neutral for such a type:
 
 A field that a flag turns off is refused rather than ignored: `connector` /
 `connectorType` / `icon` / `logo` / `helpdeskLink` with `wrapper = false`, and
-`connectorDefault` / `namePlaceholder` with `identityProperties = false`.
+`connectorDefault` / `connectorTypeDefault` / `namePlaceholder` with `identityProperties = false`.
 
 **`extraTopLevel`.** Top-level keys the toolkit does not model, written after
 `config`. The same escape hatch as `credentialExtraTopLevel`; see

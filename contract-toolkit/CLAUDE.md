@@ -75,6 +75,8 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `auth-type-aliases`: a legacy credential form — `AuthOption.nestedRequired`
   (`required` on an auth pane) and `CredentialConfig.authTypeAliases` (`anyOf`
   branches for legacy auth types the radio no longer offers).
+- `connector-type-default`: `credentialConnectorTypeDefault` / `CredentialConfig.connectorTypeDefault`, a
+  `default` on the credential form's hidden `connectorType` property.
 - `extra-files`: `extraFiles` / `Entrypoint.extraFiles` — hand-maintained files written
   verbatim under `app/generated/`: a hand-written credential form and a contract-less
   tile copied with a glob read.
