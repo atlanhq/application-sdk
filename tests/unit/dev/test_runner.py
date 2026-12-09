@@ -508,3 +508,46 @@ class TestRunDevCombinedNamespace:
             await run_dev_combined(_fake_app_class(), temporal_namespace="kwarg")
 
         assert _stub_embedded_daemons[-1]["namespace"] == "kwarg"
+
+
+class TestRunDevCombinedLocalVaultOptIn:
+    """run_dev_combined opts the handler in to the dev-only local-vault route (FND-6129)."""
+
+    @pytest.fixture(autouse=True)
+    def _stub_daemons(self, _stub_embedded_daemons):
+        """Stub the embedded daprd + Temporal context managers for every test in this class."""
+
+    async def _run(self, monkeypatch: pytest.MonkeyPatch) -> str | None:
+        """Run run_dev_combined; return the opt-in as run_combined_mode saw it."""
+        import os
+
+        monkeypatch.setenv("DAPR_HTTP_PORT", "3500")
+        seen: list[str | None] = []
+
+        async def _record(_config: object) -> None:
+            seen.append(os.environ.get("ATLAN_ENABLE_DEV_LOCAL_VAULT"))
+
+        with (
+            patch(
+                "application_sdk.dev._runner._create_infrastructure",
+                new_callable=AsyncMock,
+                return_value=MagicMock(),
+            ),
+            patch("application_sdk.infrastructure.context.set_infrastructure"),
+            patch("application_sdk.main.run_combined_mode", side_effect=_record),
+        ):
+            await run_dev_combined(_fake_app_class(), host="127.0.0.1", port=8000)
+        assert len(seen) == 1
+        return seen[0]
+
+    async def test_sets_the_opt_in_before_the_service_starts(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.delenv("ATLAN_ENABLE_DEV_LOCAL_VAULT", raising=False)
+        assert await self._run(monkeypatch) == "true"
+
+    async def test_keeps_an_explicit_opt_out(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ATLAN_ENABLE_DEV_LOCAL_VAULT", "false")
+        assert await self._run(monkeypatch) == "false"

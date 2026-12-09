@@ -1,5 +1,9 @@
 """Provision credentials for local development.
 
+The app server serves ``POST /workflows/v1/dev/local-vault`` only when it was
+started with ``ATLAN_ENABLE_DEV_LOCAL_VAULT=true`` (``run_dev_combined`` sets
+it) and a local deployment name (``ATLAN_DEPLOYMENT_NAME`` unset or ``local``).
+
 Usage:
     uv run poe provision-credentials --body '{"host": "localhost", ...}'
     uv run poe provision-credentials --from-file creds.json
@@ -37,6 +41,14 @@ def main() -> None:
         timeout=10,
         follow_redirects=True,
     )
+    if resp.status_code in (403, 404):
+        parser.exit(
+            1,
+            f"POST /workflows/v1/dev/local-vault returned HTTP {resp.status_code}: "
+            "the app server does not serve the dev-only local-vault route. Start "
+            "it with ATLAN_ENABLE_DEV_LOCAL_VAULT=true (run_dev_combined sets it) "
+            "and ATLAN_DEPLOYMENT_NAME unset or 'local'.\n",
+        )
     resp.raise_for_status()
     result = resp.json()
 
