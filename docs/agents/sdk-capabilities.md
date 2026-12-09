@@ -19,7 +19,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 75 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 60 |
-| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 250 |
+| `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 254 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
 | `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
@@ -1719,6 +1719,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Summary:** Add a table to the scope with its incremental state.
 - **Defined in:** `application_sdk/common/incremental/state/table_scope.py`
 
+#### `app_sensitive_fields`
+
+- **Import:** `from application_sdk.common.sensitive_fields import app_sensitive_fields`
+- **Signature:** `app_sensitive_fields(generated_dir: str | None = None) -> frozenset[str]`
+- **Summary:** Dotted paths the app's credential templates mark as sensitive.
+- **Defined in:** `application_sdk/common/sensitive_fields.py`
+
 #### `application_name_from_env`
 
 - **Import:** `from application_sdk.common.task_queue import application_name_from_env`
@@ -2162,6 +2169,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Summary:** Whether this worker is a Self-Deployed Runtime agent: the secret store,
 - **Defined in:** `application_sdk/common/atomic.py`
 
+#### `is_sensitive_field`
+
+- **Import:** `from application_sdk.common.sensitive_fields import is_sensitive_field`
+- **Signature:** `is_sensitive_field(key: str, template_paths: frozenset[str] = frozenset()) -> bool`
+- **Summary:** Whether the credential field *key* holds a secret.
+- **Defined in:** `application_sdk/common/sensitive_fields.py`
+
 #### `iter_scope_table_qns`
 
 - **Import:** `from application_sdk.common.incremental.state.table_scope import iter_scope_table_qns`
@@ -2182,6 +2196,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `kebab_to_camel(key: str) -> str`
 - **Summary:** Convert a kebab-case key to camelCase.
 - **Defined in:** `application_sdk/common/transforms.py`
+
+#### `literal_sensitive_fields`
+
+- **Import:** `from application_sdk.common.sensitive_fields import literal_sensitive_fields`
+- **Signature:** `literal_sensitive_fields(credential: Mapping[str, *, ...)`
+- **Summary:** The sensitive fields of *credential* whose value did not come from the store.
+- **Defined in:** `application_sdk/common/sensitive_fields.py`
 
 #### `managed_duckdb_connection`
 
@@ -2826,6 +2847,13 @@ Shared utilities — SQL filters, concurrency helpers, TaskStatistics, Dataframe
 - **Signature:** `SAFE_FILTER_PATTERN: str`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/common/sql_filters.py`
+
+#### `SECRET_NAME_SUFFIXES`
+
+- **Import:** `from application_sdk.common.sensitive_fields import SECRET_NAME_SUFFIXES`
+- **Signature:** `SECRET_NAME_SUFFIXES: tuple[str, ...]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/common/sensitive_fields.py`
 
 #### `SpillableKey`
 

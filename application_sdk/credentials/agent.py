@@ -47,11 +47,13 @@ from typing import TYPE_CHECKING, Any
 
 import orjson
 
+from application_sdk.common.sensitive_fields import literal_sensitive_fields
 from application_sdk.common.transforms import transform_agent_credentials
 from application_sdk.credentials.errors import (
     CredentialError,
     CredentialNotFoundError,
     CredentialParseError,
+    CredentialValidationError,
 )
 from application_sdk.credentials.spec import VALUE_SOURCES_KEY
 from application_sdk.errors import (
@@ -158,6 +160,10 @@ async def resolve_agent_credential(
         CredentialParseError: If the fetched bundle isn't valid JSON.
         CredentialNotFoundError: If the secret store does not have
             a bundle at ``secret_path``.
+        CredentialValidationError: If a sensitive field (a password, key
+            or token, see :mod:`application_sdk.common.sensitive_fields`)
+            of the selected auth type did not resolve from the secret store.
+            Sensitive fields never fall back to the value as entered.
         SecretStoreError: For any other secret-store failure, in either
             mode — a dependency failure, not a credential one. The
             :class:`SecretStoreUnavailableError` /
@@ -171,7 +177,8 @@ async def resolve_agent_credential(
           Useful for ``secretstores.local.env``-backed deployments
           where each env var holds one credential value, avoiding the
           all-in-one-JSON-bundle workaround. Non-secret fields
-          (host/port) silently fall through unchanged.
+          (host/port) silently fall through unchanged; sensitive ones
+          must resolve.
         * ``secret-path`` set (and ``key-type`` not single-key): the
           bundle is fetched once from ``secret_path`` and ref-keys are
           substituted from it (the original v2 multi-key behavior).
@@ -186,22 +193,75 @@ async def resolve_agent_credential(
     """
     raw = spec.to_raw_dict()
 
+    from_store: set[str] = set()
     if spec.value_sources is not None:
         resolved_flat, _ = await _resolve_declared(
             secret_store, raw, spec.value_sources
         )
+        from_store.update(spec.value_sources)
     elif spec.key_type == "single-key":
         _warn_undeclared_sources()
         bundle = await _fetch_per_key_bundle(secret_store, raw)
-        resolved_flat, _ = _substitute(raw, bundle)
+        resolved_flat, _ = _substitute(raw, bundle, resolved_keys=from_store)
     elif spec.secret_path:
         _warn_undeclared_sources()
         bundle = await _fetch_bundle(secret_store, spec.secret_path)
-        resolved_flat, _ = _substitute(raw, bundle)
+        resolved_flat, _ = _substitute(raw, bundle, resolved_keys=from_store)
     else:
-        resolved_flat = raw
+        # Direct call with no fetch anchor (dev/testing): nothing reaches the
+        # store, so there is no reference to enforce.
+        return transform_agent_credentials(raw)
 
+    _reject_literal_secrets(raw, from_store)
     return transform_agent_credentials(resolved_flat)
+
+
+def _literal_secret_fields(raw: dict[str, Any], from_store: set[str]) -> list[str]:
+    """Sensitive fields of the selected auth type left at the value as entered."""
+    auth_type = raw.get("auth-type")
+    return literal_sensitive_fields(
+        {k: v for k, v in raw.items() if k != VALUE_SOURCES_KEY},
+        from_store,
+        auth_type=auth_type if isinstance(auth_type, str) else None,
+        skip=_LITERAL_KEYS,
+    )
+
+
+def _literal_secret_message(fields: list[str]) -> str:
+    return (
+        f"Sensitive credential field(s) {', '.join(fields)} did not resolve "
+        "from the secret store. Passwords, keys and tokens must be secret-store "
+        "references: a value the store has no entry for is not used as the "
+        "credential."
+    )
+
+
+#: The next step for a literal sensitive value, shared by the resolver error
+#: and the preflight row.
+_LITERAL_SECRET_ACTION = (
+    "Store each listed value in your secret store and enter its secret name "
+    "(or, in the declared-source format, a secretKeyRef) in the field instead "
+    "of the value itself."
+)
+
+
+def _reject_literal_secrets(raw: dict[str, Any], from_store: set[str]) -> None:
+    """Fail when a sensitive field kept the value as entered.
+
+    The legacy formats fall back to a field's own value when the store has no
+    entry for it, and the declared-source format accepts ``{"value": ...}``.
+    For a password, key or token that fallback means a real secret was typed
+    into the workflow config, which is stored and shown with it. Refusing it
+    makes such a config fail its test and every run instead of working.
+
+    Raises:
+        CredentialValidationError: Names the offending fields, never values.
+    """
+    fields = _literal_secret_fields(raw, from_store)
+    if fields:
+        raise CredentialValidationError(
+            f"{_literal_secret_message(fields)} {_LITERAL_SECRET_ACTION}"
+        )
 
 
 def _warn_undeclared_sources() -> None:
@@ -645,13 +705,18 @@ def _probe_candidates(raw: dict[str, Any]) -> list[str]:
 
 
 def _substitute(
-    agent: dict[str, Any], bundle: dict[str, Any]
+    agent: dict[str, Any],
+    bundle: dict[str, Any],
+    *,
+    resolved_keys: set[str] | None = None,
 ) -> tuple[dict[str, Any], int]:
     """Replace ref-key string values in ``agent`` with values from ``bundle``.
 
     Returns the substituted dict and the number of fields that were actually
     replaced from the bundle (0 means nothing resolved — every field kept its
-    literal placeholder).
+    literal placeholder). When ``resolved_keys`` is given, the dotted key of
+    every replaced field is added to it (``extra.<field>`` for the nested
+    ``extra`` dict), so the caller can tell a store value from a literal.
 
     Mirrors v2's
     :meth:`application_sdk.services.secretstore.SecretStore.resolve_credentials`:
@@ -670,13 +735,17 @@ def _substitute(
     """
     substituted = 0
 
-    def _sub(container: dict[str, Any], key: str, value: Any) -> bool:
+    def _sub(
+        container: dict[str, Any], key: str, value: Any, dotted: str | None = None
+    ) -> bool:
         nonlocal substituted
         if not isinstance(value, str):
             return False
         if value in bundle:
             container[key] = bundle[value]
             substituted += 1
+            if resolved_keys is not None:
+                resolved_keys.add(dotted or key)
             return True
         # Agent mode kept the field's literal value because the secret store had
         # no matching key. Logged at INFO (no secret value, only the field name)
@@ -699,7 +768,7 @@ def _substitute(
     if isinstance(extra, dict):
         new_extra = dict(extra)
         for key, value in list(new_extra.items()):
-            _sub(new_extra, key, value)
+            _sub(new_extra, key, value, f"extra.{key}")
         out["extra"] = new_extra
 
     return out, substituted
@@ -759,11 +828,16 @@ async def check_secret_store_access(
        contacted.
     3. **Secret-path not found** (``fatal`` only) — the store is reachable but the
        configured ``secret-path`` doesn't exist, so credentials can't resolve.
-    4. **Nothing resolved** (neither flag) — the store is reachable but not a
-       single ref-key was substituted, so every credential field falls back to
-       its literal value. A likely misconfiguration (surfaced as a failed row),
-       but NOT fatal: a customer who put raw secrets directly in the config can
-       still connect, so the preflight keeps running the connectivity checks.
+    4. **Literal secret** (``fatal`` only) — a sensitive field (password, key,
+       token) of the selected auth type did not resolve from the store. Its
+       value is not used as the credential (see
+       :func:`resolve_agent_credential`), so connectivity has nothing to try.
+    5. **Nothing resolved** (neither flag) — the store is reachable but not a
+       single ref-key was substituted, and no sensitive field is affected
+       (case 4 takes precedence), so only non-secret fields fall back to
+       their literal value. A likely misconfiguration (surfaced as a failed
+       row), but NOT fatal: the preflight keeps running the connectivity
+       checks.
 
     On any non-fatal outcome ``resolved`` carries the substituted credential dict
     so the caller can build credentials without a second store fetch.
@@ -837,7 +911,11 @@ async def check_secret_store_access(
             suggested_action="Check that the secret store is running and reachable from the SDR worker.",
         )
 
-    resolved_flat, substituted = _substitute(raw, bundle)
+    from_store: set[str] = set()
+    resolved_flat, substituted = _substitute(raw, bundle, resolved_keys=from_store)
+    literal = _literal_secret_fields(raw, from_store)
+    if literal:
+        return _literal_secret_result(literal, substituted)
     # Same substitution the resolver runs (resolve_agent_credential): return the
     # transformed dict so the caller reuses it instead of re-fetching the bundle.
     resolved = transform_agent_credentials(resolved_flat)
@@ -867,6 +945,21 @@ async def check_secret_store_access(
             "retrieved."
         ),
         resolved=resolved,
+    )
+
+
+def _literal_secret_result(fields: list[str], substituted: int) -> SecretStoreCheckResult:
+    """The preflight row for a sensitive field left at the value as entered.
+
+    A config gap, not an outage: fatal, not ``store_down``. Field names only.
+    """
+    return SecretStoreCheckResult(
+        passed=False,
+        store_down=False,
+        fatal=True,
+        substituted=substituted,
+        message=_literal_secret_message(fields),
+        suggested_action=_LITERAL_SECRET_ACTION,
     )
 
 
@@ -925,6 +1018,9 @@ async def _check_declared_sources(
                 "secret-store identity can read the declared secrets."
             ),
         )
+    literal = _literal_secret_fields(spec.to_raw_dict(), set(sources))
+    if literal:
+        return _literal_secret_result(literal, substituted)
     resolved = transform_agent_credentials(resolved_flat)
     if not sources:
         message = "No secret references declared - all values are used as entered."
