@@ -205,7 +205,7 @@ Let a failing tool raise; do not put the exception text into the tool's output. 
 | a `fastmcp.exceptions.ToolError` | its text, with credentials redacted |
 | anything else | a fixed `Tool '<name>' failed with an internal error`. None of the exception's text is sent. |
 
-The full failure, redacted, with its traceback, goes to the SDK logger. To give the caller an actionable message, raise a typed `AppError` with a message that holds no secrets:
+The SDK logger records what the caller was answered, plus the type and frames (`file:line in function`) of each exception in the chain. It never records an exception's message, because a secret in free text cannot always be recognised and redacted. To give the caller an actionable message, raise a typed `AppError` with a message that holds no secrets:
 
 ```python
 from application_sdk.errors import AuthError

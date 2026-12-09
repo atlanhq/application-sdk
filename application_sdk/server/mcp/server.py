@@ -8,6 +8,7 @@ using streamable HTTP transport.
 
 import functools
 import inspect
+import traceback
 from collections.abc import Callable
 from typing import Any
 
@@ -16,12 +17,7 @@ from fastmcp.exceptions import ToolError
 from fastmcp.server.http import StarletteWithLifespan
 
 from application_sdk.constants import MCP_METADATA_KEY
-from application_sdk.errors.base import (
-    AppError,
-    redact_secrets,
-    safe_traceback,
-    sanitize_cause_repr,
-)
+from application_sdk.errors.base import AppError, redact_secrets
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.server.mcp.models import MCPMetadata
 
@@ -32,33 +28,72 @@ __all__ = [
 logger = get_logger(__name__)
 
 
-def _tool_error_for(exc: Exception, tool_name: str, app_name: str) -> ToolError:
-    """Log a tool's failure through the SDK logger and build what the caller sees.
+# Bounds for the failure log: how many chained exceptions it walks, and how
+# many frames (innermost kept) it prints per exception.
+_LOG_CHAIN_MAX = 8
+_LOG_FRAMES_MAX = 20
 
-    The MCP caller is an AI client outside the pod, so it gets the same answer
-    the handler routes give an HTTP caller:
+
+def _caller_text(exc: Exception, tool_name: str) -> str:
+    """The sanitized text the MCP caller receives for a tool failure.
 
     - an ``AppError`` → its ``CATEGORY.CODE`` and its redacted ``message``
       (never ``str(exc)``, which for a legacy error also carries the cause);
     - a ``ToolError`` the tool raised on purpose → its text, redacted;
     - anything else → a fixed message that names the tool and nothing more.
-
-    The full (redacted, capped) failure and traceback go to the SDK logger, the
-    only server-side record of the call.
     """
-    # conformance: ignore[L009] boundary handler logs the redacted exception and traceback then answers the MCP caller with a sanitized ToolError; the log is the only server-side record.
+    if isinstance(exc, AppError):
+        return f"{exc.qualified_code}: {redact_secrets(exc.message)}"
+    if isinstance(exc, ToolError):
+        return redact_secrets(str(exc))
+    return f"Tool {tool_name!r} failed with an internal error"
+
+
+def _failure_log_detail(exc: BaseException) -> str:
+    """Describe a failure from SDK-controlled parts only, for the server log.
+
+    Exception messages are free text a driver or library writes, and
+    :func:`redact_secrets` is a denylist that cannot recognise every secret
+    (a bare token after a word, say). So the log never carries one: it holds
+    the type name and the frames (``file:line in function``, no source text)
+    of each exception along the ``__cause__``/``__context__`` chain. The text
+    the caller was answered with is logged beside it, so an ``AppError``'s
+    code and message are still there.
+    """
+    lines: list[str] = []
+    seen: set[int] = set()
+    current: BaseException | None = exc
+    while current is not None and id(current) not in seen:
+        if len(seen) >= _LOG_CHAIN_MAX:
+            lines.append("  … (further chained exceptions omitted)")
+            break
+        seen.add(id(current))
+        prefix = "" if current is exc else "caused by "
+        lines.append(f"{prefix}{type(current).__module__}.{type(current).__qualname__}")
+        frames = traceback.extract_tb(current.__traceback__)[-_LOG_FRAMES_MAX:]
+        lines.extend(f"  at {f.filename}:{f.lineno} in {f.name}" for f in frames)
+        current = current.__cause__ or current.__context__
+    return "\n".join(lines)
+
+
+def _tool_error_for(exc: Exception, tool_name: str, app_name: str) -> ToolError:
+    """Log a tool's failure through the SDK logger and build what the caller sees.
+
+    The MCP caller is an AI client outside the pod; it gets
+    :func:`_caller_text`. The SDK log, the only server-side record of the call,
+    gets that text plus :func:`_failure_log_detail`, and never the raw
+    exception message.
+    """
+    text = _caller_text(exc, tool_name)
+    # conformance: ignore[L009] boundary handler logs the exception's type chain and frames (no free-text message) then answers the MCP caller with a sanitized ToolError; the log is the only server-side record.
     logger.error(
-        "MCP tool %s failed for app %s: %s\n%s",
+        "MCP tool %s failed for app %s, answered %r\n%s",
         tool_name,
         app_name,
-        sanitize_cause_repr(exc),
-        safe_traceback(exc),
+        text,
+        _failure_log_detail(exc),
     )
-    if isinstance(exc, AppError):
-        return ToolError(f"{exc.qualified_code}: {redact_secrets(exc.message)}")
-    if isinstance(exc, ToolError):
-        return ToolError(redact_secrets(str(exc)))
-    return ToolError(f"Tool {tool_name!r} failed with an internal error")
+    return ToolError(text)
 
 
 def _guard_tool_errors(

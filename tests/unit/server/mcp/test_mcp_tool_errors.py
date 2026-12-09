@@ -19,8 +19,10 @@ Test Case Summary:
 |                                                | minus credentials                        |
 | test_fastmcp_logger_prints_no_secret           | fastmcp's stdlib logger (outside SDK     |
 |                                                | redaction) never sees the exception      |
-| test_failure_is_logged_through_sdk_logger      | the SDK logger records the failure,      |
-|                                                | redacted                                 |
+| test_failure_is_logged_through_sdk_logger      | the SDK log has type + frames, never the |
+|                                                | exception message                        |
+| test_app_error_log_keeps_code_and_drops_cau..  | an AppError's code/message are logged;   |
+|                                                | its cause is logged by type only         |
 | test_mask_error_details_is_on                  | the fastmcp backstop is really wired     |
 +------------------------------------------------+------------------------------------------+
 """
@@ -169,20 +171,42 @@ class TestToolErrorLogging:
         for secret in (DSN_PASSWORD, BARE_TOKEN, CAUSE_SECRET):
             assert secret not in logged
 
-    async def test_failure_is_logged_through_sdk_logger(
-        self, mcp_server: MCPServer
-    ) -> None:
+    @staticmethod
+    async def _sdk_log_line(mcp_server: MCPServer, tool: str) -> str:
         sdk_logger = MagicMock()
         with patch("application_sdk.server.mcp.server.logger", sdk_logger):
-            await _error_text(mcp_server, "boom")
+            await _error_text(mcp_server, tool)
 
         sdk_logger.error.assert_called_once()
         args = sdk_logger.error.call_args.args
-        assert args[1:3] == ("boom", APP_NAME)
-        rendered = args[0] % args[1:]
-        assert "RuntimeError" in rendered
-        assert "connect failed" in rendered
-        assert DSN_PASSWORD not in rendered
+        assert args[1:3] == (tool, APP_NAME)
+        return args[0] % args[1:]
+
+    async def test_failure_is_logged_through_sdk_logger(
+        self, mcp_server: MCPServer
+    ) -> None:
+        """The log names the exception type and the frame it was raised in.
+
+        It never carries the exception's message: a bare token cannot be
+        recognised by redaction, so dropping the text is what keeps it out.
+        """
+        rendered = await self._sdk_log_line(mcp_server, "boom")
+
+        assert "builtins.RuntimeError" in rendered
+        assert "in boom" in rendered
+        assert "failed with an internal error" in rendered
+        for leaked in (DSN_PASSWORD, BARE_TOKEN, "connect failed", "token"):
+            assert leaked not in rendered
+
+    async def test_app_error_log_keeps_code_and_drops_cause_text(
+        self, mcp_server: MCPServer
+    ) -> None:
+        rendered = await self._sdk_log_line(mcp_server, "auth_fail")
+
+        assert "AUTH.AUTH: Source rejected the credentials" in rendered
+        assert "caused by builtins.RuntimeError" in rendered
+        assert CAUSE_SECRET not in rendered
+        assert "driver said" not in rendered
 
 
 class TestFastMCPWiring:
