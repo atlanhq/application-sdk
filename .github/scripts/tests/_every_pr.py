@@ -15,11 +15,11 @@ from _workflows import REPO_ROOT, load_workflow, triggers
 
 
 def assert_runs_on_every_pr(module: str) -> None:
-    """Fail unless a job with no ``if:`` runs ``pytest`` on ``module``, unfiltered.
+    """Fail unless a job with no ``if:`` or ``needs:`` runs ``pytest`` on ``module``, unfiltered.
 
     ``module`` is the guard's path from the repo root. A path filter on the
-    workflow, or an ``if:`` on the job or the step, would skip the guard on the
-    PRs it filters out. The suite's ``pytest`` job skips ``bump-version``
+    workflow, an ``if:`` on the job or the step, or a ``needs:`` on a job that
+    can skip, would skip the guard on the PRs it filters out. The suite's ``pytest`` job skips ``bump-version``
     branches, and nothing stops one from touching a test root, so it does not
     count.
     """
@@ -43,10 +43,13 @@ def assert_runs_on_every_pr(module: str) -> None:
     # tag push, which is not a PR.
     assert "needs" not in caller, caller
     assert caller.get("if") == "github.event_name != 'push'", caller.get("if")
+    # A `needs:` counts as a condition too: a job skips when a job it needs is
+    # skipped, and the suite's `pytest` job skips bump-version branches.
     unconditional = [
         name
         for name, job in workflow["jobs"].items()
         if "if" not in job
+        and "needs" not in job
         and any(
             "if" not in step and _runs_pytest_on(step.get("run", ""), module)
             for step in job["steps"]
@@ -54,7 +57,8 @@ def assert_runs_on_every_pr(module: str) -> None:
     ]
     assert unconditional, (
         f"no job in scripts-tests.yaml runs pytest on {module} without an `if:` "
-        "on the job or the step, so some PRs would skip the guard"
+        "on the job or the step, or a `needs:` on the job, so some PRs would "
+        "skip the guard"
     )
 
 
