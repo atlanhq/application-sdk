@@ -281,7 +281,7 @@ app-contract-toolkit 1.0.0 removes the five legacy modules (`NativeApp.pkl`, `Na
 - A contract that amends or imports a legacy module fails `pkl eval` with `Cannot find module …/NativeApp.pkl` (or the module it names). Move it to `App.pkl` with the `baseline-app` skill; conformance rules K001 and K002 flag every app still on a legacy module.
 - A contract that sets `emitEntrypoints` fails `pkl eval` because the property no longer exists. Delete the line. On a non-system app, or a system bundle with trigger-bearing entrypoints, the toolkit then renders the `entrypoints:` block, controlled by `packageId` and `marketplaceCard` (see "Marketplace Tiles" in `docs/reference.md`). A `type = "system"` app with no trigger-bearing entrypoint renders no block either way.
 
-The 0.x releases still ship the legacy modules and print a `pkl: WARN:` deprecation line when one is evaluated.
+The 0.x releases still ship the legacy modules. They print a `pkl: WARN:` deprecation line when a contract evaluates `NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl` or `Credential.pkl`, or sets `emitEntrypoints`. `Renderers.pkl` has no output of its own, so it prints nothing.
 
 ## Pipeline Block
 
