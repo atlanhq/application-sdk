@@ -143,11 +143,17 @@ async def test_the_activity_and_the_frame_decide_a_category_alike(
 
 class TestTheActivityAsksOnce:
     """One verdict, one ``gate_action()`` call: the deferral and the row's
-    decision cannot come from two different questions."""
+    decision cannot come from two different questions.
+
+    Runs every category, not one per class: it is the guard against a
+    category-specific branch in the activity ahead of ``gate_action()``, which
+    the table cannot see. The expectation is ``gate_action()``'s own answer, so
+    a policy change fails only the table, never this test.
+    """
 
     @pytest.mark.parametrize("final", [True, False], ids=["final", "earlier"])
     @pytest.mark.parametrize("mode", MODES, ids=lambda m: m.value)
-    @pytest.mark.parametrize("category", CATEGORIES, ids=lambda c: c.value)
+    @pytest.mark.parametrize("category", list(FailureCategory), ids=lambda c: c.value)
     async def test_a_not_ready_verdict(
         self,
         category: FailureCategory,
@@ -166,17 +172,28 @@ class TestTheActivityAsksOnce:
             mock.patch.object(preflight_gate._policy, "gate_action", side_effect=spy),
             mock.patch.object(preflight_gate, "_is_final_attempt", return_value=final),
         ):
+            raised: str | None = None
             try:
                 await _verdict_gate(_not_ready(category), mode=mode)(
                     PreflightGateInput()
                 )
-            except ApplicationError:
-                pass
+            except ApplicationError as exc:
+                raised = exc.type
         ((verdict, posture, attempt),) = calls
         assert verdict == policy.GateVerdict(policy.VerdictKind.NOT_READY, category)
         assert posture.gate_mode is mode
         assert attempt == policy.Attempt(final=final)
         action = real(verdict, posture, attempt)
+        # The activity enforces the answer it got: a block fails the run, a
+        # deferral raises the retry marker, a proceed raises nothing.
+        assert (
+            raised
+            == {
+                policy.GateActionKind.BLOCK: preflight_gate.PREFLIGHT_FAILED_ERROR_TYPE,
+                policy.GateActionKind.DEFER: preflight_gate.PREFLIGHT_NO_VERDICT_ERROR_TYPE,
+                policy.GateActionKind.PROCEED: None,
+            }[action.action]
+        )
         row = _outcome_event(capture_preflight_outcomes)
         if action.action is policy.GateActionKind.DEFER:
             # A deferring attempt raises the retry marker and emits no row.
