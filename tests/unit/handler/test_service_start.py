@@ -1284,6 +1284,34 @@ class TestStartWorkflowExtras:
         finally:
             patcher.stop()
 
+    def test_null_credentials_body_is_stripped_like_a_flat_one(self) -> None:
+        """``"credentials": null`` lifts the flat keys just as an absent key does."""
+        from application_sdk.app.base import App
+
+        class _NullCredsApp(App):
+            async def run(self, input: _ExtraAllowInput) -> _RoutingOutput:
+                return _RoutingOutput()
+
+        client, mock_client, patcher = self._wire(_NullCredsApp)
+        try:
+            response = client.post(
+                "/workflows/v1/start",
+                json={
+                    "connection_name": "conn",
+                    "credentials": None,
+                    "username": "user-placeholder",
+                    "password": "password-placeholder",
+                },
+            )
+            assert response.status_code == 200, response.text
+            input_data = mock_client.start_workflow.call_args.kwargs["args"][0]
+            dumped = input_data.model_dump()
+            for key in ("password", "username", "credentials"):
+                assert key not in dumped
+            assert dumped["connection_name"] == "conn"
+        finally:
+            patcher.stop()
+
     @pytest.mark.parametrize(
         "sent_extra",
         [{"warehouse": "wh-placeholder"}, "not-json-placeholder-extra"],

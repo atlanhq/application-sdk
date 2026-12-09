@@ -1028,7 +1028,7 @@ def register_metadata_routes(app: FastAPI, source: MetadataSource) -> None:
         # No credential value reaches the contract's verdict, including the
         # flat v2 keys the normaliser lifted but left in the body.
         inline_credentials = _pop_inline_credentials(
-            body, sent_flat="credentials" not in raw_body
+            body, sent_flat=raw_body.get("credentials") is None
         )
         for key in ("workflow_id", "workflow_type"):
             body.pop(key, None)

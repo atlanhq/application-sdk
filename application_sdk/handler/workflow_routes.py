@@ -422,7 +422,8 @@ async def _parse_start_request(
             detail=f"App class {app_cls.__name__} entry point has no input type.",
         )
 
-    sent_flat = "credentials" not in body
+    # Absent and null are the same to the normaliser: both lift flat keys.
+    sent_flat = body.get("credentials") is None
     body = normalize(body)
     # Always strip raw credentials — never pass through to Temporal history.
     # Credentials are resolved at runtime via DaprCredentialVault using

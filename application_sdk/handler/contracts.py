@@ -377,8 +377,9 @@ def _pop_inline_credentials(
 
     *body* is the output of the route's credential normalizer (by default
     :func:`normalize_credentials`) and is changed in place. *sent_flat* is
-    whether the body as sent had no ``credentials`` key, i.e. whether a list
-    found there now was lifted from format-3 flat top-level keys.
+    whether the body as sent had no ``credentials`` value, absent or null
+    (the normalizer treats both alike), i.e. whether a list found there now
+    was lifted from format-3 flat top-level keys.
 
     The normalizer leaves those flat keys in the body, so removing only
     ``credentials`` would hand ``password`` and ``username`` to the workflow
