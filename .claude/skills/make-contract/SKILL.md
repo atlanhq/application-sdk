@@ -252,11 +252,14 @@ Route the app by what Discovery found:
 
 - **Fresh** — no contract yet, or already amends `App.pkl` on a current toolkit
   and clears the version floor. Author/edit directly; no migration.
-- **On a removed module** — a contract file amends or extends `NativeApp.pkl`,
-  `NativeAppBundle.pkl` or `Credential.pkl` (directly, or via `import … as X`
-  then `(X) { … }`), or imports `Config.pkl`, `Credential.pkl` or
-  `Renderers.pkl`. Toolkit 1.0.0 removed these modules, so the app is stuck on a
-  0.x pin until it moves to `App.pkl` (see Migrations).
+- **On a removed module** — a contract file is built on, or imports, any of
+  the five modules toolkit 1.0.0 removed (`NativeApp.pkl`,
+  `NativeAppBundle.pkl`, `Config.pkl`, `Credential.pkl`, `Renderers.pkl`).
+  That covers every form conformance flags (K001 / K002): `amends` or
+  `extends` any of the five directly; `import` one (bare, or `as X`) and then
+  amend it with `(X) { … }` or instantiate it with `new X { … }`; or just
+  `import` one. The app is stuck on a 0.x pin until it moves to `App.pkl`
+  (see Migrations).
 - **Sets `emitEntrypoints`** — the property was removed in toolkit 1.0.0.
   Propose deleting the line and accepting the generated `entrypoints:` block
   (see Primitive Model).
