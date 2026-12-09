@@ -630,24 +630,94 @@ def test_exchange_retries_a_transient_failure(
     assert urls == [_TOKEN_URL, _TOKEN_URL]
     err = capsys.readouterr().err
     assert "dataforge token exchange failed" in err
-    assert "attempt 2 of 3" in err
+    assert "retrying in 2s" in err
 
 
-def test_exchange_gives_up_after_the_last_attempt(monkeypatch):
+def _recorded_waits(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    """Record each backoff, still advancing the clock the suite's sleep moves."""
+    waits: list[float] = []
+    advance = time.sleep
+
+    def _sleep(seconds: float) -> None:
+        waits.append(seconds)
+        advance(seconds)
+
+    monkeypatch.setattr(time, "sleep", _sleep)
+    return waits
+
+
+def test_exchange_gives_up_when_the_api_stays_unreachable(
+    monkeypatch: pytest.MonkeyPatch,
+):
     """An API that stays unreachable still fails with the same named error."""
-    urls = _exchange_stub(
-        monkeypatch, [urllib.error.URLError("timed out")] * fds.RETRY_ATTEMPTS
-    )
+    urls = _exchange_stub(monkeypatch, [urllib.error.URLError("refused")] * 20)
     with pytest.raises(fds.DataforgeSourceError, match="URLError — is the VPN up"):
         fds._exchange_for_service_token(_API, "oidc")
-    assert urls == [_TOKEN_URL] * fds.RETRY_ATTEMPTS
+    assert set(urls) == {_TOKEN_URL}
 
 
-def test_exchange_gateway_error_that_persists_names_its_status(monkeypatch):
-    urls = _exchange_stub(monkeypatch, [_http_error(503, b"")] * fds.RETRY_ATTEMPTS)
+def test_failures_that_return_at_once_are_retried_past_an_ingress_restart(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A refused connection or a 503 costs no time, so a fixed three attempts
+    were over in 7s, sooner than an ingress pod restarts. The retries span most
+    of the window and stop inside it."""
+    waits = _recorded_waits(monkeypatch)
+    urls = _exchange_stub(monkeypatch, [ConnectionRefusedError("refused")] * 20)
+    with pytest.raises(ConnectionRefusedError):
+        fds._read_retrying(urllib.request.Request(_TOKEN_URL), "probe")
+    assert 60 <= sum(waits) <= fds.RETRY_WINDOW_SECONDS
+    assert len(urls) == len(waits) + 1
+
+
+def test_a_call_that_stalls_is_not_retried_past_the_window(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Each stalled attempt costs the full request timeout, so the same window
+    allows only three of them."""
+    attempts: list[float] = []
+
+    def stalled(req: urllib.request.Request, timeout: int = 0):
+        attempts.append(time.monotonic())
+        time.sleep(timeout)
+        raise TimeoutError("read timed out")
+
+    monkeypatch.setattr(urllib.request, "urlopen", stalled)
+    started = time.monotonic()
+    with pytest.raises(TimeoutError):
+        fds._read_retrying(urllib.request.Request(_TOKEN_URL), "probe")
+    assert len(attempts) == 3
+    assert attempts[-1] - started <= fds.RETRY_WINDOW_SECONDS
+
+
+def test_exchange_gateway_error_that_persists_names_its_status(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    urls = _exchange_stub(monkeypatch, [_http_error(503, b"")] * 20)
     with pytest.raises(fds.DataforgeSourceError, match="HTTP 503"):
         fds._exchange_for_service_token(_API, "oidc")
-    assert urls == [_TOKEN_URL] * fds.RETRY_ATTEMPTS
+    assert len(urls) > 1 and set(urls) == {_TOKEN_URL}
+
+
+def test_a_connection_that_keeps_dying_mid_response_fails_named(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    """IncompleteRead is not an OSError. Once the retries run out it must still
+    end as the named error, from the exchange and from the credentials GET, not
+    as a traceback."""
+    cut = http.client.IncompleteRead(b"")
+    _exchange_stub(monkeypatch, [cut] * 20)
+    with pytest.raises(fds.DataforgeSourceError, match="IncompleteRead"):
+        fds._exchange_for_service_token(_API, "oidc")
+
+    monkeypatch.setattr(fds, "_github_oidc_token", lambda audience="dataforge": "jwt")
+    _exchange_stub(monkeypatch, [{"access_token": "svc"}, *[cut] * 20])
+    assert fds.main(["--datasource", "postgres", "--resource-id", "res-1"]) == 1
+    captured = capsys.readouterr()
+    assert "::error::dataforge credential resolution failed: IncompleteRead" in (
+        captured.err
+    )
+    assert captured.out == ""
 
 
 def test_main_survives_a_dropped_connection_on_each_dataforge_call(
@@ -695,13 +765,26 @@ def test_no_retry_starts_that_cannot_finish_by_the_callers_deadline(monkeypatch)
     assert len(urls) == 1
 
 
-def test_backoff_waits_between_attempts(monkeypatch: pytest.MonkeyPatch):
-    waits: list[float] = []
-    monkeypatch.setattr(time, "sleep", waits.append)
-    _exchange_stub(monkeypatch, [urllib.error.URLError("timed out")] * 3)
+def test_exchange_hands_the_callers_deadline_to_the_retry(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """The wake exchanges its token before its wait starts, so the exchange must
+    stop retrying at the job deadline it is given."""
+    urls = _exchange_stub(monkeypatch, [urllib.error.URLError("timed out")] * 3)
+    with pytest.raises(fds.DataforgeSourceError, match="URLError"):
+        fds._exchange_for_service_token(_API, "oidc", retry_until=time.monotonic() + 10)
+    assert urls == [_TOKEN_URL]
+
+
+def test_backoff_grows_then_holds_at_its_last_step(monkeypatch: pytest.MonkeyPatch):
+    waits = _recorded_waits(monkeypatch)
+    _exchange_stub(monkeypatch, [urllib.error.URLError("timed out")] * 20)
     with pytest.raises(urllib.error.URLError):
         fds._read_retrying(urllib.request.Request(_TOKEN_URL), "probe")
-    assert waits == list(fds.RETRY_BACKOFF_SECONDS)
+    steps = list(fds.RETRY_BACKOFF_SECONDS)
+    assert waits[: len(steps)] == steps
+    assert len(waits) > len(steps)
+    assert set(waits[len(steps) :]) == {steps[-1]}
 
 
 # ── Endpoint response-shape validation ─────────────────────────────────────────

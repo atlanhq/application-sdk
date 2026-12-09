@@ -94,8 +94,17 @@ class DataforgeSourceError(RuntimeError):
 # connection). A network-level failure, or a 502/503/504 from the ingress
 # itself, is therefore retried. Any other HTTP status is the API's real answer
 # and is never retried.
-RETRY_ATTEMPTS = 3
-RETRY_BACKOFF_SECONDS = (2, 5)
+#
+# Retries are bounded by time, not by count, because the two kinds of failure
+# cost very different amounts of it. A refused or reset connection and a 503
+# come back at once, so a fixed three attempts would be over in seconds, sooner
+# than an ingress pod restarts. A stalled connection costs the full request
+# timeout each time. No retry starts later than RETRY_WINDOW_SECONDS after the
+# first attempt: about eight attempts for failures that return at once, three
+# for a call that stalls for the whole timeout (about 100s in all).
+RETRY_WINDOW_SECONDS = 90
+# Wait before each retry; the last value repeats.
+RETRY_BACKOFF_SECONDS = (2, 5, 10, 15)
 RETRYABLE_HTTP_STATUS = frozenset({502, 503, 504})
 REQUEST_TIMEOUT_SECONDS = 30
 
@@ -110,44 +119,43 @@ def _read_retrying(
     """Send ``req`` and return the response body, retrying a transient failure.
 
     The last failure is re-raised unchanged, so each caller's own ``except``
-    clauses turn it into the same named error as a single attempt did.
+    clauses turn it into the same named error as a single attempt did. A
+    connection that dies mid-response raises ``http.client.HTTPException``
+    (``IncompleteRead``), which is not an ``OSError``: callers catch both.
 
     ``what`` names the call in the retry notice. The notice carries the failure
     type only, never the response or socket state, and goes to stderr: stdout is
     the fetch's JSON output.
 
     ``retry_until`` (``time.monotonic()`` seconds) is for a caller with its own
-    deadline: no retry starts unless it could finish by then.
+    deadline: no retry starts unless one more ``timeout`` fits before it.
+    ``timeout`` bounds each socket operation, not the whole exchange, for a retry
+    exactly as for the single attempt this replaces, so the caller keeps a
+    reserve past ``retry_until`` rather than treating it as a hard stop.
     """
-    for attempt in range(1, RETRY_ATTEMPTS + 1):
+    last_start = time.monotonic() + RETRY_WINDOW_SECONDS
+    if retry_until is not None:
+        last_start = min(last_start, retry_until - timeout)
+    retries = 0
+    while True:
         try:
             with urllib.request.urlopen(req, timeout=timeout) as resp:
                 return resp.read()
         except (OSError, http.client.HTTPException) as exc:
             # HTTPError is an OSError too: a status is transient only when it is
-            # the ingress's own. HTTPException covers a connection that died
-            # mid-response (IncompleteRead), which is not an OSError.
+            # the ingress's own.
             status = exc.code if isinstance(exc, urllib.error.HTTPError) else None
             if status is not None and status not in RETRYABLE_HTTP_STATUS:
                 raise
-            if attempt == RETRY_ATTEMPTS:
-                raise
-            delay = RETRY_BACKOFF_SECONDS[attempt - 1]
-            if (
-                retry_until is not None
-                and time.monotonic() + delay + timeout > retry_until
-            ):
+            delay = RETRY_BACKOFF_SECONDS[min(retries, len(RETRY_BACKOFF_SECONDS) - 1)]
+            if time.monotonic() + delay > last_start:
                 raise
             if isinstance(exc, urllib.error.HTTPError):
                 exc.close()
             failure = f"HTTP {status}" if status is not None else type(exc).__name__
-        print(
-            f"{what} failed ({failure}); retrying in {delay}s "
-            f"(attempt {attempt + 1} of {RETRY_ATTEMPTS}).",
-            file=sys.stderr,
-        )
+        retries += 1
+        print(f"{what} failed ({failure}); retrying in {delay}s.", file=sys.stderr)
         time.sleep(delay)
-    raise AssertionError("unreachable: the last attempt returns or raises")
 
 
 # ── HTTP (kept trivially monkeypatchable for tests) ──────────────────────────
@@ -282,7 +290,10 @@ def _oauth_base_urls(base_url: str) -> list[str]:
 
 
 def _exchange_for_service_token(
-    base_url: str, oidc_token: str, scope: str = "credentials:read"
+    base_url: str,
+    oidc_token: str,
+    scope: str = "credentials:read",
+    retry_until: float | None = None,
 ) -> str:
     """RFC 8693 token exchange: runner OIDC token -> 1h dataforge SERVICE token.
 
@@ -308,7 +319,9 @@ def _exchange_for_service_token(
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
         try:
-            body_json = json.loads(_read_retrying(req, "dataforge token exchange"))
+            body_json = json.loads(
+                _read_retrying(req, "dataforge token exchange", retry_until=retry_until)
+            )
             return body_json["access_token"]
         except urllib.error.HTTPError as exc:
             last_exc = exc
@@ -318,11 +331,16 @@ def _exchange_for_service_token(
             if exc.code == 404:
                 continue
             break
-        except (OSError, json.JSONDecodeError, KeyError) as exc:
+        except (
+            OSError,
+            http.client.HTTPException,
+            json.JSONDecodeError,
+            KeyError,
+        ) as exc:
             # URLError/timeout/OSError = the host is unreachable (VPN down,
-            # DNS, refused); JSONDecodeError/KeyError = an unexpected
-            # response shape. Fixed, body-free message — never echo the
-            # response or socket state.
+            # DNS, refused); HTTPException = the connection died mid-response;
+            # JSONDecodeError/KeyError = an unexpected response shape. Fixed,
+            # body-free message — never echo the response or socket state.
             raise DataforgeSourceError(
                 f"dataforge token exchange failed: {type(exc).__name__} — is "
                 "the VPN up and a workload binding registered for this repo "
@@ -568,8 +586,9 @@ def main(argv: list[str] | None = None) -> int:
                 resource_id=pin_resource,
                 credential_id=pin_credential,
             )
-        except (OSError, json.JSONDecodeError) as exc:
+        except (OSError, http.client.HTTPException, json.JSONDecodeError) as exc:
             # URLError/timeout/OSError = unreachable mid-resolution;
+            # HTTPException = the connection died mid-response;
             # JSONDecodeError = an unexpected response shape. Fixed,
             # body-free message — never echo the response or socket state.
             raise DataforgeSourceError(

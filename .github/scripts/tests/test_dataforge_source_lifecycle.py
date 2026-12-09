@@ -23,6 +23,7 @@ import time
 import urllib.error
 import urllib.request
 from email.message import Message
+from http.client import IncompleteRead
 from pathlib import Path
 
 import pytest
@@ -34,6 +35,7 @@ import dataforge_source_lifecycle as dfl  # noqa: E402
 from _gh_refs import RefListError  # noqa: E402
 from dataforge_source_lifecycle import (  # noqa: E402
     DataforgeLifecycleError,
+    DataforgeUnreachableError,
     Outcome,
     _parse_holder_name,
     create_holder,
@@ -43,7 +45,6 @@ from dataforge_source_lifecycle import (  # noqa: E402
     slug,
     wake,
 )
-from fetch_dataforge_source import RETRY_ATTEMPTS  # noqa: E402
 
 REPO = "atlanhq/atlan-documentdb-app"
 RID = "cratedb-ci-instance-uuid"
@@ -125,11 +126,11 @@ def df(monkeypatch: pytest.MonkeyPatch):
 
     state = {"statuses": ["PAUSED"], "resumed": 0, "paused": 0, "expected_wake": 0}
 
-    def _status(base, token, rid):
+    def _status(base, token, rid, **_k):
         q = state["statuses"]
         return q.pop(0) if len(q) > 1 else q[0]
 
-    monkeypatch.setattr(dfl, "service_token", lambda base: "svc")
+    monkeypatch.setattr(dfl, "service_token", lambda base, **_k: "svc")
     monkeypatch.setattr(dfl, "resource_status", _status)
     monkeypatch.setattr(
         dfl,
@@ -141,7 +142,7 @@ def df(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         dfl,
         "resume_resource",
-        lambda b, t, r: state.__setitem__("resumed", state["resumed"] + 1),
+        lambda b, t, r, **_k: state.__setitem__("resumed", state["resumed"] + 1),
     )
     monkeypatch.setattr(
         dfl,
@@ -414,7 +415,7 @@ def test_wake_tolerates_concurrent_resume(http: FakeHTTP, df, monkeypatch):
     monkeypatch.setattr(
         dfl,
         "resume_resource",
-        lambda b, t, r: (_ for _ in ()).throw(
+        lambda b, t, r, **_k: (_ for _ in ()).throw(
             DataforgeLifecycleError(
                 "dataforge POST .../resume failed: HTTP 409 (conflict)"
             )
@@ -443,7 +444,7 @@ def test_wake_reraises_when_resume_fails_and_still_paused(
     monkeypatch.setattr(
         dfl,
         "resume_resource",
-        lambda b, t, r: (_ for _ in ()).throw(
+        lambda b, t, r, **_k: (_ for _ in ()).throw(
             DataforgeLifecycleError(
                 "dataforge POST .../resume failed: HTTP 403 (forbidden)"
             )
@@ -730,23 +731,35 @@ def test_resume_and_pause_retry_a_transient_failure(
     assert methods == ["POST", "POST"]
 
 
-def test_unreachable_api_fails_named_after_the_last_attempt(
-    monkeypatch: pytest.MonkeyPatch,
+@pytest.mark.parametrize(
+    ("failure", "named"),
+    [
+        (urllib.error.URLError("timed out"), "URLError — is the VPN up"),
+        (IncompleteRead(b""), "IncompleteRead — is the VPN up"),
+        (urllib.error.HTTPError(BASE, 503, "unavailable", Message(), None), "HTTP 503"),
+    ],
+    ids=["no-connection", "cut-mid-response", "gateway-503"],
+)
+def test_api_that_stays_unreachable_fails_named_as_unreachable(
+    monkeypatch: pytest.MonkeyPatch, failure: Exception, named: str
 ):
-    methods = _urlopen_playing(monkeypatch, [urllib.error.URLError("timed out")])
-    with pytest.raises(DataforgeLifecycleError, match="URLError — is the VPN up"):
+    """No answer from the API itself, for the whole retry window: a named error
+    (never a traceback) of the kind the wake's poll waits out."""
+    methods = _urlopen_playing(monkeypatch, [failure])
+    with pytest.raises(DataforgeUnreachableError, match=named):
         dfl.read_resource(BASE, "t", RID)
-    assert len(methods) == RETRY_ATTEMPTS
+    assert len(methods) > 3
 
 
 def test_a_real_answer_from_the_api_is_not_retried(monkeypatch: pytest.MonkeyPatch):
     """A 4xx is DataForge's answer (not paused, forbidden, unknown id): retrying
-    it would only delay the named error."""
+    it would only delay the named error, and the wake must not wait it out."""
     rejection = urllib.error.HTTPError(BASE, 409, "conflict", Message(), None)
     methods = _urlopen_playing(monkeypatch, [rejection])
-    with pytest.raises(DataforgeLifecycleError, match="HTTP 409"):
+    with pytest.raises(DataforgeLifecycleError, match="HTTP 409") as caught:
         dfl.resume_resource(BASE, "t", RID)
     assert methods == ["POST"]
+    assert not isinstance(caught.value, DataforgeUnreachableError)
 
 
 def test_poll_read_is_not_retried_past_the_readiness_deadline(
@@ -775,6 +788,178 @@ def test_wake_bounds_poll_retries_by_its_own_deadline(
     wake(BASE, RID, REPO, 7, 1, ready_timeout_seconds=600, poll_seconds=15)
     assert len(seen) == 1 and seen[0] is not None
     assert before + 600 <= seen[0] <= time.monotonic() + 600
+
+
+def test_wake_bounds_every_dataforge_retry_by_the_job_deadline(
+    http: FakeHTTP, df, monkeypatch: pytest.MonkeyPatch
+):
+    """No call in a wake may retry into the runner's kill. The token exchange,
+    which runs before the wait, stops at the job deadline less the reserve; the
+    state read, the resume and the read after a failed resume stop at the wait's
+    own deadline, which is never later."""
+    _stub_holder_create(http)
+    token_bounds: list[float | None] = []
+    wait_bounds: list[float | None] = []
+    statuses = iter(["PAUSED", "PROVISIONED"])
+
+    def _token(base: str, *, retry_until: float | None = None) -> str:
+        token_bounds.append(retry_until)
+        return "svc"
+
+    def _read(
+        base: str, token: str, rid: str, *, retry_until: float | None = None
+    ) -> dfl.ResourceState:
+        wait_bounds.append(retry_until)
+        return dfl.ResourceState(next(statuses))
+
+    def _resume(
+        base: str, token: str, rid: str, *, retry_until: float | None = None
+    ) -> None:
+        wait_bounds.append(retry_until)
+        raise DataforgeLifecycleError("dataforge POST .../resume failed: URLError")
+
+    def _status(
+        base: str, token: str, rid: str, *, retry_until: float | None = None
+    ) -> str:
+        wait_bounds.append(retry_until)
+        return "RESUMING"
+
+    monkeypatch.setattr(dfl, "service_token", _token)
+    monkeypatch.setattr(dfl, "read_resource", _read)
+    monkeypatch.setattr(dfl, "resume_resource", _resume)
+    monkeypatch.setattr(dfl, "resource_status", _status)
+
+    job_bound = time.monotonic() + 300 - dfl.JOB_EXIT_RESERVE_SECONDS
+    wake(
+        BASE,
+        RID,
+        REPO,
+        7,
+        1,
+        ready_timeout_seconds=600,
+        poll_seconds=15,
+        job_deadline_epoch=1_300.0,
+        wall_clock=lambda: 1_000.0,
+        sleep=lambda _: None,
+    )
+    assert token_bounds == [pytest.approx(job_bound, abs=2)]
+    # read (PAUSED), resume, read after the failed resume, read (PROVISIONED)
+    assert len(wait_bounds) == 4
+    assert all(b is not None and b <= job_bound + 2 for b in wait_bounds)
+
+
+# --- an unreachable DataForge during the wait means "not ready yet" ---------
+
+_UNREACHABLE = DataforgeUnreachableError(
+    "dataforge GET .../resources/x failed: URLError — is the VPN up?"
+)
+
+
+def _wake_on_the_test_clock() -> Outcome:
+    """A 600s wake polled every 15s. ``sleep`` is passed at call time: wake's
+    default was bound at import, before the suite's clock-advancing sleep."""
+    return wake(
+        BASE,
+        RID,
+        REPO,
+        7,
+        1,
+        ready_timeout_seconds=600,
+        poll_seconds=15,
+        sleep=time.sleep,
+    )
+
+
+def _reads_playing(
+    monkeypatch: pytest.MonkeyPatch, outcomes: list[str | Exception]
+) -> list[int]:
+    """Stub the state read to play *outcomes* (a status or an exception) in
+    order, repeating the last one; returns the list each read is counted in."""
+    reads: list[int] = []
+
+    def _read(
+        base: str, token: str, rid: str, *, retry_until: float | None = None
+    ) -> dfl.ResourceState:
+        reads.append(1)
+        outcome = outcomes[min(len(reads), len(outcomes)) - 1]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return dfl.ResourceState(outcome)
+
+    monkeypatch.setattr(dfl, "read_resource", _read)
+    return reads
+
+
+def test_wake_polls_through_reads_that_cannot_reach_dataforge(
+    http: FakeHTTP,
+    df,
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+):
+    """The 2026-12-09 failure, in full: the ingress dropped calls for minutes of
+    a wait that is itself minutes long. A read that cannot reach DataForge is a
+    poll that learned nothing, not a failed wake."""
+    _stub_holder_create(http)
+    reads = _reads_playing(
+        monkeypatch,
+        [_UNREACHABLE, "RESUMING", _UNREACHABLE, _UNREACHABLE, "PROVISIONED"],
+    )
+    outcome = _wake_on_the_test_clock()
+    assert outcome == Outcome.READY
+    assert len(reads) == 5
+    out = capsys.readouterr().out
+    assert out.count("dataforge is unreachable; polling again") == 3
+    assert "dataforge source is RESUMING; waiting (15s of up to 600s)." in out
+
+
+def test_wake_issues_the_resume_again_when_the_first_never_arrived(
+    http: FakeHTTP, df, monkeypatch: pytest.MonkeyPatch
+):
+    _stub_holder_create(http)
+    _reads_playing(monkeypatch, ["PAUSED", "PAUSED", "RESUMING", "PROVISIONED"])
+    resumes: list[int] = []
+
+    def _resume(
+        base: str, token: str, rid: str, *, retry_until: float | None = None
+    ) -> None:
+        resumes.append(1)
+        if len(resumes) == 1:
+            raise _UNREACHABLE
+
+    monkeypatch.setattr(dfl, "resume_resource", _resume)
+    df["statuses"] = ["PAUSED"]  # the read after the failed resume
+    outcome = _wake_on_the_test_clock()
+    assert outcome == Outcome.READY
+    assert len(resumes) == 2
+
+
+def test_wake_names_an_unreachable_dataforge_at_the_readiness_deadline(
+    http: FakeHTTP, df, monkeypatch: pytest.MonkeyPatch
+):
+    """Unreachable for the whole wait: the error says so and carries the last
+    failure, where "it may be stuck" would blame the source."""
+    _stub_holder_create(http)
+    reads = _reads_playing(monkeypatch, [_UNREACHABLE])
+    with pytest.raises(DataforgeLifecycleError) as caught:
+        _wake_on_the_test_clock()
+    message = str(caught.value)
+    assert "unreachable when the wait for the pinned resource ended" in message
+    assert "after 600s (last status never read)" in message
+    assert "URLError — is the VPN up?" in message
+    assert len(reads) == 41  # one per 15s poll across the 600s wait
+
+
+def test_wake_fails_at_once_when_dataforge_rejects_the_state_read(
+    http: FakeHTTP, df, monkeypatch: pytest.MonkeyPatch
+):
+    _stub_holder_create(http)
+    forbidden = DataforgeLifecycleError(
+        "dataforge GET .../resources/x failed: HTTP 403 (forbidden)"
+    )
+    reads = _reads_playing(monkeypatch, [forbidden])
+    with pytest.raises(DataforgeLifecycleError, match="HTTP 403"):
+        _wake_on_the_test_clock()
+    assert len(reads) == 1
 
 
 # --- main ------------------------------------------------------------------
