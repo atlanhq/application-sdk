@@ -1677,6 +1677,24 @@
     {
       "kind": "constant",
       "marker_via": "module-getattr",
+      "message": "APPLICATION_VERSION is deprecated; use application_sdk.constants.APPLICATION_VERSION, or HandlerContext.app_version for the app a handler call is for, instead \u2014 the gate reads its app identity from build_preflight_gate_activity(identity=) since FND-4116. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.execution._temporal.preflight_gate",
+      "removal_version": "4.0.0",
+      "symbol": "APPLICATION_VERSION"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
+      "message": "APP_ID is deprecated; use application_sdk.constants.APP_ID, or HandlerContext.app_id for the app a handler call is for, instead \u2014 the gate reads its app identity from build_preflight_gate_activity(identity=) since FND-4116. Will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.execution._temporal.preflight_gate",
+      "removal_version": "4.0.0",
+      "symbol": "APP_ID"
+    },
+    {
+      "kind": "constant",
+      "marker_via": "module-getattr",
       "message": "CLASSIFICATION_VERDICT is deprecated; use PreflightClassification.VERDICT \u2014 the enum member carrying the same wire value. Will be removed in v3.40.0.",
       "migration_target": true,
       "module": "application_sdk.execution._temporal.preflight_gate",
