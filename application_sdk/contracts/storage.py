@@ -4,11 +4,12 @@ from __future__ import annotations
 
 from typing import Annotated
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from application_sdk._storage_keys import (
     UnsafeRelativeKeyError,
     has_unsafe_segment,
+    require_non_root_key,
     require_safe_relative_key,
 )
 from application_sdk.contracts.base import Input, Output
@@ -148,6 +149,14 @@ class DownloadInput(Input):
             reads bytes it did not write (another app's output, a platform
             object such as the connection cache), and ``App.cleanup_storage``
             must not delete them at the end of the run.
+
+    Raises:
+        StorageRootKeyError: The source that would be read — ``storage_path``,
+            or ``ref.storage_path`` when ``storage_path`` is empty — is set
+            but names the store root (``"/"``, ``"./local/tmp"``). As a
+            prefix that is the whole bucket. Giving no source at all is
+            refused by ``App.download`` itself, so ``DownloadInput()`` still
+            builds.
     """
 
     storage_path: str = ""
@@ -155,6 +164,16 @@ class DownloadInput(Input):
     ref: FileReference | None = None
     skip_if_exists: bool = False
     tier: StorageTier | None = None
+
+    @model_validator(mode="after")
+    def _refuse_root_source(self) -> DownloadInput:
+        # Raises StorageRootKeyError, a ValueError, so pydantic reports it
+        # as a validation error.
+        if self.storage_path:
+            require_non_root_key(self.storage_path, field="storage_path")
+        elif self.ref is not None and self.ref.storage_path is not None:
+            require_non_root_key(self.ref.storage_path, field="ref.storage_path")
+        return self
 
 
 class DownloadOutput(Output):
