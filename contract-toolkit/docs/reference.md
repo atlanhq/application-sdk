@@ -792,7 +792,7 @@ The typed `pipeline` block replaces per-flag properties. Each step is nullable t
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `pipeline.extract` | ExtractStep? | `new ExtractStep {}` | Extract node. `name` and `displayName` overridable. Null to omit (rare). |
+| `pipeline.extract` | ExtractStep? | `new ExtractStep {}` | Extract node. `name` and `displayName` overridable; `wireOnlyInputs` adds args with no form property (see [Wire-only extract inputs](#wire-only-extract-inputs)). Null to omit (rare). |
 | `pipeline.parseQueries` | ParseQueriesStep? | null | Query Intelligence node (default-off). |
 | `pipeline.popularity` | PopularityStep? | null | Popularity node (default-off). |
 | `pipeline.lineage` | LineageStep? | null | Lineage app node (default-off). |
@@ -810,6 +810,7 @@ class ExtractStep {
   errorHandling: ErrorHandlingConfig? = new ErrorHandlingConfig {
     startToCloseTimeoutSeconds = 86400   // 1-day default (base DAGNode default)
   }
+  wireOnlyInputs: Mapping<KebabCase, InputField> = new Mapping {}  // see "Wire-only extract inputs"
 }
 
 class ParseQueriesStep {                 // wraps QueryIntelligenceNode
@@ -873,6 +874,64 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `extraNodes { ["popularity"] = new PopularityNode { ... } }` | `pipeline.popularity = new PopularityStep { ... }` |
 | `extraNodes { ["lineage-app"] = new LineageNode { ... } }` | `pipeline.lineage = new LineageStep { ... }` |
 | `extraNodes { ["lineage-publish"] = new LineagePublishNode { ... } }` | `pipeline.publish.lineagePublish = new LineagePublishStep { ... }` |
+
+#### Wire-only extract inputs
+
+`pipeline.extract.wireOnlyInputs: Mapping<KebabCase, InputField>` declares
+extract args that have **no setup-form property**, each with a typed
+`_input.py` field. Use it for a value that reaches the workflow but that the
+form never draws, for example a filter that only a legacy-workflow migration
+writes into the stored config. Heracles substitutes `{{key}}` from the stored
+config, the same as for a form field, and leaves it empty when the key is
+absent.
+
+Default: empty, which changes nothing. Each entry adds:
+
+- `"<key_snake>": "{{<key>}}"` to the extract node's `args`, after the form args;
+- a `<key_snake>` field to `_input.py`, after the form fields, rendered from the
+  `InputField` (`StringField`, `MapField`, `ListField`, ...) exactly like an
+  `inputs` field. On a `MapField`, `coerceJsonString = true` decodes a
+  JSON-object string; `nullable = true` accepts an explicit `null`.
+
+The workflow config, the other DAG nodes and the e2e files do not change.
+
+```pkl
+pipeline {
+  extract {
+    wireOnlyInputs {
+      ["include-filter-legacy"] = new MapField {
+        values = new ListField { items = new StringField {} }
+        coerceJsonString = true
+        nullable = true
+      }
+      ["temp-table-regex-legacy"] = new StringField { default = "" }
+    }
+  }
+}
+```
+
+renders `"include_filter_legacy": "{{include-filter-legacy}}"` in the extract
+args and
+
+```python
+include_filter_legacy: (
+    Annotated[dict[str, Annotated[list[str], MaxItems(1000)]], MaxItems(1000)]
+    | None
+) = None
+```
+
+The field must be bounded; there is no opt-out. Generation fails when a key:
+
+- is also a setup-form input (it would render twice);
+- is an arg the extract node owns (`app_name`, `credential`, `agent_json`,
+  `extraction_method`, or a streaming `batch` / `batch_key`);
+- is a field the input class already declares (base class, credential or
+  publish fields — e.g. `include-filter`);
+- is or contains a `JsonObjectField` (an unbounded `dict[str, Any]`) or an
+  `ObjectField`;
+- is declared on a contract with no `uiConfig` (no manifest is emitted).
+
+See [`examples/wire-only-inputs/`](../examples/wire-only-inputs/).
 
 ### Credential Config
 

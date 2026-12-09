@@ -1,0 +1,17 @@
+# AUTO-GENERATED from contract/app.pkl — DO NOT EDIT MANUALLY.
+# To regenerate: pkl eval -m . contract/app.pkl
+name: wire-only-inputs
+display_name: Wire-only Inputs Example
+type: connector
+execution_mode: native
+icon_url: https://assets.atlan.com/assets/lineage-colored-24.svg
+visibility: public
+build_tag: v1
+self_deployed_runtime: true
+entrypoints:
+- name: wire-only-inputs
+  display_name: Wire-only Inputs Example
+  icon_url: https://assets.atlan.com/assets/lineage-colored-24.svg
+  type: connector
+  package_id: '@atlan/wire-only-inputs'
+  marketplace_card: true
