@@ -338,7 +338,8 @@ def _derive_target_key(
     tier or namespace segment) only require one edit.
 
     Args:
-        storage_path: Explicit destination key/prefix — returned as-is when set.
+        storage_path: Explicit destination key/prefix — returned normalised
+            when non-empty. ``None`` and ``""`` both mean unset.
         _app_prefix: Run-scoped prefix injected by ``App.upload()``.
         storage_subdir: Optional subdirectory segment appended after *_app_prefix*.
         leaf_name: Filename for single-file uploads; directory basename when
@@ -352,7 +353,10 @@ def _derive_target_key(
             used as the fallback when neither *storage_path* nor *_app_prefix*
             is available.
     """
-    if storage_path is not None:
+    # A falsy storage_path is unset, as on download and persist: "" used to
+    # normalise to the bucket root. transfer.upload refuses a set value that
+    # names the root ("/", the staging root) before any branch derives a key.
+    if storage_path:
         return normalize_key_fn(storage_path)
     if _app_prefix:
         base = (
@@ -364,6 +368,20 @@ def _derive_target_key(
     # No explicit prefix: fall back to leaf_name only (local branches) or ""
     # (fallback branches — callers must guard against the empty result).
     return leaf_name
+
+
+def _refuse_root_storage_path(storage_path: str | None) -> None:
+    """Refuse a set *storage_path* that names the store root.
+
+    ``"/"`` and the staging root normalise to ``""``, the bucket root: a write
+    there lands outside every run-scoped listing and cleanup. ``None`` and
+    ``""`` are unset (see :func:`_derive_target_key`) and pass.
+
+    Raises:
+        StorageRootKeyError: *storage_path* is non-empty but names the root.
+    """
+    if storage_path:
+        require_non_root_key(storage_path, field="storage_path")
 
 
 def _make_upload_output(
@@ -558,7 +576,8 @@ async def upload(
     Args:
         local_path: Local file or directory to upload.
         storage_path: Destination key or prefix override.  Takes priority
-            over *storage_subdir* and *_app_prefix* when set.
+            over *storage_subdir* and *_app_prefix* when non-empty; ``""``
+            is unset, like ``None``.
         storage_subdir: Subdirectory name appended to the auto-generated run prefix.
             Ignored when *storage_path* is set.
         skip_if_exists: Skip files whose local SHA-256 matches the stored sidecar
@@ -594,6 +613,9 @@ async def upload(
         StorageEmptyUploadError: When *raise_on_empty* is ``True`` and
             *local_path* is a directory containing zero files
             (category=DATA_INTEGRITY, audience=APP_OWNER, retryable=False).
+        StorageRootKeyError: *storage_path* is set but names the store root
+            (``"/"``, ``"./local/tmp"``), or a local upload derives no key at
+            all; either would write at the bucket root.
     """
     if max_concurrency is None:
         max_concurrency = _settings.max_concurrent_storage_transfers()
@@ -609,6 +631,9 @@ async def upload(
         _StoreCopy,
         _validate_upload_path,
     )
+
+    # Before any store is resolved.
+    _refuse_root_storage_path(storage_path)
 
     resolved = _resolve_store(store)
     source_resolved = (
@@ -663,13 +688,17 @@ async def upload(
         # deployment); in non-SDR uploads ``_source_store`` is ``None`` / the
         # same store, so local disk stays authoritative and behaviour is
         # unchanged.
-        prefix = _derive_target_key(
-            storage_path,
-            _app_prefix,
-            storage_subdir,
-            src.name,
-            normalize_key,
-            append_leaf=False,
+        # A nameless source (".") with no prefix still derives the root.
+        prefix = require_non_root_key(
+            _derive_target_key(
+                storage_path,
+                _app_prefix,
+                storage_subdir,
+                src.name,
+                normalize_key,
+                append_leaf=False,
+            ),
+            field="storage_path",
         )
         # run_in_thread keeps the blocking fsync + scandir off the event loop,
         # using the dedicated pool rather than asyncio's default executor.
