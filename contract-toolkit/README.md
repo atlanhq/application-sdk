@@ -95,6 +95,13 @@ app/generated/
 
 The SDK auto-serves these from `ATLAN_CONTRACT_GENERATED_DIR`, defaulting to `app/generated`.
 
+An entrypoint with no input model to generate (it takes no form arguments, or
+the app keeps its own hand-written model) sets `emitInputContract = false`: the
+toolkit then writes no `_input.py`, and everything else, including
+`__init__.py`, is unchanged. See
+[`examples/own-input-model/`](examples/own-input-model/) and
+[`emitInputContract`](docs/reference.md#emitinputcontract).
+
 ## Curated Examples
 
 The `examples/` directory contains executable contracts that teach stable toolkit patterns.
@@ -104,6 +111,8 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
 - [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders; a `workflowConfigAliases` copy of the crawler's form, a per-entrypoint `workflowConfigLogo` on the miner, and `FieldSpec.addonBefore` on the shared host field.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
+- [`examples/extra-files/`](examples/extra-files/) — `extraFiles` and `Entrypoint.extraFiles`: hand-maintained files written verbatim under `app/generated/` (a hand-written credential form, a contract-less tile's forms and manifest via a glob read), declared in the contract instead of copied by `contract/post-generate.sh`. See [Verbatim Files](docs/reference.md#verbatim-files-extrafiles).
+- [`examples/extra-top-level/`](examples/extra-top-level/) — `credentialExtraTopLevel`, `CredentialConfig.extraTopLevel` and `workflowConfigExtraTopLevel`: top-level configmap keys the platform reads but the toolkit does not model (a Jinja2 JDBC template read from a file, a parsed JSON preflight template, parallelism keys), declared in the contract instead of added by `contract/post-generate.sh`. See [Extra top-level keys](docs/reference.md#extra-top-level-keys-on-credential-and-workflow-configs).
 - [`examples/card-split/`](examples/card-split/) — two entrypoints where only one is a visible tile: `extract` pins its ID with `packageId`, `extract-lineage` sets `marketplaceCard = false` and stays routable.
 - [`examples/behind-the-scenes/`](examples/behind-the-scenes/) — single-entrypoint app with `marketplaceCard = false`: routable, no visible tile, and it keeps its default `package_id`. Also sets root `e2eOverrides` (`connectionType` / `connectionCategory`) for an app with no `connector`.
 - [`examples/system-app/`](examples/system-app/) — `type = "system"`: an in-tenant app started by other apps' DAG nodes. No `entrypoints` block, no card, no credential config, no manifest. Typed `inputs` (string, number, enum, bounded list/map, nested object) render `_input.py` without a `uiConfig`. They also render `contract/generated/input.pkl`, the typed DAG node for callers. Its planned toolkit home, `src/system/<name>.pkl`, does not exist yet, so callers cannot import it through the toolkit today.
@@ -117,6 +126,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
 - [`examples/agent-e2e/`](examples/agent-e2e/) — agent/SDR e2e codegen: `_e2e_credential.py` emits both `<Name>CredentialBody` (direct) and `<Name>AgentCredentialBody` (lightweight), plus an `extraction-method` ConditionalInput whose `overrideEnum` widens the substitutions `Literal` to `["direct", "agent"]`.
+- [`examples/own-input-model/`](examples/own-input-model/) — `emitInputContract = false`: no `_input.py` for an entrypoint whose input model is hand-written or that takes no form arguments; `__init__.py` and every other file are still emitted.
 - [`examples/scheduled/`](examples/scheduled/) — cron background job via `schedules`; renders `triggers.schedules` into `manifest.json` (multiple schedules, non-UTC timezone, a `PAUSED` one). See [Schedules](docs/reference.md#schedules-background-jobs).
 - [`examples/streaming/`](examples/streaming/) — streaming dispatch via `streaming.enabled`: AE starts one short run per Kafka micro-batch and hands it the batch (the generated input model reads it from `batch_key`), instead of a per-batch run that reads the Iceberg events table. Two streaming triggers and `streamingWorkflowType` on the entrypoint. Its own app because a streaming entrypoint cannot also carry schedules or batch triggers — one extract node cannot serve both shells. See [Streaming Dispatch](docs/reference.md#streaming-dispatch-on-event-triggers).
 - [`examples/artifact-schemas/`](examples/artifact-schemas/) — data hand-off declarations via `artifactSchemas`; renders `app/generated/artifact_schemas.json` (parquet + NDJSON, nested paths, arrays of structs via the `[]` element step, an input artifact). See [Artifact Schemas](docs/reference.md#artifact-schemas-data-hand-off-declarations).
@@ -141,11 +151,15 @@ keeps resolving, and `workflowConfigLogo` sets this file's top-level `logo`
 without touching the shared credential config's. See
 [`docs/reference.md`](docs/reference.md#other-apppkl-properties).
 
+Top-level keys: `id`, `name`, `logo`, `config`, then any `workflowConfigExtraTopLevel` keys in declaration order (for example legacy parallelism keys). See [Extra top-level keys](docs/reference.md#extra-top-level-keys-on-credential-and-workflow-configs).
+
 ### Credential Config (`app/generated/atlan-connectors-{name}.json`)
 
 Auth form schema. Contains common fields (host, port), auth-type radio, and nested input panes per auth type. Auth panes are hidden by default and revealed via `anyOf` rules when the corresponding auth type is selected.
 
 Credentials are shared — a user creates credentials once and reuses them across crawler and miner workflows.
+
+Top-level keys: `icon`, `helpdeskLink`, `logo`, `connector`, `defaultConnectorType`, `config`, then any `credentialExtraTopLevel` keys (`CredentialConfig.extraTopLevel` on an additional config) in declaration order. Use them for keys the platform reads but the toolkit does not model, such as `jdbcCredentialTemplate` or `sageTemplate`, instead of a `contract/post-generate.sh` step. A key the toolkit renders is refused. See [Extra top-level keys](docs/reference.md#extra-top-level-keys-on-credential-and-workflow-configs).
 
 Credential `FieldSpec` values render to frontend widget schemas. For boolean
 credential checkboxes, use `fieldType = "checkbox"`; the generated JSON keeps
@@ -237,6 +251,10 @@ apps declare it per entrypoint and each copy lands under
 `app/generated/{entrypoint}/`. See
 [`docs/reference.md`](docs/reference.md#artifact-schemas-data-hand-off-declarations).
 
+### Verbatim files (`extraFiles`)
+
+Files the app maintains by hand, written unchanged under `app/generated/` (or `app/generated/<entrypoint>/` for `Entrypoint.extraFiles`) from `read("path")` or a string. They replace `cp contract/<file> app/generated/` steps in `contract/post-generate.sh`. Add-only: a path that collides with a generated file, or that is not a plain relative path, is refused. See [Verbatim Files](docs/reference.md#verbatim-files-extrafiles) for the migration table.
+
 ## Modules
 
 ### `App.pkl` — Canonical Template
@@ -245,8 +263,9 @@ The single entry point for all new native app contracts. Amend this module and d
 
 - App metadata: `name`, `displayName`, `connector`, `icon`
 - Marketplace metadata: `shortDescription`, `longDescription`, `tags` (emitted top-level into `atlan.yaml`; Build & Publish syncs `tags` to the Global Marketplace App row after each publish, where marketplace search reads them as keywords; `atlan app register` sends all three when it creates the app); `docsUrl` (emitted top-level into `atlan.yaml`)
-- Credential config: `credentialCommonFields`, `credentialAuthOptions`, `credentialConnectorType`; extra or bare (wrapper-less) credential configmaps via `additionalCredentialConfigs`
-- Workflow config: `uiConfig` (form steps and fields using `Widgets.*` types)
+- Credential config: `credentialCommonFields`, `credentialAuthOptions`, `credentialConnectorType`; extra or bare (wrapper-less) credential configmaps via `additionalCredentialConfigs`; unmodelled top-level keys via `credentialExtraTopLevel`
+- Workflow config: `uiConfig` (form steps and fields using `Widgets.*` types); unmodelled top-level keys via `workflowConfigExtraTopLevel`
+- Verbatim files: `extraFiles` (and `Entrypoint.extraFiles`) write hand-maintained files under `app/generated/` unchanged, replacing `cp` steps in `contract/post-generate.sh`; add-only, so a path that collides with a generated file or escapes the directory is refused
 - Pipeline: typed `pipeline` block (extract → parseQueries → popularity → lineage → publish)
 - Deployment: `deploy` (typed `DeployConfig?` — app-level `dapr` / `overrides` plus a named `pools` map; pool keys must match `@task(pool="…")` strings) — see `Deployment.pkl`. `dapr.objectstore` defaults to `true` and must stay on: the SDK requires the deployment object store and fails at startup without it (conformance rule K029 flags `false`)
 
@@ -523,6 +542,7 @@ Output layout:
 atlan.yaml                                   # bundle-level (entrypoints listed)
 app.yaml
 app/generated/
+├── __init__.py                              # package marker, as in single-entrypoint mode
 ├── atlan-connectors-teradata.json           # hoisted from crawler, deduped
 ├── crawler/
 │   ├── __init__.py
