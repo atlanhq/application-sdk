@@ -799,7 +799,8 @@ The typed `pipeline` block replaces per-flag properties. Each step is nullable t
 | `pipeline.publish` | PublishStep? | `new PublishStep {}` | Publish node (default-on). `errorHandling` defaults to 3-day (259200s) `startToCloseTimeoutSeconds`. Set null for utility apps. |
 
 `publish` and `lineage-publish` both default to a **3-day (259200s)** `startToCloseTimeoutSeconds` — both write to Atlas and can be heavy on large tenants. Every other node — `extract`, `qi`, `popularity`, `lineage-app`, `extraNodes`, and the `notifications` node — inherits a **1-day (86400s)** default from `DAGNode`. AE's own default for workflow nodes is 2h, which is too tight for non-trivial work. Override `errorHandling` on any node for a different value (up to the 10-day cap), or set it to `null` to fall back to AE's default.
-| `extraNodes` | Mapping<String, DAGNode> | `{}` | Custom nodes outside the typed pipeline. `"publish"` key replaces auto-generated publish. |
+| `extraNodes` | Mapping<String, DAGNode\|AEActivityNode\|ExtractCloneNode> | `{}` | Custom nodes outside the typed pipeline, rendered after the built-in nodes in declaration order. `"publish"` key replaces auto-generated publish. See [ExtractCloneNode](#extractclonenode). |
+| `extraNodesOrder` | `"pipeline"\|"declared"` | `"pipeline"` | Where an `extraNodes["publish"]` override sits: the built-in publish slot (`"pipeline"`), or its declared position among `extraNodes` (`"declared"`). See [extraNodesOrder](#extranodesorder). |
 
 **Pipeline step classes:**
 
@@ -3399,6 +3400,111 @@ Caveats:
 
 See `examples/ae-activities/` for three fetch → merge branches fanning in to an app
 workflow.
+
+### ExtractCloneNode
+
+An `extraNodes` entry that runs another workflow of this app with the extract
+node's inputs. It renders a copy of the generated `extract` node under its own
+node id.
+
+```pkl
+class ExtractCloneNode {
+  workflowType: String                  // inputs.workflow_type; must differ from extract's
+  displayName: String?                  // activity_display_name; null = extract's
+  dependsOn: Listing<String>?           // as on DAGNode; null = a DAG root alongside extract
+  dependsOnCondition: DependencyCondition?
+  errorHandling: ErrorHandlingConfig?   // null = pipeline.extract.errorHandling
+  inheritRouting: Boolean = true        // false drops extraction_method + agent_json
+  extraArgs: Mapping<String, String|Boolean|Number> = {}   // appended after the inherited args
+}
+```
+
+Use it when one setup form feeds several workflows of the same app. Examples are
+a second root that mines a different source in parallel with `extract`, or a
+follow-on step that re-reads extract's raw output. The clone is rendered from
+the same form args as `extract`, so its args can't drift as the form changes. A
+hand-written `DAGNode` listing every form field can't promise that, and copying
+the extract node after generation is a post-processing patch.
+
+```pkl
+extraNodes {
+  ["history-extract"] = new ExtractCloneNode {
+    workflowType = "my-app:history"
+    displayName = "Extract Query History"
+  }
+  ["transform"] = new ExtractCloneNode {
+    workflowType = "my-app:transform"
+    dependsOn { "extract" }
+    inheritRouting = false
+    extraArgs { ["raw_prefix"] = "$.extract.outputs.raw_prefix" }
+  }
+}
+```
+
+What it renders:
+* Keys in the extract node's order. `activity_name`, `app_name`, `inputs.app_name`,
+  `inputs.app_id`, `inputs.argo_workflow_slug` and `inputs.task_queue` are
+  extract's.
+* `inputs.workflow_type` is `workflowType`.
+* `activity_display_name` is `displayName`, or extract's when unset.
+* `inputs.args` is extract's args in order, then `extraArgs`.
+* `depends_on` and `error_handling` render as on a `DAGNode` (`depends_on`
+  first). `errorHandling` defaults to `pipeline.extract.errorHandling`.
+
+`inheritRouting = false` drops the SDR routing pair (`extraction_method`,
+`agent_json`) from the clone's args. Heracles then routes the clone to Atlan's
+own workers even when extract runs on the customer's agent. Use it only for a
+step that needs nothing from the customer's network (no source connection, no
+credential); it reads what extract handed over from Atlan's store. Both keys are
+always dropped together, because one without the other is half-wired.
+
+What doesn't change: the `extract` node and every other node. Downstream nodes
+still name their upstream explicitly. To read a clone's outputs, point them at
+`$.<clone id>.outputs.*`, for example `QueryIntelligenceNode.upstream` or
+`LineagePublishNode.extractNode`.
+
+Refused at generation:
+* No `pipeline.extract`: there is nothing to copy.
+* A streaming entrypoint.
+* The `publish` or `notifications` key, which replace built-in nodes.
+* The extract node's own `workflowType`: the clone would run extract twice.
+* Both `dependsOn` and `dependsOnCondition`.
+* `errorHandling.heartbeatTimeoutSeconds`: this is a workflow node.
+* An `extraArgs` key the clone already inherits. That includes `agent_json` /
+  `extraction_method` unless `inheritRouting = false`.
+
+The extract node's own id stays `extract`. The SDK e2e harness and the typed
+nodes' defaults read that literal id.
+
+See `examples/extract-clones/`.
+
+### extraNodesOrder
+
+`extraNodes` render after the built-in pipeline nodes, in declaration order,
+with one exception. An `extraNodes["publish"]` override takes the built-in
+publish node's position, after `extract` / `qi` / `popularity` / `lineage-app`
+and before the other `extraNodes`.
+
+`extraNodesOrder = "declared"` renders that override at its declared position
+among the `extraNodes` instead. The default `"pipeline"` keeps the order every
+existing manifest has.
+
+Key order matters to Automation Engine: it starts the nodes that become ready
+together in the DAG's key order. Use `"declared"` when the publish override must
+start after a sibling declared before it, for example a `qi` node waiting on the
+same upstream as `publish`.
+
+```pkl
+extraNodesOrder = "declared"
+extraNodes {
+  ["qi"] = new QueryIntelligenceNode { ... }
+  ["publish"] = new PublishNode { ... }   // stays after qi
+}
+```
+
+Only the position of the `publish` key changes. Every node's content and every
+other key's position are the same, and without an `extraNodes["publish"]`
+override the setting changes nothing.
 
 ### Custom Pipeline Example
 

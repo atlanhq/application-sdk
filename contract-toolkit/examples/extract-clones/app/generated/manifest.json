@@ -1,0 +1,140 @@
+{
+  "execution_mode": "automation-engine",
+  "dag": {
+    "extract": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Extract Extract Clones Example Metadata",
+      "app_name": "extract-clones",
+      "inputs": {
+        "workflow_type": "extract-clones:extract",
+        "app_name": "extract-clones",
+        "app_id": "",
+        "argo_workflow_slug": "",
+        "task_queue": "atlan-extract-clones-{deployment_name}",
+        "args": {
+          "app_name": "extract-clones",
+          "credential": "{{credential}}",
+          "agent_json": "{{agent-json}}",
+          "extraction_method": "{{extraction-method}}",
+          "connection": "{{connection}}",
+          "lookback_days": "{{lookback-days}}"
+        }
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 172800
+      }
+    },
+    "qi": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Parse SQL Queries",
+      "app_name": "query-intelligence",
+      "inputs": {
+        "workflow_type": "QueryIntelligenceWorkflow",
+        "app_name": "query-intelligence",
+        "task_queue": "atlan-query-intelligence-{deployment_name}",
+        "args": {
+          "connection_qualified_name": "$.history-extract.outputs.connection_qualified_name",
+          "input_prefix": "$.history-extract.outputs.query_history_prefix",
+          "output_prefix": "$.history-extract.outputs.query_intelligence_output_prefix",
+          "sql_key": "query_text",
+          "catalog_key": "DATABASE_NAME",
+          "schema_key": "SCHEMA_NAME",
+          "timestamp_key": "START_TIME",
+          "mine_output_type": "json",
+          "parsing_mode": "fallback",
+          "vendor_name": "example",
+          "app_name": "query-intelligence"
+        }
+      },
+      "depends_on": {
+        "node_id": "history-extract",
+        "tag": "success"
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    },
+    "publish": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Publish to Atlas",
+      "app_name": "publish",
+      "inputs": {
+        "workflow_type": "PublishWorkflow",
+        "app_name": "publish",
+        "task_queue": "atlan-publish-{deployment_name}",
+        "args": {
+          "connection_qualified_name": "$.transform.outputs.connection_qualified_name",
+          "transformed_data_prefix": "$.transform.outputs.transformed_data_prefix",
+          "publish_state_prefix": "$.transform.outputs.publish_state_prefix",
+          "current_state_prefix": "$.transform.outputs.current_state_prefix",
+          "connection_creation_enabled": true,
+          "executor_enabled": true,
+          "connection_entity": "{{connection}}",
+          "connection_cache_enabled": false,
+          "connection_cache_via_app_enabled": false,
+          "current_state_enabled": false,
+          "current_state_via_app_enabled": false,
+          "app_name": "publish"
+        }
+      },
+      "depends_on": {
+        "node_id": "transform",
+        "tag": "success"
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 259200
+      }
+    },
+    "history-extract": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Extract Query History",
+      "app_name": "extract-clones",
+      "inputs": {
+        "workflow_type": "extract-clones:history",
+        "app_name": "extract-clones",
+        "app_id": "",
+        "argo_workflow_slug": "",
+        "task_queue": "atlan-extract-clones-{deployment_name}",
+        "args": {
+          "app_name": "extract-clones",
+          "credential": "{{credential}}",
+          "agent_json": "{{agent-json}}",
+          "extraction_method": "{{extraction-method}}",
+          "connection": "{{connection}}",
+          "lookback_days": "{{lookback-days}}"
+        }
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 172800
+      }
+    },
+    "transform": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Transform Lineage",
+      "app_name": "extract-clones",
+      "inputs": {
+        "workflow_type": "extract-clones:transform",
+        "app_name": "extract-clones",
+        "app_id": "",
+        "argo_workflow_slug": "",
+        "task_queue": "atlan-extract-clones-{deployment_name}",
+        "args": {
+          "app_name": "extract-clones",
+          "credential": "{{credential}}",
+          "connection": "{{connection}}",
+          "lookback_days": "{{lookback-days}}",
+          "raw_prefix": "$.extract.outputs.raw_prefix",
+          "connection_qualified_name": "$.extract.outputs.connection_qualified_name"
+        }
+      },
+      "depends_on": {
+        "node_id": "extract",
+        "tag": "success"
+      },
+      "error_handling": {
+        "maximum_attempts": 3,
+        "start_to_close_timeout_seconds": 259200
+      }
+    }
+  }
+}
