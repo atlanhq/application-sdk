@@ -418,6 +418,24 @@ class TestStartDeprecated:
 
         assert log.warnings == [f"App routes-test: {caught[0].message}"]
 
+    def test_an_unconfigured_call_still_warns_before_the_503(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A caller the configuration guard rejects must still be discoverable."""
+        log = _Log()
+        monkeypatch.setattr(workflow_routes, "logger", log)
+        http, get_client = _routes(_temporal(), configured=False)
+
+        with pytest.warns(
+            DeprecationWarning, match="POST /workflows/v1/start is deprecated"
+        ):
+            response = http.post("/workflows/v1/start")
+
+        assert response.status_code == 503
+        assert len(log.warnings) == 1
+        assert log.warnings[0].startswith("App routes-test: POST /workflows/v1/start")
+        get_client.assert_not_awaited()
+
 
 class _Log:
     """Stands in for the module logger and keeps each formatted WARNING line."""

@@ -829,13 +829,19 @@ def register_workflow_routes(app: FastAPI, source: WorkflowRoutesSource) -> None
         return source.workflow_config
 
     configured = [Depends(_require_configured(workflow_config))]
+
+    async def warn_start_deprecated() -> None:
+        _warn_start_deprecated(source.app_name)
+
+    # FastAPI resolves route dependencies in order: the notice comes first so a
+    # call the 503 guard rejects still shows up as a remaining caller.
     start_configured = [
-        Depends(_require_configured(workflow_config, _START_NOT_CONFIGURED))
+        Depends(warn_start_deprecated),
+        Depends(_require_configured(workflow_config, _START_NOT_CONFIGURED)),
     ]
 
     @app.post("/workflows/v1/start", dependencies=start_configured, deprecated=True)
     async def start_workflow(request: Request) -> JSONResponse:
-        _warn_start_deprecated(source.app_name)
         return await _start_workflow(source, request)
 
     @app.post("/workflows/v1/stop/{workflow_id}/{run_id:path}", dependencies=configured)
