@@ -963,6 +963,12 @@ property); these properties do not reach into the form. Regenerate and check tha
 - A hook that writes with Python's default `json.dumps` escapes non-ASCII
   characters as `\uXXXX`; the toolkit writes them as UTF-8. The JSON is equal, but
   the bytes differ for a template with non-ASCII text.
+- Values must be JSON-representable: strings, numbers, booleans, `Listing`,
+  `Mapping` / `Dynamic`. A `Duration`, `DataSize` or class instance fails when the
+  file renders, with an error that does not name this property.
+- A key here is one the toolkit does not render today. If a later release adds a
+  typed property that renders the same key, that key becomes refused (the error
+  names the new property). Move the value to the typed property when you upgrade.
 - In a bundle, every entrypoint contract that emits the same credential config
   must declare the same keys, since the hoisted copies must be identical. Put them
   in a shared module and assign it in each contract.

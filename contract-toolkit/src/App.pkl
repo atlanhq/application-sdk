@@ -501,6 +501,9 @@ credentialConnectorDefault: String?
 ///   generated file itself, as the post-generate keys they replace did.
 /// - In a bundle, every entrypoint contract that emits the same credential
 ///   config must declare the same keys: the hoisted copies must be identical.
+/// - Values must be JSON-representable (no `Duration`, `DataSize` or class
+///   instances). A key a later release renders from a typed property becomes
+///   refused, and the error names that property.
 ///
 /// Refused at generation when a key is one the toolkit renders (`icon`,
 /// `helpdeskLink`, `logo`, `connector`, `defaultConnectorType`, `config`); the
@@ -6029,7 +6032,9 @@ local _extraTopLevelCheck: Any =
   let (credOwned = credentialExtraTopLevel.keys.filter((k) -> credentialOwnedTopLevelKeys.containsKey(k)))
   let (addOwned = additionalCredentialConfigs.toList().flatMap((c) ->
     c.extraTopLevel.keys.filter((k) -> credentialOwnedTopLevelKeys.containsKey(k)).toList()
-      .map((k) -> "\(c.name): \"\(k)\" (set `\(credentialOwnedTopLevelKeys[k].second)`)")))
+      .map((k) -> "\(c.name): \"\(k)\" (set "
+        + (if (!c.wrapper && k != "config") "`wrapper = true` and " else "")
+        + "`\(credentialOwnedTopLevelKeys[k].second)`)")))
   let (wfOwned = workflowConfigExtraTopLevel.keys.filter((k) -> workflowConfigOwnedTopLevelKeys.containsKey(k)))
   if (!credOwned.isEmpty)
     throw("credentialExtraTopLevel sets \(credOwned.toList().map((k) -> "\"\(k)\"").join(", ")), which the toolkit "
@@ -6060,7 +6065,8 @@ local _extraTopLevelCheck: Any =
 hidden _credentialConflictCheck: Any =
   if (!credentialConflictNames.isEmpty)
     throw("App.pkl found credential config filename(s) generated with different content: \(credentialConflictNames.join(", ")). "
-      + "Use unique connectorConfigName values for different credentials, or share one identical config definition.")
+      + "Use unique connectorConfigName values for different credentials, or share one identical config definition "
+      + "(including identical credentialExtraTopLevel keys, assigned from one shared module in each contract).")
   else null
 
 // ────────────────────────────────────────────────────────────────────────────

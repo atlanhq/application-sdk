@@ -10,6 +10,7 @@ import "pkl:json"
 
 import "../examples/extra-top-level/app.pkl" as example
 import "../examples/minimal/app.pkl" as minimalApp
+import "../examples/full/app.pkl" as fullApp
 import "../examples/bundle/app.pkl" as bundleApp
 import "../examples/bundle/crawler.pkl" as bundleCrawler
 import "../src/App.pkl" as App
@@ -74,6 +75,13 @@ facts {
     parsed(plain, credPath).keys.toList().last == "config"
   }
 
+  ["A JDBC credentialUrlGroup form gets the extra keys too"] {
+    let (f = (fullApp) { credentialExtraTopLevel { ["TestAuthV2"] = "true" } })
+      let (c = parsed(f, "app/generated/atlan-connectors-full-featured.json"))
+        c.keys.toList().takeLast(2) == List("config", "TestAuthV2")
+          && c["config"]["properties"].containsKey("jdbcUrl")
+  }
+
   ["Control: the example and the contract without extras both generate"] {
     renders(example)
     renders(plain)
@@ -91,7 +99,7 @@ facts {
     err((example) { additionalCredentialConfigs { [0] { extraTopLevel { ["connector"] = "x" } } } })
       .contains("additionalCredentialConfigs extraTopLevel sets key(s) the toolkit renders itself: atlan-connectors-extra-top-level-export: \"connector\" (set `connector`)")
     err((example) { additionalCredentialConfigs { [0] { wrapper = false; extraTopLevel { ["defaultConnectorType"] = "x" } } } })
-      .contains("atlan-connectors-extra-top-level-export: \"defaultConnectorType\" (set `connectorType`)")
+      .contains("atlan-connectors-extra-top-level-export: \"defaultConnectorType\" (set `wrapper = true` and `connectorType`)")
   }
 
   ["Refused: a workflow config key the toolkit renders, naming the typed property"] {
