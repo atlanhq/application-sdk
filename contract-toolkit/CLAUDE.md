@@ -65,6 +65,8 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
   the input class extends `TreeSelectionExtractionInput`.
 - `full`: shows every overridable feature: JDBC URL auth, all pipeline steps,
   diverse widgets, UIRules, extraNodes.
+- `boolean-rules`: `UIRule.whenInputs` with a Boolean value on a `BooleanInput`, which renders a JSON
+  boolean `const`; a String rule on a radio alongside it.
 - `bundle`: multi-entrypoint app (crawler + miner); shared credential configmap;
   per-entrypoint artifact subfolders.
 - `credential-configs`: `additionalCredentialConfigs` — more than one credential

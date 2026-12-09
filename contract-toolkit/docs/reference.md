@@ -1999,10 +1999,33 @@ field retirement:
 
 ```pkl
 class UIRule {
-  hidden whenInputs: Mapping<String, String>       // condition: field → value
-  required: Listing<String>                        // fields to show when condition matches
+  hidden whenInputs: Mapping<String, String|Boolean>   // condition: field → value
+  required: Listing<String>                            // fields to show when condition matches
 }
 ```
+
+Each `whenInputs` entry renders `{"<field>": {"const": <value>}}` in the form's
+`anyOf`. Match the value's type to the input:
+
+- **String** for a text, radio or drop-down input. Renders a string `const`,
+  exactly as before.
+- **Boolean** (`true` / `false`) for a `BooleanInput`. Renders a JSON boolean
+  `const`. The frontend stores a boolean input's value as a JSON boolean, so the
+  String `"true"` renders `"const": "true"`, which never matches it.
+
+```pkl
+rules {
+  new UIRule {
+    whenInputs { ["enable-audit"] = true }   // BooleanInput
+    required { "audit-database" }
+  }
+}
+```
+
+A Boolean on a key that is not a boolean-typed input in the same `uiConfig` is
+refused at generation. Existing String rules are not rewritten, so a form keeps
+its current `anyOf` until the contract switches the value to a Boolean. See
+`examples/boolean-rules/`.
 
 ### Widget Types
 

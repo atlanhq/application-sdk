@@ -1,0 +1,32 @@
+{
+  "execution_mode": "automation-engine",
+  "dag": {
+    "extract": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Extract Boolean Rules Example Metadata",
+      "app_name": "boolean-rules",
+      "inputs": {
+        "workflow_type": "boolean-rules",
+        "app_name": "boolean-rules",
+        "app_id": "",
+        "argo_workflow_slug": "",
+        "task_queue": "atlan-boolean-rules-{deployment_name}",
+        "args": {
+          "app_name": "boolean-rules",
+          "credential": "{{credential}}",
+          "agent_json": "{{agent-json}}",
+          "extraction_method": "{{extraction-method}}",
+          "enable_audit": "{{enable-audit}}",
+          "audit_database": "{{audit-database}}",
+          "skip_sampling": "{{skip-sampling}}",
+          "sample_size": "{{sample-size}}",
+          "mode": "{{mode}}",
+          "retention": "{{retention}}"
+        }
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    }
+  }
+}
