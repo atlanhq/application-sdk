@@ -78,6 +78,9 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `connection-tree`: `ConnectionTreeSelector` widget, with and without its optional settings.
 - `publish-controls`: publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - `fanin`: multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
+- `extract-clones`: `ExtractCloneNode` (a parallel root and a follow-on step
+  running other workflows with the extract node's inputs) and
+  `extraNodesOrder = "declared"`.
 - `ae-activities`: `FetchEntitiesNode`, `MergeNode` and generic `ActivityNode` in
   `extraNodes`; AE activity nodes mixed with a `DAGNode`, no `extract` step.
 - `argless-extract`: `pipeline.extract.formArgs = false` — the built-in extract node with
