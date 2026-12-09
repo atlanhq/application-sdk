@@ -125,13 +125,15 @@ may predate the redaction, and the envelope's denylist rejects secret-named evid
 only, never a secret sitting in a value.
 
 A failure that is *raised* rather than returned is redacted the same way, whichever side
-of the activity boundary raised it. An exception escaping a `@task`, or escaping `run()`
-itself, reaches history as an `ApplicationError` whose wire `type` is the exception's class
+of the activity boundary raised it. An ordinary exception escaping a `@task`, or escaping
+`run()` itself, reaches history as an `ApplicationError` whose wire `type` is the exception's class
 name, whose message is redacted and length-capped, and whose cause chain is a redacted
 mirror of the original. This holds for an untyped exception too (a `ValueError`, a driver
 error): it keeps its class name and stays retryable from a `@task`, but its text is
 redacted. An exception that is already a Temporal failure (an `ApplicationError` you raise
-yourself) is passed through unchanged, so redact its message before you raise it.
+yourself) is passed through unchanged, so redact its message before you raise it. A
+`concurrent.futures.BrokenExecutor` escaping a `@task` is also re-raised as itself, so
+the worker fails.
 
 If your task returns failure as data, redact before it leaves the task:
 
