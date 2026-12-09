@@ -7,6 +7,7 @@ from unittest.mock import patch
 
 import pytest
 from fastapi.testclient import TestClient
+from pydantic import ConfigDict
 
 from application_sdk.contracts.base import Input, Output
 from application_sdk.handler.contracts import (
@@ -1200,6 +1201,13 @@ class TestStartCredentialStripping:
         assert "credentials" not in body or not body.get("credentials")
 
 
+class _ExtraAllowInput(Input, allow_unbounded_fields=True):  # type: ignore[call-arg]
+    """An entry-point input that keeps every unknown key (``extra="allow"``)."""
+
+    model_config = ConfigDict(extra="allow")
+    connection_name: str = ""
+
+
 @pytest.mark.usefixtures("clean_app_registry", "clean_task_registry")
 class TestStartWorkflowExtras:
     """Tests for /start beyond simple routing — explicit workflow_id, caller
@@ -1294,6 +1302,78 @@ class TestStartWorkflowExtras:
                 else vars(input_data)
             )
             assert "supersecret" not in str(dumped)
+        finally:
+            patcher.stop()
+
+    def test_null_credentials_body_is_stripped_like_a_flat_one(self) -> None:
+        """``"credentials": null`` lifts the flat keys just as an absent key does."""
+        from application_sdk.app.base import App
+
+        class _NullCredsApp(App):
+            async def run(self, input: _ExtraAllowInput) -> _RoutingOutput:
+                return _RoutingOutput()
+
+        client, mock_client, patcher = self._wire(_NullCredsApp)
+        try:
+            response = client.post(
+                "/workflows/v1/start",
+                json={
+                    "connection_name": "conn",
+                    "credentials": None,
+                    "username": "user-placeholder",
+                    "password": "password-placeholder",
+                },
+            )
+            assert response.status_code == 200, response.text
+            input_data = mock_client.start_workflow.call_args.kwargs["args"][0]
+            dumped = input_data.model_dump()
+            for key in ("password", "username", "credentials"):
+                assert key not in dumped
+            assert dumped["connection_name"] == "conn"
+        finally:
+            patcher.stop()
+
+    @pytest.mark.parametrize(
+        "sent_extra",
+        [{"warehouse": "wh-placeholder"}, "not-json-placeholder-extra"],
+        ids=["dict-extra", "unparseable-extra"],
+    )
+    def test_flat_v2_credentials_never_reach_an_extra_allow_input(
+        self, sent_extra: object
+    ) -> None:
+        """A flat v2 body's lifted keys are stripped, not only ``credentials``.
+
+        ``normalize_credentials`` leaves format-3 flat keys in the body; an
+        input with ``extra="allow"`` would otherwise keep ``password`` and
+        ``username`` in the workflow input, and so in Temporal history.
+        """
+        from application_sdk.app.base import App
+
+        class _FlatApp(App):
+            async def run(self, input: _ExtraAllowInput) -> _RoutingOutput:
+                return _RoutingOutput()
+
+        client, mock_client, patcher = self._wire(_FlatApp)
+        try:
+            response = client.post(
+                "/workflows/v1/start",
+                json={
+                    "connection_name": "conn-placeholder",
+                    "host": "db.example.invalid",
+                    "username": "user-placeholder",
+                    "password": "password-placeholder",
+                    "extra": sent_extra,
+                    "kept_field": "kept",
+                },
+            )
+            assert response.status_code == 200, response.text
+            input_data = mock_client.start_workflow.call_args.kwargs["args"][0]
+            dumped = input_data.model_dump()
+            for key in ("password", "username", "host", "extra", "credentials"):
+                assert key not in dumped
+            assert "placeholder" not in str(dumped).replace("conn-placeholder", "")
+            assert dumped["connection_name"] == "conn-placeholder"
+            assert dumped["kept_field"] == "kept"
         finally:
             patcher.stop()
 
