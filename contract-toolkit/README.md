@@ -669,6 +669,15 @@ widget's `ui` block; the default leaves generated output unchanged. Keep it in
 step with the handler. See
 [docs/reference.md](docs/reference.md#sagev2-warmup).
 
+Three optional properties reproduce legacy workflow-configmap keys, each
+unset by default (output unchanged): `SageV2.cred` renders `ui.credential`,
+the form property Heracles reads the credential GUID from during first-time
+setup; `ConnectionCreator.mode` renders `ui.mode` after `ui.connector`; and
+`APITree.default = "{}"` renders a string default instead of the object `{}`,
+for a filter whose manifest arg is a string template. `_input.py` and the
+manifest do not change. See
+[docs/reference.md](docs/reference.md#legacy-widget-keys-connectioncreatormode-sagev2cred-apitree-string-default).
+
 `ConditionalInput` with `baseWidgetType = "apitree"` takes the apitree props
 `metadataTemplateKey`, `metadataTransformerTemplateKey`, `flatten`, `strict`,
 and `multiSelect`, so the base `ui` keeps `metadataTemplateKey` and the

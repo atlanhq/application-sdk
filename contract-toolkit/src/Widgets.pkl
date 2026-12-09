@@ -12,6 +12,8 @@
 @ModuleInfo { minPklVersion = "0.33.0" }
 module com.atlan.app.contract.Widgets
 
+import "pkl:json"
+
 /// Visual style variants supported by the workflows v2 InfoBanner component.
 typealias InfoBannerType = "info"|"warning"|"error"|"prerequisites"|"side-note"
 
@@ -27,6 +29,21 @@ const local function escapeJsonStr(s: String): String =
 /// frontend's multi-select widget reads a pre-selection from.
 const local function jsonStringArray(values: List<String>): String =
   "[" + values.map((v) -> "\"\(escapeJsonStr(v))\"").join(",") + "]"
+
+/// `w` as a plain mapping with `extra` appended after every key it renders.
+///
+/// A `Widget` renders its keys in the order `Widget` declares them, not the
+/// order a widget's `ui` block sets them. Some legacy configmaps carry a key
+/// after the ones the widget renders (`ui.mode` after `ui.connector`,
+/// `ui.credential` after `ui.config`); this keeps that order. Null `Widget`
+/// properties are dropped, as the JSON renderer drops them.
+const local function uiWithTrailing(w: Widget, extra: Map<String, Any>): Mapping<String, Any> =
+  (w.toMap().filter((_, v) -> v != null) + extra).toMapping()
+
+/// Whether `s` is the text of a JSON object, such as `"{}"`.
+const local function isJsonObjectText(s: String): Boolean =
+  let (trimmed = s.trim())
+    trimmed.startsWith("{") && new json.Parser {}.parse(trimmed) is Dynamic
 
 /// External link shown inside widgets such as `InfoBanner`.
 class WidgetLink {
@@ -670,12 +687,23 @@ class ConnectionCreator extends UIElement {
   /// in which case the key is omitted and behaviour is unchanged.
   hidden connectorType: String?
 
-  fixed ui {
+  /// The connection widget's `ui.mode`, emitted verbatim after `ui.connector`.
+  ///
+  /// Unset (the default) emits no key, so the widget renders exactly as
+  /// before. Set it to reproduce a legacy workflow configmap that carries a
+  /// connection mode, such as `mode = "multiple"`. The value is passed through
+  /// unchecked: the toolkit does not interpret it. Only `ui` changes; the
+  /// manifest arg, `_input.py` (`ConnectionRef | None`) and the e2e codegen do
+  /// not.
+  hidden mode: String?
+
+  fixed ui = let (base = (super.ui as Widget) {
     widget = "connection"
     placeholder = placeholderText
     connectionOptions = showConnectionOptions
     connector = connectorType
-  }
+  })
+    if (mode == null) base else uiWithTrailing(base, Map("mode", mode))
 }
 
 /// Widget that allows you to select an existing connection from a drop-down list.
@@ -1213,7 +1241,20 @@ class APITree extends UIElement {
     ["type"] = "array"
   }.toMap()
 
-  fixed default = new Mapping {}
+  /// The property's `default`: an empty object (`{}`) unless set.
+  ///
+  /// Set it to a string holding a JSON object, such as `default = "{}"`, to
+  /// emit `"default": "{}"` instead of `"default": {}`. Use the string form for
+  /// a filter whose manifest arg is a string template such as
+  /// `"{{include-filter}}"`: when the user leaves the tree empty, the platform
+  /// substitutes the object default into that template as `[object Object]`,
+  /// while the string default substitutes cleanly as `{}`. A string that is
+  /// not a JSON object is refused at generation.
+  ///
+  /// Only the workflow config's `default` changes. `_input.py` is unchanged:
+  /// the field still defaults to an empty dict, and its JSON-string coercion
+  /// already accepts `"{}"`.
+  default: Mapping<String, Any>|String(isJsonObjectText(this)) = new Mapping {}
 
   hidden cred: String = "credential-guid"
 
@@ -1501,13 +1542,30 @@ class SageV2 extends UIElement {
   /// surface only when the gate runs them on a real run.
   hidden warmup: Boolean = false
 
-  fixed ui {
+  /// The form property holding the credential GUID the checks run against,
+  /// emitted as `ui.credential` after every other `ui` key.
+  ///
+  /// Heracles reads the GUID from that property of the live form, so the
+  /// checks work during first-time setup. `selectedCredentialGuid`
+  /// (`ui.selectedConnectionCredentialGuidProperty`) resolves only from a
+  /// saved connection, so it cannot serve a workflow that is being created.
+  /// Use it when the form selects the credential in a property such as
+  /// `cred = "api-credential-guid"`; the name matches `APITree.cred`, which
+  /// renders the same key.
+  ///
+  /// Unset (the default) emits no key, so the widget renders exactly as
+  /// before. Only `ui` changes; the manifest and `_input.py` do not. The
+  /// toolkit does not check that the named property exists in the form.
+  hidden cred: String?
+
+  fixed ui = let (base = (super.ui as Widget) {
     widget = "sageV2"
     config = checks
     connectorConfigName = connectorConfig
     selectedConnectionCredentialGuidProperty = selectedCredentialGuid
     warmup = if (outer.warmup) true else null
-  }
+  })
+    if (cred == null) base else uiWithTrailing(base, Map("credential", cred))
 }
 
 /// Widget that renders a cloud provider selector (AWS/GCP/Azure).

@@ -28,7 +28,8 @@
           "help": "",
           "placeholder": "Connection Name",
           "grid": 8,
-          "connector": "postgres"
+          "connector": "postgres",
+          "mode": "multiple"
         }
       },
       "include_filter": {
@@ -353,7 +354,8 @@
           "hidden": false,
           "help": "",
           "grid": 8,
-          "warmup": true
+          "warmup": true,
+          "credential": "credential-guid"
         }
       }
     },

@@ -2084,7 +2084,7 @@ them.
 
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
-| `ConnectionCreator` | `connection` | `Connection \| None` | `placeholderText` |
+| `ConnectionCreator` | `connection` | `Connection \| None` | `placeholderText`, `mode` (see [Legacy widget keys](#legacy-widget-keys-connectioncreatormode-sagev2cred-apitree-string-default)) |
 | `ConnectionSelector` | `connectionSelector` | `str` | `multiSelect`, `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
 | `ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` or `list[ConnectionRef]` | Emits `ui.shouldIncludeConnectionInfo = true`. Use when the workflow needs both `attributes.qualifiedName` and `attributes.defaultCredentialGuid` from the selected connection. Supports `multiSelect`, `connectorFilter`, `connectorFilters`, `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `displayOnlyMultiConnections`, `emitMode`, `emitStart` |
 | `ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` | Pick connections from a tree grouped by connector. `connectorNames`, `restrictToSingleConnector`, `placeholderText`. Settings below. |
@@ -2221,7 +2221,7 @@ form looks the same:
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `SqlTree` | `sqltree` | `dict[str, Any]` | `sqlQuery`, `cred`, `excludePatterns`, `databaseExcludePatterns`, `desc`, `multiSelect` (emits `ui.multiple`), `dependsOn` (scope to sibling field), `databasesUnselectable` (lock DB-level selection), `additionalPropertiesToIncludeInCredentialBody`, `validationRules`, `includeDefault`, `placeholderText` |
-| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true` | Legacy API tree. Emits `{}` as the config default; generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)) |
+| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true` | Legacy API tree. Emits `{}` as the config default, or the string set in `default` (see [Legacy widget keys](#legacy-widget-keys-connectioncreatormode-sagev2cred-apitree-string-default)); generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)) |
 | `ApiTreeSelect` | `apiTreeSelect` | `dict[str, Any]` | Workflows-v2 API tree selector used by Power BI-style metadata pickers. Emits `{}` as the config default; generated input also accepts JSON object strings. `credentialType`, `cred`, `metadataTemplate`, `metadataTransformer`, `strict`, `multiSelect`, `desc`, `placeholderText` |
 | `DsnTreeMap` | `dsnTreeMap` | `dict[str, Any]` | Maps DSN names to connection qualified names. `mapConfig` carries heading/content/input/connection labels. `placeholderText` applies to the input on every DSN row. |
 | `GlossarySelector` | `GlossarySelector` | `str` | Glossary picker. `selectorMode = "multiple"`, `showGlossaryIcon`, `showGlossaryCount`, `placeholderText` |
@@ -2231,7 +2231,7 @@ form looks the same:
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `NestedInput` | `nested` | `dict[str, Any]` | `inputs` — sub-element map |
-| `Sage` / `SageV2` | `sage` / `sageV2` | `str` | `checks` — preflight definitions. `connectorConfig` + `selectedCredentialGuid` route per-dialect checks to a selected connection's configmap. `SageV2` only: `warmup` (default `false`), see [SageV2 warmup](#sagev2-warmup). |
+| `Sage` / `SageV2` | `sage` / `sageV2` | `str` | `checks` — preflight definitions. `connectorConfig` + `selectedCredentialGuid` route per-dialect checks to a selected connection's configmap. `SageV2` only: `warmup` (default `false`), see [SageV2 warmup](#sagev2-warmup); `cred`, see [Legacy widget keys](#legacy-widget-keys-connectioncreatormode-sagev2cred-apitree-string-default). |
 | `FileUploader` | `fileUpload` | `FileReference \| None` | `fileTypes`, optional `removeBeforeUpload` |
 | `AgentSelector` | `agent` | `dict[str, Any]` | `agentConfigEntries` — use `Listing<Any>` with `Mapping` for nested objects needing `"default"` keys |
 | `InfoBanner` | `infoBanner` | omitted by default | Static markdown banner with `bannerType`, `content`, optional `iconName`, `hideBannerIcon`, and `linkConfig`. Defaults to `includeInManifest=false` and `includeInInput=false`. Use `widgetName = "InfoBanner"` for credential banners that need that casing. |
@@ -2270,6 +2270,56 @@ itself. When the two disagree:
 - Override, flag not set: setup never runs the warmup-tier checks, so missing
   grants on those checks are not caught at setup. The gate still runs them on
   a real run.
+
+##### Legacy widget keys: `ConnectionCreator.mode`, `SageV2.cred`, `APITree` string default
+
+Three optional widget properties reproduce keys some legacy workflow
+configmaps carry. Each defaults to the existing rendering, so contracts that
+do not set them generate byte-identical output.
+
+| Property | Default | Generated output when set |
+|---|---|---|
+| `ConnectionCreator.mode: String?` | unset, no key | `ui.mode`, verbatim, after `ui.connector` |
+| `SageV2.cred: String?` | unset, no key | `ui.credential`, after every other `ui` key |
+| `APITree.default: Mapping \| String` | `{}` (object) | the string, in place of the object default |
+
+```pkl
+["connection"] = new ConnectionCreator {
+  placeholderText = "Connection Name"
+  mode = "multiple"
+}
+["include-filter"] = new APITree {
+  title = "Include Metadata"
+  cred = "api-credential-guid"
+  credentialType = "atlan-connectors-dbt"
+  default = "{}"
+}
+["preflight-check-api"] = new SageV2 {
+  title = ""
+  checks { new Dynamic { id = 1; name = "accountCheck" } }
+  cred = "api-credential-guid"
+}
+```
+
+- **`SageV2.cred`** names the form property Heracles reads the credential GUID
+  from, in the live form. That makes the checks work during first-time setup.
+  `selectedCredentialGuid` (`ui.selectedConnectionCredentialGuidProperty`)
+  resolves only from a saved connection. The name matches `APITree.cred`,
+  which renders the same `ui.credential` key. The toolkit does not check that
+  the named property exists in the form.
+- **`ConnectionCreator.mode`** is passed through unchecked; the toolkit does
+  not interpret the value.
+- **`APITree.default`** as a string is for a filter whose manifest arg is a
+  string template such as `"{{include-filter}}"`. When the user leaves the tree
+  empty, the platform substitutes the object default into that template as
+  `[object Object]`; the string `"{}"` substitutes cleanly. A string that is
+  not the text of a JSON object is refused at generation.
+
+Only `ui` (or the property `default`) changes. The manifest, `_input.py` (the
+`APITree` field still defaults to an empty dict, and its JSON-string coercion
+already accepts `"{}"`), the credential config and the e2e codegen do not.
+Key order follows the legacy configmap, not the order `Widget` declares its
+properties, so a migrated contract regenerates the same bytes the hook wrote.
 
 The flag lives in the contract, not in the handler service, because the
 served form must match the committed contract. The v1 `Sage` widget does not
