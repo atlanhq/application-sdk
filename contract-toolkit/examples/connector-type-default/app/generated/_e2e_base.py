@@ -10,5 +10,5 @@ class ConnectorTypeDefaultGeneratedE2EBase(SQLAppE2ETest):
     app_service_url = (
         "http://connector-type-default.connector-type-default-app.svc.cluster.local"
     )
-    connection_type = "databricks"
-    connection_category = "lake"
+    connection_type = "trino"
+    connection_category = "database"

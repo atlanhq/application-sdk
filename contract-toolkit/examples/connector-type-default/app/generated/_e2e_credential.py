@@ -8,7 +8,7 @@ class ConnectorTypeDefaultCredentialBody(CredentialBody):
     name: str = Field(alias="name")
     auth_type: str = Field(default="pat", alias="authType")
     host: str = Field(alias="host")
-    port: int = Field(default=443, alias="port")
+    port: int = Field(default=8443, alias="port")
     password: str = Field(default="", alias="password")
 
 

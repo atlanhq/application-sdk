@@ -1,7 +1,7 @@
 {
   "id": "connector-type-default",
   "name": "Connector Type Default Example",
-  "logo": "https://assets.atlan.com/assets/databricks.svg",
+  "logo": "https://assets.atlan.com/assets/trino.svg",
   "config": {
     "properties": {
       "credential-guid": {

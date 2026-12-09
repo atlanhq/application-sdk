@@ -17,15 +17,15 @@ import "../../src/Connectors.pkl"
 
 name = "connector-type-default"
 displayName = "Connector Type Default Example"
-icon = "https://assets.atlan.com/assets/databricks.svg"
-connector = Connectors.DATABRICKS
+icon = "https://assets.atlan.com/assets/trino.svg"
+connector = Connectors.TRINO
 
 credentialConnectorType = "dual"
 credentialConnectorTypeDefault = "dual"
 
 credentialCommonFields {
-  new FieldSpec { name = "host"; displayName = "Host"; placeholder = "example.cloud.databricks.com"; width = 8 }
-  new FieldSpec { name = "port"; displayName = "Port"; fieldType = "number"; defaultValue = "443"; width = 4 }
+  new FieldSpec { name = "host"; displayName = "Host"; placeholder = "db.example.com"; width = 8 }
+  new FieldSpec { name = "port"; displayName = "Port"; fieldType = "number"; defaultValue = "8443"; width = 4 }
 }
 
 credentialAuthOptions {

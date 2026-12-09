@@ -1,8 +1,8 @@
 {
-  "icon": "https://assets.atlan.com/assets/databricks.svg",
+  "icon": "https://assets.atlan.com/assets/trino.svg",
   "helpdeskLink": "",
-  "logo": "https://assets.atlan.com/assets/databricks.svg",
-  "connector": "databricks",
+  "logo": "https://assets.atlan.com/assets/trino.svg",
+  "connector": "trino",
   "defaultConnectorType": "rest",
   "config": {
     "properties": {
