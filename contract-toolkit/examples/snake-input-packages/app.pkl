@@ -1,0 +1,45 @@
+/// Snake-case input packages example: a bundle whose app code imports its
+/// generated input models (FND-6070).
+///
+/// Entrypoint names are kebab-case on the wire, and a bundle writes each
+/// entrypoint's files to `app/generated/<entrypoint>/`. A hyphen cannot appear
+/// in an `import` statement, so `emitSnakeCaseInputPackages = true` also writes
+/// the hyphenated entrypoint's `_input.py` to an importable snake_case package.
+///
+/// Generated layout:
+///   atlan.yaml
+///   app.yaml
+///   app/generated/policy-sync/            ← manifest, form, _input.py, _e2e_base.py; no __init__.py
+///   app/generated/policy_sync/__init__.py ← added: empty
+///   app/generated/policy_sync/_input.py   ← added: byte-identical to policy-sync/_input.py
+///   app/generated/audit/                  ← no hyphen, already importable: no extra package
+///
+/// App code imports
+/// `from app.generated.policy_sync._input import PolicySyncAppInputContract`.
+amends "../../src/App.pkl"
+
+import "policy_sync.pkl" as PolicySync
+import "audit.pkl" as Audit
+
+name = "snake-input-packages"
+displayName = "Snake-case Input Packages Example"
+icon = "https://atlan.com/favicon.ico"
+hasCredentialConfig = false
+
+emitSnakeCaseInputPackages = true
+
+entrypoints {
+  new Entrypoint {
+    name = "policy-sync"
+    displayName = "Policy Sync"
+    type = "utility"
+    contract = PolicySync
+  }
+  new Entrypoint {
+    name = "audit"
+    displayName = "Audit"
+    type = "utility"
+    marketplaceCard = false
+    contract = Audit
+  }
+}

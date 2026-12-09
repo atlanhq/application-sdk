@@ -1,0 +1,105 @@
+/// `emitInputContract` (skip `_input.py`) and the bundle-root
+/// `app/generated/__init__.py` package marker.
+amends "pkl:test"
+
+import "../src/App.pkl" as App
+import "../src/Inputs.pkl" as Inputs
+import "../examples/own-input-model/app.pkl" as ownInputModelApp
+import "../examples/minimal/app.pkl" as minimalApp
+import "../examples/bundle/app.pkl" as bundleApp
+
+local function outputText(m: App): Map<String, String> =
+  m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local function formApp(emit: Boolean) = (App) {
+  name = "emit-input-test"
+  displayName = "Emit Input Test"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  emitInputContract = emit
+  pipeline { publish = null }
+  uiConfig = new App.UIConfig {
+    tasks {
+      ["Configuration"] {
+        inputs { ["target"] = new App.TextInput { title = "Target" } }
+      }
+    }
+  }
+}
+
+local function bundleWith(contractEmits: Boolean) = (App) {
+  name = "emit-input-bundle"
+  displayName = "Emit Input Bundle"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  entrypoints {
+    new App.Entrypoint {
+      name = "job"
+      displayName = "Job"
+      contract = formApp(contractEmits)
+    }
+  }
+}
+
+local bundleRootOff = (bundleWith(true)) { emitInputContract = false }
+
+local systemWithInputs = (App) {
+  name = "emit-input-system"
+  displayName = "Emit Input System"
+  icon = "https://example.com/icon.svg"
+  type = "system"
+  emitInputContract = false
+  inputs { ["window_days"] = new Inputs.IntField { default = 1 } }
+}
+
+local bundleNoArtifacts = (bundleWith(true)) { emitGeneratedArtifacts = false }
+
+facts {
+  ["emitInputContract = false skips _input.py and keeps __init__.py"] {
+    !ownInputModelApp.output.files.containsKey("app/generated/_input.py")
+    ownInputModelApp.output.files["app/generated/__init__.py"].text == ""
+    ownInputModelApp.output.files.containsKey("app/generated/manifest.json")
+    ownInputModelApp.output.files.containsKey("app/generated/own-input-model.json")
+    ownInputModelApp.output.files.containsKey("app/generated/_e2e_base.py")
+  }
+
+  // Control: the default still writes the file, and the knob changes nothing else.
+  ["emitInputContract defaults to true and only gates _input.py"] {
+    minimalApp.output.files.containsKey("app/generated/_input.py")
+    outputText(formApp(true)).keys.difference(outputText(formApp(false)).keys) == Set("app/generated/_input.py")
+    outputText(formApp(false)).keys.every((k) ->
+      outputText(formApp(false))[k] == outputText(formApp(true))[k])
+  }
+
+  ["emitInputContract = false on a bundle entrypoint's contract skips only that _input.py"] {
+    !bundleWith(false).output.files.containsKey("app/generated/job/_input.py")
+    bundleWith(false).output.files.containsKey("app/generated/job/__init__.py")
+    bundleWith(true).output.files.containsKey("app/generated/job/_input.py")
+  }
+
+  ["emitInputContract = false on a bundle root is refused"] {
+    module.catch(() -> outputText(bundleRootOff))
+      .contains("`emitInputContract = false` is set on a multi-entrypoint bundle root")
+  }
+
+  ["emitInputContract = false with inputs is refused"] {
+    module.catch(() -> outputText(systemWithInputs))
+      .contains("`emitInputContract = false` with non-empty `inputs`")
+  }
+
+  // Control for both refusals: the same contracts with the default generate.
+  ["the refused contracts generate with emitInputContract = true"] {
+    outputText(bundleWith(true)).containsKey("app/generated/job/_input.py")
+    outputText((systemWithInputs) { emitInputContract = true }).containsKey("app/generated/_input.py")
+  }
+
+  ["a bundle emits an empty app/generated/__init__.py"] {
+    bundleApp.output.files["app/generated/__init__.py"].text == ""
+    bundleApp.output.files["app/generated/crawler/__init__.py"].text == ""
+    bundleWith(true).output.files["app/generated/__init__.py"].text == ""
+  }
+
+  ["no bundle marker when the bundle re-exports no generated artifacts"] {
+    !bundleNoArtifacts.output.files.containsKey("app/generated/__init__.py")
+  }
+}

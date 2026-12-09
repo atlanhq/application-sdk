@@ -1,0 +1,27 @@
+# AUTO-GENERATED from contract/app.pkl — DO NOT EDIT MANUALLY.
+# To regenerate: pkl eval -m . contract/app.pkl
+name: own-extract
+display_name: Own Extract Node Example
+type: connector
+execution_mode: native
+icon_url: https://assets.atlan.com/assets/snowflake.svg
+visibility: public
+argo_package_names:
+- '@atlan/own-extract'
+build_tag: v1
+self_deployed_runtime: true
+entrypoints:
+- name: crawler
+  display_name: Crawler
+  icon_url: https://assets.atlan.com/assets/snowflake.svg
+  type: connector
+  source: snowflake
+  source_category: database
+  marketplace_card: true
+- name: sync
+  display_name: Event Sync
+  icon_url: https://assets.atlan.com/assets/snowflake.svg
+  type: connector
+  source: snowflake
+  source_category: database
+  marketplace_card: false

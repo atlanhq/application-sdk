@@ -1,0 +1,142 @@
+amends "pkl:test"
+
+import "pkl:json"
+import "../src/App.pkl" as App
+import "../src/Connectors.pkl"
+import "../examples/argless-extract/app.pkl" as example
+
+// Renders every output file, as `pkl eval -m` does, and returns the refusal message.
+local function err(m: Module): String =
+  module.catch(() -> m.output.files.toMap().mapValues((_, f) -> f.text))
+
+local function placeholderUi(inManifest: Boolean) = new App.UIConfig {
+  tasks {
+    ["Configuration"] {
+      inputs {
+        ["placeholder"] = new App.TextInput {
+          title = "Placeholder"
+          hide = true
+          defaultValue = ""
+          includeInManifest = inManifest
+        }
+      }
+    }
+  }
+}
+
+local base = (App) {
+  name = "drain"
+  displayName = "Drain"
+  workflowType = "drain:apply"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  pipeline {
+    extract { formArgs = false }
+    publish = null
+  }
+  uiConfig = placeholderUi(false)
+}
+
+// Control: the same contract with the default formArgs = true.
+local withFormArgs = (base) {
+  pipeline { extract { formArgs = true } }
+}
+
+local function files(m: App): Map<String, String> = m.output.files.toMap().mapValues((_, f) -> f.text)
+local function extractNode(m: App): Dynamic =
+  (new json.Parser {}.parse(m.output.files["app/generated/manifest.json"].text) as Dynamic).dag.extract
+
+local streaming = (base) {
+  streamingWorkflowType = "drain:stream"
+  events {
+    new App.EventTriggerSpec {
+      name = "t"
+      source = new App.EventSource { name = "atlan-kafka"; topic = "ATLAS_ENTITIES" }
+      triggerConfig = new App.EventTriggerConfig { streaming { enabled = true } }
+    }
+  }
+}
+
+local streamingControl = (streaming) {
+  pipeline { extract { formArgs = true } }
+}
+
+local manifestField = (base) {
+  uiConfig = placeholderUi(true)
+}
+
+local credential = (base) {
+  connector = new Connectors.Type { value = "drain"; category = "database" }
+  hasCredentialConfig = true
+  credentialAuthOptions {
+    ["basic"] = new App.AuthOption {
+      label = "Basic"
+      fields { new App.FieldSpec { name = "username" } }
+    }
+  }
+}
+
+local credentialControl = (credential) {
+  pipeline { extract { formArgs = true } }
+}
+
+facts {
+  ["formArgs = false renders empty extract args"] {
+    files(base)["app/generated/manifest.json"].contains("\"args\": {}")
+    (extractNode(base).inputs.args as Dynamic).toMap().isEmpty
+  }
+
+  ["formArgs = false keeps every other extract field"] {
+    let (a = extractNode(base).toMap())
+    let (b = extractNode(withFormArgs).toMap())
+      a.remove("inputs") == b.remove("inputs")
+        && (a["inputs"] as Dynamic).toMap().remove("args") == (b["inputs"] as Dynamic).toMap().remove("args")
+  }
+
+  ["control: formArgs = true renders the usual args"] {
+    let (args = (extractNode(withFormArgs).inputs.args as Dynamic).toMap())
+      args["app_name"] == "drain" && args["credential"] == "{{credential}}"
+        && args["agent_json"] == "{{agent-json}}" && args["extraction_method"] == "{{extraction-method}}"
+  }
+
+  ["formArgs changes only manifest.json"] {
+    files(base).keys == files(withFormArgs).keys
+    files(base).keys.filter((k) -> k != "app/generated/manifest.json")
+      .every((k) -> files(base)[k] == files(withFormArgs)[k])
+  }
+
+  ["includeInManifest = false on the placeholder changes neither the form nor _input.py"] {
+    let (inManifest = (withFormArgs) { uiConfig = placeholderUi(true) })
+      files(base)["app/generated/drain.json"] == files(inManifest)["app/generated/drain.json"]
+        && files(base)["app/generated/_input.py"] == files(inManifest)["app/generated/_input.py"]
+  }
+
+  ["the default is formArgs = true"] {
+    new App.ExtractStep {}.formArgs
+  }
+
+  ["refused with a streaming trigger"] {
+    err(streaming).contains("pipeline.extract.formArgs = false is set on an entrypoint with a streaming event trigger")
+  }
+
+  ["control: the streaming contract generates with formArgs = true"] {
+    files(streamingControl).containsKey("app/generated/manifest.json")
+  }
+
+  ["refused with a form field that reaches the manifest"] {
+    err(manifestField).contains("uiConfig property placeholder has includeInManifest = true")
+  }
+
+  ["refused with a credential config"] {
+    err(credential).contains("hasCredentialConfig = true, so the credential form would be collected and never passed")
+  }
+
+  ["control: the credential contract generates with formArgs = true"] {
+    files(credentialControl).containsKey("app/generated/atlan-connectors-drain.json")
+  }
+
+  ["the argless-extract example renders empty args"] {
+    example.output.files["app/generated/manifest.json"].text.contains("\"args\": {}")
+    !example.output.files["app/generated/manifest.json"].text.contains("node_type")
+  }
+}
