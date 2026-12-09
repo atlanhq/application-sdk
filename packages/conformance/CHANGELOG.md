@@ -2,6 +2,30 @@
 
 All notable changes to `atlan-application-sdk-conformance` are documented here.
 
+## [0.66.0] - 2026-12-09
+
+### Features
+
+- make K001 and K002 blocking — a legacy contract base fails the PR that adds it [FND-5561] (#5457) ([22d9204](https://github.com/atlanhq/application-sdk/commit/22d9204))
+- declare every preflight setting in one App.preflight_posture [FND-4123] (#5473) ([be7dead](https://github.com/atlanhq/application-sdk/commit/be7dead))
+- catch a hard gate that can never block on a NOT_READY's category [FND-4121] (#5465) ([c53675a](https://github.com/atlanhq/application-sdk/commit/c53675a))
+- JoeStar catalog seam — block P071/P072/P073 (#5385) ([71a1d7e](https://github.com/atlanhq/application-sdk/commit/71a1d7e))
+- make K034 blocking — a main-worker keda/vpa override fails the PR that adds it [FND-6005] (#5442) ([606070e](https://github.com/atlanhq/application-sdk/commit/606070e))
+
+### Bug fixes
+
+- correct E009's fix guidance (1 repo) (#5480) ([adeb52e](https://github.com/atlanhq/application-sdk/commit/adeb52e))
+- O001 skips post-generate hooks directly in contract/ (#5454) ([f4ac21a](https://github.com/atlanhq/application-sdk/commit/f4ac21a))
+- K001/K002 detect every way a contract reaches a legacy module [FND-5546] (#5204) ([b827230](https://github.com/atlanhq/application-sdk/commit/b827230))
+
+### Other changes
+
+- chore(conformance): derive K003 broad-pin major from the toolkit baseline (#5494) ([609ad19](https://github.com/atlanhq/application-sdk/commit/609ad19))
+- refactor(preflight): remove the four unused 3.40.0 gate aliases and F015's env-var half [FND-4111] (#5470) ([a99fcd1](https://github.com/atlanhq/application-sdk/commit/a99fcd1))
+- test(preflight): pin F015's symbol list and the gate's restated categories to the SDK [FND-4099] (#5467) ([44fe477](https://github.com/atlanhq/application-sdk/commit/44fe477))
+- refactor(preflight): deprecate the _preflight_outcome re-exports in preflight_gate [FND-4122] (#5455) ([75e85ba](https://github.com/atlanhq/application-sdk/commit/75e85ba))
+- chore(contract-toolkit): release v0.41.0 (#5451) ([3a31741](https://github.com/atlanhq/application-sdk/commit/3a31741))
+
 ## [0.65.1] - 2026-12-05
 
 ### Bug fixes
