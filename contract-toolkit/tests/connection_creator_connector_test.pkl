@@ -14,9 +14,7 @@
 amends "pkl:test"
 
 import "../src/App.pkl" as App
-import "../src/Config.pkl"
 import "../src/Connectors.pkl"
-import "../src/NativeApp.pkl"
 // Amends App.pkl and uses `Connectors.API` with NO Connectors import — proves
 // the re-export. Merely importing/evaluating it exercises the resolution.
 import "fixtures/connector_reexport_app.pkl" as reexportApp
@@ -76,32 +74,9 @@ local noConnectorApp = (App) {
   }
 }
 
-// NativeApp (legacy module) — same injection must apply on this path too.
-local nativeApp = (NativeApp) {
-  name = "native-openapi"
-  displayName = "Native OpenAPI"
-  connector = Connectors.API
-  icon = "https://example.com/icon.svg"
-  workflowType = "NativeOpenApiWorkflow"
-  hasCredentialConfig = false
-  uiConfig = new Config.UIConfig {
-    tasks {
-      ["Configuration"] {
-        inputs {
-          ["connection"] = new Config.ConnectionCreator {
-            title = "Connection"
-            placeholderText = "Connection"
-          }
-        }
-      }
-    }
-  }
-}
-
 local openapiConfig: String = openapiApp.output.files["app/generated/openapi.json"].text
 local selfNamedConfig: String = selfNamedApp.output.files["app/generated/snowflake.json"].text
 local noConnectorConfig: String = noConnectorApp.output.files["app/generated/no-connector.json"].text
-local nativeConfig: String = nativeApp.output.files["native-openapi.json"].text
 
 facts {
   // ── App path ──────────────────────────────────────────────────────────────
@@ -119,12 +94,6 @@ facts {
 
   ["ConnectionCreator omits ui.connector when the app has no connector"] {
     !noConnectorConfig.contains("\"connector\":")
-  }
-
-  // ── NativeApp path ──────────────────────────────────────────────────────────
-  ["NativeApp ConnectionCreator emits ui.connector from connector.value"] {
-    nativeConfig.contains("\"connector\": \"api\"")
-    !nativeConfig.contains("\"connector\": \"native-openapi\"")
   }
 
   // ── Connectors re-export ──────────────────────────────────────────────────

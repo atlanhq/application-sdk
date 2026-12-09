@@ -34,11 +34,9 @@ Contracts generate — from one `pkl eval --project-dir contract -m . contract/a
 - `src/Deployment.pkl`: deployment classes (`DeployConfig`, `Pool`, `KedaConfig`, `DaprComponents`, `ResourceConfig`, `VpaConfig`) re-exported from `App.pkl`.
 - `src/Connectors.pkl`: connector type registry (still imported explicitly by consumers).
 - `src/SdkNames.pkl`: SDK names `App.pkl` copies: base-class field names and `_input.py` import names it must not shadow, the e2e substitution parents' fields, the class attributes a generated `_e2e_base.py` may assign, and the artifact type and format vocabulary. `scripts/test-sdk-import.py` compares them with the SDK; update them when the SDK's base input classes, e2e harness or artifact vocabulary change.
-- Legacy modules (reference only, not for new apps; removed in 1.0.0). Each
-  `output` calls a `@Deprecated` `legacyModuleNotice()` so `pkl eval` prints one
-  `pkl: WARN:` line; Pkl prints nothing for a module-level `@Deprecated`:
-  - `src/NativeApp.pkl`, `src/NativeAppBundle.pkl`
-  - `src/Config.pkl`, `src/Credential.pkl`, `src/Renderers.pkl`
+- The legacy modules (`NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl`,
+  `Credential.pkl`, `Renderers.pkl`) and `App.pkl`'s `emitEntrypoints` were
+  removed in 1.0.0; see "Removed in 1.0.0" in `README.md`.
 - `examples/*/app.pkl`: executable reference contracts.
 - `tests/*_test.pkl`: Pkl behavior tests.
 
@@ -122,7 +120,6 @@ over a raw `DAGNode` in `extraNodes`.
 - Prefer typed APIs over raw mappings.
 - New workflow widgets belong in `Widgets.pkl`; re-export via typealias in `App.pkl`.
 - All native rendering behavior belongs in `App.pkl`.
-- Legacy modules (`NativeApp.pkl`, `Config.pkl`, etc.) are frozen reference material.
 - If `src/` changes, update `README.md` and `docs/reference.md`.
 - Add or update an example when adding behavior.
 - Test an eval-time refusal (a `throw` or a type constraint) with a `module.catch`

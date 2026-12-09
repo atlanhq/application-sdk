@@ -10,9 +10,7 @@ amends "pkl:test"
 
 import "pkl:json"
 import "../src/App.pkl" as App
-import "../src/Config.pkl"
 import "../src/Connectors.pkl"
-import "../src/NativeApp.pkl"
 
 /// Minimal JDBC-URL app with two auth types — exercises the exact
 /// code path in `generateCredentialConfig()` that emits top-level
@@ -145,63 +143,6 @@ local singleAuthJdbcApp = (App) {
   }
 }
 
-local nativeSingleAuthJdbcApp = (NativeApp) {
-  name = "native-jdbc-single-auth-test"
-  displayName = "Native JDBC Single Auth Test"
-  connector = Connectors.TERADATA
-  workflowType = "NativeJdbcSingleAuthTestWorkflow"
-  icon = "https://example.com/icon.svg"
-
-  credentialUrlGroup = new NativeApp.AdvancedJDBCUrlGroup {
-    protocol = ""
-    urlAddonBefore = "driver://"
-    hostField = new NativeApp.FieldSpec {
-      name = "host"
-      displayName = "Host"
-      placeholder = "host.example.com"
-      feedback = true
-    }
-    portField = new NativeApp.FieldSpec {
-      name = "port"
-      fieldType = "number"
-      displayName = "Port"
-      placeholder = "1025"
-      defaultValue = "1025"
-      required = false
-    }
-  }
-
-  credentialAuthOptions {
-    ["basic"] = new NativeApp.JDBCUrlAuthOption {
-      label = "Basic"
-      nestedLabel = "Basic"
-      nestedHidden = false
-      urlPartMapping = new NativeApp.UrlPartMapping {
-        hostname = "host"
-        searchParams {
-          ["PORT"] = new NativeApp.UrlRef { field = "port" }
-        }
-      }
-      fields {
-        new NativeApp.FieldSpec { name = "username"; displayName = "Username" }
-        new NativeApp.FieldSpec { name = "password"; sensitive = true; displayName = "Password" }
-      }
-    }
-  }
-
-  uiConfig = new Config.UIConfig {
-    tasks {
-      ["Credential"] {
-        inputs {
-          ["credential-guid"] = new Config.CredentialInput {
-            credType = "atlan-connectors-native-jdbc-single-auth-test"
-          }
-        }
-      }
-    }
-  }
-}
-
 /// Semicolon-delimited JDBC URL (Hive: `jdbc:hive2://host:port/db;k=v;k2=v2`).
 /// The flag has to reach every rendered `jdbcUrl` ui block — the per-mode
 /// conditions as well as the base — or the frontend parses the URL with the
@@ -236,13 +177,8 @@ local singleAuthCredentialJson: String =
   singleAuthJdbcApp.output.files["app/generated/atlan-connectors-jdbc-single-auth-test.json"].text
 local singleAuthCredential = new json.Parser { useMapping = true }.parse(singleAuthCredentialJson)
 
-local nativeSingleAuthCredentialJson: String =
-  nativeSingleAuthJdbcApp.output.files["atlan-connectors-native-jdbc-single-auth-test.json"].text
-local nativeSingleAuthCredential = new json.Parser { useMapping = true }.parse(nativeSingleAuthCredentialJson)
-
 local credentialProperties = credential["config"]["properties"]
 local singleAuthProperties = singleAuthCredential["config"]["properties"]
-local nativeSingleAuthProperties = nativeSingleAuthCredential["config"]["properties"]
 
 facts {
   ["JDBC-URL credential configmap contains AdvancedJDBCUrlGroup and connectBy"] {
@@ -278,12 +214,6 @@ facts {
     singleAuthProperties["basic"]["ui"]["hidden"] == true
     singleAuthProperties["jdbcUrl"]["properties"]["basic"]["ui"]["hidden"] == false
     singleAuthProperties["jdbcUrl"]["properties"]["auth-type"]["ui"]["hidden"] == true
-  }
-
-  ["NativeApp.pkl single-auth JDBC exposes only the in-card auth pane"] {
-    nativeSingleAuthProperties["basic"]["ui"]["hidden"] == true
-    nativeSingleAuthProperties["jdbcUrl"]["properties"]["basic"]["ui"]["hidden"] == false
-    nativeSingleAuthProperties["jdbcUrl"]["properties"]["auth-type"]["ui"]["hidden"] == true
   }
 
   ["isDelimitedBySemicolons reaches the base jdbcUrl ui and every condition"] {
