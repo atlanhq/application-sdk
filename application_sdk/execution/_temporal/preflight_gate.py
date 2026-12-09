@@ -106,6 +106,7 @@ with workflow.unsafe.imports_passed_through():
     from application_sdk.execution._temporal.preflight_persist import (
         persist_check_result,
         raw_connection_qualified_name,
+        worker_app_identity,
     )
 
     # Handler-side since FND-3280 so ``/check`` can emit its row without
@@ -2110,23 +2111,6 @@ class GateCredentialSource:
             return ResolvedCredentials()
         raw = await CredentialResolver(_require_secret_store()).resolve_raw(ref) or {}
         return ResolvedCredentials(credentials=HandlerCredential.list_from_raw(raw))
-
-
-def worker_app_identity(app_name: str) -> AppIdentity:
-    """*app_name* with this worker process's own app id and version.
-
-    Only for a surface whose process runs exactly one app (a worker): the API
-    host serves many, so its process values name the host. Called once, when
-    the surface is built, never per invocation. An unset ``ATLAN_APP_ID`` or
-    version reads as ``None``.
-    """
-    from application_sdk import constants  # noqa: PLC0415 — read at build time, not import time
-
-    return AppIdentity(
-        name=app_name,
-        app_id=constants.APP_ID or None,
-        version=constants.APPLICATION_VERSION or None,
-    )
 
 
 def _gate_preflight_input(

@@ -31,6 +31,7 @@ from pydantic import BaseModel, ValidationError
 from application_sdk.contracts.base import SerializableEnum
 from application_sdk.contracts.types import ConnectionRef
 from application_sdk.errors.base import redact_wire_value
+from application_sdk.handler.context import AppIdentity
 from application_sdk.handler.contracts import PreflightCheck, PreflightOutput
 from application_sdk.observability.logger_adaptor import get_logger
 
@@ -455,3 +456,20 @@ def _log_write_failure(task: asyncio.Task[None], workflow_slug: str) -> None:
             workflow_slug,
             error,
         )
+
+
+def worker_app_identity(app_name: str) -> AppIdentity:
+    """*app_name* with this worker process's own app id and version.
+
+    Only for a surface whose process runs exactly one app (a worker): the API
+    host serves many, so its process values name the host. Called once, when
+    the surface is built, never per invocation. An unset ``ATLAN_APP_ID`` or
+    version reads as ``None``.
+    """
+    from application_sdk import constants  # noqa: PLC0415 — read at build time, not import time
+
+    return AppIdentity(
+        name=app_name,
+        app_id=constants.APP_ID or None,
+        version=constants.APPLICATION_VERSION or None,
+    )

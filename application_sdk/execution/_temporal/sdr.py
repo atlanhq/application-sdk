@@ -41,6 +41,9 @@ with workflow.unsafe.imports_passed_through():
         PreconditionError,
         SourceUnavailableError,
     )
+    from application_sdk.execution._temporal.preflight_persist import (
+        worker_app_identity,
+    )
     from application_sdk.handler._dispatch import (
         mirror_template_key,
         resolve_handler_op,
@@ -370,7 +373,7 @@ class _SdrBinding:
     app_package: str = "app"
 
 
-class SecretStoreUnusableError(Exception):
+class _SecretStoreUnusable(Exception):
     """The customer's secret store cannot yield the credentials (a FATAL probe).
 
     Raised by :meth:`SdrCredentialSource.resolve` instead of resolving: the
@@ -403,7 +406,7 @@ class SdrCredentialSource:
     With ``probe_secret_store`` (preflight only) it first probes the store
     (:func:`check_secret_store_access`) and keeps the row on
     :attr:`secret_store_row` for :class:`SecretStoreCheck` to add. A FATAL
-    probe raises :class:`SecretStoreUnusableError`. A non-fatal one reuses the
+    probe raises :class:`_SecretStoreUnusable`. A non-fatal one reuses the
     bundle the probe already fetched, so a preflight costs one store
     round-trip, not two.
 
@@ -445,7 +448,7 @@ class SdrCredentialSource:
             result = await check_secret_store_access(self._agent_json, secret_store)
             self.secret_store_row = _secret_store_check_row(result)
             if result.fatal:
-                raise SecretStoreUnusableError(result, self.secret_store_row)
+                raise _SecretStoreUnusable(result, self.secret_store_row)
             if result.resolved is not None:
                 return ResolvedCredentials(
                     credentials=HandlerCredential.list_from_raw(result.resolved)
@@ -644,10 +647,6 @@ def build_sdr_activities(
     are resolved by name from the workflows in :data:`SDR_WORKFLOWS`.
     """
     binding = _SdrBinding(handler=handler, app_name=app_name, app_package=app_package)
-    from application_sdk.execution._temporal.preflight_gate import (  # noqa: PLC0415 — preflight_gate imports this module lazily; keep the load order one-way
-        worker_app_identity,
-    )
-
     app = worker_app_identity(app_name)
 
     @activity.defn(name=SDR_TEST_AUTH_ACTIVITY)
@@ -696,7 +695,7 @@ def build_sdr_activities(
         )
         try:
             input.credentials = (await credentials.resolve()).credentials
-        except SecretStoreUnusableError as e:
+        except _SecretStoreUnusable as e:
             output = PreflightOutput(
                 status=PreflightStatus.NOT_READY,
                 message=e.result.message,
