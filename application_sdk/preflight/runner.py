@@ -251,8 +251,12 @@ def _mask(text: str, secrets: Sequence[str]) -> str:
 
 
 def _redact_text(text: str, secrets: Sequence[str]) -> str:
-    """Pattern redaction and the length cap, then the literal secret mask."""
-    return _mask(redact_and_cap(text), secrets) if text else text
+    """The literal secret mask, then pattern redaction and the length cap.
+
+    Masking comes first: the cap keeps the text's head and tail, so a secret
+    that straddles the cut would leave a fragment the mask can no longer match.
+    """
+    return redact_and_cap(_mask(text, secrets)) if text else text
 
 
 def _mask_details(details: FailureDetails, secrets: Sequence[str]) -> FailureDetails:

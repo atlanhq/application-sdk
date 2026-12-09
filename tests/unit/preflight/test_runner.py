@@ -561,3 +561,25 @@ class TestSurfaceStepsSpendTheBudget:
         assert run.deadline_reached is True
         assert resolved == []
         assert transport.inputs == []
+
+
+class TestMaskBeforeCap:
+    def test_a_secret_straddling_the_cut_leaves_no_fragment(self) -> None:
+        # The cap keeps the first 1,200 characters; the secret starts just
+        # before that cut, so capping first would keep a fragment of it.
+        secret = "Zq7Wv9Ks"
+        text = "a" * 1_196 + secret + "b" * 2_000
+        error = AuthError(message=text).to_failure_details()
+        output = PreflightOutput(
+            status=PreflightStatus.NOT_READY,
+            message=text,
+            checks=[
+                PreflightCheck(name="auth", passed=False, message=text, error=error)
+            ],
+        )
+        redact_rows(output, [HandlerCredential(key="password", value=secret)])
+        check_error = output.checks[0].error
+        assert check_error is not None
+        for redacted in (output.message, output.checks[0].message, check_error.message):
+            assert secret[:4] not in redacted
+            assert "chars elided" in redacted
