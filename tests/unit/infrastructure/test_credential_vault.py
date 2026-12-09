@@ -305,7 +305,7 @@ class TestDaprCredentialVaultGetCredentials:
         from a ref-key), and the WARNING log never leaks the raw ref-key."""
         ref_key = "SNOWFLAKE_PROD_PASSWORD"
         expected_hash = hashlib.sha256(ref_key.encode()).hexdigest()[:8]
-        config = {"credentialSource": "agent", "password": ref_key}
+        config = {"credentialSource": "agent", "username": ref_key}
 
         req = httpx.Request("GET", "http://localhost/secret")
         resp = httpx.Response(403, request=req)
@@ -325,7 +325,7 @@ class TestDaprCredentialVaultGetCredentials:
             vault = self._make_vault(mock_client)
             credentials = await vault.get_credentials("my-guid")
 
-        assert credentials["password"] == ref_key  # kept as entered
+        assert credentials["username"] == ref_key  # kept as entered
 
         logged = " ".join(
             str(arg) for call in mock_logger.warning.call_args_list for arg in call.args
@@ -560,13 +560,47 @@ class TestDaprCredentialVaultColdStartRetry:
         assert result["host"] == "db.example.com"
         assert "password" not in result
 
+    async def test_agent_password_left_as_entered_is_refused(self) -> None:
+        """An agent-sourced config whose password the customer store has no
+        entry for is not sent as typed: it fails as the user's config, with
+        the field named and the value never echoed."""
+        from application_sdk.credentials.errors import CredentialValidationError
+
+        config = {"credentialSource": "agent", "password": "a-real-password"}
+        req = httpx.Request("GET", "http://localhost/v1.0/secrets/store/x")
+        resp = httpx.Response(
+            500,
+            request=req,
+            json={
+                "errorCode": "ERR_SECRET_GET",
+                "message": "failed getting secret with key x from secret "
+                "store secretstore: secret x not found",
+            },
+        )
+        mock_client = _make_mock_dapr_client(
+            config_bytes=json.dumps(config).encode(), secret_data={}
+        )
+        mock_client.get_secret = AsyncMock(
+            side_effect=httpx.HTTPStatusError(
+                f"Server error for url {req.url}", request=req, response=resp
+            )
+        )
+
+        with patch("application_sdk.constants.DEPLOYMENT_NAME", "production"):
+            vault = self._make_vault(mock_client)
+            with pytest.raises(CredentialValidationError) as exc_info:
+                await vault.get_credentials("my-guid")
+
+        assert "password" in str(exc_info.value)
+        assert "a-real-password" not in str(exc_info.value)
+
     async def test_absent_ref_key_logs_label_only_at_debug(self) -> None:
         """FND-4279: an absent single-key probe is an expected answer, logged
         at DEBUG with the hashed label only — no WARNING, no exc_info (the
         exception's str() and chained httpx URL both carry the raw key)."""
         ref_key = "SNOWFLAKE_PROD_PASSWORD"
         expected_hash = hashlib.sha256(ref_key.encode()).hexdigest()[:8]
-        config = {"credentialSource": "agent", "password": ref_key}
+        config = {"credentialSource": "agent", "username": ref_key}
         req = httpx.Request("GET", f"http://localhost/v1.0/secrets/store/{ref_key}")
         resp = httpx.Response(
             500,

@@ -29,6 +29,7 @@ from application_sdk.credentials.agent import (
 from application_sdk.credentials.errors import (
     CredentialNotFoundError,
     CredentialParseError,
+    CredentialValidationError,
 )
 from application_sdk.credentials.spec import AgentCredentialSpec
 from application_sdk.errors.categories import Audience, FailureCategory
@@ -561,14 +562,30 @@ class TestResolve:
             _v2(
                 **{
                     "basic.username": {"value": "u"},
-                    "basic.password": {"value": "p"},
+                    "extra.database": {"value": "sales"},
                 }
             )
         )
         resolved = await resolve_agent_credential(spec, store)  # type: ignore[arg-type]
         assert store.calls == []
         assert resolved["username"] == "u"
-        assert resolved["password"] == "p"
+        assert resolved["extra"]["database"] == "sales"
+
+    async def test_literal_value_for_a_sensitive_field_is_refused(self) -> None:
+        """``{"value": ...}`` on a password is a typed-in secret: refused."""
+        store = RecordingStore()
+        spec = AgentCredentialSpec.model_validate(
+            _v2(
+                **{
+                    "basic.username": {"value": "u"},
+                    "basic.password": {"value": "a-real-password"},
+                }
+            )
+        )
+        with pytest.raises(CredentialValidationError) as exc_info:
+            await resolve_agent_credential(spec, store)  # type: ignore[arg-type]
+        assert "basic.password" in str(exc_info.value)
+        assert "a-real-password" not in str(exc_info.value)
 
     async def test_equivalent_to_the_legacy_payload(self) -> None:
         """Same credentials, either shape: the handler sees identical pairs."""
@@ -756,6 +773,27 @@ class TestPreflight:
         assert result.resolved is not None
         assert result.resolved["password"] == "s3cret"
         assert store.calls == ["prod/mysql"]
+
+    async def test_literal_password_fails_the_secret_store_check(self) -> None:
+        """A password declared as a plain value is a typed-in secret: the
+        row fails as a config gap (fatal, not store_down), naming the field."""
+        store = RecordingStore()
+        spec = AgentCredentialSpec.model_validate(
+            _v2(
+                **{
+                    "basic.username": {"value": "u"},
+                    "basic.password": {"value": "a-real-password"},
+                }
+            )
+        )
+        result = await check_secret_store_access(spec, store)  # type: ignore[arg-type]
+        assert not result.passed
+        assert result.fatal
+        assert not result.store_down
+        assert result.resolved is None
+        assert "basic.password" in result.message
+        assert "a-real-password" not in result.message
+        assert result.suggested_action
 
     async def test_all_literal_payload_passes_without_a_lookup(self) -> None:
         store = RecordingStore()

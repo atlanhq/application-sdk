@@ -22,6 +22,7 @@ from application_sdk.credentials.agent import (
     resolve_agent_credential,
     resolve_agent_json,
 )
+from application_sdk.credentials.errors import CredentialValidationError
 from application_sdk.credentials.spec import AgentCredentialSpec
 from application_sdk.errors.leaves import ColdStartRaceError
 from application_sdk.infrastructure.secrets import (
@@ -102,10 +103,11 @@ class TestSingleKeyMode:
         assert resolved["username"] == "real_user"
 
     async def test_missing_secret_falls_back_to_ref_key(self) -> None:
-        """v2 parity: a ref-key not present in the store is left as-is.
-        Downstream client connect surfaces a meaningful error.
+        """v2 parity for non-secret fields: a ref-key not present in the
+        store is left as-is. Downstream client connect surfaces a meaningful
+        error.
         """
-        store = _store_with(ATLAN_USER="real_user")  # ATLAN_PASS missing
+        store = _store_with(ATLAN_PASS="real_pass")  # ATLAN_USER missing
         agent_json = json.dumps(
             {
                 "agent-name": "test-agent",
@@ -118,8 +120,28 @@ class TestSingleKeyMode:
 
         resolved = await resolve_agent_json(agent_json, store)
 
-        assert resolved["username"] == "real_user"
-        assert resolved["password"] == "ATLAN_PASS"  # ref-key preserved
+        assert resolved["password"] == "real_pass"
+        assert resolved["username"] == "ATLAN_USER"  # ref-key preserved
+
+    async def test_missing_secret_for_a_sensitive_field_is_refused(self) -> None:
+        """A password the store has no entry for is a secret typed into the
+        config: it is never sent as the credential."""
+        store = _store_with(ATLAN_USER="real_user")  # password value not a key
+        agent_json = json.dumps(
+            {
+                "agent-name": "test-agent",
+                "key-type": "single-key",
+                "auth-type": "basic",
+                "basic.username": "ATLAN_USER",
+                "basic.password": "a-real-password",
+            }
+        )
+
+        with pytest.raises(CredentialValidationError) as exc_info:
+            await resolve_agent_json(agent_json, store)
+
+        assert "basic.password" in str(exc_info.value)
+        assert "a-real-password" not in str(exc_info.value)
 
     async def test_store_error_on_probe_stops_resolution(self) -> None:
         """A probe whose lookup *fails* (as opposed to finding no key) must stop
@@ -198,13 +220,14 @@ class TestSingleKeyMode:
         store answer, so the value is kept like any other refusal.
 
         The accepted cost, pinned here so it stays visible: a throttled *real*
-        ref-key (``ATLAN_PASS``) is sent as the value, the FND-4077 case.
+        ref-key (``ATLAN_USER``) is sent as the value, the FND-4077 case.
+        A sensitive field (the password) never is: it must resolve.
         Declared (format-2) refs never take this path; a throttle there stops
         resolution and retries."""
         store = self._dapr_store_answering(
             {
-                "ATLAN_USER": "value:real_user",
-                "ATLAN_PASS": "couldn't get secret: api error "
+                "ATLAN_PASS": "value:real_pass",
+                "ATLAN_USER": "couldn't get secret: api error "
                 "ThrottlingException: Rate exceeded",
                 "analytics": "couldn't get secret: ResourceNotFoundException: "
                 "Secrets Manager can't find the specified secret.",
@@ -223,8 +246,8 @@ class TestSingleKeyMode:
 
         resolved = await resolve_agent_json(agent_json, store)
 
-        assert resolved["username"] == "real_user"
-        assert resolved["password"] == "ATLAN_PASS"
+        assert resolved["password"] == "real_pass"
+        assert resolved["username"] == "ATLAN_USER"
         assert resolved["extra"]["database"] == "analytics"
 
     async def test_dapr_rejected_probe_keeps_value_under_the_legacy_bridge(
@@ -236,13 +259,14 @@ class TestSingleKeyMode:
         ref-keys: stores that reject plain values failed unchanged configs.
 
         The accepted cost, pinned here so it stays visible: a *real* ref-key
-        (``ATLAN_PASS``) that the store denies is sent as the value, as on
-        SDK <= 3.49. Declared (format-2) refs never take this path; they fail
+        (``ATLAN_USER``) that the store denies is sent as the value, as on
+        SDK <= 3.49. A sensitive field (the password) never is: it must
+        resolve. Declared (format-2) refs never take this path; they fail
         strictly."""
         store = self._dapr_store_answering(
             {
-                "ATLAN_USER": "value:real_user",
-                "ATLAN_PASS": "couldn't get secret: AccessDeniedException: "
+                "ATLAN_PASS": "value:real_pass",
+                "ATLAN_USER": "couldn't get secret: AccessDeniedException: "
                 "not authorized to perform secretsmanager:GetSecretValue",
                 "analytics": "couldn't get secret: ResourceNotFoundException: "
                 "Secrets Manager can't find the specified secret.",
@@ -261,8 +285,8 @@ class TestSingleKeyMode:
 
         resolved = await resolve_agent_json(agent_json, store)
 
-        assert resolved["username"] == "real_user"
-        assert resolved["password"] == "ATLAN_PASS"
+        assert resolved["password"] == "real_pass"
+        assert resolved["username"] == "ATLAN_USER"
         assert resolved["extra"]["database"] == "analytics"
 
     async def test_dapr_absent_probe_still_falls_through(self) -> None:
@@ -395,7 +419,7 @@ class TestSingleKeyMode:
                 "agent-name": "test-agent",
                 "key-type": "single-key",
                 "auth-type": "basic",
-                "basic.password": ref_key,
+                "basic.username": ref_key,
             }
         )
 
@@ -404,7 +428,7 @@ class TestSingleKeyMode:
         ) as mock_logger:
             resolved = await resolve_agent_json(agent_json, OutageStore())  # type: ignore[arg-type]
 
-        assert resolved["password"] == ref_key  # kept as entered
+        assert resolved["username"] == ref_key  # kept as entered
 
         mock_logger.warning.assert_called_once()
         logged = " ".join(str(arg) for arg in mock_logger.warning.call_args.args)
@@ -454,7 +478,7 @@ class TestSingleKeyMode:
                 "agent-name": "test-agent",
                 "key-type": "single-key",
                 "auth-type": "basic",
-                "basic.password": ref_key,
+                "basic.username": ref_key,
             }
         )
 

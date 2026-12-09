@@ -618,10 +618,14 @@ def build_sdr_activities(
             # resolving credentials would itself raise (or has nothing to
             # resolve), so there is nothing for the connectivity checks to try.
             #
-            # A non-fatal result (reachable store that resolved nothing) is kept
-            # as a failed row for visibility, but the run continues: every field
-            # falls back to its literal value (see _substitute), so a customer who
-            # put raw secrets directly in the workflow config can still connect.
+            # A sensitive field (password, key, token) that did not resolve from
+            # the store is FATAL too: its typed value is never used as the
+            # credential (see resolve_agent_credential).
+            #
+            # A non-fatal result (reachable store that resolved nothing, no
+            # sensitive field affected) is kept as a failed row for visibility,
+            # but the run continues: those non-secret fields fall back to their
+            # literal value (see _substitute).
             #
             # On the non-fatal path check_secret_store_access already fetched and
             # substituted the bundle, so reuse ``secret_result.resolved`` instead

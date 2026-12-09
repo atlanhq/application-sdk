@@ -367,7 +367,8 @@ In `"format": 2` every field declares its source, modelled on Kubernetes
   `secretKeyRef {name, key}` or `fileRef {path}`. Anything else fails parsing
   with a `CredentialParseError` naming the field (never its value).
 - **`value`** is used as entered, in its own type (`port` stays an int). It
-  never reaches the secret store.
+  never reaches the secret store. Not for a sensitive field: see
+  [Sensitive fields must come from the secret store](#sensitive-fields-must-come-from-the-secret-store).
 - **`secretKeyRef`** is looked up strictly. Each `name` is fetched once; `key`
   picks the field from a bundle secret (Kubernetes, Vault, an AWS JSON secret).
   For a single-value secret (Azure Key Vault, GCP, a plain AWS string), set
@@ -396,6 +397,35 @@ activity or child workflow still resolves strictly. It is removed before
 credentials reach the handler. A legacy payload's serialized form gains no key.
 The wire contract is recorded in
 [cross-repo contracts](../standards/cross-repo-contracts.md#the-declared-source-agent_json-format-2).
+
+### Sensitive fields must come from the secret store
+
+A legacy payload keeps a field's own value when the store has no entry for it
+(`secret-path` substitution, and the `key-type: single-key` probe), and a
+format-2 field may declare `{"value": ...}`. For a password, a key or a token,
+that fallback means a real secret was typed into the workflow configuration,
+which is stored and shown with it. So for a **sensitive** field of the selected
+auth type the value must come from the store, in every format:
+
+- `resolve_agent_credential` raises `CredentialValidationError` (INVALID_INPUT,
+  USER) naming the fields, never their values.
+- The SDR preflight's secret-store row fails as a config gap (`fatal`, not
+  `store_down`).
+- The GUID path's agent-sourced configs (`credentialSource: agent`) raise the
+  same error.
+
+A field is sensitive when the app's credential template
+(`atlan-connectors-*.json` / `csa-connectors-*.json` under
+`ATLAN_CONTRACT_GENERATED_DIR`) renders it with the `password` widget or marks
+it `sensitive`, or when its name ends in a secret word (`password`, `secret`,
+`token`, `private_key` / `privateKey`, `api_key`, `passphrase`, `keytab`,
+`service_account_json`, `connection_string`, …; `…_id` never matches). See
+`application_sdk.common.sensitive_fields`. Fields under another auth type's
+group (`iam_user.password` when `auth-type` is `basic`) are never sent, so they
+are not checked. Non-sensitive fields keep the legacy fallback.
+
+SDR apps are held to this by conformance P076 (secret fields render masked) and
+P077 (the locked SDK carries the guard).
 
 ---
 

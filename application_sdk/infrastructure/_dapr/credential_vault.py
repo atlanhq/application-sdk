@@ -113,18 +113,83 @@ class _SecretMode(Enum):
 
 
 def _resolve_credentials(
-    credential_config: dict[str, Any], secret_data: dict[str, Any]
+    credential_config: dict[str, Any],
+    secret_data: dict[str, Any],
+    *,
+    resolved_keys: set[str] | None = None,
 ) -> dict[str, Any]:
-    """Substitute secret references in *credential_config* with values from *secret_data*."""
+    """Substitute secret references in *credential_config* with values from *secret_data*.
+
+    When ``resolved_keys`` is given, the dotted key of every substituted field
+    (``extra.<field>`` inside ``extra``) is added to it.
+    """
     credentials = copy.deepcopy(credential_config)
     for key, value in list(credentials.items()):
         if isinstance(value, str) and value in secret_data:
             credentials[key] = secret_data[value]
+            if resolved_keys is not None:
+                resolved_keys.add(key)
     if "extra" in credentials and isinstance(credentials["extra"], dict):
         for key, value in list(credentials["extra"].items()):
             if isinstance(value, str) and value in secret_data:
                 credentials["extra"][key] = secret_data[value]
+                if resolved_keys is not None:
+                    resolved_keys.add(f"extra.{key}")
     return credentials
+
+
+#: Agent-config keys that are never secrets, so the literal guard skips them.
+_AGENT_CONFIG_ENVELOPE_KEYS: frozenset[str] = frozenset(
+    {
+        "agent-name",
+        "agent-type",
+        "secret-manager",
+        "secret-path",
+        "key-type",
+        "credentialSource",
+        "authType",
+        "auth-type",
+    }
+)
+
+
+def _reject_agent_literal_secrets(
+    credential_config: dict[str, Any], from_store: set[str]
+) -> None:
+    """Fail an agent-sourced config whose sensitive field kept its literal value.
+
+    Same guard as the agent_json resolver
+    (:func:`application_sdk.credentials.agent.resolve_agent_credential`): a
+    password, key or token must come from the customer's secret store, never
+    from the value as entered.
+
+    Raises:
+        CredentialValidationError: Names the offending fields, never values.
+    """
+    # Deferred: application_sdk.credentials imports this module's package.
+    from application_sdk.common.sensitive_fields import (  # noqa: PLC0415
+        literal_sensitive_fields,
+    )
+    from application_sdk.credentials.errors import (  # noqa: PLC0415
+        CredentialValidationError,
+    )
+
+    auth_type = credential_config.get("authType") or credential_config.get("auth-type")
+    fields = literal_sensitive_fields(
+        credential_config,
+        from_store,
+        auth_type=auth_type if isinstance(auth_type, str) else None,
+        skip=_AGENT_CONFIG_ENVELOPE_KEYS,
+    )
+    if fields:
+        raise CredentialValidationError(
+            f"Sensitive credential field(s) {', '.join(fields)} did not resolve "
+            "from the secret store. Passwords, keys and tokens must be "
+            "secret-store references: a value the store has no entry for is "
+            "not used as the credential. Store each listed value in your secret "
+            "store and enter its secret name in the field instead of the value "
+            "itself."
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -238,13 +303,25 @@ class DaprCredentialVault:
             if credential_source == _CredentialSource.DIRECT:
                 credential_config.update(secret_data)
                 return credential_config
-            else:
-                return _resolve_credentials(credential_config, secret_data)
+            from_store: set[str] = set()
+            resolved = _resolve_credentials(
+                credential_config, secret_data, resolved_keys=from_store
+            )
+            _reject_agent_literal_secrets(credential_config, from_store)
+            return resolved
 
         except CredentialVaultUnavailableError:
             raise
         # conformance: ignore[E004] outer re-raise wraps all failures into CredentialVaultUnavailableError; no logging needed here
         except Exception as e:
+            # A literal secret is the user's config, not a vault outage: keep
+            # its own type instead of wrapping it below.
+            from application_sdk.credentials.errors import (  # noqa: PLC0415 — circular: credentials imports this package
+                CredentialValidationError,
+            )
+
+            if isinstance(e, CredentialValidationError):
+                raise
             raise CredentialVaultUnavailableError(
                 message=f"Failed to resolve credentials for {credential_guid}: {e}",
                 credential_guid=credential_guid,

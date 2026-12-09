@@ -27,6 +27,7 @@ from application_sdk.credentials.agent import (
 from application_sdk.credentials.errors import (
     CredentialNotFoundError,
     CredentialParseError,
+    CredentialValidationError,
 )
 from application_sdk.credentials.spec import AgentCredentialSpec
 from application_sdk.errors.categories import Audience
@@ -281,9 +282,9 @@ class TestResolveAgentJsonHappyPath:
         assert resolved["username"] == "real_user"
 
     async def test_missing_ref_key_stays_as_ref(self) -> None:
-        """v2 parity: if the bundle doesn't have a ref-key, leave the
-        placeholder in place rather than raising. Downstream SQL connect
-        will surface a meaningful error.
+        """v2 parity for non-secret fields: if the bundle doesn't have a
+        ref-key, leave the placeholder in place rather than raising.
+        Downstream connect will surface a meaningful error.
         """
         agent_json = json.dumps(
             {
@@ -291,17 +292,58 @@ class TestResolveAgentJsonHappyPath:
                 "auth-type": "basic",
                 "secret-path": "bundle",
                 "host": "h",
+                "basic.username": "username",  # MISSING from bundle
+                "basic.password": "password",  # present in bundle
+            }
+        )
+        store = _store_with(bundle=_bundle(password="real_pass"))
+
+        resolved = await resolve_agent_json(agent_json, store)
+
+        assert resolved["password"] == "real_pass"
+        # Ref-key preserved verbatim when no bundle entry matches.
+        assert resolved["username"] == "username"
+
+    async def test_missing_ref_key_for_a_sensitive_field_is_refused(self) -> None:
+        """A password the bundle has no entry for is not sent as typed: the
+        value is a secret typed into the config, not a reference."""
+        agent_json = json.dumps(
+            {
+                "agent-name": "test-agent",
+                "auth-type": "basic",
+                "secret-path": "bundle",
+                "host": "h",
                 "basic.username": "username",  # present in bundle
-                "basic.password": "password",  # MISSING from bundle
+                "basic.password": "a-real-password",  # MISSING from bundle
             }
         )
         store = _store_with(bundle=_bundle(username="real_user"))
 
+        with pytest.raises(CredentialValidationError) as exc_info:
+            await resolve_agent_json(agent_json, store)
+
+        assert "basic.password" in str(exc_info.value)
+        assert "a-real-password" not in str(exc_info.value)
+
+    async def test_unused_auth_tab_literal_does_not_fail(self) -> None:
+        """A left-over field from an auth tab the user did not pick is never
+        sent, so its literal value does not fail the run."""
+        agent_json = json.dumps(
+            {
+                "agent-name": "test-agent",
+                "auth-type": "basic",
+                "secret-path": "bundle",
+                "host": "h",
+                "basic.username": "username",
+                "basic.password": "password",
+                "iam_user.password": "left-over-literal",  # not the selected tab
+            }
+        )
+        store = _store_with(bundle=_bundle(username="real_user", password="pw"))
+
         resolved = await resolve_agent_json(agent_json, store)
 
         assert resolved["username"] == "real_user"
-        # Ref-key preserved verbatim when no bundle entry matches.
-        assert resolved["password"] == "password"
 
     async def test_v2_style_nested_extra_also_resolved(self) -> None:
         """Backward compat: if the upstream emits v2-style nested
