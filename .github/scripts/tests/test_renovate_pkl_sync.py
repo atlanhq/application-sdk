@@ -34,6 +34,12 @@ FRESH_MANIFEST = '{"app_name": "metabase"}\n'
 # A connector config in two versions: what the toolkit emits, and what an app
 # with a post-generate step installs over it (a construct the toolkit cannot yet
 # express). Used to prove the post-generate hook survives the swap.
+# The toolkit's checked-in App.pkl bundle example and its real `pkl eval -m .`
+# output: what a bundle regeneration actually emits, so the bundle fixtures
+# below are anchored to it rather than to an imitation.
+EXAMPLE_BUNDLE = (
+    Path(__file__).resolve().parents[3] / "contract-toolkit/examples/bundle"
+)
 TOOLKIT_CONNECTOR_CONFIG = '{"credential": "toolkit-default"}\n'
 CANONICAL_CONNECTOR_CONFIG = '{"credential": "hand-maintained"}\n'
 
@@ -118,7 +124,9 @@ def _write_eval_output(
     """Write what `pkl eval -m out_dir` emits.
 
     `prefixed` is a single-entrypoint App.pkl contract, `prefixed-bundle` an
-    App.pkl bundle (`app/generated/<entrypoint>/...`). `legacy` is the
+    App.pkl bundle (`app/generated/<entrypoint>/...`; its shape is pinned to
+    the real bundle example by test_prefixed_bundle_fixture_has_the_real_shape)
+    and `example-bundle` that example's checked-in output itself. `legacy` is the
     unprefixed output of a removed NativeApp.pkl / NativeAppBundle.pkl
     contract, which the sync refuses (see pkl_contract_layout.py).
     """
@@ -134,6 +142,12 @@ def _write_eval_output(
         (crawler / "manifest.json").write_text(manifest)
         (crawler / "_input.py").write_text("import os\n")
         (gen / "atlan-connectors-x.json").write_text(connector)
+    elif layout == "example-bundle":  # the toolkit's real bundle output
+        shutil.copytree(
+            EXAMPLE_BUNDLE / "app" / "generated", out_dir / "app" / "generated"
+        )
+        shutil.copy(EXAMPLE_BUNDLE / "atlan.yaml", out_dir / "atlan.yaml")
+        return
     elif layout == "legacy":  # removed NativeApp.pkl — bare keys
         (out_dir / "manifest.json").write_text(manifest)
         (out_dir / "_input.py").write_text("import os\n")
@@ -398,29 +412,63 @@ def test_regenerate_root_only_with_a_stale_generated_dir_is_lock_only(
     assert "does not emit" in capsys.readouterr().out
 
 
+def _tree(root: Path) -> dict[str, str]:
+    """Every file under *root*, as relative path -> content."""
+    return {
+        p.relative_to(root).as_posix(): p.read_text()
+        for p in sorted(root.rglob("*"))
+        if p.is_file()
+    }
+
+
 def test_prefixed_bundle_layout_regenerates_and_commits(repo, monkeypatch):
-    """An App.pkl bundle: output keys are `app/generated/<entrypoint>/<file>`
-    plus a root atlan.yaml. The generated dir is replaced wholesale."""
+    """An App.pkl bundle, using the toolkit's real checked-in bundle output:
+    keys are `app/generated/<entrypoint>/<file>` plus a root atlan.yaml. The
+    generated dir is replaced wholesale with exactly what the eval emitted."""
     _reshape_generated(
         repo,
         {
             "crawler/manifest.json": STALE_MANIFEST,
             "crawler/_input.py": "import os\n",
-            "atlan-connectors-x.json": TOOLKIT_CONNECTOR_CONFIG,
+            "atlan-connectors-bundle.json": TOOLKIT_CONNECTOR_CONFIG,
             "orphan.json": "{}\n",
         },
     )
-    monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout="prefixed-bundle"))
+    monkeypatch.setattr(mod, "run", _make_fake_run(repo, layout="example-bundle"))
     before = _commit_count(repo)
 
     assert mod.main(["--regenerate", "true"]) == 0
 
     gen = repo / "app" / "generated"
-    assert (gen / "crawler" / "manifest.json").read_text() == FRESH_MANIFEST
-    assert (repo / "atlan.yaml").read_text() == "deploy: true\n"
+    assert _tree(gen) == _tree(EXAMPLE_BUNDLE / "app" / "generated")
+    assert (repo / "atlan.yaml").read_text() == (
+        EXAMPLE_BUNDLE / "atlan.yaml"
+    ).read_text()
     assert not (gen / "orphan.json").exists()
     assert _commit_count(repo) == before + 1
     assert mod.COMMIT_MESSAGE_REGEN in _last_commit_subject(repo)
+
+
+def test_prefixed_bundle_fixture_has_the_real_shape(tmp_path: Path) -> None:
+    """The hand-written `prefixed-bundle` output (used where a test needs a
+    chosen manifest or connector config) must keep the shape a real App.pkl
+    bundle eval emits: every path it writes exists in the toolkit's bundle
+    example, up to the connector name in `atlan-connectors-<name>.json`."""
+
+    def shape(paths: set[str]) -> set[str]:
+        return {
+            "app/generated/atlan-connectors-*.json"
+            if p.startswith("app/generated/atlan-connectors-")
+            else p
+            for p in paths
+        }
+
+    _write_eval_output(tmp_path / "fake", "prefixed-bundle")
+    _write_eval_output(tmp_path / "real", "example-bundle")
+
+    fake = shape(set(_tree(tmp_path / "fake")))
+    real = shape(set(_tree(tmp_path / "real")))
+    assert fake <= real, sorted(fake - real)
 
 
 def test_legacy_unprefixed_output_holds_the_bump(repo, monkeypatch, capsys):
