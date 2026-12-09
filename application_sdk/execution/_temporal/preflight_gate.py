@@ -99,6 +99,10 @@ with workflow.unsafe.imports_passed_through():
         SourceUnavailableError,
         SourceWarmupExhaustedError,
     )
+
+    # The handler-run paths that raised it moved to the runner (FND-4113); kept
+    # bound because the gate has always served it.
+    from application_sdk.errors.leaves import InternalError as InternalError
     from application_sdk.errors.leaves import PreconditionError as PreconditionError
     from application_sdk.errors.wire import FailureDetails
     from application_sdk.execution._temporal.preflight_persist import (
