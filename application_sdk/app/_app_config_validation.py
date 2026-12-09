@@ -344,8 +344,9 @@ def resolve_preflight_posture(cls: type[App], *, warn: bool) -> None:
         for attr, field in LEGACY_POSTURE_FIELDS:
             setattr(cls, attr, getattr(declared, field))
         return
-    if declared is not None:
-        # Not a Posture: drop it so readers see the inherited one.
+    if _POSTURE_ATTR in own:
+        # Not a Posture (``None`` included): drop it so readers see the
+        # inherited one.
         delattr(cls, _POSTURE_ATTR)
     legacy = [(attr, field) for attr, field in LEGACY_POSTURE_FIELDS if attr in own]
     if not legacy:

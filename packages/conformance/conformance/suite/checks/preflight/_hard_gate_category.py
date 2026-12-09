@@ -211,7 +211,7 @@ def _message(site: str, error: str, category: str) -> str:
         else "This verdict's aggregate error"
     )
     return (
-        f"The app declares preflight_gate_mode = hard, but {where} is {error}, "
+        f"The app declares a hard preflight gate, but {where} is {error}, "
         f"category {category}, which a hard gate never blocks on. When it is the "
         "verdict's attributed failure the run proceeds and the gate only records "
         "would_block. If the failure is deterministic and the customer can act on "

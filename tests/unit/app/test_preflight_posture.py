@@ -121,10 +121,16 @@ class TestDeclaredPosture:
         assert problem[0] == f"preflight_posture.{field}"
         assert problem[1] == value
 
-    def test_a_non_posture_is_reported_and_ignored(self) -> None:
-        cls, _ = _define(preflight_posture={"gate_mode": "hard"})
+    @pytest.mark.parametrize("declared", [{"gate_mode": "hard"}, None])
+    def test_a_non_posture_is_reported_and_ignored(self, declared: object) -> None:
+        with warnings.catch_warnings(record=True) as caught:
+            warnings.simplefilter("always")
+            cls = type("PostureProbe", (App,), {"preflight_posture": declared})
+        assert any("is not a Posture" in str(w.message) for w in caught)
         assert cls.preflight_posture is App.preflight_posture
         assert "preflight_posture" not in vars(cls)
+        # The gate reads the inherited posture rather than crashing on None.
+        assert resolve_gate_mode(cls) is PreflightGateMode.SOFT
 
     def test_declared_with_a_deprecated_name_it_wins_and_is_reported(self) -> None:
         with warnings.catch_warnings(record=True) as caught:

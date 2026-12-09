@@ -137,7 +137,10 @@ def _f021_posture(tmp_path: Path, posture: str) -> list[str]:
 def test_reads_hard_posture_from_a_declared_posture(
     tmp_path: Path, posture: str
 ) -> None:
-    assert len(_f021_posture(tmp_path, posture)) == 1
+    (message,) = _f021_posture(tmp_path, posture)
+    # The message must not name a declaration the source does not contain.
+    assert "preflight_gate_mode" not in message
+    assert "hard preflight gate" in message
 
 
 @pytest.mark.parametrize(
