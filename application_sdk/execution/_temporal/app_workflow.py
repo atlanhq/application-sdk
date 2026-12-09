@@ -767,14 +767,23 @@ def _log_app_input(context: AppContext) -> None:
     would pass through unredacted to OTLP and the object-store log sink.
     Every ``Input`` has public fields (``workflow_id``, ``app_name``, ...),
     so the line is logged on every run.
+
+    Best-effort and never raises: it runs before ``_run``'s ``try/finally``,
+    so a logger failure escaping here would skip ``on_complete()``.
     """
-    _safe_log(
-        "info",
-        "App input",
-        app_name=context.app_name,
-        run_id=str(context.run_id),
-        correlation_id=context.correlation_id,
-    )
+    try:
+        _safe_log(
+            "info",
+            "App input",
+            app_name=context.app_name,
+            run_id=str(context.run_id),
+            correlation_id=context.correlation_id,
+        )
+    except Exception:  # noqa: BLE001 — logged via _safe_log with exc_info=True; checker does not recognise _safe_log as a logger attribute call
+        try:
+            _safe_log("warning", "Failed to log app input", exc_info=True)
+        except Exception:  # noqa: BLE001, S110 — the logger itself is failing; nothing left to report to, and this must not escape before _run's try/finally
+            pass
 
 
 def _log_run_failure(e: Exception, context: AppContext) -> None:
