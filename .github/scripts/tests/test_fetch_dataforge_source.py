@@ -674,20 +674,34 @@ def test_a_call_that_stalls_is_not_retried_past_the_window(
     monkeypatch: pytest.MonkeyPatch,
 ):
     """Each stalled attempt costs the full request timeout, so the same window
-    allows only three of them."""
+    allows only three of them.
+
+    The clock starts at zero and moves only when the code sleeps or a call
+    stalls, so each attempt's start time is exact."""
+    clock = [0.0]
     attempts: list[float] = []
 
+    def _sleep(seconds: float) -> None:
+        clock[0] += seconds
+
     def stalled(req: urllib.request.Request, timeout: int = 0):
-        attempts.append(time.monotonic())
-        time.sleep(timeout)
+        attempts.append(clock[0])
+        if len(attempts) > 10:
+            # A loop that ignores the window would otherwise spin forever on
+            # this clock; fail with an error pytest.raises does not expect.
+            raise AssertionError("retried past the window")
+        _sleep(timeout)
         raise TimeoutError("read timed out")
 
+    monkeypatch.setattr(time, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(time, "sleep", _sleep)
     monkeypatch.setattr(urllib.request, "urlopen", stalled)
-    started = time.monotonic()
     with pytest.raises(TimeoutError):
         fds._read_retrying(urllib.request.Request(_TOKEN_URL), "probe")
-    assert len(attempts) == 3
-    assert attempts[-1] - started <= fds.RETRY_WINDOW_SECONDS
+    # Each attempt stalls for the 30s timeout, then backs off 2s, then 5s. A
+    # fourth would start at 30 + 2 + 30 + 5 + 30 + 10 = 107s, past the window.
+    assert attempts == [0.0, 32.0, 67.0]
+    assert attempts[-1] <= fds.RETRY_WINDOW_SECONDS
 
 
 def test_exchange_gateway_error_that_persists_names_its_status(

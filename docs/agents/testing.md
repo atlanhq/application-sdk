@@ -95,8 +95,9 @@ and one matrix leg goes red at random (FND-4233). Assert the property instead:
   A ratio of two millisecond timings swings past any bar under load, even
   fastest-of-five.
 
-`tests/unit/test_no_wall_clock_asserts.py` fails on any new ordered assertion,
+`.github/scripts/tests/test_no_wall_clock_asserts.py` fails on any new ordered assertion,
 in any of those three test roots, over a clock delta or a value named `elapsed`/`lag`/`ticks`/`gap(s)`/`took`.
+It runs in the CI script tests, which run on every PR, so a PR touching only one test root still runs it.
 
 ## A "Must Not Raise" Test Asserts the Failure Was Reached
 
