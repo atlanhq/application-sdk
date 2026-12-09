@@ -344,6 +344,28 @@ def _resolved_toolkit_version(root: Path, base: str) -> str | None:
 #: every toolkit release the way K007's comparison does.
 TOOLKIT_FLOOR = "1.0.0"
 
+#: A SemVer prerelease: a ``-`` straight after the leading numeric release
+#: (``"1.0.0-rc.1"``).  Build metadata (``"1.0.0+build.5"``) is not one.
+_SEMVER_PRERELEASE_RE = re.compile(r"\s*[vV]?\d+(?:\.\d+)*-")
+
+
+def _is_below_floor(resolved: str, floor: tuple[int, ...]) -> bool | None:
+    """True when *resolved* sorts below *floor* under SemVer; ``None`` when it
+    cannot be parsed.
+
+    :func:`parse_version` drops any suffix, so ``"1.0.0-rc.1"`` reads as
+    ``(1, 0, 0)``.  A prerelease sorts *before* its release, so one whose
+    numeric part equals the floor is still below it.
+    """
+    current = parse_version(resolved)
+    if current is None:
+        return None
+    if not version_reached(floor, current):
+        return True
+    return version_reached(current, floor) and bool(
+        _SEMVER_PRERELEASE_RE.match(resolved)
+    )
+
 
 def _below_floor_finding(
     resolved: str, lineno: int, text: str, rel: str
@@ -352,9 +374,8 @@ def _below_floor_finding(
 
     *text* is the ``PklProject`` source, read for a ``K035`` directive.
     """
-    current = parse_version(resolved)
     floor = parse_version(TOOLKIT_FLOOR)
-    if current is None or floor is None or version_reached(floor, current):
+    if floor is None or not _is_below_floor(resolved, floor):
         return None
     suppressed, justification = _make_pkl_finding_suppressed(
         rule_id="K035", line=lineno, directives=_parse_pkl_directives(text)

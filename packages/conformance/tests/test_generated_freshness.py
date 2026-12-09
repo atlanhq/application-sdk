@@ -715,7 +715,22 @@ def test_k035_below_floor(tmp_path: Path, resolved: str) -> None:
     assert "ignore[K035]" in finding.message
 
 
-@pytest.mark.parametrize("resolved", ["1.0.0", "1.0.1", "1.2.0", "2.0.0"])
+@pytest.mark.parametrize("resolved", ["1.0.0-rc.1", "1.0.0-alpha", "v1.0.0-beta.2"])
+def test_k035_prerelease_of_the_floor_is_below_it(tmp_path: Path, resolved: str) -> None:
+    """A SemVer prerelease sorts before its release, so 1.0.0-rc.1 is below the
+    1.0.0 floor even though its numeric part equals it."""
+    files = _clean_files()
+    files["contract/PklProject"] = _pkl_project(version=resolved)
+    files["contract/PklProject.deps.json"] = _deps_json(resolved=resolved)
+    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K035"]
+    assert len(findings) == 1
+    assert f"'{resolved}'" in findings[0].message
+
+
+@pytest.mark.parametrize(
+    "resolved",
+    ["1.0.0", "1.0.1", "1.2.0", "2.0.0", "1.0.0+build.5", "1.0.1-rc.1", "2.0.0-rc.1"],
+)
 def test_k035_at_or_above_floor_no_finding(tmp_path: Path, resolved: str) -> None:
     files = _clean_files()
     files["contract/PklProject"] = _pkl_project(version=resolved)
