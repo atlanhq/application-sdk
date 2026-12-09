@@ -24,7 +24,10 @@ import pytest
 from application_sdk.app.base import App
 from application_sdk.common.env_warnings import _REMOVED_ENV_VARS
 from application_sdk.constants import PREFLIGHT_GATE_MODE_ENV
-from application_sdk.credentials.errors import CredentialNotFoundError
+from application_sdk.credentials.errors import (
+    CredentialNotFoundError,
+    CredentialValidationError,
+)
 from application_sdk.errors.base import AppError
 from application_sdk.errors.categories import Audience, FailureCategory
 from application_sdk.errors.leaves import (
@@ -259,6 +262,36 @@ class TestCollapsedPlumbingIsNotACredentialProblem:
         assert (
             capture_preflight_outcomes.one[GATE_CLASSIFICATION_KEY]
             == PreflightClassification.SOURCE_UNVERIFIABLE
+        )
+
+    @pytest.mark.parametrize("mode", [PreflightGateMode.HARD, PreflightGateMode.SOFT])
+    async def test_literal_secret_applies_mode(
+        self, mode: PreflightGateMode, capture_preflight_outcomes
+    ) -> None:
+        # A sensitive SDR field left at its typed value is the user's config,
+        # not gate plumbing: it takes the mode instead of failing open into an
+        # extraction that raises the same error.
+        literal = CredentialValidationError(
+            "Sensitive credential field(s) basic.password did not resolve from "
+            "the secret store."
+        )
+        handler = _RecordingHandler()
+        gate = _gate(handler, mode=mode, budget=5)
+        with _patched_resolution(raises=literal):
+            if mode is PreflightGateMode.HARD:
+                with pytest.raises(ApplicationError, match="basic.password") as excinfo:
+                    await gate(PreflightGateInput())
+                assert excinfo.value.type == PREFLIGHT_FAILED_ERROR_TYPE
+                assert excinfo.value.non_retryable is True
+                primary = _primary_details(excinfo.value)
+                assert primary.category is FailureCategory.INVALID_INPUT
+                assert primary.code == "INVALID_INPUT_CREDENTIAL_VALIDATION"
+            else:
+                result = await gate(PreflightGateInput())
+                assert result.status is PreflightStatus.NOT_READY
+        assert handler.preflight_input is None, "handler ran with an unusable credential"
+        assert capture_preflight_outcomes.one["outcome"] == (
+            "blocked" if mode is PreflightGateMode.HARD else "would_block"
         )
 
     @pytest.mark.parametrize("mode", [PreflightGateMode.HARD, PreflightGateMode.SOFT])

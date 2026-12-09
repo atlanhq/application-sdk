@@ -76,6 +76,7 @@ with workflow.unsafe.imports_passed_through():
     from application_sdk.credentials.errors import (
         CredentialNotFoundError,
         CredentialRoutingError,
+        CredentialValidationError,
     )
     from application_sdk.credentials.ingress import normalize_agent_json
     from application_sdk.credentials.ref import CredentialRef, CredentialResolvable
@@ -1708,6 +1709,19 @@ def _is_definitive_credential_absence(exc: BaseException) -> bool:
     )
 
 
+def _is_credential_config_error(exc: BaseException) -> bool:
+    """Whether ``exc`` is the user's credential config, not the gate's plumbing.
+
+    ``CredentialValidationError`` is raised only after the store answered, for
+    a credential that cannot be used as configured: a sensitive SDR field
+    (password, key, token) whose value did not resolve from the secret store
+    and would otherwise be sent as typed. Like a definitive absence, it is a
+    config fact this run can be blamed for, so it takes the gate mode instead
+    of failing open into an extraction that raises the same error.
+    """
+    return isinstance(exc, CredentialValidationError)
+
+
 def _current_attempt() -> int:
     """This activity attempt, or 1 outside an activity context."""
     return getattr(_activity_info(), "attempt", 1)
@@ -2613,13 +2627,17 @@ def build_preflight_gate_activity(
             # conformance: ignore[E004] every path either returns the typed NO_VERDICT result or re-raises chained as a plumbing error
             except Exception as e:
                 # Resolution is gate plumbing, so the default here is the opposite of
-                # the handler path below: only a *provable* credential absence is a
-                # config fact this run can be blamed for. Everything else — including
+                # the handler path below: only a *provable* credential absence, or a
+                # credential the user configured unusably (a sensitive SDR field
+                # left at its typed value), is a config fact this run can be blamed
+                # for. Everything else — including
                 # the resolver's collapsed "unexpected vault error" not-founds —
                 # propagates and fails open. asyncio.TimeoutError is the builtin
                 # TimeoutError, which a socket can raise too, so only the clock says
                 # whether the budget was really spent.
-                if _is_definitive_credential_absence(e):
+                if _is_definitive_credential_absence(e) or _is_credential_config_error(
+                    e
+                ):
                     return _no_verdict(e)
                 if _deadline_reached(time.monotonic() - started, resolution_deadline):
                     raise _plumbing_error(
