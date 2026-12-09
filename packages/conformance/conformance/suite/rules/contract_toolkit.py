@@ -2697,10 +2697,10 @@ RULES: tuple[RuleDefinition, ...] = (
     RuleDefinition(
         id="K036",
         canonical_reference=(
-            "atlan-openapi-app contract/ and pyproject.toml — the contract "
-            "directory holds only PklProject, PklProject.deps.json and app.pkl, "
-            "and the generate poe task is `pkl eval` followed by ruff over "
-            "app/generated/, with no post-processing step."
+            "atlan-openapi-app pyproject.toml and contract/ — the generate poe "
+            "task is `pkl eval` followed by ruff over the generated Python, "
+            "with no post-processing step, and the contract directory holds "
+            "only PklProject, PklProject.deps.json and app.pkl."
         ),
         rule_interactions=(
             "The CI freshness check compares the committed artifacts with a "
