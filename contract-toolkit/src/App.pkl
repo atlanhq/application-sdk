@@ -478,6 +478,23 @@ credentialNamePlaceholder: String = "Host Name"
 /// Optional default for the hidden credential `connector` field.
 credentialConnectorDefault: String?
 
+/// Optional `default` for the credential form's hidden `connectorType`
+/// property. Default `null`: no `default` is rendered, as before.
+///
+/// Set it when Heracles must see a connector type on every credential this
+/// form saves, e.g. `"dual"` for a JDBC connector whose credentials go through
+/// the JDBC merge. The top-level `defaultConnectorType`
+/// (`credentialConnectorType`) is only a fallback Heracles applies when a
+/// credential body has *no* `connectorType` key. The frontend submits the
+/// hidden `connectorType` property with every save, so without a `default` the
+/// key is present but empty and that fallback never runs.
+///
+/// Renders `config.properties.connectorType.default`, after its `ui` block.
+/// Nothing else changes: `defaultConnectorType`, `_input.py` and the e2e
+/// credential model are the same with or without it. Not derived from
+/// `credentialConnectorType`, so existing forms do not change.
+credentialConnectorTypeDefault: String?
+
 /// Field name for the app's credential reference in the generated Input class.
 credentialFieldName: String? = if (hasCredentialConfig) "\(name.replaceAll("-", "_"))_credential" else null
 
@@ -1128,6 +1145,11 @@ class CredentialConfig {
 
   /// Default for the hidden `connector` property. Requires `identityProperties`.
   connectorDefault: String?
+
+  /// `default` for the hidden `connectorType` property, rendered after its
+  /// `ui` block. Default `null` (no `default`). Same meaning as the primary's
+  /// `credentialConnectorTypeDefault`. Requires `identityProperties`.
+  connectorTypeDefault: String?
 }
 
 // ── JDBC URL credential types ─────────────────────────────────────────────────
@@ -3221,6 +3243,7 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
   authHiddenEnumListForCreating = credentialAuthHiddenEnumListForCreating
   namePlaceholder = credentialNamePlaceholder
   connectorDefault = credentialConnectorDefault
+  connectorTypeDefault = credentialConnectorTypeDefault
 }
 
 /// Render one credential configmap. `urlGroup` is the primary's JDBC Host↔URL
@@ -3255,6 +3278,7 @@ local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDB
           ["type"] = "string"
           ["required"] = false
           ["ui"] = new Mapping { ["key"] = "_host"; ["label"] = "connectorType"; ["placeholder"] = "connectorType"; ["hidden"] = true }
+          when (c.connectorTypeDefault != null) { ["default"] = c.connectorTypeDefault }
         }
       }
       when (urlGroup == null) {
@@ -5897,7 +5921,7 @@ local _additionalCredentialConfigsCheck: Any =
     && (c.connector != null || c.connectorType != null || c.icon != null || c.logo != null
       || c.helpdeskLink != null)).map((c) -> c.name))
   let (unusedIdentityKeys = cs.filter((c) -> !c.identityProperties
-    && (c.connectorDefault != null || c.namePlaceholder != null)).map((c) -> c.name))
+    && (c.connectorDefault != null || c.connectorTypeDefault != null || c.namePlaceholder != null)).map((c) -> c.name))
   if (cs.isEmpty) null
   else if (!entrypoints.isEmpty)
     throw("additionalCredentialConfigs \(names) are declared on a multi-entrypoint bundle root, which "
@@ -5925,7 +5949,7 @@ local _additionalCredentialConfigsCheck: Any =
       + "`connector`, `connectorType`, `icon`, `logo` or `helpdeskLink`, which only the envelope carries. Remove them.")
   else if (!unusedIdentityKeys.isEmpty)
     throw("additionalCredentialConfigs \(unusedIdentityKeys.join(", ")) set `identityProperties = false` but also set "
-      + "`connectorDefault` or `namePlaceholder`, which only the hidden identity properties carry. Remove them.")
+      + "`connectorDefault`, `connectorTypeDefault` or `namePlaceholder`, which only the hidden identity properties carry. Remove them.")
   else null
 
 hidden _credentialConflictCheck: Any =

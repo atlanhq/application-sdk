@@ -892,10 +892,36 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `credentialAuthWidth` | Int? | null | Grid width for auth-type radio. |
 | `credentialAuthHiddenEnumListForCreating` | Listing<String>? | null | Auth-type enum values hidden during credential creation. |
 | `credentialNamePlaceholder` | String | `"Host Name"` | Placeholder for hidden credential `name` field. |
+| `credentialConnectorDefault` | String? | null | Default for the hidden credential `connector` field. |
+| `credentialConnectorTypeDefault` | String? | null | `default` for the hidden credential `connectorType` field, rendered after its `ui`. See [Hidden connectorType default](#hidden-connectortype-default). |
 | `credentialUrlGroup` | AdvancedJDBCUrlGroup? | null | Opt-in JDBC Host↔URL credential form. Requires all `credentialAuthOptions` to be `JDBCUrlAuthOption`. |
 | `additionalCredentialConfigs` | Listing<CredentialConfig> | `[]` | Extra credential configmaps beyond `<connectorConfigName>.json`; `wrapper` / `identityProperties` reproduce legacy shapes. See [CredentialConfig](#credentialconfig--additional-credential-configmaps). |
 
 The auth-type radio's `ui.hidden` is auto-derived from `credentialAuthOptions.length == 1` — when the connector declares a single auth option, the radio is hidden and the default value is still emitted. No manual flag is required. An additional `CredentialConfig` can override this per config with `authHidden` (see [CredentialConfig](#credentialconfig--additional-credential-configmaps)).
+
+#### Hidden connectorType default
+
+Every credential form carries a hidden `connectorType` property, and the frontend
+submits it with every credential save. The top-level `defaultConnectorType`
+(`credentialConnectorType`) is only a fallback Heracles applies when a credential
+body has *no* `connectorType` key, so with an empty hidden field it never runs.
+Set `credentialConnectorTypeDefault` (or `connectorTypeDefault` on an additional
+`CredentialConfig`) when every saved credential must carry a type, e.g. `"dual"`
+for a JDBC connector whose credentials go through Heracles' JDBC merge:
+
+```pkl
+credentialConnectorType = "dual"
+credentialConnectorTypeDefault = "dual"
+```
+
+- **Default:** `null`. No `default` is rendered and existing forms are unchanged.
+  It is not derived from `credentialConnectorType`.
+- **Changes:** `config.properties.connectorType.default`, written after the
+  property's `ui` block.
+- **Does not change:** `defaultConnectorType`, `_input.py`, the manifest or the
+  e2e credential model.
+- **Refused:** on an additional config with `identityProperties = false`, which
+  has no hidden `connectorType` property.
 
 ### Workflow Config
 
@@ -1696,6 +1722,7 @@ class CredentialConfig {
   authHidden: Boolean?                          // Radio ui.hidden; null = hidden iff one authOption
   namePlaceholder: String?                      // Hidden `name` placeholder (default "Host Name"). Refused when !identityProperties
   connectorDefault: String?                     // Hidden `connector` default; refused when !identityProperties
+  connectorTypeDefault: String?                 // Hidden `connectorType` default, after its `ui`; refused when !identityProperties
 }
 ```
 
@@ -1732,7 +1759,7 @@ it. Neither is neutral for such a type:
 
 A field that a flag turns off is refused rather than ignored: `connector` /
 `connectorType` / `icon` / `logo` / `helpdeskLink` with `wrapper = false`, and
-`connectorDefault` / `namePlaceholder` with `identityProperties = false`.
+`connectorDefault` / `connectorTypeDefault` / `namePlaceholder` with `identityProperties = false`.
 
 **Output.** A single-entrypoint contract writes `app/generated/<name>.json` per
 entry. A bundle hoists these files to `app/generated/` and dedupes them by name,
