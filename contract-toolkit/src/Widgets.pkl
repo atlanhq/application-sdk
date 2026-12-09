@@ -277,6 +277,29 @@ abstract class UIElement {
   /// Ignored when `lifecycle` is `"active"`.
   hidden lifecycleMessage: String?
 
+  /// Hide this field while another form value matches, without changing the
+  /// field itself.
+  ///
+  /// Default `null` changes nothing. When set, the workflow config renders the
+  /// field as `"type": "conditional"`, then a `conditions` list with one entry per
+  /// [HideCondition] (each `ui: {"widget": "", "hidden": true, "grid": <width>}`),
+  /// then every key the widget already renders (its own `type` is replaced). The
+  /// frontend applies the first condition that matches and otherwise draws the
+  /// field as declared.
+  ///
+  /// Only the workflow config changes: the manifest arg, the `_input.py` field
+  /// (a `BooleanInput` stays `bool`) and the e2e substitutions are unchanged.
+  /// `ConditionalInput.conditions` is the alternative when a condition must also
+  /// swap the widget or its options; it renders a different base and changes the
+  /// `_input.py` type.
+  ///
+  /// The field must be visible by default: the frontend treats a base
+  /// `hidden: true` as a hard hide that no condition can lift, so `hide = true`
+  /// together with `hideWhen` is refused. So is `hideWhen` on a
+  /// `ConditionalInput`, a condition naming a field that is not a top-level
+  /// input, and a condition that sets both `property` and `allOf`, or neither.
+  hidden hideWhen: Listing<HideCondition>(!isEmpty)?
+
   /// (Generated) UI configuration for the element.
   fixed ui: Widget|Mapping<String, Any> = new Widget {
     label = if (emitUiLabel) title else null
@@ -286,6 +309,25 @@ abstract class UIElement {
     `class` = uiClass
     required = uiRequired
   }
+}
+
+/// One condition of `UIElement.hideWhen`: hide the field while it matches.
+///
+/// Set exactly one form:
+///
+/// - `property` + `value`: renders `{"property": ..., "value": ...}`, matched
+///   when that form value equals `value`;
+/// - `allOf`: renders `{"filter": {"$and": [{k: v}, ...]}}`, matched when every
+///   listed form value equals its entry.
+class HideCondition {
+  /// Form key to compare. Must be a top-level input.
+  property: String?
+
+  /// Value of `property` that hides the field.
+  value: String?
+
+  /// Form keys and values that must all match. Each key must be a top-level input.
+  allOf: Mapping<String, String>?
 }
 
 /// Base class for all UI elements that use some enumeration of valid values.
