@@ -121,7 +121,7 @@ All routes registered by `create_app_handler_service()`:
 | `/workflows/v1/auth` | POST | Test authentication credentials |
 | `/workflows/v1/check` | POST | Run preflight connectivity checks |
 | `/workflows/v1/metadata` | POST | Browse source metadata (schemas, tables) |
-| `/workflows/v1/start` | POST | Start a workflow run (use `?entrypoint=<name>` for multi-entry-point apps) |
+| `/workflows/v1/start` | POST | Start a workflow run (use `?entrypoint=<name>` for multi-entry-point apps). Combined mode only (`serve_workflow_start=True`); handler mode answers 404, because production starts runs through Automation Engine |
 | `/workflows/v1/validate` | POST | Validate a workflow configuration against the entry point's published input contract, without starting anything. Also served by the consolidated API host (see [Validating a workflow configuration](#validating-a-workflow-configuration)) |
 | `/workflows/v1/stop/{workflow_id}/{run_id}` | POST | Terminate a running workflow |
 | `/workflows/v1/result/{workflow_id}` | GET | Fetch the final result of a completed workflow |
@@ -196,7 +196,7 @@ credential. The SDK's own validators (SQL filters, regex structure, incremental
 markers, required credential fields) name the field and the problem, never the
 value. A custom validator in an app's contract is returned as written, so it
 must not put the value in its message either.
-`/workflows/v1/start` (worker only) answers the same 422 shape when its body
+`/workflows/v1/start` (worker in combined mode only) answers the same 422 shape when its body
 does not fit the entry point's input type, before it touches Temporal.
 
 ## MCP Server Integration

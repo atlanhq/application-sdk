@@ -641,8 +641,14 @@ def _build_handler_app(
     infra: InfrastructureContext,
     enable_temporal_core_metrics: bool,
     worker_health: WorkerHealthServer | None = None,
+    serve_workflow_start: bool = False,
 ) -> FastAPI:
-    """The handler's FastAPI app, as handler and combined mode both serve it."""
+    """The handler's FastAPI app, as handler and combined mode both serve it.
+
+    *serve_workflow_start* registers ``POST /workflows/v1/start``: combined mode
+    (local dev and tests) passes True; handler mode, the deployed shape, leaves
+    it off, because production starts runs through Automation Engine.
+    """
     from application_sdk.handler import (  # noqa: PLC0415 — cold path: only loaded in handler mode
         create_app_handler_service,
     )
@@ -673,6 +679,7 @@ def _build_handler_app(
         storage=infra.storage,
         frontend_assets_path=config.frontend_assets_path,
         worker_health=worker_health,
+        serve_workflow_start=serve_workflow_start,
     )
 
 
@@ -802,6 +809,7 @@ async def _run_worker_runtime(
                 infra=infra,
                 enable_temporal_core_metrics=config.enable_temporal_core_metrics,
                 worker_health=health_server,
+                serve_workflow_start=True,
             ),
         )
         if serve_handler

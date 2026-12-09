@@ -802,8 +802,14 @@ def _require_configured(
     return configured
 
 
-def register_workflow_routes(app: FastAPI, source: WorkflowRoutesSource) -> None:
-    """Register the workflow lifecycle routes (start, stop, result, status) on *app*."""
+def register_workflow_routes(
+    app: FastAPI, source: WorkflowRoutesSource, *, include_start: bool = True
+) -> None:
+    """Register the workflow lifecycle routes (start, stop, result, status) on *app*.
+
+    *include_start* False leaves out ``POST /workflows/v1/start`` (it then
+    answers 404): the handler service registers it in combined mode only.
+    """
 
     def workflow_config() -> WorkflowClientConfig:
         return source.workflow_config
@@ -813,9 +819,11 @@ def register_workflow_routes(app: FastAPI, source: WorkflowRoutesSource) -> None
         Depends(_require_configured(workflow_config, _START_NOT_CONFIGURED))
     ]
 
-    @app.post("/workflows/v1/start", dependencies=start_configured)
-    async def start_workflow(request: Request) -> JSONResponse:
-        return await _start_workflow(source, request)
+    if include_start:
+
+        @app.post("/workflows/v1/start", dependencies=start_configured)
+        async def start_workflow(request: Request) -> JSONResponse:
+            return await _start_workflow(source, request)
 
     @app.post("/workflows/v1/stop/{workflow_id}/{run_id:path}", dependencies=configured)
     async def stop_workflow(workflow_id: str, run_id: str) -> JSONResponse:
