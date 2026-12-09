@@ -65,6 +65,10 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
   the input class extends `TreeSelectionExtractionInput`.
 - `legacy-widget-keys`: `ConnectionCreator.mode`, `SageV2.cred` and a string
   `APITree.default` — legacy workflow-configmap widget keys.
+- `list-or-map`: filters typed with `listOrMap = true` — a bounded list-or-map
+  `_input.py` field (payload-safe, no opt-out) and its `_coerce_list_or_map` validator.
+- `date-default`: `DateInput.default` — a top-level `default` next to `ui`; the
+  `_input.py` and e2e substitution defaults follow it.
 - `full`: shows every overridable feature: JDBC URL auth, all pipeline steps,
   diverse widgets, UIRules, extraNodes.
 - `bundle`: multi-entrypoint app (crawler + miner); shared credential configmap;
