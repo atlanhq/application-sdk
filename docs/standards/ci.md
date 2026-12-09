@@ -1126,7 +1126,8 @@ Medians come from `actions_minutes_report.py`. Moved to `ubuntu-slim`:
 * `tests-reusable.yaml`: Detect merge queue, Detect integration suite, Discover
   e2e suites, Report to application-sdk, Test-readiness scorecard, Renovate
   artifacts, Tests Gate. Its e2e tier, `e2e-tests-reusable.yaml`: Recheck the
-  dispatched SDK ref, Release tenant lease.
+  dispatched SDK ref, Release tenant lease. Its unit tier,
+  `unit-tests-reusable.yaml`: Detect hosted api member.
 * `build-and-publish-app.yaml`: Validate Channel + Branch, Dispatch App
   Deployment, Publish.
 * `build-and-scan.yaml`: Security Gate.
