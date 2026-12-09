@@ -60,8 +60,9 @@ the app's own CI (`tests.yaml`, the marketplace-releases e2e reusables, …).
 From the app checkout's root, the step regenerates the contract with the SDK's
 own regeneration: the same function the generated-freshness check and
 Renovate's toolkit bump use (`renovate_pkl_sync.regenerate`). That is
-`pkl eval` of `contract/app.pkl` (a Pkl project without one fails), then the app's
-`contract/post-generate.sh` if it has one, then ruff on generated Python. It
+`pkl eval` of `contract/app.pkl` (a Pkl project without one fails), then ruff
+on generated Python. A repo that still ships `contract/post-generate.sh` fails:
+regeneration refuses it and never runs it. It
 never runs the app's own `poe generate`: that is app-defined shell, and a
 second generator is how committed output drifted from what the gates expect.
 Then it runs:
@@ -81,12 +82,15 @@ Files matched by the app's `.gitignore` don't count. The `::error::`
 annotation lists the offending paths (at most 50) and never their contents.
 
 To fix a failure, run `pkl eval --project-dir contract -m . contract/app.pkl`
-(then `contract/post-generate.sh`, if the app has one) and commit the result.
-Any post-processing an app does to generated output (moving a file, a second
-eval, installing a frontend bundle) must live in the contract's output paths or
-in `contract/post-generate.sh`; anything else is undone by regeneration and
-fails this check. If the output is genuinely build-time only and must not be
-committed, add it to `.gitignore`.
+and commit the result. Generated output must be exactly what `pkl eval` emits.
+Anything an app used to do to it afterwards (copying a hand-owned file in,
+merging keys into a config, a second eval) belongs in the contract: `extraFiles`
+for a verbatim file, `credentialExtraTopLevel` / `workflowConfigExtraTopLevel`
+for keys the toolkit does not model (see the
+[toolkit reference](https://github.com/atlanhq/application-sdk/blob/main/contract-toolkit/docs/reference.md)). Anything else is
+undone by regeneration and fails this check. Conformance rule K036 reports a
+leftover `contract/post-generate.sh`. If the output is genuinely build-time only
+and must not be committed, add it to `.gitignore`.
 
 ## Install environment
 

@@ -41,8 +41,9 @@ re-resolve, and a bump that cannot regenerate is held, never merged:
   * Opt-out: regeneration runs by default (``--regenerate true``); an app opts
     out with ``--regenerate false`` (e.g. hand-maintained generated config, or
     a layout this can't drive). Apps with no sync caller at all are unaffected.
-  * Fatal when incomplete: a failed ``pkl eval``, a refused swap or a failed
-    ``contract/post-generate.sh`` still re-resolves (and, without
+  * Fatal when incomplete: a failed ``pkl eval``, a refused swap or a
+    ``contract/post-generate.sh`` (no longer supported, FND-6111) still
+    re-resolves (and, without
     ``--no-commit``, commits) the lock, then exits 1. Under Renovate that fails
     the postUpgradeTask, ``renovate/artifacts`` goes red, and the required Tests
     Gate holds the PR (``require_renovate_artifacts.py``). It used to exit 0,
@@ -95,8 +96,8 @@ from pkl_contract_layout import (  # noqa: E402
     GENERATED_DIR,
     ROOT_FILES,
     format_generated_python,
+    refuse_post_generate_hook,
     root_files_not_emitted,
-    run_post_generate,
     swap_outputs,
 )
 
@@ -123,8 +124,8 @@ EVAL_RETRY_SLEEP_S = 5.0
 # What Renovate commits from the post-upgrade working tree: the toolkit rule's
 # ``fileFilters`` in renovate-config/default.json, which must equal
 # ``renovate_file_filters()`` (pinned by test_renovate_pkl_sync.py). Regeneration
-# writes under app/ (the generated dir, plus whatever contract/post-generate.sh
-# places beside the app code), contract/ (the lock, caller nodes) and tests/,
+# writes under app/ (the generated dir), contract/ (the lock, caller nodes) and
+# tests/,
 # and the root YAMLs. A fixed list rather than ``**/*`` keeps unrelated churn
 # such as uv.lock out; a change regeneration makes anywhere else is warned about
 # (``warn_uncommitted_changes``).
@@ -209,7 +210,7 @@ RegenerationStatus = Literal[
     "no-app-pkl",
     "eval-failed",
     "swap-refused",
-    "post-generate-failed",
+    "post-generate-hook",
 ]
 
 
@@ -248,25 +249,25 @@ def regenerate_tree(
     ``.github/scripts/tests/test_regeneration_parity.py`` pins that every
     caller reaches it.
 
-    Steps: ``pkl eval`` into a temp dir (with ``EVAL_MAX_ATTEMPTS`` retries),
-    ``swap_outputs`` into the working tree, ``contract/post-generate.sh`` if the
-    app ships one, then ruff on generated Python. The working tree is touched
-    only once eval succeeds, and a failed post-generate step rolls the swap
-    back (``restore_tree``), so a regeneration is either the app's complete
-    output or nothing. The swap itself is best-effort (rmtree +
-    copytree), not crash-safe, so a caller that commits must commit only after
-    this returns.
+    Steps: refuse an app that still ships ``contract/post-generate.sh``
+    (``refuse_post_generate_hook``; the hook is no longer run, FND-6111),
+    ``pkl eval`` into a temp dir (with ``EVAL_MAX_ATTEMPTS`` retries),
+    ``swap_outputs`` into the working tree, then ruff on generated Python. The
+    working tree is touched only once eval succeeds, so a regeneration is either
+    the toolkit's complete output or nothing. The swap itself is best-effort
+    (rmtree + copytree), not crash-safe, so a caller that commits must commit
+    only after this returns.
 
     *run_cmd* is the caller's subprocess seam (each script's tests stub their
     own module's ``run``); None means this module's ``run``.
 
-    There is deliberately no override protection: an app that installs its own
-    version of a generated file does it in ``contract/post-generate.sh``, which
-    runs here, so the result is exactly what certify checks once it
-    regenerates through this function (FND-4244).
+    There is deliberately no override protection: an app that ships a
+    hand-maintained file declares it in the contract (``extraFiles``), so the
+    result is exactly what ``pkl eval`` emits and what certify checks.
 
     Never raises on a bad contract: a missing contract, a missing ``app.pkl``,
-    a failed eval and a refused swap are all reported in the result. How to
+    a post-generate hook, a failed eval and a refused swap are all reported in
+    the result. How to
     degrade (lock-only sync, a red gate, tests on the committed manifest) is the
     caller's decision.
     """
@@ -293,6 +294,10 @@ def regenerate_tree(
         )
         return Regeneration("no-app-pkl")
 
+    if not refuse_post_generate_hook(contract_dir):
+        # Already reported as an ::error:: naming the file and the fix.
+        return Regeneration("post-generate-hook")
+
     tmp = Path(tempfile.mkdtemp())
     try:
         # --project-dir: the contract is a Pkl project declaring
@@ -306,20 +311,10 @@ def regenerate_tree(
             )
             return Regeneration("eval-failed")
 
-        snapshot = dirty_tree()
         if not swap_outputs(tmp):
             # swap_outputs already warned with the specific reason.
             return Regeneration("swap-refused")
         missing = tuple(root_files_not_emitted(tmp))
-        if not run_post_generate(contract_dir):
-            # Fail closed: raw output without the app's step is not its real
-            # output, so put the tree back exactly as it was.
-            restore_tree(snapshot)
-            print(
-                "::warning::contract/post-generate.sh failed — regeneration rolled "
-                "back; the working tree is as it was before regenerating."
-            )
-            return Regeneration("post-generate-failed")
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
     formatted = _format_generated(run_cmd)
@@ -424,32 +419,6 @@ def changed_since(before: TreeState) -> list[str]:
     return sorted(changed)
 
 
-def restore_tree(before: TreeState) -> None:
-    """Put every path changed since *before* back the way it was.
-
-    A path dirty before gets its old content and mode back (or is removed
-    again if it was deleted). A path clean before is restored from HEAD when HEAD has it,
-    and removed when it is new. Used to undo a regeneration whose
-    post-generate step failed."""
-    for path in changed_since(before):
-        target = Path(path)
-        if path in before:
-            saved = before[path]
-            if saved is None:
-                target.unlink(missing_ok=True)
-            else:
-                content, mode = saved
-                target.parent.mkdir(parents=True, exist_ok=True)
-                target.write_bytes(content)
-                target.chmod(mode)
-            continue
-        in_head = run_capture(["git", "cat-file", "-e", f"HEAD:{path}"]).returncode == 0
-        if in_head:
-            run(["git", "checkout", "HEAD", "--", path], check=True)
-        else:
-            target.unlink(missing_ok=True)
-
-
 def warn_uncommitted_changes(changed: list[str]) -> None:
     """Name every regenerated path Renovate will not commit. Those land in the
     working tree but not in the PR, so certify's whole-tree drift check fails
@@ -497,9 +466,9 @@ def stage_and_commit(message: str, changed: list[str] | None = None) -> bool:
     generation outputs (``-A`` also captures deletions of orphaned generated
     files) so incidental working-tree noise (e.g. a ruff cache) is never
     committed. *changed* is what this run changed (``changed_since``); its
-    paths that Renovate would commit are staged too, so a file
-    ``contract/post-generate.sh`` writes outside ``OUTPUT_PATHS`` lands here
-    exactly as it does in a Renovate PR."""
+    paths that Renovate would commit are staged too, so a file regeneration
+    writes outside ``OUTPUT_PATHS`` lands here exactly as it does in a Renovate
+    PR."""
     run(["git", "config", "user.name", "github-actions[bot]"], check=True)
     run(
         ["git", "config", "user.email", "github-actions[bot]@users.noreply.github.com"],
