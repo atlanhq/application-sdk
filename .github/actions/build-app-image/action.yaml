@@ -38,10 +38,14 @@ inputs:
     required: true
   app-image-name:
     description: |
-      GHCR image name (e.g. "atlan-mysql-app"). The image is tagged
-      ghcr.io/atlanhq/<app-image-name>:sdr-test-<short-sha>, plus a digest of the
-      SDK ref and base image when either is pinned — see derive_e2e_image_tag.py.
-    required: true
+      Deprecated and ignored (FND-6109). The image is always named after the
+      calling repo: ghcr.io/<github.repository>:sdr-test-<short-sha>, plus a
+      digest of the SDK ref and base image when either is pinned (see
+      derive_e2e_image_name.py and derive_e2e_image_tag.py). A value that differs
+      from the repo name draws a warning. Still accepted so existing callers
+      parse.
+    required: false
+    default: ""
   application-sdk-ref:
     description: |
       Already-resolved application-sdk ref to repin before the build — the
@@ -256,6 +260,20 @@ runs:
         STAMP: ${{ github.action_path }}/../../scripts/stamp_build_identity.py
       run: python3 "${STAMP}"
 
+    # The image is named after the calling repo, never after an input: the
+    # install step refuses to publish a ghcr.io image whose name implies a repo
+    # other than --repo-url (github.repository), so an input that could pick the
+    # name could fail every install at publish (FND-6109). Tested script, per
+    # docs/standards/ci.md; it also warns when app-image-name is set and differs.
+    - name: Name the image after the repo
+      id: image-name
+      shell: bash
+      env:
+        DERIVE_NAME: ${{ github.action_path }}/../../scripts/derive_e2e_image_name.py
+        REPOSITORY: ${{ github.repository }}
+        REQUESTED: ${{ inputs.app-image-name }}
+      run: python3 "${DERIVE_NAME}" --repository "${REPOSITORY}" --requested "${REQUESTED}"
+
     # Buildx is required for the GHA cache backend below.
     - name: Set up Docker Buildx
       uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -298,12 +316,13 @@ runs:
         # stop at one of the two.
         COMMIT: ${{ github.sha }}
         SDK_REF: ${{ inputs.application-sdk-ref }}
+        IMAGE_REPOSITORY: ${{ steps.image-name.outputs.repository }}
       run: |
         TAG=$(python3 "${DERIVE_TAG}" \
           --commit "${COMMIT}" \
           --sdk-ref "${SDK_REF}" \
           --base-image-ref "${BASE_IMAGE_REF}")
-        IMAGE_BASE="ghcr.io/atlanhq/${{ inputs.app-image-name }}:${TAG}"
+        IMAGE_BASE="${IMAGE_REPOSITORY}:${TAG}"
         # Suffix is empty for every caller that does not build per-architecture,
         # so IMAGE is unchanged for them.
         IMAGE="${IMAGE_BASE}${{ inputs.tag-suffix }}"

@@ -33,6 +33,7 @@ where a human edit would break it.
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 import yaml
@@ -602,3 +603,46 @@ def test_prebuild_regeneration_checks_drift() -> None:
         "the image-build regeneration must compare against the committed "
         f"artifacts, got check-drift={step['with'].get('check-drift')!r}"
     )
+
+
+# ── 4. The image is named after the repo, never after an input (FND-6109) ────
+# The install step refuses to publish a ghcr.io image whose name implies a repo
+# other than --repo-url (github.repository). An input that could choose the name
+# could fail every install at publish, so no input may reach it.
+
+
+def test_the_image_name_comes_from_github_repository() -> None:
+    action = load_workflow(_BUILD_ACTION)
+    name_step = step_named(action, "Name the image after the repo")
+    assert name_step["env"]["REPOSITORY"] == "${{ github.repository }}"
+    assert "derive_e2e_image_name.py" in name_step["env"]["DERIVE_NAME"]
+    build = step_named(action, "Build and push PR image")
+    assert build["env"]["IMAGE_REPOSITORY"] == (
+        "${{ steps.image-name.outputs.repository }}"
+    )
+    assert 'IMAGE_BASE="${IMAGE_REPOSITORY}:${TAG}"' in build["run"]
+    names = [s.get("name") for s in steps(action)]
+    assert names.index("Name the image after the repo") < names.index(
+        "Build and push PR image"
+    )
+
+
+def test_app_image_name_reaches_nothing_but_the_warning() -> None:
+    action = load_workflow(_BUILD_ACTION)
+    readers = [
+        s.get("name")
+        for s in steps(action)
+        if "inputs.app-image-name" in yaml.safe_dump(s)
+    ]
+    assert readers == ["Name the image after the repo"]
+    name_step = step_named(action, "Name the image after the repo")
+    assert "inputs.app-image-name" not in name_step["run"]
+    assert name_step["env"]["REQUESTED"] == "${{ inputs.app-image-name }}"
+
+
+@pytest.mark.parametrize("action_path", [_BUILD_ACTION, _SDR_ACTION])
+def test_app_image_name_is_optional_so_callers_may_drop_it(action_path: Path) -> None:
+    declared = load_workflow(action_path)["inputs"]["app-image-name"]
+    assert declared["required"] is False
+    assert declared["default"] == ""
+    assert "Deprecated" in declared["description"]

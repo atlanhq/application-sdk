@@ -113,7 +113,11 @@ on:
         required: false
         type: string
         default: ""
-        description: GHCR image name for the e2e job (e.g. atlan-mysql-app). Empty disables image build.
+        description: >-
+          Deprecated and ignored (FND-6109): the e2e image is always named after
+          the calling repo, ghcr.io/<github.repository>, so it cannot disagree
+          with the repo the install step publishes for. A value that differs from
+          the repo name draws a warning. Still accepted so existing callers parse.
       test-paths:
         required: false
         type: string
@@ -1014,9 +1018,10 @@ jobs:
     # commit that IS was not the one asked about.
     #
     # Reference-repo exemption (FND-6094): atlanhq/atlan-app-template (repo ID
-    # 1171587589) is a reference repo, not a deployable app. Its e2e suite can
-    # never pass there (Prepare tenant refuses to publish an image whose name
-    # does not match the repo), so it never runs e2e. Matched on the repository
+    # 1171587589) is a reference repo, not a deployable app, so it never runs
+    # e2e. (Its e2e image is no longer the reason: since FND-6109 every e2e
+    # image is named after its repo, so Prepare tenant's image-vs-repo check
+    # holds for it too.) Matched on the repository
     # ID, which in a reusable workflow is always the caller's and is set by
     # GitHub: a rename, recreate, fork or generated repo gets a new ID, and no
     # input, variable or file lets an app opt in. A skipped discovery is a pass

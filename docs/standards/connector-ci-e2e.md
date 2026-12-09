@@ -469,8 +469,8 @@ required check.
   with:
     app-name:           # REQUIRED. Connector short name (e.g. "mysql"). Used as the
                         # ATLAN_APPLICATION_NAME and label for log lines + artifacts.
-    app-image-name:     # REQUIRED. GHCR image name (e.g. "atlan-mysql-app"). The
-                        # composite tags as ghcr.io/atlanhq/<name>:sdr-test-<short-sha>.
+    app-image-name:     # DEPRECATED, ignored. The image is always named after the
+                        # calling repo: ghcr.io/<github.repository>:sdr-test-<short-sha>.
     test-path:          # OPTIONAL. pytest target dir. Defaults: tests/sdr/.
     report-title:       # OPTIONAL. Override the auto-derived PR-comment title.
                         # Auto: tests/sdr/ → "SDR Integration Tests (testcontainer)",
@@ -984,7 +984,7 @@ The SDR composite renders one PR-comment body, writes it to `results/pr-comment-
 
 ## Building the image once
 
-The test image reference is deterministic — `ghcr.io/atlanhq/<app-image-name>:sdr-test-<short-sha>`
+The test image reference is deterministic — `ghcr.io/<github.repository>:sdr-test-<short-sha>`
 — so every cloud leg of a run used to rebuild the identical tag. The build
 sequence (SDK-ref repin → manifest regeneration → buildx → push → interpreter
 assert) therefore lives in its own [`build-app-image`](https://github.com/atlanhq/application-sdk/blob/main/.github/actions/build-app-image/action.yaml)
