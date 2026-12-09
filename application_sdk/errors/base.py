@@ -6,7 +6,9 @@ import dataclasses
 import re
 import traceback
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING, Any, ClassVar, cast
+
+from pydantic import AnyUrl, BaseModel, MongoDsn, NatsDsn, PostgresDsn
 
 from application_sdk import _deprecation
 from application_sdk.errors._legacy_codes import ErrorCode, legacy_code_for
@@ -449,6 +451,12 @@ def redact_wire_value(value: Any, seen: set[int] | None = None, depth: int = 0) 
     structures; other non-string values are left untouched. The recursive
     counterpart to :func:`redact_secrets`, which handles one string.
 
+    A pydantic model or a dataclass instance is walked as the mapping it
+    serialises to (``model_dump()``, or its fields) and comes back as a plain
+    ``dict``: pydantic writes both out field by field, so passing one through
+    opaquely would ship every string field inside it, a ``password`` or a
+    DSN included, verbatim.
+
     Args:
         value: Any value bound for a wire — typically a ``model_dump`` result or
             an evidence mapping.
@@ -463,6 +471,10 @@ def redact_wire_value(value: Any, seen: set[int] | None = None, depth: int = 0) 
     """
     if isinstance(value, str):
         return redact_secrets(value)
+    if isinstance(value, _URL_TYPES):
+        # pydantic writes a URL object out as its string, userinfo included,
+        # so it is redacted as one.
+        return redact_secrets(str(value))
     if isinstance(value, dict):
         if seen is None:
             seen = set()
@@ -481,6 +493,21 @@ def redact_wire_value(value: Any, seen: set[int] | None = None, depth: int = 0) 
         seen.add(id(value))
         try:
             return {k: redact_wire_value(v, seen, depth + 1) for k, v in value.items()}
+        finally:
+            seen.discard(id(value))
+    if isinstance(value, BaseModel) or (
+        dataclasses.is_dataclass(value) and not isinstance(value, type)
+    ):
+        # The mapping is built fresh on every visit, so the cycle guard keys on
+        # the instance itself: a dataclass that points back at itself is
+        # pruned like a self-referential dict.
+        if seen is None:
+            seen = set()
+        if id(value) in seen:
+            return None
+        seen.add(id(value))
+        try:
+            return redact_wire_value(_as_wire_mapping(value), seen, depth)
         finally:
             seen.discard(id(value))
     if isinstance(value, (list, tuple, set, frozenset)):
@@ -514,6 +541,35 @@ def redact_wire_value(value: Any, seen: set[int] | None = None, depth: int = 0) 
             # regardless.
             return tuple(redacted) if isinstance(value, tuple) else redacted
     return value
+
+
+#: pydantic's URL types. Not ``str`` subclasses, so the string redaction would
+#: pass them through, yet pydantic serialises each one as its full URL string,
+#: password included. ``AnyUrl`` is the base of every single-host URL and DSN
+#: type; the multi-host DSNs share only a private base, so they are named.
+_URL_TYPES: tuple[type, ...] = (AnyUrl, PostgresDsn, MongoDsn, NatsDsn)
+
+
+def _as_wire_mapping(value: object) -> dict[str, Any] | str:
+    """The mapping pydantic serialises a model or dataclass instance to.
+
+    A model is dumped in JSON mode, the form it takes on the wire, so every
+    pydantic-specific value inside it (a URL with userinfo, a DSN) is already
+    the string the redaction can see. A dataclass is shallow: nested values
+    are left for :func:`redact_wire_value` to walk, so its cycle and depth
+    guards still apply. A model whose ``model_dump()`` raises would fail the
+    envelope's own serialisation too, so it is replaced by a placeholder
+    naming its type rather than allowed to crash the redaction.
+    """
+    if isinstance(value, BaseModel):
+        try:
+            return value.model_dump(mode="json")
+        except Exception:  # noqa: BLE001 — a connector model's serializer may raise anything; redaction must not
+            return f"<unserialisable {type(value).__name__}>"
+    return {
+        f.name: getattr(value, f.name, None)
+        for f in dataclasses.fields(cast("Any", value))
+    }
 
 
 # ``object_store`` (via obstore) appends a multi-line Rust ``Debug`` dump to

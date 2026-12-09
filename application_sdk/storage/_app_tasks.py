@@ -576,6 +576,12 @@ async def upload(
         ENABLE_ATLAN_UPLOAD,
     )
 
+    # "/" and the staging root name the bucket root; "" is unset. Refused
+    # here once, before any validation or store leg, so a model_construct'd
+    # input cannot reach a store either.
+    if input.storage_path:
+        require_non_root_key(input.storage_path, field="storage_path")
+
     deployment = app.context.storage
     upstream = app.context.upstream_storage
 

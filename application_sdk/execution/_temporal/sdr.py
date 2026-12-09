@@ -41,6 +41,9 @@ with workflow.unsafe.imports_passed_through():
         PreconditionError,
         SourceUnavailableError,
     )
+    from application_sdk.execution._temporal._failure_wire import (
+        _translate_activity_failures,
+    )
     from application_sdk.handler._dispatch import (
         mirror_template_key,
         resolve_handler_op,
@@ -570,12 +573,20 @@ def build_sdr_activities(
     non-SDR callers) pass their already-resolved ``credentials`` through
     unchanged.
 
+    Each activity fails through
+    :func:`~application_sdk.execution._temporal._failure_wire._translate_activity_failures`,
+    the translation the ``@task`` wrapper applies: a typed ``AppError`` reaches
+    the workflow as an ``ApplicationError`` carrying its ``FailureDetails``
+    envelope and its own retryability, and every failure's message and cause
+    chain are redacted before they reach history.
+
     Activities registered here have closure access to ``handler``; they
     are resolved by name from the workflows in :data:`SDR_WORKFLOWS`.
     """
     binding = _SdrBinding(handler=handler, app_name=app_name, app_package=app_package)
 
     @activity.defn(name=SDR_TEST_AUTH_ACTIVITY)
+    @_translate_activity_failures
     async def test_auth(input: AuthInput) -> AuthOutput:
         if input.agent_json is not None and input.agent_json.is_populated():
             input.credentials = await _resolve_agent_credentials(input.agent_json)
@@ -589,6 +600,7 @@ def build_sdr_activities(
             return await run_test_auth(input, context)
 
     @activity.defn(name=SDR_PREFLIGHT_ACTIVITY)
+    @_translate_activity_failures
     async def preflight_check(input: PreflightInput) -> PreflightOutput:
         # One crash boundary for the whole surface: a raise anywhere on this
         # path — the secret-store probe, credential resolution, or the handler
@@ -671,6 +683,7 @@ def build_sdr_activities(
         return output
 
     @activity.defn(name=SDR_FETCH_METADATA_ACTIVITY)
+    @_translate_activity_failures
     async def fetch_metadata(input: MetadataInput) -> MetadataOutput:
         if input.agent_json is not None and input.agent_json.is_populated():
             input.credentials = await _resolve_agent_credentials(input.agent_json)

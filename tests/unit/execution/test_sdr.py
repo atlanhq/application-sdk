@@ -20,6 +20,7 @@ from application_sdk.execution._temporal.sdr import (
     _secret_store_check_row,
     build_sdr_activities,
 )
+from application_sdk.execution.errors import ApplicationError
 from application_sdk.handler.base import Handler
 from application_sdk.handler.contracts import (
     AuthInput,
@@ -301,9 +302,11 @@ class TestBuildSdrActivities:
         preflight = by_name[SDR_PREFLIGHT_ACTIVITY]
         with (
             mock.patch("application_sdk.execution._temporal.sdr.logger") as ml,
-            pytest.raises(RuntimeError, match="boom"),
+            pytest.raises(ApplicationError, match="boom") as exc_info,
         ):
             await preflight(PreflightInput(credentials=[]))
+        # FND-6126: the crash leaves as the redacted ApplicationError, not raw.
+        assert exc_info.value.type == "RuntimeError"
         event = next(
             c.kwargs
             for c in ml.error.call_args_list
@@ -329,9 +332,10 @@ class TestBuildSdrActivities:
         }
         with (
             mock.patch("application_sdk.execution._temporal.sdr.logger") as ml,
-            pytest.raises(AuthError),
+            pytest.raises(ApplicationError) as exc_info,
         ):
             await by_name[SDR_PREFLIGHT_ACTIVITY](PreflightInput(credentials=[]))
+        assert exc_info.value.type == "AuthError"
         event = next(
             c.kwargs
             for c in ml.error.call_args_list
@@ -354,11 +358,12 @@ class TestBuildSdrActivities:
                 side_effect=RuntimeError("store probe exploded"),
             ),
             mock.patch("application_sdk.execution._temporal.sdr.logger") as ml,
-            pytest.raises(RuntimeError, match="store probe exploded"),
+            pytest.raises(ApplicationError, match="store probe exploded") as exc_info,
         ):
             await by_name[SDR_PREFLIGHT_ACTIVITY](
                 PreflightInput(agent_json={"agent-name": "acme", "secret-path": "p"})
             )
+        assert exc_info.value.type == "RuntimeError"
         event = next(
             c.kwargs
             for c in ml.error.call_args_list
@@ -446,8 +451,9 @@ class TestBuildSdrActivities:
         }
         test_auth = by_name[SDR_TEST_AUTH_ACTIVITY]
 
-        with pytest.raises(RuntimeError, match="boom"):
+        with pytest.raises(ApplicationError, match="boom") as exc_info:
             await test_auth(AuthInput(credentials=[]))
+        assert exc_info.value.type == "RuntimeError"
 
         with pytest.raises(AppContextError):
             _ = handler.context
@@ -755,10 +761,11 @@ class TestSdrAgentJsonResolution:
             "application_sdk.execution._temporal.sdr.get_infrastructure",
             return_value=fake_infra,
         ):
-            with pytest.raises(DependencyUnavailableError):
+            with pytest.raises(ApplicationError) as exc_info:
                 await auth(
                     AuthInput(agent_json={"agent-name": "acme", "secret-path": "p"})
                 )
+        assert exc_info.value.type == DependencyUnavailableError.__name__
         assert handler.auth_input is None
 
     async def test_resolver_returning_none_yields_empty_credentials(self) -> None:
