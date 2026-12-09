@@ -21,6 +21,12 @@ local defaultBlock = entrypoints(minimalApp)
 local hiddenBlock = entrypoints((minimalApp) { marketplaceCard = false })
 local renamedBlock = entrypoints((minimalApp) { packageId = "@atlan/legacy-tile-id" })
 
+// A contract left with the removed `emitEntrypoints = false` must fail
+// evaluation, not be silently accepted: App.pkl is an open module, but an
+// amending module still can't set a property App.pkl doesn't declare.
+local staleSetting = module.catch(() ->
+  (minimalApp) { emitEntrypoints = false }.output.files.toMap().mapValues((_, f) -> f.text))
+
 facts {
   ["Without emitEntrypoints, a single-entrypoint app renders one entrypoint with the default package_id, shown"] {
     defaultBlock.length == 1
@@ -33,6 +39,10 @@ facts {
     hiddenBlock.length == 1
     hiddenBlock[0].package_id == "@atlan/\(minimalApp.name)"
     hiddenBlock[0].marketplace_card == false
+  }
+
+  ["A leftover emitEntrypoints = false fails evaluation instead of being ignored"] {
+    staleSetting.contains("Cannot find property `emitEntrypoints`")
   }
 
   ["An explicit packageId renders that ID and leaves the tile shown"] {
