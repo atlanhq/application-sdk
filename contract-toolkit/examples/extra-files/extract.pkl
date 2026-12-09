@@ -1,0 +1,31 @@
+/// Extract entrypoint for the extra-files example.
+///
+/// Its credential form is hand-maintained and written by the bundle root's
+/// `extraFiles`, so this contract generates none (`hasCredentialConfig = false`).
+/// Its own `extraFiles` entry is relocated with the rest of its files to
+/// `app/generated/extract/`.
+amends "../../src/App.pkl"
+
+import "../../src/Connectors.pkl"
+
+name = "extract"
+displayName = "Extract"
+icon = "https://assets.atlan.com/assets/download.svg"
+connector = Connectors.POSTGRES
+hasCredentialConfig = false
+
+extraFiles {
+  ["query-templates.json"] = read("forms/query-templates.json")
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Credential"] {
+      inputs {
+        ["credential-guid"] = new CredentialInput {
+          credType = "atlan-connectors-extra-files"
+        }
+      }
+    }
+  }
+}

@@ -315,6 +315,33 @@ emitAppYaml: Boolean = true
 /// Whether to re-export entrypoint contract artifacts in multi-entrypoint mode.
 emitGeneratedArtifacts: Boolean = true
 
+/// Files written verbatim under `app/generated/`, keyed by path relative to it.
+/// Default: none.
+///
+/// For a file the toolkit cannot generate and the app maintains by hand: a
+/// hand-written credential or setup form, a bundle's `app/generated/__init__.py`.
+/// It replaces a `contract/post-generate.sh` step that runs
+/// `cp contract/<file> app/generated/`. The value is either a `Resource`, whose
+/// bytes are written unchanged (`read("atlan-connectors-x.json")`, resolved
+/// against the module that calls `read`), or a `String`, which is the file's
+/// content. A path string is content too: `["x.json"] = "contract/x.json"`
+/// writes the text `contract/x.json`. To copy a directory, iterate a glob read:
+/// `for (p, r in read*("tiles/a/*.json")) { [p.split("/").last] = r }`.
+///
+/// Output: one file per entry. On a single-entrypoint app and on a bundle root
+/// the path is under `app/generated/`. On an entrypoint's `contract` in a
+/// bundle it is relocated, like every file that contract generates, to
+/// `app/generated/<entrypoint>/`. For an entrypoint with no `contract`, use
+/// `Entrypoint.extraFiles`. Nothing the toolkit generates changes, and an empty
+/// mapping (the default) leaves the output byte-identical.
+///
+/// Add-only: it cannot delete or replace a file the toolkit generates. A path
+/// that collides with one is refused, as is a path that is absolute, empty, has
+/// an empty, `.` or `..` segment (or any segment starting with `.`), or uses a
+/// character outside `A-Z a-z 0-9 . _ -`. Regeneration replaces `app/generated/`
+/// wholesale, so removing an entry removes its file.
+extraFiles: Mapping<String, String|Resource> = new Mapping {}
+
 // ── WORKFLOW TYPE ────────────────────────────────────────────────────────────
 
 /// Temporal workflow type written to `manifest.json` as `workflow_type`.
@@ -2632,6 +2659,19 @@ open class Entrypoint {
   /// `app/generated/{name_snake}/`, so its Python imports. Any system
   /// contract's caller node goes to `contract/generated/{name}/input.pkl`.
   contract: Typed?
+
+  /// Files written verbatim under this entrypoint's directory,
+  /// `app/generated/{name}/` (`{name_snake}` for a UI-less system entrypoint),
+  /// keyed by path relative to it. Default: none.
+  ///
+  /// The per-entrypoint form of the app-level `extraFiles`, with the same value
+  /// types, path rules and collision refusal. Use it for an entrypoint with no
+  /// `contract` whose setup form, credential config and manifest are
+  /// hand-maintained (a tile), replacing a hook that copies them into
+  /// `app/generated/{name}/`. An entrypoint with a `contract` can also set the
+  /// contract's own `extraFiles`, which lands in the same directory.
+  /// Written whether or not `emitGeneratedArtifacts` is set.
+  extraFiles: Mapping<String, String|Resource> = new Mapping {}
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -5934,9 +5974,186 @@ hidden _credentialConflictCheck: Any =
       + "Use unique connectorConfigName values for different credentials, or share one identical config definition.")
   else null
 
+// ── Verbatim files (`extraFiles`, `Entrypoint.extraFiles`) ───────────────────
+
+/// A relative path whose segments are non-empty, do not start with `.` (so no
+/// `.`, `..` or hidden file) and use only `A-Z a-z 0-9 . _ -`. An allowlist, so
+/// an absolute path, a backslash or an escape out of `app/generated/` fails it.
+local extraFilePathRegex: Regex = Regex(#"[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*"#)
+
+/// The directory a contract-less entrypoint's files go in. `bundleEntrypointDir`
+/// reads the contract, so it is used only when there is one.
+local function extraFilesEntrypointDir(ep: Entrypoint): String =
+  if (ep.contract == null) ep.name else bundleEntrypointDir(ep)
+
+class ExtraFileDecl {
+  /// Where it is declared, for error messages.
+  owner: String
+  /// The path as declared, relative to `base`.
+  path: String
+  /// The output path, from the repo root.
+  outputPath: String
+  value: String|Resource
+}
+
+local extraFileDecls: List<ExtraFileDecl> =
+  extraFiles.toMap().entries.map((e) -> new ExtraFileDecl {
+    owner = "extraFiles"
+    path = e.key
+    outputPath = "app/generated/\(e.key)"
+    value = e.value
+  })
+  + entrypoints.toList().flatMap((ep) -> ep.extraFiles.toMap().entries.map((e) -> new ExtraFileDecl {
+    owner = "entrypoint \"\(ep.name)\" extraFiles"
+    path = e.key
+    outputPath = "app/generated/\(extraFilesEntrypointDir(ep))/\(e.key)"
+    value = e.value
+  }))
+
+local function verbatimFile(v: String|Resource): FileOutput =
+  if (v is Resource)
+    let (r = v as Resource)
+    new FileOutput { text = r.text; bytes = r.bytes }
+  else new FileOutput { text = v as String }
+
+local extraFileOutputs: Map<String, FileOutput> =
+  extraFileDecls.toMap((d) -> d.outputPath, (d) -> verbatimFile(d.value))
+
+/// Refuse a verbatim file that would escape `app/generated/`, replace a file the
+/// toolkit generates, or collide with another verbatim file. Forced in `output`.
+local _extraFilesCheck: Any =
+  if (extraFileDecls.isEmpty) null
+  else
+    let (badPaths = extraFileDecls.filter((d) -> !d.path.matches(extraFilePathRegex))
+      .map((d) -> "\(d.owner) \"\(d.path)\""))
+    let (generated = toolkitOutputFiles.keys)
+    let (collisions = extraFileDecls.filter((d) -> generated.contains(d.outputPath))
+      .map((d) -> "\(d.owner) \"\(d.path)\" (\(d.outputPath))"))
+    let (outputPaths = extraFileDecls.map((d) -> d.outputPath))
+    let (dupes = outputPaths.filter((o) -> outputPaths.filter((x) -> x == o).length > 1).distinct)
+    if (!badPaths.isEmpty)
+      throw("\(badPaths.join(", ")): an extraFiles path must be relative to app/generated/ (or to the "
+        + "entrypoint's directory), with non-empty segments that do not start with `.` and use only "
+        + "A-Z a-z 0-9 . _ - (no leading `/`, no `..`, no `\\`).")
+    else if (!collisions.isEmpty)
+      throw("\(collisions.join(", ")) would replace a file the toolkit generates. extraFiles only adds "
+        + "files. To ship a hand-written form instead of the generated one, stop generating it (for a "
+        + "credential config, `hasCredentialConfig = false`) or rename the file.")
+    else if (!dupes.isEmpty)
+      throw("extraFiles declares \(dupes.join(", ")) more than once (app-level and entrypoint-level "
+        + "extraFiles resolve to the same path). Declare each file once.")
+    else null
+
 // ────────────────────────────────────────────────────────────────────────────
 // OUTPUT BLOCK
 // ────────────────────────────────────────────────────────────────────────────
+
+/// Every file the toolkit generates, before `extraFiles` is added. Kept apart
+/// from `output` so `_extraFilesCheck` can refuse a verbatim file whose path
+/// collides with one of these, rather than let it silently replace it.
+local toolkitOutputFiles: Mapping<String, FileOutput> =
+  let (_e2eCredOutput = generateE2ECredentialPy())
+  let (_e2eSubsOutput = generateE2ESubstitutionsPy())
+  new Mapping {
+
+    // ── repo-root files ────────────────────────────────────────────────────
+    when (emitAtlanYaml) {
+      ["atlan.yaml"] = atlanYamlOutput
+    }
+    when (emitAppYaml) {
+      ["app.yaml"] = appYamlOutput
+    }
+
+    // ── single-entrypoint mode ────────────────────────────────────────────
+    when (entrypoints.isEmpty) {
+      // uiConfig-dependent runtime artifacts
+      when (uiConfig != null) {
+        ["app/generated/\(workflowConfigName).json"] = workflowConfigOutput
+        when (primaryConfigmapWritten) {
+          ["app/generated/\(connectorConfigName).json"] = credentialConfigOutput
+        }
+        for (c in additionalCredentialConfigs) {
+          ["app/generated/\(c.name).json"] = additionalCredentialConfigOutputs[c.name]
+        }
+        ["app/generated/manifest.json"] = manifestOutput
+      }
+      // The input model: from uiConfig, `inputs`, or both. `inputs` alone
+      // (a system app) renders it with no manifest or configmap.
+      when (uiConfig != null || !inputs.isEmpty) {
+        ["app/generated/_input.py"] = generateInputClassPy()
+        ["app/generated/__init__.py"] = new FileOutput { text = "" }
+      }
+      // The DAG node a system app's callers add to start it, derived from
+      // `inputs` so no caller restates the app's args by hand.
+      when (isSystemApp && !inputs.isEmpty) {
+        [inputContractPath] = new FileOutput {
+          text = InputContractPkg.render(
+            inputContractClassName,
+            name,
+            inputContractAppName,
+            displayName,
+            workflowTypeResolved,
+            inputContractTaskQueue,
+            inputs.toMap(),
+            inputNestedClasses,
+            inputContractToolkitImport
+          )
+        }
+      }
+      // e2e test-harness artifacts (independent of uiConfig)
+      ["app/generated/_e2e_base.py"] = generateE2EBasePy()
+      when (_e2eCredOutput != null) {
+        ["app/generated/_e2e_credential.py"] = _e2eCredOutput!!
+      }
+      when (_e2eSubsOutput != null) {
+        ["app/generated/_e2e_substitutions.py"] = _e2eSubsOutput!!
+      }
+      // artifact schema declarations (ADR-0020) — also independent of uiConfig:
+      // a declaration describes data hand-offs, which an app has whether or not
+      // it renders a setup form. Gated on non-empty so an app that declares
+      // nothing generates byte-identical output to before this block existed.
+      // Multi-entrypoint apps declare these on each entrypoint's contract; the
+      // re-export loop below relocates each one to `app/generated/{entrypoint}/`.
+      when (!artifactSchemas.isEmpty) {
+        ["app/generated/artifact_schemas.json"] = artifactSchemasOutput
+      }
+    }
+
+    // ── multi-entrypoint mode (entrypoints is non-empty) ──────────────────
+    when (!entrypoints.isEmpty) {
+      // hoisted credential files (deduped by filename)
+      for (fileName, files in credentialFileGroups) {
+        ["app/generated/\(fileName)"] = files.first.output
+      }
+      // per-entrypoint artifacts under app/generated/{entrypoint.name}/
+      when (emitGeneratedArtifacts) {
+        for (entrypoint in entrypoints) {
+          when (entrypoint.contract != null) {
+            for (fileName, fileOutput in entrypoint.contract!!.output.files) {
+              // `_e2e_base.py` is deliberately NOT relocated: the sub-contract
+              // rendered it believing it was a standalone app, so its identity
+              // fields name the entrypoint instead of the bundle and it carries
+              // neither `manifest_path` nor `entrypoint`. The bundle-scoped
+              // generator below replaces it. Every other file relocates as before.
+              when (normalizeContractFileName(fileName) != ""
+                    && normalizeContractFileName(fileName) != "_e2e_base.py"
+                    && !isCredentialFile(entrypoint, fileName)) {
+                [bundleEntrypointFilePath(entrypoint, fileName)] =
+                  if (normalizeContractFileName(fileName) == "_input.py") bundleInputPy(entrypoint.name, fileOutput)
+                  else if (isSystemSubContract(entrypoint) && fileName == entrypoint.contract!!.inputContractPath)
+                    bundleCallerNode(entrypoint)
+                  else if (isSystemApp && fileName == systemBundleManifestKey)
+                    systemBundleManifest(entrypoint)
+                  else fileOutput
+              }
+            }
+            ["app/generated/\(bundleEntrypointDir(entrypoint))/_e2e_base.py"] = generateBundleE2EBasePy(entrypoint)
+          }
+        }
+      }
+    }
+
+  }
 
 output =
   let (_jdbcCheck = jdbcInvariant)
@@ -5975,107 +6192,11 @@ output =
   let (_treeSelectionCheck = _treeSelectionWidgetCheck)
   let (_stringMapCheck = _stringMapWidgetCheck)
   let (_treeFilterCheck = _treeFilterModeCheck)
-  let (_e2eCredOutput = generateE2ECredentialPy())
-  let (_e2eSubsOutput = generateE2ESubstitutionsPy())
+  let (_extraFilesPathCheck = _extraFilesCheck)
   new ModuleOutput {
-    files = new Mapping {
-
-      // ── repo-root files ────────────────────────────────────────────────────
-      when (emitAtlanYaml) {
-        ["atlan.yaml"] = atlanYamlOutput
+    files = (toolkitOutputFiles) {
+      for (path, file in extraFileOutputs) {
+        [path] = file
       }
-      when (emitAppYaml) {
-        ["app.yaml"] = appYamlOutput
-      }
-
-      // ── single-entrypoint mode ────────────────────────────────────────────
-      when (entrypoints.isEmpty) {
-        // uiConfig-dependent runtime artifacts
-        when (uiConfig != null) {
-          ["app/generated/\(workflowConfigName).json"] = workflowConfigOutput
-          when (primaryConfigmapWritten) {
-            ["app/generated/\(connectorConfigName).json"] = credentialConfigOutput
-          }
-          for (c in additionalCredentialConfigs) {
-            ["app/generated/\(c.name).json"] = additionalCredentialConfigOutputs[c.name]
-          }
-          ["app/generated/manifest.json"] = manifestOutput
-        }
-        // The input model: from uiConfig, `inputs`, or both. `inputs` alone
-        // (a system app) renders it with no manifest or configmap.
-        when (uiConfig != null || !inputs.isEmpty) {
-          ["app/generated/_input.py"] = generateInputClassPy()
-          ["app/generated/__init__.py"] = new FileOutput { text = "" }
-        }
-        // The DAG node a system app's callers add to start it, derived from
-        // `inputs` so no caller restates the app's args by hand.
-        when (isSystemApp && !inputs.isEmpty) {
-          [inputContractPath] = new FileOutput {
-            text = InputContractPkg.render(
-              inputContractClassName,
-              name,
-              inputContractAppName,
-              displayName,
-              workflowTypeResolved,
-              inputContractTaskQueue,
-              inputs.toMap(),
-              inputNestedClasses,
-              inputContractToolkitImport
-            )
-          }
-        }
-        // e2e test-harness artifacts (independent of uiConfig)
-        ["app/generated/_e2e_base.py"] = generateE2EBasePy()
-        when (_e2eCredOutput != null) {
-          ["app/generated/_e2e_credential.py"] = _e2eCredOutput!!
-        }
-        when (_e2eSubsOutput != null) {
-          ["app/generated/_e2e_substitutions.py"] = _e2eSubsOutput!!
-        }
-        // artifact schema declarations (ADR-0020) — also independent of uiConfig:
-        // a declaration describes data hand-offs, which an app has whether or not
-        // it renders a setup form. Gated on non-empty so an app that declares
-        // nothing generates byte-identical output to before this block existed.
-        // Multi-entrypoint apps declare these on each entrypoint's contract; the
-        // re-export loop below relocates each one to `app/generated/{entrypoint}/`.
-        when (!artifactSchemas.isEmpty) {
-          ["app/generated/artifact_schemas.json"] = artifactSchemasOutput
-        }
-      }
-
-      // ── multi-entrypoint mode (entrypoints is non-empty) ──────────────────
-      when (!entrypoints.isEmpty) {
-        // hoisted credential files (deduped by filename)
-        for (fileName, files in credentialFileGroups) {
-          ["app/generated/\(fileName)"] = files.first.output
-        }
-        // per-entrypoint artifacts under app/generated/{entrypoint.name}/
-        when (emitGeneratedArtifacts) {
-          for (entrypoint in entrypoints) {
-            when (entrypoint.contract != null) {
-              for (fileName, fileOutput in entrypoint.contract!!.output.files) {
-                // `_e2e_base.py` is deliberately NOT relocated: the sub-contract
-                // rendered it believing it was a standalone app, so its identity
-                // fields name the entrypoint instead of the bundle and it carries
-                // neither `manifest_path` nor `entrypoint`. The bundle-scoped
-                // generator below replaces it. Every other file relocates as before.
-                when (normalizeContractFileName(fileName) != ""
-                      && normalizeContractFileName(fileName) != "_e2e_base.py"
-                      && !isCredentialFile(entrypoint, fileName)) {
-                  [bundleEntrypointFilePath(entrypoint, fileName)] =
-                    if (normalizeContractFileName(fileName) == "_input.py") bundleInputPy(entrypoint.name, fileOutput)
-                    else if (isSystemSubContract(entrypoint) && fileName == entrypoint.contract!!.inputContractPath)
-                      bundleCallerNode(entrypoint)
-                    else if (isSystemApp && fileName == systemBundleManifestKey)
-                      systemBundleManifest(entrypoint)
-                    else fileOutput
-                }
-              }
-              ["app/generated/\(bundleEntrypointDir(entrypoint))/_e2e_base.py"] = generateBundleE2EBasePy(entrypoint)
-            }
-          }
-        }
-      }
-
     }
   }

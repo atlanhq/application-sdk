@@ -1,0 +1,99 @@
+// `extraFiles` (app level) and `Entrypoint.extraFiles`: hand-maintained files
+// written verbatim under `app/generated/`, replacing `cp` steps in
+// `contract/post-generate.sh`. Add-only: a path that would replace a generated
+// file, escape the output directory or be declared twice is refused.
+
+amends "pkl:test"
+
+import "../examples/extra-files/app.pkl" as example
+import "../examples/extra-files/extract.pkl" as extract
+import "../examples/minimal/app.pkl" as minimalApp
+import "../src/App.pkl" as App
+
+local files = example.output.files
+
+/// Force every output file's text, the way `pkl eval -m` does.
+local function err(m: Module): String =
+  module.catch(() -> m.output.files.toMap().mapValues((_, f) -> f.text))
+
+local function renders(m: Module): Boolean =
+  m.output.files.toMap().mapValues((_, f) -> f.text).length > 0
+
+local function withRootFile(path: String) = (example) { extraFiles { [path] = "x" } }
+
+facts {
+  ["A Resource is written byte for byte"] {
+    files["app/generated/atlan-connectors-extra-files.json"].bytes
+      == read("../examples/extra-files/forms/atlan-connectors-extra-files.json").bytes
+    files["app/generated/atlan-connectors-extra-files.json"].text
+      == read("../examples/extra-files/forms/atlan-connectors-extra-files.json").text
+  }
+
+  ["A String is the file's content"] {
+    files["app/generated/__init__.py"].text == ""
+    (minimalApp) { extraFiles { ["notes/README.txt"] = "contract/x.json" } }
+      .output.files["app/generated/notes/README.txt"].text == "contract/x.json"
+  }
+
+  ["A contract's extraFiles relocate with its files to app/generated/<entrypoint>/"] {
+    files["app/generated/extract/query-templates.json"].text
+      == read("../examples/extra-files/forms/query-templates.json").text
+    extract.output.files.containsKey("app/generated/query-templates.json")
+  }
+
+  ["Entrypoint.extraFiles land in that entrypoint's directory; a glob read copies a directory"] {
+    files["app/generated/tile/atlan-tile.json"].text == read("../examples/extra-files/tiles/tile/atlan-tile.json").text
+    files["app/generated/tile/manifest.json"].text == read("../examples/extra-files/tiles/tile/manifest.json").text
+  }
+
+  ["extraFiles only adds: the generated files are those of the contract without it"] {
+    let (plain = (example) {
+      extraFiles = new Mapping {}
+      entrypoints { [0] { contract = (extract) { extraFiles = new Mapping {} } }; [1] { extraFiles = new Mapping {} } }
+    })
+      plain.output.files.keys == files.keys.filter((k) -> !k.endsWith("extra-files.json")
+          && k != "app/generated/__init__.py" && !k.contains("query-templates") && !k.startsWith("app/generated/tile/"))
+        && plain.output.files.toMap().every((k, f) -> f.text == files[k].text)
+  }
+
+  ["Control: the example and a single-entrypoint app with extraFiles generate"] {
+    renders(example)
+    renders((minimalApp) { extraFiles { ["data/a.json"] = "{}" } })
+  }
+
+  ["Refused: a path that replaces a generated file"] {
+    err((minimalApp) { extraFiles { ["manifest.json"] = "{}" } })
+      .contains("extraFiles \"manifest.json\" (app/generated/manifest.json) would replace a file the toolkit generates.")
+    err(withRootFile("extract/manifest.json"))
+      .contains("extraFiles \"extract/manifest.json\" (app/generated/extract/manifest.json) would replace a file the toolkit generates.")
+    err((example) { entrypoints { [0] { extraFiles { ["_input.py"] = "" } } } })
+      .contains("entrypoint \"extract\" extraFiles \"_input.py\" (app/generated/extract/_input.py) would replace a file the toolkit generates.")
+    err((example) { entrypoints { [0] { contract = (extract) { extraFiles { ["extract.json"] = "{}" } } } } })
+      .contains("extraFiles \"extract.json\" (app/generated/extract.json) would replace a file the toolkit generates.")
+  }
+
+  ["Refused: a hand-written credential form while the toolkit still generates one"] {
+    err((minimalApp) {
+      credentialAuthOptions { ["basic"] = new App.AuthOption { label = "Basic"; fields {} } }
+      hasCredentialConfig = true
+      connector = import("../src/Connectors.pkl").POSTGRES
+      extraFiles { ["atlan-connectors-minimal.json"] = "{}" }
+    }).contains("would replace a file the toolkit generates")
+  }
+
+  ["Refused: a path that escapes app/generated/ or is not a plain relative path"] {
+    err(withRootFile("../atlan.yaml")).contains("extraFiles \"../atlan.yaml\": an extraFiles path must be relative to app/generated/")
+    err(withRootFile("/etc/x")).contains("extraFiles \"/etc/x\": an extraFiles path must be relative")
+    err(withRootFile("a//b.json")).contains("extraFiles \"a//b.json\": an extraFiles path must be relative")
+    err(withRootFile("a/./b.json")).contains("an extraFiles path must be relative")
+    err(withRootFile("a\\b.json")).contains("an extraFiles path must be relative")
+    err(withRootFile("")).contains("an extraFiles path must be relative")
+    err((example) { entrypoints { [1] { extraFiles { ["../x.json"] = "" } } } })
+      .contains("entrypoint \"tile\" extraFiles \"../x.json\": an extraFiles path must be relative")
+  }
+
+  ["Refused: app-level and entrypoint-level declarations of the same path"] {
+    err(withRootFile("tile/manifest.json"))
+      .contains("extraFiles declares app/generated/tile/manifest.json more than once")
+  }
+}

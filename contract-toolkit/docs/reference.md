@@ -1271,6 +1271,7 @@ Set `entrypoints` to serve multiple marketplace tiles from one deployment. Per-e
 | `packageId` | String? | `"@atlan/{name}"` (null for a multi-entrypoint or system app) | Single-entrypoint apps only: the tile's stable ID, rendered as `package_id`; never changes visibility. Set it to keep a legacy package ID; `null` renders none. Refused on a multi-entrypoint app (use `Entrypoint.packageId`) and on a system app. See [Marketplace Tiles](#marketplace-tiles). |
 | `emitAtlanYaml` | Boolean | `true` | Emit `atlan.yaml`. |
 | `emitGeneratedArtifacts` | Boolean | `true` | Re-export entrypoint contract files. |
+| `extraFiles` | Mapping<String, String\|Resource> | `{}` | Files written verbatim under `app/generated/`. See [Verbatim Files](#verbatim-files-extrafiles). |
 
 **Entrypoint class:**
 
@@ -1289,6 +1290,7 @@ Set `entrypoints` to serve multiple marketplace tiles from one deployment. Per-e
 | `marketplaceCard` | Boolean? | null (takes the app-level `marketplaceCard`) | Whether this entrypoint's tile is shown; never changes `package_id`. Always rendered as `marketplace_card`. Set `false` for a background entrypoint users should not open. A system app may not set `true`. |
 | `e2eOverrides` | E2EOverrides | `{}` | E2E-harness-only overrides for a bundle entrypoint. Optional `connectorShortName`, `argoPackageName`, `argoTemplateName`, `connectorConfigName`, `connectionType` and `connectionCategory` replace the values generated into `app/generated/<entrypoint>/_e2e_base.py`; an unset field keeps the derived value. Changes no other generated file: not `atlan.yaml`, the manifests or the marketplace card. Use it when an entrypoint's e2e identity can't be derived, e.g. its name matches no `argoPackageNames` leaf and `packageId` would re-key the card. |
 | `contract` | Typed? | null | The entrypoint's `App.pkl` contract whose `output.files` are emitted. |
+| `extraFiles` | Mapping<String, String\|Resource> | `{}` | Files written verbatim under `app/generated/{name}/`, for example a tile with no `contract` whose forms and manifest are hand-maintained. Written whether or not `emitGeneratedArtifacts` is set. See [Verbatim Files](#verbatim-files-extrafiles). |
 
 Bundle output layout:
 ```
@@ -1327,6 +1329,83 @@ See [`examples/system-bundle/`](examples/system-bundle/).
 - `emitGeneratedArtifacts = false` with trigger-bearing entrypoints: their `manifest.json` files would not be emitted, so Local Marketplace could not fetch them.
 
 See [`examples/system-triggers/`](examples/system-triggers/).
+
+### Verbatim Files (`extraFiles`)
+
+Two properties write hand-maintained files under `app/generated/` unchanged. They
+replace a `contract/post-generate.sh` step that runs `cp contract/<file> app/generated/`.
+
+| Property | Where the path is relative to |
+|---|---|
+| `extraFiles` (app level) | `app/generated/`. On an entrypoint's `contract` in a bundle, the file moves with the rest of that contract's files to `app/generated/<entrypoint>/`. |
+| `Entrypoint.extraFiles` | `app/generated/<entrypoint>/` (`<entrypoint_snake>/` for a UI-less system entrypoint). Use it for an entrypoint with no `contract`. |
+
+**Default.** Empty. An empty mapping leaves the output byte-identical.
+
+**Values.** `Mapping<String, String|Resource>`:
+
+- a `Resource` from `read("path")`: its bytes are written unchanged. `read`
+  resolves a relative path against the module that calls it, so a call in
+  `contract/crawler.pkl` reads `contract/<path>`;
+- a `String`: the file's content. A path string is content too, so
+  `["x.json"] = "contract/x.json"` writes the text `contract/x.json`. Use `read`.
+
+To copy a directory, iterate a glob read:
+
+```pkl
+extraFiles {
+  for (path, resource in read*("tiles/airflow/*.json")) {
+    [path.split("/").last] = resource
+  }
+}
+```
+
+**Use it for:**
+
+- a hand-written credential form, with `hasCredentialConfig = false` so the
+  toolkit generates none;
+- a hand-maintained tile, an entrypoint with no `contract`, whose setup form,
+  credential config and manifest are files under `contract/`;
+- a bundle's `app/generated/__init__.py` (`["__init__.py"] = ""`), which bundle
+  mode does not generate.
+
+**Add-only.** It cannot replace or delete a file the toolkit generates.
+
+- A path that collides with one is refused.
+- To ship a hand-written file in place of a generated one, stop the toolkit from
+  generating it (for a credential config, `hasCredentialConfig = false`).
+- Deleting a generated file is not supported. A hook step that runs `rm` on one
+  stays until the toolkit can skip that file.
+- Regeneration replaces `app/generated/` wholesale, so removing an entry removes
+  its file at the next regeneration.
+
+**Refused at generation:**
+
+- a path that is not a plain relative path. Each segment must be non-empty, must
+  not start with `.`, and may use only `A-Z a-z 0-9 . _ -`. That rules out a
+  leading `/`, `..`, `.`, `\` and hidden files, so a file cannot be written
+  outside its directory;
+- a path that collides with a file the toolkit generates. That includes the
+  hoisted credential configs and every entrypoint's relocated files;
+- the same output path declared twice, for example app-level `extraFiles["tile/x.json"]`
+  and the `tile` entrypoint's `extraFiles["x.json"]`.
+
+**Migrating a `cp` hook:**
+
+| Hook step | Contract |
+|---|---|
+| `cp contract/atlan-connectors-x.json app/generated/` | `extraFiles { ["atlan-connectors-x.json"] = read("atlan-connectors-x.json") }` in `contract/app.pkl`, plus `hasCredentialConfig = false` on the contract that would generate it |
+| `cp contract/tiles/t/*.json app/generated/t/` | `Entrypoint.extraFiles` on entrypoint `t`, with the glob read above |
+| `touch app/generated/__init__.py` (bundle) | `extraFiles { ["__init__.py"] = "" }` on the bundle root |
+
+Delete the step, regenerate, and check that `app/generated/` is unchanged. Before
+this property, a contract could amend `output { files { ... } }` with `read()`
+directly. That still works but is not supported. It checks nothing, so it can
+silently replace a generated file or write outside `app/generated/`. It has no
+per-entrypoint placement, and it breaks if the toolkit's `output` changes. Move
+such amends to `extraFiles`.
+
+Example: `examples/extra-files/`.
 
 ### Other App.pkl Properties
 
