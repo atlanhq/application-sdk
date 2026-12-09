@@ -2,7 +2,8 @@
 
 Covers the CI freshness gate's decision logic:
 
-  * no contract/app.pkl        -> na (exit 0)
+  * no Pkl contract (no app.pkl, no PklProject) -> na (exit 0)
+  * PklProject without app.pkl -> eval_failed (exit 1, red)
   * --check-freshness false    -> opted out (exit 0), pkl never invoked
   * regenerate matches commit  -> clean (exit 0)
   * regenerate changes a file  -> drift (exit 1)

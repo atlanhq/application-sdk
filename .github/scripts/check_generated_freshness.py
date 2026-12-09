@@ -21,10 +21,11 @@ drift decision) and is unit-tested in
 
 Exit codes:
   * 0 — artifacts are fresh, OR the check is genuinely not-applicable (no
-        an evaluable pkl root, ``pkl`` not installed, or a ``git`` invocation
+        Pkl contract in contract/, ``pkl`` not installed, or a ``git`` invocation
         failed — all infra/absence, not a broken contract), OR opted out
         (``--check-freshness false``).
-  * 1 — the contract cannot be verified fresh: either drift (regeneration
+  * 1 — the contract cannot be verified fresh (a Pkl project without
+        ``contract/app.pkl`` included): either drift (regeneration
         changed tracked files or produced untracked ones under the
         generated-output paths) OR an evaluable root exists but ``pkl eval``
         failed, so it does not regenerate at all. The latter used to degrade to
@@ -119,7 +120,7 @@ def check_freshness(contract_dir: str = "contract") -> tuple[str, list[str]]:
       * ``"drift"``       — regeneration changed/created output files (``changed_paths``).
       * ``"eval_failed"`` — an evaluable contract exists but ``pkl eval`` failed,
                             so it does not regenerate. A real breakage → fails red.
-      * ``"na"``          — genuinely nothing to check: no evaluable pkl root,
+      * ``"na"``          — genuinely nothing to check: no Pkl contract,
                             ``pkl`` not installed (``OSError``), or a ``git``
                             invocation failed. Infra/absence, treated as pass.
     """
