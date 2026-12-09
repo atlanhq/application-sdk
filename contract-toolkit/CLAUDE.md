@@ -72,6 +72,9 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `extra-files`: `extraFiles` / `Entrypoint.extraFiles` — hand-maintained files written
   verbatim under `app/generated/`: a hand-written credential form, a bundle `__init__.py`,
   a contract-less tile copied with a glob read.
+- `extra-top-level`: `credentialExtraTopLevel`, `CredentialConfig.extraTopLevel` and
+  `workflowConfigExtraTopLevel` — unmodelled top-level configmap keys (a text template,
+  a parsed JSON template, parallelism keys) written after `config`.
 - `deploy`: single-pool migration example — KEDA, resources, env, pool-level `overrides`; shows v0.16.x → v0.17.0 migration path.
 - `pools`: `pools` map (preferred) — named hot/cold worker pools with per-pool `cooldownPeriod` and resources.
 - `system-app`: `type = "system"` — no `entrypoints` block or card, no credential config, no `uiConfig`; typed `inputs` render `_input.py` with no manifest, and `contract/generated/input.pkl`, the caller node (its planned toolkit home, `src/system/<name>.pkl`, does not exist yet).

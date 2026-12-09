@@ -894,6 +894,7 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `credentialNamePlaceholder` | String | `"Host Name"` | Placeholder for hidden credential `name` field. |
 | `credentialUrlGroup` | AdvancedJDBCUrlGroup? | null | Opt-in JDBC Host↔URL credential form. Requires all `credentialAuthOptions` to be `JDBCUrlAuthOption`. |
 | `additionalCredentialConfigs` | Listing<CredentialConfig> | `[]` | Extra credential configmaps beyond `<connectorConfigName>.json`; `wrapper` / `identityProperties` reproduce legacy shapes. See [CredentialConfig](#credentialconfig--additional-credential-configmaps). |
+| `credentialExtraTopLevel` | Mapping<String, Any> | `{}` | Top-level keys the toolkit does not model (`jdbcCredentialTemplate`, `sageTemplate`, ...), written after `config`. See [Extra top-level keys](#extra-top-level-keys-on-credential-and-workflow-configs). |
 
 The auth-type radio's `ui.hidden` is auto-derived from `credentialAuthOptions.length == 1` — when the connector declares a single auth option, the radio is hidden and the default value is still emitted. No manual flag is required. An additional `CredentialConfig` can override this per config with `authHidden` (see [CredentialConfig](#credentialconfig--additional-credential-configmaps)).
 
@@ -903,6 +904,99 @@ The auth-type radio's `ui.hidden` is auto-derived from `credentialAuthOptions.le
 |---|---|---|
 | `uiConfig` | UIConfig | Setup form definition with tasks, rules. |
 | `inputs` | Mapping<FieldName, InputField> | Typed inputs with no setup-form widget. System apps only; see [System App Inputs](#system-app-inputs). |
+| `workflowConfigName` | String | Workflow configmap name and file stem. Default `name`. |
+| `workflowConfigExtraTopLevel` | Mapping<String, Any> | Top-level keys the toolkit does not model (legacy parallelism keys, ...), written after `config`. See [Extra top-level keys](#extra-top-level-keys-on-credential-and-workflow-configs). |
+
+### Extra top-level keys on credential and workflow configs
+
+Three properties add top-level keys the platform reads from a configmap but the
+toolkit does not model. Each replaces a `contract/post-generate.sh` step that
+loads the generated JSON and assigns keys.
+
+| Property | File it changes |
+|---|---|
+| `credentialExtraTopLevel` | the primary credential config, `app/generated/<connectorConfigName>.json` |
+| `CredentialConfig.extraTopLevel` | one additional credential config, `app/generated/<name>.json` |
+| `workflowConfigExtraTopLevel` | the workflow config, `app/generated/<workflowConfigName>.json` |
+
+**Default.** Empty. An empty mapping leaves the file byte-identical.
+
+**Output.** Each key is written after `config`, in declaration order, as JSON.
+That is where a hook that loads the file, assigns keys and dumps it back puts
+them, so a migrated contract regenerates the same bytes. Nothing else changes:
+the form under `config`, the envelope keys, `manifest.json` and `_input.py` are
+rendered exactly as before.
+
+**Values.** Any JSON value. Read a text template verbatim with
+`read("templates/jdbc.j2").text`, and a JSON template with
+`new json.Parser { useMapping = true }.parse(read("templates/sage.json").text)`
+(`import "pkl:json"`); `useMapping = true` keeps the file's key order. `read`
+resolves a relative path against the module that calls it.
+
+```pkl
+import "pkl:json"
+
+credentialExtraTopLevel {
+  ["TestAuthV2"] = "true"
+  ["jdbcCredentialTemplate"] = read("templates/jdbc.j2").text
+  ["sageTemplate"] = new json.Parser { useMapping = true }.parse(read("templates/sage.json").text)
+}
+
+workflowConfigExtraTopLevel {
+  ["tables"] = "10"
+}
+```
+
+**Migrating a hook.** For each `payload["key"] = value` the hook assigns to a
+configmap's top level, declare `["key"] = value` in the same order, then delete
+that step. Keep any step that edits inside `config` (a reordered or rewritten
+property); these properties do not reach into the form. Regenerate and check that
+`app/generated/` is unchanged.
+
+**Caveats.**
+
+- The JSON renderer omits `null` values, at any depth. A template that relies on
+  an explicit `null` loses it.
+- The SDK's `/workflows/v1/configmap/{name}` route returns only `config` and
+  `defaultConnectorType`. These keys reach the platform only through the generated
+  file itself, as the hook-written keys they replace did.
+- A hook that writes with Python's default `json.dumps` escapes non-ASCII
+  characters as `\uXXXX`; the toolkit writes them as UTF-8. The JSON is equal, but
+  the bytes differ for a template with non-ASCII text.
+- Values must be JSON-representable: strings, numbers, booleans, `Listing`,
+  `Mapping` / `Dynamic`. A `Duration`, `DataSize` or class instance fails when the
+  file renders, with an error that does not name this property.
+- A key here is one the toolkit does not render today. If a later release adds a
+  typed property that renders the same key, that key becomes refused (the error
+  names the new property). Move the value to the typed property when you upgrade.
+- In a bundle, every entrypoint contract that emits the same credential config
+  must declare the same keys, since the hoisted copies must be identical. Put them
+  in a shared module and assign it in each contract.
+
+**Refused at generation:**
+
+- a key the toolkit renders itself. The error names the typed property to set
+  instead:
+
+  | Config | Key | Set instead |
+  |---|---|---|
+  | credential | `icon`, `logo`, `helpdeskLink`, `connector` | the property of the same name |
+  | credential | `defaultConnectorType` | `credentialConnectorType` (`connectorType` on a `CredentialConfig`) |
+  | credential | `config` | `credentialAuthOptions` / `credentialCommonFields` / `credentialSharedExtraFields` |
+  | workflow | `id` | `workflowConfigName` |
+  | workflow | `name` | `displayName` |
+  | workflow | `logo` | `logo` |
+  | workflow | `config` | `uiConfig` |
+
+  A `CredentialConfig` with `wrapper = false` is refused the envelope keys too:
+  set `wrapper = true` and the typed property.
+- `credentialExtraTopLevel` on a contract that emits no primary credential config
+  (no `uiConfig`, `hasCredentialConfig = false`, or no `credentialAuthOptions`);
+- `workflowConfigExtraTopLevel` on a contract with no `uiConfig`;
+- either property on a multi-entrypoint bundle root: declare it on the `contract`
+  of the entrypoint that emits the config.
+
+Example: `examples/extra-top-level/`.
 
 ### Deploy Configuration
 
@@ -1834,6 +1928,10 @@ it. Neither is neutral for such a type:
 A field that a flag turns off is refused rather than ignored: `connector` /
 `connectorType` / `icon` / `logo` / `helpdeskLink` with `wrapper = false`, and
 `connectorDefault` / `namePlaceholder` with `identityProperties = false`.
+
+**`extraTopLevel`.** Top-level keys the toolkit does not model, written after
+`config`. The same escape hatch as `credentialExtraTopLevel`; see
+[Extra top-level keys](#extra-top-level-keys-on-credential-and-workflow-configs).
 
 **Output.** A single-entrypoint contract writes `app/generated/<name>.json` per
 entry. A bundle hoists these files to `app/generated/` and dedupes them by name,
@@ -3861,6 +3959,8 @@ behavior.
 }
 ```
 
+`workflowConfigExtraTopLevel` keys follow `config` at the top level; see [Extra top-level keys](#extra-top-level-keys-on-credential-and-workflow-configs).
+
 ### Credential Config (`atlan-connectors-{name}.json`)
 
 ```json
@@ -3904,6 +4004,8 @@ behavior.
   }
 }
 ```
+
+`credentialExtraTopLevel` keys follow `config` at the top level; see [Extra top-level keys](#extra-top-level-keys-on-credential-and-workflow-configs).
 
 ### Manifest (`manifest.json`)
 
