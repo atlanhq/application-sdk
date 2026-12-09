@@ -37,6 +37,7 @@ from application_sdk.preflight.runner import (
     redact_rows,
     run_preflight,
 )
+from tests.unit.private_stdlib import private_stdlib
 
 _SECRET = "hunter2-synthetic-secret"
 _CREDS = [
@@ -524,13 +525,16 @@ class TestSurfaceStepsSpendTheBudget:
             waited.append(timeout)
             return await real_wait_for(aw, timeout)
 
-        monkeypatch.setattr(runner.asyncio, "wait_for", recording_wait_for)
-        await _run(
-            _returns(PreflightOutput(status=PreflightStatus.READY)),
-            seconds=30,
-            clock=clock,
-            surface_steps=(slow_step,),
-        )
+        # The runner's own copy of asyncio, never the module every thread on
+        # the worker shares.
+        with private_stdlib(runner, "asyncio") as local_asyncio:
+            monkeypatch.setattr(local_asyncio, "wait_for", recording_wait_for)
+            await _run(
+                _returns(PreflightOutput(status=PreflightStatus.READY)),
+                seconds=30,
+                clock=clock,
+                surface_steps=(slow_step,),
+            )
         # 30s budget, 1s handler floor, 14s spent by the step.
         assert waited == [15.0]
 
