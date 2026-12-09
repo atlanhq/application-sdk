@@ -48,8 +48,8 @@ def _action(
 
 
 class TestCategoryRowsMatchTheShippedGate:
-    """NOT_READY is decided exactly as ``gate_blocks`` and ``_defers_to_retry``
-    decided it before they delegated to :func:`gate_action`."""
+    """NOT_READY is decided exactly as ``gate_blocks`` and the retry deferral
+    decided it before the gate delegated to :func:`gate_action`."""
 
     @pytest.mark.parametrize("final", FINAL, ids=["final", "earlier"])
     @pytest.mark.parametrize("mode", MODES, ids=lambda m: m.value)
@@ -82,16 +82,7 @@ class TestCategoryRowsMatchTheShippedGate:
     ) -> None:
         """The gate's helpers answer what :func:`gate_action` answers."""
         monkeypatch.setattr(preflight_gate, "_is_final_attempt", lambda _: final)
-        got = _action(VerdictKind.NOT_READY, category, gate_mode=mode, final=final)
-        assert preflight_gate._defers_to_retry(mode, category, 2) is (
-            got.action is GateActionKind.DEFER
-        )
-        storage = _action(
-            VerdictKind.STORAGE_FAILED, category, gate_mode=mode, final=final
-        )
-        assert preflight_gate._storage_defers_to_retry(mode, category, 2) is (
-            storage.action is GateActionKind.DEFER
-        )
+        assert preflight_gate._this_attempt(2) == Attempt(final=final)
         final_answer = _action(VerdictKind.NOT_READY, category, gate_mode=mode)
         assert preflight_gate.gate_blocks(mode, category) is (
             final_answer.action is GateActionKind.BLOCK

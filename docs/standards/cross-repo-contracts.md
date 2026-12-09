@@ -522,7 +522,7 @@ breaking change for the UI and the dashboards, adding one is not.
 
 | | |
 |---|---|
-| **Produced by** | `gate_outcome_row()` in `application_sdk/execution/_temporal/preflight_gate.py`, from the `GateAction` that `gate_decision()` returns and the gate enforces; the vocabularies are `GateDecision` and `GateReason` in `application_sdk/preflight/policy.py` |
+| **Produced by** | `gate_outcome_row()` in `application_sdk/execution/_temporal/preflight_gate.py`, from the `GateAction` that `gate_action()` returns and the gate enforces (the activity and the workflow frame each call it once per decision); the vocabularies are `GateDecision` and `GateReason` in `application_sdk/preflight/policy.py` |
 | **Shape** | Two keys on the `Preflight gate outcome` log row. `gate_decision` is `blocked` / `proceeded` (`deferred` is in the vocabulary, but a deferring attempt emits no row). `gate_decision_reason` is the `GateReason` value of the `gate_action()` table row that decided: `ready`, `soft_posture`, `blocking_category`, `non_blocking_category`, `unidentifiable_connection`, `duplicate_workflow`, `gate_broken`, `deprecated_fail_open`, `warmup_posture` (`retried_category` and `storage_retry` are deferrals, so no row carries them). Present on every row the worker gate decided on; absent on a `skipped` row, which ran no gate |
 | **Read by** | Dashboards built on the gate row (connector-pulse's preflight boards). Additive: a reader that ignores the keys sees the row it always did |
 | **Pinned by** | `TestTheVocabulary`, `TestTheActivityRow` and `TestTheWorkflowFrameRow` in `tests/unit/execution/test_preflight_gate_decision.py`; the warmup rows in `TestUnavailable` and `TestTheCeiling` in `tests/unit/execution/test_preflight_warmup.py` |

@@ -287,7 +287,7 @@ def _gate_failure_evidence(
     producers: the storage-probe deferral (a failed store check downgrades the
     verdict to ``NOT_READY``, and the gate defers it to the next attempt rather
     than fail a hard run on one flaky probe), and a hard gate's deferral of a
-    ``SOURCE_UNAVAILABLE`` failure (:func:`_defers_to_retry`). When
+    :data:`GATE_RETRIED_CATEGORIES` failure (``GateReason.RETRIED_CATEGORY``). When
     Temporal kills that retry, the marker is the last attempt's failure in the
     chain and its ``details[0]`` is the fault the gate had already classified.
     ``None`` when no attempt got that far, and ``None`` for a ``details[0]``
@@ -893,7 +893,7 @@ _V3_35_FAIL_OPEN_CATEGORIES: frozenset[FailureCategory] = (
 # What a hard gate blocks on: GATE_BLOCKING_CATEGORIES, defined beside
 # _primary_failure (handler/_preflight_outcome.py) and re-exported above. Of
 # those, GATE_RETRIED_CATEGORIES (an unreachable source, a rate limit) block only on the
-# gate's final attempt; see _defers_to_retry.
+# gate's final attempt; gate_action() defers them before it.
 
 # What a hard gate never blocks on, whoever reports it: the gate's policy
 # (application_sdk/preflight/policy.py). SOURCE_UNAVAILABLE left this set in
@@ -903,30 +903,6 @@ _V3_35_FAIL_OPEN_CATEGORIES: frozenset[FailureCategory] = (
 GATE_NEVER_BLOCKING_CATEGORIES: frozenset[FailureCategory] = _policy.NEVER_BLOCKING
 
 
-def gate_decision(
-    kind: _policy.VerdictKind,
-    *,
-    mode: PreflightGateMode,
-    category: FailureCategory | None = None,
-    warmup_mode: PreflightGateMode = PreflightGateMode.SOFT,
-) -> _policy.GateAction:
-    """The :func:`~application_sdk.preflight.policy.gate_action` a gate row records.
-
-    Asked as the final attempt. A row is emitted only once the gate has stopped
-    deferring: the activity raises ``PreflightNoVerdict``, with no row, on an
-    attempt that defers, and the workflow frame decides after every attempt has
-    run. So the answer here is the one the row's run was actually given, and
-    the caller enforces this same object rather than asking twice. Stamped on
-    the row as ``gate_decision`` and ``gate_decision_reason`` by
-    :func:`gate_outcome_row`.
-    """
-    return _policy.gate_action(
-        _policy.GateVerdict(kind, category),
-        _policy.Posture(gate_mode=mode, warmup_mode=warmup_mode),
-        _policy.Attempt(final=True),
-    )
-
-
 def gate_blocks(mode: PreflightGateMode, category: FailureCategory) -> bool:
     """Whether a gate in ``mode`` blocks the run on a failure in ``category``.
 
@@ -934,13 +910,14 @@ def gate_blocks(mode: PreflightGateMode, category: FailureCategory) -> bool:
     and the attributed failure's category must say so. Soft never blocks; hard
     blocks only on :data:`GATE_BLOCKING_CATEGORIES`, and anything else is
     reported as ``would_block`` and the run proceeds. The final attempt's
-    answer from :func:`~application_sdk.preflight.policy.gate_action`; a caller
-    that also emits the row uses :func:`gate_decision`, so the row records the
-    decision it enforced.
+    answer from :func:`~application_sdk.preflight.policy.gate_action`, which
+    the gate activity and the workflow frame both call directly.
     """
     return (
-        gate_decision(
-            _policy.VerdictKind.NOT_READY, mode=mode, category=category
+        _policy.gate_action(
+            _policy.GateVerdict(_policy.VerdictKind.NOT_READY, category),
+            _policy.Posture(gate_mode=mode),
+            _policy.Attempt(final=True),
         ).action
         is _policy.GateActionKind.BLOCK
     )
@@ -1739,8 +1716,8 @@ def _current_attempt() -> int:
 def _is_final_attempt(attempts: int) -> bool:
     """Whether this is the gate activity's last retry attempt.
 
-    Consulted by the storage probes and by :func:`_defers_to_retry`: one flaky
-    probe, or one unreachable moment, must not block a hard-mode run on its
+    Read as the gate activity's :class:`~application_sdk.preflight.policy.Attempt`
+    (:func:`_this_attempt`): one flaky probe, or one unreachable moment, must not block a hard-mode run on its
     first attempt, so either becomes a verdict once the app's attempts are
     exhausted. Every other source fault is a verdict on the attempt it happens.
     Outside an activity context (direct calls, unit tests) the answer is
@@ -1750,47 +1727,10 @@ def _is_final_attempt(attempts: int) -> bool:
     return True if attempt is None else attempt >= max(1, attempts)
 
 
-def _defers_to_retry(
-    mode: PreflightGateMode, category: FailureCategory, attempts: int
-) -> bool:
-    """Whether this attempt hands a would-be block to the next attempt (FND-3774).
-
-    Hard mode only, on a failure in :data:`GATE_RETRIED_CATEGORIES`, on any
-    attempt but the final one. The caller raises the retryable
-    ``PreflightNoVerdict`` marker instead of the block, so a source that was
-    unreachable, or rate-limited, for a moment gets the next attempt to answer
-    READY. Soft mode
-    never defers: it never blocks, so a retry would only cost time. Decided by
-    :func:`~application_sdk.preflight.policy.gate_action`.
-    """
-    return (
-        _policy.gate_action(
-            _policy.GateVerdict(_policy.VerdictKind.NOT_READY, category),
-            _policy.Posture(gate_mode=mode),
-            _policy.Attempt(final=_is_final_attempt(attempts)),
-        ).action
-        is _policy.GateActionKind.DEFER
-    )
-
-
-def _storage_defers_to_retry(
-    mode: PreflightGateMode, category: FailureCategory, attempts: int
-) -> bool:
-    """Whether this attempt hands a failed storage probe to the next attempt.
-
-    Any attempt but the final one, in either posture: one flaky probe must not
-    decide a run. On the final attempt the failure is a verdict like any other,
-    decided by its category. Decided by
-    :func:`~application_sdk.preflight.policy.gate_action`.
-    """
-    return (
-        _policy.gate_action(
-            _policy.GateVerdict(_policy.VerdictKind.STORAGE_FAILED, category),
-            _policy.Posture(gate_mode=mode),
-            _policy.Attempt(final=_is_final_attempt(attempts)),
-        ).action
-        is _policy.GateActionKind.DEFER
-    )
+def _this_attempt(attempts: int) -> _policy.Attempt:
+    """The :class:`~application_sdk.preflight.policy.Attempt` this activity
+    attempt decides as: final once the app's ``attempts`` are spent."""
+    return _policy.Attempt(final=_is_final_attempt(attempts))
 
 
 # A hard gate proceeding on these is the intended outcome, not a gate that can
@@ -2268,10 +2208,11 @@ def build_preflight_gate_activity(
     stays honest ``NOT_READY``, the run proceeds, and the dodged block is emitted
     as ``outcome="would_block"`` so connector-pulse can rank apps whose checks
     would have blocked real runs. Hard is the per-app opt-in: it raises and
-    aborts the run, but only on a failure in :data:`GATE_BLOCKING_CATEGORIES`
-    (see :func:`gate_blocks`), and on :data:`GATE_RETRIED_CATEGORIES` only on
-    the final attempt (see :func:`_defers_to_retry`); anything else is a
-    ``would_block`` row there too. The handler is never consulted about posture — verdict and
+    aborts the run, but only on a failure in :data:`GATE_BLOCKING_CATEGORIES`,
+    and on :data:`GATE_RETRIED_CATEGORIES` only on the final attempt; anything
+    else is a ``would_block`` row there too. Every one of those decisions is
+    :func:`~application_sdk.preflight.policy.gate_action`'s, asked once per
+    verdict with this attempt. The handler is never consulted about posture — verdict and
     enforcement are deliberately separate concerns.
 
     ``budget_seconds`` is the handler's check budget, already clamped by
@@ -2313,6 +2254,25 @@ def build_preflight_gate_activity(
     # Entrypoints this activity has warned can never block a hard gate; see
     # _warn_hard_gate_proceeds. Per build, so per app on the worker.
     warned_hard_proceeds: set[str] = set()
+
+    # The posture gate_action() reads, built once. Every decision this activity
+    # makes about the run is gate_action(verdict, posture, this attempt): the
+    # activity classifies what it found into a GateVerdict and acts on the
+    # answer, and holds no policy of its own (FND-4102).
+    posture = _policy.Posture(gate_mode=mode)
+
+    def _decide(
+        kind: _policy.VerdictKind, category: FailureCategory | None = None
+    ) -> _policy.GateAction:
+        """:func:`~application_sdk.preflight.policy.gate_action` for this attempt.
+
+        Asked once per verdict: the same answer says whether the attempt
+        defers, and, when it does not, is the decision the row records and the
+        activity enforces.
+        """
+        return _policy.gate_action(
+            _policy.GateVerdict(kind, category), posture, _this_attempt(attempts)
+        )
 
     @activity.defn(name=preflight_gate_activity_name(app_name))
     async def preflight_gate(input: PreflightGateInput) -> PreflightOutput:
@@ -2438,7 +2398,7 @@ def build_preflight_gate_activity(
         def _no_verdict(exc: BaseException) -> PreflightOutput:
             """Apply gate mode to a source we could not verify, on any attempt.
 
-            Raises the deliberate block when :func:`gate_blocks` says so, else
+            Raises the deliberate block when :func:`_decide` says so, else
             returns the honest ``NOT_READY``. Everything that escapes the handler lands
             here: a typed leaf is the handler's statement about the source, and
             an untyped crash is an app fault — neither is the gate's plumbing,
@@ -2457,7 +2417,7 @@ def build_preflight_gate_activity(
                     leaf.code,
                     unverifiable,
                     PreflightClassification.DEPRECATED_FAIL_OPEN,
-                    gate_decision(_policy.VerdictKind.DEPRECATED_FAIL_OPEN, mode=mode),
+                    _decide(_policy.VerdictKind.DEPRECATED_FAIL_OPEN),
                     audience=leaf.audience.value,
                     # The rendered verdict's primary, not leaf.to_failure_details():
                     # a leaf whose evidence cannot be serialised raises there, and
@@ -2469,17 +2429,15 @@ def build_preflight_gate_activity(
                 )
                 return unverifiable
             block_error = _build_block_error(unverifiable, app_name, _current_attempt())
-            if _defers_to_retry(mode, block_error.details[0].category, attempts):
+            decision = _decide(
+                _policy.VerdictKind.NOT_READY, block_error.details[0].category
+            )
+            if decision.action is _policy.GateActionKind.DEFER:
                 # No row: the retried attempt emits the one that counts, the
                 # same as the storage-probe deferral.
                 raise _build_no_verdict_error(
                     unverifiable, app_name, _current_attempt()
                 )
-            decision = gate_decision(
-                _policy.VerdictKind.NOT_READY,
-                mode=mode,
-                category=block_error.details[0].category,
-            )
             blocks = decision.action is _policy.GateActionKind.BLOCK
             _emit_outcome(
                 _outcome.PreflightRowOutcome.BLOCKED
@@ -2577,7 +2535,7 @@ def build_preflight_gate_activity(
                 block_error.details[0].code,
                 verdict,
                 PreflightClassification.VERDICT,
-                gate_decision(_policy.VerdictKind.DUPLICATE_WORKFLOW, mode=mode),
+                _decide(_policy.VerdictKind.DUPLICATE_WORKFLOW),
                 primary=block_error.details[0],
                 audience=block_error.details[0].audience.value,
                 exc_info=block_error,
@@ -2634,9 +2592,7 @@ def build_preflight_gate_activity(
                     block_error.details[0].code,
                     unidentifiable,
                     PreflightClassification.VERDICT,
-                    gate_decision(
-                        _policy.VerdictKind.UNIDENTIFIABLE_CONNECTION, mode=mode
-                    ),
+                    _decide(_policy.VerdictKind.UNIDENTIFIABLE_CONNECTION),
                     primary=block_error.details[0],
                     audience=block_error.details[0].audience.value,
                     exc_info=block_error,
@@ -2791,19 +2747,15 @@ def build_preflight_gate_activity(
             # for the fail-open/verdict taxonomy note.
             # Once per run: the first check dispatch (every tier, or PREFLIGHT)
             # probes storage; the WARMUP one does not.
-            if (
+            # A failed probe downgrades the verdict to NOT_READY and is decided
+            # as STORAGE_FAILED: gate_action() defers it on any attempt but the
+            # final one, in either posture (one flaky probe must not block a
+            # run), and then decides it by its category like any verdict.
+            storage_failed = (
                 verify_storage
                 and row_tier is not CheckTier.WARMUP
                 and await _append_storage_checks(result, budget, started)
-            ):
-                # A failed probe only becomes a verdict once the app's retry
-                # attempts are exhausted — one flaky probe must not block a
-                # hard-mode run on its first attempt. Same deferral the handler
-                # no-verdict path uses; the retried attempt re-runs everything.
-                if _storage_defers_to_retry(
-                    mode, _outcome._primary_failure(result, app_name).category, attempts
-                ):
-                    raise _build_no_verdict_error(result, app_name, _current_attempt())
+            )
             # The outcome event is the gate's queryable row (connector-pulse builds the
             # dashboard from it). The activity holds the verdict, so it emits the
             # proceeded/blocked rows and the deprecated fail-open no_verdict; the
@@ -2815,19 +2767,21 @@ def build_preflight_gate_activity(
             # carries gate_attempt (GATE_ATTEMPTS_KEY below); the old
             # (workflow_run_id, outcome) key kept both rows of an orphaned
             # attempt-1 + attempt-2 pair, which is CONNECT-1170 gap 1.
-            if result.status is PreflightStatus.NOT_READY:
+            if storage_failed or result.status is PreflightStatus.NOT_READY:
                 block_error = _build_block_error(result, app_name, _current_attempt())
-                if _defers_to_retry(mode, block_error.details[0].category, attempts):
-                    # An unreachable source blocks only once the retry has had
-                    # its turn; no row here, the retried attempt emits it.
-                    raise _build_no_verdict_error(result, app_name, _current_attempt())
                 # Decided on details[0], the failure the row's reason names, so
                 # the row and the decision cannot point at different checks.
-                decision = gate_decision(
-                    _policy.VerdictKind.NOT_READY,
-                    mode=mode,
-                    category=block_error.details[0].category,
+                decision = _decide(
+                    _policy.VerdictKind.STORAGE_FAILED
+                    if storage_failed
+                    else _policy.VerdictKind.NOT_READY,
+                    block_error.details[0].category,
                 )
+                if decision.action is _policy.GateActionKind.DEFER:
+                    # An unreachable source, or a failed storage probe, is
+                    # decided only once the retry has had its turn; no row here,
+                    # the retried attempt emits it and re-runs everything.
+                    raise _build_no_verdict_error(result, app_name, _current_attempt())
                 blocks = decision.action is _policy.GateActionKind.BLOCK
                 _emit_outcome(
                     _outcome.PreflightRowOutcome.BLOCKED
@@ -2847,7 +2801,7 @@ def build_preflight_gate_activity(
                 # stays honest NOT_READY; the gate just does not enforce it. The
                 # would_block row above is the loud record; a hard gate also
                 # warns once per entrypoint that this check can never block.
-                if mode.enforces:
+                if decision.reason is _policy.GateReason.NON_BLOCKING_CATEGORY:
                     _warn_hard_gate_proceeds(
                         warned_hard_proceeds,
                         app_name,
@@ -2862,7 +2816,7 @@ def build_preflight_gate_activity(
                 proceeded.code if proceeded is not None else result.status.value,
                 result,
                 PreflightClassification.VERDICT,
-                gate_decision(_policy.VerdictKind.READY, mode=mode),
+                _decide(_policy.VerdictKind.READY),
                 primary=proceeded,
             )
             return result
