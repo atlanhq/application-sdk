@@ -6,6 +6,12 @@ Release notes are generated from [conventional commit](https://www.conventionalc
 messages. Every merge to `main` that touches `contract-toolkit/` files auto-creates or
 updates a release PR — see `.github/workflows/contract-toolkit-release.yml`.
 
+## [1.0.0] - 2026-12-09
+
+### Breaking changes
+
+- remove the legacy modules and emitEntrypoints [FND-5564] (#5460) ([40435af](https://github.com/atlanhq/application-sdk/commit/40435af))
+
 ## [0.41.0] - 2026-12-08
 
 ### Features
