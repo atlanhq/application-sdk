@@ -250,7 +250,7 @@ wheels = [
 
 [[package]]
 name = "atlan-application-sdk"
-version = "3.63.1"
+version = "3.64.0"
 source = { editable = "." }
 default-groups = ["dev", "test"]
 dependencies = [
@@ -479,7 +479,7 @@ test = [
 
 [[package]]
 name = "atlan-application-sdk-api"
-version = "3.63.1"
+version = "3.64.0"
 source = { editable = "packages/api" }
 dependencies = [
     { name = "certifi" },
