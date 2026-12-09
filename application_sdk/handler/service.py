@@ -50,6 +50,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel as PydanticBaseModel
 
 from application_sdk import _deprecation
+from application_sdk._env import dev_local_vault_enabled as _dev_local_vault_enabled
 from application_sdk._runtime.offload import (  # noqa: F401 — re-exported (served here before object_routes)
     run_in_thread,
 )
@@ -173,7 +174,7 @@ from application_sdk.handler.request_contract import ModelT  # noqa: E402,F401
 from application_sdk.handler.request_contract import (  # noqa: E402,F401 — re-exported
     RequestContractError as _RequestContractError,
 )
-from application_sdk.handler.request_contract import (  # noqa: E402,F401 — re-exported
+from application_sdk.handler.request_contract import (  # noqa: E402 — re-exported
     read_json_object as _read_json_object,
 )
 from application_sdk.handler.request_contract import (  # noqa: E402,F401 — re-exported
@@ -1173,13 +1174,28 @@ def _worker_metadata_source(
     )
 
 
+def _local_vault_route_enabled() -> bool:
+    """Whether to serve the dev-only local-vault route on this worker.
+
+    Both an explicit opt-in (``ATLAN_ENABLE_DEV_LOCAL_VAULT``, set by
+    ``run_dev_combined``) and a local deployment name. The deployment name
+    alone is not enough: it defaults to ``"local"`` when
+    ``ATLAN_DEPLOYMENT_NAME`` is unset or empty, which a deployed worker can be.
+    """
+    return _dev_local_vault_enabled() and DEPLOYMENT_NAME == LOCAL_ENVIRONMENT
+
+
 def _register_local_vault_route(app: FastAPI, state: _HandlerServiceState) -> None:
-    """The dev-only ``/workflows/v1/dev/local-vault`` credential provisioning route."""
+    """The dev-only ``/workflows/v1/dev/local-vault`` credential provisioning route.
+
+    Registered only when :func:`_local_vault_route_enabled`; elsewhere the
+    path answers 404.
+    """
 
     @app.post("/workflows/v1/dev/local-vault")
     async def provision_local_vault(request: Request) -> JSONResponse:
         """Provision credentials for local development (auto-generates GUID)."""
-        body: dict[str, Any] = await request.json()
+        body = await _read_json_object(request)
         guid = uuid4().hex
         return await _provision_local_vault(state.storage, guid, body)
 
@@ -1236,7 +1252,8 @@ def _register_worker_routes(
             normalize=normalize,
         ),
     )
-    _register_local_vault_route(app, state)
+    if _local_vault_route_enabled():
+        _register_local_vault_route(app, state)
 
 
 # ---------------------------------------------------------------------------

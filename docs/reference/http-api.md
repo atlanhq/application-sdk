@@ -430,6 +430,8 @@ Returns a Dapr `DROP` status, instructing the sidecar to drop the event without 
 
 Provision credentials into the local in-memory vault for local development. Used by `run_dev_combined()`.
 
+Served only when the app server runs with `ATLAN_ENABLE_DEV_LOCAL_VAULT=true` and a `local` deployment name (`ATLAN_DEPLOYMENT_NAME` unset, empty or `local`). `run_dev_combined()` sets the flag; on any other server the path answers 404. A body that is not a JSON object answers 422.
+
 **Request body:** Raw credential dict (same fields as the `credentials` array, but as a flat dict).
 
 **Response:**
@@ -441,7 +443,7 @@ Provision credentials into the local in-memory vault for local development. Used
 }
 ```
 
-This endpoint requires `ATLAN_DEPLOYMENT_NAME=local` — requests with any other deployment name receive HTTP 403. It should never be exposed in production.
+Never set `ATLAN_ENABLE_DEV_LOCAL_VAULT` on a deployed worker: the route writes plaintext secrets to the working directory, and no SDK route has its own auth.
 
 ---
 
