@@ -67,10 +67,12 @@ and step logs).
 from __future__ import annotations
 
 import argparse
+import http.client
 import json
 import os
 import re
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -83,6 +85,71 @@ class DataforgeSourceError(RuntimeError):
     """The requested source cannot be resolved into usable credentials."""
 
 
+# ── Transient-failure retry (shared with dataforge_source_lifecycle) ─────────
+#
+# One failed connection must not fail the job. DataForge's API sits behind an
+# ingress that stalls or drops connections while it restarts or is overloaded;
+# the API behind it stays healthy, so the same call is answered in milliseconds
+# a few seconds later, usually by another ingress pod (every attempt is a new
+# connection). A network-level failure, or a 502/503/504 from the ingress
+# itself, is therefore retried. Any other HTTP status is the API's real answer
+# and is never retried.
+RETRY_ATTEMPTS = 3
+RETRY_BACKOFF_SECONDS = (2, 5)
+RETRYABLE_HTTP_STATUS = frozenset({502, 503, 504})
+REQUEST_TIMEOUT_SECONDS = 30
+
+
+def _read_retrying(
+    req: urllib.request.Request,
+    what: str,
+    *,
+    timeout: int = REQUEST_TIMEOUT_SECONDS,
+    retry_until: float | None = None,
+) -> bytes:
+    """Send ``req`` and return the response body, retrying a transient failure.
+
+    The last failure is re-raised unchanged, so each caller's own ``except``
+    clauses turn it into the same named error as a single attempt did.
+
+    ``what`` names the call in the retry notice. The notice carries the failure
+    type only, never the response or socket state, and goes to stderr: stdout is
+    the fetch's JSON output.
+
+    ``retry_until`` (``time.monotonic()`` seconds) is for a caller with its own
+    deadline: no retry starts unless it could finish by then.
+    """
+    for attempt in range(1, RETRY_ATTEMPTS + 1):
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                return resp.read()
+        except (OSError, http.client.HTTPException) as exc:
+            # HTTPError is an OSError too: a status is transient only when it is
+            # the ingress's own. HTTPException covers a connection that died
+            # mid-response (IncompleteRead), which is not an OSError.
+            status = exc.code if isinstance(exc, urllib.error.HTTPError) else None
+            if status is not None and status not in RETRYABLE_HTTP_STATUS:
+                raise
+            if attempt == RETRY_ATTEMPTS:
+                raise
+            delay = RETRY_BACKOFF_SECONDS[attempt - 1]
+            if (
+                retry_until is not None
+                and time.monotonic() + delay + timeout > retry_until
+            ):
+                raise
+            if isinstance(exc, urllib.error.HTTPError):
+                exc.close()
+            failure = f"HTTP {status}" if status is not None else type(exc).__name__
+        print(
+            f"{what} failed ({failure}); retrying in {delay}s "
+            f"(attempt {attempt + 1} of {RETRY_ATTEMPTS}).",
+            file=sys.stderr,
+        )
+        time.sleep(delay)
+    raise AssertionError("unreachable: the last attempt returns or raises")
+
+
 # ── HTTP (kept trivially monkeypatchable for tests) ──────────────────────────
 
 
@@ -91,8 +158,9 @@ def _request(method: str, url: str, api_key: str) -> dict:
         url, method=method, headers={"Authorization": f"Bearer {api_key}"}
     )
     try:
-        with urllib.request.urlopen(req, timeout=30) as resp:
-            return json.load(resp)
+        return json.loads(
+            _read_retrying(req, f"dataforge {method} {url.split('?')[0]}")
+        )
     except urllib.error.HTTPError as exc:
         # Do NOT echo the response body: nothing upstream enforces that a
         # dataforge error payload can never embed a credential value, and this
@@ -240,8 +308,8 @@ def _exchange_for_service_token(
             headers={"Content-Type": "application/x-www-form-urlencoded"},
         )
         try:
-            with urllib.request.urlopen(req, timeout=30) as resp:
-                return json.load(resp)["access_token"]
+            body_json = json.loads(_read_retrying(req, "dataforge token exchange"))
+            return body_json["access_token"]
         except urllib.error.HTTPError as exc:
             last_exc = exc
             # 404 = this host doesn't route /oauth (ingress, not the grant

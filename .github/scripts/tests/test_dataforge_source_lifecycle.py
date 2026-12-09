@@ -19,6 +19,10 @@ from __future__ import annotations
 
 import base64
 import json
+import time
+import urllib.error
+import urllib.request
+from email.message import Message
 from pathlib import Path
 
 import pytest
@@ -39,6 +43,7 @@ from dataforge_source_lifecycle import (  # noqa: E402
     slug,
     wake,
 )
+from fetch_dataforge_source import RETRY_ATTEMPTS  # noqa: E402
 
 REPO = "atlanhq/atlan-documentdb-app"
 RID = "cratedb-ci-instance-uuid"
@@ -129,7 +134,9 @@ def df(monkeypatch: pytest.MonkeyPatch):
     monkeypatch.setattr(
         dfl,
         "read_resource",
-        lambda b, t, r: dfl.ResourceState(_status(b, t, r), state["expected_wake"]),
+        lambda b, t, r, **_k: dfl.ResourceState(
+            _status(b, t, r), state["expected_wake"]
+        ),
     )
     monkeypatch.setattr(
         dfl,
@@ -663,6 +670,111 @@ def test_read_resource_parses_expected_wake(monkeypatch: pytest.MonkeyPatch):
     assert dfl.read_resource(BASE, "t", RID) == dfl.ResourceState("PROVISIONED", 0)
     assert dfl.read_resource(BASE, "t", RID).expected_wake_seconds == 0
     assert dfl.read_resource(BASE, "t", RID).expected_wake_seconds == 0
+
+
+# --- transient failures (a dropped connection must not fail the job) -------
+
+
+class _Body:
+    """Minimal urlopen context manager returning fixed bytes."""
+
+    def __init__(self, raw: bytes):
+        self._raw = raw
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def read(self):
+        return self._raw
+
+
+def _urlopen_playing(monkeypatch: pytest.MonkeyPatch, outcomes: list) -> list[str]:
+    """Stub urlopen to play *outcomes* (bytes or exceptions) in order, repeating
+    the last one; returns the list the requested methods are recorded in."""
+    methods: list[str] = []
+
+    def fake_urlopen(req: urllib.request.Request, timeout: int = 0):
+        methods.append(req.get_method())
+        outcome = outcomes[min(len(methods), len(outcomes)) - 1]
+        if isinstance(outcome, Exception):
+            raise outcome
+        return _Body(outcome)
+
+    monkeypatch.setattr(urllib.request, "urlopen", fake_urlopen)
+    return methods
+
+
+def test_state_read_survives_a_dropped_connection(monkeypatch: pytest.MonkeyPatch):
+    """The 2026-12-09 failure: one poll read timed out at the ingress while the
+    API was healthy, and the wake job failed on it. The next attempt answers."""
+    methods = _urlopen_playing(
+        monkeypatch,
+        [urllib.error.URLError("timed out"), b'{"status": "RESUMING"}'],
+    )
+    assert dfl.read_resource(BASE, "t", RID).status == "RESUMING"
+    assert methods == ["GET", "GET"]
+
+
+@pytest.mark.parametrize("call", [dfl.resume_resource, dfl.pause_resource])
+def test_resume_and_pause_retry_a_transient_failure(
+    monkeypatch: pytest.MonkeyPatch, call
+):
+    """DataForge's pause and resume are idempotent, so the POST is retried too."""
+    methods = _urlopen_playing(
+        monkeypatch, [ConnectionResetError("reset by peer"), b"{}"]
+    )
+    call(BASE, "t", RID)
+    assert methods == ["POST", "POST"]
+
+
+def test_unreachable_api_fails_named_after_the_last_attempt(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    methods = _urlopen_playing(monkeypatch, [urllib.error.URLError("timed out")])
+    with pytest.raises(DataforgeLifecycleError, match="URLError — is the VPN up"):
+        dfl.read_resource(BASE, "t", RID)
+    assert len(methods) == RETRY_ATTEMPTS
+
+
+def test_a_real_answer_from_the_api_is_not_retried(monkeypatch: pytest.MonkeyPatch):
+    """A 4xx is DataForge's answer (not paused, forbidden, unknown id): retrying
+    it would only delay the named error."""
+    rejection = urllib.error.HTTPError(BASE, 409, "conflict", Message(), None)
+    methods = _urlopen_playing(monkeypatch, [rejection])
+    with pytest.raises(DataforgeLifecycleError, match="HTTP 409"):
+        dfl.resume_resource(BASE, "t", RID)
+    assert methods == ["POST"]
+
+
+def test_poll_read_is_not_retried_past_the_readiness_deadline(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A retry that cannot finish inside the wait would run the wake into the
+    runner's kill instead of its own named error."""
+    methods = _urlopen_playing(monkeypatch, [urllib.error.URLError("timed out")])
+    with pytest.raises(DataforgeLifecycleError, match="URLError"):
+        dfl.read_resource(BASE, "t", RID, retry_until=time.monotonic() + 10)
+    assert methods == ["GET"]
+
+
+def test_wake_bounds_poll_retries_by_its_own_deadline(
+    http: FakeHTTP, df, monkeypatch: pytest.MonkeyPatch
+):
+    _stub_holder_create(http)
+    seen: list[float | None] = []
+
+    def _read(base, token, rid, *, retry_until=None):
+        seen.append(retry_until)
+        return dfl.ResourceState("PROVISIONED")
+
+    monkeypatch.setattr(dfl, "read_resource", _read)
+    before = time.monotonic()
+    wake(BASE, RID, REPO, 7, 1, ready_timeout_seconds=600, poll_seconds=15)
+    assert len(seen) == 1 and seen[0] is not None
+    assert before + 600 <= seen[0] <= time.monotonic() + 600
 
 
 # --- main ------------------------------------------------------------------

@@ -72,10 +72,12 @@ from _gh_refs import (  # noqa: E402
     write_blob,
 )
 from fetch_dataforge_source import (  # noqa: E402
+    REQUEST_TIMEOUT_SECONDS,
     DataforgeSourceError,
     _error_class,
     _exchange_for_service_token,
     _github_oidc_token,
+    _read_retrying,
 )
 
 DEFAULT_BASE_URL = "https://api.dataforge.atlan.dev"
@@ -131,8 +133,21 @@ class DataforgeLifecycleError(RuntimeError):
 # ── DataForge resource HTTP (urllib; the seam tests monkeypatch) ─────────────
 
 
-def _df_request(method: str, url: str, token: str, *, timeout: int = 30) -> dict:
+def _df_request(
+    method: str,
+    url: str,
+    token: str,
+    *,
+    timeout: int = REQUEST_TIMEOUT_SECONDS,
+    retry_until: float | None = None,
+) -> dict:
     """One DataForge API call. Returns the parsed JSON body (``{}`` if empty).
+
+    A transient failure is retried (``_read_retrying``, shared with the fetch).
+    That is safe for the two POSTs as well: DataForge answers a repeated pause
+    (already PAUSING/PAUSED) or resume (already RESUMING/PROVISIONED) with the
+    current state, so a retry after a lost response does not start a second
+    workflow or fail.
 
     Error bodies are never echoed — only the status plus an allowlisted class
     (shared ``_error_class``/allowlist from fetch_dataforge_source).
@@ -141,9 +156,13 @@ def _df_request(method: str, url: str, token: str, *, timeout: int = 30) -> dict
         url, method=method, headers={"Authorization": f"Bearer {token}"}
     )
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
-            raw = resp.read().decode("utf-8", "replace")
-            return json.loads(raw) if raw.strip() else {}
+        raw = _read_retrying(
+            req,
+            f"dataforge {method} {url.split('?', 1)[0]}",
+            timeout=timeout,
+            retry_until=retry_until,
+        ).decode("utf-8", "replace")
+        return json.loads(raw) if raw.strip() else {}
     except urllib.error.HTTPError as exc:
         raise DataforgeLifecycleError(
             f"dataforge {method} {url.split('?', 1)[0]} failed: "
@@ -164,10 +183,19 @@ class ResourceState(NamedTuple):
     expected_wake_seconds: int = 0
 
 
-def read_resource(base_url: str, token: str, resource_id: str) -> ResourceState:
-    """GET /api/v1/resources/{id} -> status + expected wake time (resource:read)."""
+def read_resource(
+    base_url: str,
+    token: str,
+    resource_id: str,
+    *,
+    retry_until: float | None = None,
+) -> ResourceState:
+    """GET /api/v1/resources/{id} -> status + expected wake time (resource:read).
+
+    ``retry_until`` bounds the retries of a failed read (see ``_read_retrying``).
+    """
     url = f"{base_url}/api/v1/resources/{urllib.parse.quote(resource_id)}"
-    doc = _df_request("GET", url, token)
+    doc = _df_request("GET", url, token, retry_until=retry_until)
     status = doc.get("status") if isinstance(doc, dict) else None
     if not status:
         raise DataforgeLifecycleError(
@@ -307,7 +335,9 @@ def wake(
 
     ``job_deadline_epoch`` (wall-clock epoch seconds) is when the runner kills
     the job; the readiness wait never runs past it (less a reserve), so a slow
-    source fails with the named timeout error rather than a runner kill.
+    source fails with the named timeout error rather than a runner kill. For the
+    same reason a failed poll read is retried only while the retry can finish
+    inside the wait: at the deadline it is one attempt, as it always was.
     """
     create_holder(repo, resource_id, run_id, attempt)
     token = service_token(base_url)
@@ -326,7 +356,9 @@ def wake(
     resumed = False
     status = ""
     while True:
-        status, expected_wake = read_resource(base_url, token, resource_id)
+        status, expected_wake = read_resource(
+            base_url, token, resource_id, retry_until=started + timeout
+        )
         widened = bounded(ready_deadline_seconds(ready_timeout_seconds, expected_wake))
         if widened > timeout:
             print(

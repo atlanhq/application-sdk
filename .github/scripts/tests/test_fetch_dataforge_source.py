@@ -11,8 +11,12 @@ exporter).
 
 from __future__ import annotations
 
+import http.client
 import json
 import re
+import time
+import urllib.error
+import urllib.request
 from pathlib import Path
 
 import pytest
@@ -593,6 +597,111 @@ def test_exchange_unexpected_response_shape_raises(monkeypatch):
     _exchange_stub(monkeypatch, [{"token_type": "bearer"}])
     with pytest.raises(fds.DataforgeSourceError, match="token exchange failed"):
         fds._exchange_for_service_token("https://api.dataforge.atlan.dev", "oidc")
+
+
+# ── Transient failures (a dropped connection must not fail the job) ────────────
+
+_API = "https://api.dataforge.atlan.dev"
+_TOKEN_URL = f"{_API}/oauth/token"
+
+
+@pytest.mark.parametrize(
+    "failure",
+    [
+        urllib.error.URLError("timed out"),
+        TimeoutError("read timed out"),
+        ConnectionResetError("reset by peer"),
+        http.client.IncompleteRead(b""),
+        _http_error(502, b"<html>bad gateway</html>"),
+        _http_error(503, b""),
+        _http_error(504, b""),
+    ],
+    ids=lambda f: f"{type(f).__name__}{getattr(f, 'code', '')}",
+)
+def test_exchange_retries_a_transient_failure(
+    monkeypatch: pytest.MonkeyPatch,
+    capsys: pytest.CaptureFixture[str],
+    failure: Exception,
+):
+    """The ingress stalled or dropped one connection while the API was healthy:
+    the same host answers the next attempt, with no fall-back to the app host."""
+    urls = _exchange_stub(monkeypatch, [failure, {"access_token": "svc"}])
+    assert fds._exchange_for_service_token(_API, "oidc") == "svc"
+    assert urls == [_TOKEN_URL, _TOKEN_URL]
+    err = capsys.readouterr().err
+    assert "dataforge token exchange failed" in err
+    assert "attempt 2 of 3" in err
+
+
+def test_exchange_gives_up_after_the_last_attempt(monkeypatch):
+    """An API that stays unreachable still fails with the same named error."""
+    urls = _exchange_stub(
+        monkeypatch, [urllib.error.URLError("timed out")] * fds.RETRY_ATTEMPTS
+    )
+    with pytest.raises(fds.DataforgeSourceError, match="URLError — is the VPN up"):
+        fds._exchange_for_service_token(_API, "oidc")
+    assert urls == [_TOKEN_URL] * fds.RETRY_ATTEMPTS
+
+
+def test_exchange_gateway_error_that_persists_names_its_status(monkeypatch):
+    urls = _exchange_stub(monkeypatch, [_http_error(503, b"")] * fds.RETRY_ATTEMPTS)
+    with pytest.raises(fds.DataforgeSourceError, match="HTTP 503"):
+        fds._exchange_for_service_token(_API, "oidc")
+    assert urls == [_TOKEN_URL] * fds.RETRY_ATTEMPTS
+
+
+def test_main_survives_a_dropped_connection_on_each_dataforge_call(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    """End to end: the token exchange and the credentials GET each lose their
+    first connection, and the fetch still resolves. The retry notices go to
+    stderr only, so stdout is still exactly the JSON env map the caller parses."""
+    monkeypatch.setattr(fds, "_github_oidc_token", lambda audience="dataforge": "jwt")
+    dropped = urllib.error.URLError("timed out")
+    urls = _exchange_stub(
+        monkeypatch,
+        [
+            dropped,
+            {"access_token": "svc"},
+            dropped,
+            {"fields": {"host": "h"}, "resolved_id": "res-1"},
+        ],
+    )
+    assert fds.main(["--datasource", "postgres", "--resource-id", "res-1"]) == 0
+    captured = capsys.readouterr()
+    assert json.loads(captured.out)["E2E_POSTGRES_HOST"] == "h"
+    assert captured.err.count("retrying in") == 2
+    assert len(urls) == 4
+
+
+def test_retry_notice_never_carries_the_response_body(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+):
+    """Same rule as the error path: nothing from a response reaches the log."""
+    secret = "hunter2-do-not-log"
+    _exchange_stub(
+        monkeypatch,
+        [_http_error(502, f'{{"error": "{secret}"}}'.encode()), {"access_token": "t"}],
+    )
+    fds._exchange_for_service_token(_API, "oidc")
+    assert secret not in capsys.readouterr().err
+
+
+def test_no_retry_starts_that_cannot_finish_by_the_callers_deadline(monkeypatch):
+    urls = _exchange_stub(monkeypatch, [urllib.error.URLError("timed out")] * 3)
+    req = urllib.request.Request(_TOKEN_URL)
+    with pytest.raises(urllib.error.URLError):
+        fds._read_retrying(req, "probe", retry_until=time.monotonic() + 10)
+    assert len(urls) == 1
+
+
+def test_backoff_waits_between_attempts(monkeypatch: pytest.MonkeyPatch):
+    waits: list[float] = []
+    monkeypatch.setattr(time, "sleep", waits.append)
+    _exchange_stub(monkeypatch, [urllib.error.URLError("timed out")] * 3)
+    with pytest.raises(urllib.error.URLError):
+        fds._read_retrying(urllib.request.Request(_TOKEN_URL), "probe")
+    assert waits == list(fds.RETRY_BACKOFF_SECONDS)
 
 
 # ── Endpoint response-shape validation ─────────────────────────────────────────
