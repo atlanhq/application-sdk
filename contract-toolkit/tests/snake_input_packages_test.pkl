@@ -34,6 +34,13 @@ local function clashingBundle(a: String, b: String) = (namesBundle) {
   }
 }
 
+local noInputBundle = (namesBundle) {
+  emitSnakeCaseInputPackages = true
+  entrypoints = new Listing {
+    new App.Entrypoint { name = "usage-stats"; contract = (minimalApp) { uiConfig = null; hasCredentialConfig = false } }
+  }
+}
+
 local function keysUnder(m: Module, prefix: String): List<String> =
   m.output.files.keys.toList().filter((k) -> k.startsWith(prefix)).sort()
 
@@ -92,6 +99,11 @@ facts {
 
   ["A UI-less system entrypoint keeps its one snake_case dir"] {
     render(snakeOnSystemBundle) == render(systemBundleApp)
+  }
+
+  ["An entrypoint whose contract renders no _input.py gets no package"] {
+    !render(noInputBundle).containsKey("app/generated/usage-stats/_input.py")
+    !render(noInputBundle).keys.any((k) -> k.startsWith("app/generated/usage_stats/"))
   }
 
   ["Refused on a single-entrypoint app"] {

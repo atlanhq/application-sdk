@@ -5812,6 +5812,8 @@ local function emitsSnakeInputPackage(ep: Entrypoint): Boolean =
     && ep.contract != null
     && ep.name.contains("-")
     && !isUiLessSystemEntrypoint(ep)
+    // No `_input.py`, no package: the kebab dir then keeps its `__init__.py` too.
+    && ep.contract!!.output.files.keys.any((k) -> normalizeContractFileName(k) == "_input.py")
 
 local _snakeCaseInputPackagesCheck: Any =
   if (!emitSnakeCaseInputPackages) null
