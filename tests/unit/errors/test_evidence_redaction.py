@@ -13,8 +13,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+import pydantic.networks
 import pytest
-from pydantic import BaseModel
+from pydantic import AnyUrl, BaseModel, PostgresDsn, TypeAdapter
 
 from application_sdk.errors.base import redact_wire_value
 from application_sdk.errors.categories import FailureCategory
@@ -75,6 +76,58 @@ def test_a_nested_pydantic_model_or_dataclass_is_redacted() -> None:
     assert evidence["conn"] == {"host": "db", "password": "***"}
     assert evidence["creds"] == {"api_key": "***", "dsn": "UID=sa;PWD=***"}
     assert evidence["attempts"] == [{"host": "replica", "password": "***"}]
+
+
+class _UrlConn(BaseModel):
+    endpoint: AnyUrl
+    dsn: PostgresDsn
+
+
+@dataclass
+class _UrlCreds:
+    endpoint: AnyUrl
+
+
+@dataclass(kw_only=True)
+class _UrlEvidenceError(AuthError):
+    conn: _UrlConn | None = None
+    creds: _UrlCreds | None = None
+    endpoint_url: AnyUrl | None = None
+
+
+def test_credential_bearing_url_objects_are_redacted() -> None:
+    # A pydantic URL is not a ``str``, but pydantic serialises it as its full
+    # string, userinfo included: inside a model, a dataclass, or bare.
+    url = TypeAdapter(AnyUrl).validate_python(f"https://svc:{_PW}@db/x")
+    err = _UrlEvidenceError(
+        message="cannot reach the source",
+        conn=_UrlConn(endpoint=url, dsn=f"postgres://svc:{_PW}@h1,h2/db"),
+        creds=_UrlCreds(endpoint=url),
+        endpoint_url=url,
+    )
+
+    details = err.to_failure_details()
+
+    assert _PW not in details.model_dump_json()
+    assert details.evidence["endpoint_url"] == "https://***@db/x"
+    assert details.evidence["creds"] == {"endpoint": "https://***@db/x"}
+    assert details.evidence["conn"]["endpoint"] == "https://***@db/x"
+
+
+@pytest.mark.parametrize(
+    "url_type",
+    [
+        getattr(pydantic.networks, name)
+        for name in pydantic.networks.__all__
+        if name.endswith(("Url", "Dsn"))
+    ],
+)
+def test_every_pydantic_url_type_is_recognised(url_type: type) -> None:
+    # Guards the hand-named multi-host DSNs in ``_URL_TYPES`` against a new
+    # pydantic URL type that shares neither ``AnyUrl`` nor a named class.
+    from application_sdk.errors.base import _URL_TYPES
+
+    assert issubclass(url_type, _URL_TYPES)
 
 
 def test_a_hand_built_envelope_is_redacted_too() -> None:

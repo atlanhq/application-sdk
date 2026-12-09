@@ -8,7 +8,7 @@ import traceback
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, ClassVar, cast
 
-from pydantic import BaseModel
+from pydantic import AnyUrl, BaseModel, MongoDsn, NatsDsn, PostgresDsn
 
 from application_sdk import _deprecation
 from application_sdk.errors._legacy_codes import ErrorCode, legacy_code_for
@@ -471,6 +471,10 @@ def redact_wire_value(value: Any, seen: set[int] | None = None, depth: int = 0) 
     """
     if isinstance(value, str):
         return redact_secrets(value)
+    if isinstance(value, _URL_TYPES):
+        # pydantic writes a URL object out as its string, userinfo included,
+        # so it is redacted as one.
+        return redact_secrets(str(value))
     if isinstance(value, dict):
         if seen is None:
             seen = set()
@@ -539,17 +543,27 @@ def redact_wire_value(value: Any, seen: set[int] | None = None, depth: int = 0) 
     return value
 
 
+#: pydantic's URL types. Not ``str`` subclasses, so the string redaction would
+#: pass them through, yet pydantic serialises each one as its full URL string,
+#: password included. ``AnyUrl`` is the base of every single-host URL and DSN
+#: type; the multi-host DSNs share only a private base, so they are named.
+_URL_TYPES: tuple[type, ...] = (AnyUrl, PostgresDsn, MongoDsn, NatsDsn)
+
+
 def _as_wire_mapping(value: object) -> dict[str, Any] | str:
     """The mapping pydantic serialises a model or dataclass instance to.
 
-    Shallow: nested values are left for :func:`redact_wire_value` to walk, so
-    its cycle and depth guards still apply. A model whose ``model_dump()``
-    raises would fail the envelope's own serialisation too, so it is replaced
-    by a placeholder naming its type rather than allowed to crash the redaction.
+    A model is dumped in JSON mode, the form it takes on the wire, so every
+    pydantic-specific value inside it (a URL with userinfo, a DSN) is already
+    the string the redaction can see. A dataclass is shallow: nested values
+    are left for :func:`redact_wire_value` to walk, so its cycle and depth
+    guards still apply. A model whose ``model_dump()`` raises would fail the
+    envelope's own serialisation too, so it is replaced by a placeholder
+    naming its type rather than allowed to crash the redaction.
     """
     if isinstance(value, BaseModel):
         try:
-            return value.model_dump()
+            return value.model_dump(mode="json")
         except Exception:  # noqa: BLE001 — a connector model's serializer may raise anything; redaction must not
             return f"<unserialisable {type(value).__name__}>"
     return {
