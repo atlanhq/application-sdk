@@ -792,7 +792,7 @@ The typed `pipeline` block replaces per-flag properties. Each step is nullable t
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `pipeline.extract` | ExtractStep? | `new ExtractStep {}` | Extract node. `name` and `displayName` overridable. Null to omit (rare). |
+| `pipeline.extract` | ExtractStep? | `new ExtractStep {}` | Extract node. `displayName` overridable; `nodeId` renames a single-node DAG's node (see [Renaming the extract node](#renaming-the-extract-node-nodeid)). Null to omit (rare). |
 | `pipeline.parseQueries` | ParseQueriesStep? | null | Query Intelligence node (default-off). |
 | `pipeline.popularity` | PopularityStep? | null | Popularity node (default-off). |
 | `pipeline.lineage` | LineageStep? | null | Lineage app node (default-off). |
@@ -805,7 +805,7 @@ The typed `pipeline` block replaces per-flag properties. Each step is nullable t
 
 ```pkl
 class ExtractStep {
-  name: String = "extract"               // override for non-extract apps (e.g. "apply")
+  nodeId: KebabCase = "extract"          // DAG node id; single-node DAGs only (see below)
   displayName: String = "Extract"        // compact AE step label
   errorHandling: ErrorHandlingConfig? = new ErrorHandlingConfig {
     startToCloseTimeoutSeconds = 86400   // 1-day default (base DAGNode default)
@@ -873,6 +873,56 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `extraNodes { ["popularity"] = new PopularityNode { ... } }` | `pipeline.popularity = new PopularityStep { ... }` |
 | `extraNodes { ["lineage-app"] = new LineageNode { ... } }` | `pipeline.lineage = new LineageStep { ... }` |
 | `extraNodes { ["lineage-publish"] = new LineagePublishNode { ... } }` | `pipeline.publish.lineagePublish = new LineagePublishStep { ... }` |
+
+#### Renaming the extract node (`nodeId`)
+
+`pipeline.extract.nodeId: KebabCase = "extract"` is the DAG node id of the
+built-in extract node. The default changes nothing.
+
+Automation Engine names a node's child workflow `<run>-<node id>`, and a
+trigger's `ackPaths` address the node as `$.<node id>.outputs...`. So an
+event-triggered entrypoint whose single node is a sync, not an extraction, can
+name it `"sync"`. `displayName` sets the step label; `nodeId` is only the id.
+
+```pkl
+pipeline {
+  extract {
+    nodeId = "sync"
+    displayName = "Sync tags to the source"
+  }
+  publish = null
+}
+events {
+  new EventTriggerSpec {
+    // ...
+    triggerConfig = new EventTriggerConfig { ackPaths { "$.sync.outputs.ack_path" } }
+  }
+}
+```
+
+Another id renames the node in `manifest.json`, and the generated e2e base
+names it in `required_dag_nodes` (`("sync",)`; the single-entrypoint base emits
+the attribute only for a renamed node, so other output is unchanged).
+
+**Single-node DAGs only.** Downstream readers handle a renamed single node:
+Heracles falls back to the DAG's single root for the SDR task queue, app name
+and workflow type, and AE keys nothing else on the id. With more nodes, the
+typed nodes' `upstream` / `extractNode` defaults and their `$.extract.outputs`
+refs, and the SDK e2e harness's queue routing (it sends the node named
+`extract` to the test worker), all assume the literal id. Generation fails,
+naming the cause, when:
+
+- any other node is declared: a `pipeline` step other than `extract` (set
+  `publish = null`), an `extraNodes` entry, or `notifications`;
+- the rendered manifest still refers to `$.extract.` (for example an ack path);
+- the id is one the toolkit gives another node (`qi`, `popularity`,
+  `lineage-app`, `publish`, `lineage-publish`, `notifications`).
+
+Caveat: the SDK e2e harness routes only the node named `extract` to the test
+worker when it seeds a DAG (`testing/e2e/base.py`), so a seeded full-DAG run of
+a renamed node runs it on the tenant's own queue. This is the same for an app
+that renamed the node by hand today. See
+[`examples/extract-node-id/`](../examples/extract-node-id/).
 
 ### Credential Config
 

@@ -1,0 +1,9 @@
+{
+  "id": "extract-node-id",
+  "name": "Tag Sync Example",
+  "logo": "https://assets.atlan.com/assets/lineage-colored-24.svg",
+  "config": {
+    "properties": {},
+    "steps": []
+  }
+}

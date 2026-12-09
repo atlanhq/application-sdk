@@ -113,6 +113,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/pools/`](examples/pools/) — `pools` map (preferred): named hot/cold worker pools with per-pool KEDA `cooldownPeriod` and resources.
 - [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget, `pipeline.publish = null`.
 - [`examples/connection-tree/`](examples/connection-tree/) — `ConnectionTreeSelector` widget: connections picked from a tree grouped by connector, with and without its optional settings.
+- [`examples/extract-node-id/`](examples/extract-node-id/) — `pipeline.extract.nodeId`: an event-triggered entrypoint whose single DAG node is named `sync`; the ack path and the e2e base's `required_dag_nodes` follow it.
 - [`examples/publish-controls/`](examples/publish-controls/) — publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
@@ -289,8 +290,9 @@ The `pipeline` block replaces per-flag properties (`hasPublishStep`, `extraNodes
 
 ```pkl
 pipeline {
-  // extract: default-on. Override name/displayName for non-extract apps.
-  // e.g. for model-caster: pipeline.extract.name = "apply"
+  // extract: default-on. Override displayName for non-extract apps. A single-node
+  // DAG (e.g. an event-triggered sync) can also rename the node id with
+  // `nodeId = "sync"`; see docs/reference.md, "Renaming the extract node".
   extract = new ExtractStep {
     displayName = "Discover"
     errorHandling = new ErrorHandlingConfig { startToCloseTimeoutSeconds = 14400 }

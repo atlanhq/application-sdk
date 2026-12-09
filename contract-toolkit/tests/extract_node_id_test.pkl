@@ -1,0 +1,89 @@
+// Tests for `pipeline.extract.nodeId`: rename the built-in extract node of a
+// single-node DAG (an event-triggered sync), and the refusals that keep a rename
+// away from DAGs whose other nodes, typed-node defaults or e2e harness routing
+// assume the literal id `extract`.
+
+amends "pkl:test"
+
+import "pkl:json"
+import "../examples/extract-node-id/app.pkl" as example
+import "../examples/minimal/app.pkl" as minimal
+import "../src/App.pkl" as App
+
+local parser = new json.Parser { useMapping = true }
+local manifest = parser.parse(example.output.files["app/generated/manifest.json"].text)
+local e2eBase: String = example.output.files["app/generated/_e2e_base.py"].text
+
+local function err(m: Module): String =
+  module.catch(() -> m.output.files.toMap().mapValues((_, f) -> f.text))
+
+local function render(m: Module) = m.output.files.toMap().mapValues((_, f) -> f.text)
+
+// A single-node event entrypoint whose extract node is `id`, acking from `ack`.
+local function renamed(id: String, ack: String) = (App) {
+  name = "node-id-check"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  uiConfig = new App.UIConfig {}
+  pipeline {
+    extract { nodeId = id }
+    publish = null
+  }
+  events {
+    new App.EventTriggerSpec {
+      name = "t"
+      source = new App.EventSource { name = "atlan-kafka"; topic = "T" }
+      triggerConfig = new App.EventTriggerConfig { ackPaths { ack } }
+    }
+  }
+}
+
+facts {
+  ["the extract node renders under its nodeId, with its display name and trigger"] {
+    manifest["dag"].keys.toList() == List("sync")
+    manifest["dag"]["sync"]["activity_display_name"] == "Sync tags to the source"
+    manifest["dag"]["sync"]["activity_name"] == "execute_workflow"
+    manifest["triggers"]["events"][0]["trigger_config"]["ack_paths"].toList() == List("$.sync.outputs.ack_path")
+  }
+
+  ["the e2e base names the renamed node in required_dag_nodes"] {
+    e2eBase.contains("    required_dag_nodes = (\"sync\",)\n")
+  }
+
+  ["the default id leaves the manifest and the e2e base unchanged"] {
+    parser.parse(minimal.output.files["app/generated/manifest.json"].text)["dag"].containsKey("extract")
+    !minimal.output.files["app/generated/_e2e_base.py"].text.contains("required_dag_nodes")
+  }
+
+  ["a renamed single-node DAG with matching ack paths generates"] {
+    render(renamed("sync", "$.sync.outputs.ack_path")).containsKey("app/generated/manifest.json")
+  }
+
+  ["a renamed node with another node in the DAG is refused, naming the other nodes"] {
+    err((renamed("sync", "$.sync.outputs.ack_path")) { pipeline { publish = new App.PublishStep {} } }).contains(
+      "pipeline.extract.nodeId = \"sync\" is supported only when the extract node is the DAG's only node, but this contract also declares pipeline.publish."
+    )
+    err((renamed("sync", "$.sync.outputs.ack_path")) {
+      extraNodes { ["after"] = new App.DAGNode { workflowType = "w"; appName = "a"; taskQueue = "q" } }
+    }).contains("but this contract also declares extraNodes[\"after\"].")
+    err((renamed("sync", "$.sync.outputs.ack_path")) { notifications = true }).contains(
+      "but this contract also declares notifications."
+    )
+  }
+
+  ["a manifest that still refers to $.extract. is refused"] {
+    err(renamed("sync", "$.extract.outputs.ack_path")).contains(
+      "pipeline.extract.nodeId = \"sync\", but the manifest still refers to `$.extract.` (for example a trigger's ackPaths), which no longer resolves. Point it at `$.sync.` instead."
+    )
+  }
+
+  ["an id the toolkit gives another node is refused"] {
+    err(renamed("publish", "$.publish.outputs.ack_path")).contains(
+      "pipeline.extract.nodeId = \"publish\" is the id the toolkit gives another node."
+    )
+  }
+
+  ["a non-kebab-case id is refused"] {
+    err(renamed("Sync_Node", "$.Sync_Node.outputs.ack_path")).contains("Type constraint")
+  }
+}
