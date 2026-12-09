@@ -11,8 +11,13 @@ import json
 from pathlib import Path
 from textwrap import dedent
 
-from conformance.suite.checks._toolkit_baseline import load_baseline
+import pytest
+
+from conformance.suite.checks import generated_freshness
+from conformance.suite.checks._toolkit_baseline import ToolkitBaseline, load_baseline
+from conformance.suite.checks._version import parse_version, version_reached
 from conformance.suite.checks.generated_freshness import (
+    TOOLKIT_FLOOR,
     _declared_entrypoints,
     discover,
     scan_all,
@@ -24,12 +29,21 @@ from conformance.suite.schema.disposition import EnforcementTier, RuleScope
 # Fixtures / helpers
 # ---------------------------------------------------------------------------
 
-# The toolkit version floor (K007) and source check (K008) compare against the
+# The toolkit version lag (K007) and source check (K008) compare against the
 # committed baseline, so the clean fixtures track it rather than a literal — that
 # keeps this suite green across toolkit bumps (a bump regenerates the baseline).
+# The clean version is also held at or above the fixed K035 floor, so the clean
+# tree stays clean even while the baked baseline predates the floor.
 _BASELINE = load_baseline()
 assert _BASELINE is not None, "data/toolkit_baseline.json must be committed"
-_LATEST = _BASELINE.latest_version
+_BASELINE_PARSED = parse_version(_BASELINE.latest_version)
+_FLOOR_PARSED = parse_version(TOOLKIT_FLOOR)
+assert _BASELINE_PARSED is not None and _FLOOR_PARSED is not None
+_LATEST = (
+    _BASELINE.latest_version
+    if version_reached(_FLOOR_PARSED, _BASELINE_PARSED)
+    else TOOLKIT_FLOOR
+)
 _CANONICAL = _BASELINE.canonical_base
 # Comfortably older than any real toolkit release, for outdated/drift cases.
 _OLDER = "0.0.1"
@@ -147,9 +161,9 @@ def test_k003_dependency_absent_from_lock(tmp_path: Path) -> None:
 
 
 def test_k003_broad_pin_satisfied_no_finding(tmp_path: Path) -> None:
-    """A broad pin (@0) is satisfied by any resolved 0.y.z — not drift."""
+    """A broad pin (@1) is satisfied by any resolved 1.y.z — not drift."""
     files = _clean_files()
-    files["contract/PklProject"] = _pkl_project(version="0")
+    files["contract/PklProject"] = _pkl_project(version=_LATEST.split(".")[0])
     assert [f for f in _scan(tmp_path, files) if f.rule_id == "K003"] == []
 
 
@@ -604,11 +618,26 @@ def test_k005_not_fired_without_contract(tmp_path: Path) -> None:
 # K007 — toolkit version outdated
 # ---------------------------------------------------------------------------
 
+# K007 fires only at or above the K035 floor (below it, K035 names the bump), so
+# its lag cases need a latest version above the floor whatever the baked
+# baseline says: a toolkit release later than this suite's fixtures.
+_LAG_LATEST = "999.0.0"
 
+
+@pytest.fixture
+def _latest_above_floor(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(
+        generated_freshness,
+        "load_baseline",
+        lambda: ToolkitBaseline(canonical_base=_CANONICAL, latest_version=_LAG_LATEST),
+    )
+
+
+@pytest.mark.usefixtures("_latest_above_floor")
 def test_k007_outdated_toolkit(tmp_path: Path) -> None:
     files = _clean_files()
-    files["contract/PklProject"] = _pkl_project(version=_OLDER)
-    files["contract/PklProject.deps.json"] = _deps_json(resolved=_OLDER)
+    files["contract/PklProject"] = _pkl_project(version=TOOLKIT_FLOOR)
+    files["contract/PklProject.deps.json"] = _deps_json(resolved=TOOLKIT_FLOOR)
     findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K007"]
     assert len(findings) == 1
     assert findings[0].file == "contract/PklProject"
@@ -634,16 +663,146 @@ def test_k007_no_lock_defers_to_k003(tmp_path: Path) -> None:
     assert [f for f in _scan(tmp_path, files) if f.rule_id == "K007"] == []
 
 
+@pytest.mark.usefixtures("_latest_above_floor")
 def test_k007_suppressed(tmp_path: Path) -> None:
     files = _clean_files()
-    files["contract/PklProject.deps.json"] = _deps_json(resolved=_OLDER)
-    files["contract/PklProject"] = _pkl_project(version=_OLDER).replace(
+    files["contract/PklProject.deps.json"] = _deps_json(resolved=TOOLKIT_FLOOR)
+    files["contract/PklProject"] = _pkl_project(version=TOOLKIT_FLOOR).replace(
         "    uri =", "    // conformance: ignore[K007] pinned intentionally\n    uri ="
     )
     findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K007"]
     assert len(findings) == 1
     assert findings[0].suppressed
     assert findings[0].suppression_justification == "pinned intentionally"
+
+
+# ---------------------------------------------------------------------------
+# K035 — toolkit below the 1.0.0 floor (FND-5567)
+# ---------------------------------------------------------------------------
+
+
+def _floor_ids(tmp_path: Path, files: dict[str, str]) -> list[str]:
+    return _ids(
+        [f for f in _scan(tmp_path, files) if f.rule_id in ("K007", "K008", "K035")]
+    )
+
+
+def test_k035_floor_is_one_point_zero() -> None:
+    """The floor is a fixed policy value, not the baked latest version."""
+    assert TOOLKIT_FLOOR == "1.0.0"
+
+
+@pytest.mark.parametrize("resolved", ["0.41.0", "0.12.0", "0.99.99"])
+def test_k035_below_floor(tmp_path: Path, resolved: str) -> None:
+    files = _clean_files()
+    files["contract/PklProject"] = _pkl_project(version=resolved)
+    files["contract/PklProject.deps.json"] = _deps_json(resolved=resolved)
+    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K035"]
+    assert len(findings) == 1
+    finding = findings[0]
+    assert finding.file == "contract/PklProject"
+    assert finding.line == 4  # the uri line
+    assert not finding.suppressed
+    # The message names the fix: App.pkl, the floor, and the regenerate step.
+    assert f"'{resolved}'" in finding.message
+    assert "below the 1.0.0 floor" in finding.message
+    assert "move the contract to App.pkl" in finding.message
+    assert "pkl project resolve" in finding.message
+    assert "ignore[K035]" in finding.message
+
+
+@pytest.mark.parametrize("resolved", ["1.0.0", "1.0.1", "1.2.0", "2.0.0"])
+def test_k035_at_or_above_floor_no_finding(tmp_path: Path, resolved: str) -> None:
+    files = _clean_files()
+    files["contract/PklProject"] = _pkl_project(version=resolved)
+    files["contract/PklProject.deps.json"] = _deps_json(resolved=resolved)
+    assert [f for f in _scan(tmp_path, files) if f.rule_id == "K035"] == []
+
+
+def test_k035_reads_the_lock_not_the_pin(tmp_path: Path) -> None:
+    """A broad pin is judged by what the lock resolved, like K007."""
+    files = _clean_files()
+    files["contract/PklProject"] = _pkl_project(version="0")
+    files["contract/PklProject.deps.json"] = _deps_json(resolved="0.41.0")
+    assert "K035" in _floor_ids(tmp_path, files)
+
+
+def test_k035_no_lock_is_unresolvable_and_defers_to_k003(tmp_path: Path) -> None:
+    """No lock, no resolved version: K035 stays quiet and K003 reports the lock."""
+    files = _clean_files()
+    files["contract/PklProject"] = _pkl_project(version="0.41.0")
+    del files["contract/PklProject.deps.json"]
+    ids = _ids(_scan(tmp_path, files))
+    assert "K035" not in ids
+    assert "K003" in ids
+
+
+def test_k035_lock_without_toolkit_is_unresolvable(tmp_path: Path) -> None:
+    files = _clean_files()
+    files["contract/PklProject"] = _pkl_project(version="0.41.0")
+    files["contract/PklProject.deps.json"] = _deps_json(present=False)
+    assert "K035" not in _floor_ids(tmp_path, files)
+
+
+def test_k035_unparseable_lock_is_unresolvable(tmp_path: Path) -> None:
+    files = _clean_files()
+    files["contract/PklProject"] = _pkl_project(version="0.41.0")
+    files["contract/PklProject.deps.json"] = "{not json"
+    assert "K035" not in _floor_ids(tmp_path, files)
+
+
+def test_k035_non_numeric_version_is_unresolvable(tmp_path: Path) -> None:
+    files = _clean_files()
+    files["contract/PklProject.deps.json"] = _deps_json(resolved="latest")
+    assert "K035" not in _floor_ids(tmp_path, files)
+
+
+def test_k035_replaces_k007_below_the_floor(tmp_path: Path) -> None:
+    """Below the floor only K035 fires: a K007 on the same line would repeat it."""
+    files = _clean_files()
+    files["contract/PklProject"] = _pkl_project(version=_OLDER)
+    files["contract/PklProject.deps.json"] = _deps_json(resolved=_OLDER)
+    assert _floor_ids(tmp_path, files) == ["K035"]
+
+
+def test_k035_applies_to_a_non_canonical_source(tmp_path: Path) -> None:
+    """A fork pinned to a 0.x toolkit still carries the removed modules."""
+    fork = "example.com/fork/app-contract-toolkit"
+    files = _clean_files()
+    files["contract/PklProject"] = _pkl_project(version="0.41.0", base=fork)
+    files["contract/PklProject.deps.json"] = _deps_json(resolved="0.41.0", base=fork)
+    assert _floor_ids(tmp_path, files) == ["K008", "K035"]
+
+
+def test_k035_applies_without_a_baseline(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The floor needs no baked baseline; K007/K008 no-op without one."""
+    monkeypatch.setattr(generated_freshness, "load_baseline", lambda: None)
+    files = _clean_files()
+    files["contract/PklProject"] = _pkl_project(version="0.41.0")
+    files["contract/PklProject.deps.json"] = _deps_json(resolved="0.41.0")
+    assert _floor_ids(tmp_path, files) == ["K035"]
+
+
+def test_k035_suppressed(tmp_path: Path) -> None:
+    files = _clean_files()
+    files["contract/PklProject.deps.json"] = _deps_json(resolved="0.41.0")
+    files["contract/PklProject"] = _pkl_project(version="0.41.0").replace(
+        "    uri =", "    // conformance: ignore[K035] tracked migration\n    uri ="
+    )
+    findings = [f for f in _scan(tmp_path, files) if f.rule_id == "K035"]
+    assert len(findings) == 1
+    assert findings[0].suppressed
+    assert findings[0].suppression_justification == "tracked migration"
+
+
+def test_k035_rule_metadata() -> None:
+    rule = get_rule("K035")
+    assert rule.name == "ToolkitBelowFloor"
+    assert rule.tier == EnforcementTier.BLOCK
+    assert rule.scope == RuleScope.APP
+    assert rule.autofixable is False
 
 
 # ---------------------------------------------------------------------------
