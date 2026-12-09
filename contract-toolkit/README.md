@@ -104,6 +104,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
 - [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
+- [`examples/extra-top-level/`](examples/extra-top-level/) — `credentialExtraTopLevel`, `CredentialConfig.extraTopLevel` and `workflowConfigExtraTopLevel`: top-level configmap keys the platform reads but the toolkit does not model (a Jinja2 JDBC template read from a file, a parsed JSON preflight template, parallelism keys), declared in the contract instead of added by `contract/post-generate.sh`. See [Extra top-level keys](docs/reference.md#extra-top-level-keys-on-credential-and-workflow-configs).
 - [`examples/card-split/`](examples/card-split/) — two entrypoints where only one is a visible tile: `extract` pins its ID with `packageId`, `extract-lineage` sets `marketplaceCard = false` and stays routable.
 - [`examples/behind-the-scenes/`](examples/behind-the-scenes/) — single-entrypoint app with `marketplaceCard = false`: routable, no visible tile, and it keeps its default `package_id`. Also sets root `e2eOverrides` (`connectionType` / `connectionCategory`) for an app with no `connector`.
 - [`examples/system-app/`](examples/system-app/) — `type = "system"`: an in-tenant app started by other apps' DAG nodes. No `entrypoints` block, no card, no credential config, no manifest. Typed `inputs` (string, number, enum, bounded list/map, nested object) render `_input.py` without a `uiConfig`. They also render `contract/generated/input.pkl`, the typed DAG node for callers. Its planned toolkit home, `src/system/<name>.pkl`, does not exist yet, so callers cannot import it through the toolkit today.
@@ -135,11 +136,15 @@ Three-line SDR CI shim (`app_name`, `app_image`, `app_port`). Derived entirely f
 
 UI form schema fetched by the frontend during "Setup Workflow". Contains `properties` (form fields with widget types), `steps` (wizard progression), and `anyOf` (conditional visibility rules).
 
+Top-level keys: `id`, `name`, `logo`, `config`, then any `workflowConfigExtraTopLevel` keys in declaration order (for example legacy parallelism keys). See [Extra top-level keys](docs/reference.md#extra-top-level-keys-on-credential-and-workflow-configs).
+
 ### Credential Config (`app/generated/atlan-connectors-{name}.json`)
 
 Auth form schema. Contains common fields (host, port), auth-type radio, and nested input panes per auth type. Auth panes are hidden by default and revealed via `anyOf` rules when the corresponding auth type is selected.
 
 Credentials are shared — a user creates credentials once and reuses them across crawler and miner workflows.
+
+Top-level keys: `icon`, `helpdeskLink`, `logo`, `connector`, `defaultConnectorType`, `config`, then any `credentialExtraTopLevel` keys (`CredentialConfig.extraTopLevel` on an additional config) in declaration order. Use them for keys the platform reads but the toolkit does not model, such as `jdbcCredentialTemplate` or `sageTemplate`, instead of a `contract/post-generate.sh` step. A key the toolkit renders is refused. See [Extra top-level keys](docs/reference.md#extra-top-level-keys-on-credential-and-workflow-configs).
 
 Credential `FieldSpec` values render to frontend widget schemas. For boolean
 credential checkboxes, use `fieldType = "checkbox"`; the generated JSON keeps
@@ -237,8 +242,8 @@ The single entry point for all new native app contracts. Amend this module and d
 
 - App metadata: `name`, `displayName`, `connector`, `icon`
 - Marketplace metadata: `shortDescription`, `longDescription`, `tags` (emitted top-level into `atlan.yaml`; Build & Publish syncs `tags` to the Global Marketplace App row after each publish, where marketplace search reads them as keywords; `atlan app register` sends all three when it creates the app); `docsUrl` (emitted top-level into `atlan.yaml`)
-- Credential config: `credentialCommonFields`, `credentialAuthOptions`, `credentialConnectorType`; extra or bare (wrapper-less) credential configmaps via `additionalCredentialConfigs`
-- Workflow config: `uiConfig` (form steps and fields using `Widgets.*` types)
+- Credential config: `credentialCommonFields`, `credentialAuthOptions`, `credentialConnectorType`; extra or bare (wrapper-less) credential configmaps via `additionalCredentialConfigs`; unmodelled top-level keys via `credentialExtraTopLevel`
+- Workflow config: `uiConfig` (form steps and fields using `Widgets.*` types); unmodelled top-level keys via `workflowConfigExtraTopLevel`
 - Pipeline: typed `pipeline` block (extract → parseQueries → popularity → lineage → publish)
 - Deployment: `deploy` (typed `DeployConfig?` — app-level `dapr` / `overrides` plus a named `pools` map; pool keys must match `@task(pool="…")` strings) — see `Deployment.pkl`. `dapr.objectstore` defaults to `true` and must stay on: the SDK requires the deployment object store and fails at startup without it (conformance rule K029 flags `false`)
 
