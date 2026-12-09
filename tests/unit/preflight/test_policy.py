@@ -2,8 +2,8 @@
 
 :mod:`application_sdk.preflight.policy` is the one written form of which
 categories a hard gate blocks on. These tests pin the sets' relationships, show
-that :func:`~application_sdk.preflight.policy.describe` says what the gate's own
-decision functions do, and keep the module importable without worker code.
+that :func:`~application_sdk.preflight.policy.describe` says what the decision
+table in ``test_gate_action.py`` pins, and keep the module importable without worker code.
 """
 
 from __future__ import annotations
@@ -15,13 +15,29 @@ from application_sdk.errors.wire import FailureDetails
 from application_sdk.execution._temporal import preflight_gate
 from application_sdk.handler import _preflight_outcome, _warmup
 from application_sdk.handler.contracts import (
-    PreflightGateMode,
     WarmupObservation,
     WarmupState,
 )
 from application_sdk.preflight import policy
 from application_sdk.preflight.policy import GateBehaviour, WarmupBehaviour
 from tests.unit._doubles import loaded_after_importing
+from tests.unit.preflight.test_gate_action import (
+    CLASS_OF,
+    DETERMINISTIC,
+    PROCEEDS,
+    RETRIED,
+    PolicyClass,
+)
+
+#: (soft, hard earlier attempt, hard final attempt) for each class of
+#: :data:`~tests.unit.preflight.test_gate_action.CLASS_OF`.
+_CELLS_OF_CLASS: dict[
+    PolicyClass, tuple[GateBehaviour, GateBehaviour, GateBehaviour]
+] = {
+    DETERMINISTIC: (GateBehaviour.PROCEED, GateBehaviour.BLOCK, GateBehaviour.BLOCK),
+    RETRIED: (GateBehaviour.PROCEED, GateBehaviour.RETRY, GateBehaviour.BLOCK),
+    PROCEEDS: (GateBehaviour.PROCEED, GateBehaviour.PROCEED, GateBehaviour.PROCEED),
+}
 
 
 class TestSets:
@@ -30,6 +46,11 @@ class TestSets:
 
     def test_deterministic_blocking_is_blocking_minus_retried(self) -> None:
         assert policy.DETERMINISTIC_BLOCKING == policy.BLOCKING - policy.RETRIED
+
+    def test_never_blocking_is_the_fail_open_train_plus_timeout(self) -> None:
+        assert policy.NEVER_BLOCKING == policy.DEPRECATED_FAIL_OPEN | {
+            FailureCategory.TIMEOUT
+        }
 
     def test_never_blocking_is_disjoint_from_blocking(self) -> None:
         assert not policy.NEVER_BLOCKING & policy.BLOCKING
@@ -86,30 +107,16 @@ class TestDescribe:
             described[FailureCategory.AUTH] = described[FailureCategory.TIMEOUT]  # type: ignore[index]
 
     @pytest.mark.parametrize("category", list(FailureCategory), ids=lambda c: c.value)
-    def test_soft_matches_the_gate(self, category: FailureCategory) -> None:
+    def test_cells_follow_the_table(self, category: FailureCategory) -> None:
+        """The documented row is the table's class for the category, not a
+        restatement of the sets ``describe()`` reads."""
+        soft, earlier, final = _CELLS_OF_CLASS[CLASS_OF[category]]
         row = policy.describe()[category]
-        assert not preflight_gate.gate_blocks(PreflightGateMode.SOFT, category)
-        assert row.soft is GateBehaviour.PROCEED
-
-    @pytest.mark.parametrize("final_attempt", [False, True], ids=["earlier", "final"])
-    @pytest.mark.parametrize("category", list(FailureCategory), ids=lambda c: c.value)
-    def test_hard_matches_the_gate(
-        self,
-        category: FailureCategory,
-        final_attempt: bool,
-    ) -> None:
-        """Each hard-mode cell is what the gate decides for that category on
-        that attempt: the retry deferral, then ``gate_blocks``."""
-        mode = PreflightGateMode.HARD
-        if category in policy.RETRIED and not final_attempt:
-            expected = GateBehaviour.RETRY
-        elif preflight_gate.gate_blocks(mode, category):
-            expected = GateBehaviour.BLOCK
-        else:
-            expected = GateBehaviour.PROCEED
-        row = policy.describe()[category]
-        cell = row.hard_final_attempt if final_attempt else row.hard_earlier_attempt
-        assert cell is expected
+        assert (row.soft, row.hard_earlier_attempt, row.hard_final_attempt) == (
+            soft,
+            earlier,
+            final,
+        )
 
     @pytest.mark.parametrize("category", list(FailureCategory), ids=lambda c: c.value)
     def test_never_blocking_never_blocks(self, category: FailureCategory) -> None:
