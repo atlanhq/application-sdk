@@ -17,6 +17,7 @@ from application_sdk._runtime.offload import run_in_thread
 from application_sdk.outputs import (
     MAX_SKIPPED_RECORDS,
     FetchFailureReason,
+    FetchFailureScope,
     OutputCollector,
     current_outputs,
     record_fetch_failure,
@@ -25,7 +26,6 @@ from application_sdk.outputs.fetch_failures import (
     FETCH_FAILURES_LAYOUT,
     FETCH_FAILURES_METRIC,
     FETCH_FAILURES_UNPERSISTED_METRIC,
-    FetchFailureScope,
     FetchFailureSink,
     current_fetch_failures,
     persist_activity_fetch_failures,
