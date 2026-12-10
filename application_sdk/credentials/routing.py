@@ -42,8 +42,10 @@ from application_sdk.credentials.errors import (
     CredentialRoutingError,
 )
 from application_sdk.credentials.ingress import normalize_agent_json
-from application_sdk.credentials.ref import CredentialRef, CredentialResolvable
-from application_sdk.credentials.spec import AgentCredentialSpec
+from application_sdk.credentials.ref import (
+    CredentialRef,
+    _route_named_credential,
+)
 from application_sdk.credentials.utils import parse_credentials_extra
 from application_sdk.observability.logger_adaptor import get_logger
 
@@ -422,22 +424,6 @@ def find_prebuilt_credential_ref(source: object) -> CredentialRef | None:
     return getattr(source, populated[0]) if populated else None
 
 
-def _has_routing_fields(source: object) -> bool:
-    """Whether the input names a credential: a GUID, agent mode, or an agent spec.
-
-    Agent mode counts on its own: an ``extraction_method="agent"`` run with an
-    empty spec is a misroute, and must reach the strict resolver to be refused
-    rather than fall through to inline credentials.
-    """
-    if getattr(source, "credential_guid", ""):
-        return True
-    method = getattr(source, "extraction_method", "")
-    if isinstance(method, str) and method.strip().lower() == "agent":
-        return True
-    agent = getattr(source, "agent_json", None)
-    return isinstance(agent, AgentCredentialSpec) and agent.is_populated()
-
-
 def route_credentials(
     source: object,
     *,
@@ -449,12 +435,14 @@ def route_credentials(
 
     1. A pre-built ref (:func:`find_prebuilt_credential_ref`) wins outright.
     2. An input that names a credential — a ``credential_guid``, agent mode, or
-       a populated ``agent_json`` — routes through the strict :meth:`CredentialRef.resolve`,
-       the same routing the preflight gate uses, so the gate and the tasks
-       agree on the credential. A misrouted input (``extraction_method="agent"``
-       with an empty spec) raises here and names the cause, rather than falling
-       back to a GUID or to inline credentials and failing later with an
-       unrelated error. An input that is not
+       a populated ``agent_json`` — routes through the strict :meth:`CredentialRef.resolve`.
+       :meth:`CredentialRef.resolve_or_none`, which the preflight gate and
+       ``SqlApp.resolve_credential_ref`` use, reads these channels through the
+       same private helper, so all three refuse the same inputs. A misrouted
+       input (``extraction_method="agent"`` with an empty or placeholder spec,
+       or an unknown ``extraction_method``) raises here and names the cause,
+       rather than falling back to a GUID or to inline credentials and failing
+       later with an unrelated error. An input that is not
        :class:`~application_sdk.credentials.ref.CredentialResolvable` (no
        ``agent_json`` field) but has a ``credential_guid`` gets a GUID ref.
     3. Otherwise the ``inline_field`` value (``credentials`` by default) is
@@ -476,16 +464,9 @@ def route_credentials(
     if prebuilt is not None:
         return ResolvedCredentials(prebuilt, {})
 
-    if _has_routing_fields(source):
-        guid: str = getattr(source, "credential_guid", "") or ""
-        if isinstance(source, CredentialResolvable) or not guid:
-            # A non-resolvable input with only an agent spec raises
-            # CredentialResolvableTypeError here, naming the missing fields.
-            return ResolvedCredentials(CredentialRef.resolve(source), {})  # pyright: ignore[reportArgumentType]
-        return ResolvedCredentials(
-            CredentialRef(name=guid, credential_type="unknown", credential_guid=guid),
-            {},
-        )
+    named = _route_named_credential(source)
+    if named is not None:
+        return ResolvedCredentials(named, {})
 
     inline = normalize_inline_credentials(getattr(source, inline_field, None))
     if inline:

@@ -202,9 +202,10 @@ def test_exactly_one_source(argv: list[str]) -> None:
 # ---------------------------------------------------------------------------
 
 # Installs of a fixed package this repo names itself, from a vendor apt repo
-# the action sets up. Nothing a caller supplies reaches them.
+# the action sets up. Nothing a caller supplies reaches them. (The twingate
+# install moved into install_twingate.py, FND-6223, whose argv is a constant:
+# see test_install_twingate.py.)
 FIXED_INSTALLS = {
-    (".github/actions/twingate-connect/action.yml", "twingate"),
     (".github/actions/globalprotect-connect/action.yml", "openconnect"),
 }
 

@@ -316,7 +316,7 @@ jobs:
         id: twingate
         if: inputs.dataforge-datasource != '' && env.E2E_SOURCE_ENV_JSON == '' && env.HAS_TWINGATE_KEY == 'true'
         continue-on-error: true
-        timeout-minutes: 8
+        timeout-minutes: 12
         uses: ./application-sdk-scripts/.github/actions/twingate-connect
         with:
           service-key: ${{ secrets.TWINGATE_SHARED_KEY }}

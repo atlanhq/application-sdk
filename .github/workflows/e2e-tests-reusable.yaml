@@ -1062,12 +1062,13 @@ jobs:
     # only after a failed install and so sits on top of the install budget, not
     # inside it. The lease TTL rose to 16800s with it (1.5 × (65 + 120) min).
     #
-    # 105 for a hosted api app (FND-5377): ~5 min of setup, the 8-min Twingate
-    # connect, the 30-min common-app-server install, then the app's 45-min
+    # 109 for a hosted api app (FND-5377): ~5 min of setup, the 12-min Twingate
+    # connect (8 until its install learned to ride out a package-host outage,
+    # FND-6223), the 30-min common-app-server install, then the app's 45-min
     # install and 15-min restore, so the restore still fits after a slow connect.
-    # Its lease TTL is HOSTED_TTL_SECONDS (> 1.5 × (40 + 105 + 120) min, the 40
+    # Its lease TTL is HOSTED_TTL_SECONDS (> 1.5 × (40 + 109 + 120) min, the 40
     # being the shared lease's wait).
-    timeout-minutes: ${{ needs.prepare-host-image.outputs.hosted == 'true' && 105 || 65 }}
+    timeout-minutes: ${{ needs.prepare-host-image.outputs.hosted == 'true' && 109 || 65 }}
     concurrency:
       # Run-unique, i.e. deliberately NOT a serialising group. Tenant exclusion
       # is the lease's job now (lease-tenant above), and the lease is strictly
@@ -1182,7 +1183,7 @@ jobs:
       # It follows the resolve step because the probe target is the resolved
       # tenant: a connected client alone does not prove the tenant is routed.
       - name: Connect to Twingate (e2e tenant)
-        timeout-minutes: 8
+        timeout-minutes: 12
         uses: ./application-sdk-scripts/.github/actions/twingate-connect
         with:
           service-key: ${{ secrets.TWINGATE_SHARED_KEY }}
@@ -1711,7 +1712,7 @@ jobs:
       # fetch below (dataforge's api host and provisioned sources admit only
       # the VPN egress IPs too), so that path no longer dials its own.
       - name: Connect to Twingate (e2e tenant and dataforge)
-        timeout-minutes: 8
+        timeout-minutes: 12
         uses: ./application-sdk-scripts/.github/actions/twingate-connect
         with:
           service-key: ${{ secrets.TWINGATE_SHARED_KEY }}

@@ -28,7 +28,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 87 |
 | `application_sdk.execution` | Task/workflow execution — retry, heartbeat, sandbox, AppWorker, Temporal client | 69 |
 | `application_sdk.handler` | HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service factory | 128 |
-| `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 57 |
+| `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 58 |
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
 | `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 157 |
@@ -38,7 +38,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
-| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 529 |
+| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 532 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
 | `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 96 |
@@ -7932,6 +7932,13 @@ Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, Capaci
 - **Signature:** `CREDENTIAL_VAULT_ERROR`
 - **Summary:** Deprecated alias, served with a warning.
 
+#### `list_keys` (deprecated)
+
+- **Deprecated:** StateStore.list_keys is deprecated and will be removed in v4.0.0. A Dapr state store cannot list keys, so DaprStateStore.list_keys always raises DaprListKeysUnsupportedError. Track the keys you need explicitly in a saved state document instead: save() one key whose value lists them, and load() it back. Do not use in new code.
+- **Import:** `from application_sdk.infrastructure.state import list_keys`
+- **Signature:** `list_keys`
+- **Summary:** Deprecated alias, served with a warning.
+
 #### `MessageHandler` (deprecated)
 
 - **Deprecated:** MessageHandler is deprecated; use SubscriptionConfig.handler in application_sdk.handler.contracts — it typed PubSub.subscribe handlers, which DaprPubSub never called. Will be removed in v4.0.0. Do not use in new code.
@@ -13094,6 +13101,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Summary:** A run started directly on a task queue.
 - **Defined in:** `application_sdk/testing/harness/starters/_specs.py`
 
+#### `WorkflowSlugScan`
+
+- **Import:** `from application_sdk.testing.harness.automation_engine import WorkflowSlugScan`
+- **Signature:** `class WorkflowSlugScan(slugs: tuple[str, ...], complete: bool)`
+- **Summary:** The slugs one pass over AE's workflow listing read, and whether it read them all.
+- **Defined in:** `application_sdk/testing/harness/automation_engine/client.py`
+
 #### `WorkflowStartConflictError`
 
 - **Import:** `from application_sdk.testing.harness.starters import WorkflowStartConflictError`
@@ -15446,6 +15460,20 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Signature:** `Handler`
 - **Summary:** Deprecated alias, served with a warning.
 - **Defined in:** `application_sdk/testing/__init__.py`
+
+#### `list_keys` (deprecated)
+
+- **Deprecated:** MockStateStore.list_keys is deprecated and will be removed in v4.0.0. A Dapr state store cannot list keys, so DaprStateStore.list_keys always raises DaprListKeysUnsupportedError. Track the keys you need explicitly in a saved state document instead: save() one key whose value lists them, and load() it back. Do not use in new code.
+- **Import:** `from application_sdk.testing.mocks import list_keys`
+- **Signature:** `list_keys`
+- **Summary:** Deprecated alias, served with a warning.
+
+#### `list_workflow_slugs` (deprecated)
+
+- **Deprecated:** AEClient.list_workflow_slugs is deprecated; use AEClient.scan_workflow_slugs, which keeps the slugs it read when it could not read the whole listing and says whether it did — will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.testing.harness.automation_engine.client import list_workflow_slugs`
+- **Signature:** `list_workflow_slugs`
+- **Summary:** Deprecated alias, served with a warning.
 
 #### `logger` (deprecated)
 

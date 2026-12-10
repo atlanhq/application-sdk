@@ -64,7 +64,6 @@
   "application_sdk/server/health.py": 1,
   "application_sdk/server/mcp/server.py": 4,
   "application_sdk/storage/_credential_providers.py": 3,
-  "application_sdk/storage/file_ref_sync.py": 2,
   "application_sdk/storage/formats/__init__.py": 1,
   "application_sdk/storage/formats/utils.py": 4,
   "application_sdk/storage/rolling.py": 5,
