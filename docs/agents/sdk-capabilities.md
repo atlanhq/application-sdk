@@ -18,7 +18,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | Subpackage | Purpose | Exports |
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 75 |
-| `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 60 |
+| `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 61 |
 | `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 250 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
@@ -649,7 +649,14 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 
 - **Import:** `from application_sdk.clients.azure.azure_errors import AzureClientAuthError`
 - **Signature:** `class AzureClientAuthError(*, ...)`
-- **Summary:** Azure client authentication or connection failed.
+- **Summary:** Azure rejected the client's credentials, or the client is closed.
+- **Defined in:** `application_sdk/clients/azure/azure_errors.py`
+
+#### `AzureClientUnreachableError`
+
+- **Import:** `from application_sdk.clients.azure.azure_errors import AzureClientUnreachableError`
+- **Signature:** `class AzureClientUnreachableError(*, ...)`
+- **Summary:** The Azure client could not reach Azure; retryable, not an auth failure.
 - **Defined in:** `application_sdk/clients/azure/azure_errors.py`
 
 #### `AzureCredentialError`
