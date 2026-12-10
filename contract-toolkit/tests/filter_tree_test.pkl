@@ -1,0 +1,190 @@
+// Tests for `filterTree` on `TextInput`, `APITree` and apitree `ConditionalInput`,
+// and for `FilterTreeField` in `inputs`.
+//
+// Background: legacy filter configs are trees whose values can be an object, a
+// list of strings, "*", "" or null at any level. No other bounded type accepts
+// them, so apps typed the fields `dict[str, Any]` and opted the generated class
+// out of the SDK's payload-safety check. `filterTree = true` types them as the
+// SDK's bounded `FilterTree` instead; nothing but the Python type changes.
+
+amends "pkl:test"
+
+import "../examples/system-app/app.pkl" as systemApp
+import "../src/App.pkl" as App
+import "../src/Connectors.pkl"
+
+local function treeApp(props: Mapping<String, App.UIElement>) = (App) {
+  name = "filter-tree-test"
+  displayName = "Filter Tree Test"
+  connector = Connectors.API
+  icon = "https://example.com/icon.svg"
+  credentialConnectorType = "rest"
+
+  credentialAuthOptions {
+    ["basic"] = new App.AuthOption {
+      label = "Basic"
+      fields {
+        new App.FieldSpec { name = "username"; displayName = "Username" }
+        new App.FieldSpec { name = "password"; displayName = "Password"; sensitive = true }
+      }
+    }
+  }
+
+  uiConfig = new App.UIConfig {
+    tasks {
+      ["Metadata"] {
+        inputs = props
+      }
+    }
+  }
+}
+
+local function text(on: Boolean) = new App.TextInput {
+  title = "Filter (JSON)"
+  hide = true
+  defaultValue = "{}"
+  filterTree = on
+}
+
+local function apiTree(on: Boolean) = new App.APITree {
+  title = "SQL warehouse"
+  credentialType = "atlan-connectors-filter-tree-test"
+  filterTree = on
+}
+
+local function conditional(on: Boolean, base: String) = new App.ConditionalInput {
+  title = "Include Components"
+  baseWidgetType = base
+  connectorConfig = "atlan-connectors-filter-tree-test"
+  credentialRef = "credential-guid"
+  additionalProperties = new Dynamic { type = "array" }
+  outputValueType = "object"
+  filterTree = on
+}
+
+local function forceAll(m: Module): Map<String, String> =
+  m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local function inputPy(app) = app.output.files["app/generated/_input.py"].text
+local function configJson(app) = app.output.files["app/generated/filter-tree-test.json"].text
+local function manifestJson(app) = app.output.files["app/generated/manifest.json"].text
+
+local function filters(on: Boolean) = treeApp(new Mapping {
+  ["include-filter"] = text(on)
+  ["exclude-filter"] = text(on)
+  ["sql-warehouse"] = apiTree(on)
+  ["components"] = conditional(on, "apitree")
+})
+local filtersOn = filters(true)
+local filtersOff = filters(false)
+
+facts {
+  ["Default: nothing changes; the filters stay inherited"] {
+    !inputPy(filtersOff).contains("FilterTree")
+    !inputPy(filtersOff).contains("include_filter")
+    inputPy(filtersOff).contains("sql_warehouse: Annotated[dict[str, Any], MaxItems(1000)]")
+  }
+
+  ["include-filter / exclude-filter are emitted as FilterTree, overriding ExtractionInput"] {
+    inputPy(filtersOn).contains("    include_filter: FilterTree = Field(default_factory=dict)\n")
+    inputPy(filtersOn).contains("    exclude_filter: FilterTree = Field(default_factory=dict)\n")
+    inputPy(filtersOn).contains("\nclass AppInputContract(ExtractionInput):\n")
+  }
+
+  ["Only a base-class override turns off pyright's incompatible-override report"] {
+    inputPy(filtersOn).contains("\n# pyright: reportIncompatibleVariableOverride=false\n")
+    !inputPy(filtersOff).contains("pyright")
+    !inputPy(treeApp(new Mapping { ["sql-warehouse"] = apiTree(true) })).contains("pyright")
+  }
+
+  ["APITree and apitree ConditionalInput are typed as FilterTree"] {
+    inputPy(filtersOn).contains("    sql_warehouse: FilterTree = Field(default_factory=dict)\n")
+    inputPy(filtersOn).contains("    components: FilterTree = Field(default_factory=dict)\n")
+  }
+
+  ["FilterTree is imported with the base class; no opt-out, no toolkit validator"] {
+    inputPy(filtersOn).contains("from application_sdk.templates.contracts import ExtractionInput, FilterTree\n")
+    !inputPy(filtersOn).contains("allow_unbounded_fields")
+    !inputPy(filtersOn).contains("dict[str, Any]")
+    !inputPy(filtersOn).contains("field_validator")
+    !inputPy(filtersOn).contains("import orjson")
+  }
+
+  ["Only _input.py changes: workflow config, manifest and e2e files are identical"] {
+    configJson(filtersOn) == configJson(filtersOff)
+    manifestJson(filtersOn) == manifestJson(filtersOff)
+    filtersOn.output.files["app/generated/_e2e_substitutions.py"].text
+      == filtersOff.output.files["app/generated/_e2e_substitutions.py"].text
+  }
+
+  ["A filter widget excluded from _input.py stays inherited"] {
+    local excluded = treeApp(new Mapping {
+      ["include-filter"] = (text(true)) { includeInInput = false }
+    })
+    !inputPy(excluded).contains("include_filter")
+  }
+
+  ["The filter-tree example generates FilterTree fields with no opt-out"] {
+    local py = read("../examples/filter-tree/app/generated/_input.py").text
+    py.contains("    include_filter: FilterTree = Field(default_factory=dict)\n")
+    py.contains("    sql_warehouse: FilterTree = Field(default_factory=dict)\n")
+    !py.contains("allow_unbounded_fields")
+  }
+
+  ["inputs: FilterTreeField renders FilterTree and imports it"] {
+    local app = (systemApp) { inputs { ["scope"] = new App.FilterTreeField {} } }
+    local py = inputPy(app)
+    py.contains("    scope: FilterTree = Field(default_factory=dict)\n")
+    py.contains("from application_sdk.templates.contracts import FilterTree\n")
+    py.contains("from application_sdk.contracts.base import Input\n")
+  }
+
+  ["Refused: filterTree on a non-apitree ConditionalInput"] {
+    module.catch(() -> forceAll(treeApp(new Mapping { ["components"] = conditional(true, "sqltree") })))
+      .contains("filterTree applies only to baseWidgetType = \"apitree\".")
+    // Control: the same widget without filterTree generates.
+    forceAll(treeApp(new Mapping { ["components"] = conditional(false, "sqltree") })).length > 0
+  }
+
+  ["Refused: filterTree together with treeSelection"] {
+    module.catch(() -> forceAll(treeApp(new Mapping {
+      ["sql-warehouse"] = (apiTree(true)) { treeSelection = true }
+    }))).contains("set filterTree together with treeSelection or stringMap")
+    forceAll(treeApp(new Mapping { ["sql-warehouse"] = (apiTree(false)) { treeSelection = true } })).length > 0
+  }
+
+  ["Refused: filterTree together with stringMap"] {
+    module.catch(() -> forceAll(treeApp(new Mapping {
+      ["components"] = (conditional(true, "apitree")) { stringMap = true }
+    }))).contains("set filterTree together with treeSelection or stringMap")
+  }
+
+  ["Refused: filterTree on another base-class field"] {
+    module.catch(() -> forceAll(treeApp(new Mapping { ["temp-table-regex"] = text(true) })))
+      .contains("filterTree overrides a base-class field only for include-filter / exclude-filter.")
+    forceAll(treeApp(new Mapping { ["temp-table-regex"] = text(false) })).length > 0
+  }
+
+  // The refusal must not depend on the field being emitted into _input.py.
+  ["Refused even when the field is excluded from _input.py"] {
+    module.catch(() -> forceAll(treeApp(new Mapping {
+      ["temp-table-regex"] = (text(true)) { includeInInput = false }
+    }))).contains("filterTree overrides a base-class field only for include-filter / exclude-filter.")
+  }
+
+  ["Refused: a filterTree filter beside a treeSelection filter"] {
+    local tree = new App.APITree {
+      title = "Include"
+      credentialType = "atlan-connectors-filter-tree-test"
+      treeSelection = true
+    }
+    module.catch(() -> forceAll(treeApp(new Mapping {
+      ["include-filter"] = tree
+      ["exclude-filter"] = text(true)
+    }))).contains("set filterTree while a filter widget sets treeSelection")
+    forceAll(treeApp(new Mapping {
+      ["include-filter"] = tree
+      ["exclude-filter"] = text(false)
+    })).length > 0
+  }
+}

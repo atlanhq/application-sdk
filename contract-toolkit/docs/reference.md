@@ -1148,6 +1148,7 @@ inputs {
 | `MapField` | `Annotated[dict[str, V], MaxItems(n)]` | `values` is a scalar field or a `ListField`. Its only default is `{}`. |
 | `ObjectField` | its own model class | `className` must be unique. `extra="forbid"` by default; `allowExtra = true` renders `extra="ignore"`. |
 | `ConnectionRefField` / `FileReferenceField` / `TreeSelectionField` | the SDK types of the same name | `FileReferenceField` is the way to hand over large or binary payloads. |
+| `FilterTreeField` | the SDK's `FilterTree` | A legacy filter tree; see [Legacy filter trees](#legacy-filter-trees-filtertree). |
 | `JsonObjectField` | `Annotated[dict[str, Any], MaxItems(n)]` | Opaque. Exists for widgets that post free-form JSON; `inputs` refuses it. |
 
 Every field also takes `doc` (rendered as a docstring), `required`, `nullable` (renders `T | None`), `lifecycle` / `lifecycleMessage` (as on widgets) and `coerceJsonString` (also accept the value as a JSON-encoded string, via one generated `field_validator`).
@@ -1208,7 +1209,7 @@ How each input becomes a property:
 | `EnumField` | A union of its string values |
 | `ListField` / `MapField` | `Listing<T>` / `Mapping<String, V>`, length-bounded by `maxItems` |
 | `ObjectField` | A generated class of the same `className`, rendered to its wire mapping |
-| `ConnectionRefField` / `FileReferenceField` / `TreeSelectionField` | `DagRef` only: these values come from upstream nodes at run time |
+| `ConnectionRefField` / `FileReferenceField` / `TreeSelectionField` / `FilterTreeField` | `DagRef` only: these values come from upstream nodes at run time |
 | `lifecycle` not `active` | `@Deprecated`, with `lifecycleMessage` |
 
 Every non-string property also accepts a `DagRef`: an upstream node's output (`$.extract.outputs.x`) or an exact workflow parameter placeholder (`{{window-days}}`). Because the property type is a union, a literal collection or object is written with `new` (`typesToIgnore = new Listing { "SHOW" }`), not amended in place.
@@ -2018,7 +2019,7 @@ class UIRule {
 
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
-| `TextInput` | `input` | `str` | `placeholderText`, `defaultValue`, `validationRules`, `validation` |
+| `TextInput` | `input` | `str`, or `FilterTree` with `filterTree = true` | `placeholderText`, `defaultValue`, `validationRules`, `validation`, `filterTree` (see [Legacy filter trees](#legacy-filter-trees-filtertree)) |
 | `TextBoxInput` | `TextInput` | `str` | Multi-line. `validation` |
 | `PasswordInput` | `password` | `str` | Masked input |
 | `NumericInput` | `inputNumber` | `int` | `default`, `placeholderValue` |
@@ -2229,7 +2230,7 @@ form looks the same:
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `SqlTree` | `sqltree` | `dict[str, Any]` | `sqlQuery`, `cred`, `excludePatterns`, `databaseExcludePatterns`, `desc`, `multiSelect` (emits `ui.multiple`), `dependsOn` (scope to sibling field), `databasesUnselectable` (lock DB-level selection), `additionalPropertiesToIncludeInCredentialBody`, `validationRules`, `includeDefault`, `placeholderText` |
-| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true` | Legacy API tree. Emits `{}` as the config default; generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)) |
+| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true`, or `FilterTree` with `filterTree = true` | Legacy API tree. Emits `{}` as the config default; generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)) |
 | `ApiTreeSelect` | `apiTreeSelect` | `dict[str, Any]` | Workflows-v2 API tree selector used by Power BI-style metadata pickers. Emits `{}` as the config default; generated input also accepts JSON object strings. `credentialType`, `cred`, `metadataTemplate`, `metadataTransformer`, `strict`, `multiSelect`, `desc`, `placeholderText` |
 | `DsnTreeMap` | `dsnTreeMap` | `dict[str, Any]` | Maps DSN names to connection qualified names. `mapConfig` carries heading/content/input/connection labels. `placeholderText` applies to the input on every DSN row. |
 | `GlossarySelector` | `GlossarySelector` | `str` | Glossary picker. `selectorMode = "multiple"`, `showGlossaryIcon`, `showGlossaryCount`, `placeholderText` |
@@ -3999,6 +4000,49 @@ from application_sdk.contracts.types import TreeSelection
 
   Its filters are `TreeSelection | str` and keep every level of the tree. A JSON-object string, the form the Automation Engine sends, is decoded into the tree, so `'{"cat": {"ns": {"t": {}}}}'` arrives as a dict. `None`, regex strings and legacy quoted-CSV strings are handled as in `ExtractionInput`. The SQL-injection check still applies, including its nesting-depth limit (trees deeper than 5 levels are refused). A `FilterMap`-shaped value (`{"db": ["schema"]}`, its JSON string, or a list) is refused: its values are regex patterns, not selected nodes. In this mode every filter widget must be a tree widget that sets `treeSelection`, or a `TextInput` (a regex fills the `str` arm); any other filter widget fails evaluation. The class is for apps that read the filters themselves: `SqlMetadataExtractor` and `SqlApp` refuse it with `SqlTreeFilterInputUnsupportedError`, because their task inputs keep two levels. Setting the flag on these widgets was ignored before, so a contract that already sets it changes base class on upgrade. See [`examples/tree-filters/`](../examples/tree-filters/).
 - **Minimum versions for the filter case:** the first contract-toolkit release after 0.33.0 (on 0.33.0 and earlier the flag is ignored on these two widgets, with no error), and the first SDK release that includes `TreeSelectionExtractionInput` (3.47.0 and earlier do not; on those the generated `_input.py` fails at import with `ImportError`). Raise the SDK floor to that release in the same change that sets the flag.
+
+
+---
+
+## Legacy filter trees (`filterTree`)
+
+`filterTree: Boolean = false` on `TextInput`, `APITree`, and a `ConditionalInput` with `baseWidgetType = "apitree"`. For `inputs` (and `pipeline.extract.wireOnlyInputs` where available), declare a `FilterTreeField`.
+
+**Why.** Some stored configs hold legacy filter trees whose values can be an object, a list of strings, `"*"`, `""` or `null` at any level:
+
+```json
+{"^cat$": "*", "^db$": ["^s1$"], "^lake$": {"^s2$": {"^t$": ""}, "^s3$": null}}
+```
+
+No other bounded type accepts all of these: `FilterMap` (the `ExtractionInput` filters) flattens the tree and rejects `"*"` and nested leaves, `TreeSelection` allows only object leaves, and `dict[str, Any]` needs the `allow_unbounded_fields` opt-out. `filterTree = true` types the field as the SDK's `FilterTree` (`application_sdk.templates.contracts`), which accepts every one of those shapes and needs no opt-out.
+
+**Generated output.**
+
+```python
+from application_sdk.templates.contracts import ExtractionInput, FilterTree
+from pydantic import Field
+
+
+class AppInputContract(ExtractionInput):
+    include_filter: FilterTree = Field(default_factory=dict)
+    exclude_filter: FilterTree = Field(default_factory=dict)
+    sql_warehouse: FilterTree = Field(default_factory=dict)
+```
+
+- The value reaches the app exactly as posted. The SDK type decodes a JSON-object string (the form's `defaultValue = "{}"` included) and turns `None` or a blank string into `{}`. Any other string, such as `"[object Object]"`, is rejected rather than widening the filter. The field gets no toolkit coercion validator.
+- The bounds are enforced when a payload is validated, not only declared: 4 object levels, 1000 keys per object, 1000 items per list, 10,000 keys and items in the tree, 1024 characters per key or string and 262,144 in the tree. Keys and strings must pass the SDK's SQL-injection deny-list.
+- **`include-filter` / `exclude-filter` on an extraction app.** `ExtractionInput` declares these, so they normally generate no field. With `filterTree = true` on their widget, the toolkit emits the field, overriding `FilterMap | str`; every level of the tree is kept. Because the override narrows a base-class field, the module then starts with `# pyright: reportIncompatibleVariableOverride=false`. Use it only in an app that reads the filters itself: the SDK's SQL templates read the two-level `FilterMap` shape.
+- **Unchanged:** the workflow config, the manifest and the e2e files. Default `false` changes nothing.
+- **Minimum SDK: the first release after 3.64.0**, which adds `FilterTree`. Raise the app's SDK floor in the same change.
+
+**Refused at evaluation** (each with its message):
+
+- on a `ConditionalInput` whose `baseWidgetType` is not `"apitree"`;
+- together with `treeSelection` or `stringMap` on the same widget;
+- on any other field the SDK base class declares (for example `temp-table-regex`);
+- on a filter widget while another filter widget sets `treeSelection`, which selects `TreeSelectionExtractionInput`.
+
+See [`examples/filter-tree/`](../examples/filter-tree/).
 
 
 ---

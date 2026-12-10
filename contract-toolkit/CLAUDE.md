@@ -63,6 +63,9 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `minimal`: smallest possible contract; uses all defaults. Start here.
 - `tree-filters`: include/exclude filter tree pickers with `treeSelection = true`;
   the input class extends `TreeSelectionExtractionInput`.
+- `filter-tree`: legacy filter trees with `filterTree = true` on hidden
+  `include-filter` / `exclude-filter` text inputs and an `APITree`; the fields are
+  the SDK's bounded `FilterTree`, with no opt-out.
 - `full`: shows every overridable feature: JDBC URL auth, all pipeline steps,
   diverse widgets, UIRules, extraNodes.
 - `bundle`: multi-entrypoint app (crawler + miner); shared credential configmap;

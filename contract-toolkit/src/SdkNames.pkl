@@ -80,6 +80,7 @@ inputModuleNames: Set<String> = Set(
   "FileReference",
   "MaxItems",
   "TreeSelection",
+  "FilterTree",
   "CredentialRef",
   "Annotated",
   "Any",

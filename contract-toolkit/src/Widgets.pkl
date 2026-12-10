@@ -598,6 +598,29 @@ class TextInput extends UIElement {
   /// `validationRules`; both can be set.
   hidden validation: WidgetValidation?
 
+  /// Types the generated `_input.py` field as the SDK's bounded `FilterTree`
+  /// (`application_sdk.templates.contracts`) instead of `str`.
+  ///
+  /// Use it for a (usually hidden) input whose stored value is a legacy filter
+  /// tree: a nested object whose values can be an object, a list of strings,
+  /// `"*"`, `""` or `null` at any level, such as
+  /// `{"^cat$": "*", "^db$": {"^s1$": {"^t$": ""}}}`. A JSON-object string, the
+  /// form's `defaultValue = "{}"` included, is decoded; `None` and a blank string
+  /// become `{}`. The value reaches the app exactly as posted. The type is
+  /// bounded and enforced at validation time, so it needs no
+  /// `allow_unbounded_fields` opt-out.
+  ///
+  /// It may be set on `include-filter` / `exclude-filter` of an extraction app:
+  /// the toolkit then emits those fields, overriding `ExtractionInput`'s
+  /// `FilterMap | str`, so every level of the tree is kept. Evaluation fails if it
+  /// is set on any other field the SDK base class declares, or on a filter field
+  /// while a filter widget sets `treeSelection`.
+  ///
+  /// Default `false` keeps `str`. Only `_input.py` changes; the workflow config,
+  /// manifest and e2e substitutions do not. Requires the first SDK release after
+  /// 3.64.0 (the generated module imports `FilterTree`).
+  hidden filterTree: Boolean = false
+
   fixed ui {
     widget = "input"
     placeholder = placeholderText
@@ -1233,6 +1256,25 @@ class APITree extends UIElement {
   /// change.
   hidden treeSelection: Boolean = false
 
+  /// Types the generated `_input.py` field as the SDK's bounded `FilterTree`
+  /// (`application_sdk.templates.contracts`) instead of
+  /// `Annotated[dict[str, Any], MaxItems(1000)]`.
+  ///
+  /// Use it when the stored value can be a legacy tree that `treeSelection`
+  /// rejects: values that are a list of strings, `"*"`, `""` or `null` as well as
+  /// objects, or an object such as `{"warehouseId": "...", "config": {}}`. The
+  /// value reaches the app exactly as posted. A JSON-object string is decoded;
+  /// `None` and a blank string become `{}`; any other string is rejected. Bounds
+  /// (4 object levels, 1000 keys per object and items per list, 10,000 keys and
+  /// items, 1024 characters per string, 262,144 in all) are enforced at
+  /// validation time, so the type needs no `allow_unbounded_fields` opt-out. The
+  /// field gets no toolkit coercion validator: the type does its own.
+  ///
+  /// Default `false` keeps the existing type. Only `_input.py` changes. Evaluation
+  /// fails if it is set together with `treeSelection`. Requires the first SDK
+  /// release after 3.64.0.
+  hidden filterTree: Boolean = false
+
   fixed ui {
     widget = "apitree"
     flattenValue = flatten
@@ -1657,6 +1699,13 @@ class ConditionalInput extends UIElement {
   /// `APITree.treeSelection`; evaluation fails if it is set with any other base
   /// widget. Default `false` keeps the existing type.
   hidden treeSelection: Boolean = false
+
+  /// For `baseWidgetType = "apitree"`: types the generated `_input.py` field as
+  /// the SDK's bounded `FilterTree`. Same behaviour and caveats as
+  /// `APITree.filterTree`; evaluation fails if it is set with any other base
+  /// widget, or together with `treeSelection` or `stringMap`. Default `false`
+  /// keeps the existing type.
+  hidden filterTree: Boolean = false
 
   hidden uiType: String?
 

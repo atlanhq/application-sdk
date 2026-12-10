@@ -127,6 +127,7 @@ typealias ObjectField = InputsPkg.ObjectField
 typealias ConnectionRefField = InputsPkg.ConnectionRefField
 typealias FileReferenceField = InputsPkg.FileReferenceField
 typealias TreeSelectionField = InputsPkg.TreeSelectionField
+typealias FilterTreeField = InputsPkg.FilterTreeField
 typealias JsonObjectField = InputsPkg.JsonObjectField
 
 // ── CONSTRAINED TYPES ────────────────────────────────────────────────────────
@@ -557,6 +558,17 @@ local function isTreeWidget(u: Widgets.UIElement): Boolean =
 local function setsTreeSelection(u: Widgets.UIElement): Boolean =
   (u is Widgets.ConditionalInput && (u as Widgets.ConditionalInput).treeSelection)
     || (u is Widgets.APITree && (u as Widgets.APITree).treeSelection)
+
+local function setsFilterTree(u: Widgets.UIElement): Boolean =
+  (u is Widgets.TextInput && (u as Widgets.TextInput).filterTree)
+    || (u is Widgets.APITree && (u as Widgets.APITree).filterTree)
+    || (u is Widgets.ConditionalInput && (u as Widgets.ConditionalInput).filterTree)
+
+/// (Derived) Base-class filter fields a widget retypes with `filterTree`. The
+/// toolkit emits these, overriding `ExtractionInput`'s `FilterMap | str`.
+local filterTreeOverrideFields: Set<String> = filterWidgets
+  .filter((_, u) -> u.includeInInput && setsFilterTree(u))
+  .keys.map((k) -> toPyFieldName(k)).toSet()
 
 /// (Derived) Whether the filter widgets set `treeSelection`. The filters are then
 /// the SDK's `TreeSelectionExtractionInput` fields (`TreeSelection | str`), which
@@ -4105,7 +4117,11 @@ local function toPyFieldName(k: String): String =
 /// `coerceJsonString`, which adds them to the generated `field_validator`.
 local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
   let (base =
-    if (u is Widgets.BooleanInput)
+    // Combinations with treeSelection / stringMap / a non-apitree base are
+    // refused by _filterTreeWidgetCheck. The SDK type coerces its own input.
+    if (setsFilterTree(u))
+      new InputsPkg.FilterTreeField {}
+    else if (u is Widgets.BooleanInput)
       new InputsPkg.BoolField { default = (u as Widgets.BooleanInput).default }
     else if (u is Widgets.Switcher)
       new InputsPkg.BoolField { default = (u as Widgets.Switcher).default }
@@ -4176,7 +4192,9 @@ local function pyQuotedCsv(values: List<String>): String =
 
 local function generateInputClassPy(): FileOutput = new FileOutput {
   local props = uiConfig?.properties ?? Map()
+  // A filter widget with `filterTree` emits its base-class field (an override).
   local skipFields: Set<String> = inputBaseProvidedFields
+    .filter((f) -> !filterTreeOverrideFields.contains(f))
   // Every class field, in order: widget-derived first, then `inputs`.
   local classFields: List<Pair<String, InputsPkg.InputField>> = (new Listing {
     for (k, u in props) {
@@ -4400,6 +4418,9 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     (if (coercionFieldsPresent)
       "from application_sdk.observability.logger_adaptor import get_logger\n"
     else "") +
+    (if (fieldText.contains(": FilterTree"))
+      "from application_sdk.templates.contracts import FilterTree\n"
+    else "") +
     (if (inputBaseClass == "Input") "from application_sdk.contracts.base import Input\n"
      else "from application_sdk.templates.contracts import \(inputBaseClass)\n")
   // Module-level logger, emitted only when the coercion validator needs it, so
@@ -4420,6 +4441,11 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
   text = PyFormatPkg.format(
     "# AUTO-GENERATED from contract/app.pkl — DO NOT EDIT MANUALLY.\n" +
     "# To regenerate: pkl eval -m . contract/app.pkl\n" +
+    // `filterTree` on a base-class filter retypes a field ExtractionInput
+    // declares (`FilterMap | str`), which pyright reports as an incompatible
+    // override. The override is the point, so the file says so once.
+    (if (filterTreeOverrideFields.isEmpty) ""
+     else "# pyright: reportIncompatibleVariableOverride=false\n") +
     inputImportBlock +
     loggerModuleLine +
     sdkFloorBlock +
@@ -5850,6 +5876,40 @@ local _treeSelectionWidgetCheck: Any =
   else throw("ConditionalInput \(bad.join(", ")) sets treeSelection; "
     + "treeSelection applies only to baseWidgetType = \"apitree\".")
 
+// filterTree types a field as the SDK's FilterTree. Checked over every uiConfig
+// property, like treeSelection, so a setting that would do nothing is refused.
+local _filterTreeWidgetCheck: Any =
+  let (props = uiConfig?.properties ?? Map())
+  let (set = props.filter((_, u) -> setsFilterTree(u)))
+  let (badBase = set
+    .filter((_, u) -> u is Widgets.ConditionalInput && (u as Widgets.ConditionalInput).baseWidgetType != "apitree")
+    .map((k, u) -> Pair(k, "'\(k)' (baseWidgetType = \"\((u as Widgets.ConditionalInput).baseWidgetType)\")"))
+    .values.toList())
+  let (badCombo = set
+    .filter((_, u) -> setsTreeSelection(u)
+      || (u is Widgets.ConditionalInput && (u as Widgets.ConditionalInput).stringMap))
+    .keys.toList().sort().map((k) -> "'\(k)'"))
+  let (badBaseField = set
+    .filter((k, _) -> inputBaseProvidedFields.contains(toPyFieldName(k))
+      && !filterWidgets.containsKey(k))
+    .keys.toList().sort().map((k) -> "'\(k)'"))
+  let (badTreeMode = if (treeFilterMode)
+      set.filter((k, _) -> filterWidgets.containsKey(k)).keys.toList().sort().map((k) -> "'\(k)'")
+    else List())
+  if (!badBase.isEmpty)
+    throw("ConditionalInput \(badBase.join(", ")) sets filterTree; "
+      + "filterTree applies only to baseWidgetType = \"apitree\".")
+  else if (!badCombo.isEmpty)
+    throw("Widget(s) \(badCombo.join(", ")) set filterTree together with treeSelection or stringMap; "
+      + "they declare conflicting types. Set only one.")
+  else if (!badBaseField.isEmpty)
+    throw("Widget(s) \(badBaseField.join(", ")) set filterTree, but \(inputBaseClass) already declares "
+      + "the field. filterTree overrides a base-class field only for include-filter / exclude-filter.")
+  else if (!badTreeMode.isEmpty)
+    throw("Filter widget(s) \(badTreeMode.join(", ")) set filterTree while a filter widget sets "
+      + "treeSelection, which selects TreeSelectionExtractionInput. Use one filter type.")
+  else null
+
 local _stringMapWidgetCheck: Any =
   let (stringMaps = (uiConfig?.properties ?? Map())
     .filter((_, u) -> u is Widgets.ConditionalInput && (u as Widgets.ConditionalInput).stringMap))
@@ -5998,6 +6058,7 @@ output =
   let (_bundleInputNameCheck = _bundleInputClassNameCheck)
   let (_treeSelectionCheck = _treeSelectionWidgetCheck)
   let (_stringMapCheck = _stringMapWidgetCheck)
+  let (_filterTreeCheck = _filterTreeWidgetCheck)
   let (_treeFilterCheck = _treeFilterModeCheck)
   let (_e2eCredOutput = generateE2ECredentialPy())
   let (_e2eSubsOutput = generateE2ESubstitutionsPy())
