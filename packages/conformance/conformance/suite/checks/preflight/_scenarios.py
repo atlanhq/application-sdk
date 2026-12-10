@@ -1185,14 +1185,31 @@ def _sdk_floor() -> str:
     return ".".join(map(str, SDK_OWNED_SCENARIOS_FLOOR))
 
 
+@dataclass(frozen=True)
+class Grade:
+    """F016's findings, and which scenarios the app has not defined."""
+
+    findings: list[Finding]
+    #: Scenarios the app owes and has not defined for at least one input
+    #: contract. A registration that does not count — however it is reported —
+    #: leaves its scenario here, and so does a suppressed finding: a
+    #: suppression does not define a scenario.
+    undefined: frozenset[str]
+
+
 def scan(reg: Registry, tests: Registry, root: Path | None = None) -> list[Finding]:
     """Grade the scenario registrations in *tests* against the matrix *reg* implies.
 
     *root* is the app's repository root, read for the SDK version its
     ``uv.lock`` resolves; see :func:`sdk_owns_scenarios`.
     """
+    return grade(reg, tests, root).findings
+
+
+def grade(reg: Registry, tests: Registry, root: Path | None = None) -> Grade:
+    """:func:`scan`, plus the scenarios still undefined for value-level F019."""
     if not declares_preflight(reg):
-        return []
+        return Grade([], frozenset())
     groups = contract_groups(reg)
     entrypoints = tuple(entry for group in groups for entry in group.entrypoints)
     expected = {(entry, name) for entry in entrypoints for name in SCENARIOS[RULE]}
@@ -1208,12 +1225,14 @@ def scan(reg: Registry, tests: Registry, root: Path | None = None) -> list[Findi
     # entrypoint that takes the same contract.
     member_of = group_of(groups)
     covered_groups = {(member_of[entry], scenario) for entry, scenario in covered}
+    undefined: set[str] = set()
     for group in groups:
         for scenario in sorted(SCENARIOS[RULE]):
             if scenario in ungraded or (group, scenario) in covered_groups:
                 continue
+            undefined.add(scenario)
             findings.append(_missing(group, scenario))
-    return findings
+    return Grade(findings, frozenset(undefined))
 
 
 def _missing(group: ContractGroup, scenario: str) -> Finding:
