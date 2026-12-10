@@ -1259,8 +1259,9 @@ DEPLOYMENT_SECRET_STORE_NAME = env_str(
 #: equivalent for code that has access to the config instance.
 LOG_LEVEL = env_str("ATLAN_LOG_LEVEL", env_str("LOG_LEVEL", "INFO")).upper()
 #: Service name for OpenTelemetry.
-#: Used by traces_adaptor.py and metrics_adaptor.py at module level for
-#: tracer/meter initialization. AppConfig.service_name is the runtime equivalent.
+#: Used at import time by the OTel resource, tracer, meter and OTLP logger, so
+#: it is the only service name telemetry carries. AppConfig.service_name reports
+#: this value; nothing after import can change it.
 SERVICE_NAME: str = env_str("OTEL_SERVICE_NAME", "atlan-application-sdk")
 
 

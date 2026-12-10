@@ -433,7 +433,7 @@ Every SDK connection that can go through an egress proxy resolves it with one ru
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ATLAN_LOG_LEVEL` | `INFO` | Log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`). **Fallback:** `LOG_LEVEL`. `CRITICAL` is accepted by loguru but prohibited in app code per [ADR-0011](adr/0011-logging-level-guidelines.md). |
+| `ATLAN_LOG_LEVEL` | `INFO` | Log level (`DEBUG`, `INFO`, `WARNING`, `ERROR`) of the SDK logger, read once at import. Also Uvicorn's level unless `--log-level` overrides it; `--log-level` does not change the SDK logger. **Fallback:** `LOG_LEVEL`. `CRITICAL` is accepted by loguru but prohibited in app code per [ADR-0011](adr/0011-logging-level-guidelines.md). |
 | `ATLAN_LOG_DIAGNOSE` | `false` | Annotate console tracebacks with the **values** of the names on each frame's source line (loguru's `diagnose`). Off by default, unlike loguru's own default: those values print verbatim, so a credential dict passed to a failing call has its contents rendered onto stderr. Useful locally; leave off anywhere real credentials exist. Independent of `ATLAN_LOG_LEVEL` by design — raising verbosity to `DEBUG` does not re-enable it. Traceback frames are unaffected either way. |
 | `ATLAN_LOG_BATCH_SIZE` | `2000` | Records buffered before flushing to the object-store sink. Each flush uploads one object per hour partition its records span (almost always one), so this caps the upload rate during a burst; below `ATLAN_LOG_BATCH_SIZE / ATLAN_LOG_FLUSH_INTERVAL_SECONDS` records per second (200 by default) the interval decides instead. A crash loses at most the unflushed buffer: up to this many records, or one interval's worth. |
 | `ATLAN_LOG_FLUSH_INTERVAL_SECONDS` | `10` | Seconds between object-store sink flushes. |
@@ -488,8 +488,7 @@ Every SDK connection that can go through an egress proxy resolves it with one ru
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ATLAN_SERVICE_NAME` | _(empty)_ | Runtime override for OTel service name. `AppConfig` reads this first; if set, it supersedes both `OTEL_SERVICE_NAME` and the name derived from the `--app` module. Import-time telemetry reads `OTEL_SERVICE_NAME` only — set both if you need consistent naming across all telemetry paths. |
-| `OTEL_SERVICE_NAME` | `atlan-application-sdk` | Service name in telemetry data. At runtime, `AppConfig` overrides this with `ATLAN_SERVICE_NAME` (if set) or a name derived from the `--app` module; import-time telemetry (traces/metrics adaptors) reads only `OTEL_SERVICE_NAME` directly. |
+| `OTEL_SERVICE_NAME` | `atlan-application-sdk` | Service name in telemetry data: the OTel resource `service.name`, the tracer, the meter and the OTLP logger. The only way to set it: read once at import, before argv is parsed. `ATLAN_SERVICE_NAME` is no longer read (it never reached telemetry; the startup warning names it when set), and `--service-name` is ignored with a warning and removed in v4.0.0. |
 | `OTEL_SERVICE_VERSION` | _(SDK version)_ | Service version in telemetry data. |
 | `OTEL_RESOURCE_ATTRIBUTES` | _(empty)_ | Additional OTel resource attributes (key=value pairs). |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4317` | OTLP collector endpoint. Set to the node IP collector in Kubernetes: `$(K8S_NODE_IP):4317`. |

@@ -52,8 +52,8 @@ application-sdk --mode {worker,handler,combined} --app MODULE:CLASS [options]
 | Flag | Env var | Default | Description |
 |------|---------|---------|-------------|
 | `--mode` | `ATLAN_APP_MODE` | `combined` | Execution mode: `worker`, `handler`, or `combined`. Falls back to `APPLICATION_MODE` (v2 legacy, case-insensitive; `LOCAL`/`WORKER`/`SERVER` or the v3 names; anything else warns and runs `combined`). Default is resolved by `AppConfig`, so `--help` shows no default. |
-| `--log-level` | `ATLAN_LOG_LEVEL` | `INFO` | Log level: `DEBUG`, `INFO`, `WARNING`, `ERROR`. (`CRITICAL` is not a recommended level per ADR-0011.) |
-| `--service-name` | `ATLAN_SERVICE_NAME`, `OTEL_SERVICE_NAME` | _(derived from app)_ | Service name for observability |
+| `--log-level` | `ATLAN_LOG_LEVEL` | `INFO` | Uvicorn (handler HTTP server) log level: `DEBUG`, `INFO`, `WARNING`, `ERROR`. The SDK logger reads `ATLAN_LOG_LEVEL` only, so set that to change SDK log output. (`CRITICAL` is not a recommended level per ADR-0011.) |
+| `--service-name` | — | — | **Deprecated, removed in v4.0.0.** Ignored, with a startup warning, and hidden from `--help`. Telemetry's `service.name` is `OTEL_SERVICE_NAME` (default `atlan-application-sdk`). |
 
 ---
 
@@ -114,7 +114,7 @@ The CLI accepts both explicit flags and environment variables. Flags take priori
 |---------|-----------|-----------|-----------|---------|
 | Temporal host | `--temporal-host` | `ATLAN_TEMPORAL_HOST` | `ATLAN_WORKFLOW_HOST` (v2) | `localhost:7233` |
 | Handler host | `--handler-host` | `ATLAN_HANDLER_HOST` | `ATLAN_APP_HTTP_HOST` (v2) | `0.0.0.0` |
-| Log level | `--log-level` | `ATLAN_LOG_LEVEL` | `LOG_LEVEL` (v2) | `INFO` |
+| Uvicorn log level (SDK logger: `ATLAN_LOG_LEVEL` only) | `--log-level` | `ATLAN_LOG_LEVEL` | `LOG_LEVEL` (v2) | `INFO` |
 
 ---
 
