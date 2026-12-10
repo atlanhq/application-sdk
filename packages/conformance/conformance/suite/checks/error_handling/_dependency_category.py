@@ -49,6 +49,7 @@ SDK_DEPENDENCY_UNAVAILABLE_CLASSES: frozenset[str] = frozenset(
         "LockAcquisitionError",
         "MarkerUploadError",
         "ObjectStoreDownloadError",
+        "ObjectStorePreflightUnavailableError",
         "ObjectStoreReadError",
         "PubSubError",
         "PubSubUnavailableError",

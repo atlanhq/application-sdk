@@ -36,7 +36,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.preflight` | _(no description)_ | 78 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
-| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
+| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 149 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
 | `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 521 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
@@ -10476,6 +10476,14 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Also importable from:** `application_sdk.storage.errors`
 - **Signature:** `class ObjectStorePreflightError(message: str, ...)`
 - **Summary:** One or more object stores failed the SDR boot-time access preflight.
+- **Defined in:** `application_sdk/storage/errors.py`
+
+#### `ObjectStorePreflightUnavailableError`
+
+- **Import:** `from application_sdk.storage import ObjectStorePreflightUnavailableError`
+- **Also importable from:** `application_sdk.storage.errors`
+- **Signature:** `class ObjectStorePreflightUnavailableError(message: str, ...)`
+- **Summary:** The SDR boot-time access preflight failed, and only transiently.
 - **Defined in:** `application_sdk/storage/errors.py`
 
 #### `ObjectStoreReadError`

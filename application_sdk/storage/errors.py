@@ -35,6 +35,7 @@ __all__ = [
     "DeploymentObjectStoreMissingError",
     "ObjectStoreNotProvidedError",
     "ObjectStorePreflightError",
+    "ObjectStorePreflightUnavailableError",
     "SdrStorageDiskFullError",
     "StorageAuthError",
     "StorageBindingBrokenError",
@@ -768,7 +769,9 @@ class ObjectStorePreflightError(PreconditionError, StorageError):
     the probe runs once at boot and the process exits, so nothing retries the
     same call, and a missing binding or a wrong credential only clears once
     the store configuration changes. ``StorageError`` stays a parent so
-    ``except StorageError`` still catches it.
+    ``except StorageError`` still catches it. When every failed store failed
+    only transiently, :class:`ObjectStorePreflightUnavailableError` is raised
+    instead.
     """
 
     code: ClassVar[str] = "PRECONDITION_STORAGE_PREFLIGHT"
@@ -792,6 +795,50 @@ class ObjectStorePreflightError(PreconditionError, StorageError):
     ) -> None:
         StorageError.__init__(self, message=message, cause=cause, error_code=error_code)
         self.failure_count = failure_count
+
+
+@dataclass(kw_only=True)
+class ObjectStorePreflightUnavailableError(ObjectStorePreflightError):
+    """The SDR boot-time access preflight failed, and only transiently.
+
+    Raised by ``verify_object_store_access`` in place of
+    :class:`ObjectStorePreflightError` when every failed store failed for a
+    reason a later attempt may clear: a probe timeout, an unclassified
+    connectivity failure, or a bucket relocation in progress. No binding is
+    missing and no store denied the credentials, so no configuration change
+    is known to be needed, and the category is DEPENDENCY_UNAVAILABLE. If any
+    store failed for a configuration or credential reason, the whole report
+    is the PRECONDITION parent, because that store needs a change whatever
+    the others did.
+
+    A subclass of :class:`ObjectStorePreflightError`, so
+    ``except ObjectStorePreflightError`` still catches it.
+    """
+
+    code: ClassVar[str] = "DEPENDENCY_UNAVAILABLE_STORAGE_PREFLIGHT"
+    # conformance: ignore[P002] declared so the parent's PRECONDITION identity cannot leak in
+    category: ClassVar[FailureCategory] = FailureCategory.DEPENDENCY_UNAVAILABLE
+    default_retryable: ClassVar[bool] = True
+    audience: ClassVar[Audience] = Audience.APP_OWNER
+    _CATEGORICAL_BASE: ClassVar[type[AppError]] = DependencyUnavailableError
+
+    # Restated so the capability manifest and the surface gate read the
+    # signature from this class body (see ``StorageError``).
+    def __init__(
+        self,
+        message: str,
+        *,
+        failure_count: int = 0,
+        cause: Exception | None = None,
+        error_code: ErrorCode | None = None,
+    ) -> None:
+        ObjectStorePreflightError.__init__(
+            self,
+            message,
+            failure_count=failure_count,
+            cause=cause,
+            error_code=error_code,
+        )
 
 
 @dataclass(kw_only=True)
