@@ -22,10 +22,14 @@ from _workflows import ACTIONS, WORKFLOWS, load_workflow, step_named
 _SHELL = r"(?:ba|da|k|z)?sh"
 _FETCH = r"(?:curl|wget)"
 
+#: Prefixes that still run the command after them: ``sudo -E``, ``env A=1``,
+#: and the ``command`` / ``exec`` / ``nohup`` wrappers, in any order.
+_WRAPPER = r"(?:(?:sudo(?:\s+-\S+)*|env(?:\s+\S+=\S*)*|command|exec|nohup)\s+)*"
+
 #: Forms that execute fetched content: a pipe into a shell (optionally through
-#: sudo or env), ``sh -c "$(curl …)"`` and ``bash <(curl …)``.
+#: a wrapper), ``sh -c "$(curl …)"`` and ``bash <(curl …)``.
 _PIPE_TO_SHELL = re.compile(
-    rf"\b{_FETCH}\b[^\n|]*\|\s*(?:sudo\s+(?:-\S+\s+)*)?(?:env\s+(?:\S+=\S*\s+)*)?{_SHELL}\b"
+    rf"\b{_FETCH}\b[^\n|]*\|\s*{_WRAPPER}{_SHELL}\b"
     rf"|\b{_SHELL}\s+(?:-\w+\s+)*[\"']?\$\(\s*{_FETCH}\b"
     rf"|\b{_SHELL}\s+<\(\s*{_FETCH}\b"
 )
@@ -56,6 +60,8 @@ def _offenders(root: Path) -> list[str]:
         "wget -qO- https://example.invalid/i.sh | bash",
         "curl -fsSL https://example.invalid/i.sh | sudo -E bash -s -- --flag",
         "curl -fsSL https://example.invalid/i.sh | env FOO=1 zsh",
+        "curl -fsSL https://example.invalid/i.sh | command bash",
+        "curl -fsSL https://example.invalid/i.sh | sudo env A=1 command sh",
         'sh -c "$(curl -fsSL https://example.invalid/i.sh)"',
         "bash <(curl -s https://example.invalid/i.sh)",
     ],
@@ -108,8 +114,19 @@ def test_temporal_cli_is_a_pinned_checksummed_release() -> None:
         "https://github.com/temporalio/cli/releases/download/v${TEMPORAL_CLI_VERSION}/"
         in run
     ), "the CLI must come from a temporalio/cli release at the pinned version"
-    assert "${TEMPORAL_CLI_SHA256}" in run and "sha256sum -c" in run, (
-        "the downloaded tarball must be checked against TEMPORAL_CLI_SHA256"
+    # The file checked must be the file downloaded and the file extracted, and
+    # the check must come before the extract: a checksum over any other path
+    # leaves the tarball unverified.
+    tarball = '"/tmp/${TARBALL}"'
+    download = run.find(f"-O {tarball}")
+    check = run.find('"${TEMPORAL_CLI_SHA256}  /tmp/${TARBALL}" | sha256sum -c -')
+    extract = run.find(f"tar -xzf {tarball}")
+    assert -1 not in (download, check, extract), (
+        "download to, sha256sum-check and extract the same /tmp/${TARBALL}"
+    )
+    assert download < check < extract, (
+        "the tarball must be checked against TEMPORAL_CLI_SHA256 after the "
+        "download and before it is extracted"
     )
 
 
