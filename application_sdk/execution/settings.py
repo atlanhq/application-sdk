@@ -144,7 +144,12 @@ class InterceptorSettings:
     """
 
     enable_output_interceptor: bool = True
-    """Enable structured output collection interceptor (metrics/artifacts)."""
+    """Merge collected ``get_outputs()`` metrics and artifacts into the workflow result.
+
+    Only that merge: the output interceptor itself is always registered, so
+    skipped-record and fetch-failure files, the ``partial_success`` status and
+    the activity result decode check do not depend on this setting.
+    """
 
     enable_sizing_telemetry: bool = False
     """Collect per-activity peak memory and CPU throttling. Off by default, and

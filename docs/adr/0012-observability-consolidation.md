@@ -105,7 +105,10 @@ match the rest of the surface.
 - Product-feature interceptors stay separate — `OutputInterceptor` (UI
   artifacts merged into workflow output) and `EventInterceptor` (v3
   audit / dashboard event bus) are not observability and remain their
-  own interceptors gated by their own settings.
+  own interceptors gated by their own settings. `OutputInterceptor` is
+  always registered, since it also persists skipped-record and
+  fetch-failure parts and checks activity results decode; its setting
+  gates only merging the metrics and artifacts into the workflow result.
   `OutputInterceptor` carries each activity's metrics and artifacts back
   to the workflow on the activity's own result (the `metrics` /
   `artifacts` fields of `Output`, or a reserved `_atlan_outputs` key on a
