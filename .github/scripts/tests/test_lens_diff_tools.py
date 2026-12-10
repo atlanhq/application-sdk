@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import base64
 import json
 import re
 import threading
+import zlib
 from pathlib import Path
 from typing import Any, cast
 
@@ -839,16 +841,16 @@ def test_state_from_a_newer_lens_with_unknown_fields_still_decodes():
     )
     body = st.encode()
     raw = json.loads(
-        findings_mod.zlib.decompress(
-            findings_mod.base64.b64decode(
+        zlib.decompress(
+            base64.b64decode(
                 re.search(r"<!-- [^:]+:(\S+) -->", body).group(1)  # pyright: ignore[reportOptionalMemberAccess]
             )
         )
     )
     raw["some_future_field"] = [1]
     raw["findings"][0]["some_future_finding_field"] = "x"  # nested, too
-    blob = findings_mod.base64.b64encode(
-        findings_mod.zlib.compress(json.dumps(raw).encode())
+    blob = base64.b64encode(
+        zlib.compress(json.dumps(raw).encode())
     ).decode()
     back = decode_state(f"<!-- {findings_mod.STATE_MARKER}:{blob} -->")
     assert back.round == 2
