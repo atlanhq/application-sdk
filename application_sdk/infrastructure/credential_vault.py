@@ -104,7 +104,12 @@ class CredentialVault(Protocol):
             Dict containing the fully-resolved credential fields.
 
         Raises:
-            CredentialVaultUnavailableError: If resolution fails.
+            CredentialVaultUnavailableError: If resolution fails on a retryable
+                platform outage, or on an error no layer below classified.
+            AppError: A failure classified where it happened whose category,
+                audience or retryability differs from
+                ``CredentialVaultUnavailableError``'s (an access denial, a
+                definitive store rejection, a malformed GUID), raised unchanged.
         """
         ...
 

@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from application_sdk.errors.leaves import ColdStartRaceError
+from application_sdk.errors.leaves import ColdStartRaceError, InvalidInputError
 from application_sdk.infrastructure._dapr.credential_vault import (
     DaprCredentialVault,
     _resolve_credentials,
@@ -22,6 +22,7 @@ from application_sdk.infrastructure.credential_vault import (
     CredentialConfigNotFoundError,
     CredentialVaultError,
 )
+from application_sdk.infrastructure.secrets import SecretStoreError
 from tests.unit.infrastructure._credential_vault_fakes import (
     binding_500 as _binding_500,
 )
@@ -334,19 +335,24 @@ class TestDaprCredentialVaultGetCredentials:
         assert f"sha256:{expected_hash}" in logged
 
     async def test_guid_validation_rejects_path_traversal(self) -> None:
-        """GUIDs with unsafe characters (e.g. '../') raise CredentialVaultError immediately."""
+        """GUIDs with unsafe characters (e.g. '../') raise a non-retryable
+        InvalidInputError immediately, not a retryable vault outage."""
         mock_client = _make_mock_dapr_client(config_bytes=b"", secret_data={})
         vault = self._make_vault(mock_client)
 
-        with pytest.raises(CredentialVaultError, match="Invalid credential GUID"):
+        with pytest.raises(InvalidInputError, match="Invalid credential GUID") as exc:
             await vault.get_credentials("../../etc/passwd")
+
+        assert not isinstance(exc.value, CredentialVaultError)
+        assert exc.value.effective_retryable is False
+        assert exc.value.field == "credential_guid"
 
     async def test_guid_validation_rejects_slash(self) -> None:
         """Slashes in GUIDs are rejected before any network call."""
         mock_client = _make_mock_dapr_client(config_bytes=b"", secret_data={})
         vault = self._make_vault(mock_client)
 
-        with pytest.raises(CredentialVaultError, match="Invalid credential GUID"):
+        with pytest.raises(InvalidInputError, match="Invalid credential GUID"):
             await vault.get_credentials("valid-prefix/injected")
 
         mock_client.invoke_binding.assert_not_called()
@@ -495,11 +501,15 @@ class TestDaprCredentialVaultColdStartRetry:
 
         with patch("application_sdk.constants.DEPLOYMENT_NAME", "production"):
             vault = self._make_vault(mock_client)
-            with pytest.raises(CredentialVaultError):
+            with pytest.raises(SecretStoreError) as exc_info:
                 await vault.get_credentials("my-guid")
 
-        # A definitive rejection fails fast — never retried.
+        # A definitive rejection fails fast — never retried — and leaves the
+        # vault as the classifier's non-retryable rejection, not as a
+        # retryable CredentialVaultError outage (FND-6192).
         assert calls["n"] == 1
+        assert not isinstance(exc_info.value, CredentialVaultError)
+        assert exc_info.value.effective_retryable is False
 
     async def test_definitively_absent_bundle_proceeds_with_empty_secrets(
         self,
