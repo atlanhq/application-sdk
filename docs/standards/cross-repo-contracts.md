@@ -384,7 +384,7 @@ than the handler's list, and it is empty on the `frame_lost` block the workflow 
 a killed attempt that left no evidence. A consumer must attribute from `details[0]` and
 treat `checks` as supplementary, never index `checks[0]`.
 
-`details[0]` is `_primary_failure()` in `application_sdk/handler/_preflight_outcome.py`: the
+`details[0]` is `_primary_failure()` in `application_sdk/preflight/outcome.py` (re-exported from `application_sdk/handler/_preflight_outcome.py`): the
 verdict's aggregate `result.error` when set, else the most decisive failed check (the first in
 <!-- gate-policy:deterministic-blocking -->`AUTH`, `PERMISSION`, `NOT_FOUND`, `INVALID_INPUT`, `PRECONDITION`<!-- /gate-policy -->, then the first in
 <!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->, then the first typed error;
@@ -419,7 +419,7 @@ producer. It holds another repo's address, route path and request shape.
 
 | | |
 |---|---|
-| **Produced by** | `PREFLIGHT_RESULTS_ENDPOINT` in `application_sdk/constants.py`; the row is built by `build_check_result()` and sent by `post_check_result()` in `application_sdk/execution/_temporal/preflight_persist.py`, from the injected preflight gate |
+| **Produced by** | `PREFLIGHT_RESULTS_ENDPOINT` in `application_sdk/constants.py`; the row is built by `build_check_result()` from the `verdict` of the gate's `OutcomeRow` (`application_sdk/preflight/outcome.py`), the same object the gate logs, and sent by `post_check_result()` in `application_sdk/execution/_temporal/preflight_persist.py`, from the injected preflight gate |
 | **Sent to** | `POST http://system-workflows.system-workflows-app.svc.cluster.local:8000/continuous-preflight/check-results` — the **whole URL is one constant**, never composed from a base plus a path |
 | **Body** | `PreflightCheckResult`: `workflow_slug`, `origin`, `payload`, `extraction_method`, `connection_qualified_name`, `app_id`, `app_version`. Field names must match the receiver's request model exactly; `origin` and `extraction_method` are validated server-side against closed enums |
 | **Read by** | The `system-workflows` app (`atlanhq/atlan-system-workflows-app`, `app/continuous_preflight/api.py`), which holds the only writer principal for the tenant's `apps.system-workflows` Iceberg namespace and derives the table's own columns from `payload` |
@@ -522,7 +522,7 @@ breaking change for the UI and the dashboards, adding one is not.
 
 | | |
 |---|---|
-| **Produced by** | `gate_outcome_row()` in `application_sdk/execution/_temporal/preflight_gate.py`, from the `GateAction` that `gate_action()` returns and the gate enforces (the activity and the workflow frame each call it once per decision); the vocabularies are `GateDecision` and `GateReason` in `application_sdk/preflight/policy.py` |
+| **Produced by** | `gate_outcome_row()` in `application_sdk/execution/_temporal/preflight_gate.py` (the log view of the gate's `OutcomeRow`; the keys are written by `GateFields` in `application_sdk/preflight/outcome.py`), from the `GateAction` that `gate_action()` returns and the gate enforces (the activity and the workflow frame each call it once per decision); the vocabularies are `GateDecision` and `GateReason` in `application_sdk/preflight/policy.py` |
 | **Shape** | Two keys on the `Preflight gate outcome` log row. `gate_decision` is `blocked` / `proceeded` (`deferred` is in the vocabulary, but a deferring attempt emits no row). `gate_decision_reason` is the `GateReason` value of the `gate_action()` table row that decided: `ready`, `soft_posture`, `blocking_category`, `non_blocking_category`, `unidentifiable_connection`, `duplicate_workflow`, `gate_broken`, `deprecated_fail_open`, `warmup_posture` (`retried_category` and `storage_retry` are deferrals, so no row carries them). Present on every row the worker gate decided on; absent on a `skipped` row, which ran no gate |
 | **Read by** | Dashboards built on the gate row (connector-pulse's preflight boards). Additive: a reader that ignores the keys sees the row it always did |
 | **Pinned by** | `TestTheVocabulary`, `TestTheActivityRow` and `TestTheWorkflowFrameRow` in `tests/unit/execution/test_preflight_gate_decision.py`; the warmup rows in `TestUnavailable` and `TestTheCeiling` in `tests/unit/execution/test_preflight_warmup.py` |

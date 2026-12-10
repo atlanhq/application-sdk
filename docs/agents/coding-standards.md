@@ -187,7 +187,10 @@ beside one). Each row stamps `failure.audience` (who must act) except `proceeded
   block, so it has no such record and is reachable through `failure.message` only.
 - **Interactive surfaces** (the HTTP `/workflows/v1/check` endpoint and the SDR
   `sdr:preflight_check` activity) emit the sibling `Preflight check outcome` row via
-  `emit_preflight_check_outcome`, with `preflight_surface` naming the surface. The level
+  `emit_preflight_check_outcome`, with `preflight_surface` naming the surface. The gate's row and
+  this one are both `OutcomeRow` (`application_sdk/preflight/outcome.py`): build a row through it,
+  never a dict of your own. On the API host, `LoggingPreflightObserver` records the same row at the
+  same level, passing its attributes as `extra=`. The level
   follows whether the log is the delivery channel: HTTP rows stay `info` (the verdict IS
   the response body rendered in the setup form); SDR failures surface through a workflow
   run log read at the default ERROR filter, so SDR rows mirror the gate — `not_ready` at

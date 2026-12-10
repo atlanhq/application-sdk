@@ -6756,7 +6756,7 @@ HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service
 
 - **Import:** `from application_sdk.handler.routes import LoggingPreflightObserver`
 - **Signature:** `class LoggingPreflightObserver(app_name: str) -> None`
-- **Summary:** Default observer: one structured log line per verdict or crash.
+- **Summary:** Default observer: the ``Preflight check outcome`` row, through the SDK logger.
 - **Defined in:** `application_sdk/handler/routes.py`
 
 #### `ManifestInput`
@@ -6834,7 +6834,7 @@ HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service
 
 - **Import:** `from application_sdk.handler.routes import PreflightObserver`
 - **Signature:** `class PreflightObserver`
-- **Summary:** Where the ``/check`` route reports a verdict or a crash.
+- **Summary:** Where the ``/check`` route reports a verdict or a crash: the row's sink.
 - **Defined in:** `application_sdk/handler/routes.py`
 
 #### `PreflightOutput`
