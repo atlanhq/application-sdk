@@ -459,6 +459,25 @@ class TestExtractContext:
         ctx = extract_context(root)
         assert ctx.has_complex_entry_point is True
 
+    def test_entry_point_in_file_defining_app_on_v2_base(self, tmp_path: Path) -> None:
+        """The class name does not end in ``Application``; its base does."""
+        root = tmp_path / "atlan-test-app"
+        _write(
+            tmp_path,
+            "atlan-test-app/main.py",
+            """\
+            class MyApp(
+                BaseApplication,
+            ):
+                pass
+
+            async def main():
+                await start_worker()
+            """,
+        )
+        ctx = extract_context(root)
+        assert ctx.has_complex_entry_point is True
+
     def test_entry_point_call_without_application_not_flagged(
         self, tmp_path: Path
     ) -> None:

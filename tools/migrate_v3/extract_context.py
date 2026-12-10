@@ -75,11 +75,17 @@ _COMPLEX_ENTRY_RE = re.compile(
     r"\b(?:start_worker|start_server|setup_server|include_router)\b"
 )
 
-# A v2 application class defined (``class MyApplication(...)``) or
-# instantiated (``BaseApplication(...)``, ``MyApplication(...)``). The entry
+# A v2 application class defined or instantiated. Defined: a class that is
+# named ``*Application`` (``class MyApplication(...)``) or has an
+# ``*Application`` base under any name (``class MyApp(BaseApplication)``).
+# Instantiated: ``BaseApplication(...)``, ``MyApplication(...)``. The entry
 # point lives in the file that does either, so only such a file is tested
 # against _COMPLEX_ENTRY_RE.
-_APPLICATION_REF_RE = re.compile(r"\b\w*Application\s*\(")
+_APPLICATION_REF_RE = re.compile(
+    r"\b\w*Application\s*\("
+    r"|^[ \t]*class\s+\w+\s*\([^)]*\b\w*Application\b",
+    re.MULTILINE,
+)
 
 
 # ---------------------------------------------------------------------------
