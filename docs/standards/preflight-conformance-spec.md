@@ -170,6 +170,8 @@ Run tests without production credentials or live customer systems. Isolate delib
 | Budget exhaustion and retry | Connect plus probes plus retry waits plus cleanup fit remaining time; Retry-After and driver/wrapper boundaries cannot silently reset the deadline. |
 | Typed/actionable/safe output | All failed rows meet the result contract; aggregate cause matches blocker; synthetic secret absent from message, action, evidence, cause, and captured logs. |
 
+**Ownership.** The hung probe, cancellation and budget rows test the SDK's preflight runner, not the app: the probe is injected in place of the app's handler, so the observation is the same for every app. The SDK proves them once, in its own suite, through the scenario harness (`run_preflight_scenarios` faults `hung_probe`, `cancellation`, `budget_overrun`). F016 does not ask an app for them once its `uv.lock` resolves atlan-application-sdk 3.65.0 or later; below that, or with no readable lock, they stay required. Every other row drives the app's own handler and is app-owned. The split is `conformance.preflight_scenarios.SDK_OWNED_SCENARIOS`.
+
 The adapter must explicitly mark unsupported scenario families with a reason. Skips, xfails, zero collected tests, missing adapters, or fixture setup failures cannot establish conformance. Measure evidence coverage per entrypoint and scenario rather than test-file presence.
 
 #### Warmup scenarios (recommended; not detected)

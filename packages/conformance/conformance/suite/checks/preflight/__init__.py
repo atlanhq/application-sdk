@@ -69,7 +69,7 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
     findings.extend(_lifetime.scan(reg))
     findings.extend(_retired_suppression.scan(reg))
     findings.extend(coverage_findings(reg))
-    scenario_findings = _scenarios.scan(reg, build_registry(test_paths, root))
+    scenario_findings = _scenarios.scan(reg, build_registry(test_paths, root), root)
     findings.extend(scenario_findings)
     # A value-level F019 gap names a property every registered F016 scenario
     # asserts through assert_preflight_result. With the matrix fully defined,
