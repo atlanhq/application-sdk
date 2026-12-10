@@ -672,6 +672,9 @@ credentialSharedExtraBefore: String?
 /// is set to a private endpoint. Set `required = false` on that field (it must
 /// not be required in every mode); the rule adds the requirement in its mode.
 ///
+/// The frontend also uses `config.anyOf` for visibility: a property named in a
+/// rule's `required` is hidden unless that rule (or another naming it) matches.
+///
 /// Default empty: `config.anyOf` holds only the auth-type branches, as before.
 /// Only `config.anyOf` changes: the properties, `extra.anyOf`
 /// (`credentialSharedExtraRules`), the credential body and the e2e credential

@@ -2154,6 +2154,10 @@ typed base `ui` (widget, label, placeholder, grid, rules), its typed `default`
 
 Each `credentialRules` entry renders as `{"properties": {<property>:
 {"const": <value>}}, "required": [...]}`, the shape of the auth-type branches.
+The frontend reads `config.anyOf` for visibility too: it hides every property a
+rule names in `required`, and shows it again while all of that rule's
+`properties` match the form. A property named only in a rule is therefore
+hidden outside that rule's mode, as an auth pane is outside its auth type.
 The frontend lays the form out in `config.properties` order, so
 `credentialSharedExtraBefore` puts a select that reveals a field above it.
 
