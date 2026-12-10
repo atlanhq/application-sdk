@@ -414,6 +414,25 @@ class TestAppConfigFromArgsAndEnv:
         config = AppConfig.from_args_and_env(args)
         assert config.log_level == "WARNING"
 
+    @pytest.mark.parametrize(
+        ("value", "expected"),
+        [
+            ("WARN", "WARNING"),
+            ("fatal", "CRITICAL"),
+            ("TRACE", "INFO"),
+            ("bogus", "INFO"),
+        ],
+    )
+    def test_env_log_level_is_normalised_like_the_sdk_logger(
+        self, monkeypatch: pytest.MonkeyPatch, value: str, expected: str
+    ) -> None:
+        """FND-6143: Uvicorn has no ``warn`` level, so the raw value used to
+        fail in Uvicorn; it now resolves as ``constants.LOG_LEVEL`` does."""
+        monkeypatch.setenv("ATLAN_APP_MODULE", "pkg:App")
+        monkeypatch.setenv("ATLAN_LOG_LEVEL", value)
+        config = AppConfig.from_args_and_env(self._make_args())
+        assert config.log_level == expected
+
     def test_v2_temporal_tls_enabled(self, monkeypatch: pytest.MonkeyPatch) -> None:
         # Customer chart predating the v3 rename still sets the v2 name —
         # the SDK should pick it up so the deployment doesn't have to be
