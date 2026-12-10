@@ -58,7 +58,12 @@ from pydantic import BaseModel
 
 from application_sdk._runtime.offload import run_in_thread
 from application_sdk._runtime.progress import current_progress_tracker
-from application_sdk.contracts.types import FileReference, Lazy, StoreTarget
+from application_sdk.contracts.types import (
+    FileReference,
+    Lazy,
+    StorageTier,
+    StoreTarget,
+)
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.storage._concurrency import _run_bounded
 from application_sdk.storage._local_marker import (
@@ -68,8 +73,10 @@ from application_sdk.storage._local_marker import (
     trusted_digest,
 )
 from application_sdk.storage._positional import keyword_only_after
+from application_sdk.storage.errors import StorageConfigError
 from application_sdk.storage.reference import (
     _materialize_dedup_key,
+    _persist_target,
     _write_local_sidecar,
 )
 
@@ -507,6 +514,81 @@ def _materialize_key(ref: FileReference) -> str:
     return f"{ref.store.value}:{_materialize_dedup_key(ref.storage_path)}"
 
 
+def _field_label(named: NamedFileRef) -> str:
+    """How an error names the field *named* was reached through."""
+    if named.owner is None:
+        return "a top-level FileReference" if not named.field else named.field
+    return f"{named.owner.__name__}.{named.field}"
+
+
+#: What one upload to a pinned key is made of: the file or directory read
+#: (``realpath``, so two spellings of one path agree) and the tier the durable
+#: ref carries. Two refs with an equal claim on one key share its upload.
+_PinClaim = tuple[str, StorageTier]
+
+
+class _PersistPlan:
+    """Pass 1 of persist: which upload each ephemeral ref is part of.
+
+    A ref with no pinned ``storage_path`` is its own upload, keyed by
+    ``id(ref)``: persist generates a fresh key for it. Refs pinned to one key
+    share a single upload when they persist the same local path at the same
+    tier, and are refused when they do not (FND-6196). Before, each was
+    uploaded concurrently to the one key: with bodies of equal size both
+    reported success, the store held whichever finished last, and the next
+    task read those bytes through the other ref; with different sizes the
+    loser failed as an incomplete upload, which one depending on scheduling.
+    """
+
+    def __init__(self) -> None:
+        self._keys: dict[int, str] = {}
+        self._claims: dict[str, tuple[NamedFileRef, _PinClaim]] = {}
+
+    def key_for(self, named: NamedFileRef) -> str:
+        """Upload key for *named*'s ref; raises if its pin is already claimed.
+
+        Raises:
+            StorageConfigError: Another ref already pins the same key to a
+                different local path or tier. Raised before any upload runs.
+            StorageRootKeyError: The ref pins the store root.
+        """
+        ref = named.ref
+        target = _persist_target(ref)
+        if target is None:
+            key = f"id:{id(ref)}"
+        else:
+            key = f"pin:{target}"
+            assert ref.local_path is not None  # persist only plans local refs
+            claim: _PinClaim = (os.path.realpath(ref.local_path), ref.tier)
+            first, first_claim = self._claims.setdefault(key, (named, claim))
+            if first_claim != claim:
+                raise _pin_conflict(
+                    target, first, named, same_path=first_claim[0] == claim[0]
+                )
+        self._keys[id(ref)] = key
+        return key
+
+    def key_of(self, ref: FileReference) -> str | None:
+        """The key :meth:`key_for` gave *ref*, or ``None`` if it was not planned."""
+        return self._keys.get(id(ref))
+
+
+def _pin_conflict(
+    target: str, first: NamedFileRef, second: NamedFileRef, *, same_path: bool
+) -> StorageConfigError:
+    """The error for two refs pinning *target* to different content."""
+    what = "different tiers" if same_path else "different local files"
+    return StorageConfigError(
+        f"Two FileReferences in the task result pin storage_path '{target}' "
+        f"with {what}: {_field_label(first)} and {_field_label(second)}. "
+        "Both would be uploaded to the one key, and only one upload can "
+        "survive there, so a later task would read the other's bytes. Give "
+        "each its own storage_path, or leave storage_path unset so the SDK "
+        "generates a unique key.",
+        key=target,
+    )
+
+
 async def _discard_persisted(
     store: ObjectStore,
     persisted: list[tuple[FileReference, FileReference]],
@@ -582,10 +664,14 @@ async def _replace_refs(
     Uses a three-pass approach:
 
     - **Pass 1 (collect)**: walk the tree, bucket unique operations by
-      ``storage_path`` (materialize) or ``id(ref)`` (persist).  Refs sharing
+      ``storage_path`` (materialize) or upload target (persist).  Refs sharing
       the same ``storage_path`` are coalesced — only the first-encountered ref
       triggers an actual download. Whether a ref needs materialising is
-      decided once here, off the event loop, and reused by pass 3.
+      decided once here, off the event loop, and reused by pass 3. In persist
+      mode a ref with no pin is its own upload; refs pinning one key share an
+      upload when they name the same local path and tier, and the pass raises
+      ``StorageConfigError`` before anything is uploaded when they do not
+      (see ``_PersistPlan``).
     - **Pass 2 (execute)**: run all unique coroutines concurrently, at most
       ``MAX_CONCURRENT_STORAGE_TRANSFERS`` at a time. The first failure
       cancels the rest and waits for them, threads included, before it
@@ -628,7 +714,9 @@ async def _replace_refs(
 
     # ── Pass 1: collect unique operations ─────────────────────────────────────
     # materialize: dedup by storage_path — same remote file → one download.
-    # persist:     dedup by id(ref)      — same Python object → one upload.
+    # persist:     dedup by target       — one pinned key → one upload; an
+    #              unpinned ref is its own upload (_PersistPlan).
+    _plan = _PersistPlan()
     _factories: dict[str, Callable[[], Coroutine[Any, Any, FileReference]]] = {}
     _winners: dict[str, FileReference] = {}
     # materialize: refs to check, in tree order. Whether each needs a download
@@ -655,7 +743,7 @@ async def _replace_refs(
         if not node.auto_materialize:
             continue  # app owns the lifecycle for this ref — skip
         if mode == "persist" and node.local_path is not None and not node.is_durable:
-            key = str(id(node))
+            key = _plan.key_for(named)
             if key not in _factories:
                 _factories[key] = lambda r=node: persist_file_reference(
                     store, r, output_path=output_path
@@ -741,7 +829,13 @@ async def _replace_refs(
     # ── Pass 3: scatter results back through the tree ─────────────────────────
     def _scatter(node: FileReference) -> FileReference:
         if mode == "persist" and node.local_path is not None and not node.is_durable:
-            return _results.get(str(id(node)), node)
+            planned = _plan.key_of(node)
+            result = node if planned is None else _results.get(planned, node)
+            # A ref sharing another's upload names the same file, maybe
+            # spelled differently: it keeps its own local_path.
+            if result is not node and result.local_path != node.local_path:
+                result = result.model_copy(update={"local_path": node.local_path})
+            return result
         if mode == "materialize" and _needs.get(id(node), False):
             key = _materialize_key(node)
             result = _results.get(key, node)
