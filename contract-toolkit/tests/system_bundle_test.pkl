@@ -130,7 +130,7 @@ facts {
         }
       }
     }.output.files.toMap().mapValues((_, f) -> f.text))
-      .contains("`Entrypoint(digest-step).e2eOverrides.requiredDagNodes` is set on a system app or entrypoint with no `uiConfig`.")
+      .contains("`e2eOverrides.requiredDagNodes` on entrypoint \"digest-step\" is set on a contract with no `uiConfig`.")
     // Control: the same bundle without it generates.
     mixedBundle.output.files.toMap().mapValues((_, f) -> f.text).length > 0
   }

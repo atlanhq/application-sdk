@@ -19,7 +19,8 @@ class ExportGeneratedE2EBase(BaseE2ETest):
     # fetches THIS entrypoint's manifest from the deployed pod. A bare fetch
     # 404s "No manifest available" on a multi-entrypoint app.
     entrypoint = "export"
-    # Declared in the contract (e2eOverrides.requiredDagNodes).
+    # Declared on this entrypoint in contract/app.pkl
+    # (e2eOverrides.requiredDagNodes).
     required_dag_nodes = ("post_fetch",)
     expect_connection = False
     require_nonempty_assets = False
