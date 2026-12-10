@@ -218,6 +218,7 @@ under `streaming` and is meaningless outside AE's current implementation.
 |---|---|---|---|
 | `maxRetries` | `Int` (≥ 0) | `3` | Redelivery bound for the batch path. **Inert under `streaming.enabled`, and suppressed from the rendered manifest** — the streaming path reads neither it nor `ack_paths`; a run's retries are Temporal's, set by AE. |
 | `ackPaths` | `Listing<String>` | `new Listing {}` | JSONPaths to the ack parquet. Empty renders AE's fire-and-forget `[""]`, never `[]` — and `[""]` is still rendered under streaming, because AE rejects a workflow whose event trigger has no `ack_paths` at all. **Declaring a real path alongside `streaming.enabled` is refused at eval time** — see Caveats. |
+| `minIntervalSeconds` | `Int` (≥ 30)? | `null` | Rate-limit floor for the batch path: AE fires the workflow at most once every N seconds. Rendered as `trigger_config.min_interval_seconds` after `ack_paths`; `null` omits the key and AE applies its own default (600). Lower it, to AE's floor of 30, for near-real-time push-fire (AE suggests raising `maxRetries` to match). Below 30 is refused (AE rejects it). **Declaring it alongside `streaming.enabled` is refused at eval time** — the streaming path dispatches before AE's rate-limit check. |
 | `streaming.enabled` | `Boolean` | `false` | Route this trigger to the streaming shell instead of a per-batch top-level run. |
 
 `enabled` is the whole surface. There is deliberately **no size or timing knob**: AE
@@ -371,6 +372,9 @@ reading any other `$.event.*` path fails its node with `did not match any value`
   the DAG produced its output" and behave as fire-and-forget. That costs events, not
   latency, so it is refused rather than silently voided. Drop `ackPaths`, or drop
   `streaming`.
+- **`minIntervalSeconds` together with `streaming.enabled` is refused at eval time.**
+  It bounds how often AE starts a fresh top-level run, and a streaming trigger is
+  routed before that check, so the value would render and be ignored.
 - **Handle `batch = null`.** Over AE's inline cap only the key is sent. A workflow that
   reads `batch` alone applies nothing and reports success, and Kafka is already acked
   by then — see *Your streaming workflow must handle both delivery forms* above. An
@@ -883,6 +887,11 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `credentialConnectorType` | String | `"rest"` | Default connector type (`"jdbc"`, `"rest"`). |
 | `credentialCommonFields` | Listing<CredentialFieldEntry> | `[]` | Fields shared across all auth types. |
 | `credentialSharedExtraFields` | Listing<CredentialFieldEntry> | `[]` | Fields under shared top-level `extra`. |
+| `credentialSharedExtraLabel` | String | `""` | `extra.ui.label` of the shared group. See [Shared extra group knobs](#shared-extra-group-knobs). |
+| `credentialSharedExtraHeader` | String? | `"Advanced"` | `extra.ui.header`; `null` omits it. |
+| `credentialSharedExtraNestedValue` | Boolean? | null | `extra.ui.nestedValue`, after `hidden`; null omits it. |
+| `credentialSharedExtraRules` | Listing<UIRule> | `[]` | Conditional-required rules rendered as `extra.anyOf`; each names only shared extra fields. |
+| `credentialIdentityProperties` | Boolean | `true` | `false` omits the hidden `name` / `connector` / `connectorType` properties of the primary config. |
 | `credentialAuthOptions` | Mapping<String, AuthOption>? | null | Auth type options. |
 | `credentialAuthTitle` | String | `"Authentication"` | Auth radio label. |
 | `credentialAuthDefault` | String? | null | Default auth type (defaults to first key). |
@@ -892,17 +901,205 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `credentialAuthWidth` | Int? | null | Grid width for auth-type radio. |
 | `credentialAuthHiddenEnumListForCreating` | Listing<String>? | null | Auth-type enum values hidden during credential creation. |
 | `credentialNamePlaceholder` | String | `"Host Name"` | Placeholder for hidden credential `name` field. |
+| `credentialConnectorDefault` | String? | null | Default for the hidden credential `connector` field. |
+| `credentialConnectorTypeDefault` | String? | null | `default` for the hidden credential `connectorType` field, rendered after its `ui`. See [Hidden connectorType default](#hidden-connectortype-default). |
 | `credentialUrlGroup` | AdvancedJDBCUrlGroup? | null | Opt-in JDBC Host↔URL credential form. Requires all `credentialAuthOptions` to be `JDBCUrlAuthOption`. |
 | `additionalCredentialConfigs` | Listing<CredentialConfig> | `[]` | Extra credential configmaps beyond `<connectorConfigName>.json`; `wrapper` / `identityProperties` reproduce legacy shapes. See [CredentialConfig](#credentialconfig--additional-credential-configmaps). |
+| `credentialExtraTopLevel` | Mapping<String, Any> | `{}` | Top-level keys the toolkit does not model (`jdbcCredentialTemplate`, `sageTemplate`, ...), written after `config`. See [Extra top-level keys](#extra-top-level-keys-on-credential-and-workflow-configs). |
 
 The auth-type radio's `ui.hidden` is auto-derived from `credentialAuthOptions.length == 1` — when the connector declares a single auth option, the radio is hidden and the default value is still emitted. No manual flag is required. An additional `CredentialConfig` can override this per config with `authHidden` (see [CredentialConfig](#credentialconfig--additional-credential-configmaps)).
+
+#### Hidden connectorType default
+
+Every credential form carries a hidden `connectorType` property, and the frontend
+submits it with every credential save. The top-level `defaultConnectorType`
+(`credentialConnectorType`) is only a fallback Heracles applies when a credential
+body has *no* `connectorType` key, so with an empty hidden field it never runs.
+Set `credentialConnectorTypeDefault` (or `connectorTypeDefault` on an additional
+`CredentialConfig`) when every saved credential must carry a type, e.g. `"dual"`
+for a JDBC connector whose credentials go through Heracles' JDBC merge:
+
+```pkl
+credentialConnectorType = "dual"
+credentialConnectorTypeDefault = "dual"
+```
+
+- **Default:** `null`. No `default` is rendered and existing forms are unchanged.
+  It is not derived from `credentialConnectorType`.
+- **Changes:** `config.properties.connectorType.default`, written after the
+  property's `ui` block.
+- **Does not change:** `defaultConnectorType`, `_input.py`, the manifest or the
+  e2e credential model.
+- **Refused:** on an additional config with `identityProperties = false`, which
+  has no hidden `connectorType` property.
 
 ### Workflow Config
 
 | Property | Type | Description |
 |---|---|---|
 | `uiConfig` | UIConfig | Setup form definition with tasks, rules. |
+| `hiddenExtractionMethod` | HiddenExtractionMethod? | A hidden single-option `extraction-method` radio in the workflow config only; see [Legacy workflow and credential form keys](#legacy-workflow-and-credential-form-keys). |
 | `inputs` | Mapping<FieldName, InputField> | Typed inputs with no setup-form widget. System apps only; see [System App Inputs](#system-app-inputs). |
+| `workflowConfigName` | String | Workflow configmap name and file stem. Default `name`. |
+| `workflowConfigExtraTopLevel` | Mapping<String, Any> | Top-level keys the toolkit does not model (legacy parallelism keys, ...), written after `config`. See [Extra top-level keys](#extra-top-level-keys-on-credential-and-workflow-configs). |
+
+#### Legacy workflow and credential form keys
+
+Three knobs reproduce keys a legacy marketplace configmap carries. All three
+are off by default, so contracts that do not set them generate byte-identical
+output. See [`examples/legacy-form-keys/`](../examples/legacy-form-keys/).
+
+| Knob | Default | Generated output when set | Unchanged |
+|---|---|---|---|
+| `FieldSpec.byocDisabledAtRoot: Boolean?` | unset: nothing at the root | `"BYOCdisabled": <value>` at the credential property's root, after `ui` | `ui.BYOCdisabled` (still from `byocDisabled`; set both to emit both), `_input.py`, e2e credential codegen |
+| `hiddenExtractionMethod: HiddenExtractionMethod?` | `null`: nothing | the radio below, appended after every `uiConfig` property, and `"extraction-method"` listed first in `task`'s step | manifest, `_input.py`, e2e codegen, credential config |
+| `UIConfig.emitEmptyAnyOf: Boolean` | `false`: no `anyOf` key when `rules` is empty | `"anyOf": []`, between `properties` and `steps` | everything else; no effect when `rules` is non-empty |
+
+```pkl
+credentialCommonFields {
+  new FieldSpec { name = "port"; fieldType = "number"; byocDisabled = true; byocDisabledAtRoot = true }
+}
+
+uiConfig {
+  tasks { ["Credential"] { inputs { ["credential-guid"] = new CredentialInput { credType = "atlan-connectors-x" } } } }
+  emitEmptyAnyOf = true
+}
+
+hiddenExtractionMethod {
+  task = "Credential"                 // the uiConfig.tasks key whose step lists the radio first
+  help = "Method for extracting metadata from the source"
+  // mode = "direct" (default) | "agent"; label = "Extraction Method" (default)
+}
+```
+
+`hiddenExtractionMethod` renders:
+
+```json
+"extraction-method": {
+  "type": "string",
+  "enum": ["direct"],
+  "default": "direct",
+  "required": true,
+  "ui": { "widget": "radio", "hidden": true, "label": "Extraction Method", "help": "..." }
+}
+```
+
+Use it for a connector that runs in one mode but whose legacy form still
+posts `extraction-method`. It is deliberately not a `uiConfig` property:
+
+- A modelled `extraction-method` makes the extract node pass the arg from the
+  form-field loop instead of the fallback slot, which moves it in
+  `manifest.json`.
+- It would also add a form field to the e2e substitutions.
+
+With `hiddenExtractionMethod`, the manifest still carries
+`"extraction_method": "{{extraction-method}}"` exactly as for any app that does
+not model the field. That template now resolves to the radio's value. For a
+connector with more than one mode, model `extraction-method` in `uiConfig`
+instead, as a `Radio` or an apitree-style `ConditionalInput` (see
+[`examples/agent-e2e/`](../examples/agent-e2e/)).
+
+Refused at generation:
+
+- with no `uiConfig`, including on a bundle root (set it on each entrypoint's
+  `contract`);
+- when `uiConfig` already declares `extraction-method`;
+- when `task` is not a `uiConfig.tasks` key. The error lists the keys.
+
+`emitEmptyAnyOf` pairs with removing `rules` when the legacy configmap had an
+empty `anyOf`. For example, a `whenInputs { ["extraction-method"] = "direct" }`
+rule that a post-generate hook used to overwrite with `[]`.
+
+### Extra top-level keys on credential and workflow configs
+
+Three properties add top-level keys the platform reads from a configmap but the
+toolkit does not model. Each replaces a `contract/post-generate.sh` step that
+loads the generated JSON and assigns keys.
+
+| Property | File it changes |
+|---|---|
+| `credentialExtraTopLevel` | the primary credential config, `app/generated/<connectorConfigName>.json` |
+| `CredentialConfig.extraTopLevel` | one additional credential config, `app/generated/<name>.json` |
+| `workflowConfigExtraTopLevel` | the workflow config, `app/generated/<workflowConfigName>.json` |
+
+**Default.** Empty. An empty mapping leaves the file byte-identical.
+
+**Output.** Each key is written after `config`, in declaration order, as JSON.
+That is where a hook that loads the file, assigns keys and dumps it back puts
+them, so a migrated contract regenerates the same bytes. Nothing else changes:
+the form under `config`, the envelope keys, `manifest.json` and `_input.py` are
+rendered exactly as before.
+
+**Values.** Any JSON value. Read a text template verbatim with
+`read("templates/jdbc.j2").text`, and a JSON template with
+`new json.Parser { useMapping = true }.parse(read("templates/sage.json").text)`
+(`import "pkl:json"`); `useMapping = true` keeps the file's key order. `read`
+resolves a relative path against the module that calls it.
+
+```pkl
+import "pkl:json"
+
+credentialExtraTopLevel {
+  ["TestAuthV2"] = "true"
+  ["jdbcCredentialTemplate"] = read("templates/jdbc.j2").text
+  ["sageTemplate"] = new json.Parser { useMapping = true }.parse(read("templates/sage.json").text)
+}
+
+workflowConfigExtraTopLevel {
+  ["tables"] = "10"
+}
+```
+
+**Migrating a hook.** For each `payload["key"] = value` the hook assigns to a
+configmap's top level, declare `["key"] = value` in the same order, then delete
+that step. Keep any step that edits inside `config` (a reordered or rewritten
+property); these properties do not reach into the form. Regenerate and check that
+`app/generated/` is unchanged.
+
+**Caveats.**
+
+- The JSON renderer omits `null` values, at any depth. A template that relies on
+  an explicit `null` loses it.
+- The SDK's `/workflows/v1/configmap/{name}` route returns only `config` and
+  `defaultConnectorType`. These keys reach the platform only through the generated
+  file itself, as the hook-written keys they replace did.
+- A hook that writes with Python's default `json.dumps` escapes non-ASCII
+  characters as `\uXXXX`; the toolkit writes them as UTF-8. The JSON is equal, but
+  the bytes differ for a template with non-ASCII text.
+- Values must be JSON-representable: strings, numbers, booleans, `Listing`,
+  `Mapping` / `Dynamic`. A `Duration`, `DataSize` or class instance fails when the
+  file renders, with an error that does not name this property.
+- A key here is one the toolkit does not render today. If a later release adds a
+  typed property that renders the same key, that key becomes refused (the error
+  names the new property). Move the value to the typed property when you upgrade.
+- In a bundle, every entrypoint contract that emits the same credential config
+  must declare the same keys, since the hoisted copies must be identical. Put them
+  in a shared module and assign it in each contract.
+
+**Refused at generation:**
+
+- a key the toolkit renders itself. The error names the typed property to set
+  instead:
+
+  | Config | Key | Set instead |
+  |---|---|---|
+  | credential | `icon`, `logo`, `helpdeskLink`, `connector` | the property of the same name |
+  | credential | `defaultConnectorType` | `credentialConnectorType` (`connectorType` on a `CredentialConfig`) |
+  | credential | `config` | `credentialAuthOptions` / `credentialCommonFields` / `credentialSharedExtraFields` |
+  | workflow | `id` | `workflowConfigName` |
+  | workflow | `name` | `displayName` |
+  | workflow | `logo` | `workflowConfigLogo` |
+  | workflow | `config` | `uiConfig` |
+
+  A `CredentialConfig` with `wrapper = false` is refused the envelope keys too:
+  set `wrapper = true` and the typed property.
+- `credentialExtraTopLevel` on a contract that emits no primary credential config
+  (no `uiConfig`, `hasCredentialConfig = false`, or no `credentialAuthOptions`);
+- `workflowConfigExtraTopLevel` on a contract with no `uiConfig`;
+- either property on a multi-entrypoint bundle root: declare it on the `contract`
+  of the entrypoint that emits the config.
+
+Example: `examples/extra-top-level/`.
 
 ### Deploy Configuration
 
@@ -1174,6 +1371,36 @@ A scalar that reaches step 4 fails at `pkl eval`. It has no natural empty value,
 - A field name or `className` that is a Python keyword (`class`, `lambda`, `None`, ...).
 - A `JsonObjectField`, at any depth. Declare the shape with an `ObjectField`, or a `MapField` of a known value type.
 
+### emitInputContract
+
+`emitInputContract: Boolean = true`. Whether to write `app/generated/_input.py`,
+the typed input model.
+
+Set `false` for an entrypoint with no input model to generate: one whose form
+posts no arguments (an event- or schedule-triggered job), or an app that keeps
+its own hand-written input model and would otherwise delete the generated file
+after every generation. In a bundle, set it on the entrypoint's `contract`; only
+that entrypoint's `app/generated/<entrypoint>/_input.py` is skipped.
+
+**What changes:** `_input.py` is not written.
+
+**What does not:** `app/generated/__init__.py` (a bundle entrypoint's
+`app/generated/<entrypoint>/__init__.py`) is still emitted, so the generated tree
+stays a package. The workflow config, credential config, `manifest.json` and the
+e2e files are unchanged.
+
+**Caveats:** without the file the SDK serves no generated input contract for the
+entrypoint: its input-contract route falls back to the app's own types, or 404s.
+Conformance's missing-artifact check (K004, a warning) still expects `_input.py`;
+suppress it with a reason.
+
+**Refused at `pkl eval`:**
+
+- `emitInputContract = false` with non-empty `inputs`: they render only into `_input.py`, so they would be dropped.
+- `emitInputContract = false` on a multi-entrypoint bundle root, which renders no `_input.py` of its own. Set it on each entrypoint's `contract`.
+
+See [`examples/own-input-model/`](../examples/own-input-model/).
+
 ### System App Input Contract
 
 A system app has no manifest of its own: each caller declares the app's DAG node. Hand-written node classes such as `PopularityNode` restate the app's args and drift from them. A system app with `inputs` therefore also renders `contract/generated/input.pkl`: the node class callers add to their `extraNodes`, with one typed property per input.
@@ -1270,7 +1497,8 @@ Set `entrypoints` to serve multiple marketplace tiles from one deployment. Per-e
 | `marketplaceCard` | Boolean | `true` (`false` when `type = "system"`) | Whether the tile is shown; never changes `package_id`. Single-entrypoint: the implicit entrypoint's `marketplace_card`. Multi-entrypoint: the default for every `Entrypoint.marketplaceCard` left unset. See [Marketplace Tiles](#marketplace-tiles). |
 | `packageId` | String? | `"@atlan/{name}"` (null for a multi-entrypoint or system app) | Single-entrypoint apps only: the tile's stable ID, rendered as `package_id`; never changes visibility. Set it to keep a legacy package ID; `null` renders none. Refused on a multi-entrypoint app (use `Entrypoint.packageId`) and on a system app. See [Marketplace Tiles](#marketplace-tiles). |
 | `emitAtlanYaml` | Boolean | `true` | Emit `atlan.yaml`. |
-| `emitGeneratedArtifacts` | Boolean | `true` | Re-export entrypoint contract files. |
+| `emitGeneratedArtifacts` | Boolean | `true` | Re-export entrypoint contract files. When any entrypoint has a `contract`, also emit an empty `app/generated/__init__.py`, the package marker a single-entrypoint app gets, so `app.generated` is a regular package above the per-entrypoint packages. |
+| `extraFiles` | Mapping<String, String\|Resource> | `{}` | Files written verbatim under `app/generated/`. See [Verbatim Files](#verbatim-files-extrafiles). |
 
 **Entrypoint class:**
 
@@ -1289,12 +1517,14 @@ Set `entrypoints` to serve multiple marketplace tiles from one deployment. Per-e
 | `marketplaceCard` | Boolean? | null (takes the app-level `marketplaceCard`) | Whether this entrypoint's tile is shown; never changes `package_id`. Always rendered as `marketplace_card`. Set `false` for a background entrypoint users should not open. A system app may not set `true`. |
 | `e2eOverrides` | E2EOverrides | `{}` | E2E-harness-only overrides for a bundle entrypoint. Optional `connectorShortName`, `argoPackageName`, `argoTemplateName`, `connectorConfigName`, `connectionType` and `connectionCategory` replace the values generated into `app/generated/<entrypoint>/_e2e_base.py`; an unset field keeps the derived value. Changes no other generated file: not `atlan.yaml`, the manifests or the marketplace card. Use it when an entrypoint's e2e identity can't be derived, e.g. its name matches no `argoPackageNames` leaf and `packageId` would re-key the card. |
 | `contract` | Typed? | null | The entrypoint's `App.pkl` contract whose `output.files` are emitted. |
+| `extraFiles` | Mapping<String, String\|Resource> | `{}` | Files written verbatim under `app/generated/{name}/`, for example a tile with no `contract` whose forms and manifest are hand-maintained. Written whether or not `emitGeneratedArtifacts` is set. See [Verbatim Files](#verbatim-files-extrafiles). |
 
 Bundle output layout:
 ```
 atlan.yaml                              # bundle-level (entrypoints listed)
 app.yaml
 app/generated/
+├── __init__.py                         # package marker (empty), as in single-entrypoint mode
 ├── atlan-connectors-{shared}.json      # hoisted from entrypoints, deduped by filename
 ├── {entrypoint1}/
 │   ├── __init__.py
@@ -1328,11 +1558,114 @@ See [`examples/system-bundle/`](examples/system-bundle/).
 
 See [`examples/system-triggers/`](examples/system-triggers/).
 
+### Verbatim Files (`extraFiles`)
+
+Two properties write hand-maintained files under `app/generated/` unchanged. They
+replace a `contract/post-generate.sh` step that runs `cp contract/<file> app/generated/`.
+
+| Property | Where the path is relative to |
+|---|---|
+| `extraFiles` (app level) | `app/generated/`. On an entrypoint's `contract` in a bundle, the file moves with the rest of that contract's files to `app/generated/<entrypoint>/`, and like them it is not written when the bundle sets `emitGeneratedArtifacts = false`. |
+| `Entrypoint.extraFiles` | `app/generated/<entrypoint>/` (`<entrypoint_snake>/` for a UI-less system entrypoint). Use it for an entrypoint with no `contract`. |
+
+**Default.** Empty. An empty mapping leaves the output byte-identical.
+
+**Values.** `Mapping<String, String|Resource>`:
+
+- a `Resource` from `read("path")`: its bytes are written unchanged. `read`
+  resolves a relative path against the module that calls it, so a call in
+  `contract/crawler.pkl` reads `contract/<path>`;
+- a `String`: the file's content. A path string is content too, so
+  `["x.json"] = "contract/x.json"` writes the text `contract/x.json`. Use `read`.
+
+To copy a directory, iterate a glob read:
+
+```pkl
+extraFiles {
+  for (path, resource in read*("tiles/airflow/*.json")) {
+    [path.split("/").last] = resource
+  }
+}
+```
+
+**Use it for** files the toolkit cannot generate yet. Each case below is a migration pattern, not the target design. Prefer a typed property whenever one covers the file, and expect these to move to typed properties as the toolkit gains them:
+
+- a hand-written credential form, with `hasCredentialConfig = false` so the
+  toolkit generates none;
+- a hand-maintained tile, an entrypoint with no `contract`, whose setup form,
+  credential config and manifest are files under `contract/`;
+- the `app/generated/__init__.py` of a bundle whose entrypoints have no
+  `contract` (`["__init__.py"] = ""`). When any entrypoint has a `contract`, the
+  toolkit emits it (see `emitGeneratedArtifacts`) and declaring it is refused as a
+  collision.
+
+**Add-only.** It cannot replace or delete a file the toolkit generates.
+
+- A path that collides with one is refused.
+- To ship a hand-written file in place of a generated one, stop the toolkit from
+  generating it (for a credential config, `hasCredentialConfig = false`).
+- Deleting a generated file is not supported. A hook step that runs `rm` on one
+  stays until the toolkit can skip that file.
+- Regeneration replaces `app/generated/` wholesale, so removing an entry removes
+  its file at the next regeneration.
+
+**Refused at generation:**
+
+- a path that is not a plain relative path. Each segment must be non-empty, must
+  not start with `.`, and may use only `A-Z a-z 0-9 . _ -`. That rules out a
+  leading `/`, `..`, `.`, `\` and hidden files. For `Entrypoint.extraFiles` the
+  entrypoint name, which is the directory, is checked too. So a file cannot be
+  written outside its directory;
+- a path that collides with a file the toolkit generates. That includes the
+  hoisted credential configs and every entrypoint's relocated files. The comparison ignores case,
+  since `Manifest.json` overwrites `manifest.json` on a case-insensitive filesystem;
+- on an entrypoint's `contract` in a bundle, a file named `_input.py`,
+  `_e2e_base.py`, `manifest.json` or the contract's credential config name. The
+  bundle rewrites, drops or hoists these by name, so they would not land verbatim.
+  Declare them on `Entrypoint.extraFiles` instead;
+- the same output path declared twice, across app-level, entrypoint-level and
+  entrypoint contract `extraFiles`. For example, app-level `extraFiles["tile/x.json"]`
+  and the `tile` entrypoint's `extraFiles["x.json"]`.
+- a `.json` file whose name (stem) another JSON file under `app/generated/`
+  already uses, with different content. This is checked bundle-wide, entrypoint
+  contracts' `extraFiles` included (`manifest.json` excepted). The SDK serves
+  `/workflows/v1/configmap/{stem}` from the first `app/generated/**/<stem>.json`
+  it finds, so two such files would make the served one depend on filesystem order.
+
+**Caveat: a verbatim JSON file can be picked as a setup form.** The SDK treats
+every `*.json` directly in `app/generated/` (single-entrypoint) or
+`app/generated/<entrypoint>/` as a candidate setup form, except `manifest.json`,
+`artifact_schemas.json` and the `atlan-connectors-` / `csa-connectors-` credential
+stems. It serves the candidate named for the entrypoint, then the only candidate,
+and otherwise the alphabetically first. So a JSON file that is not a form, written
+beside a form whose name does not identify the entrypoint, can be served as the
+setup form. Give such data files another extension, or put them in a
+subdirectory (`queries/tables.sql`, `data/x.json`).
+
+**Migrating a `cp` hook:**
+
+| Hook step | Contract |
+|---|---|
+| `cp contract/atlan-connectors-x.json app/generated/` | `extraFiles { ["atlan-connectors-x.json"] = read("atlan-connectors-x.json") }` in `contract/app.pkl`, plus `hasCredentialConfig = false` on the contract that would generate it |
+| `cp contract/tiles/t/*.json app/generated/t/` | `Entrypoint.extraFiles` on entrypoint `t`, with the glob read above |
+| `touch app/generated/__init__.py` (bundle) | Nothing when an entrypoint has a `contract`: the toolkit emits it. Otherwise `extraFiles { ["__init__.py"] = "" }` on the bundle root |
+
+Delete the step, regenerate, and check that `app/generated/` is unchanged. Before
+this property, a contract could amend `output { files { ... } }` with `read()`
+directly. That still works but is not supported. It checks nothing, so it can
+silently replace a generated file or write outside `app/generated/`. It has no
+per-entrypoint placement, and it breaks if the toolkit's `output` changes. Move
+such amends to `extraFiles`.
+
+Example: `examples/extra-files/`.
+
 ### Other App.pkl Properties
 
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `workflowConfigName` | String | `name` | Workflow configmap name / output filename. |
+| `workflowConfigLogo` | String | `logo` | Top-level `logo` of the workflow config only. Use it to give one bundle entrypoint's setup form its own logo while the shared credential config (which must be byte-identical across entrypoints) keeps the app `logo`. Changes no other file or key. The SDK's configmap route serves only the file's `config`, not `logo`, and the tile icon comes from `iconUrl`, so this keeps the generated file what the app commits rather than changing what the SDK route shows. Refused on a bundle root. |
+| `workflowConfigAliases` | Listing<String> | `[]` | Extra file names for the workflow config: each writes a byte-identical copy to `app/generated/<alias>.json` (`app/generated/<entrypoint>/<alias>.json` in a bundle), so a legacy configmap name still resolves on the SDK's configmap route. The copy's `id` stays `workflowConfigName` (the route matches the file stem and serves only `config`). Each alias is one more setup form in the directory: when no single file names the entrypoint, the SDK serves the alphabetically first with a warning (the copies are identical). Refused on a bundle root, with no `uiConfig`, and for a name that is not lowercase kebab-case, starts with `atlan-connectors-` / `csa-connectors-`, is `manifest`, repeats, or collides with the workflow or a credential config. |
 | `credentialFieldName` | String? | `"{name}_credential"` | Credential ref field in Input class. Null to omit. |
 | `atlanYamlOverrides` | Mapping<String, Any> | `{}` | Deep overrides applied to the rendered `atlan.yaml` after typed fields and `metadata`. May not set `entrypoints`, and neither may `metadata` (both refused at `pkl eval`): the typed fields render that block. See [Marketplace Tiles](#marketplace-tiles). |
 | `manifestTopLevelArgs` | Mapping<String, String> | `{"credential_guid": "credential-guid", "connection": "connection"}` | Explicit top-level extract args. |
@@ -1457,7 +1790,7 @@ class FieldSpec {
   fileTypes: Listing<String>?            // For upload widgets: accepted extensions or MIME types
   fileMetadata: Boolean = true           // For upload widgets: emit metadata JSON mode
   removeBeforeUpload: Boolean = false    // For upload widgets: emit legacy remove-before-upload flag
-  defaultValue: String?                  // Pre-filled value
+  defaultValue: String?                  // Pre-filled value; "" renders an explicit empty default
   validationRegex: String?               // Regex pattern
   width: Int = 8                         // Grid: 8=full, 4=half, 2=quarter
   rows: Int?                             // TextInput rows; set 1 for compact pasted-newline fields
@@ -1466,6 +1799,8 @@ class FieldSpec {
   message: String?                       // Inline validation message below field
   validationRules: Listing<Dynamic>?     // Validation rules (e.g., required, min, max)
   byocDisabled: Boolean?                 // Emit BYOCdisabled for frontend credential UIs
+  byocDisabledAtRoot: Boolean?           // Emit BYOCdisabled at the property root, after ui (legacy shape)
+  addonBefore: String?                   // Fixed text before the input (ui.addonBefore), e.g. "https://"
   includeUiWidget: Boolean = true
   includeUiLabel: Boolean = true
   includeUiHidden: Boolean = true
@@ -1481,6 +1816,16 @@ Use `isHidden = true` for fields with fixed values that users should never see o
 new FieldSpec { name = "host"; defaultValue = "https://api.example.com"; isHidden = true }
 new FieldSpec { name = "port"; fieldType = "number"; defaultValue = "443"; isHidden = true }
 ```
+
+`addonBefore` renders `ui.addonBefore` (just before `ui.rules`) when non-null:
+fixed text shown before the input, such as `"https://"` on a host field that
+takes a scheme-less host. It is display only — the submitted value does not
+include it, so the app adds the prefix itself. Nothing else changes.
+
+`defaultValue` is rendered whenever it is set, including `""`:
+`defaultValue = ""` emits an explicit `"default": ""` on a text field, which
+some legacy credential forms carry. Unset emits no `default` key. The value is
+also the field's default in the generated `_e2e_credential.py` body.
 
 The `rows` option is emitted under `ui.rows` when non-null. Use it with
 `fieldType = "textarea"` for compact multiline-capable fields, for example
@@ -1589,6 +1934,82 @@ available regardless of auth type instead of being duplicated in every option.
 option (`"Configuration"` for Azure AD, `"Domain Configuration"` for NTLM).
 `AuthOption` is `open` — see `JDBCUrlAuthOption` below for the JDBC-URL subclass.
 
+#### Shared extra group knobs
+
+The shared `extra` group renders as a nested pane:
+
+```json
+"extra": {
+  "type": "object",
+  "ui": {"widget": "nested", "label": "", "header": "Advanced", "hidden": false},
+  "properties": { ... }
+}
+```
+
+Four knobs change it. Each default reproduces the shape above, so a contract
+that sets none of them generates unchanged output.
+
+| Knob (`CredentialConfig` mirror) | Default | Renders |
+|---|---|---|
+| `credentialSharedExtraLabel` (`sharedExtraLabel`) | `""` | `ui.label` |
+| `credentialSharedExtraHeader` (`sharedExtraHeader`) | `"Advanced"` | `ui.header`; `null` omits it |
+| `credentialSharedExtraNestedValue` (`sharedExtraNestedValue`) | `null` | `ui.nestedValue`, after `hidden`; `null` omits it |
+| `credentialSharedExtraRules` (`sharedExtraRules`) | `[]` | `anyOf`, after `properties`; empty omits it |
+
+Each `UIRule` renders as `{"properties": {<field>: {"const": <value>}},
+"required": [...]}`, the shape `uiConfig.rules` uses for the setup form. Use the
+rules when which `extra` fields are required depends on another `extra` field.
+For example, a network-mode select makes a private-link list required only in
+private mode:
+
+```pkl
+credentialSharedExtraRules {
+  new UIRule {
+    whenInputs { ["network_config"] = "public_endpoint" }
+    required { "tenant_id" }
+  }
+  new UIRule {
+    whenInputs { ["network_config"] = "private_link" }
+    required { "tenant_id"; "private_link" }
+  }
+}
+```
+
+Leave a mode-dependent field's own `required` off; the rules add the requirement
+per mode.
+
+What doesn't change: the fields inside the group, the top-level auth-type
+`config.anyOf`, `_input.py` and the e2e credential models.
+
+Refused at generation:
+* A knob set when the group isn't rendered: there are no shared extra fields,
+  or the config uses `credentialUrlGroup`.
+* A rule whose `whenInputs` key or `required` entry isn't a shared extra field.
+  The form could never satisfy it.
+
+Before these knobs, a form that needed them was patched after generation. A
+`NamedProperty` in `credentialSharedExtraFields` can't express them: it renders
+inside `extra.properties`, not on the group.
+
+#### `credentialIdentityProperties`
+
+By default the primary credential config carries three hidden properties,
+`name`, `connector` and `connectorType`. `credentialIdentityProperties = false`
+leaves them out, as `CredentialConfig.identityProperties` does for an additional
+config.
+
+Use it only to reproduce a legacy credential form that never had them. The
+frontend submits these properties in every credential body, so removing them
+changes what new credentials of this type carry. Nothing else changes: the
+envelope keys, the auth-type radio, the panes, `_input.py` and the e2e
+credential models are the same either way.
+
+With `false`, `credentialConnectorDefault` and a non-default
+`credentialNamePlaceholder` are refused, since only the hidden properties carry
+them.
+
+Example: `examples/credential-extra-group/`.
+
 ### NamedWidget — UIElement in credential forms
 
 ```pkl
@@ -1689,6 +2110,10 @@ class CredentialConfig {
   authOptions: Mapping<String, AuthOption>      // Radio options + nested panes + anyOf rules
   commonFields: Listing<CredentialFieldEntry> = []
   sharedExtraFields: Listing<CredentialFieldEntry> = []
+  sharedExtraLabel: String = ""                 // extra.ui.label
+  sharedExtraHeader: String? = "Advanced"       // extra.ui.header; null omits it
+  sharedExtraNestedValue: Boolean?              // extra.ui.nestedValue; null omits it
+  sharedExtraRules: Listing<UIRule> = []        // extra.anyOf; see "Shared extra group knobs"
   authTitle: String = "Authentication"
   authDefault: String?                          // Defaults to the first authOptions key
   authRules: Listing<Dynamic>?; authPlaceholder: String?; authWidth: Int?
@@ -1696,6 +2121,7 @@ class CredentialConfig {
   authHidden: Boolean?                          // Radio ui.hidden; null = hidden iff one authOption
   namePlaceholder: String?                      // Hidden `name` placeholder (default "Host Name"). Refused when !identityProperties
   connectorDefault: String?                     // Hidden `connector` default; refused when !identityProperties
+  connectorTypeDefault: String?                 // Hidden `connectorType` default, after its `ui`; refused when !identityProperties
 }
 ```
 
@@ -1732,7 +2158,11 @@ it. Neither is neutral for such a type:
 
 A field that a flag turns off is refused rather than ignored: `connector` /
 `connectorType` / `icon` / `logo` / `helpdeskLink` with `wrapper = false`, and
-`connectorDefault` / `namePlaceholder` with `identityProperties = false`.
+`connectorDefault` / `connectorTypeDefault` / `namePlaceholder` with `identityProperties = false`.
+
+**`extraTopLevel`.** Top-level keys the toolkit does not model, written after
+`config`. The same escape hatch as `credentialExtraTopLevel`; see
+[Extra top-level keys](#extra-top-level-keys-on-credential-and-workflow-configs).
 
 **Output.** A single-entrypoint contract writes `app/generated/<name>.json` per
 entry. A bundle hoists these files to `app/generated/` and dedupes them by name,
@@ -1922,6 +2352,7 @@ class UIConfig {
   hidden tasks: Mapping<String, UIStep>           // Wizard steps
   fixed properties: Map<String, UIElement>         // (Generated) all fields flattened
   hidden rules: Listing<UIRule> = []               // Conditional visibility
+  hidden emitEmptyAnyOf: Boolean = false           // Emit anyOf: [] when rules is empty
   fixed anyOf: List<UIRule>?                       // (Generated) rules as list
   fixed steps: List<UIStep>                        // (Generated) steps from tasks
 }
@@ -3768,6 +4199,8 @@ behavior.
 }
 ```
 
+`workflowConfigExtraTopLevel` keys follow `config` at the top level; see [Extra top-level keys](#extra-top-level-keys-on-credential-and-workflow-configs).
+
 ### Credential Config (`atlan-connectors-{name}.json`)
 
 ```json
@@ -3811,6 +4244,8 @@ behavior.
   }
 }
 ```
+
+`credentialExtraTopLevel` keys follow `config` at the top level; see [Extra top-level keys](#extra-top-level-keys-on-credential-and-workflow-configs).
 
 ### Manifest (`manifest.json`)
 
