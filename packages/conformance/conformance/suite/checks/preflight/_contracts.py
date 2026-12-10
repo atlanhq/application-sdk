@@ -645,6 +645,13 @@ class _Checker:
             else _UNKNOWN
             for c in checks.elts
         ]
+        if status_name == "NOT_READY" and self.transient_verdict(src, func, checks):
+            self.emit(
+                src,
+                call,
+                "F008",
+                "A transient is returned as the only evidence of a NOT_READY verdict. The source could not be asked, so there is no verdict to return: raise the retryable SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf instead. The gate records the raise as an unverifiable source and never blocks on a TIMEOUT; a hard gate retries SOURCE_UNAVAILABLE and RATE_LIMITED, and blocks on them only at its final attempt.",
+            )
         if (
             status_name == "READY"
             and any(p is False for p in passed)
@@ -657,6 +664,91 @@ class _Checker:
                 "F009",
                 "Preflight status contradicts its literal check results; aggregate mandatory and advisory checks explicitly and test both outcomes.",
             )
+
+    def _sole_assignment(self, func: Function, name: ast.Name) -> ast.expr | None:
+        """The one value bound to ``name`` before its use in ``func``, else None.
+
+        Every binding form counts toward "one": an annotated, augmented, loop,
+        ``with``, walrus or ``except ... as`` rebinding makes the value unknown,
+        so a stale earlier assignment is never read as the current one.
+        """
+        bindings = 0
+        value: ast.expr | None = None
+        for node in _nodes(func):
+            if getattr(node, "lineno", name.lineno) >= name.lineno:
+                continue
+            if isinstance(node, ast.ExceptHandler) and node.name == name.id:
+                bindings += 1
+            elif (
+                isinstance(node, ast.Name)
+                and node.id == name.id
+                and isinstance(node.ctx, ast.Store)
+            ):
+                bindings += 1
+            elif isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id == name.id
+                for target in node.targets
+            ):
+                value = node.value
+            elif (
+                isinstance(node, ast.AnnAssign)
+                and isinstance(node.target, ast.Name)
+                and node.target.id == name.id
+            ):
+                value = node.value
+        return value if bindings == 1 else None
+
+    def _row_error(self, func: Function, error: ast.AST | None) -> ast.AST | None:
+        """The error constructor a row's ``error=`` reads, through one binding
+        and one ``.to_failure_details()`` on either side."""
+        if isinstance(error, ast.Name):
+            error = self._sole_assignment(func, error)
+        if (
+            isinstance(error, ast.Call)
+            and isinstance(error.func, ast.Attribute)
+            and error.func.attr == "to_failure_details"
+        ):
+            error = error.func.value
+        if isinstance(error, ast.Name):
+            error = self._sole_assignment(func, error)
+        return error
+
+    def transient_verdict(
+        self, src: Source, func: Function, checks: ast.List | ast.Tuple
+    ) -> bool:
+        """Whether a literal NOT_READY check list rests only on raisable transients.
+
+        Conservative: any row the analysis cannot read (a helper call, a name
+        bound more than once, a computed ``passed`` or ``error``) clears the
+        list, and so does any failed row whose error is not a retryable
+        SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf.
+        """
+        transient = False
+        for element in checks.elts:
+            row: ast.AST | None = element
+            if isinstance(row, ast.Await):
+                row = row.value
+            if isinstance(row, ast.Name):
+                row = self._sole_assignment(func, row)
+            if not (
+                isinstance(row, ast.Call) and _sdk(src, row.func, "PreflightCheck")
+            ):
+                return False
+            kwargs = _kwargs(row)
+            passed = _literal(kwargs.get("passed"))
+            if passed is True:
+                continue
+            if passed is not False:
+                return False
+            error = self._row_error(func, kwargs.get("error"))
+            if not (
+                isinstance(error, ast.Call)
+                and self.typed_error(src, error.func)
+                and self.raisable_transient(src, error)
+            ):
+                return False
+            transient = True
+        return transient
 
     def helper(self, src: Source, func: Function, call: ast.Call):
         resolved = self.symbol(src, call.func)
@@ -763,7 +855,7 @@ class _Checker:
                         src,
                         node,
                         "F008",
-                        "Expected typed preflight failure escapes the handler. Return it as a failed check on the verdict; raise only a retryable SOURCE_UNAVAILABLE or TIMEOUT leaf, never a deprecated fail-open category.",
+                        "Expected typed preflight failure escapes the handler. Return it as a failed check on the verdict; raise only a retryable SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf, never a deprecated fail-open category.",
                     )
             if isinstance(node, ast.Call):
                 self.result(src, func, node)
