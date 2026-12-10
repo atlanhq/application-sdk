@@ -33,7 +33,7 @@ class TestMockStateStore:
         assert store.get_delete_calls() == ["k"]
 
     async def test_list_keys_tracked(self) -> None:
-        store = MockStateStore()
+        store = MockStateStore(list_keys_supported=True)
         await store.list_keys("pref")
         assert store.get_list_keys_calls() == ["pref"]
 
