@@ -663,6 +663,33 @@ class TestLazyOnContainers:
         assert result.many[0].local_path is None
         assert result.many[0].is_durable is True
 
+    async def test_each_skipped_ref_is_logged_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The scatter pass reuses the filter but does not log the skips again."""
+        from application_sdk.storage import file_ref_sync
+
+        events: list[tuple[str, object]] = []
+        real_debug = file_ref_sync.logger.debug
+
+        def _record(msg: str, *args: object, **kwargs: object) -> None:
+            events.append((msg, kwargs.get("storage_path")))
+            real_debug(msg, *args, **kwargs)
+
+        monkeypatch.setattr(file_ref_sync.logger, "debug", _record)
+        store, paths = await self._durable_paths(tmp_path, 3)
+        inp = _LazyContainersInput(
+            # An eager ref that needs a download, so the scatter pass runs.
+            eager=self._durable(paths[0]),
+            many=[self._durable(paths[1]), self._durable(paths[2])],
+        )
+
+        result = await materialize_file_refs(store, inp)
+
+        assert result.eager.local_path is not None
+        skipped = [p for msg, p in events if msg == "file_ref.materialize.lazy_skipped"]
+        assert sorted(skipped) == sorted(paths[1:])
+
 
 class TestPersistRefusesSensitivePaths:
     """FND-3796: the interceptor's persist applies ``App.upload()``'s guard.

@@ -758,8 +758,13 @@ async def _replace_refs(
         return node
 
     # The same field filter as pass 1, so a lazy field is left as the
-    # original durable ref.
-    return _map_file_refs(data, _scatter, descend=_descend)
+    # original durable ref, but without its logging: pass 1 already logged
+    # each skipped ref once.
+    return _map_file_refs(
+        data,
+        _scatter,
+        descend=_materialize_descends if mode == "materialize" else None,
+    )
 
 
 @overload
