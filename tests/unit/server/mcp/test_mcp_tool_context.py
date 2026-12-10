@@ -20,7 +20,6 @@ from fastmcp import Client
 from application_sdk.app.base import App
 from application_sdk.app.registry import AppRegistry, TaskRegistry
 from application_sdk.app.task import task
-from application_sdk.constants import LOCAL_WORKFLOW_ID
 from application_sdk.contracts.base import Input, Output
 from application_sdk.infrastructure.context import (
     InfrastructureContext,
@@ -123,7 +122,7 @@ class TestContextBound:
         out = result.structured_content
         assert out is not None
         assert out["run_id"]
-        assert out["workflow_id"] == LOCAL_WORKFLOW_ID
+        assert out["workflow_id"] == "mcp-uses_context"
         assert out["task_name"] == "uses_context"
         assert out["app_name"] == APP_NAME
         # No correlation context on an in-memory call: falls back to the run id.

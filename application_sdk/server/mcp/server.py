@@ -21,7 +21,7 @@ from application_sdk.app.base import App, _remove_run_scratch_dir
 from application_sdk.app.context import AppContext, TaskExecutionContext
 from application_sdk.app.registry import _running_app_name
 from application_sdk.common.build_identity import build_identity
-from application_sdk.constants import LOCAL_WORKFLOW_ID, MCP_METADATA_KEY
+from application_sdk.constants import MCP_METADATA_KEY
 from application_sdk.errors.base import AppError, redact_secrets
 from application_sdk.execution.heartbeat import NoopHeartbeatController
 from application_sdk.observability.correlation import get_correlation_context
@@ -136,11 +136,21 @@ def _guard_tool_errors(
     return _guarded_sync
 
 
+#: Prefix of the workflow ID an MCP tool call runs under; the tool name follows.
+_MCP_WORKFLOW_ID_PREFIX = "mcp-"
+
+
+def _mcp_workflow_id(tool_name: str) -> str:
+    """The workflow ID an MCP call to *tool_name* runs under: ``mcp-<tool name>``."""
+    return f"{_MCP_WORKFLOW_ID_PREFIX}{tool_name}"
+
+
 async def _call_with_bound_context(
     app_instance: App,
     app_name: str,
     app_version: str,
     task_name: str,
+    workflow_id: str,
     func: Callable[..., Any],
     args: tuple[Any, ...],
     kwargs: dict[str, Any],
@@ -152,8 +162,9 @@ async def _call_with_bound_context(
     So each call gets the context the Temporal activity path builds, minus what
     only Temporal supplies:
 
-    - a fresh ``run_id`` per call, under the ``local-no-temporal`` workflow ID,
-      since no workflow owns the call;
+    - a fresh ``run_id`` per call, under the workflow ID ``mcp-<tool name>``
+      (no workflow owns the call; the prefix lets logs and dashboards pick
+      MCP calls out, by tool);
     - the correlation ID from the request's correlation context, else the run ID;
     - the process's infrastructure (state, secret and object stores);
     - a no-op heartbeat controller: nothing reads a heartbeat here.
@@ -168,7 +179,7 @@ async def _call_with_bound_context(
         app_version=app_version,
         build_id=build_identity(),
         run_id=run_id,
-        workflow_id=LOCAL_WORKFLOW_ID,
+        workflow_id=workflow_id,
         correlation_id=corr_ctx.correlation_id if corr_ctx else "",
     )
     app_context._attach_infrastructure()
@@ -185,10 +196,12 @@ async def _call_with_bound_context(
         _running_app_name.reset(app_name_token)
         app_instance._task_context = None
         app_instance._context = None
-        await _remove_run_scratch_dir((LOCAL_WORKFLOW_ID, run_id), app_name)
+        await _remove_run_scratch_dir((workflow_id, run_id), app_name)
 
 
-def _bind_task_for_mcp(app_name: str, task_meta: Any) -> Callable[..., Any]:
+def _bind_task_for_mcp(
+    app_name: str, tool_name: str, task_meta: Any
+) -> Callable[..., Any]:
     """Return an MCP-callable wrapper around an unbound ``@task`` method.
 
     ``TaskMetadata.func`` is the original *unbound* method, so handing it to
@@ -220,6 +233,7 @@ def _bind_task_for_mcp(app_name: str, task_meta: Any) -> Callable[..., Any]:
             app_name,
             app_metadata.version,
             task_meta.name,
+            _mcp_workflow_id(tool_name),
             func,
             args,
             kwargs,
@@ -309,7 +323,7 @@ class MCPServer:
                     _guard_tool_errors(
                         mcp_metadata.name,
                         app_name,
-                        _bind_task_for_mcp(app_name, task_meta),
+                        _bind_task_for_mcp(app_name, mcp_metadata.name, task_meta),
                     ),
                     name=mcp_metadata.name,
                     description=mcp_metadata.description,

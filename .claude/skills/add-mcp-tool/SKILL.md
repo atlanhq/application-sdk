@@ -36,7 +36,8 @@ from the task's `Input` Pydantic model.
 
 A tool call runs the task in the handler process with an app and task context bound,
 as a Temporal activity does, so `self.logger`, `self.context`, `self.run_id` and
-`self.task_context` work. Each call gets its own `run_id`; heartbeats are discarded;
+`self.task_context` work. Each call gets its own `run_id`, under the workflow ID
+`mcp-<tool name>`; heartbeats are discarded;
 `@task` timeouts and retries do not apply; the call's `run_scratch_dir` is deleted
 when the call ends. See `docs/concepts/mcp.md`.
 
