@@ -10,22 +10,68 @@ records.
 
 from __future__ import annotations
 
+import ast
 from pathlib import Path
 
 import pytest
 
-from conformance.suite.checks.deprecation import scan_all
-from conformance.suite.checks.deprecation._manifest import load_manifest
+from conformance.suite.checks._ast_common import _parse_directives
+from conformance.suite.checks.deprecation import scan_all, scan_consumer
+from conformance.suite.checks.deprecation._manifest import (
+    DeprecatedSymbol,
+    Manifest,
+    load_manifest,
+)
+from conformance.suite.checks.deprecation._sdk_types import SdkClass
 
 _PYPROJECT = '[project]\nname = "atlan-example-app"\nversion = "0.1.0"\n'
 
 
-def _b001_methods(tmp_path: Path, files: dict[str, str], target: str) -> list[str]:
-    """``"<method>:<line>"`` for each B001 method-call finding in *target*."""
-    for name, src in {"pyproject.toml": _PYPROJECT, **files}.items():
-        path = tmp_path / name
+_BME_MODULE = "application_sdk.templates.base_metadata_extractor"
+_BME_IMPORT = f"from {_BME_MODULE} import BaseMetadataExtractor\n"
+
+# A deprecated class and a deprecated method it owns, for the fixture tests.
+_MANIFEST = Manifest(
+    symbols=(
+        DeprecatedSymbol(
+            symbol="BaseMetadataExtractor",
+            kind="class",
+            module=_BME_MODULE,
+            marker_via="warn",
+            message="Use application_sdk.templates.SqlApp instead. Will be removed in v4.0.0.",
+            migration_target=True,
+            removal_version="4.0.0",
+        ),
+        DeprecatedSymbol(
+            symbol="upload_to_atlan",
+            kind="method",
+            module=_BME_MODULE,
+            marker_via="decorator",
+            message="upload_to_atlan is deprecated. Migrate to App.upload(...).",
+            migration_target=True,
+            removal_version=None,
+            owner="BaseMetadataExtractor",
+        ),
+    ),
+    classes={f"{_BME_MODULE}.BaseMetadataExtractor": SdkClass()},
+)
+
+
+def _b001(src: str) -> list:
+    return scan_consumer(ast.parse(src), "x.py", _MANIFEST, _parse_directives(src))
+
+
+def _write_repo(root: Path, files: dict[str, str]) -> Path:
+    for name, src in files.items():
+        path = root / name
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(src)
+    return root
+
+
+def _b001_methods(tmp_path: Path, files: dict[str, str], target: str) -> list[str]:
+    """``"<method>:<line>"`` for each B001 method-call finding in *target*."""
+    _write_repo(tmp_path, {"pyproject.toml": _PYPROJECT, **files})
     return [
         f"{f.message.split(chr(39))[1]}:{f.line}"
         for f in scan_all([tmp_path / target], tmp_path)
@@ -327,3 +373,112 @@ def test_b001_does_not_match_an_app_class_with_a_same_named_classmethod(
     assert _b001_methods(tmp_path, {"app/main.py": src}, "app/main.py") == [
         "from_workflow_args:8"
     ]
+
+
+# ── fixture manifest: untyped and module receivers (FND-4919, FND-6220) ───────
+
+
+def test_b001_fires_on_deprecated_method_call() -> None:
+    src = _BME_IMPORT + (
+        "def run(extractor: BaseMetadataExtractor):\n"
+        "    return extractor.upload_to_atlan(data)\n"
+    )
+    findings = _b001(src)
+    assert [f.rule_id for f in findings] == ["B001", "B001"]
+    assert "upload_to_atlan" in findings[1].message
+
+
+def test_b001_does_not_match_a_method_call_on_an_untyped_receiver() -> None:
+    # FND-6220 reverses the old name-only match: before it, this call was a
+    # finding. A receiver whose class cannot be proven is not matched, so a
+    # same-named method of any other class is never reported.
+    src = "def run(extractor):\n    return extractor.upload_to_atlan(data)\n"
+    assert _b001(src) == []
+
+
+def test_b001_skips_a_method_name_called_on_an_own_module() -> None:
+    # FND-4919: an app's own module exposing a function named like a
+    # deprecated SDK method. ``events.upload_to_atlan(...)`` runs the
+    # module's function; it cannot be the SDK method.
+    src = (
+        "from app.toolshed import events\n"
+        "def run(data):\n    return events.upload_to_atlan(data)\n"
+    )
+    assert _b001(src) == []
+
+
+def test_b001_skips_a_method_name_called_on_an_imported_module() -> None:
+    src = (
+        "import events as ev\nimport pkg.events\n"
+        "ev.upload_to_atlan(1)\npkg.upload_to_atlan(2)\n"
+    )
+    assert _b001(src) == []
+
+
+def test_b001_resolves_a_relative_import_of_an_own_module() -> None:
+    src = "from . import events\nevents.upload_to_atlan(1)\n"
+    assert _b001(src) == []
+
+
+def test_b001_does_not_match_an_object_imported_from_an_app_module() -> None:
+    # FND-6220 reverses this: ``logger`` from an app module was matched by
+    # name. Its class is not provable from here, so it no longer is.
+    src = "from app.utils import logger\nlogger.upload_to_atlan(1)\n"
+    assert _b001(src) == []
+
+
+def test_b001_fires_when_a_module_name_is_rebound_to_a_typed_value() -> None:
+    src = _BME_IMPORT + (
+        "import events\n"
+        "def run(make):\n"
+        "    events: BaseMetadataExtractor = make()\n"
+        "    return events.upload_to_atlan(1)\n"
+    )
+    assert [f.rule_id for f in _b001(src)] == ["B001", "B001"]
+
+
+def test_b001_does_not_match_when_a_name_is_bound_to_two_types() -> None:
+    src = _BME_IMPORT + (
+        "def run(make, flag):\n"
+        "    x: BaseMetadataExtractor = make()\n"
+        "    if flag:\n"
+        "        x = make()\n"
+        "    return x.upload_to_atlan(1)\n"
+    )
+    assert [f.rule_id for f in _b001(src)] == ["B001"]
+
+
+def test_b001_does_not_match_an_attribute_receiver_of_a_module() -> None:
+    # FND-6220 reverses this: ``mod.extractor`` was matched by name.
+    src = "import mod\nmod.extractor.upload_to_atlan(1)\n"
+    assert _b001(src) == []
+
+
+def test_b001_scan_all_exempts_own_module_receiver(tmp_path) -> None:
+    """The FND-4919 shape, through scan_all and the committed manifest.
+
+    An app module's ``activity()`` context manager must not be reported as
+    the deprecated ``AtlanLoggerAdapter.activity``; the SDK logger's own
+    ``activity()`` call in the same file still is, because the manifest
+    records that ``get_logger`` returns an ``AtlanLoggerAdapter``.
+    """
+    root = _write_repo(
+        tmp_path,
+        {
+            "pyproject.toml": _PYPROJECT,
+            "app/toolshed/lookup_events.py": "def activity(labels):\n    pass\n",
+            "app/main.py": (
+                "from application_sdk.observability.logger_adaptor import get_logger\n"
+                "from app.toolshed import lookup_events\n"
+                "logger = get_logger(__name__)\n"
+                "with lookup_events.activity({}):\n"
+                "    logger.activity('x')\n"
+            ),
+        },
+    )
+    lines = [
+        f.line
+        for f in scan_all([root / "app/main.py"], root)
+        if f.rule_id == "B001" and "'activity'" in f.message
+    ]
+    assert lines == [5]
