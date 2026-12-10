@@ -89,14 +89,13 @@ With sidecar approach: 50+ pods minimum (can't scale to zero).
 | `ATLAN_HANDLER_PORT` | Handler HTTP port | `8000` |
 | `ATLAN_HEALTH_PORT` | Worker health port | `8081` |
 | `ATLAN_LOG_LEVEL` | Log verbosity | `INFO` |
-| `ATLAN_SERVICE_NAME` | Service identifier | `my-app` |
 
 ### OpenTelemetry variables (`OTEL_` prefix — standard)
 
 | Variable | Description |
 |----------|-------------|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP collector endpoint (set to `$(K8S_NODE_IP):4317` by Helm) |
-| `OTEL_SERVICE_NAME` | Service name for traces |
+| `OTEL_SERVICE_NAME` | Service name for all telemetry: traces, metrics and logs. The only way to set it; `ATLAN_SERVICE_NAME` was removed because it never reached telemetry (FND-6142) |
 | `OTEL_RESOURCE_ATTRIBUTES` | Cluster/pod metadata attributes |
 
 ## Consequences
