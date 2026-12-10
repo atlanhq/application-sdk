@@ -11,8 +11,11 @@ it claimed ``pipefail`` was on.
 
 A step complies when its effective shell is exactly ``bash`` (set on the step,
 or inherited from the job's or workflow's ``defaults.run.shell``) or when its
-own ``run:`` sets ``pipefail``. A custom template such as ``bash {0}`` does not
-count: it drops ``-o pipefail``.
+own ``run:`` runs ``set -o pipefail`` (or a combined flag such as
+``set -euo pipefail``) as a command on a line before the first pipe into
+``tee``. A mention in a comment, or a ``set`` after the pipeline, does not
+count. Neither does a custom template such as ``bash {0}``: it drops
+``-o pipefail``.
 """
 
 from __future__ import annotations
@@ -25,9 +28,32 @@ from typing import cast
 import pytest
 from _workflows import ACTIONS, WORKFLOWS, Doc, load_workflow
 
-#: A ``|`` that is not part of ``||``, followed by ``tee``.
-_PIPE_INTO_TEE = re.compile(r"(?<!\|)\|(?!\|)\s*tee\b")
-_PIPEFAIL = re.compile(r"\bpipefail\b")
+#: A ``|`` (or Bash's ``|&``) that is not part of ``||``, followed by ``tee``.
+_PIPE_INTO_TEE = re.compile(r"(?<!\|)\|(?!\|)&?\s*tee\b")
+#: A ``set`` command, at the start of a line, whose flags turn pipefail on:
+#: ``set -o pipefail``, ``set -euo pipefail``, ``set -e -o pipefail``.
+_SET_PIPEFAIL = re.compile(r"^\s*set\s+(?:-\S+\s+)*-[A-Za-z]*o\s+pipefail\b")
+_UNSET_PIPEFAIL = re.compile(r"^\s*set\s+(?:[-+]\S+\s+)*\+[A-Za-z]*o\s+pipefail\b")
+
+
+def _pipefail_before_tee(run: str) -> bool:
+    """True when ``run`` turns pipefail on before every line that pipes into tee.
+
+    Walks the script line by line: comment lines are skipped, a ``set`` that
+    enables or disables pipefail updates the state, and a pipe into tee while
+    pipefail is off fails the check.
+    """
+    enabled = False
+    for line in run.splitlines():
+        if line.lstrip().startswith("#"):
+            continue
+        if _SET_PIPEFAIL.search(line):
+            enabled = True
+        elif _UNSET_PIPEFAIL.search(line):
+            enabled = False
+        elif _PIPE_INTO_TEE.search(line) and not enabled:
+            return False
+    return True
 
 
 def _mapping(value: object) -> Doc:
@@ -93,7 +119,7 @@ def test_pipe_into_tee_runs_with_pipefail(path: Path) -> None:
     offenders = [
         f"{label} (shell: {shell or 'unset -> bash -e, no pipefail'})"
         for label, shell, run in _tee_steps(path)
-        if shell != "bash" and not _PIPEFAIL.search(run)
+        if shell != "bash" and not _pipefail_before_tee(run)
     ]
     assert not offenders, (
         "these steps pipe into tee without pipefail, so the piped command's "
@@ -134,7 +160,27 @@ def test_shell_semantics_premise(argv: list[str], expected: int) -> None:
         ("cmd |tee -a log", True),
         ("cmd || tee log", False),
         ("cmd | teepee", False),
+        ("cmd |& tee log", True),
+        ("cmd ||& tee log", False),
     ],
 )
 def test_pipe_pattern(text: str, matches: bool) -> None:
     assert bool(_PIPE_INTO_TEE.search(text)) is matches
+
+
+@pytest.mark.parametrize(
+    ("run", "protected"),
+    [
+        ("set -o pipefail\ncmd | tee log", True),
+        ("set -euo pipefail\ncmd | tee log", True),
+        ("  set -e -o pipefail\ncmd |& tee log", True),
+        ("cmd | tee log", False),
+        ("# pipefail\ncmd | tee log", False),
+        ("# set -o pipefail\ncmd | tee log", False),
+        ("cmd | tee log\nset -o pipefail", False),
+        ("set -o pipefail\nset +o pipefail\ncmd | tee log", False),
+        ("echo pipefail | tee log", False),
+    ],
+)
+def test_pipefail_must_be_set_before_the_pipe(run: str, protected: bool) -> None:
+    assert _pipefail_before_tee(run) is protected
