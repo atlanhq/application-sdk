@@ -171,7 +171,8 @@ _RECONCILE_CLOCK_SKEW_SECONDS = 120
 _RECONCILE_PAGE_SIZE = 20
 
 # The workflow listing :meth:`AEClient.list_workflow_slugs` pages: AE's page cap,
-# and how many pages it reads before giving up on a tenant with that many.
+# and how many pages it reads before giving up (answering unknown, not the
+# prefix) on a tenant with that many.
 _WORKFLOW_SCAN_PAGE_SIZE = 100
 _WORKFLOW_SCAN_MAX_PAGES = 10
 
@@ -1350,7 +1351,11 @@ class AEClient:
         Only the newest page is read: an older run is also older than any
         time floor taken after this read.
 
-        Never raises for a failed read; a failure answers ``None``.
+        Never raises for a failed read; a failure answers ``None``. So does a
+        listing that was not read to its end: a page without a ``data`` list,
+        or *max_pages* pages read with the last still reporting ``has_more``.
+        A prefix is never returned as the whole list, because a caller reads a
+        slug's absence from it as "no such workflow".
 
         Returns:
             The listed run ids (possibly none) with the response's ``Date``, or
@@ -1402,7 +1407,11 @@ class AEClient:
         which a system-sourced workflow needs to be listed at all. A tenant-wide
         scan, so it is meant for a failure path, not a hot one.
 
-        Never raises for a failed read; a failure answers ``None``.
+        Never raises for a failed read; a failure answers ``None``. So does a
+        listing that was not read to its end: a page without a ``data`` list,
+        or *max_pages* pages read with the last still reporting ``has_more``.
+        A prefix is never returned as the whole list, because a caller reads a
+        slug's absence from it as "no such workflow".
 
         Args:
             description: The description to match, for example the marker a
@@ -1411,8 +1420,8 @@ class AEClient:
             max_pages: Pages of 100 to read at most.
 
         Returns:
-            The matching slugs, in listing order, or ``None`` when a page could
-            not be read.
+            The matching slugs, in listing order, or ``None`` when the listing
+            could not be read in full.
         """
         slugs: list[str] = []
         for page in range(max_pages):
@@ -1435,7 +1444,8 @@ class AEClient:
                 return None
             rows = body.get("data")
             if not isinstance(rows, list):
-                break
+                logger.warning("workflow listing page %d carried no data list", page)
+                return None
             slugs.extend(
                 row["slug"]
                 for row in rows
@@ -1445,8 +1455,13 @@ class AEClient:
             )
             pagination = body.get("pagination_info")
             if not (isinstance(pagination, dict) and pagination.get("has_more")):
-                break
-        return slugs
+                return slugs
+        logger.warning(
+            "workflow listing still had more after %d page(s); not answering "
+            "with a partial list",
+            max_pages,
+        )
+        return None
 
     async def probe_run_is_listed(self, slug: str, run_id: str) -> bool | None:
         """Log-only check that *run_id* is visible in AE's run listing for *slug*.

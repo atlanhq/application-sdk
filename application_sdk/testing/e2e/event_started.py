@@ -451,7 +451,7 @@ class EventStartedE2ETest(BaseE2ETest):
         )
         if managed is None:
             return (
-                "AE's workflow list could not be read, so whether Local "
+                "AE's workflow list could not be read to its end, so whether Local "
                 "Marketplace created this trigger under another slug is unknown."
             )
         if not managed:
@@ -491,7 +491,7 @@ class EventStartedE2ETest(BaseE2ETest):
         )
         every = await self._ae.list_workflow_slugs()
         if every is None:
-            return f"{marker_missing} AE's full workflow list could not be read."
+            return f"{marker_missing} AE's full workflow list could not be read to its end."
         near = difflib.get_close_matches(
             slug, every, n=_NEAR_MATCH_LIMIT, cutoff=_NEAR_MATCH_CUTOFF
         )
