@@ -138,10 +138,10 @@ def check_freshness(contract_dir: str = "contract") -> tuple[str, list[str]]:
         return ("na", [])
 
     try:
-        # `regenerate` also runs the app's contract/post-generate.sh if present,
-        # so this gate and the renovate sync agree on what "freshly generated"
-        # means; without it an app that installs a hand-maintained artifact over
-        # the toolkit output would read as permanently drifted.
+        # `regenerate` is the renovate sync's own regeneration, so this gate and
+        # the sync agree on what "freshly generated" means: exactly what
+        # `pkl eval` emits. A contract/post-generate.sh is refused there
+        # (FND-6111), which reads as "could not regenerate" below.
         regenerated = regenerate(contract_dir)
     except OSError as exc:
         # pkl / uvx not installed or not runnable — an infra gap, not a broken

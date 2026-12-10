@@ -4078,50 +4078,33 @@ Do not use it for nested selections; use `treeSelection` on an apitree for those
 
 ## Post-processing generated output (`contract/post-generate.sh`)
 
-CI regenerates an app's contract artifacts on several paths — before the
+CI regenerates an app's contract artifacts on several paths: before the
 integration tests, before the **image build** (so the manifest baked into the
 image comes from the current contract, not a stale committed copy), on a
-Renovate toolkit bump, and in the generated-freshness gate. Every one of those
-**replaces `app/generated/` with raw `pkl eval` output**.
+Renovate toolkit bump, in the generated-freshness check and in certify. Every
+one of those **replaces `app/generated/` with raw `pkl eval` output** and runs
+no post-processing.
 
-If your app transforms that output — a merge step, a hand-maintained artifact
-installed over the toolkit's version, anything at all — the transformation must
-live in **`contract/post-generate.sh`**. That path is a convention, not a
-per-workflow input, so every regeneration entry point picks it up and they
-cannot disagree about what "freshly generated" means:
+So generated output must be exactly what `pkl eval` emits. Declare in the
+contract anything an app used to do to that output afterwards:
 
-```sh
-# contract/post-generate.sh — run from the repo root, with `sh`, after
-# regeneration has placed fresh pkl eval output.
-python contract/templates/merge.py
-```
+| Step | Contract |
+|---|---|
+| Copy a hand-owned file into `app/generated/` | `extraFiles` (app or entrypoint level), plus `hasCredentialConfig = false` when the file replaces a generated credential config |
+| Merge configmap keys the toolkit does not model | `credentialExtraTopLevel`, `CredentialConfig.extraTopLevel`, `workflowConfigExtraTopLevel` |
+| Patch a widget, DAG node or manifest field | The matching typed property in this reference |
+| Format generated Python (`ruff`, `isort`) | Nothing: CI formats generated Python with a pinned ruff |
 
-Have your `generate` task call the same script, so local and CI agree:
+A step the toolkit cannot express is a toolkit feature request.
 
-```toml
-[tool.poe.tasks]
-generate.shell = "pkl project resolve contract && pkl eval --project-dir contract -m . contract/app.pkl && sh contract/post-generate.sh"
-```
-
-Wiring the step **only** into a `poe`/`make` task is the trap: it works
-perfectly locally and is silently dropped by every CI regeneration, so the
-image that ships to a tenant carries the untransformed artifact. Regeneration
-warns when it sees the signature of this (a `contract/templates/*.py`, or a
-command after the `pkl eval` line in a `generate` task, with no
-`post-generate.sh` beside it), but the warning is a heuristic — the
-`post-generate.sh` is the fix.
-
-Notes:
-
-- It runs with `sh` from the repo root, so no executable bit is needed and its
-  paths are the same ones you would use locally.
-- It runs **after** placement and is best-effort: a non-zero exit warns and
-  leaves fresh toolkit output in the tree rather than failing the job.
-- On a Renovate toolkit bump, a generated file whose committed content differs
-  from what the *previous* pin emitted is detected as app-maintained and
-  preserved, so an override survives even before you add the script. That
-  detection needs a baseline pin and therefore does not apply on the test and
-  image-build paths — `post-generate.sh` is what covers those.
+`contract/post-generate.sh` is **not supported**. SDK regeneration used to run
+it after placement; it now refuses a repo that still has one, with an error
+naming the file, and never runs it. Conformance rule K036 reports the file, and
+a `generate` task line that runs it. Wiring a step into a `poe` or `make` task
+instead is the same trap: it works locally and is silently dropped by every CI
+regeneration, and regeneration warns when it sees the signature of one (a
+`contract/templates/*.py`, or a program run after the `pkl eval` line in a
+`generate` task).
 
 ---
 

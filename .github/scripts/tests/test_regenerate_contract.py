@@ -763,12 +763,12 @@ def test_format_generated_covers_all_py(tmp_path, monkeypatch):
     }
 
 
-def test_post_generate_failure_leaves_committed_artifacts(
+def test_post_generate_hook_leaves_committed_artifacts(
     repo: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    """FND-4736: a failed post-generate step rolls the regeneration back, so
-    tests run against the committed manifest rather than raw `pkl eval` output
-    missing what the step installs."""
+    """FND-6111: a contract/post-generate.sh is refused, never run, so tests run
+    against the committed manifest rather than output the app's own generate
+    task would not produce."""
     committed = {
         p.relative_to(repo).as_posix(): p.read_bytes()
         for p in (repo / "app" / "generated").rglob("*")
@@ -785,4 +785,6 @@ def test_post_generate_failure_leaves_committed_artifacts(
         if p.is_file()
     }
     assert after == committed
-    assert "Regeneration rolled back" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "::error::contract/post-generate.sh is not supported" in out
+    assert "Regeneration refused" in out

@@ -3,7 +3,7 @@
   "pyright_version": "1.1.414",
   "totals": {
     "error": 255,
-    "warning": 4718
+    "warning": 4705
   },
   "files": {
     ".github/scripts/_gh_refs.py": {
@@ -511,7 +511,7 @@
       "warning:reportUnknownMemberType": 15
     },
     ".github/scripts/tests/test_pkl_contract_layout.py": {
-      "warning:reportUnknownMemberType": 78
+      "warning:reportUnknownMemberType": 75
     },
     ".github/scripts/tests/test_pkl_version.py": {
       "warning:reportUnknownMemberType": 1
@@ -586,7 +586,7 @@
       "warning:reportUnknownMemberType": 100
     },
     ".github/scripts/tests/test_renovate_pkl_sync.py": {
-      "warning:reportUnknownMemberType": 97
+      "warning:reportUnknownMemberType": 87
     },
     ".github/scripts/tests/test_renovate_reap_refused_locks.py": {
       "error:reportArgumentType": 3,

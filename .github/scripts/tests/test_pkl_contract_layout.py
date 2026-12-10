@@ -279,48 +279,42 @@ def test_empty_output_returns_false(tree, capsys):
     assert "(empty)" in capsys.readouterr().out
 
 
-# ── run_post_generate ────────────────────────────────────────────────────────
+# ── refuse_post_generate_hook (FND-6111) ─────────────────────────────────────
 
 
-def test_post_generate_absent_is_silent_noop(tree, capsys):
+def test_no_hook_is_silent_and_allows_regeneration(tree, capsys):
     (tree / "contract").mkdir()
 
-    mod.run_post_generate("contract")
+    assert mod.refuse_post_generate_hook("contract") is True
 
     assert capsys.readouterr().out == ""
 
 
-def test_post_generate_runs_from_repo_root_without_exec_bit(tree):
-    """Run via `sh`, so an app does not have to remember chmod +x — and with cwd
-    at the repo root, so the script's paths match what it would use locally."""
-    _write(tree / "contract" / mod.POST_GENERATE_SCRIPT, "echo patched > marker.txt\n")
+def test_hook_is_refused_and_never_executed(tree, capsys):
+    """A repo that still ships the hook gets an error naming the file and the
+    fix, and the script is never run."""
+    _write(tree / "contract" / mod.POST_GENERATE_SCRIPT, "echo ran > marker.txt\n")
 
-    mod.run_post_generate("contract")
+    assert mod.refuse_post_generate_hook("contract") is False
 
-    assert (tree / "marker.txt").read_text().strip() == "patched"
-
-
-def test_post_generate_failure_warns_and_returns_false(tree, capsys):
-    """A failing step does not raise; it returns False so the caller can roll
-    the regeneration back (FND-4736)."""
-    _write(tree / "contract" / mod.POST_GENERATE_SCRIPT, "exit 7\n")
-
-    assert mod.run_post_generate("contract") is False
-
-    assert "post-generate.sh failed (exit 7)" in capsys.readouterr().out
+    assert not (tree / "marker.txt").exists()
+    out = capsys.readouterr().out
+    assert "::error::contract/post-generate.sh is not supported" in out
+    assert "extraFiles" in out
+    assert "K036" in out
 
 
-def test_post_generate_success_and_absence_return_true(tree):
-    assert mod.run_post_generate("contract") is True
+def test_hook_is_refused_even_when_it_would_succeed(tree):
     _write(tree / "contract" / mod.POST_GENERATE_SCRIPT, "true\n")
-    assert mod.run_post_generate("contract") is True
+
+    assert mod.refuse_post_generate_hook("contract") is False
 
 
-# ── unwired post-processing (FND-1777) ───────────────────────────────────────
+# ── post-processing outside the contract (FND-1777) ──────────────────────────
 #
-# Regeneration replaces app/generated/ wholesale and runs only
-# post-generate.sh, so post-processing wired anywhere else is dropped into the
-# shipped image with no signal. These pin the heuristic that says so.
+# Regeneration replaces app/generated/ wholesale and runs no post-processing,
+# so a step wired into the app's own generate task is dropped into the shipped
+# image with no signal. These pin the heuristic that says so.
 
 
 def _pyproject(tree: Path, generate_body: str) -> None:
@@ -329,28 +323,21 @@ def _pyproject(tree: Path, generate_body: str) -> None:
     )
 
 
-def test_unwired_warns_on_contract_templates_helper(tree, capsys):
+def test_post_processing_warns_on_contract_templates_helper(tree, capsys):
     """The live case: contract/templates/merge.py, called only from a poe task."""
     _write(tree / "contract" / "templates" / "merge.py", "# merge\n")
 
-    mod.run_post_generate("contract")
+    assert mod.refuse_post_generate_hook("contract") is True
 
     out = capsys.readouterr().out
-    assert "::warning::No contract/post-generate.sh" in out
+    assert "::warning::This app looks like it post-processes" in out
     assert "contract/templates/merge.py" in out
+    # The advice points at the contract, never at a hook.
+    assert "Add contract/post-generate.sh" not in out
+    assert "extraFiles" in out
 
 
-def test_unwired_silent_when_post_generate_script_wires_it(tree, capsys):
-    """A helper plus a post-generate.sh is the wired-in shape — no warning."""
-    _write(tree / "contract" / "templates" / "merge.py", "# merge\n")
-    _write(tree / "contract" / mod.POST_GENERATE_SCRIPT, "true\n")
-
-    mod.run_post_generate("contract")
-
-    assert "::warning::" not in capsys.readouterr().out
-
-
-def test_unwired_warns_on_command_after_pkl_eval_in_generate_task(tree, capsys):
+def test_post_processing_warns_on_command_after_pkl_eval_in_generate_task(tree, capsys):
     (tree / "contract").mkdir()
     _pyproject(
         tree,
@@ -361,14 +348,14 @@ def test_unwired_warns_on_command_after_pkl_eval_in_generate_task(tree, capsys):
         '"""',
     )
 
-    mod.run_post_generate("contract")
+    mod.refuse_post_generate_hook("contract")
 
     out = capsys.readouterr().out
     assert "python contract/templates/merge.py" in out
     assert "pyproject.toml generate task" in out
 
 
-def test_unwired_warns_on_command_chained_after_pkl_eval_with_and(tree, capsys):
+def test_post_processing_warns_on_command_chained_after_pkl_eval_with_and(tree, capsys):
     """A generate task is as likely to be one `&&`-joined line as one command per
     line, and the live second case (atlan-dbt-app) is the `&&` shape."""
     (tree / "contract").mkdir()
@@ -378,12 +365,12 @@ def test_unwired_warns_on_command_chained_after_pkl_eval_with_and(tree, capsys):
         '&& python contract/templates/merge.py && touch app/generated/__init__.py"',
     )
 
-    signals = mod.unwired_post_generate("contract")
+    signals = mod.post_processing_signals("contract")
 
     assert any("python contract/templates/merge.py" in s for s in signals)
 
 
-def test_unwired_ignores_placement_and_navigation_after_the_eval(tree, capsys):
+def test_post_processing_ignores_placement_and_navigation_after_the_eval(tree, capsys):
     """Most connectors move files after the eval; regeneration does that placement
     itself, so warning on it would train authors to ignore the annotation. A
     sweep of 20 connectors found 15 with something after the eval and only 6
@@ -396,12 +383,12 @@ def test_unwired_ignores_placement_and_navigation_after_the_eval(tree, capsys):
         '&& mv ../app/generated/atlan.yaml ../atlan.yaml && rm -rf generated && cd .."',
     )
 
-    mod.run_post_generate("contract")
+    mod.refuse_post_generate_hook("contract")
 
     assert capsys.readouterr().out == ""
 
 
-def test_unwired_warns_on_an_interpreter_behind_a_runner(tree):
+def test_post_processing_warns_on_an_interpreter_behind_a_runner(tree):
     """`uv run python …` is the same merge step with a launcher in front."""
     (tree / "contract").mkdir()
     _pyproject(
@@ -409,21 +396,21 @@ def test_unwired_warns_on_an_interpreter_behind_a_runner(tree):
         '"pkl eval -m . contract/app.pkl && uv run python contract/merge_manifest.py"',
     )
 
-    signals = mod.unwired_post_generate("contract")
+    signals = mod.post_processing_signals("contract")
 
     assert any("merge_manifest.py" in s for s in signals)
 
 
-def test_unwired_silent_when_generate_task_ends_at_pkl_eval(tree, capsys):
+def test_post_processing_silent_when_generate_task_ends_at_pkl_eval(tree, capsys):
     (tree / "contract").mkdir()
     _pyproject(tree, '"pkl eval -m . contract/app.pkl"')
 
-    mod.run_post_generate("contract")
+    mod.refuse_post_generate_hook("contract")
 
     assert capsys.readouterr().out == ""
 
 
-def test_unwired_ignores_a_trailing_formatter(tree, capsys):
+def test_post_processing_ignores_a_trailing_formatter(tree, capsys):
     """CI formats the generated Python itself, so a ruff line after the eval is
     not a transformation regeneration drops."""
     (tree / "contract").mkdir()
@@ -432,12 +419,12 @@ def test_unwired_ignores_a_trailing_formatter(tree, capsys):
         '"""\npkl eval -m . contract/app.pkl\nuvx ruff format app/generated\n"""',
     )
 
-    mod.run_post_generate("contract")
+    mod.refuse_post_generate_hook("contract")
 
     assert capsys.readouterr().out == ""
 
 
-def test_unwired_reads_poe_sequence_and_cmd_shapes(tree):
+def test_post_processing_reads_poe_sequence_and_cmd_shapes(tree):
     """Which poe shape an app used says nothing about whether it post-processes."""
     (tree / "contract").mkdir()
     (tree / "pyproject.toml").write_text(
@@ -445,18 +432,18 @@ def test_unwired_reads_poe_sequence_and_cmd_shapes(tree):
         'sequence = ["pkl eval -m . contract/app.pkl", "python contract/patch.py"]\n'
     )
 
-    signals = mod.unwired_post_generate("contract")
+    signals = mod.post_processing_signals("contract")
 
     assert any("python contract/patch.py" in s for s in signals)
 
 
-def test_unwired_survives_an_unparseable_pyproject(tree, capsys):
+def test_post_processing_survives_an_unparseable_pyproject(tree, capsys):
     """A heuristic that cannot read the file withholds the warning; it must never
     raise and take a regeneration down with it."""
     (tree / "contract").mkdir()
     (tree / "pyproject.toml").write_text("this is not toml [[[\n")
 
-    mod.run_post_generate("contract")
+    mod.refuse_post_generate_hook("contract")
 
     assert capsys.readouterr().out == ""
 

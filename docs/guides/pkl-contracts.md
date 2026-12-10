@@ -281,8 +281,8 @@ zero-out stays off — do not build an empty spec to disable it.
 
 Do **not** hand-write this as a raw JSON string in Pkl: a string is spliced
 unparsed, so a typo yields a broken manifest with no error at generation time,
-and it needs a post-generate merge script that CI's single hook may not run. The
-typed spec type-checks and needs no post-processing. See
+and it needs a post-generate merge script, which SDK regeneration does not run.
+The typed spec type-checks and needs no post-processing. See
 [the toolkit reference](https://github.com/atlanhq/application-sdk/blob/main/contract-toolkit/docs/reference.md)
 for the full semantics, including why `attrs` is a value map rather than a list
 of names.
