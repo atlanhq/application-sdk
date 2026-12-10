@@ -1182,7 +1182,7 @@ jobs:
       # It follows the resolve step because the probe target is the resolved
       # tenant: a connected client alone does not prove the tenant is routed.
       - name: Connect to Twingate (e2e tenant)
-        timeout-minutes: 8
+        timeout-minutes: 12
         uses: ./application-sdk-scripts/.github/actions/twingate-connect
         with:
           service-key: ${{ secrets.TWINGATE_SHARED_KEY }}
@@ -1711,7 +1711,7 @@ jobs:
       # fetch below (dataforge's api host and provisioned sources admit only
       # the VPN egress IPs too), so that path no longer dials its own.
       - name: Connect to Twingate (e2e tenant and dataforge)
-        timeout-minutes: 8
+        timeout-minutes: 12
         uses: ./application-sdk-scripts/.github/actions/twingate-connect
         with:
           service-key: ${{ secrets.TWINGATE_SHARED_KEY }}

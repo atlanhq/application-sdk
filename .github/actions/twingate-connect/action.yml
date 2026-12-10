@@ -95,27 +95,12 @@ runs:
         }
 
         echo "::group::Install Twingate client"
-        # signed-by, not trusted=yes. This is the install path Twingate's own
-        # Linux docs use; the trusted=yes form in their CI snippet disables
-        # signature verification for a package that then runs as root and
-        # creates network interfaces on the runner.
-        # Retried: a one-shot fetch that hits a reset or a 5xx would fail the
-        # connect for a reason that has nothing to do with the tunnel.
-        curl -fsSL --retry 3 --retry-all-errors --retry-delay 2 --max-time 15 https://packages.twingate.com/apt/gpg.key \
-          | sudo gpg --dearmor -o /usr/share/keyrings/twingate-client-keyring.gpg || {
-            echo "::error::could not fetch the Twingate signing key."; exit 1; }
-        echo "deb [signed-by=/usr/share/keyrings/twingate-client-keyring.gpg] https://packages.twingate.com/apt/ * *" \
-          | sudo tee /etc/apt/sources.list.d/twingate.list >/dev/null
-        # Refresh only the Twingate list. A full `apt-get update` pulls every
-        # repo the runner image ships and fails the step if any one of them is
-        # having a bad day - unrelated to us.
-        sudo timeout -k 10 45 apt-get update -yq \
-          -o Dir::Etc::sourcelist="sources.list.d/twingate.list" \
-          -o Dir::Etc::sourceparts="-" \
-          -o APT::Get::List-Cleanup="0" || {
-            echo "::error::apt-get update failed for the Twingate repo."; teardown; exit 1; }
-        sudo timeout -k 10 60 apt-get install -yq twingate || {
-            echo "::error::twingate package failed to install."; teardown; exit 1; }
+        # The key fetch, `apt-get update` and `apt-get install` share one
+        # retry loop that rides out a few minutes of packages.twingate.com
+        # being down (FND-6223); see the script's docstring. Key verification
+        # stays on: the source list uses signed-by, never trusted=yes.
+        python3 "${GITHUB_ACTION_PATH}/../../scripts/install_twingate.py" || {
+            teardown; exit 1; }
         echo "::endgroup::"
 
 
