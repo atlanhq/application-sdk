@@ -899,7 +899,9 @@ def _assertions(func: ast.FunctionDef | ast.AsyncFunctionDef, mod: _Module) -> s
 
 
 def _registrations(
-    marks: tuple[_Mark, ...], body_skips: bool
+    marks: tuple[_Mark, ...],
+    body_skips: bool,
+    ungraded: frozenset[str] = frozenset(),
 ) -> Iterator[_Registration]:
     """Every scenario registration *marks* make, and whether each one runs."""
     parametrizes = [m for m in marks if m.name == "parametrize"]
@@ -910,7 +912,7 @@ def _registrations(
         # combined with has at least one case that runs — and, where one
         # supplies `entrypoint`, a runnable case with the claimed value.
         reg = _as_registration(
-            mark, _combine(base, *(_any_case_runs(p) for p in parametrizes))
+            mark, ungraded, _combine(base, *(_any_case_runs(p) for p in parametrizes))
         )
         yield _match_entrypoint(reg, parametrizes)
     for index, parametrize in enumerate(parametrizes):
@@ -920,7 +922,7 @@ def _registrations(
                 base, _marks_run(param.marks), *(_any_case_runs(p) for p in others)
             )
             for mark in (m for m in param.marks if m.name == MARKER):
-                reg = _as_registration(mark, runs)
+                reg = _as_registration(mark, ungraded, runs)
                 if "entrypoint" in param.values:
                     yield _check_value(reg, param.values["entrypoint"])
                 else:
@@ -974,8 +976,14 @@ def _match_entrypoint(reg: _Registration, parametrizes: list[_Mark]) -> _Registr
     return reg
 
 
-def _as_registration(mark: _Mark, runs: _Runs) -> _Registration:
+def _as_registration(
+    mark: _Mark, ungraded: frozenset[str], runs: _Runs
+) -> _Registration:
     rule, scenario = mark.kwargs.get("rule"), mark.kwargs.get("scenario")
+    if rule == RULE and isinstance(scenario, str) and scenario in ungraded:
+        # A scenario the SDK proves is left ungraded before anything else on
+        # the marker is read: an unreadable entrypoint must not report it.
+        return _Registration("", "", False, _Runs.NO)
     entrypoint = mark.kwargs.get("entrypoint", "default")
     if not all(isinstance(v, str) for v in (rule, scenario, entrypoint)):
         raise _Unresolved(MARKER)
@@ -1027,7 +1035,9 @@ def _scan_test_module(
                 _finding(mod, dec, _UNRESOLVED_REGISTRATION.format(name=func.name))
             )
         try:
-            regs = list(_registrations((*inherited, *own), _runtime_skip(func, mod)))
+            regs = list(
+                _registrations((*inherited, *own), _runtime_skip(func, mod), ungraded)
+            )
         except _Unresolved:
             findings.append(
                 _finding(
@@ -1039,9 +1049,10 @@ def _scan_test_module(
                 )
             )
             return
-        # A registration for a scenario the SDK proves is kept, not graded: the
-        # app's test still runs in its test gate, but F016 no longer needs it.
-        regs = [r for r in regs if r.scenario and r.scenario not in ungraded]
+        # Empty: another rule's marker, or a scenario the SDK proves (kept, not
+        # graded: the app's test still runs in its test gate, F016 no longer
+        # needs it).
+        regs = [r for r in regs if r.scenario]
         if not regs:
             return
         made = _assertions(func, mod)

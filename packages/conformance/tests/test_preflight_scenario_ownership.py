@@ -188,6 +188,27 @@ def test_a_kept_registration_is_left_ungraded_on_a_covering_sdk(
     assert _f016(_repo(tmp_path, FLOOR, HEALTHY, kept)) == []
 
 
+UNREADABLE_ENTRYPOINT = (
+    '@pytest.mark.preflight_conformance(rule="F016", scenario="hung_probe", '
+    "entrypoint=choose_entrypoint())\n"
+    f"def test_hung_probe():\n{ASSERT}{LIFETIME_ASSERT}"
+)
+
+
+def test_a_kept_registration_with_an_unreadable_entrypoint_is_ungraded(
+    tmp_path: Path,
+) -> None:
+    """Ungraded comes first: nothing else on an SDK-owned marker is read."""
+    assert _f016(_repo(tmp_path, FLOOR, HEALTHY, UNREADABLE_ENTRYPOINT)) == []
+
+
+def test_an_unreadable_entrypoint_is_still_reported_below_the_floor(
+    tmp_path: Path,
+) -> None:
+    messages = _f016(_repo(tmp_path, BELOW_FLOOR, HEALTHY, UNREADABLE_ENTRYPOINT))
+    assert any("not a literal string" in m for m in messages)
+
+
 def test_the_same_kept_registration_is_still_graded_below_the_floor(
     tmp_path: Path,
 ) -> None:
