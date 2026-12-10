@@ -170,8 +170,7 @@
   },
   "application_sdk/handler/routes.py": {
     "C901": [
-      "register_handler_routes",
-      "register_handler_routes.preflight_check"
+      "register_handler_routes"
     ],
     "PLR0915": [
       "register_handler_routes"

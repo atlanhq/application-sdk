@@ -34,8 +34,9 @@ The other differences are the seams a thin package needs:
 
 from __future__ import annotations
 
+import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import UTC, datetime
 from typing import Any, Protocol, cast
 from uuid import uuid4
@@ -65,13 +66,13 @@ from application_sdk.handler._dispatch import (  # noqa: F401 — re-exported fo
 )
 from application_sdk.handler._warmup import (
     bounded_warmup_probe,
-    rows_outside_tiers,
     warmup_ceiling_seconds,
     warmup_probe_timeout_seconds,
     warmup_unavailable_error,
 )
 from application_sdk.handler.base import Handler, HandlerError
 from application_sdk.handler.context import (
+    AppIdentity,
     HandlerContext,
     SecretStore,
     bind_handler_context,
@@ -101,6 +102,14 @@ from application_sdk.preflight.outcome import (
     OutcomeRow,
     PreflightSurface,
 )
+from application_sdk.preflight.runner import (
+    RequestCredentials,
+    RunBudget,
+    Verdict,
+    check_budget_seconds,
+    run_preflight,
+)
+from application_sdk.preflight.transport import InProcessPreflightTransport
 
 __all__ = [
     "has_warmup",
@@ -443,6 +452,17 @@ def _with_warmup_verdict(
     return result
 
 
+def _check_input(
+    preflight_input: PreflightInput,
+    tiers: frozenset[CheckTier],
+    handler_budget: int,
+) -> PreflightInput:
+    """The input the handler gets: the request's, for *tiers*, told its budget."""
+    return preflight_input.model_copy(
+        update={"tiers": tiers, "timeout_seconds": handler_budget}
+    )
+
+
 def _wrap_response(
     data: dict[str, Any] | list[Any],
     *,
@@ -609,6 +629,9 @@ def register_handler_routes(
         warmup_probe_timeout, _warmup_ceiling
     )
     observer = observer or LoggingPreflightObserver(app_name)
+    # One way into the handler for /check and /warmup: per-entrypoint module
+    # hooks first, then the Handler method, as on the gate and SDR.
+    transport = InProcessPreflightTransport(handler, app_package=app_package)
 
     @app.exception_handler(RequestContractError)
     async def _handle_request_contract_error(
@@ -663,13 +686,48 @@ def register_handler_routes(
             _secret_store=_secret_store,
         )
 
+    async def _run_checks(
+        preflight_input: PreflightInput,
+        tiers: frozenset[CheckTier],
+        credentials: list[HandlerCredential],
+        context: HandlerContext,
+    ) -> PreflightOutput:
+        """Run the handler's checks for *tiers* on the shared preflight runner.
+
+        The runner owns the budget (:func:`~application_sdk.preflight.runner.check_budget_seconds`), probe
+        cancellation, the typed-output check, row redaction and the tier
+        filter, exactly as on the gate and SDR. This route has no platform
+        checks and no steps of its own, and its credentials are the request's.
+        Anything but a verdict is raised, so the route's one error boundary
+        answers it: a raise with the handler's own category, a budget overrun
+        as TIMEOUT (504), rows outside the tiers or an untyped return as
+        INTERNAL (500).
+        """
+        run = await run_preflight(
+            transport,
+            app=AppIdentity(app_name),
+            budget=RunBudget(
+                seconds=check_budget_seconds(preflight_input.timeout_seconds),
+                started=time.monotonic(),
+            ),
+            tiers=tiers,
+            credentials=RequestCredentials(credentials),
+            build_input=lambda _resolved, handler_budget: _check_input(
+                preflight_input, tiers, handler_budget
+            ),
+            # Already bound by the route: the handler sees this request's id
+            # and the route's secret store, as every other route's handler does.
+            bind_context=lambda _creds: nullcontext(context),
+        )
+        if isinstance(run, Verdict):
+            return run.output
+        raise run.exc
+
     # ------------------------------------------------------------------
     # Auth
     # ------------------------------------------------------------------
 
-    async def _probe_warmup(
-        entrypoint: str, source: PreflightInput, context: HandlerContext
-    ) -> WarmupObservation:
+    async def _probe_warmup(source: PreflightInput) -> WarmupObservation:
         """One ``warmup`` probe for the entry point, bounded by the app's probe
         timeout. A probe still running at the bound reads as ``WARMING``."""
         warmup_input = WarmupInput.model_validate(
@@ -682,17 +740,11 @@ def register_handler_routes(
                 "probe_timeout_seconds": _warmup_probe_timeout,
             }
         )
-        ep_fn = (
-            _discover_handler_fn(entrypoint, app_package, "warmup")
-            if entrypoint
-            else None
+        # Both callers bound the request's context; the transport hands it to
+        # a module hook.
+        seen = await bounded_warmup_probe(
+            transport.warmup(warmup_input), _warmup_probe_timeout
         )
-        probe = (
-            ep_fn(warmup_input, context)
-            if ep_fn is not None
-            else handler.warmup(warmup_input)
-        )
-        seen = await bounded_warmup_probe(probe, _warmup_probe_timeout)
         return seen or WarmupObservation(state=WarmupState.WARMING)
 
     @app.post("/workflows/v1/auth")
@@ -788,37 +840,15 @@ def register_handler_routes(
                 observation: WarmupObservation | None = None
                 run_tiers = requested
                 if tiered and CheckTier.WARMUP in requested:
-                    observation = await _probe_warmup(
-                        entrypoint, preflight_input, context
-                    )
+                    observation = await _probe_warmup(preflight_input)
                     if observation.state is not WarmupState.READY:
                         run_tiers = requested - {CheckTier.WARMUP}
                 if run_tiers:
-                    call_input = preflight_input.model_copy(update={"tiers": run_tiers})
-                    ep_fn = (
-                        _discover_handler_fn(entrypoint, app_package, "preflight_check")
-                        if entrypoint
-                        else None
+                    result = await _run_checks(
+                        preflight_input, run_tiers, credentials, context
                     )
-                    if ep_fn is not None:
-                        result = await ep_fn(call_input, context)
-                    else:
-                        result = await handler.preflight_check(call_input)
                 else:
                     result = PreflightOutput(status=PreflightStatus.READY)
-                outside = rows_outside_tiers(result, run_tiers)
-                if outside:
-                    # Post-call tier check: the handler ran a check it was told
-                    # not to, so its verdict is not one about these tiers.
-                    raise InternalError(
-                        message=(
-                            "Preflight handler returned checks outside the "
-                            f"requested tiers: {', '.join(sorted(outside))}"
-                        ),
-                        app_name=app_name,
-                        retryable=False,
-                        component="preflight_handler",
-                    )
                 if tiered:
                     result = _with_warmup_verdict(
                         result,
@@ -900,7 +930,9 @@ def register_handler_routes(
             ),
         ):
             entrypoint = _validated_entrypoint(preflight_input.entrypoint)
-            observation = await _probe_warmup(entrypoint, preflight_input, context)
+            observation = await _probe_warmup(
+                preflight_input.model_copy(update={"entrypoint": entrypoint})
+            )
             logger.info(
                 "Warmup probed: app=%s request=%s state=%s",
                 app_name,

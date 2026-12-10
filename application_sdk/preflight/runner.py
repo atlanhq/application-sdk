@@ -1,8 +1,8 @@
 """The preflight runner: one way to run an app's handler checks, for every surface.
 
-A surface (the Temporal gate today; HTTP ``/check`` and SDR test-connection
-next, FND-4114) hands :func:`run_preflight` a transport, a budget and its own
-steps. The runner owns what must behave the same on every surface:
+A surface (the Temporal gate, HTTP ``/check`` on the worker and on the API
+host, and SDR test-connection) hands :func:`run_preflight` a transport, a
+budget and its own steps. The runner owns what must behave the same on every surface:
 
 - **Budget.** Credential resolution runs under the budget, the handler is told
   what is left (less any platform check's reserve), and the handler call is
@@ -52,14 +52,23 @@ import asyncio
 import re
 import time
 from collections.abc import Awaitable, Callable, Sequence
+from contextlib import AbstractContextManager
 from dataclasses import dataclass, field
 from typing import Protocol
 
 from application_sdk.errors.base import is_secret_name, redact_and_cap
 from application_sdk.errors.leaves import AppTimeoutError, InternalError
 from application_sdk.errors.wire import FailureDetails
-from application_sdk.handler._warmup import _abandon, rows_outside_tiers
-from application_sdk.handler.context import AppIdentity, bind_invocation_context
+from application_sdk.handler._warmup import (
+    _abandon,
+    clamp_declared_int,
+    rows_outside_tiers,
+)
+from application_sdk.handler.context import (
+    AppIdentity,
+    HandlerContext,
+    bind_invocation_context,
+)
 from application_sdk.handler.contracts import (
     CheckTier,
     HandlerCredential,
@@ -70,8 +79,11 @@ from application_sdk.handler.contracts import (
 from application_sdk.preflight.transport import PreflightTransport
 
 __all__ = [
+    "CHECK_BUDGET_MAX_SECONDS",
+    "CHECK_BUDGET_MIN_SECONDS",
     "MIN_HANDLER_SECONDS",
     "CredentialSource",
+    "ContextBinder",
     "CredentialsFailed",
     "HandlerRaised",
     "OutsideTiers",
@@ -83,6 +95,7 @@ __all__ = [
     "SurfaceStep",
     "TimedOut",
     "Verdict",
+    "check_budget_seconds",
     "redact_rows",
     "run_preflight",
 ]
@@ -94,6 +107,34 @@ __all__ = [
 #: handler would time out, and the result would blame the source for the
 #: secret store being slow.
 MIN_HANDLER_SECONDS = 1.0
+
+#: The interactive surfaces' budget (HTTP ``/check`` on the worker and the
+#: API host, SDR test-connection) is the request's own
+#: ``PreflightInput.timeout_seconds`` (60 when omitted), clamped to the gate's
+#: range: at least 5s, so a run always leaves the handler time to answer, and at
+#: most 300s, so a caller cannot hold a check open longer than the slowest
+#: budget the gate allows. A handler still running at the budget is abandoned
+#: and reported as TIMEOUT. The gate keeps its own budget
+#: (``App.preflight_posture.gate_timeout_seconds``).
+CHECK_BUDGET_MIN_SECONDS = 5
+CHECK_BUDGET_MAX_SECONDS = 300
+
+
+def check_budget_seconds(requested: object) -> int:
+    """An interactive run's budget, from the request's ``timeout_seconds``.
+
+    Clamped into ``[CHECK_BUDGET_MIN_SECONDS, CHECK_BUDGET_MAX_SECONDS]``; a
+    value that is not a number reads as the contract's default. Never raises.
+    """
+    budget, _ = clamp_declared_int(
+        requested,
+        low=CHECK_BUDGET_MIN_SECONDS,
+        high=CHECK_BUDGET_MAX_SECONDS,
+        default=PreflightInput.model_fields["timeout_seconds"].default,
+        unit="s",
+    )
+    return budget
+
 
 #: Shortest secret value masked wherever its text appears in a row. A shorter
 #: one is masked only where it stands as a token of its own: masked as a
@@ -196,6 +237,18 @@ class RequestCredentials:
 
     async def resolve(self) -> ResolvedCredentials:
         return self._resolved
+
+
+ContextBinder = Callable[
+    [list[HandlerCredential]], AbstractContextManager[HandlerContext]
+]
+"""Binds the ``HandlerContext`` the handler call runs in, given its credentials.
+
+The default is :func:`~application_sdk.handler.context.bind_invocation_context`
+for the run's app. HTTP passes its own, so the handler sees the request's id and
+the route's secret store (none on the API host), as every other route's
+handler does.
+"""
 
 
 class SurfaceStep(Protocol):
@@ -440,6 +493,7 @@ async def run_preflight(
     build_input: Callable[[ResolvedCredentials, int], PreflightInput],
     surface_steps: Sequence[SurfaceStep] = (),
     platform_checks: Sequence[PlatformCheck] = (),
+    bind_context: ContextBinder | None = None,
 ) -> PreflightRun:
     """Run the handler's preflight checks once, in *budget*, and report what happened.
 
@@ -455,8 +509,8 @@ async def run_preflight(
        what is left, less every platform check's reserve, floored to whole
        seconds and at least 1.
     4. The handler call through *transport*, bound to a per-invocation
-       ``HandlerContext`` for *app* that carries every resolved credential,
-       and waited on for ``handler_budget`` seconds. A raise is
+       ``HandlerContext`` for *app* that carries every resolved credential
+       (bound by ``bind_context`` when the surface passes one), and waited on for ``handler_budget`` seconds. A raise is
        :class:`HandlerRaised`, an overrun :class:`TimedOut`.
     5. The typed-output check, then row redaction, then the tier filter
        (:class:`OutsideTiers`).
@@ -506,7 +560,8 @@ async def run_preflight(
     app_name = app.name
 
     try:
-        with bind_invocation_context(app, all_creds):
+        binder = bind_context or (lambda creds: bind_invocation_context(app, creds))
+        with binder(all_creds):
             answered, result = await _call_within(
                 transport, preflight_input, handler_budget
             )
