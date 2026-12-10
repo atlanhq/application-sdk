@@ -44,8 +44,8 @@ manifest records each deprecated method's owner class (``StateStore`` for
 ``list_keys``) and the slice of the SDK's type graph that leads to it.  A call
 ``r.list_keys()`` is a finding only when :mod:`._receiver_types` proves ``r``
 is that class or a subclass of it: the class itself, an instance built from
-it, ``self`` in an app class whose first base to supply the name descends from
-it, a parameter or variable annotated with it, a name every binding of which
+it, ``self`` in an app class whose C3 method resolution order reaches it before
+any app class that binds the name, a parameter or variable annotated with it, a name every binding of which
 types the same way, or a value reached through an SDK accessor the manifest
 types (``get_infrastructure().state_store``).  Before this, method calls were
 matched by attribute name, so deprecating ``StateStore.list_keys`` would have

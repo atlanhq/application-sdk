@@ -482,3 +482,101 @@ def test_b001_scan_all_exempts_own_module_receiver(tmp_path) -> None:
         if f.rule_id == "B001" and "'activity'" in f.message
     ]
     assert lines == [5]
+
+
+# ── scoping and MRO edge cases (lens round 1 on #5578) ────────────────────────
+
+
+def test_b001_two_bindings_of_the_same_app_class_agree(tmp_path: Path) -> None:
+    src = (
+        _SQL + "class C(SqlApp):\n    pass\n"
+        "def run(input, flag):\n"
+        "    x: C = C()\n"
+        "    if flag:\n"
+        "        x = C()\n"
+        "    return x._resolve_output_path(input)\n"
+    )
+    assert _b001_methods(tmp_path, {"app/main.py": src}, "app/main.py") == [
+        "_resolve_output_path:8"
+    ]
+
+
+def test_b001_follows_c3_order_through_a_shared_base(tmp_path: Path) -> None:
+    # MRO of C is C, L, R, Root, SqlApp: SqlApp's method runs.
+    src = (
+        _SQL + "class Root:\n    pass\n"
+        "class L(Root):\n    pass\n"
+        "class R(Root, SqlApp):\n    pass\n"
+        "class C(L, R):\n"
+        "    def run(self, input):\n"
+        "        return self._resolve_output_path(input)\n"
+    )
+    assert _b001_methods(tmp_path, {"app/main.py": src}, "app/main.py") == [
+        "_resolve_output_path:10"
+    ]
+
+
+def test_b001_app_override_earlier_in_c3_order_wins(tmp_path: Path) -> None:
+    # MRO: C, IncrementalSqlMetadataExtractor, SqlMetadataExtractor, Mixin,
+    # BaseMetadataExtractor: the app's Mixin override runs.
+    src = (
+        "from application_sdk.templates import BaseMetadataExtractor\n"
+        "from application_sdk.templates import IncrementalSqlMetadataExtractor\n"
+        "class Mixin(BaseMetadataExtractor):\n"
+        "    async def upload_to_atlan(self, input):\n        return None\n"
+        "class C(IncrementalSqlMetadataExtractor, Mixin):\n"
+        "    async def run(self, input):\n"
+        "        return await self.upload_to_atlan(input)\n"
+    )
+    assert _b001_methods(tmp_path, {"app/main.py": src}, "app/main.py") == []
+
+
+def test_b001_reads_decorators_and_defaults_in_the_enclosing_scope(
+    tmp_path: Path,
+) -> None:
+    src = (
+        "from application_sdk.infrastructure import StateStore\n"
+        "from app.registry import store\n"
+        "def decorate(x):\n    return lambda f: f\n"
+        "@decorate(store.list_keys())\n"
+        "def run(store: StateStore, keys=store.list_keys()):\n"
+        "    return store.list_keys()\n"
+    )
+    assert _b001_methods(tmp_path, {"app/main.py": src}, "app/main.py") == [
+        "list_keys:7"
+    ]
+
+
+def test_b001_counts_a_conditional_class_body_override(tmp_path: Path) -> None:
+    src = (
+        _SQL + "import os\n"
+        "class C(SqlApp):\n"
+        "    if os.environ.get('X'):\n"
+        "        def _resolve_output_path(self, input):\n            return ''\n"
+        "    def run(self, input):\n"
+        "        return self._resolve_output_path(input)\n"
+    )
+    assert _b001_methods(tmp_path, {"app/main.py": src}, "app/main.py") == []
+
+
+def test_b001_function_local_import_is_not_visible_elsewhere(tmp_path: Path) -> None:
+    src = (
+        "from __future__ import annotations\n"
+        "def helper():\n"
+        "    from application_sdk.infrastructure import StateStore\n"
+        "    return StateStore\n"
+        "async def run(store: StateStore):\n"
+        "    return await store.list_keys()\n"
+    )
+    assert _b001_methods(tmp_path, {"app/main.py": src}, "app/main.py") == []
+
+
+def test_b001_function_local_import_types_its_own_function(tmp_path: Path) -> None:
+    src = (
+        "async def run():\n"
+        "    from application_sdk.infrastructure import get_infrastructure\n"
+        "    return await get_infrastructure().state_store.list_keys()\n"
+    )
+    assert _b001_methods(tmp_path, {"app/main.py": src}, "app/main.py") == [
+        "list_keys:3"
+    ]
