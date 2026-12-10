@@ -50,6 +50,14 @@ A name resolves only when the module binds it exactly once — by the import
 the reader expects — and the test does not rebind it. A star import leaves
 every name unresolved.
 
+Multiplicity: a scenario drives the handler with one input contract, so the
+matrix is owed once per distinct input contract, not once per
+``@entrypoint`` (``_contract_groups``). Entrypoints whose first parameter
+resolves to the same declaration form one group, and a registration for any
+of them covers the group; an entrypoint whose contract does not resolve
+stands alone. A missing scenario is reported under the group's first
+entrypoint by name.
+
 Ownership: the scenarios in ``SDK_OWNED_SCENARIOS`` test the SDK's runner, not
 the app, and the SDK's own suite proves them through the scenario harness. An
 app whose ``uv.lock`` resolves an SDK at or above ``SDK_OWNED_SCENARIOS_FLOOR``
@@ -80,7 +88,13 @@ from conformance.suite.checks._ast_common._pytest_collection import (
 from conformance.suite.checks._version import locked_sdk_reaches
 from conformance.suite.schema.findings import Finding
 
-from ._common import Registry, Source, binding_targets, entrypoint_contracts
+from ._common import Registry, Source, binding_targets
+from ._contract_groups import (
+    DEFAULT_ENTRYPOINT,
+    ContractGroup,
+    contract_groups,
+    group_of,
+)
 
 RULE = "F016"
 MARKER = "preflight_conformance"
@@ -1179,41 +1193,59 @@ def scan(reg: Registry, tests: Registry, root: Path | None = None) -> list[Findi
     """
     if not declares_preflight(reg):
         return []
-    entrypoints = tuple(entrypoint_contracts(reg)) or ("default",)
+    groups = contract_groups(reg)
+    entrypoints = tuple(entry for group in groups for entry in group.entrypoints)
     expected = {(entry, name) for entry in entrypoints for name in SCENARIOS[RULE]}
     ungraded = (
         frozenset(SDK_OWNED_SCENARIOS) if sdk_owns_scenarios(root) else frozenset()
     )
-    required = {(entry, name) for entry, name in expected if name not in ungraded}
     covered: set[tuple[str, str]] = set()
     findings: list[Finding] = []
     for src in tests.sources:
         if is_scenario_test_path(src.rel):
             findings.extend(_scan_test_module(_load(src), expected, covered, ungraded))
-    for entry, scenario in sorted(required - covered):
-        findings.append(
-            Finding(
-                rule_id=RULE,
-                file="pyproject.toml",
-                line=1,
-                column=1,
-                discriminator=f"{entry}:{scenario}",
-                message=(
-                    f"Preflight scenario {scenario} for entrypoint {entry} is not "
-                    "registered. Add a collectable test under tests/unit/ that "
-                    "drives the real handler, calls assert_preflight_result, and is "
-                    f'marked @pytest.mark.preflight_conformance(rule="F016", '
-                    f'scenario="{scenario}"'
-                    + ("" if entry == "default" else f', entrypoint="{entry}"')
-                    + ")."
-                    + (
-                        f" Or upgrade atlan-application-sdk to {_sdk_floor()} or "
-                        "later, whose own tests prove this scenario; F016 then "
-                        "no longer asks the app for it."
-                        if scenario in SDK_OWNED_SCENARIOS
-                        else ""
-                    )
-                ),
-            )
-        )
+    # A scenario proves its input contract, so one registration covers every
+    # entrypoint that takes the same contract.
+    member_of = group_of(groups)
+    covered_groups = {(member_of[entry], scenario) for entry, scenario in covered}
+    for group in groups:
+        for scenario in sorted(SCENARIOS[RULE]):
+            if scenario in ungraded or (group, scenario) in covered_groups:
+                continue
+            findings.append(_missing(group, scenario))
     return findings
+
+
+def _missing(group: ContractGroup, scenario: str) -> Finding:
+    entry = group.representative
+    if len(group.entrypoints) == 1:
+        subject = f"entrypoint {entry}"
+    else:
+        subject = (
+            f"input contract {group.contract} (entrypoints "
+            f"{', '.join(group.entrypoints)}; one registration for any of them "
+            "covers all)"
+        )
+    return Finding(
+        rule_id=RULE,
+        file="pyproject.toml",
+        line=1,
+        column=1,
+        discriminator=f"{entry}:{scenario}",
+        message=(
+            f"Preflight scenario {scenario} for {subject} is not "
+            "registered. Add a collectable test under tests/unit/ that "
+            "drives the real handler, calls assert_preflight_result, and is "
+            f'marked @pytest.mark.preflight_conformance(rule="F016", '
+            f'scenario="{scenario}"'
+            + ("" if entry == DEFAULT_ENTRYPOINT else f', entrypoint="{entry}"')
+            + ")."
+            + (
+                f" Or upgrade atlan-application-sdk to {_sdk_floor()} or "
+                "later, whose own tests prove this scenario; F016 then "
+                "no longer asks the app for it."
+                if scenario in SDK_OWNED_SCENARIOS
+                else ""
+            )
+        ),
+    )
