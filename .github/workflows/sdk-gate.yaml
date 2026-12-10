@@ -75,6 +75,7 @@ jobs:
       conformance_pkg: ${{ steps.filter.outputs.conformance_pkg }}
       api_pkg: ${{ steps.filter.outputs.api_pkg }}
       docs: ${{ steps.filter.outputs.docs }}
+      doc_inputs: ${{ steps.filter.outputs.doc_inputs }}
       container: ${{ steps.filter.outputs.container }}
       force_all: ${{ steps.final-force.outputs.force_all }}
       force_sdk: ${{ steps.final-force.outputs.force_sdk }}
@@ -272,6 +273,32 @@ jobs:
               - '.github/workflows/sdk-gate.yaml'
               - 'pyproject.toml'
               - 'uv.lock'
+            # Non-code files that SDK unit tests read (FND-6155). They are Markdown,
+            # skill files and .env.example, so neither `sdk` above nor the
+            # Markdown refine below runs those tests when only these files
+            # change. This filter runs them in the one-leg markdown-input-tests
+            # job. test_sdk_gate_filter_coverage.py discovers every unit test
+            # that reads repo Markdown and fails if one is missing from that
+            # job, or if a path it reads matches nothing here.
+            doc_inputs:
+              # test_policy_docs.py (gate-policy fragments), test_env_var_docs_coverage.py,
+              # test_local_dev_recipe_docs.py, test_run_override_typing.py,
+              # test_capability_manifest_extractor.py.
+              - 'docs/**/*.md'
+              - 'packages/conformance/conformance/docs/**/*.md'
+              - '.github/connector-reviewer/**/*.md'
+              # test_agent_skill_paths.py, test_scaffold_app_skill.py,
+              # test_policy_docs.py, and the capability-manifest extractor
+              # that test_capability_manifest_extractor.py loads by path.
+              - '.claude/skills/**'
+              - '.agents/skills/**'
+              # test_local_dev_recipe_docs.py.
+              - 'tools/migrate_v3/**/*.md'
+              - 'README.md'
+              # test_env_var_docs_coverage.py.
+              - '.env.example'
+              # The job's own harness.
+              - '.github/workflows/sdk-gate.yaml'
             # A container change (base image / daprd / system deps / entrypoint)
             # can alter SDK runtime behaviour, so it runs ALL gate areas — in
             # addition to the orthogonal Trivy container scan + connector e2e
@@ -491,6 +518,44 @@ jobs:
     if: needs.changes.outputs.opted_in == 'true' && (needs.changes.outputs.docs == 'true' || needs.changes.outputs.force_all == 'true')
     uses: ./.github/workflows/docs.yaml
 
+  # The unit tests that read repo Markdown and other non-code inputs
+  # (FND-6155). A PR that edits only docs/concepts/apps.md, a conformance rule
+  # doc or a skill sets `sdk` false, so SDK Tests skip. These tests then never
+  # ran on the PR that broke them, and the next unrelated SDK PR went red.
+  # The job runs only these files, on one Linux leg. It takes seconds after
+  # the dependency sync, so a docs PR does not pay for the full unit grid. The
+  # list is checked by .github/scripts/tests/test_sdk_gate_filter_coverage.py.
+  # Runs on force_sdk as well: when forcing, the filter step is skipped and
+  # `doc_inputs` is empty, not 'false'.
+  markdown-input-tests:
+    name: Markdown Input Tests
+    needs: changes
+    if: needs.changes.outputs.opted_in == 'true' && (needs.changes.outputs.doc_inputs == 'true' || needs.changes.outputs.force_sdk == 'true')
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: "./.github/actions/setup-deps"
+        with:
+          checkout: "false"
+      - name: Run the unit tests that read Markdown
+        env:
+          ATLAN_ENABLE_OBSERVABILITY_DAPR_SINK: "false"
+        run: >-
+          uv run --frozen pytest --import-mode=importlib
+          --disable-socket --allow-unix-socket --timeout=300
+          tests/unit/preflight/test_policy_docs.py
+          tests/unit/test_env_var_docs_coverage.py
+          tests/unit/test_local_dev_recipe_docs.py
+          tests/unit/test_agent_skill_paths.py
+          tests/unit/app/test_run_override_typing.py
+          tests/unit/tools/test_capability_manifest_extractor.py
+          tests/unit/test_scaffold_app_skill.py
+
   # ── PR-wide checks (FND-5739) ───────────────────────────────────────────────
   # Not path-filtered and independent of `changes`: each runs on every PR and
   # queue entry. Skipped only on a v* tag push, which has no PR to judge (the
@@ -531,7 +596,7 @@ jobs:
     # ANDed with success(needs.changes), so if detection fails every area
     # skips — and skipped→pass would make this gate falsely green while
     # NOTHING ran. Fail closed on a non-success `changes` result.
-    needs: [changes, sdk-tests, conformance, toolkit, conformance-suite-tests, api-suite-tests, docs, import-isolation, symbol-removal-check, scripts-tests, dco]
+    needs: [changes, sdk-tests, conformance, toolkit, conformance-suite-tests, api-suite-tests, docs, import-isolation, markdown-input-tests, symbol-removal-check, scripts-tests, dco]
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -558,6 +623,7 @@ jobs:
           API_PKG_RESULT: ${{ needs.api-suite-tests.result }}
           DOCS_RESULT: ${{ needs.docs.result }}
           IMPORT_ISOLATION_RESULT: ${{ needs.import-isolation.result }}
+          MARKDOWN_INPUT_RESULT: ${{ needs.markdown-input-tests.result }}
           SYMBOL_REMOVAL_RESULT: ${{ needs.symbol-removal-check.result }}
           SCRIPTS_TESTS_RESULT: ${{ needs.scripts-tests.result }}
           DCO_RESULT: ${{ needs.dco.result }}
@@ -586,6 +652,7 @@ jobs:
           check "API Suite Tests"         "$API_PKG_RESULT"
           check "Docs"                    "$DOCS_RESULT"
           check "Import Isolation"        "$IMPORT_ISOLATION_RESULT"
+          check "Markdown Input Tests"    "$MARKDOWN_INPUT_RESULT"
           check "Symbol Removal Check"    "$SYMBOL_REMOVAL_RESULT"
           check "CI script tests"         "$SCRIPTS_TESTS_RESULT"
           check "DCO"                     "$DCO_RESULT"
