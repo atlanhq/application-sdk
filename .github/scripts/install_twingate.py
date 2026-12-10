@@ -27,8 +27,12 @@ option.
 
 Every failed attempt prints a ``::warning::`` naming the attempt and the
 request, so the Actions log shows the outage. Once the window runs out, the
-script prints the ``::error::`` for the request that failed and exits 1; the
-action then runs its teardown.
+script prints the ``::error::`` for the request that failed, removes the
+source list, finishes any half-configured dpkg state (``CLEANUP``) and exits 1.
+The action calls it with no failure branch of its own: ``shell: bash`` runs
+with ``-e``, so the non-zero exit fails the step. Nothing else is set up by
+then (no client, tunnel or resolver change), so this cleanup is the whole
+teardown for a failed install.
 
 Usage:
     python3 install_twingate.py
@@ -140,9 +144,29 @@ REQUESTS = (
     ),
 )
 
-# The longest the install can take: the last attempt starts no later than
-# RETRY_WINDOW_S and runs every request at its limit.
-WORST_CASE_S = RETRY_WINDOW_S + sum(r.bound_s for r in REQUESTS) + 10
+# Undo a failed install so the runner's own apt is left as it was: the
+# Twingate list would otherwise fail every later `apt-get update` on the
+# runner, and an interrupted install can leave dpkg half-configured.
+DPKG_TIMEOUT_S, DPKG_KILL_S = 30, 5
+CLEANUP = (
+    ("sudo", "rm", "-f", SOURCE_LIST),
+    (
+        "sudo",
+        "timeout",
+        "-k",
+        str(DPKG_KILL_S),
+        str(DPKG_TIMEOUT_S),
+        "dpkg",
+        "--configure",
+        "-a",
+    ),
+)
+CLEANUP_BOUND_S = 10 + DPKG_TIMEOUT_S + DPKG_KILL_S
+
+# The longest the install can take: writing the list, the last attempt (which
+# starts no later than RETRY_WINDOW_S) running every request at its limit, and
+# the cleanup after it fails.
+WORST_CASE_S = 10 + RETRY_WINDOW_S + sum(r.bound_s for r in REQUESTS) + CLEANUP_BOUND_S
 
 # (argv, stdin, limit in seconds) -> (exit code, stdout)
 Runner = Callable[[Sequence[str], bytes | None, int], tuple[int, bytes]]
@@ -215,15 +239,29 @@ def install(
     return 0
 
 
+def cleanup(run: Runner = _run) -> None:
+    """Best effort: a cleanup failure must not hide the install's error."""
+    for argv in CLEANUP:
+        code, _ = run(argv, None, CLEANUP_BOUND_S)
+        if code != 0:
+            command = argv[5] if argv[1] == "timeout" else argv[1]
+            print(f"::warning::cleanup: {command} exited {code}", flush=True)
+
+
 def main(
     run: Runner = _run,
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
 ) -> int:
+    """Install Twingate. On failure, clean up and return 1."""
     if not write_source_list(run):
         print("::error::could not write the Twingate apt source list.", flush=True)
+        cleanup(run)
         return 1
-    return install(run, sleep, clock)
+    if install(run, sleep, clock) != 0:
+        cleanup(run)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":

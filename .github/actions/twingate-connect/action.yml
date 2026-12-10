@@ -98,9 +98,10 @@ runs:
         # The key fetch, `apt-get update` and `apt-get install` share one
         # retry loop that rides out a few minutes of packages.twingate.com
         # being down (FND-6223); see the script's docstring. Key verification
-        # stays on: the source list uses signed-by, never trusted=yes.
-        python3 "${GITHUB_ACTION_PATH}/../../scripts/install_twingate.py" || {
-            teardown; exit 1; }
+        # stays on: the source list uses signed-by, never trusted=yes. On
+        # failure the script undoes its own changes and exits 1, which fails
+        # this step (bash -e); nothing else needs tearing down yet.
+        python3 "${GITHUB_ACTION_PATH}/../../scripts/install_twingate.py"
         echo "::endgroup::"
 
 
