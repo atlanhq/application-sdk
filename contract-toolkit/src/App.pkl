@@ -1416,8 +1416,32 @@ open class FieldSpec {
   /// The field's `default`. Rendered whenever set, including `""`: set
   /// `defaultValue = ""` to emit an explicit empty default (`"default": ""`)
   /// on a text field. A `number` field needs a numeric string. The value is
-  /// also the field's default in the generated `_e2e_credential.py` body.
+  /// also the field's default in the generated `_e2e_credential.py` body,
+  /// unless `defaultInE2eModel = false`.
   defaultValue: String?
+
+  /// Whether `defaultValue` is also the field's default in the generated
+  /// `_e2e_credential.py` credential body. Default `true`.
+  ///
+  /// `false` keeps the default in the credential config only: the form still
+  /// renders `"default": <defaultValue>`, but the e2e model declares the field
+  /// with no default, so a required field stays required there and an e2e run
+  /// must supply it. Use it for a legacy form default that is not a usable
+  /// value, such as `defaultValue = ""` on a required host: the frontend seeds
+  /// the form with it (an empty string instead of no value; its `required`
+  /// rule still rejects it), while an e2e config that forgot the host should
+  /// fail validation, not send `""`.
+  ///
+  /// Only the field's line in `_e2e_credential.py` changes; the credential
+  /// config, `_input.py` and every other file are the same either way. A field
+  /// inside an auth option always has a default in the model, since only some
+  /// auth types send it; there `false` makes that default empty instead of
+  /// `defaultValue`. It keeps a field required only in the common fields.
+  ///
+  /// Refused when `defaultValue` is null (there is no default to keep out of
+  /// the model) or `required = false` (the model gives an optional field an
+  /// empty default anyway).
+  defaultInE2eModel: Boolean = true
 
   validationRegex: String?
 
@@ -3359,7 +3383,21 @@ open class Entrypoint {
 
 // ── FieldSpec → credential configmap JSON ────────────────────────────────────
 
-local function renderField(f: FieldSpec): Mapping<String, Any> = new Mapping {
+/// Refuse a `defaultInE2eModel = false` the e2e model can't honour.
+local function checkDefaultInE2eModel(f: FieldSpec): Any =
+  if (f.defaultInE2eModel) null
+  else if (f.defaultValue == null)
+    throw("Credential field `\(f.name)` sets defaultInE2eModel = false but has no defaultValue, so there is "
+      + "no default to keep out of the e2e credential model. Remove defaultInE2eModel.")
+  else if (!f.required)
+    throw("Credential field `\(f.name)` sets defaultInE2eModel = false with required = false. The e2e "
+      + "credential model gives an optional field an empty default anyway, so the field would not stay "
+      + "required. Remove defaultInE2eModel, or set required = true.")
+  else null
+
+local function renderField(f: FieldSpec): Mapping<String, Any> =
+  let (_e2eDefaultCheck = checkDefaultInE2eModel(f))
+  new Mapping {
   ["type"] = if (f.fieldType == "number") "number"
     else if (f.fieldType == "checkbox") "boolean"
     else if (f.fieldType == "inputRepeater") "object"
@@ -6035,7 +6073,7 @@ local function credFieldLine(f: FieldSpec, authSpecific: Boolean): String =
   let (pyName = toPyFieldName(f.name))
   let (pyType = if (f.fieldType == "number") "int" else "str")
   let (defExpr =
-    if (f.defaultValue != null)
+    if (f.defaultValue != null && f.defaultInE2eModel)
       if (f.fieldType == "number") f.defaultValue!! else "\"" + escapePyStr(f.defaultValue!!) + "\""
     else if (authSpecific || !f.required)
       if (f.fieldType == "number") "0" else "\"\""

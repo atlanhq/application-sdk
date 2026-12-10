@@ -67,6 +67,8 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
   diverse widgets, UIRules, extraNodes.
 - `bundle`: multi-entrypoint app (crawler + miner); shared credential configmap;
   per-entrypoint artifact subfolders; a root `app/generated/__init__.py`.
+- `credential-form-default`: `FieldSpec.defaultInE2eModel = false` — a form-only
+  `default` that leaves a required field required in the e2e credential model.
 - `credential-extra-group`: the shared `extra` group's knobs
   (`credentialSharedExtraLabel` / `Header` / `NestedValue` / `Rules`) and
   `credentialIdentityProperties = false` on the primary credential config.

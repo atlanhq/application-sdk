@@ -110,6 +110,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/tree-filters/`](examples/tree-filters/) — extraction app whose include/exclude filters are tree pickers with `treeSelection = true`; `AppInputContract` extends `TreeSelectionExtractionInput`.
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
 - [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders; a `workflowConfigAliases` copy of the crawler's form, a per-entrypoint `workflowConfigLogo` on the miner, and `FieldSpec.addonBefore` on the shared host field.
+- [`examples/credential-form-default/`](examples/credential-form-default/) — `FieldSpec.defaultInE2eModel = false`: a required host with a legacy empty form `default` that stays required in the e2e credential model.
 - [`examples/credential-extra-group/`](examples/credential-extra-group/) — the shared `extra` group's knobs (`credentialSharedExtraLabel` / `Header` / `NestedValue` / `Rules`, a conditional-required `extra.anyOf`) and `credentialIdentityProperties = false` on the primary credential config.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
 - [`examples/auth-type-aliases/`](examples/auth-type-aliases/) — reproducing a legacy credential form: `AuthOption.nestedRequired = false` renders `required: false` on an auth pane, and `CredentialConfig.authTypeAliases` adds `anyOf` branches for legacy auth types the radio no longer offers. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
@@ -188,7 +189,10 @@ references, while typed reference values (for example secret-store keys or
 selected upload widget plus `ui.accept`, `ui.fileMetadata`, and opt-in
 `ui.removeBeforeUpload` when the widget is emitted. `addonBefore = "https://"`
 shows fixed text before the input (`ui.addonBefore`; display only), and
-`defaultValue = ""` emits an explicit empty `default`. When
+`defaultValue = ""` emits an explicit empty `default`. `defaultValue` is also
+the field's default in the generated e2e credential model; set
+`defaultInE2eModel = false` to keep it in the form only, so a required field
+stays required there (see [`examples/credential-form-default/`](examples/credential-form-default/)). When
 `credentialAuthOptions` has a single entry, the auth-type radio is auto-hidden —
 the generated default is still emitted, so no form input is required.
 For `credentialUrlGroup` forms, the visible auth panes live inside

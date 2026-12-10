@@ -1,0 +1,68 @@
+/// Credential-form-default example: a required host whose legacy credential form
+/// carries an explicit empty default, kept out of the e2e credential model.
+///
+/// - `defaultValue = ""` renders `"default": ""` on `host` in the credential
+///   config, as the legacy form does.
+/// - `defaultInE2eModel = false` keeps that default out of
+///   `app/generated/_e2e_credential.py`: `host` stays a required field there
+///   (`Field(alias="host")`), so an e2e config that forgets it fails validation
+///   instead of sending `""`.
+///
+/// `port` shows the default behaviour for contrast: its `defaultValue` is also
+/// the e2e model's default.
+amends "../../src/App.pkl"
+
+import "../../src/Connectors.pkl"
+
+name = "credential-form-default"
+displayName = "Credential Form Default Example"
+icon = "https://assets.atlan.com/assets/fullscreen-exit.svg"
+connector = Connectors.API
+
+credentialCommonFields {
+  new FieldSpec {
+    name = "host"
+    displayName = "Host"
+    placeholder = "api.example.com"
+    required = true
+    defaultValue = ""
+    defaultInE2eModel = false
+  }
+  new FieldSpec {
+    name = "port"
+    displayName = "Port"
+    fieldType = "number"
+    defaultValue = "443"
+    required = true
+  }
+}
+
+credentialAuthOptions {
+  ["basic"] = new AuthOption {
+    label = "Basic"
+    fields {
+      new FieldSpec { name = "username"; displayName = "Username"; required = true }
+      new FieldSpec { name = "password"; displayName = "Password"; sensitive = true; required = true }
+    }
+  }
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Credentials"] {
+      inputs {
+        ["credential-guid"] = new CredentialInput {
+          title = "Credential"
+          credType = "atlan-connectors-credential-form-default"
+        }
+      }
+    }
+    ["Configuration"] {
+      inputs {
+        ["connection"] = new ConnectionCreator {
+          placeholderText = "Connection Name"
+        }
+      }
+    }
+  }
+}
