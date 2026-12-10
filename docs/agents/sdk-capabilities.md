@@ -36,7 +36,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.preflight` | _(no description)_ | 78 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
-| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
+| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 149 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
 | `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 524 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
@@ -7694,7 +7694,7 @@ Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, Capaci
 
 - **Import:** `from application_sdk.infrastructure import SecretStoreAccessDeniedError`
 - **Also importable from:** `application_sdk.infrastructure.secrets`
-- **Signature:** `class SecretStoreAccessDeniedError`
+- **Signature:** `class SecretStoreAccessDeniedError(message: str, ...)`
 - **Summary:** The secret store answered with a permission denial for this identity
 - **Defined in:** `application_sdk/infrastructure/secrets.py`
 
@@ -10482,6 +10482,14 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Import:** `from application_sdk.storage.errors import ObjectStoreNotProvidedError`
 - **Signature:** `class ObjectStoreNotProvidedError(*, ...)`
 - **Summary:** No object store is available — must pass store= or configure infrastructure.
+- **Defined in:** `application_sdk/storage/errors.py`
+
+#### `ObjectStorePreflightConfigError`
+
+- **Import:** `from application_sdk.storage import ObjectStorePreflightConfigError`
+- **Also importable from:** `application_sdk.storage.errors`
+- **Signature:** `class ObjectStorePreflightConfigError(message: str, ...)`
+- **Summary:** The SDR boot-time access preflight failed for a configuration reason.
 - **Defined in:** `application_sdk/storage/errors.py`
 
 #### `ObjectStorePreflightError`
