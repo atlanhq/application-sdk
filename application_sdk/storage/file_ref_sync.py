@@ -129,20 +129,27 @@ class NamedFileRef:
 _FieldFilter = Callable[[object, str, object], bool]
 
 
+#: Marks a dataclass field that has no value yet (``init=False``, no default).
+_UNSET = object()
+
+
 def _named_children(node: object) -> list[tuple[str, object]] | None:
     """The named children of a model or dataclass instance, or ``None``.
 
     A model contributes its declared fields, then its extras (an
     ``extra="allow"`` contract carrying app state): a ref riding there is as
     much a hand-off as one in a typed field. A dataclass contributes every
-    field, ``init=False`` ones included, since a ref there is carried too.
+    field, ``init=False`` ones included, since a ref there is carried too;
+    an ``init=False`` field with no default that has not been assigned yet
+    holds nothing, so it is skipped rather than raising ``AttributeError``.
     """
     if isinstance(node, BaseModel):
         children = [(name, getattr(node, name)) for name in type(node).model_fields]
         children.extend((node.model_extra or {}).items())
         return children
     if is_dataclass(node) and not isinstance(node, type):
-        return [(f.name, getattr(node, f.name)) for f in fields(node)]
+        present = ((f.name, getattr(node, f.name, _UNSET)) for f in fields(node))
+        return [(name, value) for name, value in present if value is not _UNSET]
     return None
 
 

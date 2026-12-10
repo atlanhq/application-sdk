@@ -1096,6 +1096,13 @@ class _PostInitBox:
         self.post_init_calls += 1
 
 
+@dataclass
+class _PendingBox:
+    ref: FileReference
+    # No default and not in __init__: unset until app code assigns it.
+    pending: FileReference = dataclasses.field(init=False)
+
+
 class _Pair(NamedTuple):
     left: FileReference
     right: int
@@ -1152,6 +1159,21 @@ class TestSharedWalk:
         assert out.ref.storage_path == "tagged/a"
         assert out.derived.storage_path == "tagged/b"
         assert out.post_init_calls == 1
+
+    async def test_an_unset_init_false_field_is_skipped_not_raised(
+        self, tmp_path: Path
+    ) -> None:
+        """An unassigned ``init=False`` field holds nothing; its sibling still moves."""
+        box = _PendingBox(ref=FileReference(local_path=_make_local_file(tmp_path)))
+        assert not hasattr(box, "pending")
+
+        assert [n.field for n in iter_named_file_refs(box)] == ["ref"]
+        assert has_refs_to_persist(box)
+        persisted = await persist_file_refs(create_memory_store(), box)
+
+        assert isinstance(persisted, _PendingBox)
+        assert persisted.ref.is_durable
+        assert not hasattr(persisted, "pending")
 
     def test_model_extras_are_walked_and_rebuilt(self) -> None:
         model = _ExtrasModel(typed=FileReference(local_path="a"))
