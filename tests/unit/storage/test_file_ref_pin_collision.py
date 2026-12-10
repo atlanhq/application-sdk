@@ -173,3 +173,55 @@ class TestPersistPinCollision:
         with pytest.raises(StorageConfigError, match=r"_PinnedListOutput\.refs"):
             await persist_file_refs(create_memory_store(), _PinnedListOutput(refs=refs))
         assert persist_uploads == []
+
+
+def _make_local_dir(directory: Path, name: str, content: bytes) -> str:
+    """A directory under *directory* holding one file; returns its path."""
+    root = directory / name
+    root.mkdir()
+    (root / "part-0.json").write_bytes(content)
+    return str(root)
+
+
+class TestPersistPinFileVersusDirectory:
+    """A file key and a directory prefix with one stem are different objects."""
+
+    async def test_file_key_and_directory_prefix_with_one_stem_both_persist(
+        self, tmp_path: Path
+    ) -> None:
+        stem = "artifacts/run/out"
+        store = create_memory_store()
+        output = _TwoPinnedOutput(
+            # A file pinned with a trailing "/" lands at the key ``stem``.
+            a=FileReference(
+                local_path=_make_local_file(tmp_path, b"file"),
+                storage_path=f"{stem}/",
+            ),
+            # A directory pinned without one lands under the prefix ``stem/``.
+            b=FileReference(
+                local_path=_make_local_dir(tmp_path, "d", b"dir"), storage_path=stem
+            ),
+        )
+
+        persisted = await persist_file_refs(store, output)
+
+        assert persisted.a.storage_path == stem
+        assert persisted.b.storage_path == f"{stem}/"
+
+    async def test_two_directories_on_one_prefix_refused(
+        self, tmp_path: Path, persist_uploads: list[str]
+    ) -> None:
+        """``out`` and ``out/`` are one prefix for a directory."""
+        output = _TwoPinnedOutput(
+            a=FileReference(
+                local_path=_make_local_dir(tmp_path, "d1", b"1"),
+                storage_path="artifacts/run/out",
+            ),
+            b=FileReference(
+                local_path=_make_local_dir(tmp_path, "d2", b"2"),
+                storage_path="artifacts/run/out/",
+            ),
+        )
+        with pytest.raises(StorageConfigError, match="artifacts/run/out/"):
+            await persist_file_refs(create_memory_store(), output)
+        assert persist_uploads == []

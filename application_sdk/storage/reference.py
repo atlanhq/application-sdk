@@ -343,17 +343,23 @@ def _persist_target(ref: FileReference) -> str | None:
     """The store key or prefix persist will write *ref* to, if *ref* pins one.
 
     The pinned key :func:`persist_file_reference` uses with no explicit
-    ``key``, without the trailing ``/`` that marks a directory: a file pinned
-    to ``a/out/`` lands at ``a/out``, and a directory pinned to ``a/out``
-    lands under ``a/out/``. ``None`` means persist generates a fresh key, which
-    no other ref can share.
+    ``key``, in the form persist writes it: a file pinned to ``a/out/`` lands
+    at the key ``a/out``, and a directory pinned to ``a/out`` lands under the
+    prefix ``a/out/``. Those are different objects, so the two targets differ
+    too. Whether *ref* is a directory is read from its ``local_path``, the
+    same ``is_dir`` check persist makes. ``None`` means persist generates a
+    fresh key, which no other ref can share.
 
     Raises:
         StorageRootKeyError: The pin names the store root, as persist itself
             would raise.
     """
     pinned = _canonical_pin(None, ref.storage_path)
-    return pinned.rstrip("/") if pinned else None
+    if not pinned:
+        return None
+    key = pinned.rstrip("/")
+    is_dir = ref.local_path is not None and os.path.isdir(ref.local_path)
+    return key + "/" if is_dir else key
 
 
 def _with_storage_path(ref: FileReference, storage_path: str) -> FileReference:
