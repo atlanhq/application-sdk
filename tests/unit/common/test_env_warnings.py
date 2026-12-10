@@ -149,3 +149,16 @@ class TestWarnRemovedEnvVars:
             warn_removed_env_vars()
 
         mock_logger.warning.assert_not_called()
+
+    def test_service_name_var_warns_when_set(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``ATLAN_SERVICE_NAME`` never reached telemetry, which is built from
+        ``OTEL_SERVICE_NAME`` at import, so a chart setting it was renaming
+        nothing (FND-6142)."""
+        monkeypatch.setenv("ATLAN_SERVICE_NAME", "some-service")
+        ctx, mock_logger = self._patch_logger()
+        with ctx:
+            warn_removed_env_vars()
+
+        assert "ATLAN_SERVICE_NAME" in self._formatted_message(mock_logger)
