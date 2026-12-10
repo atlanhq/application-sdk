@@ -122,3 +122,15 @@ class TestWorkerAppIdentity:
             assert preflight_gate.APP_ID == constants.APP_ID
         with pytest.warns(DeprecationWarning, match="Will be removed in v4.0.0"):
             assert preflight_gate.APPLICATION_VERSION == constants.APPLICATION_VERSION
+
+
+class TestWarmupIdentity:
+    def test_an_identity_for_another_app_is_refused(self) -> None:
+        from application_sdk.execution._temporal.preflight_gate import (
+            build_preflight_warmup_activity,
+        )
+
+        with pytest.raises(ValueError, match="not the warmup's app"):
+            build_preflight_warmup_activity(
+                _RecordingHandler(), "myapp", identity=AppIdentity("other-app")
+            )

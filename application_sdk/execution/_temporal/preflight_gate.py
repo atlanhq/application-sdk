@@ -2869,9 +2869,14 @@ def build_preflight_warmup_activity(
     calling the handler, so an app without a warmup pays for the activity but
     not for a second secret-store read on every run.
 
-    ``identity`` is as for :func:`build_preflight_gate_activity`.
+    ``identity`` is as for :func:`build_preflight_gate_activity`, and must
+    name *app_name* too.
     """
     app = identity or worker_app_identity(app_name)
+    if app.name != app_name:
+        raise ValueError(
+            f"identity names app {app.name!r}, not the warmup's app {app_name!r}"
+        )
 
     @activity.defn(name=preflight_warmup_activity_name(app_name))
     async def preflight_warmup(input: PreflightGateInput) -> WarmupPoll:

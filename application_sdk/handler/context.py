@@ -104,10 +104,11 @@ class AppIdentity:
     """The app's name, as ``HandlerContext.app_name``."""
 
     app_id: str | None = None
-    """The app's marketplace id (``ATLAN_APP_ID`` on its worker)."""
+    """The deployed app's marketplace id (``ATLAN_APP_ID`` on its worker)."""
 
     version: str | None = None
-    """The app's own release version."""
+    """The deployed app's release (the image's ``APPLICATION_VERSION``), shared
+    by every ``App`` class one image registers. Not ``App.version``."""
 
 
 @dataclass

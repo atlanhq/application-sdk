@@ -1004,9 +1004,10 @@ A failed probe appends a typed, platform-attributed check (`objectStoreAccess:<s
 relocation rejection stamped `DEPENDENCY_UNAVAILABLE_STORAGE_RELOCATION`) and downgrades a
 `READY` or `PARTIAL` verdict to `NOT_READY` — so `gate_mode` still decides whether it
 blocks; soft mode reports it as `would_block`. SDR test-connection applies the same rule
-(`application_sdk.preflight.platform.downgrade_on_storage_failure`): each worker surface
-registers its own storage platform check on the preflight runner, and the API host registers
-none, since it has no app object store.
+(`application_sdk.preflight.platform.downgrade_on_storage_failure`). Each worker surface has
+its own storage platform check: the gate registers its check with the preflight runner, while
+SDR, which is not on the runner yet, calls its secret-store and storage checks directly after
+the handler answers. The API host has none, since it has no app object store.
 
 The storage floor is reserved out of the budget advertised to the handler
 (`PreflightInput.timeout_seconds`), capped at half of it — the opt-in extra never squeezes out the

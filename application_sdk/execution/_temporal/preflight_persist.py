@@ -459,12 +459,20 @@ def _log_write_failure(task: asyncio.Task[None], workflow_slug: str) -> None:
 
 
 def worker_app_identity(app_name: str) -> AppIdentity:
-    """*app_name* with this worker process's own app id and version.
+    """*app_name* with the id and release of the deployment this worker runs.
 
-    Only for a surface whose process runs exactly one app (a worker): the API
-    host serves many, so its process values name the host. Called once, when
-    the surface is built, never per invocation. An unset ``ATLAN_APP_ID`` or
-    version reads as ``None``.
+    A worker runs one deployed app: one image, one ``ATLAN_APP_ID``, one
+    release (``APPLICATION_VERSION``, from the image's build info). When the
+    image registers several ``App`` classes, every one of them shares that id
+    and release, because they ship and deploy together. That is what the
+    persisted verdict's ``app_id`` / ``app_version`` columns record and what
+    the catalog card shows, and the gate has stamped these same process values
+    on every app it registers since it began persisting. ``App.version`` is a
+    different, code-declared value and is not used here.
+
+    Not for the API host: it serves many deployed apps, so its process values
+    name the host. Called once, when the surface is built, never per
+    invocation. An unset ``ATLAN_APP_ID`` or version reads as ``None``.
     """
     from application_sdk import constants  # noqa: PLC0415 — read at build time, not import time
 
