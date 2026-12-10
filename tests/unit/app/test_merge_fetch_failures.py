@@ -122,22 +122,19 @@ async def test_task_merges_the_fetch_failures_layout_and_records_truncation(
     assert collector.numeric_metric(FETCH_FAILURES_TRUNCATED_METRIC) == 3
 
 
-@pytest.mark.parametrize(
-    ("failure_count", "unpersisted_count", "kept", "marker"),
-    [
-        (10, 2, 5, {"truncated": 3, "unpersisted": 2}),  # truncated and unpersisted
-        (10, 0, 5, {"truncated": 5, "unpersisted": 0}),  # truncated only
-        (4, 4, 0, {"truncated": 0, "unpersisted": 4}),  # no part reached storage
-        (5, 0, 5, None),  # complete: no marker
-    ],
-)
-async def test_task_writes_the_incomplete_marker_only_when_failures_are_missing(
-    collector, tmp_path, failure_count, unpersisted_count, kept, marker
-):
+_MARKER_KEY = f"artifacts/run/{FETCH_FAILURES_INCOMPLETE_FILE}"
+
+
+@pytest.fixture
+def marker_store(tmp_path):
+    """Object-store double for the marker, and a merge whose result each test sets."""
     objects: dict[str, bytes] = {}
 
     async def upload_file(key, local_path):
         objects[key] = local_path.read_bytes()
+
+    async def delete(key):
+        return objects.pop(key, None) is not None
 
     with (
         mock.patch(
@@ -148,21 +145,82 @@ async def test_task_writes_the_incomplete_marker_only_when_failures_are_missing(
             return_value=str(tmp_path),
         ),
         mock.patch(
-            "application_sdk.outputs.skipped.merge_run_log",
-            new_callable=mock.AsyncMock,
-            return_value=MergeResult(key=None, kept=kept),
-        ),
-        mock.patch.object(storage, "upload_file", upload_file),
+            "application_sdk.outputs.skipped.merge_run_log", new_callable=mock.AsyncMock
+        ) as merge,
+        mock.patch.multiple(storage, upload_file=upload_file, delete=delete),
     ):
-        await base.App.merge_fetch_failures(
-            mock.MagicMock(),
-            MergeFetchFailuresInput(
-                failure_count=failure_count, unpersisted_count=unpersisted_count
-            ),
-        )
+        yield objects, merge
 
-    key = f"artifacts/run/{FETCH_FAILURES_INCOMPLETE_FILE}"
-    if marker is None:
-        assert objects == {}
-    else:
-        assert orjson.loads(objects[key]) == marker
+
+async def _merge(failure_count: int, unpersisted_count: int = 0):
+    return await base.App.merge_fetch_failures(
+        mock.MagicMock(),
+        MergeFetchFailuresInput(
+            failure_count=failure_count, unpersisted_count=unpersisted_count
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("unpersisted_count", "pending"),
+    [
+        (0, {"pending": True}),
+        (2, {"pending": True, "unpersisted": 2}),
+    ],
+)
+async def test_marker_is_pending_while_the_merge_runs(
+    collector, marker_store, unpersisted_count, pending
+):
+    objects, merge = marker_store
+    merge.side_effect = RuntimeError("store down")
+
+    with pytest.raises(RuntimeError):
+        await _merge(5, unpersisted_count)
+
+    assert orjson.loads(objects[_MARKER_KEY]) == pending
+
+
+@pytest.mark.parametrize(
+    ("failure_count", "unpersisted_count", "kept", "marker"),
+    [
+        (10, 2, 5, {"truncated": 3, "unpersisted": 2}),  # truncated and unpersisted
+        (10, 0, 5, {"truncated": 5, "unpersisted": 0}),  # truncated only
+        (4, 4, 0, {"truncated": 0, "unpersisted": 4}),  # no part reached storage
+    ],
+)
+async def test_incomplete_merge_leaves_the_counts(
+    collector, marker_store, failure_count, unpersisted_count, kept, marker
+):
+    objects, merge = marker_store
+    merge.return_value = MergeResult(key=None, kept=kept)
+
+    await _merge(failure_count, unpersisted_count)
+
+    assert orjson.loads(objects[_MARKER_KEY]) == marker
+
+
+async def test_complete_merge_deletes_the_marker(collector, marker_store):
+    objects, merge = marker_store
+    merge.return_value = MergeResult(key="artifacts/run/fetch-failures.ndjson", kept=5)
+
+    await _merge(5)
+    await _merge(5)  # a retry is idempotent
+
+    assert objects == {}
+
+
+async def test_failed_marker_delete_is_logged_not_raised(collector, marker_store):
+    objects, merge = marker_store
+    merge.return_value = MergeResult(key="artifacts/run/fetch-failures.ndjson", kept=5)
+
+    with (
+        mock.patch.object(
+            storage, "delete", mock.AsyncMock(side_effect=RuntimeError("store down"))
+        ),
+        mock.patch("application_sdk.outputs.fetch_failures._logger") as logger,
+    ):
+        out = await _merge(5)
+
+    assert out.kept == 5
+    assert "incomplete marker" in logger.warning.call_args.args[0]
+    assert orjson.loads(objects[_MARKER_KEY]) == {"pending": True}

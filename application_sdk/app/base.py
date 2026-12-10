@@ -117,6 +117,7 @@ from application_sdk.outputs import Metric, get_outputs
 from application_sdk.outputs.fetch_failures import (
     FETCH_FAILURES_LAYOUT,
     FETCH_FAILURES_TRUNCATED_METRIC,
+    _clear_incomplete_marker,
     _write_incomplete_marker,
 )
 from application_sdk.preflight.policy import Posture
@@ -2298,10 +2299,11 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         ``MAX_SKIPPED_RECORDS`` lines), adds it as the run artifact
         ``fetch-failures``, and records ``fetch-failures-truncated`` for every
         failure that was counted but neither kept nor lost to a storage
-        failure. When any failure is truncated or unpersisted it also writes
-        ``{run prefix}/fetch-failures.incomplete.json``, so a reader can tell
-        from storage alone that the file is incomplete. See
-        ``application_sdk.outputs.fetch_failures``.
+        failure. ``{run prefix}/fetch-failures.incomplete.json`` is written
+        before the merge (``pending``), overwritten with the missing counts
+        when any failure is truncated or unpersisted, and deleted when the file
+        is complete, so a reader can tell from storage alone whether the file is
+        complete. See ``application_sdk.outputs.fetch_failures``.
         """
         from application_sdk.execution import (  # noqa: PLC0415 — circular: execution/__init__.py loads _temporal which imports app.base
             build_output_path,
@@ -2312,6 +2314,12 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         from application_sdk.outputs.skipped import merge_run_log  # noqa: PLC0415
 
         run_prefix, scratch_dir = build_output_path(), run_temp_dir()
+        # Pessimistic first: if the merge or anything after it fails, the
+        # marker stays and readers treat the file as incomplete.
+        pending: dict[str, object] = {"pending": True}
+        if input.unpersisted_count:
+            pending["unpersisted"] = input.unpersisted_count
+        await _write_incomplete_marker(run_prefix, scratch_dir, pending)
         merged = await merge_run_log(run_prefix, scratch_dir, FETCH_FAILURES_LAYOUT)
         truncated = max(0, input.failure_count - input.unpersisted_count - merged.kept)
         if truncated:
@@ -2322,9 +2330,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
             await _write_incomplete_marker(
                 run_prefix,
                 scratch_dir,
-                truncated=truncated,
-                unpersisted=input.unpersisted_count,
+                {"truncated": truncated, "unpersisted": input.unpersisted_count},
             )
+        else:
+            await _clear_incomplete_marker(run_prefix)
         return MergeFetchFailuresOutput(
             key=merged.key, kept=merged.kept, truncated=truncated
         )

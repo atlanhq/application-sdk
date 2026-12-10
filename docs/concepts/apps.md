@@ -1217,9 +1217,12 @@ and uploads its lines. A task that raises records nothing: its retry records its
 result is marked `PARTIAL_SUCCESS`. A run that records nothing is unchanged. Bounding and
 fail-open storage are as for `skip_record`: `MAX_SKIPPED_RECORDS` caps the lines and warnings, and
 `fetch-failures-truncated` / `fetch-failures-unpersisted` account for every failure not in the file.
-When either is above zero the merge also writes `{run prefix}/fetch-failures.incomplete.json`
-(`{"truncated": N, "unpersisted": M}`), so a reader can tell from storage alone that the file is
-incomplete. `PublishInputMixin.fetch_failures_path` carries the merged file's key
+The merge writes `{run prefix}/fetch-failures.incomplete.json` = `{"pending": true}` *before* it
+merges, then overwrites it with `{"truncated": N, "unpersisted": M}` when either is above zero, or
+deletes it when the file is complete. A reader can so tell from storage alone whether the file is
+complete; a marker left by a failed merge or delete only makes it keep more. A
+`record_fetch_failure` call that lands after its task returned is logged but lost: no metric or
+marker reflects it. `PublishInputMixin.fetch_failures_path` carries the merged file's key
 (`{run prefix}/fetch-failures.ndjson`) to the Publish App.
 
 Use `skip_record` for a record the app *received* and chose not to emit; use

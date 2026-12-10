@@ -136,8 +136,12 @@ only the app knows how many items it expected.
 A failure can also name the part of the source it left unfetched: `scope=FetchFailureScope(prefix,
 types=None)`, a validated qualified-name prefix written to the line as `"scope"`. The Publish App
 keeps cached assets in scope instead of deleting them. Because a capped or partly unpersisted file
-would hide scopes, the merge writes `fetch-failures.incomplete.json` beside the file whenever
-`truncated` or `unpersisted` is above zero, and a reader treats the run's failures as unknown.
+would hide scopes, the merge writes `fetch-failures.incomplete.json` (`{"pending": true}`) before
+it merges, overwrites it with the `truncated` / `unpersisted` counts when either is above zero, and
+deletes it only when the file is complete; a reader that finds it treats the run's failures as
+unknown. Writing it first means a merge that fails after uploading the file still leaves a marker.
+One gap remains: a call that lands after its activity's sink closed is logged but lost, with no
+metric and no marker.
 
 ## Relationship to `AssetValidationReport`
 

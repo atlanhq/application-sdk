@@ -64,15 +64,20 @@ When the activity returns, the output interceptor:
 After ``run()`` returns, the framework task ``App.merge_fetch_failures``
 concatenates the parts into ``{run prefix}/fetch-failures.ndjson``, adds it as
 the run artifact ``fetch-failures``, and the workflow result is marked
-:attr:`~application_sdk.contracts.base.OutputStatus.PARTIAL_SUCCESS`. When the
-file is incomplete (some failures were truncated by the cap or lost to a
-storage failure) it also writes ``{run prefix}/fetch-failures.incomplete.json``
-= ``{"truncated": N, "unpersisted": M}``, so a reader can tell from storage alone
-that the file does not hold every failure.
+:attr:`~application_sdk.contracts.base.OutputStatus.PARTIAL_SUCCESS`. Before
+merging it writes ``{run prefix}/fetch-failures.incomplete.json`` =
+``{"pending": true}`` (plus ``"unpersisted"`` when known). After the merge it
+overwrites the marker with ``{"truncated": N, "unpersisted": M}`` when the file
+is incomplete (failures truncated by the cap or lost to a storage failure), or
+deletes it when the file is complete. A reader can so tell from storage alone
+whether the file holds every failure; a marker left by a failed merge or delete
+only makes it keep more.
 
 A run that records nothing produces none of this. An activity that raises
 records nothing either: its failures are dropped with it, and the retry that
-re-runs the body records its own.
+re-runs the body records its own. A call that lands after its activity returned
+(the sink is closed) is lost: it is logged but neither counted nor written, so
+no metric or marker reflects it.
 
 Bounding is ADR-0020's two tiers, as for skipped records: the counts are
 unbounded; the kept lines and the per-failure warnings are capped by
@@ -423,12 +428,13 @@ def _write_lines(path: Path, lines: tuple[bytes, ...]) -> None:
 
 
 async def _write_incomplete_marker(
-    run_prefix: str, scratch_dir: str, *, truncated: int, unpersisted: int
+    run_prefix: str, scratch_dir: str, body: dict[str, object]
 ) -> None:
-    """Upload ``{run prefix}/fetch-failures.incomplete.json`` with the missing counts.
+    """Upload ``{run prefix}/fetch-failures.incomplete.json`` holding *body*.
 
-    Called by ``App.merge_fetch_failures`` when the merged file does not hold
-    every failure. Raises on a storage failure, so the task retries.
+    Called by ``App.merge_fetch_failures`` before the merge (``pending``) and
+    after it when the merged file does not hold every failure. Raises on a
+    storage failure, so the task retries.
     """
     from application_sdk._runtime.offload import (  # noqa: PLC0415 — keep the workflow sandbox import set small
         run_in_thread,
@@ -438,9 +444,28 @@ async def _write_incomplete_marker(
     )
 
     path = Path(scratch_dir) / FETCH_FAILURES_INCOMPLETE_FILE
-    body = orjson.dumps({"truncated": truncated, "unpersisted": unpersisted})
-    await run_in_thread(_write_lines, path, (body,))
+    await run_in_thread(_write_lines, path, (orjson.dumps(body),))
     await upload_file(f"{run_prefix}/{FETCH_FAILURES_INCOMPLETE_FILE}", local_path=path)
+
+
+async def _clear_incomplete_marker(run_prefix: str) -> None:
+    """Delete the marker after a complete merge. Fails open.
+
+    A marker left behind only makes a reader keep everything for the run, so a
+    failed delete is logged rather than failing a task whose file is already
+    uploaded.
+    """
+    from application_sdk.storage import delete  # noqa: PLC0415 — lazy: heavy
+
+    try:
+        await delete(f"{run_prefix}/{FETCH_FAILURES_INCOMPLETE_FILE}")
+    # conformance: ignore[E004] fail-open by design: a leftover marker is the safe outcome (readers keep everything)
+    except Exception:
+        _logger.warning(
+            "Failed to delete the fetch-failures incomplete marker; readers "
+            "will treat this run's fetch failures as incomplete",
+            exc_info=True,
+        )
 
 
 async def persist_activity_fetch_failures(sink: FetchFailureSink) -> None:
