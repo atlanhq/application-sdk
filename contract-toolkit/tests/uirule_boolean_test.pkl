@@ -1,0 +1,56 @@
+// FND-6101: `UIRule.whenInputs` takes a Boolean for a `BooleanInput`, rendering a
+// JSON boolean `const`. A String still renders a string `const`, so every existing
+// rule is unchanged. A Boolean on an input that is not boolean-typed is refused.
+
+amends "pkl:test"
+
+import "pkl:json"
+
+import "../examples/boolean-rules/app.pkl" as example
+import "../examples/full/app.pkl" as full
+import "../src/App.pkl" as App
+
+local formPath = "app/generated/boolean-rules.json"
+
+local function anyOf(m: Module): List =
+  ((new json.Parser { useMapping = true }.parse(m.output.files[formPath].text) as Mapping)["config"] as Mapping)["anyOf"]
+    .toList()
+
+local function err(m: Module): String =
+  module.catch(() -> m.output.files.toMap().mapValues((_, f) -> f.text))
+
+local function withRule(key: String, value: String|Boolean) = (example) {
+  uiConfig {
+    rules {
+      new App.UIRule {
+        whenInputs { [key] = value }
+        required { "retention" }
+      }
+    }
+  }
+}
+
+facts {
+  ["A Boolean whenInputs value renders a JSON boolean const"] {
+    anyOf(example)[0]["properties"]["enable-audit"]["const"] == true
+    anyOf(example)[1]["properties"]["skip-sampling"]["const"] == false
+    example.output.files[formPath].text.contains(#""const": true"#)
+    example.output.files[formPath].text.contains(#""const": false"#)
+  }
+
+  ["A String whenInputs value still renders a string const"] {
+    anyOf(example)[2]["properties"]["mode"]["const"] == "custom"
+    // An existing String rule on a boolean input is rendered exactly as before.
+    full.output.files["app/generated/full-featured.json"].text.contains(#""const": "true""#)
+  }
+
+  ["A Boolean on an input that is not boolean-typed is refused"] {
+    err(withRule("mode", true)).contains("UIRule.whenInputs sets a Boolean value on mode")
+    err(withRule("mode", true)).contains("which is not a boolean input")
+    // An unknown key cannot be shown to be boolean either.
+    err(withRule("no-such-input", false)).contains("Boolean value on no-such-input")
+    // Controls: the same rules with a String value, or on a boolean input, generate.
+    anyOf(withRule("mode", "custom")).last["properties"]["mode"]["const"] == "custom"
+    anyOf(withRule("enable-audit", false)).last["properties"]["enable-audit"]["const"] == false
+  }
+}

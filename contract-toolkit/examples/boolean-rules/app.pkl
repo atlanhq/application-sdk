@@ -1,0 +1,68 @@
+/// Boolean-rules example: `UIRule.whenInputs` keyed on a `BooleanInput`.
+///
+/// The frontend stores a boolean input's value as a JSON boolean, so a rule on it
+/// needs a boolean `const`. A Boolean `whenInputs` value renders one
+/// (`"const": true`); a String renders a string `const` as before, which is
+/// right for a radio or drop-down.
+///
+/// - `audit-database` is required while the `enable-audit` toggle is on.
+/// - `sample-size` is required while the `skip-sampling` toggle is off.
+/// - `retention` is required while the `mode` radio is `"custom"` (a String rule).
+amends "../../src/App.pkl"
+
+name = "boolean-rules"
+displayName = "Boolean Rules Example"
+icon = "https://assets.atlan.com/assets/ph-gear-light.svg"
+hasCredentialConfig = false
+
+pipeline {
+  publish = null
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Configuration"] {
+      inputs {
+        ["enable-audit"] = new BooleanInput {
+          title = "Write an audit trail"
+        }
+        ["audit-database"] = new TextInput {
+          title = "Audit database"
+          placeholderText = "AUDIT"
+        }
+        ["skip-sampling"] = new BooleanInput {
+          title = "Skip sampling"
+          defaultSelection = true
+        }
+        ["sample-size"] = new NumericInput {
+          title = "Sample size"
+        }
+        ["mode"] = new Radio {
+          title = "Retention mode"
+          possibleValues {
+            ["default"] = "Default"
+            ["custom"] = "Custom"
+          }
+          default = "default"
+        }
+        ["retention"] = new NumericInput {
+          title = "Retention (days)"
+        }
+      }
+    }
+  }
+  rules {
+    new UIRule {
+      whenInputs { ["enable-audit"] = true }
+      required { "audit-database" }
+    }
+    new UIRule {
+      whenInputs { ["skip-sampling"] = false }
+      required { "sample-size" }
+    }
+    new UIRule {
+      whenInputs { ["mode"] = "custom" }
+      required { "retention" }
+    }
+  }
+}
