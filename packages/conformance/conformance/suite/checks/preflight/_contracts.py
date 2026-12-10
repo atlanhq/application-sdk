@@ -14,7 +14,8 @@ from conformance.suite.checks.prescriptions._decorator_provenance import (
 )
 from conformance.suite.schema.findings import Finding
 
-from ._common import SCENARIO_COVERAGE, Registry, Source, find_preflight_check_sites
+from ._behaviours import FAILURE_DETAILS, VERDICT, CoveredBehaviour
+from ._common import Registry, Source, find_preflight_check_sites
 
 Function = ast.FunctionDef | ast.AsyncFunctionDef
 _UNKNOWN = object()
@@ -254,8 +255,13 @@ class _Checker:
         node: ast.AST,
         rule: str,
         message: str,
-        cleared_by: frozenset[str] = frozenset(),
+        behaviour: CoveredBehaviour | None = None,
     ) -> None:
+        """Record one finding per site and rule.
+
+        *behaviour* marks a value-level F019 gap: the F016 scenarios that
+        exercise it clear it (see ``_behaviours``).
+        """
         key = (src.rel, node.lineno, node.col_offset, rule)
         if key not in self.seen:
             self.seen.add(key)
@@ -266,7 +272,8 @@ class _Checker:
                     node=node,
                     message=message,
                     directives=src.directives,
-                    cleared_by=cleared_by,
+                    cleared_by=behaviour.cleared_by if behaviour else frozenset(),
+                    properties=behaviour.properties if behaviour else None,
                 )
             )
 
@@ -468,8 +475,11 @@ class _Checker:
                 src,
                 error,
                 "F019",
-                "Expanded failure constructor arguments are unresolved; define the F016 scenarios, whose assert_preflight_result checks message and suggested_action on every failed check.",
-                SCENARIO_COVERAGE,
+                "Expanded failure constructor arguments are unresolved; define the F016 "
+                f"scenarios {FAILURE_DETAILS.scenario_list}, whose "
+                "assert_preflight_result checks message and suggested_action on every "
+                "failed check.",
+                FAILURE_DETAILS,
             )
             return
         values = self.defaults(src, error.func)
@@ -488,8 +498,11 @@ class _Checker:
                     src,
                     error,
                     "F019",
-                    "Computed suggested_action is unresolved; define the F016 scenarios, whose assert_preflight_result checks the final failed-check action is nonblank.",
-                    SCENARIO_COVERAGE,
+                    "Computed suggested_action is unresolved; define the F016 "
+                    f"scenarios {FAILURE_DETAILS.scenario_list}, whose "
+                    "assert_preflight_result checks the final failed-check action is "
+                    "nonblank.",
+                    FAILURE_DETAILS,
                 )
             if (
                 value is None
@@ -596,8 +609,11 @@ class _Checker:
                     src,
                     call,
                     "F019",
-                    "Computed preflight aggregation is unresolved: mandatory/advisory roles, short-circuiting, and retry/fallback semantics need the F016 real-handler scenarios defined. This is not a proven verdict violation.",
-                    SCENARIO_COVERAGE,
+                    "Computed preflight aggregation is unresolved: mandatory/advisory "
+                    "roles, short-circuiting, and retry/fallback semantics need the "
+                    f"F016 real-handler scenarios {VERDICT.scenario_list} defined. "
+                    "This is not a proven verdict violation.",
+                    VERDICT,
                 )
             return
         if not checks.elts:
@@ -620,8 +636,8 @@ class _Checker:
                     "verdict cannot be read from the list; wrapping an opaque "
                     "aggregation in a list display does not resolve it. Build the row "
                     "inline or in a resolvable helper, or define the F016 real-handler "
-                    "scenarios that assert it.",
-                    SCENARIO_COVERAGE,
+                    f"scenarios that assert it ({VERDICT.scenario_list}).",
+                    VERDICT,
                 )
         passed = [
             _literal(_kwargs(c).get("passed"))

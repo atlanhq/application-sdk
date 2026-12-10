@@ -234,8 +234,8 @@ def test_a_suppressed_app_owned_finding_stays_suppressed(tmp_path: Path) -> None
 def test_a_defined_app_owned_matrix_clears_the_value_level_f019(
     tmp_path: Path,
 ) -> None:
-    """The F019 clearing pass reads F016's findings; on a covering SDK the
-    app-owned matrix alone is a complete one."""
+    """The F019 clearing pass reads which scenarios F016 still owes; on a
+    covering SDK the app-owned matrix alone defines them."""
     root = _repo(tmp_path, FLOOR, HEALTHY)
     (root / "pyproject.toml").write_text(
         '[project]\nname="example-connector"\nversion="1.0.0"\n'
@@ -262,10 +262,17 @@ def test_a_defined_app_owned_matrix_clears_the_value_level_f019(
     )
     results = json.loads(output.read_text())["runs"][0]["results"]
     assert results == []
-    # Control: below the floor the same app owes hung_probe, so the gap stands.
+    # Below the floor the same app owes hung_probe, but no F019 property is
+    # exercised by it: the verdict gap clears on its own scenarios (FND-4108).
     (root / "uv.lock").write_text(
         f'[[package]]\nname = "atlan-application-sdk"\nversion = "{BELOW_FLOOR}"\n'
     )
+    main(
+        ["--repo", str(root), "--rule", "F019", "--output", str(output), "--exit-zero"]
+    )
+    assert json.loads(output.read_text())["runs"][0]["results"] == []
+    # Control: without healthy, a scenario the verdict needs, the gap stands.
+    (root / "tests" / "unit" / "test_preflight.py").write_text(PRELUDE + HUNG)
     main(
         ["--repo", str(root), "--rule", "F019", "--output", str(output), "--exit-zero"]
     )
