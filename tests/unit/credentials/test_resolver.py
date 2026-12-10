@@ -647,3 +647,60 @@ class TestClassifierVerdictSurvivesGuidResolution:
 
 def _raise(exc: BaseException) -> None:
     raise exc
+
+
+_BUNDLE_KEY = "example-tenant/db-bundle-path"
+
+
+@pytest.mark.parametrize("case", sorted(set(_CLASSIFIER_CASES) - {"unreachable"}))
+async def test_secret_key_absent_from_vault_error_text(case):
+    """The secret key never reaches the error's ``str()`` or its serialized
+    failure details: Dapr's message and httpx's URL both carry it."""
+    from unittest.mock import MagicMock, patch
+
+    from application_sdk.infrastructure._dapr.credential_vault import (
+        DaprCredentialVault,
+    )
+    from application_sdk.infrastructure._dapr.http import BindingResult
+
+    def _error() -> httpx.HTTPStatusError:
+        exc = _CLASSIFIER_CASES[case]()
+        message = json.loads(exc.response.content or b"{}").get("message")
+        req = httpx.Request(
+            "GET", f"http://localhost:3500/v1.0/secrets/secretstore/{_BUNDLE_KEY}"
+        )
+        body = (
+            {
+                "errorCode": "ERR_SECRET_GET",
+                "message": message.replace(_SECRET_KEY, _BUNDLE_KEY),
+            }
+            if message
+            else None
+        )
+        content = json.dumps(body).encode() if body else b""
+        resp = httpx.Response(exc.response.status_code, request=req, content=content)
+        return httpx.HTTPStatusError(f"error for {req.url}", request=req, response=resp)
+
+    config = {"credentialSource": "agent", "secret-path": _BUNDLE_KEY}
+    dapr_client = MagicMock()
+    dapr_client.invoke_binding = AsyncMock(
+        return_value=BindingResult(data=json.dumps(config).encode(), metadata={})
+    )
+    dapr_client.get_secret = AsyncMock(side_effect=lambda **_: _raise(_error()))
+
+    with patch("application_sdk.constants.DEPLOYMENT_NAME", "production"):
+        vault = DaprCredentialVault(
+            dapr_client,
+            upstream_binding_name="upstream",
+            secret_store_name="secretstore",
+        )
+        with pytest.raises(AppError) as exc_info:
+            await vault.get_credentials("guid-abc")
+
+    raised = exc_info.value
+    details = raised.to_failure_details()
+    # ``secret_name`` is a structured field by design (evidence, and the
+    # ``secret=`` part of ``str()``); the free text around it is not.
+    own_str = str(raised).replace(f" | secret={_BUNDLE_KEY}", "")
+    for text in (raised.message, own_str, details.message, details.cause_repr):
+        assert _BUNDLE_KEY not in (text or "")
