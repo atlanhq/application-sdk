@@ -217,29 +217,73 @@ def test_every_behaviours_scenarios_clear_without_the_rest_of_the_matrix(
     assert any(f.rule_id == "F016" for f in scan_all(discover(root), root))
 
 
-@pytest.mark.parametrize("missing", VERDICT.scenarios)
+#: Each behaviour's clearing set, spelled out here rather than read from
+#: ``_behaviours``: a scenario added to or dropped from a behaviour by mistake
+#: fails this table instead of moving the test's expectation with it.
+PINNED: dict[str, tuple[str, frozenset[str]]] = {
+    "failure_details": (
+        FAILED_ERROR,
+        frozenset({"mandatory_failure", "advisory_failure", "persistent_failure"}),
+    ),
+    "passed_clean": (SUCCESS_ERROR, frozenset({"healthy"})),
+    "check_outcome": (
+        DYNAMIC_PASSED,
+        frozenset(
+            {"healthy", "mandatory_failure", "advisory_failure", "persistent_failure"}
+        ),
+    ),
+    "verdict": (
+        AGGREGATION,
+        frozenset(
+            {
+                "healthy",
+                "mandatory_failure",
+                "advisory_failure",
+                "mixed_resources",
+                "recoverable_transient",
+                "persistent_failure",
+                "extraction_fallback",
+            }
+        ),
+    ),
+}
+
+
+def test_the_pinned_table_covers_every_behaviour() -> None:
+    assert {b.name: frozenset(b.scenarios) for b in BEHAVIOURS} == {
+        name: scenarios for name, (_, scenarios) in PINNED.items()
+    }
+
+
+@pytest.mark.parametrize("name", sorted(PINNED))
+def test_each_behaviour_clears_on_exactly_its_pinned_scenarios(
+    tmp_path: Path, name: str
+) -> None:
+    source, required = PINNED[name]
+    cleared = _repo(tmp_path, {"handler.py": source}, tuple(sorted(required)))
+    assert _f019(cleared) == set()
+
+
+@pytest.mark.parametrize("scenario", F016_SCENARIOS)
+@pytest.mark.parametrize("name", sorted(PINNED))
+def test_only_a_pinned_scenario_holds_the_gap_when_missing(
+    tmp_path: Path, name: str, scenario: str
+) -> None:
+    """Every other scenario defined: the gap stands exactly when the missing one
+    is required, and an irrelevant one (no_probe, a lifetime scenario...) never
+    holds it."""
+    source, required = PINNED[name]
+    root = _repo(tmp_path, {"handler.py": source}, _except(scenario))
+    assert _f019(root) == ({"handler.py"} if scenario in required else set())
+
+
+@pytest.mark.parametrize("missing", sorted(PINNED["verdict"][1]))
 def test_any_one_missing_scenario_of_a_behaviour_holds_its_gap(
     tmp_path: Path, missing: str
 ) -> None:
     root = _repo(tmp_path, TWO_GAPS, _except(missing))
     expected = {"verdict.py"} | ({"passed.py"} if missing == "healthy" else set())
     assert _f019(root) == expected
-
-
-@pytest.mark.parametrize(
-    ("source", "behaviour"),
-    [
-        pytest.param(FAILED_ERROR, FAILURE_DETAILS, id="failure-details"),
-        pytest.param(DYNAMIC_PASSED, CHECK_OUTCOME, id="check-outcome"),
-    ],
-)
-def test_each_behaviour_clears_exactly_on_its_scenarios(
-    tmp_path: Path, source: str, behaviour: CoveredBehaviour
-) -> None:
-    cleared = _repo(tmp_path / "cleared", {"handler.py": source}, behaviour.scenarios)
-    assert _f019(cleared) == set()
-    held = _repo(tmp_path / "held", {"handler.py": source}, behaviour.scenarios[1:])
-    assert _f019(held) == {"handler.py"}
 
 
 def test_a_skipped_registration_does_not_define_its_scenario(tmp_path: Path) -> None:
