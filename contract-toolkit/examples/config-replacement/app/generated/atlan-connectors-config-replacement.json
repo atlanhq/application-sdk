@@ -1,0 +1,38 @@
+{
+  "config": {
+    "properties": {
+      "auth-type": {
+        "type": "string",
+        "enum": ["api"],
+        "default": "api",
+        "required": true,
+        "ui": {
+          "widget": "radio",
+          "label": "Authentication",
+          "hidden": true
+        }
+      },
+      "api": {
+        "type": "object",
+        "properties": {
+          "username": {
+            "type": "string",
+            "required": true,
+            "ui": { "label": "API key" }
+          },
+          "password": {
+            "type": "string",
+            "required": true,
+            "ui": { "widget": "password", "label": "API secret" }
+          }
+        },
+        "ui": {
+          "widget": "nested",
+          "label": "API",
+          "nestedValue": false,
+          "hidden": true
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,17 @@
+# AUTO-GENERATED from contract/app.pkl — DO NOT EDIT MANUALLY.
+# To regenerate: pkl eval -m . contract/app.pkl
+name: auth-type-aliases
+display_name: Auth Type Aliases Example
+type: connector
+execution_mode: native
+icon_url: https://assets.atlan.com/assets/trino.svg
+visibility: public
+build_tag: v1
+self_deployed_runtime: true
+entrypoints:
+- name: auth-type-aliases
+  display_name: Auth Type Aliases Example
+  icon_url: https://assets.atlan.com/assets/trino.svg
+  type: connector
+  package_id: '@atlan/auth-type-aliases'
+  marketplace_card: true

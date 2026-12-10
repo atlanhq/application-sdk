@@ -1,0 +1,141 @@
+amends "pkl:test"
+
+import "../src/App.pkl" as App
+import "../src/Connectors.pkl"
+import "../examples/config-replacement/app.pkl" as example
+
+// Renders every output file, as `pkl eval -m` does, and returns the refusal message.
+local function err(m: Module): String =
+  module.catch(() -> m.output.files.toMap().mapValues((_, f) -> f.text))
+
+local function files(m: App): Map<String, String> = m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local wfForm = read("fixtures/config_replacement/wf.json")
+local credForm = read("fixtures/config_replacement/cred.json")
+
+local plain = (App) {
+  name = "rep"
+  displayName = "Rep"
+  connector = new Connectors.Type { value = "rep"; category = "bi" }
+  icon = "https://example.com/icon.svg"
+  credentialAuthOptions {
+    ["basic"] = new App.AuthOption {
+      label = "Basic"
+      fields { new App.FieldSpec { name = "username" } }
+    }
+  }
+  uiConfig {
+    tasks {
+      ["Setup"] {
+        inputs {
+          ["credential-guid"] = new App.CredentialInput { credType = "atlan-connectors-rep" }
+        }
+      }
+    }
+  }
+}
+
+local replaced = (plain) {
+  workflowConfigReplacement = wfForm
+  credentialConfigReplacement = credForm
+}
+
+local function bundleOf(c: App) = (App) {
+  name = "bun"
+  displayName = "Bun"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  argoPackageNames { "@atlan/bun" }
+  entrypoints {
+    new App.Entrypoint {
+      name = "crawler"
+      displayName = "Crawler"
+      source = "rep"
+      sourceCategory = "bi"
+      contract = c
+    }
+  }
+}
+
+local onBundleRoot = (bundleOf(plain)) { workflowConfigReplacement = wfForm }
+local noUi = (plain) { uiConfig = null; workflowConfigReplacement = wfForm }
+local noCred = (plain) { hasCredentialConfig = false; credentialConfigReplacement = credForm }
+local notObject = (plain) { workflowConfigReplacement = read("fixtures/config_replacement/array.json") }
+local noConfig = (plain) { credentialConfigReplacement = read("fixtures/config_replacement/no_config.json") }
+local wrongId = (plain) { workflowConfigReplacement = read("fixtures/config_replacement/wrong_id.json") }
+local wrongIdControl = (wrongId) { workflowConfigName = "other" }
+local wfExtraTopLevel = (replaced) { workflowConfigExtraTopLevel { ["parallelism"] = 4 } }
+local wfHiddenMethod = (replaced) { hiddenExtractionMethod { task = "Setup" } }
+local credExtraTopLevel = (replaced) { credentialExtraTopLevel { ["sageTemplate"] = "x" } }
+local credBeforeConfig = (replaced) { credentialTopLevelBeforeConfig { ["appServiceURL"] = "x" } }
+
+facts {
+  ["both files are written verbatim"] {
+    files(replaced)["app/generated/rep.json"] == wfForm.text
+    files(replaced)["app/generated/atlan-connectors-rep.json"] == credForm.text
+  }
+
+  ["only the two replaced files change"] {
+    files(replaced).keys == files(plain).keys
+    files(replaced).keys
+      .filter((k) -> k != "app/generated/rep.json" && k != "app/generated/atlan-connectors-rep.json")
+      .every((k) -> files(replaced)[k] == files(plain)[k])
+  }
+
+  ["control: without a replacement the generated forms are written"] {
+    files(plain)["app/generated/rep.json"] != wfForm.text
+    files(plain)["app/generated/rep.json"].contains("\"id\": \"rep\"")
+  }
+
+  ["in a bundle the replacement moves with the entrypoint and the credential is hoisted"] {
+    let (b = files(bundleOf(replaced)))
+      b["app/generated/crawler/rep.json"] == wfForm.text
+        && b["app/generated/atlan-connectors-rep.json"] == credForm.text
+  }
+
+  ["refused on a bundle root"] {
+    err(onBundleRoot).contains("is set on a multi-entrypoint bundle root")
+  }
+
+  ["refused with no uiConfig"] {
+    err(noUi).contains("workflowConfigReplacement is set but uiConfig is null")
+  }
+
+  ["refused when the primary credential config is not generated"] {
+    err(noCred).contains("credentialConfigReplacement is set but the primary credential config is not generated")
+  }
+
+  ["refused when the file is not a JSON object"] {
+    err(notObject).contains("is not a JSON object with a `config` object")
+  }
+
+  ["refused when the file has no config object"] {
+    err(noConfig).contains("credentialConfigReplacement")
+    err(noConfig).contains("is not a JSON object with a `config` object")
+  }
+
+  ["refused: a workflow config knob the replacement would drop"] {
+    err(wfExtraTopLevel).contains("workflowConfigReplacement is set together with workflowConfigExtraTopLevel")
+    err(wfHiddenMethod).contains("workflowConfigReplacement is set together with workflowConfigExtraTopLevel or hiddenExtractionMethod")
+  }
+
+  ["refused: a credential top-level knob the replacement would drop"] {
+    err(credExtraTopLevel).contains("credentialConfigReplacement is set together with credentialExtraTopLevel")
+    err(credBeforeConfig).contains("credentialConfigReplacement is set together with credentialExtraTopLevel or credentialTopLevelBeforeConfig")
+  }
+
+  ["refused when the form id differs from workflowConfigName"] {
+    err(wrongId).contains("has id \"other\" but is written as rep.json")
+  }
+
+  ["control: the same file generates once workflowConfigName matches its id"] {
+    files(wrongIdControl).containsKey("app/generated/other.json")
+  }
+
+  ["the example writes both forms byte-for-byte"] {
+    example.output.files["app/generated/config-replacement.json"].text
+      == read("../examples/config-replacement/forms/config-replacement.json").text
+    example.output.files["app/generated/atlan-connectors-config-replacement.json"].text
+      == read("../examples/config-replacement/forms/atlan-connectors-config-replacement.json").text
+  }
+}

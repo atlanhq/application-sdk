@@ -1,0 +1,100 @@
+/// Extra-top-level example: keys the platform reads from a configmap but the
+/// toolkit does not model, declared in the contract instead of being added by a
+/// `contract/post-generate.sh` step.
+///
+/// - `credentialExtraTopLevel` adds template keys to the primary credential
+///   config: a Jinja2 JDBC template read verbatim from `templates/jdbc.j2`, a
+///   preflight template parsed from `templates/preflight.json` (key order kept),
+///   and two inline values.
+/// - `workflowConfigExtraTopLevel` adds legacy parallelism keys to the workflow
+///   config.
+/// - `CredentialConfig.extraTopLevel` does the same for an additional
+///   credential config.
+///
+/// Each key is written after `config`, in declaration order. Keys the toolkit
+/// renders itself (`defaultConnectorType`, `icon`, `config`, ...) are refused;
+/// see tests/extra_top_level_test.pkl.
+///
+/// Generated layout:
+///   app/generated/atlan-connectors-extra-top-level.json        ← + template keys
+///   app/generated/atlan-connectors-extra-top-level-export.json ← + one key
+///   app/generated/extra-top-level.json                         ← + parallelism keys
+///   app/generated/{manifest.json,_input.py,...}
+amends "../../src/App.pkl"
+
+import "pkl:json"
+import "../../src/Connectors.pkl"
+
+name = "extra-top-level"
+displayName = "Extra Top-Level Keys Example"
+icon = "https://assets.atlan.com/assets/postgres.svg"
+connector = Connectors.POSTGRES
+credentialConnectorType = "jdbc"
+
+credentialCommonFields {
+  new FieldSpec { name = "host"; displayName = "Host"; placeholder = "db.example.com"; width = 6 }
+  new FieldSpec { name = "port"; displayName = "Port"; fieldType = "number"; defaultValue = "5432"; width = 2 }
+}
+
+credentialAuthOptions {
+  ["basic"] = new AuthOption {
+    label = "Basic"
+    fields {
+      new FieldSpec { name = "username"; displayName = "Username"; width = 4 }
+      new FieldSpec { name = "password"; displayName = "Password"; sensitive = true; width = 4 }
+    }
+  }
+}
+
+credentialExtraTopLevel {
+  ["TestAuthV2"] = "true"
+  // A text template: the file's exact text becomes the JSON string value.
+  ["jdbcCredentialTemplate"] = read("templates/jdbc.j2").text
+  ["restCredentialTemplate"] = "{}"
+  // A JSON template: parsed with `useMapping = true` so its key order is kept.
+  ["sageTemplate"] = new json.Parser { useMapping = true }.parse(read("templates/preflight.json").text)
+}
+
+workflowConfigExtraTopLevel {
+  ["tables"] = "10"
+  ["routines"] = "10"
+}
+
+additionalCredentialConfigs {
+  new CredentialConfig {
+    name = "atlan-connectors-extra-top-level-export"
+    authOptions {
+      ["token"] = new AuthOption {
+        label = "API token"
+        fields {
+          new FieldSpec { name = "password"; displayName = "Token"; sensitive = true; width = 6 }
+        }
+      }
+    }
+    extraTopLevel {
+      ["restCredentialTemplate"] = "{}"
+    }
+  }
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Credential"] {
+      inputs {
+        ["credential-guid"] = new CredentialInput { credType = "atlan-connectors-extra-top-level" }
+        ["export-credential-guid"] = new CredentialInput {
+          title = "Export credential"
+          credType = "atlan-connectors-extra-top-level-export"
+        }
+      }
+    }
+    ["Metadata"] {
+      inputs {
+        ["include-filter"] = new TextInput {
+          title = "Include"
+          placeholderText = "schema.*"
+        }
+      }
+    }
+  }
+}

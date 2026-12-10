@@ -1,0 +1,29 @@
+/// Audit entrypoint contract for the snake-input-packages example.
+///
+/// Its name has no hyphen, so `app/generated/audit/` is already importable and
+/// the bundle emits no extra package for it.
+amends "../../src/App.pkl"
+
+name = "audit"
+displayName = "Audit"
+icon = "https://atlan.com/favicon.ico"
+hasCredentialConfig = false
+
+pipeline {
+  publish = null
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Settings"] {
+      inputs {
+        ["lookback-days"] = new NumericInput {
+          title = "Lookback (days)"
+          helpText = "How many days of changes to audit."
+          default = 7
+          width = 4
+        }
+      }
+    }
+  }
+}

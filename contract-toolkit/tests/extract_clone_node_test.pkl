@@ -1,0 +1,168 @@
+// FND-6077: `ExtractCloneNode` (an `extraNodes` entry that runs another
+// workflow with the extract node's inputs) and `extraNodesOrder` (whether an
+// `extraNodes["publish"]` override keeps the built-in publish slot or its
+// declared position).
+
+amends "pkl:test"
+
+import "pkl:json"
+
+import "../examples/extract-clones/app.pkl" as ex
+import "../examples/streaming/app.pkl" as streamingApp
+import "fixtures/extra_nodes_publish_override.pkl" as overrideApp
+import "../src/App.pkl" as App
+
+local manifestPath = "app/generated/manifest.json"
+
+local function dagOf(m: Module): Mapping =
+  new json.Parser { useMapping = true }.parse(m.output.files[manifestPath].text)["dag"] as Mapping
+
+local function err(m: Module): String = module.catch(() -> m.output.files.toMap().mapValues((_, f) -> f.text))
+
+local dag = dagOf(ex)
+local extractArgs = dag["extract"]["inputs"]["args"] as Mapping
+
+local function withNode(id: String, node: App.ExtractCloneNode) = (ex) {
+  extraNodes { [id] = node }
+}
+
+facts {
+  // ---- extraNodesOrder --------------------------------------------------------
+
+  ["declared: the publish override sits at its declared position, after qi"] {
+    dag.keys.toList() == List("extract", "qi", "publish", "history-extract", "transform")
+  }
+
+  ["pipeline (default): the same contract hoists the publish override to the built-in slot"] {
+    dagOf((ex) { extraNodesOrder = "pipeline" }).keys.toList()
+      == List("extract", "publish", "qi", "history-extract", "transform")
+  }
+
+  ["Only the publish key moves: every node renders the same under both orders"] {
+    dagOf((ex) { extraNodesOrder = "pipeline" }).toMap() == dag.toMap()
+  }
+
+  ["declared: with pipeline.publish + lineagePublish, the override follows the built-in nodes"] {
+    dagOf((overrideApp) { extraNodesOrder = "declared" }).keys.toList().takeLast(2)
+      == List("lineage-publish", "publish")
+    dagOf(overrideApp).keys.toList().indexOf("publish") < dagOf(overrideApp).keys.toList().indexOf("lineage-publish")
+  }
+
+  ["Without a publish override, declared changes nothing"] {
+    local noOverride = (ex) {
+      extraNodes = new Mapping { for (k, v in ex.extraNodes) { when (k != "publish") { [k] = v } } }
+    }
+    (noOverride) { extraNodesOrder = "pipeline" }.output.files[manifestPath].text
+      == noOverride.output.files[manifestPath].text
+    (streamingApp) { extraNodesOrder = "declared" }.output.files[manifestPath].text
+      == streamingApp.output.files[manifestPath].text
+  }
+
+  // ---- ExtractCloneNode rendering ---------------------------------------------
+
+  ["A clone keeps the extract node's keys and order, with its own workflow type"] {
+    local c = dag["history-extract"]
+    c.keys.toList() == dag["extract"].keys.toList()
+    c["inputs"].keys.toList() == dag["extract"]["inputs"].keys.toList()
+    c["inputs"]["workflow_type"] == "extract-clones:history"
+    c["inputs"]["task_queue"] == dag["extract"]["inputs"]["task_queue"]
+    c["app_name"] == dag["extract"]["app_name"]
+    c["activity_display_name"] == "Extract Query History"
+  }
+
+  ["A clone inherits every form arg, in order, and extract's error handling"] {
+    dag["history-extract"]["inputs"]["args"] == extractArgs
+    dag["history-extract"]["error_handling"] == dag["extract"]["error_handling"]
+    !dag["history-extract"].containsKey("depends_on")
+  }
+
+  ["A clone with no displayName keeps extract's"] {
+    dagOf(withNode("copy", new App.ExtractCloneNode { workflowType = "extract-clones:copy" }))["copy"]["activity_display_name"]
+      == dag["extract"]["activity_display_name"]
+  }
+
+  ["inheritRouting = false drops both routing args; extraArgs append after the inherited args"] {
+    local args = dag["transform"]["inputs"]["args"] as Mapping
+    !args.containsKey("extraction_method")
+    !args.containsKey("agent_json")
+    args.keys.toList() == extractArgs.keys.toList().filter((k) -> k != "extraction_method" && k != "agent_json")
+      + List("raw_prefix", "connection_qualified_name")
+    args["raw_prefix"] == "$.extract.outputs.raw_prefix"
+  }
+
+  ["A clone renders depends_on and its own error_handling as a DAGNode does"] {
+    dag["transform"]["depends_on"].toMap() == Map("node_id", "extract", "tag", "success")
+    dag["transform"]["error_handling"].toMap()
+      == Map("maximum_attempts", 3, "start_to_close_timeout_seconds", 259200)
+  }
+
+  ["Declaring a clone leaves the extract node and every other node unchanged"] {
+    local without = dagOf((ex) {
+      extraNodes = new Mapping {
+        for (k, v in ex.extraNodes) { when (!(v is App.ExtractCloneNode)) { [k] = v } }
+      }
+    })
+    without["extract"] == dag["extract"]
+    without["qi"] == dag["qi"]
+    without["publish"] == dag["publish"]
+  }
+
+  // ---- Refusals -----------------------------------------------------------------
+
+  ["A clone with no pipeline.extract is refused"] {
+    err((ex) { pipeline { extract = null } }).contains("ExtractCloneNode needs the extract node it copies")
+  }
+
+  ["A clone on a streaming entrypoint is refused"] {
+    err((streamingApp) {
+      extraNodes { ["copy"] = new App.ExtractCloneNode { workflowType = "streaming:copy" } }
+    }).contains("ExtractCloneNode is not supported on a streaming entrypoint")
+  }
+
+  ["A clone with extract's own workflowType is refused"] {
+    err(withNode("copy", new App.ExtractCloneNode { workflowType = "extract-clones:extract" }))
+      .contains("is the extract node's own workflow type")
+  }
+
+  ["An extraArgs key the clone inherits is refused; the same key is allowed once routing is dropped"] {
+    err(withNode("copy", new App.ExtractCloneNode {
+      workflowType = "extract-clones:copy"
+      extraArgs { ["lookback_days"] = "7" }
+    })).contains("ExtractCloneNode.extraArgs sets lookback_days")
+    err(withNode("copy", new App.ExtractCloneNode {
+      workflowType = "extract-clones:copy"
+      extraArgs { ["agent_json"] = "{}" }
+    })).contains("ExtractCloneNode.extraArgs sets agent_json")
+    dagOf(withNode("copy", new App.ExtractCloneNode {
+      workflowType = "extract-clones:copy"
+      inheritRouting = false
+      extraArgs { ["agent_json"] = "{}" }
+    }))["copy"]["inputs"]["args"]["agent_json"] == "{}"
+  }
+
+  ["dependsOn together with dependsOnCondition is refused"] {
+    err(withNode("copy", new App.ExtractCloneNode {
+      workflowType = "extract-clones:copy"
+      dependsOn { "extract" }
+      dependsOnCondition = new App.DependencyCondition { nodeId = "extract"; tag = "success" }
+    })).contains("ExtractCloneNode cannot set both dependsOn and dependsOnCondition")
+  }
+
+  ["A heartbeat timeout is refused, as on the extract node"] {
+    err(withNode("copy", new App.ExtractCloneNode {
+      workflowType = "extract-clones:copy"
+      errorHandling = new App.ErrorHandlingConfig { startToCloseTimeoutSeconds = 600; heartbeatTimeoutSeconds = 60 }
+    })).contains("ExtractCloneNode.errorHandling.heartbeatTimeoutSeconds is not valid")
+  }
+
+  ["A clone under the publish or notifications key is refused"] {
+    err((ex) { extraNodes { ["publish"] = new App.ExtractCloneNode { workflowType = "extract-clones:copy" } } })
+      .contains("hold an ExtractCloneNode, but those keys replace the built-in node")
+    err((ex) { extraNodes { ["notifications"] = new App.ExtractCloneNode { workflowType = "extract-clones:copy" } } })
+      .contains("hold an ExtractCloneNode, but those keys replace the built-in node")
+  }
+
+  ["Control: the example generates with every clone valid"] {
+    module.catchOrNull(() -> ex.output.files.toMap().mapValues((_, f) -> f.text)) == null
+  }
+}

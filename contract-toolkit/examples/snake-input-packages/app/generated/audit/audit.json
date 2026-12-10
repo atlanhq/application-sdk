@@ -1,0 +1,31 @@
+{
+  "id": "audit",
+  "name": "Audit",
+  "logo": "https://atlan.com/favicon.ico",
+  "config": {
+    "properties": {
+      "lookback-days": {
+        "type": "number",
+        "required": false,
+        "ui": {
+          "widget": "inputNumber",
+          "label": "Lookback (days)",
+          "hidden": false,
+          "help": "How many days of changes to audit.",
+          "grid": 4
+        },
+        "default": 7
+      }
+    },
+    "steps": [
+      {
+        "title": "Settings",
+        "description": "",
+        "id": "settings",
+        "properties": [
+          "lookback-days"
+        ]
+      }
+    ]
+  }
+}
