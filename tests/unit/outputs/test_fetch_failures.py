@@ -151,6 +151,7 @@ class TestRecordFetchFailure:
             ("default/snowflake/1700000000/*", None),
             ("default/snowflake/1700000000/DB 1", None),
             ("default/snowflake/1700000000/../DB1", None),
+            ("default/snowflake/1700000000\\..\\DB1", None),
             ("default/snowflake/1700000000/DB1/", None),
             ("d" * 1025, None),
             ("default/snowflake/1700000000/DB1", ()),

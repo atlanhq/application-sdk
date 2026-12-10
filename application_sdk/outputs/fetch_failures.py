@@ -98,6 +98,7 @@ from typing import Final
 import orjson
 
 from application_sdk._logging import get_logger
+from application_sdk._storage_keys import has_unsafe_segment
 from application_sdk.outputs.collector import get_outputs
 from application_sdk.outputs.models import Metric
 from application_sdk.outputs.skipped import (
@@ -183,7 +184,8 @@ class FetchFailureScope:
     Attributes:
         prefix: A qualified-name prefix, e.g. ``default/snowflake/1700000000/DB1``.
             Non-empty, at most 1024 characters, with no ``*``, no whitespace,
-            no ``..`` segment and no trailing ``/``.
+            no ``.`` or ``..`` segment (``has_unsafe_segment``) and no trailing
+            ``/``.
         types: Atlan type names the scope is limited to, e.g.
             ``("Table", "View")``; ``None`` means every type. When set, 1 to 50
             non-empty names without whitespace.
@@ -203,13 +205,13 @@ class FetchFailureScope:
             or len(prefix) > _MAX_SCOPE_PREFIX_LEN
             or "*" in prefix
             or any(c.isspace() for c in prefix)
-            or ".." in prefix.split("/")
+            or has_unsafe_segment(prefix)
             or prefix.endswith("/")
         ):
             raise ValueError(
                 f"scope prefix must be a non-empty qualified-name prefix of at most "
-                f"{_MAX_SCOPE_PREFIX_LEN} characters with no '*', whitespace, '..' "
-                f"segment or trailing '/', got {prefix!r}"
+                f"{_MAX_SCOPE_PREFIX_LEN} characters with no '*', whitespace, '.' or "
+                f"'..' segment or trailing '/', got {prefix!r}"
             )
         types = self.types
         if types is None:

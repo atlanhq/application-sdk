@@ -1202,7 +1202,7 @@ qualified-name prefix such as `default/snowflake/1700000000/DB1`; `types` option
 some Atlan type names (`("Table", "View")`). The line gets `"scope": {"prefix", "types"}` (else
 `"scope": null`), and the Publish App keeps cached assets whose qualified name is the prefix or
 starts with `prefix + "/"` instead of deleting them, unless the reason is `NOT_FOUND`. An invalid
-prefix (empty, `*`, whitespace, a `..` segment, a trailing `/`, over 1024 characters) or more than
+prefix (empty, `*`, whitespace, a `.` or `..` segment, a trailing `/`, over 1024 characters) or more than
 50 types raises `ValueError`.
 
 `record_fetch_failure` is a plain function, not a coroutine. It is safe from the event loop, from
