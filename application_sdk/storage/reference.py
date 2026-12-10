@@ -339,6 +339,23 @@ def _canonical_pin(key: str | None, storage_path: str | None) -> str | None:
     return None
 
 
+def _persist_target(ref: FileReference) -> str | None:
+    """The store key or prefix persist will write *ref* to, if *ref* pins one.
+
+    The pinned key :func:`persist_file_reference` uses with no explicit
+    ``key``, without the trailing ``/`` that marks a directory: a file pinned
+    to ``a/out/`` lands at ``a/out``, and a directory pinned to ``a/out``
+    lands under ``a/out/``. ``None`` means persist generates a fresh key, which
+    no other ref can share.
+
+    Raises:
+        StorageRootKeyError: The pin names the store root, as persist itself
+            would raise.
+    """
+    pinned = _canonical_pin(None, ref.storage_path)
+    return pinned.rstrip("/") if pinned else None
+
+
 def _with_storage_path(ref: FileReference, storage_path: str) -> FileReference:
     """*ref* with *storage_path*, copied only when it differs."""
     if ref.storage_path == storage_path:
