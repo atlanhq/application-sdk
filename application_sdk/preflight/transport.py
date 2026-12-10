@@ -29,10 +29,14 @@ names from here.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Protocol, cast
 
 from application_sdk.errors.leaves import InternalError
-from application_sdk.handler._dispatch import resolve_handler_op
+from application_sdk.handler._dispatch import (
+    HandlerOp,
+    _discover_handler_fn,
+    resolve_handler_op,
+)
 from application_sdk.handler.context import HandlerContext, get_handler_context
 from application_sdk.handler.contracts import (
     PreflightInput,
@@ -89,7 +93,9 @@ class InProcessPreflightTransport:
     has one, else the ``Handler`` method. A hook is called with the
     :class:`~application_sdk.handler.context.HandlerContext` the caller bound,
     as every surface does before calling (the runner, the gate's warmup probe,
-    HTTP's ``/check`` and ``/warmup``).
+    HTTP's ``/check`` and ``/warmup``). A call that reaches the ``Handler``
+    method needs no bound context, as before hooks were resolved here; one that
+    reaches a hook with none bound raises ``InternalError``.
 
     ``app_package`` names the package that holds the per-entrypoint modules:
     ``app`` on the worker, the app's api package on the host.
@@ -106,29 +112,35 @@ class InProcessPreflightTransport:
             input.entrypoint,
             app_package=self.app_package,
         )
-        return await run(input, _bound_context())
+        return await run(input, self._context_for("preflight_check", input.entrypoint))
 
     async def warmup(self, input: WarmupInput) -> WarmupObservation:
         run = resolve_handler_op(
             self.handler, "warmup", input.entrypoint, app_package=self.app_package
         )
-        return await run(input, _bound_context())
+        return await run(input, self._context_for("warmup", input.entrypoint))
 
+    def _context_for(self, op: HandlerOp, entrypoint: str) -> HandlerContext:
+        """The context to hand the resolved callable.
 
-def _bound_context() -> HandlerContext:
-    """The context the caller bound for this call.
-
-    Every surface binds one before calling the handler, and a module hook takes
-    it as its second argument, so an unbound call is the surface's own bug.
-    """
-    context = get_handler_context()
-    if context is None:
-        raise InternalError(
-            message=(
-                "Preflight transport called with no HandlerContext bound; bind "
-                "one (bind_invocation_context) before calling the handler"
-            ),
-            retryable=False,
-            component="preflight_transport",
-        )
-    return context
+        The bound one when there is one. With none bound, a call that resolves
+        to the ``Handler`` method still works as it always has (the method
+        reads ``self.context`` and ignores the argument), so a direct caller of
+        this transport keeps working. Only a module hook, which takes the
+        context as its second argument, needs one bound.
+        """
+        context = get_handler_context()
+        if context is not None:
+            return context
+        if entrypoint and _discover_handler_fn(entrypoint, self.app_package, op):
+            raise InternalError(
+                message=(
+                    f"Preflight transport called the {op} hook for entry point "
+                    f"{entrypoint!r} with no HandlerContext bound; bind one "
+                    "(bind_invocation_context) before calling the handler"
+                ),
+                retryable=False,
+                component="preflight_transport",
+            )
+        # The Handler method ignores the context argument.
+        return cast("HandlerContext", None)

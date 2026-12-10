@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import asyncio
 import sys
+import time
 import types
 from datetime import timedelta
 from unittest import mock
@@ -19,6 +20,7 @@ import pytest
 from application_sdk.execution._temporal import sdr
 from application_sdk.execution._temporal.sdr import (
     SDR_PREFLIGHT_ACTIVITY,
+    SdrStorageCheck,
     build_sdr_activities,
 )
 from application_sdk.execution.errors import ApplicationError
@@ -31,7 +33,7 @@ from application_sdk.handler.contracts import (
     PreflightOutput,
     PreflightStatus,
 )
-from application_sdk.preflight.runner import CHECK_BUDGET_MAX_SECONDS
+from application_sdk.preflight.runner import CHECK_BUDGET_MAX_SECONDS, RunBudget
 
 
 class _Handler(DefaultHandler):
@@ -145,3 +147,62 @@ class TestSdrCheckBudgetSeconds:
             assert sdr._sdr_check_budget_seconds(60) == 40 - (
                 sdr._SDR_BUDGET_MARGIN_SECONDS
             )
+
+
+class TestSdrStorageCheckStaysInTheBudget:
+    """lens F-0ae207: the object-store probes run inside the run's budget."""
+
+    async def test_a_hung_store_gives_an_unverified_row_at_the_budget(self) -> None:
+        async def _hang(_infra: object) -> list[object]:
+            await asyncio.sleep(30)
+            return []
+
+        result = PreflightOutput(status=PreflightStatus.READY)
+        budget = RunBudget(seconds=0.2, started=time.monotonic())
+        with (
+            mock.patch.object(sdr, "check_object_store_access", _hang),
+            mock.patch.object(sdr, "get_infrastructure", return_value=None),
+            mock.patch.object(sdr, "logger"),
+        ):
+            started = time.monotonic()
+            downgraded = await SdrStorageCheck().append(result, budget)
+            elapsed = time.monotonic() - started
+        assert elapsed < 5
+        assert downgraded is False
+        assert result.status is PreflightStatus.READY
+        (row,) = result.checks
+        assert row.name == sdr.SDR_STORAGE_UNVERIFIED_CHECK_NAME
+        assert row.passed is False
+        assert row.error is not None
+        assert row.error.category.value == "TIMEOUT"
+
+    async def test_no_budget_left_never_starts_the_probes(self) -> None:
+        calls: list[object] = []
+
+        async def _probe(infra: object) -> list[object]:
+            calls.append(infra)
+            return []
+
+        result = PreflightOutput(status=PreflightStatus.READY)
+        budget = RunBudget(seconds=1, started=time.monotonic() - 5)
+        with (
+            mock.patch.object(sdr, "check_object_store_access", _probe),
+            mock.patch.object(sdr, "get_infrastructure", return_value=None),
+            mock.patch.object(sdr, "logger"),
+        ):
+            await SdrStorageCheck().append(result, budget)
+        await asyncio.sleep(0)
+        assert calls == []
+        assert [c.name for c in result.checks] == [
+            sdr.SDR_STORAGE_UNVERIFIED_CHECK_NAME
+        ]
+
+    @pytest.mark.parametrize(
+        ("sdr_mode", "remaining", "expected"),
+        [(False, 60.0, 0.0), (True, 60.0, 15.0), (True, 10.0, 5.0)],
+    )
+    def test_reserves_time_only_in_sdr_mode(
+        self, sdr_mode: bool, remaining: float, expected: float
+    ) -> None:
+        with mock.patch("application_sdk.constants.ENABLE_ATLAN_UPLOAD", sdr_mode):
+            assert SdrStorageCheck().reserve_seconds(remaining) == expected

@@ -15,6 +15,7 @@ without a Handler (see ``create_worker(handler=...)``).
 
 from __future__ import annotations
 
+import asyncio
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
@@ -36,6 +37,7 @@ with workflow.unsafe.imports_passed_through():
     from application_sdk.errors.base import AppError
     from application_sdk.errors.leaves import (
         AppPermissionDeniedError,
+        AppTimeoutError,
         AuthError,
         DependencyUnavailableError,
         PreconditionError,
@@ -56,6 +58,7 @@ with workflow.unsafe.imports_passed_through():
         emit_preflight_check_outcome,
         emit_preflight_crash_outcome,
     )
+    from application_sdk.handler._warmup import _abandon
     from application_sdk.handler.context import bind_invocation_context
     from application_sdk.handler.contracts import (
         AuthInput,
@@ -83,7 +86,10 @@ with workflow.unsafe.imports_passed_through():
         run_preflight,
     )
     from application_sdk.preflight.transport import InProcessPreflightTransport
-    from application_sdk.storage.preflight import check_object_store_access
+    from application_sdk.storage.preflight import (
+        ObjectStoreCheckResult,
+        check_object_store_access,
+    )
 
 if TYPE_CHECKING:
     from application_sdk.handler.base import Handler
@@ -527,7 +533,12 @@ class SdrStorageCheck(StoragePlatformCheck):
     No-op when not in SDR mode (``check_object_store_access`` returns ``[]``
     when ``ENABLE_ATLAN_UPLOAD`` is falsy). Unlike the gate's check it probes
     behind a ``NOT_READY`` verdict too: the person testing the connection
-    wants every row, and there is no run budget to save. A failed store
+    wants every row. The probes run inside the run's budget: in SDR mode the
+    check holds back :data:`_SDR_STORAGE_RESERVE_SECONDS` (at most half of
+    what is left) from the handler's advertised budget, and probes still
+    running when the budget ends are abandoned and reported as one
+    unverified row (:data:`SDR_STORAGE_UNVERIFIED_CHECK_NAME`), which never
+    changes the verdict. A failed store
     downgrades the verdict by the one storage rule
     (:func:`~application_sdk.preflight.platform.downgrade_on_storage_failure`,
     ``READY`` and ``PARTIAL`` both), pinning the banner and its message to the
@@ -535,10 +546,28 @@ class SdrStorageCheck(StoragePlatformCheck):
     secret-store row may come first). Never raises.
     """
 
+    def reserve_seconds(self, remaining: float) -> float:
+        # Only in SDR mode: outside it there is nothing to probe, and holding
+        # time back would only shrink the handler's budget. Capped at half of
+        # what is left, like the gate's, so a small budget still leaves the
+        # handler most of it.
+        from application_sdk.constants import (  # noqa: PLC0415 — read at call time so tests and SDR toggles see the live value
+            ENABLE_ATLAN_UPLOAD,
+        )
+
+        if not ENABLE_ATLAN_UPLOAD:
+            return 0.0
+        return min(_SDR_STORAGE_RESERVE_SECONDS, remaining / 2)
+
     async def _append(self, result: PreflightOutput, budget: RunBudget) -> bool:
         start = time.monotonic()
-        results = await check_object_store_access(get_infrastructure())
+        results = await _within_budget(
+            check_object_store_access(get_infrastructure()), budget.remaining()
+        )
         elapsed_ms = (time.monotonic() - start) * 1000.0
+        if results is None:
+            _append_storage_unverified(result, budget)
+            return False
         if not results:
             return False
 
@@ -605,6 +634,71 @@ class SdrStorageCheck(StoragePlatformCheck):
         return downgrade_on_storage_failure(
             result, first_failed.error, message=first_failed.resolved_message
         )
+
+
+#: Seconds of the run's budget SDR's object-store probes are held back for, out
+#: of the handler's advertised budget (at most half of what is left).
+_SDR_STORAGE_RESERVE_SECONDS = 15.0
+
+#: Name of the advisory row written when the object-store probes did not
+#: finish inside the run's budget.
+SDR_STORAGE_UNVERIFIED_CHECK_NAME = "Object storage"
+
+
+async def _within_budget(
+    probe: Awaitable[list[ObjectStoreCheckResult]], seconds: float
+) -> list[ObjectStoreCheckResult] | None:
+    """Await *probe* for at most *seconds*; ``None`` if it did not finish.
+
+    Not ``asyncio.wait_for``, which would await a cancelled probe: an
+    unfinished one is cancelled and abandoned, as the runner abandons its
+    handler call, so the activity answers at its budget.
+    """
+    task = asyncio.ensure_future(probe)
+    if seconds <= 0:
+        _abandon(task)
+        return None
+    try:
+        done, _ = await asyncio.wait({task}, timeout=seconds)
+    except asyncio.CancelledError:
+        _abandon(task)
+        raise
+    if done:
+        return task.result()
+    _abandon(task)
+    return None
+
+
+def _append_storage_unverified(result: PreflightOutput, budget: RunBudget) -> None:
+    """Record that the object stores were not verified within the budget.
+
+    A failed advisory row, never a downgrade: an unfinished probe is no
+    evidence the store is broken, only that the run ran out of time.
+    """
+    message = (
+        "Object storage was not verified: the test ran out of its "
+        f"{budget.seconds:.0f}s budget before the storage checks finished."
+    )
+    logger.warning(
+        "SDR object-store checks did not finish within the %.0fs budget; "
+        "storage is unverified",
+        budget.seconds,
+    )
+    result.checks.append(
+        PreflightCheck(
+            name=SDR_STORAGE_UNVERIFIED_CHECK_NAME,
+            passed=False,
+            message=message,
+            error=AppTimeoutError(
+                message=message,
+                operation="sdr_storage_check",
+                suggested_action=(
+                    "Retry the test. If it keeps timing out, check the network "
+                    "path from the runtime to its object store."
+                ),
+            ).to_failure_details(),
+        )
+    )
 
 
 def _secret_store_check_row(result: SecretStoreCheckResult) -> PreflightCheck:

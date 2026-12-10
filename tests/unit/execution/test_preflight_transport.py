@@ -15,6 +15,7 @@ from unittest import mock
 import pytest
 
 from application_sdk.app.base import App
+from application_sdk.app.entrypoint import entrypoint
 from application_sdk.contracts.base import Input, Output
 from application_sdk.errors.leaves import InternalError
 from application_sdk.execution._temporal import preflight_gate
@@ -115,19 +116,27 @@ class _Handler(DefaultHandler):
 
 class TestTheInProcessTransport:
     async def test_each_call_is_the_handlers_own_answer(self) -> None:
+        # No context bound: a direct call that reaches the Handler method
+        # works exactly as it did before hooks were resolved here.
         transport = InProcessPreflightTransport(_Handler())
         input = PreflightInput(entrypoint="crawl")
-        with bind_invocation_context("myapp", []):
-            assert (await transport.preflight_check(input)).message == "crawl"
-            warmup = await transport.warmup(WarmupInput(entrypoint="crawl"))
+        assert (await transport.preflight_check(input)).message == "crawl"
+        warmup = await transport.warmup(WarmupInput(entrypoint="crawl"))
         assert warmup.source_state == "probe"
 
-    async def test_a_call_with_no_context_bound_is_refused(self) -> None:
-        # A module hook takes the bound context as its second argument, so an
-        # unbound call is the surface's bug, named as one, not a hook crash.
-        transport = InProcessPreflightTransport(_Handler())
-        with pytest.raises(InternalError, match="no HandlerContext bound"):
+    async def test_a_direct_call_on_the_default_handler_stays_ready(self) -> None:
+        transport = InProcessPreflightTransport(DefaultHandler())
+        assert (
             await transport.preflight_check(PreflightInput())
+        ).status is PreflightStatus.READY
+
+    async def test_a_bound_context_changes_nothing_for_the_handler(self) -> None:
+        transport = InProcessPreflightTransport(_Handler())
+        with bind_invocation_context("myapp", []):
+            checked = await transport.preflight_check(
+                PreflightInput(entrypoint="crawl")
+            )
+        assert checked.message == "crawl"
 
     def test_a_handler_satisfies_the_protocol(self) -> None:
         # Structural: existing callers passing a Handler keep type-checking.
@@ -172,6 +181,19 @@ class TestTheTransportHonoursEntrypointHooks:
         assert checked.message == "hook"
         assert warmed.source_state == "hook"
         assert hooks == ["hook:preflight_check:myapp", "hook:warmup:myapp"]
+
+    async def test_a_hook_with_no_context_bound_is_refused(
+        self, hooks: list[str]
+    ) -> None:
+        # A module hook takes the bound context as its second argument, so an
+        # unbound call to one is the surface's bug, named as one, not a crash
+        # inside the hook.
+        transport = InProcessPreflightTransport(_Handler(), app_package="fnd4114app")
+        with pytest.raises(InternalError, match="no HandlerContext bound"):
+            await transport.preflight_check(PreflightInput(entrypoint="crawl"))
+        with pytest.raises(InternalError, match="no HandlerContext bound"):
+            await transport.warmup(WarmupInput(entrypoint="crawl"))
+        assert hooks == []
 
     async def test_other_entrypoints_reach_the_handler(self, hooks: list[str]) -> None:
         transport = InProcessPreflightTransport(_Handler(), app_package="fnd4114app")
@@ -272,3 +294,52 @@ class TestTheWorkerWiring:
         ):
             create_worker(client, enable_sdr=False)
         assert seen["has_warmup"] is hooked
+
+    def test_warmup_discovery_reads_the_version_the_worker_serves(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        # Versions registered out of semver order: the latest (served) one
+        # adds the entry point with the warmup hook. list_all() yields the
+        # older version last, so reading it would miss the hook.
+        class _Latest(App):
+            name = "fnd4114-versioned"
+            version = "2.0.0"
+
+            @entrypoint(name="crawl", default=True)
+            async def crawl(self, input: _In) -> _Out:
+                return _Out()
+
+            @entrypoint(name="warmed")
+            async def warmed(self, input: _In) -> _Out:
+                return _Out()
+
+        class _Older(App):
+            name = "fnd4114-versioned"
+            version = "1.0.0"
+
+            @entrypoint(name="crawl", default=True)
+            async def crawl(self, input: _In) -> _Out:
+                return _Out()
+
+        async def warmup(input: WarmupInput, ctx: Any) -> WarmupObservation:
+            return WarmupObservation(state=WarmupState.WARMING)
+
+        _install_fake_app_module(monkeypatch, "warmed", "handler", warmup=warmup)
+        seen: dict[str, Any] = {}
+
+        def _warmups(transport: Any, *args: Any, **kwargs: Any) -> Any:
+            seen.update(kwargs)
+            return real_warmups(transport, *args, **kwargs)
+
+        real_warmups = preflight_gate.build_preflight_warmup_activity
+        client = mock.MagicMock()
+        client.namespace = "default"
+        client.service_client.config.target_host = "localhost:7233"
+        with (
+            mock.patch.object(
+                preflight_gate, "build_preflight_warmup_activity", _warmups
+            ),
+            mock.patch("application_sdk.execution._temporal.worker.Worker"),
+        ):
+            create_worker(client, enable_sdr=False)
+        assert seen["has_warmup"] is True

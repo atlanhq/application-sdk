@@ -947,7 +947,12 @@ def create_worker(
         resolved_app_name
     ]
     name_to_app_cls = {m.name: m.app_cls for m in sdr_registered_apps}
-    name_to_entrypoints = {m.name: list(m.entry_points) for m in sdr_registered_apps}
+    # The version workflow registration serves (AppRegistry.get: the latest),
+    # not whichever version list_all() happens to yield last.
+    name_to_entrypoints = {
+        name: list(sdr_registry.get(name).entry_points)
+        for name in dict.fromkeys(m.name for m in sdr_registered_apps)
+    }
 
     # Every app gets the warmup poll activity (FND-3039): whether an app has a
     # warmup is its handler's answer at run time (Handler.warmup's default
