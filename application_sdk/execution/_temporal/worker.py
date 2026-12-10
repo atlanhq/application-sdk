@@ -788,8 +788,14 @@ def build_interceptors(
 
     all_interceptors.extend(interceptors or [])
 
-    if interceptor_settings.enable_output_interceptor:
-        all_interceptors.append(OutputInterceptor())
+    # Always registered: it also persists skipped-record and fetch-failure
+    # parts, feeds the run-end merges and checks activity results decode. The
+    # setting gates only merging the UI metrics into the workflow result.
+    all_interceptors.append(
+        OutputInterceptor(
+            merge_outputs_into_result=interceptor_settings.enable_output_interceptor
+        )
+    )
 
     all_interceptors.append(
         EventInterceptor(activity_events=interceptor_settings.enable_event_interceptor)
