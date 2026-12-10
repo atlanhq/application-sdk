@@ -124,12 +124,12 @@ class TestOnExpiry:
         self, hangs: list[_Hang]
     ) -> None:
         hang = _hang(hangs)
-        started = time.monotonic()
         with offload_owner("wait-timeout-freed"):
             with pytest.raises(TimeoutError) as expired:
                 await run_in_thread(hang, wait_timeout=_DEADLINE)
-        assert time.monotonic() - started < _RELEASE_AFTER / 2
         assert hang.started.is_set()
+        # The property, not a timing: the caller is back while the thread is
+        # still blocked, so it did not wait for the call.
         assert not hang.returned.is_set(), "the caller waited for the thread"
         message = str(expired.value)
         assert "_Hang" in message
