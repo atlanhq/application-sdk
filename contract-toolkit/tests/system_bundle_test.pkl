@@ -119,6 +119,22 @@ facts {
     digestBase.contains("\nclass DigestGeneratedE2EBase(SystemAppE2ETest):\n")
   }
 
+  ["requiredDagNodes is refused on a UI-less system entrypoint, which has no manifest"] {
+    module.catch(() -> (mixedBundle) {
+      entrypoints = new Listing {
+        new App.Entrypoint { name = "miner"; contract = Miner }
+        new App.Entrypoint {
+          name = "digest-step"
+          e2eOverrides { requiredDagNodes { "digest" } }
+          contract = Digest
+        }
+      }
+    }.output.files.toMap().mapValues((_, f) -> f.text))
+      .contains("`Entrypoint(digest-step).e2eOverrides.requiredDagNodes` is set on a system app or entrypoint with no `uiConfig`.")
+    // Control: the same bundle without it generates.
+    mixedBundle.output.files.toMap().mapValues((_, f) -> f.text).length > 0
+  }
+
   ["A system sub-contract under a non-system root is handled the same way"] {
     mixedBundle.output.files.containsKey("app/generated/digest_step/_input.py")
     mixedBundle.output.files.containsKey("contract/generated/digest-step/input.pkl")

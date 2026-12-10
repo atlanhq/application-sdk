@@ -745,7 +745,7 @@ These fields are emitted into `app/generated/_e2e_base.py` and are required by `
 |---|---|---|---|
 | `argoTemplateName` | String | `"atlan-{name}"` | Argo WorkflowTemplate resource name as deployed in-cluster. Matches `taskQueuePrefix` by default. |
 | `appServiceUrl` | String | `"http://{name}.{name}-app.svc.cluster.local"` | In-cluster Dapr service URL forwarded to by the e2e harness. Override when the app's Kubernetes service name deviates from the standard `{name}-app` pattern. |
-| `e2eOverrides` | E2EOverrides | `{}` | E2E-harness-only overrides for a single-entrypoint app. Optional `connectorShortName`, `connectionType` and `connectionCategory` replace the values generated into `app/generated/_e2e_base.py`; an unset field keeps the derived value, so the default output is byte-identical. Setting `connectorShortName` changes which app the run targets (the harness fills the manifest's `{app_name}` token from it); when the app writes its primary credential configmap (`uiConfig` set, `hasCredentialConfig`, and `credentialAuthOptions` set) it also emits `connector_config_name` (the root `connectorConfigName`; never on a system app), and an alias on an app whose only credential configs are `additionalCredentialConfigs` is refused. `argoPackageName`, `argoTemplateName` and `connectorConfigName` are refused here: set the root properties of the same names. Changes no other generated file, and not the base class, which still follows `connector.category`. Use `connectionType` / `connectionCategory` when the app enriches a connection of a source it does not declare as its `connector`, e.g. a query-history miner whose user picks any database connection: `e2eOverrides { connectionType = "postgres"; connectionCategory = "database" }`. `"warehouse"` is the harness default, so the toolkit never emits it. Refused on a multi-entrypoint bundle root and on an entrypoint's `contract`; use `Entrypoint.e2eOverrides` there. |
+| `e2eOverrides` | E2EOverrides | `{}` | E2E-harness-only overrides for a single-entrypoint app. Optional `connectorShortName`, `connectionType` and `connectionCategory` replace the values generated into `app/generated/_e2e_base.py`; an unset field keeps the derived value, so the default output is byte-identical. Setting `connectorShortName` changes which app the run targets (the harness fills the manifest's `{app_name}` token from it); when the app writes its primary credential configmap (`uiConfig` set, `hasCredentialConfig`, and `credentialAuthOptions` set) it also emits `connector_config_name` (the root `connectorConfigName`; never on a system app), and an alias on an app whose only credential configs are `additionalCredentialConfigs` is refused. `argoPackageName`, `argoTemplateName` and `connectorConfigName` are refused here: set the root properties of the same names. Changes no other generated file, and not the base class, which still follows `connector.category`. Use `connectionType` / `connectionCategory` when the app enriches a connection of a source it does not declare as its `connector`, e.g. a query-history miner whose user picks any database connection: `e2eOverrides { connectionType = "postgres"; connectionCategory = "database" }`. `"warehouse"` is the harness default, so the toolkit never emits it. `requiredDagNodes` (default `null`) emits `required_dag_nodes` with exactly those nodes; unset, the base names none and the harness default `("extract", "publish")` applies. Set it when the DAG has neither step. Every name must be a node of the generated DAG, listed once, and the listing may not be empty, or eval fails; refused on a system app with no `uiConfig`, which generates no manifest to check against. Refused on a multi-entrypoint bundle root and on an entrypoint's `contract`; use `Entrypoint.e2eOverrides` there. |
 
 A system app (`type = "system"`) gets a base that extends `SystemAppE2ETest` instead. That class submits straight to Automation Engine on the system-app tenant pool, so the base carries only `connector_short_name` (plus `connection_type` / `connection_category` when a `connector` is declared or `e2eOverrides` names them): no `argo_*` names and no `app_service_url`, because no Heracles envelope is sent. A bundle entrypoint of a system app is generated the same way and keeps its `manifest_path` and `entrypoint`. When the app generates no `manifest.json`, the base carries a comment telling the suite to set `manifest_path` to a fixture DAG copied from a calling connector's manifest, and to set `required_dag_nodes`.
 
@@ -1287,7 +1287,7 @@ Set `entrypoints` to serve multiple marketplace tiles from one deployment. Per-e
 | `docsUrl` | String? | null | Documentation URL. Falls back to the app-level `docsUrl` when null. |
 | `packageId` | String? | null | The tile's stable ID (e.g. `"@atlan/qlik-sense"`), rendered as `package_id`; never changes visibility. Null renders none, and Local Marketplace derives the ID from the app and entrypoint names. Set it to keep a legacy Argo package's ID so setup routes and old `app_id` references keep resolving; setting it on an entrypoint that never had one moves its tile ID. |
 | `marketplaceCard` | Boolean? | null (takes the app-level `marketplaceCard`) | Whether this entrypoint's tile is shown; never changes `package_id`. Always rendered as `marketplace_card`. Set `false` for a background entrypoint users should not open. A system app may not set `true`. |
-| `e2eOverrides` | E2EOverrides | `{}` | E2E-harness-only overrides for a bundle entrypoint. Optional `connectorShortName`, `argoPackageName`, `argoTemplateName`, `connectorConfigName`, `connectionType` and `connectionCategory` replace the values generated into `app/generated/<entrypoint>/_e2e_base.py`; an unset field keeps the derived value. Changes no other generated file: not `atlan.yaml`, the manifests or the marketplace card. Use it when an entrypoint's e2e identity can't be derived, e.g. its name matches no `argoPackageNames` leaf and `packageId` would re-key the card. |
+| `e2eOverrides` | E2EOverrides | `{}` | E2E-harness-only overrides for a bundle entrypoint. Optional `connectorShortName`, `argoPackageName`, `argoTemplateName`, `connectorConfigName`, `connectionType` and `connectionCategory` replace the values generated into `app/generated/<entrypoint>/_e2e_base.py`; an unset field keeps the derived value. Changes no other generated file: not `atlan.yaml`, the manifests or the marketplace card. Use it when an entrypoint's e2e identity can't be derived, e.g. its name matches no `argoPackageNames` leaf and `packageId` would re-key the card. `requiredDagNodes` (default `null`) replaces the derived `required_dag_nodes`: see [Required DAG nodes](#required-dag-nodes). |
 | `contract` | Typed? | null | The entrypoint's `App.pkl` contract whose `output.files` are emitted. |
 
 Bundle output layout:
@@ -1327,6 +1327,27 @@ See [`examples/system-bundle/`](examples/system-bundle/).
 - `emitGeneratedArtifacts = false` with trigger-bearing entrypoints: their `manifest.json` files would not be emitted, so Local Marketplace could not fetch them.
 
 See [`examples/system-triggers/`](examples/system-triggers/).
+
+#### Required DAG nodes
+
+Each bundle entrypoint's `_e2e_base.py` names `required_dag_nodes`: the DAG nodes that must genuinely succeed for an e2e run to pass. The harness's DAG gate tolerates a Skipped node everywhere else and refuses an empty tuple at setup, because a run whose nodes never started would otherwise pass. The value is chosen in this order:
+
+1. `Entrypoint.e2eOverrides.requiredDagNodes`, when set, verbatim.
+2. `extract` and/or `publish`, when the entrypoint's pipeline has them: `("extract", "publish")` for a crawler, `("extract",)` for a miner. `qi`, `popularity`, `lineage-*` and `notifications` are left out; AE may legitimately skip them.
+3. With neither step, a DAG of exactly one node requires that node: `("compute",)`.
+4. Otherwise `()`, with a comment asking for `e2eOverrides.requiredDagNodes` or a suite override. No rule can tell which of several custom nodes must succeed: the last node is often a notification that may be skipped, and "every node" fails on fan-out nodes that legitimately skip.
+
+`requiredDagNodes` defaults to `null`. Every name must be a node of the entrypoint's generated DAG (a key of its `manifest.json` `dag`), listed once, and the listing may not be empty; otherwise `pkl eval` fails and names the DAG's nodes. It is refused on a UI-less system entrypoint, which generates no manifest to check it against; that suite sets `manifest_path` and `required_dag_nodes` to a caller's fixture DAG. It changes only the `required_dag_nodes` line (and its comment), never the DAG, `expect_connection`, `require_nonempty_assets` or `expect_lineage`. A single-entrypoint root accepts it too (`App.e2eOverrides.requiredDagNodes`); unset, that base names no `required_dag_nodes`.
+
+```pkl
+new Entrypoint {
+  name = "export"
+  e2eOverrides { requiredDagNodes { "post_fetch" } }   // fetch → post_fetch → notify
+  contract = Export
+}
+```
+
+See [`examples/dag-required-nodes/`](examples/dag-required-nodes/).
 
 ### Other App.pkl Properties
 
