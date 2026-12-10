@@ -472,6 +472,10 @@ class FileReference(BaseModel, frozen=True):
     Attributes:
         local_path: Local filesystem path to the file or directory.
         storage_path: Object-store key (single file) or prefix (directory).
+            Persist, materialize, upload and download all read it through
+            ``normalize_key``: ``/a/f.json`` and ``./local/tmp/a/f.json`` name
+            the object at ``a/f.json``, and a durable ref carries that
+            canonical form. A value naming the store root is refused.
         is_durable: ``True`` when the data has been uploaded to the object
             store and ``storage_path`` is set.
         file_count: Number of files this reference covers.  Defaults to 1

@@ -66,7 +66,10 @@ from application_sdk.storage._local_marker import (
     trusted_digest,
 )
 from application_sdk.storage._positional import keyword_only_after
-from application_sdk.storage.reference import _write_local_sidecar
+from application_sdk.storage.reference import (
+    _materialize_dedup_key,
+    _write_local_sidecar,
+)
 
 if TYPE_CHECKING:
     from obstore.store import ObjectStore
@@ -318,7 +321,8 @@ def _materialize_key(ref: FileReference) -> str:
     """
     if ref.storage_path is None:
         return str(id(ref))
-    return f"{ref.store.value}:{ref.storage_path}"
+    # Canonical, so "/a/f.json" and "a/f.json" share one download (FND-6124).
+    return f"{ref.store.value}:{_materialize_dedup_key(ref.storage_path)}"
 
 
 async def _discard_persisted(
