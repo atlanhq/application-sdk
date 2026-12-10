@@ -112,13 +112,13 @@ class AgentLimits:
     # Wall-clock seconds a bundle may spend before its final turn is forced
     # (plan turn included). It cuts the long tail; 0 turns it off.
     bundle_time_limit_s: int = 120
-    # The output budget of the one retry an app-code bundle gets when its loop
-    # ends on a turn with no tool call and nothing reported: such a final turn
-    # had spent all of `review_max_tokens` on reasoning (`_retry_final`). Never
-    # below `review_max_tokens`. Raise it only once the gateway route is known
-    # to accept the value: a 400 is fatal and opens the run-wide breaker, so
-    # every later bundle (all test bundles) would fail with it.
-    final_retry_max_tokens: int = 24_000
+    # The output budget of the forced final turn and of the one retry an
+    # app-code bundle gets when its loop ends with no answer (`_retry_final`).
+    # Never below `review_max_tokens`. At 24,000 a forced final turn at max
+    # effort could spend it all reasoning and call no tool (FND-6218). Raise it
+    # only once the gateway route is known to accept the value: a 400 is fatal
+    # and opens the run-wide breaker, so every later bundle would fail with it.
+    final_max_tokens: int = 64_000
     # The room a bundle's principles may take (estimated tokens): in full while
     # they fit, the rest by title (`PrincipleSet.render_for`).
     principles_max_tokens: int = 24_000
@@ -1027,7 +1027,7 @@ def _loop(
         comp = client.complete(
             f"review:{bundle.label}",
             messages,
-            max_tokens=limits.review_max_tokens,
+            max_tokens=_final_tokens(limits) if final else limits.review_max_tokens,
             tools=TOOL_SCHEMAS,
             tool_choice="required" if final else "auto",
             cache_key="connector-reviewer-review",
@@ -1119,6 +1119,12 @@ def _answer(
     return done
 
 
+def _final_tokens(limits: AgentLimits) -> int:
+    """The output budget of a final turn (forced or retried): room to reason at
+    max effort and still call code_comment/task_done (FND-6218)."""
+    return max(limits.final_max_tokens, limits.review_max_tokens)
+
+
 def _retry_final(
     client: Client,
     ws: Workspace,
@@ -1133,8 +1139,8 @@ def _retry_final(
     code_comment or task_done). The cause seen in replays is a forced final
     turn whose whole output budget went to reasoning; two plain turns with no
     tool call end the same way. This turn gets a message that asks for the
-    answer, not more
-    analysis, and `final_retry_max_tokens` (at least `review_max_tokens`).
+    answer, not more analysis, and the final turn's output budget
+    (`final_max_tokens`, at least `review_max_tokens`).
     Not bounded by the bundle's
     budget share or its time limit: an app-code bundle with no answer is
     worth more than its share, and it runs before any test bundle starts
@@ -1151,7 +1157,7 @@ def _retry_final(
         comp = client.complete(
             f"review:{bundle.label}",
             messages,
-            max_tokens=max(limits.final_retry_max_tokens, limits.review_max_tokens),
+            max_tokens=_final_tokens(limits),
             tools=TOOL_SCHEMAS,
             tool_choice="required",
             cache_key="connector-reviewer-review",
