@@ -93,7 +93,6 @@
   "application_sdk/testing/integration/validation.py": 3,
   "application_sdk/testing/parity/comparator.py": 2,
   "application_sdk/testing/parity/report.py": 1,
-  "application_sdk/testing/preflight.py": 10,
   "application_sdk/testing/sdr/base.py": 2,
   "application_sdk/transformers/__init__.py": 2,
   "application_sdk/transformers/atlas/__init__.py": 2,

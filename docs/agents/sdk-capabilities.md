@@ -12569,7 +12569,7 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Also importable from:** `application_sdk.testing.preflight`
 - **Signature:** `class PreflightOutcomeCapture()`
 - **Summary:** The outcome rows a test captured, with the level each arrived at.
-- **Defined in:** `application_sdk/testing/preflight.py`
+- **Defined in:** `application_sdk/testing/_preflight_capture.py`
 
 #### `PreflightScenarioReport`
 
@@ -14168,9 +14168,9 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 #### `outcome_row_capture`
 
 - **Import:** `from application_sdk.testing.preflight import outcome_row_capture`
-- **Signature:** `outcome_row_capture() -> Iterator[PreflightOutcomeCapture]`
+- **Signature:** `outcome_row_capture()`
 - **Summary:** The sink behind :func:`capture_preflight_outcomes`, as a context manager.
-- **Defined in:** `application_sdk/testing/preflight.py`
+- **Defined in:** `application_sdk/testing/_preflight_capture.py`
 
 #### `outcome_rows`
 
@@ -15216,7 +15216,7 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Also importable from:** `application_sdk.testing.preflight`
 - **Signature:** `OUTCOME_LEVELS: tuple[str, ...]`
 - **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/testing/preflight.py`
+- **Defined in:** `application_sdk/testing/_preflight_capture.py`
 
 #### `PLACEHOLDER`
 

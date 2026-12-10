@@ -65,15 +65,33 @@ from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, cast
 
+from application_sdk.credentials.ref import CredentialRef
+from application_sdk.errors.base import is_secret_name
+from application_sdk.handler.base import DefaultHandler, Handler
+from application_sdk.handler.context import AppIdentity
+from application_sdk.handler.contracts import (
+    PreflightGateMode,
+    PreflightInput,
+    PreflightOutput,
+    PreflightStatus,
+    WarmupInput,
+    WarmupObservation,
+    WarmupState,
+    flatten_credentials_to_pairs,
+)
+from application_sdk.infrastructure.context import (
+    InfrastructureContext,
+    clear_infrastructure,
+    get_infrastructure,
+    set_infrastructure,
+)
+from application_sdk.preflight.runner import check_budget_seconds
+from application_sdk.preflight.transport import InProcessPreflightTransport
+from application_sdk.testing._preflight_capture import outcome_row_capture
+from application_sdk.testing.mocks import MockSecretStore
+
 if TYPE_CHECKING:
     from application_sdk.errors.wire import FailureDetails
-    from application_sdk.handler.base import Handler
-    from application_sdk.handler.contracts import (
-        PreflightInput,
-        PreflightOutput,
-        WarmupInput,
-        WarmupObservation,
-    )
 
 __all__ = [
     "DEFAULT_TOLERANCE_SECONDS",
@@ -273,10 +291,6 @@ class _InjectedProbe:
             trace.finished.set()
 
     async def _ignore_cancellation(self) -> PreflightOutput:
-        from application_sdk.handler.contracts import (  # noqa: PLC0415 — deferred with the rest of the SDK
-            PreflightOutput,
-            PreflightStatus,
-        )
 
         trace = self.trace
         while not trace.release.is_set():
@@ -288,19 +302,12 @@ class _InjectedProbe:
         return PreflightOutput(status=PreflightStatus.READY)
 
     async def warmup(self, input: WarmupInput) -> WarmupObservation:
-        from application_sdk.handler.contracts import (  # noqa: PLC0415
-            WarmupObservation,
-            WarmupState,
-        )
 
         return WarmupObservation(state=WarmupState.READY)
 
 
 def _probe_handler(probe: _InjectedProbe) -> Handler:
     """A ``DefaultHandler`` whose ``preflight_check`` is *probe*'s, for the hosted app."""
-    from application_sdk.handler.base import (  # noqa: PLC0415
-        DefaultHandler,
-    )
 
     class _InjectedHandler(DefaultHandler):
         async def preflight_check(self, input: PreflightInput) -> PreflightOutput:
@@ -316,7 +323,6 @@ def _probe_handler(probe: _InjectedProbe) -> Handler:
 
 def _wrong_secrets(credentials: Mapping[str, Any]) -> dict[str, Any]:
     """*credentials* with every secret-named value, top level or under ``extra``, replaced."""
-    from application_sdk.errors.base import is_secret_name  # noqa: PLC0415
 
     replaced = 0
 
@@ -344,10 +350,6 @@ def _wrong_secrets(credentials: Mapping[str, Any]) -> dict[str, Any]:
 
 def _secret_values(credentials: Mapping[str, Any]) -> set[str]:
     """Every secret-named value in *credentials* worth looking for in output."""
-    from application_sdk.errors.base import is_secret_name  # noqa: PLC0415
-    from application_sdk.handler.contracts import (  # noqa: PLC0415
-        flatten_credentials_to_pairs,
-    )
 
     return {
         pair["value"]
@@ -421,13 +423,6 @@ def _secret_store_holding(credentials: Mapping[str, Any]) -> Iterator[None]:
     Replaces only the secret store of whatever infrastructure is installed (the
     integration kit's, in a kit suite), and puts it back afterwards.
     """
-    from application_sdk.infrastructure.context import (  # noqa: PLC0415
-        InfrastructureContext,
-        clear_infrastructure,
-        get_infrastructure,
-        set_infrastructure,
-    )
-    from application_sdk.testing.mocks import MockSecretStore  # noqa: PLC0415
 
     previous = get_infrastructure()
     store = MockSecretStore({HARNESS_SECRET_KEY: json.dumps(dict(credentials))})
@@ -478,25 +473,13 @@ async def _run_gate(cell: _Cell) -> _Observed:
         ActivityEnvironment,
     )
 
-    from application_sdk.credentials.ref import CredentialRef  # noqa: PLC0415
-    from application_sdk.execution._temporal.preflight_gate import (  # noqa: PLC0415
+    from application_sdk.execution._temporal.preflight_gate import (  # noqa: PLC0415 — deferred: the gate module pulls in temporalio
         GATE_ACTIVITY_HEADROOM_SECONDS,
         PreflightGateInput,
         build_preflight_gate_activity,
         preflight_gate_activity_name,
     )
-    from application_sdk.execution._temporal.preflight_transport import (  # noqa: PLC0415
-        InProcessPreflightTransport,
-    )
-    from application_sdk.execution.errors import ApplicationError  # noqa: PLC0415
-    from application_sdk.handler.context import AppIdentity  # noqa: PLC0415
-    from application_sdk.handler.contracts import (  # noqa: PLC0415
-        PreflightGateMode,
-        PreflightOutput,
-    )
-    from application_sdk.testing.preflight import (  # noqa: PLC0415 — the capture lives with the rest of the outcome-row readers
-        outcome_row_capture,
-    )
+    from application_sdk.execution.errors import ApplicationError  # noqa: PLC0415 — deferred with the gate, whose error it is
 
     transport = (
         cell.probe
@@ -582,10 +565,7 @@ async def _run_gate(cell: _Cell) -> _Observed:
 async def _run_hosted(cell: _Cell) -> _Observed:
     import httpx  # noqa: PLC0415 — deferred: only the hosted surface needs it
 
-    from application_sdk.handler.asgi import build_asgi_app  # noqa: PLC0415
-    from application_sdk.handler.contracts import (  # noqa: PLC0415
-        flatten_credentials_to_pairs,
-    )
+    from application_sdk.handler.asgi import build_asgi_app  # noqa: PLC0415 — deferred: pulls in FastAPI, which only the hosted surface needs
 
     handler = _probe_handler(cell.probe) if cell.probe is not None else cell.handler
     app = build_asgi_app(
@@ -859,12 +839,8 @@ async def run_preflight_scenarios(
     Returns:
         The report, one :class:`PreflightScenarioResult` per fault and surface.
     """
-    from application_sdk.execution._temporal.preflight_gate import (  # noqa: PLC0415
+    from application_sdk.execution._temporal.preflight_gate import (  # noqa: PLC0415 — deferred: the gate module pulls in temporalio
         gate_budget_seconds,
-    )
-    from application_sdk.handler.base import DefaultHandler  # noqa: PLC0415
-    from application_sdk.preflight.runner import (  # noqa: PLC0415
-        check_budget_seconds,
     )
 
     chosen_faults = tuple(PreflightFault) if faults is None else tuple(faults)
