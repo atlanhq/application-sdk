@@ -28,7 +28,7 @@ from . import (
     _untyped_failure,
     _warning_log,
 )
-from ._behaviours import is_cleared
+from ._behaviours import is_cleared, with_remaining
 from ._common import build_registry, coverage_findings
 
 SERIES = "F"
@@ -77,8 +77,13 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
     # for every input contract, the test gate is what proves it holds, so the
     # gap is closed here — each one on its own scenarios, not on the whole
     # matrix. A suppressed F016 finding still leaves its scenario undefined.
+    # A gap that stands says which of its scenarios are still undefined.
     if _scenarios.declares_preflight(reg):
-        findings = [f for f in findings if not is_cleared(f, grade.undefined)]
+        findings = [
+            with_remaining(f, grade.undefined)
+            for f in findings
+            if not is_cleared(f, grade.undefined)
+        ]
     return findings
 
 

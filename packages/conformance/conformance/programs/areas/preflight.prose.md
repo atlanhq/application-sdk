@@ -132,7 +132,8 @@ action the source does not support.
   row inside one, an expanded failure constructor, an unresolved error
   expression, a dynamic `passed`)
   clears once the F016 scenarios it names (`atlan/clearedByScenarios` on the
-  result) are defined, so defining those scenarios is a real remedy; a structural gap (unparsed file, unresolved
+  result) are defined, so defining those scenarios is a real remedy — the ones
+  still missing are in `atlan/undefinedScenarios`; a structural gap (unparsed file, unresolved
   `preflight_check`, dynamically bound callback, unresolved input contract)
   never clears that way and only a resolvable shape fixes it.
 

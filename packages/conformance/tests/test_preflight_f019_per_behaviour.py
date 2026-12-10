@@ -24,9 +24,11 @@ from conformance.suite.checks.preflight._behaviours import (
     CLEARED_BY_SCENARIOS,
     FAILURE_DETAILS,
     PASSED_CLEAN,
+    UNDEFINED_SCENARIOS,
     VERDICT,
     CoveredBehaviour,
     is_cleared,
+    with_remaining,
 )
 from conformance.suite.checks.preflight._common import SCENARIO_COVERAGE
 from conformance.suite.runner import main
@@ -337,3 +339,64 @@ def test_the_sarif_result_names_the_scenarios(tmp_path: Path) -> None:
     )
     results = json.loads(output.read_text())["runs"][0]["results"]
     assert [r["properties"][CLEARED_BY_SCENARIOS] for r in results] == [["healthy"]]
+
+
+# --- a standing gap names only what is left -----------------------------------
+
+
+def _standing(root: Path) -> list[Finding]:
+    return [
+        f
+        for f in scan_all(discover(root), root)
+        if f.rule_id == "F019" and not f.suppressed
+    ]
+
+
+def test_a_standing_gap_names_only_its_undefined_scenarios(tmp_path: Path) -> None:
+    """Two of the three failure scenarios defined: the reader is told the third,
+    without cross-checking F016."""
+    root = _repo(
+        tmp_path,
+        {"handler.py": FAILED_ERROR},
+        ("mandatory_failure", "advisory_failure"),
+    )
+    [finding] = _standing(root)
+    assert finding.properties[UNDEFINED_SCENARIOS] == ["persistent_failure"]
+    assert finding.message.endswith("Still undefined: persistent_failure.")
+    # The full list stays: it is what clears the gap.
+    assert finding.properties[CLEARED_BY_SCENARIOS] == list(FAILURE_DETAILS.scenarios)
+
+
+def test_with_nothing_defined_every_scenario_is_listed(tmp_path: Path) -> None:
+    [finding] = _standing(_repo(tmp_path, {"handler.py": FAILED_ERROR}))
+    assert finding.properties[UNDEFINED_SCENARIOS] == list(FAILURE_DETAILS.scenarios)
+    assert finding.message.endswith(
+        "Still undefined: mandatory_failure, advisory_failure and persistent_failure."
+    )
+
+
+def test_a_scenario_defined_for_one_contract_only_is_still_listed(
+    tmp_path: Path,
+) -> None:
+    root = _repo(
+        tmp_path,
+        {"handler.py": SUCCESS_ERROR},
+        [("healthy", "extract_metadata")],
+        app=DISTINCT,
+    )
+    [finding] = _standing(root)
+    assert finding.properties[UNDEFINED_SCENARIOS] == ["healthy"]
+
+
+def test_a_structural_gap_gets_no_to_do_list(tmp_path: Path) -> None:
+    root = _repo(tmp_path, {"handler.py": HEAD + "  return None\n"})
+    (root / "app" / "unparsed.py").write_text("class H(:\n")
+    findings = _standing(root)
+    assert findings
+    assert all(UNDEFINED_SCENARIOS not in f.properties for f in findings)
+    assert all("Still undefined" not in f.message for f in findings)
+
+
+def test_with_remaining_leaves_a_fully_defined_finding_alone() -> None:
+    finding = _finding(SCENARIO_COVERAGE, {CLEARED_BY_SCENARIOS: ["healthy"]})
+    assert with_remaining(finding, frozenset({"no_probe"})) is finding

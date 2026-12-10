@@ -17,7 +17,7 @@ failed to read.
 from __future__ import annotations
 
 from collections.abc import Iterable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 from conformance.preflight_scenarios import F016_SCENARIOS
@@ -28,6 +28,16 @@ from ._common import SCENARIO_COVERAGE
 #: Result property naming the F016 scenarios that clear a value-level F019
 #: finding, so the report says which ones to define.
 CLEARED_BY_SCENARIOS = "atlan/clearedByScenarios"
+
+#: Result property naming the subset of :data:`CLEARED_BY_SCENARIOS` the app
+#: has not defined yet: the to-do list for a finding that still stands.
+UNDEFINED_SCENARIOS = "atlan/undefinedScenarios"
+
+
+def _and_list(items: Iterable[str]) -> str:
+    """``a, b and c``."""
+    *head, last = items
+    return f"{', '.join(head)} and {last}" if head else last
 
 
 @dataclass(frozen=True)
@@ -57,8 +67,7 @@ class CoveredBehaviour:
     @property
     def scenario_list(self) -> str:
         """The scenarios as a message fragment: ``a, b and c``."""
-        *head, last = self.scenarios
-        return f"{', '.join(head)} and {last}" if head else last
+        return _and_list(self.scenarios)
 
 
 #: Every failed row carries a typed ``FailureDetails`` with a nonblank message
@@ -111,3 +120,25 @@ def is_cleared(finding: Finding, undefined: Iterable[str]) -> bool:
     if not isinstance(named, list):
         return not missing
     return not missing.intersection(named)
+
+
+def with_remaining(finding: Finding, undefined: Iterable[str]) -> Finding:
+    """*finding*, telling the reader which of its scenarios are still undefined.
+
+    The message lists every scenario that clears the gap; this narrows it to
+    the ones the app has yet to define, so the reader does not have to
+    cross-check the F016 findings. A finding that names no scenarios is
+    returned unchanged.
+    """
+    named = finding.properties.get(CLEARED_BY_SCENARIOS)
+    if not isinstance(named, list):
+        return finding
+    missing = set(undefined)
+    remaining = [s for s in named if s in missing]
+    if not remaining:
+        return finding
+    return replace(
+        finding,
+        message=f"{finding.message} Still undefined: {_and_list(remaining)}.",
+        properties={**finding.properties, UNDEFINED_SCENARIOS: remaining},
+    )
