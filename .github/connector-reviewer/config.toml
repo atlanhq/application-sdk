@@ -246,9 +246,10 @@ max_empty_turns = 2
 # estimate (chars / 3.5, within ~10% of the billed count in the live run), so the
 # request it lets through stays under 272,000 even with one turn's tool replies added.
 context_limit_tokens = 200000
-# Not raised: 24,000 is the largest max_output_tokens this gateway route is known to
-# accept (every review turn sends it), a 400 opens the run-wide breaker, and no live
-# turn wrote more than 4,776.
+# Not raised for ordinary turns: no live review turn wrote more than 4,776. The forced
+# final turn and its retry send final_max_tokens instead (below; FND-6218), the only
+# turns that ran out. The route accepted up to 128,000 on 2026-12-10; a 400 would open
+# the run-wide breaker.
 review_max_tokens = 24000     # reasoning tokens count against this; sized for max effort
 reflect_max_tokens = 8000
 # Verify re-checks still-open findings each round; reasoning tokens count against it too.
