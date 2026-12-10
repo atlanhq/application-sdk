@@ -14,6 +14,7 @@ from collections.abc import Awaitable, Callable
 import pytest
 
 from application_sdk.errors.leaves import AuthError, InternalError
+from application_sdk.handler.context import AppIdentity
 from application_sdk.handler.contracts import (
     ALL_CHECK_TIERS,
     CheckTier,
@@ -31,6 +32,8 @@ from application_sdk.preflight.runner import (
     CredentialsFailed,
     HandlerRaised,
     OutsideTiers,
+    RequestCredentials,
+    ResolvedCredentials,
     RunBudget,
     TimedOut,
     Verdict,
@@ -72,10 +75,18 @@ async def _creds() -> list[HandlerCredential]:
     return list(_CREDS)
 
 
-def _build(
-    creds: list[HandlerCredential], seconds: int
-) -> tuple[PreflightInput, list[HandlerCredential]]:
-    return PreflightInput(credentials=creds, timeout_seconds=seconds), creds
+class _Source:
+    """A CredentialSource that answers with whatever *resolve* returns."""
+
+    def __init__(self, resolve: Callable[[], Awaitable[list[HandlerCredential]]]):
+        self._resolve = resolve
+
+    async def resolve(self) -> ResolvedCredentials:
+        return ResolvedCredentials(credentials=await self._resolve())
+
+
+def _build(resolved: ResolvedCredentials, seconds: int) -> PreflightInput:
+    return PreflightInput(credentials=resolved.credentials, timeout_seconds=seconds)
 
 
 class _Clock:
@@ -100,10 +111,10 @@ async def _run(
     clock = clock or _Clock()
     return await run_preflight(
         transport,
-        app_name="myapp",
+        app=AppIdentity("myapp"),
         budget=RunBudget(seconds=seconds, started=clock(), clock=clock),
         tiers=tiers,
-        resolve_credentials=resolve,
+        credentials=_Source(resolve),
         build_input=_build,
         **kwargs,  # type: ignore[arg-type]
     )
@@ -269,10 +280,10 @@ class TestCredentials:
         transport = _returns(PreflightOutput(status=PreflightStatus.READY))
         run = await run_preflight(
             transport,
-            app_name="myapp",
+            app=AppIdentity("myapp"),
             budget=RunBudget(seconds=2.0, started=runner.time.monotonic()),
             tiers=ALL_CHECK_TIERS,
-            resolve_credentials=hung,
+            credentials=_Source(hung),
             build_input=_build,
         )
         assert isinstance(run, CredentialsFailed)
@@ -583,3 +594,66 @@ class TestMaskBeforeCap:
         for redacted in (output.message, output.checks[0].message, check_error.message):
             assert secret[:4] not in redacted
             assert "chars elided" in redacted
+
+
+class TestCredentialSources:
+    """The runner takes credentials from a per-surface source (FND-4116)."""
+
+    async def test_request_credentials_are_the_requests_own(self) -> None:
+        by_name = {"oauth": [HandlerCredential(key="token", value="t-synthetic")]}
+        resolved = await RequestCredentials(_CREDS, by_name).resolve()
+        assert resolved.credentials == _CREDS
+        assert resolved.by_name == by_name
+
+    def test_every_group_is_in_all(self) -> None:
+        token = HandlerCredential(key="token", value="t-synthetic")
+        resolved = ResolvedCredentials(credentials=list(_CREDS), by_name={"o": [token]})
+        assert resolved.all() == [*_CREDS, token]
+
+    async def test_a_secret_in_a_named_group_is_masked(self) -> None:
+        secret = "named-group-synthetic-secret"
+        transport = _returns(
+            PreflightOutput(
+                status=PreflightStatus.READY,
+                checks=[PreflightCheck(name="c", passed=True, message=secret)],
+            )
+        )
+        clock = _Clock()
+        run = await run_preflight(
+            transport,
+            app=AppIdentity("myapp"),
+            budget=RunBudget(seconds=30, started=clock(), clock=clock),
+            tiers=ALL_CHECK_TIERS,
+            credentials=RequestCredentials(
+                [], {"o": [HandlerCredential(key="password", value=secret)]}
+            ),
+            build_input=_build,
+        )
+        assert isinstance(run, Verdict)
+        assert secret not in run.output.checks[0].message
+
+
+class TestAppIdentity:
+    """The handler's context names the app the run is for, never the process's."""
+
+    async def test_the_context_carries_the_runs_identity(self) -> None:
+        from application_sdk.handler.context import get_handler_context
+
+        seen: list[tuple[str, str | None, str | None]] = []
+
+        async def answer(_: PreflightInput) -> object:
+            ctx = get_handler_context()
+            assert ctx is not None
+            seen.append((ctx.app_name, ctx.app_id, ctx.app_version))
+            return PreflightOutput(status=PreflightStatus.READY)
+
+        clock = _Clock()
+        await run_preflight(
+            _Transport(answer),
+            app=AppIdentity("hosted-app", app_id="app-id-123", version="1.2.3"),
+            budget=RunBudget(seconds=30, started=clock(), clock=clock),
+            tiers=ALL_CHECK_TIERS,
+            credentials=RequestCredentials([]),
+            build_input=_build,
+        )
+        assert seen == [("hosted-app", "app-id-123", "1.2.3")]

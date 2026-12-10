@@ -122,18 +122,12 @@
   },
   "application_sdk/execution/_temporal/preflight_gate.py": {
     "C901": [
-      "_append_storage_checks",
       "build_preflight_gate_activity",
       "build_preflight_gate_activity.preflight_gate"
     ],
     "PLR0915": [
       "build_preflight_gate_activity",
       "build_preflight_gate_activity.preflight_gate"
-    ]
-  },
-  "application_sdk/execution/_temporal/sdr.py": {
-    "C901": [
-      "build_sdr_activities"
     ]
   },
   "application_sdk/execution/_temporal/supervisor.py": {
