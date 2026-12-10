@@ -91,6 +91,7 @@ from application_sdk.testing.harness.automation_engine.retry import (
     requested_retry_after,
     retry_gap,
     rotate_submit_credential_name,
+    run_listing_rows,
     unsubstituted_parameter_tokens,
 )
 from application_sdk.testing.harness.automation_engine.wire import (
@@ -1301,10 +1302,19 @@ class AEClient:
                     exc_info=True,
                 )
                 continue
-            if status >= 300 or not isinstance(body, dict):
+            # Only a body carrying the listing's ``data`` list has been read.
+            # A 2xx in any other shape is a response we cannot parse, not AE
+            # saying "no such run": counting it as answered would authorise the
+            # duplicate submit this read exists to prevent.
+            if (
+                status >= 300
+                or not isinstance(body, dict)
+                or run_listing_rows(body) is None
+            ):
                 logger.warning(
-                    "reconcile read for slug %s returned HTTP %d — treating "
-                    "this attempt as inconclusive\nresponse=%r",
+                    "reconcile read for slug %s returned HTTP %d without a "
+                    "run listing — treating this attempt as inconclusive"
+                    "\nresponse=%r",
                     slug,
                     status,
                     body,
@@ -1359,18 +1369,21 @@ class AEClient:
             )
             return None
         body = response.body
-        if response.status >= 300 or not isinstance(body, dict):
+        # A 2xx whose body carries no ``data`` list was not read: answering an
+        # empty snapshot for it would read a change of shape as "no runs".
+        rows = run_listing_rows(body) if response.status < 300 else None
+        if rows is None:
             logger.warning(
-                "run listing for slug %s returned HTTP %d\nresponse=%r",
+                "run listing for slug %s returned HTTP %d without a run "
+                "listing\nresponse=%r",
                 slug,
                 response.status,
                 body,
             )
             return None
-        rows = body.get("data")
         run_ids = frozenset(
             run_id
-            for row in (rows if isinstance(rows, list) else ())
+            for row in rows
             if isinstance(row, dict)
             for run_id in (row.get("guid") or row.get("run_id"),)
             if isinstance(run_id, str) and run_id
