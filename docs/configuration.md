@@ -259,7 +259,7 @@ Dapr component names are read at module-import time (not at runtime) because the
 | `ATLAN_ENABLE_EVENTSTORE` | _(unset)_ | As `ATLAN_ENABLE_STATESTORE`, for the event binding (`deploy.dapr.eventstore`). |
 | `DAPR_HTTP_PORT` | _(set by the sidecar)_ | Dapr sidecar HTTP port, injected by Dapr. Its presence selects Dapr-backed infrastructure; without it the SDK reports no sidecar. The local dev runner (`application_sdk.dev`) sets it for its embedded sidecar. |
 | `DAPR_GRPC_PORT` | _(set by the sidecar)_ | Dapr sidecar gRPC port. The local dev runner sets it for its embedded sidecar and restores the previous value afterwards. |
-| `DAPR_COMPONENTS_PATH` | `./components` | Directory of the Dapr component YAMLs. The SDK reads the files there to resolve the observability object store and the event binding's URL. The local dev runner points it at its generated components. |
+| `DAPR_COMPONENTS_PATH` | `./components` | Directory of the Dapr component YAMLs. The SDK reads the files there to resolve the observability object store and the event binding's URL. It reads them as Dapr does: both `*.yaml` and `*.yml`, every `---`-separated document in a file, and a file that does not parse is skipped with a `WARNING` naming it, so it cannot hide the components in its siblings. The local dev runner points it at its generated components. |
 | `DAPR_LOG_LEVEL` | `info` | `daprd --log-level`, set by the image entrypoint. In SDR mode the Dapr log forwarder, which relays daprd's logs into the SDK pipeline, also reads it to set the level it forwards at. |
 
 ### The deployment object store is required

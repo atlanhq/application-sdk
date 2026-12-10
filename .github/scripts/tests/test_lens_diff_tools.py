@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import re
+import threading
 from pathlib import Path
 from typing import Any, cast
 
@@ -577,10 +578,20 @@ def test_a_partly_failed_run_keeps_what_it_reviewed_and_retries_only_the_rest(
         "application_sdk/credentials", 1, lines=350
     ) + _bundle_files("docs/x", 1, lines=350)
 
+    # The bundles run in parallel and share one consecutive-failure breaker: if
+    # the docs bundle's 503s open it before the credentials bundle has sent its
+    # request, that bundle is (correctly) never sent and nothing is reviewed.
+    # Hold the failures until the credentials request is in, so the test pins
+    # the partly-failed run it is about instead of a thread-scheduling race.
+    credentials_sent = threading.Event()
+
     def by_bundle(body):
         user = body["messages"][2]["content"] if len(body["messages"]) > 2 else ""
         if '<file path="docs/x/f0.py">' in user:  # this bundle's own review set
+            assert credentials_sent.wait(timeout=10)
             return 503, {}, "upstream down"
+        if '<file path="application_sdk/credentials/f0.py">' in user:
+            credentials_sent.set()
         return response([tool_call("task_done", {"state": "DONE"})])
 
     cfg = cfg_for(repo)

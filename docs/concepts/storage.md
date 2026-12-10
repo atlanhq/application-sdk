@@ -490,6 +490,8 @@ write and reported identically.
 
 The object-store backend is configured via Dapr component YAML at deploy time (see `components/objectstore.yaml` in the repo). No code changes are needed to switch between S3, GCS, Azure Blob, or local filesystem. For local development, the default components target a local filesystem path.
 
+The SDK finds the component in `DAPR_COMPONENTS_PATH` the way the Dapr sidecar does: `*.yaml` and `*.yml` files, several `---`-separated components in one file, and a file that does not parse skipped with a `WARNING` rather than failing the lookup. A component the sidecar registers is one the SDK resolver sees.
+
 ---
 
 ## Supported Auth Modes

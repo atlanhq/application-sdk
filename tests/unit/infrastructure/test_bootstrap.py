@@ -798,14 +798,51 @@ class TestParseAllComponentYamls:
         )
         assert _parse_all_component_yamls(tmp_path) == {}
 
-    def test_returns_empty_dict_on_parse_error(self, tmp_path: Path) -> None:
-        """Malformed YAML must not raise — returns empty dict."""
-        (tmp_path / "bad.yaml").write_text("not: yaml: : :\nlol")
-        with patch("application_sdk.infrastructure._bootstrap.logger") as mock_log:
+    def test_malformed_file_is_skipped_with_a_warning_and_siblings_still_parse(
+        self, tmp_path: Path
+    ) -> None:
+        """A file that does not parse drops only its own components, not the rest."""
+        (tmp_path / "aaa-bad.yaml").write_text("not: yaml: : :\nlol")  # sorts first
+        (tmp_path / "store.yaml").write_text(_component_yaml("my-store", "b1"))
+        with patch("application_sdk.infrastructure._components._log") as log:
             result = _parse_all_component_yamls(tmp_path)
-        assert result == {}
-        # Failure must be observable as a warning (not silently swallowed).
-        assert mock_log.warning.called
+        assert result == {"my-store": {"bucket": "b1"}}
+        warning = log.return_value.warning
+        assert warning.call_count == 1
+        assert warning.call_args.args[1] == tmp_path / "aaa-bad.yaml"
+
+    def test_reads_every_document_of_a_multi_document_file(
+        self, tmp_path: Path
+    ) -> None:
+        """Dapr splits ``---`` documents; so must the diagnostics reader."""
+        (tmp_path / "all.yaml").write_text(
+            _component_yaml("statestore", "b1")
+            + "---\n"
+            + _component_yaml("objectstore", "b2")
+        )
+        assert _parse_all_component_yamls(tmp_path) == {
+            "statestore": {"bucket": "b1"},
+            "objectstore": {"bucket": "b2"},
+        }
+
+    def test_reads_yml_files(self, tmp_path: Path) -> None:
+        """Dapr reads ``*.yml`` as well as ``*.yaml``."""
+        (tmp_path / "objectstore.yml").write_text(_component_yaml("objectstore", "b"))
+        assert _parse_all_component_yamls(tmp_path) == {"objectstore": {"bucket": "b"}}
+
+
+def _component_yaml(name: str, bucket: str) -> str:
+    return (
+        "apiVersion: dapr.io/v1alpha1\n"
+        "kind: Component\n"
+        "metadata:\n"
+        f"  name: {name}\n"
+        "spec:\n"
+        "  type: bindings.aws.s3\n"
+        "  metadata:\n"
+        "    - name: bucket\n"
+        f"      value: {bucket}\n"
+    )
 
 
 # --------------------------------------------------------------------------- #
