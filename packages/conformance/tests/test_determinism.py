@@ -13,6 +13,8 @@ P023's tree-scale filesystem coverage is guarded on both sides: ``shutil.rmtree`
 single-syscall ops (``os.remove`` / ``unlink`` / ``rmdir``) are deliberately
 silent, and workflow-context tree ops belong to P021 rather than being
 double-reported here.
+
+P024's rule tests live in ``test_p024_sync_atlan_client.py``.
 """
 
 from __future__ import annotations
@@ -1255,64 +1257,6 @@ def test_p023_dedup_workflow_data_io_is_p021_not_p023() -> None:
     """Data-scale I/O in workflow context stays P021's, like the FS work."""
     src = "import pandas as pd\n" + _wrap_run("pd.read_parquet('/tmp/f')")
     assert _rule(src, "P023") == []
-
-
-# ── P024 SyncAtlanClientInApp ────────────────────────────────────────────────
-
-
-def test_p024_flags_sync_atlanclient_construction() -> None:
-    body = (
-        "from pyatlan.client.atlan import AtlanClient\n"
-        "def make():\n"
-        "    return AtlanClient(base_url='x', api_key='y')\n"
-    )
-    assert len(_rule(body, "P024", header="")) == 1
-
-
-def test_p024_flags_from_token_factory() -> None:
-    body = "from pyatlan.client.atlan import AtlanClient\nc = AtlanClient.from_token('t')\n"
-    assert len(_rule(body, "P024", header="")) == 1
-
-
-def test_p024_flags_attribute_construction() -> None:
-    body = "import pyatlan\nc = pyatlan.client.atlan.AtlanClient(base_url='x')\n"
-    assert len(_rule(body, "P024", header="")) == 1
-
-
-def test_p024_alias_aware() -> None:
-    body = (
-        "from pyatlan.client.atlan import AtlanClient as Client\n"
-        "c = Client(base_url='x')\n"
-    )
-    assert len(_rule(body, "P024", header="")) == 1
-
-
-def test_p024_silent_on_async_client() -> None:
-    body = "from pyatlan.client.aio import AsyncAtlanClient\nc = AsyncAtlanClient(base_url='x')\n"
-    assert _rule(body, "P024", header="") == []
-
-
-def test_p024_silent_on_sdk_seam() -> None:
-    body = (
-        "from application_sdk.credentials import create_async_atlan_client\n"
-        "c = create_async_atlan_client(cred)\n"
-    )
-    assert _rule(body, "P024", header="") == []
-
-
-def test_p024_silent_on_non_pyatlan_same_name() -> None:
-    # A same-named class from an unrelated package must not be flagged.
-    body = "from mypkg import AtlanClient\nc = AtlanClient()\n"
-    assert _rule(body, "P024", header="") == []
-
-
-def test_p024_suppression() -> None:
-    body = (
-        "from pyatlan.client.atlan import AtlanClient\n"
-        "c = AtlanClient()  # conformance: ignore[P024] legacy sync path\n"
-    )
-    findings = _rule(body, "P024", header="")
-    assert len(findings) == 1 and findings[0].suppressed
 
 
 # ── P031 SharedDefaultExecutorOffload ────────────────────────────────────────
