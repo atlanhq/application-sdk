@@ -1046,6 +1046,201 @@ def test_a_failed_write_is_a_classified_503(
         assert response.json()["detail"] == detail
 
 
+# --- one failure, one answer: the worker and the host -----------------------
+
+
+def _worker_over(memory: MemoryStore) -> TestClient:
+    """The worker's handler service over *memory*, as the host is in ``host``."""
+    from application_sdk.handler.service import create_app_handler_service
+
+    return TestClient(
+        create_app_handler_service(StaticHandler(), app_name="mysql", storage=memory),
+        raise_server_exceptions=False,
+    )
+
+
+@pytest.fixture(params=["worker", "host"])
+def either(request: pytest.FixtureRequest, memory: MemoryStore) -> TestClient:
+    """The config and file routes as the worker serves them, then as the host does."""
+    if request.param == "worker":
+        return _worker_over(memory)
+    return request.getfixturevalue("host")
+
+
+@pytest.mark.parametrize(
+    ("content", "message"),
+    [
+        (b"{not json", "Request body is not valid JSON."),
+        (b"[1, 2]", "Request body must be a JSON object, got list."),
+        (b'"a string"', "Request body must be a JSON object, got str."),
+        (b"42", "Request body must be a JSON object, got int."),
+    ],
+)
+def test_a_config_body_that_is_not_an_object_is_422_and_not_stored(
+    either: TestClient, memory: MemoryStore, content: bytes, message: str
+) -> None:
+    """A client mistake answers 422, as every other body-reading route does:
+    never a 500, and never a stored config the GET would serve as a non-object."""
+    response = either.post(
+        "/workflows/v1/config/g?type=credentials",
+        content=content,
+        headers={"Content-Type": "application/json"},
+    )
+    assert response.status_code == 422
+    body = response.json()
+    assert body["success"] is False
+    assert body["message"] == "Invalid request: body"
+    assert _stored(memory) == {}
+    assert either.get("/workflows/v1/config/g?type=credentials").status_code == 404
+
+
+@pytest.mark.parametrize(
+    ("message", "detail"),
+    [
+        (
+            _GATEWAY_AUTH_UNAVAILABLE,
+            "Object store gateway could not verify the request; retry shortly",
+        ),
+        (
+            "Server returned non-2xx status code: 404 Not Found: "
+            "<Error><Code>ContainerNotFound</Code></Error>",
+            "Object store container does not exist",
+        ),
+        ("connection reset by peer", "Object store unavailable"),
+    ],
+)
+def test_a_failed_write_is_the_same_classified_503_on_the_worker_and_the_host(
+    either: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    message: str,
+    detail: str,
+) -> None:
+    """The same store failure answers the same status and detail whichever
+    process serves the route: the setup UI can tell "retry" from "fix it"."""
+
+    async def _put(*_: Any, **__: Any) -> Any:
+        raise RuntimeError(message)
+
+    monkeypatch.setattr(obstore, "put_async", _put)
+    monkeypatch.setattr(obstore, "open_writer_async", _failing_writer(_put))
+    config = either.post("/workflows/v1/config/g?type=credentials", json={"a": 1})
+    upload = either.post("/workflows/v1/file", files={"file": ("a.csv", b"x\n")})
+    for response in (config, upload):
+        assert response.status_code == 503
+        assert response.json()["detail"] == detail
+
+
+@pytest.mark.parametrize(
+    ("message", "detail"),
+    [
+        (
+            _GATEWAY_AUTH_UNAVAILABLE,
+            "Object store gateway could not verify the request; retry shortly",
+        ),
+        ("connection reset by peer", "Object store unavailable"),
+    ],
+)
+def test_a_failed_read_is_the_same_classified_503_on_the_worker_and_the_host(
+    either: TestClient,
+    monkeypatch: pytest.MonkeyPatch,
+    message: str,
+    detail: str,
+) -> None:
+    """The worker's GET names the failure as the host's does (a 404 is a
+    missing-object question the listing answers, covered above)."""
+
+    async def _get(*_: Any, **__: Any) -> Any:
+        raise RuntimeError(message)
+
+    monkeypatch.setattr(obstore, "get_async", _get)
+    response = either.get("/workflows/v1/config/g?type=credentials")
+    assert response.status_code == 503
+    assert response.json()["detail"] == detail
+
+
+def test_a_raising_source_of_any_kind_is_503_not_500() -> None:
+    """A source that raises unmapped (neither the worker's nor the host's)
+    still answers a failed write as the GET answers a failed read."""
+    from fastapi import FastAPI
+
+    from application_sdk.handler.object_routes import (
+        ObjectRoutesSource,
+        register_object_routes,
+    )
+
+    async def _boom(*_: object) -> Any:
+        raise RuntimeError("store down")
+
+    app = FastAPI()
+    register_object_routes(
+        app,
+        ObjectRoutesSource(
+            configured=lambda: True,
+            load_config=_boom,
+            save_config=_boom,
+            upload_file=_boom,
+        ),
+    )
+    client = TestClient(app, raise_server_exceptions=False)
+    responses = [
+        client.get("/workflows/v1/config/g?type=credentials"),
+        client.post("/workflows/v1/config/g?type=credentials", json={"a": 1}),
+        client.post("/workflows/v1/file", files={"file": ("a.csv", b"x\n")}),
+    ]
+    for response in responses:
+        assert response.status_code == 503
+        assert response.json()["detail"] == "Object store unavailable"
+
+
+@pytest.mark.parametrize(
+    ("raised", "status", "detail"),
+    [
+        (500, 503, "Object store unavailable"),
+        (502, 503, "Object store unavailable"),
+        (503, 503, "Object store gateway is not ready; retry shortly"),
+        (400, 400, "Object store gateway is not ready; retry shortly"),
+    ],
+)
+def test_a_sources_own_http_error_is_a_503_unless_a_4xx_or_its_503(
+    raised: int, status: int, detail: str
+) -> None:
+    """A source that reports a store outage as a 500 still answers 503; the
+    classified 503 the worker's and the host's sources raise, and a 4xx
+    verdict on the request, stand as given."""
+    from fastapi import FastAPI, HTTPException
+
+    from application_sdk.handler.object_routes import (
+        ObjectRoutesSource,
+        register_object_routes,
+    )
+
+    async def _answer(*_: object) -> Any:
+        raise HTTPException(
+            status_code=raised,
+            detail="Object store gateway is not ready; retry shortly",
+        )
+
+    app = FastAPI()
+    register_object_routes(
+        app,
+        ObjectRoutesSource(
+            configured=lambda: True,
+            load_config=_answer,
+            save_config=_answer,
+            upload_file=_answer,
+        ),
+    )
+    client = TestClient(app, raise_server_exceptions=False)
+    responses = [
+        client.get("/workflows/v1/config/g?type=credentials"),
+        client.post("/workflows/v1/config/g?type=credentials", json={"a": 1}),
+        client.post("/workflows/v1/file", files={"file": ("a.csv", b"x\n")}),
+    ]
+    for response in responses:
+        assert response.status_code == status
+        assert response.json()["detail"] == detail
+
+
 def test_an_upload_named_like_a_sidecar_is_stored_as_data(
     host: TestClient, memory: MemoryStore, tmp_path: Path
 ) -> None:
