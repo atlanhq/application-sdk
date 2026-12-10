@@ -27,6 +27,7 @@ from application_sdk.testing.harness.automation_engine import (
 from application_sdk.testing.harness.automation_engine._response import AEResponse
 from application_sdk.testing.harness.automation_engine.client import (
     _RECONCILE_CLOCK_SKEW_SECONDS,
+    WorkflowSlugScan,
 )
 from application_sdk.testing.harness.automation_engine.retry import RunSnapshot
 from application_sdk.testing.harness.automation_engine.retry import (
@@ -756,7 +757,7 @@ class TestSnapshotRuns:
             assert run_sync(client._ae.snapshot_runs("slug-x")) is None
 
 
-class TestListWorkflowSlugs:
+class TestScanWorkflowSlugs:
     """The failure-path scan that names a drifted trigger slug."""
 
     _MARKER = "Managed by the reconciler"
@@ -783,8 +784,9 @@ class TestListWorkflowSlugs:
             ),
         ]
         with patch.object(client._ae, "_request", side_effect=pages) as mock_req:
-            slugs = run_sync(client._ae.list_workflow_slugs(description=self._MARKER))
-        assert slugs == ["app-a", "app-b"]
+            scan = run_sync(client._ae.scan_workflow_slugs(description=self._MARKER))
+        assert scan.slugs == ("app-a", "app-b")
+        assert scan.complete is True
         paths = [call.args[1] for call in mock_req.call_args_list]
         assert paths[0].startswith("/automation/api/v1/workflows?page=0")
         assert paths[1].startswith("/automation/api/v1/workflows?page=1")
@@ -805,20 +807,24 @@ class TestListWorkflowSlugs:
             },
         )
         with patch.object(client._ae, "_request", return_value=page):
-            slugs = run_sync(client._ae.list_workflow_slugs())
-        assert slugs == ["app-a", "connector-x", "no-description"]
+            scan = run_sync(client._ae.scan_workflow_slugs())
+        assert scan.slugs == ("app-a", "connector-x", "no-description")
 
     def test_stops_at_max_pages(self):
         client = _make_client()
         page = AEResponse(200, {"data": [], "pagination_info": {"has_more": True}})
         with patch.object(client._ae, "_request", return_value=page) as mock_req:
-            run_sync(client._ae.list_workflow_slugs(description="x", max_pages=2))
+            scan = run_sync(
+                client._ae.scan_workflow_slugs(description="x", max_pages=2)
+            )
         assert mock_req.call_count == 2
+        assert scan.complete is False
 
-    def test_a_failed_page_answers_none(self):
+    def test_a_failed_page_answers_incomplete(self):
         client = _make_client()
         with patch.object(client._ae, "_request", return_value=AEResponse(500, {})):
-            assert run_sync(client._ae.list_workflow_slugs(description="x")) is None
+            scan = run_sync(client._ae.scan_workflow_slugs(description="x"))
+        assert scan == WorkflowSlugScan(slugs=(), complete=False)
 
 
 class TestProbeRunIsListed:

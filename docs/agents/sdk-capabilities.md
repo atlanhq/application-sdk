@@ -38,7 +38,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
-| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 521 |
+| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 522 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
 | `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 96 |
@@ -13032,6 +13032,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Signature:** `class WorkflowRunHandle(*, workflow_id: str, run_id: str, task_queue: str)`
 - **Summary:** A run started directly on a task queue.
 - **Defined in:** `application_sdk/testing/harness/starters/_specs.py`
+
+#### `WorkflowSlugScan`
+
+- **Import:** `from application_sdk.testing.harness.automation_engine import WorkflowSlugScan`
+- **Signature:** `class WorkflowSlugScan(slugs: tuple[str, ...], complete: bool)`
+- **Summary:** The slugs one pass over AE's workflow listing read, and whether it read them all.
+- **Defined in:** `application_sdk/testing/harness/automation_engine/client.py`
 
 #### `WorkflowStartConflictError`
 

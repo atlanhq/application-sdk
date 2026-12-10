@@ -446,18 +446,13 @@ class EventStartedE2ETest(BaseE2ETest):
         so it searches every workflow instead and says that it could not tell
         whether the app is installed.
         """
-        managed = await self._ae.list_workflow_slugs(
+        managed = await self._ae.scan_workflow_slugs(
             description=_LM_RECONCILER_DESCRIPTION
         )
-        if managed is None:
-            return (
-                "AE's workflow list could not be read to its end, so whether Local "
-                "Marketplace created this trigger under another slug is unknown."
-            )
-        if not managed:
-            return await self._unmarked_near_match_hint(slug)
+        # A near-match read from a partial listing is still on the tenant, so
+        # it is named either way. Only absence needs the whole listing.
         near = difflib.get_close_matches(
-            slug, managed, n=_NEAR_MATCH_LIMIT, cutoff=_NEAR_MATCH_CUTOFF
+            slug, managed.slugs, n=_NEAR_MATCH_LIMIT, cutoff=_NEAR_MATCH_CUTOFF
         )
         if near:
             return (
@@ -467,11 +462,20 @@ class EventStartedE2ETest(BaseE2ETest):
                 "the SDK's copy (docs/standards/cross-repo-contracts.md); pin "
                 "ae_workflow_slug until the SDK catches up."
             )
+        if not managed.complete:
+            return (
+                "AE's workflow list could not be read to its end, so whether "
+                "Local Marketplace created this trigger under another slug is "
+                f"unknown ({len(managed.slugs)} read before it stopped, none close to it)."
+            )
+        if not managed.slugs:
+            return await self._unmarked_near_match_hint(slug)
         return (
-            f"None of the {len(managed)} workflow(s) Local Marketplace manages "
-            "on this tenant is close to it, so either the app is not installed, "
-            "or its install did not reconcile triggers (the entrypoint must be "
-            "listed in atlan.yaml and its manifest must carry triggers.events)."
+            f"None of the {len(managed.slugs)} workflow(s) Local Marketplace "
+            "manages on this tenant is close to it, so either the app is not "
+            "installed, or its install did not reconcile triggers (the "
+            "entrypoint must be listed in atlan.yaml and its manifest must "
+            "carry triggers.events)."
         )
 
     async def _unmarked_near_match_hint(self, slug: str) -> str:
@@ -489,11 +493,9 @@ class EventStartedE2ETest(BaseE2ETest):
             "no triggers on this tenant. Whether the app is installed cannot be "
             "told from that."
         )
-        every = await self._ae.list_workflow_slugs()
-        if every is None:
-            return f"{marker_missing} AE's full workflow list could not be read to its end."
+        every = await self._ae.scan_workflow_slugs()
         near = difflib.get_close_matches(
-            slug, every, n=_NEAR_MATCH_LIMIT, cutoff=_NEAR_MATCH_CUTOFF
+            slug, every.slugs, n=_NEAR_MATCH_LIMIT, cutoff=_NEAR_MATCH_CUTOFF
         )
         if near:
             return (
@@ -501,8 +503,13 @@ class EventStartedE2ETest(BaseE2ETest):
                 f"{', '.join(repr(n) for n in near)}. If one is this "
                 "entrypoint's, pin ae_workflow_slug until the SDK catches up."
             )
+        if not every.complete:
+            return (
+                f"{marker_missing} AE's full workflow list could not be read to "
+                f"its end ({len(every.slugs)} read before it stopped, none close to it)."
+            )
         return (
-            f"{marker_missing} None of the {len(every)} workflow(s) on the "
+            f"{marker_missing} None of the {len(every.slugs)} workflow(s) on the "
             "tenant is close to it either."
         )
 
