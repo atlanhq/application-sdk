@@ -68,15 +68,39 @@ def _load_documents(path: Path) -> list[Any] | None:
         return None
 
 
+def _shape_error(doc: dict[str, Any]) -> str | None:
+    """Why a named Component document cannot be used, or ``None`` when it can.
+
+    Every consumer reads ``spec``, ``spec.metadata`` and ``auth`` with
+    ``.get``, so each one present must be the shape Dapr's schema gives it.
+    Absent (or null) ``spec.metadata`` and ``auth`` are fine; a ``spec`` that
+    is present must be a mapping.
+    """
+    if "spec" in doc and not isinstance(doc["spec"], dict):
+        return "spec is not a mapping"
+    items = (doc.get("spec") or {}).get("metadata")
+    if items is not None and not (
+        isinstance(items, list) and all(isinstance(item, dict) for item in items)
+    ):
+        return "spec.metadata is not a list of mappings"
+    auth = doc.get("auth")
+    if auth is not None and not isinstance(auth, dict):
+        return "auth is not a mapping"
+    return None
+
+
 def iter_components(components_dir: Path | str) -> Iterator[dict[str, Any]]:
-    """Yield every Dapr ``Component`` document in *components_dir*.
+    """Yield every usable Dapr ``Component`` document in *components_dir*.
 
     Files are read in name order and documents in file order. A document is
-    yielded only when it is a mapping with ``kind: Component`` and a mapping
-    ``metadata`` holding a non-empty string ``name``; anything else (a
+    considered only when it is a mapping with ``kind: Component`` and a
+    mapping ``metadata`` holding a non-empty string ``name``; anything else (a
     ``Configuration``, an empty document, a half-rendered template) is
-    skipped silently, as it names no component. A file that does not parse
-    is skipped with a warning. A missing directory yields nothing.
+    skipped silently, as it names no component. A named component whose
+    ``spec``, ``spec.metadata`` or ``auth`` has the wrong shape is skipped
+    with a warning, so a consumer never meets a value it cannot ``.get``
+    from. A file that does not parse is skipped with a warning. A missing
+    directory yields nothing.
     """
     for path in _component_files(Path(components_dir)):
         documents = _load_documents(path)
@@ -89,8 +113,18 @@ def iter_components(components_dir: Path | str) -> Iterator[dict[str, Any]]:
             if not isinstance(metadata, dict):
                 continue
             name = metadata.get("name")
-            if isinstance(name, str) and name:
-                yield doc
+            if not (isinstance(name, str) and name):
+                continue
+            problem = _shape_error(doc)
+            if problem is not None:
+                _log().warning(
+                    "Skipping Dapr component %s in %s: %s; the SDK treats it as absent",
+                    name,
+                    path,
+                    problem,
+                )
+                continue
+            yield doc
 
 
 def find_component(name: str, components_dir: Path | str) -> dict[str, Any] | None:

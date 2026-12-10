@@ -15,6 +15,7 @@ import pytest
 import yaml
 
 from application_sdk.storage.binding import (
+    BindingSecretRefs,
     _coerce_bool,
     _create_store_from_binding_optional_with_put_attrs,
     _find_broken_metadata_fields,
@@ -24,6 +25,7 @@ from application_sdk.storage.binding import (
     create_store_from_binding,
     create_store_from_binding_optional,
     is_binding_configured,
+    read_binding_secret_refs,
 )
 from application_sdk.storage.errors import (
     StorageBindingBrokenError,
@@ -564,6 +566,51 @@ class TestFindComponentReadsWhatDaprReads:
             yaml.safe_dump(_component_doc("objectstore", "bindings.localstorage"))
         )
         assert is_binding_configured("objectstore", components_dir=tmp_path)
+
+    @pytest.mark.parametrize(
+        ("field", "value"),
+        [
+            ("spec", "bindings.aws.s3"),
+            ("spec", None),
+            ("spec.metadata", "bucket=b"),
+            ("spec.metadata", ["bucket"]),
+            ("auth", "secretstore"),
+        ],
+        ids=[
+            "scalar-spec",
+            "null-spec",
+            "scalar-metadata",
+            "metadata-of-scalars",
+            "scalar-auth",
+        ],
+    )
+    def test_misshapen_component_is_skipped_with_a_warning(
+        self, tmp_path: Path, field: str, value: object
+    ):
+        """Every consumer ``.get``s these fields; a wrong shape must not crash them."""
+        doc = _component_doc("objectstore")
+        if field == "spec.metadata":
+            doc["spec"]["metadata"] = value
+        else:
+            doc[field] = value
+        (tmp_path / "objectstore.yml").write_text(yaml.safe_dump(doc))
+        with patch("application_sdk.infrastructure._components._log") as log:
+            assert _find_component("objectstore", tmp_path) is None
+            assert not is_binding_configured("objectstore", components_dir=tmp_path)
+            assert (
+                read_binding_secret_refs("objectstore", components_dir=tmp_path)
+                == BindingSecretRefs()
+            )
+        warning = log.return_value.warning
+        assert warning.called
+        assert warning.call_args.args[1] == "objectstore"
+
+    def test_component_without_metadata_or_auth_is_still_found(self, tmp_path: Path):
+        """Absent optional sections are not a wrong shape."""
+        doc = _component_doc("objectstore")
+        del doc["spec"]["metadata"]
+        (tmp_path / "objectstore.yaml").write_text(yaml.safe_dump(doc))
+        assert _find_component("objectstore", tmp_path) is not None
 
     def test_missing_directory_finds_nothing(self, tmp_path: Path):
         assert _find_component("objectstore", tmp_path / "absent") is None
