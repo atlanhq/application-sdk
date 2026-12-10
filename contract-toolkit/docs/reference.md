@@ -1951,6 +1951,14 @@ They default to the current generated shape and should only be changed when
 matching an existing hand-authored configmap or intentionally rendering static
 UI that should not become a runtime input.
 
+A widget with `includeInInput = true` becomes an `_input.py` attribute named
+after its `inputs` key, with dashes turned into underscores and leading
+underscores dropped. That name must be a valid `FieldName` (start with a
+letter, then lowercase letters, digits and underscores, and not a Python
+keyword): evaluation fails naming a key such as `class` or `2fa`. Its
+`helpText` becomes the attribute's docstring, escaped so it reads back as
+written (backslashes and a trailing `"` included).
+
 ### Field Lifecycle — `lifecycle` and `lifecycleMessage`
 
 Every `UIElement` carries two lifecycle properties that control backwards-compatible
