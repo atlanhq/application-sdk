@@ -23,6 +23,7 @@ import concurrent.futures
 import contextlib
 import contextvars
 import functools
+import math
 import multiprocessing
 import os
 import re
@@ -73,22 +74,78 @@ P = ParamSpec("P")
 # network rather than use CPU, so a wide fan-out of blocking calls would queue
 # where it ran in parallel before. The floor still halves what a small pod on
 # a big node got.
+#
+# :data:`OFFLOAD_BLOCKING_POOL_WIDTH_ENV` replaces the formula with an exact
+# width (FND-6222), so a process serving many apps can size the pool to the
+# per-app cap: width >= cap x the apps that might hang at once. Unset, the
+# formula applies and nothing changes.
 _MAX_BLOCKING_POOL_WIDTH = 32
 _MIN_BLOCKING_POOL_WIDTH = 16
 
+#: Env var setting the exact width of the ``sdk-blocking-`` pool. Unset or
+#: empty means the CPU-derived default. Read once, when the pool is built.
+OFFLOAD_BLOCKING_POOL_WIDTH_ENV = "ATLAN_OFFLOAD_BLOCKING_POOL_WIDTH"
+
 
 def _blocking_pool_width() -> int:
-    """Threads in ``_BLOCKING_EXECUTOR``: ``min(32, max(16, available_cpus() + 4))``."""
+    """Threads in ``_BLOCKING_EXECUTOR``.
+
+    :data:`OFFLOAD_BLOCKING_POOL_WIDTH_ENV` when it is a positive integer, else
+    ``min(32, max(16, available_cpus() + 4))``. An invalid value warns and falls
+    back to the formula rather than raising: the pool is built at import, so
+    raising would make the SDK unimportable over a configuration typo.
+    """
+    configured = env_int(
+        OFFLOAD_BLOCKING_POOL_WIDTH_ENV,
+        None,
+        minimum=1,
+        report=_report_bad_pool_width,
+    )
+    if configured is not None:
+        return configured
     return min(
         _MAX_BLOCKING_POOL_WIDTH,
         max(_MIN_BLOCKING_POOL_WIDTH, available_cpus() + 4),
     )
 
 
-_BLOCKING_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
-    max_workers=_blocking_pool_width(),
-    thread_name_prefix="sdk-blocking-",
-)
+def _report_bad_pool_width(message: str) -> None:
+    logger.warning(
+        "Ignoring env var: %s; the blocking pool uses its CPU-derived width",
+        message,
+    )
+
+
+def _warn_if_pool_narrower_than_cap(width: int) -> None:
+    """Warn when the per-app cap lets one app take every thread in the pool.
+
+    With the cap at or above the width, one app's hung calls can hold every
+    slot before the cap stops them, and every other app's calls queue behind
+    them.
+    """
+    cap = _per_app_cap()
+    if cap is not None and width < cap:
+        logger.warning(
+            "Blocking pool width %d (%s) is below the per-app cap %d (%s): "
+            "one app's hung run_in_thread calls can take the whole pool. "
+            "Set the width to at least the cap times the apps that might hang "
+            "at once.",
+            width,
+            OFFLOAD_BLOCKING_POOL_WIDTH_ENV,
+            cap,
+            OFFLOAD_MAX_THREADS_PER_APP_ENV,
+        )
+
+
+def _build_blocking_executor() -> concurrent.futures.ThreadPoolExecutor:
+    """The ``sdk-blocking-`` pool, sized by :func:`_blocking_pool_width`."""
+    width = _blocking_pool_width()
+    _warn_if_pool_narrower_than_cap(width)
+    return concurrent.futures.ThreadPoolExecutor(
+        max_workers=width,
+        thread_name_prefix="sdk-blocking-",
+    )
+
 
 # The pool ``run_in_thread`` uses instead of _BLOCKING_EXECUTOR in this context.
 # The consolidated API host serves many apps from one process and gives each its
@@ -629,6 +686,12 @@ def _report_bad_cap(message: str) -> None:
     logger.warning("Ignoring env var: %s; offloads are not capped per app", message)
 
 
+# The process-wide pool for run_in_thread (see the comment above
+# ``_blocking_pool_width``). Built here rather than beside its sizing helpers
+# because the startup warning reads the per-app cap, defined just above.
+_BLOCKING_EXECUTOR = _build_blocking_executor()
+
+
 class _OffloadSlot:
     """One ``run_in_thread`` call's claim on its app's share of the pool."""
 
@@ -840,6 +903,7 @@ def _claim_slot(label: str) -> _OffloadSlot:
 async def run_in_thread(
     func: Callable[..., T],
     *args: Any,
+    offload_timeout: float | None = None,
     **kwargs: Any,
 ) -> T:
     """Last-resort escape hatch: run a blocking function in a thread pool.
@@ -921,6 +985,25 @@ async def run_in_thread(
       declared allowance governs; the SDK never adds a vouch that would outlive
       the one you asked for.
 
+    **A deadline for the caller: ``offload_timeout``.** Pass
+    ``offload_timeout=seconds`` to stop waiting after that long. When it expires,
+    the call is treated exactly as if its awaiting task had been cancelled —
+    its :class:`CancelHandle` is requested (a registered driver cancel fires
+    and :func:`is_cancelled` turns ``True`` inside the thread), a call still
+    queued is cancelled and never starts, and a call already running is
+    counted *stranded* — and then :class:`TimeoutError` is raised. A
+    :class:`TimeoutError` that ``func`` raises itself (``socket.timeout`` is
+    one) propagates unchanged. ``None``, the default, waits as long as the
+    call runs. ``offload_timeout`` is the one keyword this function keeps for
+    itself; every other keyword reaches ``func``, so a driver's own
+    ``timeout=`` is never taken from it.
+
+    **A deadline frees the caller, not the thread.** Python cannot stop a
+    running thread, so a timed-out call keeps its blocking-pool slot, and its
+    app's count against ``ATLAN_OFFLOAD_MAX_THREADS_PER_APP``, until the
+    call returns on its own. ``offload_timeout`` is a bound on how long *you*
+    wait; it never replaces the driver-level timeout below.
+
     **CRITICAL: your blocking code MUST have its own timeout.**
     Python threads cannot be forcibly killed. If the wrapped call hangs
     forever, the thread runs forever — this orphans state and consumes
@@ -931,9 +1014,10 @@ async def run_in_thread(
     another thread, bind a :class:`CancelHandle` to ``func``
     (``run_in_thread(handle.bind(func), ...)``) and register the driver's
     cancel on it from inside ``func``; the handle is fired when the awaiting
-    task is cancelled, and ``CancelledError`` is re-raised as usual. The handle
-    travels on the callable, never in ``**kwargs``, so every keyword argument
-    still reaches ``func`` — no name is reserved.
+    task is cancelled or its ``offload_timeout`` expires, and ``CancelledError``
+    (or ``TimeoutError``) is raised as usual. The handle travels on the
+    callable, never in ``**kwargs``, so every keyword argument other than
+    ``offload_timeout`` still reaches ``func``.
 
     **Every call has a handle.** Without ``bind``, a fresh one is created, and
     code anywhere inside the call reaches it with :func:`current_cancel_handle`
@@ -948,15 +1032,67 @@ async def run_in_thread(
         func: Blocking function to run. MUST have internal timeout handling.
             A :meth:`CancelHandle.bind` result is cancelled at the driver too.
         *args: Positional arguments for ``func``.
+        offload_timeout: Seconds to wait for the call before giving up on it, or
+            ``None`` (the default) to wait as long as it runs. Bounds the
+            caller's wait only; the thread runs on until ``func`` returns.
         **kwargs: Keyword arguments for ``func``, all passed through.
 
     Returns:
         Result of ``func(*args, **kwargs)``.
 
+    Raises:
+        TimeoutError: ``offload_timeout`` elapsed before the call returned. The
+            call is cancelled if still queued, otherwise counted stranded.
+
     See Also:
         - ``docs/adr/0010-async-first-blocking-code.md`` — full rationale.
         - ``self.context.storage`` / ``self.context.state`` — already async.
     """
+    if offload_timeout is not None:
+        if not math.isfinite(offload_timeout):
+            # NaN compares false with everything, so it would pass the spent-
+            # budget check below and reach `asyncio.wait`, which may raise on
+            # it after the thread has started. `inf` means "no deadline",
+            # which is spelled `None`. Refused before anything is submitted.
+            raise InvalidInputValueError(
+                message=(
+                    f"offload_timeout must be a finite number of seconds or None, "
+                    f"got {offload_timeout!r}"
+                ),
+                field="offload_timeout",
+                constraint="finite seconds, or None for no deadline",
+                value_summary=repr(offload_timeout),
+            )
+        if offload_timeout <= 0:
+            # The caller's budget is already spent: starting the call would only
+            # strand a thread the caller will never wait for.
+            raise TimeoutError(
+                f"run_in_thread was given offload_timeout={offload_timeout}s for "
+                f"{_offloaded_callable_name(func)}; the call was not started"
+            )
+    return await _offload(func, args, kwargs, offload_timeout)
+
+
+async def _run_in_thread_passthrough(
+    func: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
+) -> T:
+    """Run *func* exactly like :func:`run_in_thread`, but with no deadline keyword.
+
+    For the ``App`` / ``TaskContext`` wrappers, whose ParamSpec signatures
+    promise that every keyword reaches ``func``: through them,
+    ``offload_timeout=`` is the callable's own argument, as it was before
+    :func:`run_in_thread` gained the keyword, and as F011 assumes.
+    """
+    return await _offload(func, args, kwargs, None)
+
+
+async def _offload(
+    func: Callable[..., T],
+    args: tuple[object, ...],
+    kwargs: dict[str, object],
+    offload_timeout: float | None,
+) -> T:
+    """The body of :func:`run_in_thread`; *offload_timeout* is already validated."""
     ctx = contextvars.copy_context()
     # Every call gets a handle, bound or fresh, and the thread can reach it
     # through `current_cancel_handle()` / `is_cancelled()`. Set in the copy, so
@@ -1004,6 +1140,10 @@ async def run_in_thread(
             raise
         # Released when the *thread* is done — see the containment notes above.
         future.add_done_callback(lambda _done: _on_offload_done(slot))
+        if offload_timeout is not None:
+            return await _wait_with_deadline(
+                future, loop, offload_timeout, cancel_handle, slot
+            )
         try:
             return await asyncio.wrap_future(future, loop=loop)
         except asyncio.CancelledError:
@@ -1012,6 +1152,45 @@ async def run_in_thread(
             cancel_handle.request()
             _abandon(slot, future)
             raise
+
+
+async def _wait_with_deadline(
+    future: "concurrent.futures.Future[T]",
+    loop: asyncio.AbstractEventLoop,
+    offload_timeout: float,
+    cancel_handle: CancelHandle,
+    slot: _OffloadSlot,
+) -> T:
+    """Await *future* for at most *offload_timeout* seconds (FND-4109).
+
+    Not ``asyncio.wait_for`` / ``asyncio.timeout``: both report expiry as a
+    ``TimeoutError``, which a blocking call raises too (``socket.timeout``), so
+    a caller could not tell the SDK's deadline from the driver's own. Waiting
+    with ``asyncio.wait`` keeps the two apart: only a future that is not done
+    when the wait returns is the deadline. Expiry then takes the same path as
+    a cancelled caller, so a timed-out call is cancelled if queued and counted
+    stranded if running, exactly as FND-2973 counts any other abandoned call.
+    """
+    wrapped = asyncio.wrap_future(future, loop=loop)
+    try:
+        done, _ = await asyncio.wait({wrapped}, timeout=offload_timeout)
+    except BaseException:
+        # Cancellation, or anything else that stops this wait before the call
+        # returns: the caller is gone either way, so abandon the call.
+        cancel_handle.request()
+        _abandon(slot, future)
+        _consume_abandoned(wrapped)
+        raise
+    if done:
+        return wrapped.result()
+    cancel_handle.request()
+    _abandon(slot, future)
+    _consume_abandoned(wrapped)
+    raise TimeoutError(
+        f"run_in_thread gave up waiting for {slot.label} after {offload_timeout}s; "
+        "the thread runs on until the call returns, so give it a driver-level "
+        "timeout"
+    )
 
 
 #: The open :func:`tracking_offloads` scopes, innermost last. A tuple rather

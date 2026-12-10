@@ -18,7 +18,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | Subpackage | Purpose | Exports |
 |---|---|---|
 | `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 75 |
-| `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 60 |
+| `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 61 |
 | `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 250 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
@@ -36,9 +36,9 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.preflight` | _(no description)_ | 78 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
-| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
+| `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 149 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
-| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 524 |
+| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 532 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
 | `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 96 |
@@ -649,7 +649,14 @@ Connection clients (SQL, Redis, Azure) and ClientInterface ABC
 
 - **Import:** `from application_sdk.clients.azure.azure_errors import AzureClientAuthError`
 - **Signature:** `class AzureClientAuthError(*, ...)`
-- **Summary:** Azure client authentication or connection failed.
+- **Summary:** Azure rejected the client's credentials, or the client is closed.
+- **Defined in:** `application_sdk/clients/azure/azure_errors.py`
+
+#### `AzureClientUnreachableError`
+
+- **Import:** `from application_sdk.clients.azure.azure_errors import AzureClientUnreachableError`
+- **Signature:** `class AzureClientUnreachableError(*, ...)`
+- **Summary:** The Azure client could not reach Azure; retryable, not an auth failure.
 - **Defined in:** `application_sdk/clients/azure/azure_errors.py`
 
 #### `AzureCredentialError`
@@ -6514,7 +6521,7 @@ Task/workflow execution — retry, heartbeat, sandbox, AppWorker, Temporal clien
 #### `run_in_thread`
 
 - **Import:** `from application_sdk.execution.heartbeat import run_in_thread`
-- **Signature:** `run_in_thread(func: Callable[..., T], *args: Any, **kwargs: Any)`
+- **Signature:** `run_in_thread(func: Callable[..., T], *args: Any, offload_timeout: float | None = None, **kwargs: Any)`
 - **Summary:** Last-resort escape hatch: run a blocking function in a thread pool.
 - **Defined in:** `application_sdk/_runtime/offload.py`
 
@@ -7687,7 +7694,7 @@ Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, Capaci
 
 - **Import:** `from application_sdk.infrastructure import SecretStoreAccessDeniedError`
 - **Also importable from:** `application_sdk.infrastructure.secrets`
-- **Signature:** `class SecretStoreAccessDeniedError`
+- **Signature:** `class SecretStoreAccessDeniedError(message: str, ...)`
 - **Summary:** The secret store answered with a permission denial for this identity
 - **Defined in:** `application_sdk/infrastructure/secrets.py`
 
@@ -10513,6 +10520,14 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Summary:** No object store is available — must pass store= or configure infrastructure.
 - **Defined in:** `application_sdk/storage/errors.py`
 
+#### `ObjectStorePreflightConfigError`
+
+- **Import:** `from application_sdk.storage import ObjectStorePreflightConfigError`
+- **Also importable from:** `application_sdk.storage.errors`
+- **Signature:** `class ObjectStorePreflightConfigError(message: str, ...)`
+- **Summary:** The SDR boot-time access preflight failed for a configuration reason.
+- **Defined in:** `application_sdk/storage/errors.py`
+
 #### `ObjectStorePreflightError`
 
 - **Import:** `from application_sdk.storage import ObjectStorePreflightError`
@@ -12598,12 +12613,45 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Summary:** The scenario's starting state could not be read, so nothing was dispatched.
 - **Defined in:** `application_sdk/testing/harness/_errors.py`
 
+#### `PreflightFault`
+
+- **Import:** `from application_sdk.testing.preflight import PreflightFault`
+- **Also importable from:** `application_sdk.testing.preflight_harness`
+- **Signature:** `class PreflightFault`
+- **Summary:** One fault a scenario injects. ``NONE`` is the healthy run.
+- **Defined in:** `application_sdk/testing/preflight_harness.py`
+
 #### `PreflightOutcomeCapture`
 
 - **Import:** `from application_sdk.testing import PreflightOutcomeCapture`
+- **Also importable from:** `application_sdk.testing.preflight`
 - **Signature:** `class PreflightOutcomeCapture()`
 - **Summary:** The outcome rows a test captured, with the level each arrived at.
-- **Defined in:** `application_sdk/testing/preflight.py`
+- **Defined in:** `application_sdk/testing/_preflight_capture.py`
+
+#### `PreflightScenarioReport`
+
+- **Import:** `from application_sdk.testing.preflight import PreflightScenarioReport`
+- **Also importable from:** `application_sdk.testing.preflight_harness`
+- **Signature:** `class PreflightScenarioReport(results: tuple[PreflightScenarioResult, ...])`
+- **Summary:** Every cell :func:`run_preflight_scenarios` ran.
+- **Defined in:** `application_sdk/testing/preflight_harness.py`
+
+#### `PreflightScenarioResult`
+
+- **Import:** `from application_sdk.testing.preflight import PreflightScenarioResult`
+- **Also importable from:** `application_sdk.testing.preflight_harness`
+- **Signature:** `class PreflightScenarioResult(fault: PreflightFault, ...)`
+- **Summary:** What one fault did on one surface, and what was wrong with it.
+- **Defined in:** `application_sdk/testing/preflight_harness.py`
+
+#### `PreflightSurface`
+
+- **Import:** `from application_sdk.testing.preflight import PreflightSurface`
+- **Also importable from:** `application_sdk.testing.preflight_harness`
+- **Signature:** `class PreflightSurface`
+- **Summary:** Where a scenario runs the app's preflight.
+- **Defined in:** `application_sdk/testing/preflight_harness.py`
 
 #### `Present`
 
@@ -13624,6 +13672,7 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 #### `capture_preflight_outcomes`
 
 - **Import:** `from application_sdk.testing import capture_preflight_outcomes`
+- **Also importable from:** `application_sdk.testing.preflight`
 - **Signature:** `capture_preflight_outcomes(monkeypatch: pytest.MonkeyPatch)`
 - **Summary:** Capture the gate's outcome rows from the real log sink and yield them.
 - **Defined in:** `application_sdk/testing/preflight.py`
@@ -13841,6 +13890,7 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 #### `first_outcome_or_none`
 
 - **Import:** `from application_sdk.testing import first_outcome_or_none`
+- **Also importable from:** `application_sdk.testing.preflight`
 - **Signature:** `first_outcome_or_none(mock_logger: MagicMock)`
 - **Summary:** The first outcome row, or ``None`` — for paths asserting no row was emitted.
 - **Defined in:** `application_sdk/testing/preflight.py`
@@ -14175,13 +14225,22 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 #### `outcome_level`
 
 - **Import:** `from application_sdk.testing import outcome_level`
+- **Also importable from:** `application_sdk.testing.preflight`
 - **Signature:** `outcome_level(mock_logger: MagicMock)`
 - **Summary:** The level the latest outcome row was emitted at, or ``None`` if no row was.
 - **Defined in:** `application_sdk/testing/preflight.py`
 
+#### `outcome_row_capture`
+
+- **Import:** `from application_sdk.testing.preflight import outcome_row_capture`
+- **Signature:** `outcome_row_capture(*, scoped: bool = False)`
+- **Summary:** The sink behind :func:`capture_preflight_outcomes`, as a context manager.
+- **Defined in:** `application_sdk/testing/_preflight_capture.py`
+
 #### `outcome_rows`
 
 - **Import:** `from application_sdk.testing import outcome_rows`
+- **Also importable from:** `application_sdk.testing.preflight`
 - **Signature:** `outcome_rows(mock_logger: MagicMock)`
 - **Summary:** Every outcome row a ``MagicMock`` gate logger was called with, oldest first.
 - **Defined in:** `application_sdk/testing/preflight.py`
@@ -14304,6 +14363,14 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Summary:** Run every check and grade what they observed.
 - **Defined in:** `application_sdk/testing/harness/preconditions.py`
 
+#### `run_preflight_scenarios`
+
+- **Import:** `from application_sdk.testing.preflight import run_preflight_scenarios`
+- **Also importable from:** `application_sdk.testing.preflight_harness`
+- **Signature:** `run_preflight_scenarios(handler: Handler | None, *, ...)`
+- **Summary:** Run each fault on each surface against *handler* and judge the result.
+- **Defined in:** `application_sdk/testing/preflight_harness.py`
+
 #### `run_sync`
 
 - **Import:** `from application_sdk.testing.harness import run_sync`
@@ -14378,6 +14445,7 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 #### `single_outcome`
 
 - **Import:** `from application_sdk.testing import single_outcome`
+- **Also importable from:** `application_sdk.testing.preflight`
 - **Signature:** `single_outcome(mock_logger: MagicMock)`
 - **Summary:** The single outcome row from a ``MagicMock`` gate logger, asserting exactly one.
 - **Defined in:** `application_sdk/testing/preflight.py`
@@ -15116,6 +15184,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/testing/harness/expectations.py`
 
+#### `DEFAULT_TOLERANCE_SECONDS`
+
+- **Import:** `from application_sdk.testing.preflight_harness import DEFAULT_TOLERANCE_SECONDS`
+- **Signature:** `DEFAULT_TOLERANCE_SECONDS`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/testing/preflight_harness.py`
+
 #### `DEFAULT_TYPE_NAMES`
 
 - **Import:** `from application_sdk.testing.harness.atlas import DEFAULT_TYPE_NAMES`
@@ -15170,6 +15245,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Summary:** Everything :func:`_coerce` accepts from a handler or authorizer.
 - **Defined in:** `application_sdk/testing/fake_source.py`
 
+#### `HARNESS_SECRET_KEY`
+
+- **Import:** `from application_sdk.testing.preflight_harness import HARNESS_SECRET_KEY`
+- **Signature:** `HARNESS_SECRET_KEY`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/testing/preflight_harness.py`
+
 #### `LineageEdgeRead`
 
 - **Import:** `from application_sdk.testing.harness.expectations import LineageEdgeRead`
@@ -15196,9 +15278,10 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 #### `OUTCOME_LEVELS`
 
 - **Import:** `from application_sdk.testing import OUTCOME_LEVELS`
+- **Also importable from:** `application_sdk.testing.preflight`
 - **Signature:** `OUTCOME_LEVELS: tuple[str, ...]`
 - **Summary:** _(no docstring)_
-- **Defined in:** `application_sdk/testing/preflight.py`
+- **Defined in:** `application_sdk/testing/_preflight_capture.py`
 
 #### `PLACEHOLDER`
 

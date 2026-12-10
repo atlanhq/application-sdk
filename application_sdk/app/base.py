@@ -1646,6 +1646,13 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
             async with self.holding_progress("full table scan", timeout=7200):
                 rows = await self.run_in_thread(cursor.execute, sql)
 
+        Every keyword reaches ``func``, so this method takes no deadline of its
+        own. To stop waiting after a deadline, call the module-level
+        :func:`~application_sdk.execution.heartbeat.run_in_thread` with
+        ``offload_timeout=``: on expiry it fires the call's cancel handle, counts
+        the call stranded, and raises ``TimeoutError``. A deadline frees the
+        caller, not the thread, so ``func`` still needs a driver-level timeout.
+
         Args:
             func: Blocking function to run. Bind a
                 :class:`~application_sdk.execution.heartbeat.CancelHandle` to it

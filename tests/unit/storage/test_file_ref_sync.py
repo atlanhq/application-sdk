@@ -17,7 +17,7 @@ import pytest
 from pydantic import BaseModel, ConfigDict, Field
 
 from application_sdk.contracts.base import Input, Output
-from application_sdk.contracts.types import FileReference, Lazy
+from application_sdk.contracts.types import FileReference, Lazy, MaxItems
 from application_sdk.storage.errors import StorageError, UnsafeUploadPathError
 from application_sdk.storage.factory import create_memory_store
 from application_sdk.storage.file_ref_sync import (
@@ -558,6 +558,137 @@ class TestLazyMaterialization:
         # Lazy field is untouched — still durable, no local_path.
         assert result.lazy.is_durable is True
         assert result.lazy.local_path is None
+
+
+class _LazyInner(BaseModel):
+    ref: FileReference = Field(default_factory=FileReference)
+
+
+class _LazyContainersInput(Input, allow_unbounded_fields=True):
+    eager: FileReference = Field(default_factory=FileReference)
+    many: Annotated[list[FileReference], Lazy(), MaxItems(5)] = Field(
+        default_factory=list
+    )
+    by_table: Annotated[dict[str, FileReference], Lazy(), MaxItems(5)] = Field(
+        default_factory=dict
+    )
+    nested: Annotated[_LazyInner | None, Lazy()] = None
+
+
+class TestLazyOnContainers:
+    """FND-6195: ``Lazy`` skips the whole field, whatever its shape.
+
+    Before, only a field whose value was itself a ``FileReference`` was
+    skipped, so a ``Lazy`` list or dict of refs was downloaded in full.
+    """
+
+    @staticmethod
+    async def _durable_paths(tmp_path: Path, n: int) -> tuple[object, list[str]]:
+        store = create_memory_store()
+        paths: list[str] = []
+        for i in range(n):
+            local = _make_local_file(tmp_path, f"lazy container {i}".encode())
+            try:
+                persisted = await persist_file_refs(
+                    store,
+                    _TaskOutput(ref=FileReference(local_path=local, is_durable=False)),
+                )
+            finally:
+                os.unlink(local)
+            assert persisted.ref.storage_path is not None
+            paths.append(persisted.ref.storage_path)
+        return store, paths
+
+    @staticmethod
+    def _durable(storage_path: str) -> FileReference:
+        return FileReference(is_durable=True, storage_path=storage_path)
+
+    async def test_lazy_list_dict_and_model_fields_are_not_downloaded(
+        self, tmp_path: Path
+    ) -> None:
+        store, paths = await self._durable_paths(tmp_path, 4)
+        inp = _LazyContainersInput(
+            eager=self._durable(paths[0]),
+            many=[self._durable(paths[1]), self._durable(paths[2])],
+            by_table={"t1": self._durable(paths[2]), "t2": self._durable(paths[3])},
+            nested=_LazyInner(ref=self._durable(paths[3])),
+        )
+
+        result = await materialize_file_refs(store, inp)
+
+        # The eager sibling is still downloaded.
+        assert result.eager.local_path is not None
+        assert open(result.eager.local_path, "rb").read() == b"lazy container 0"
+        # Every ref under a Lazy field is left as the durable ref it was.
+        lazy_refs = [
+            *result.many,
+            *result.by_table.values(),
+            *([result.nested.ref] if result.nested else []),
+        ]
+        assert len(lazy_refs) == 5
+        for ref in lazy_refs:
+            assert ref.is_durable is True
+            assert ref.local_path is None
+        assert result.many == inp.many
+        assert result.by_table == inp.by_table
+        assert result.nested is inp.nested
+
+    async def test_only_lazy_containers_skips_every_download(
+        self, tmp_path: Path
+    ) -> None:
+        store, paths = await self._durable_paths(tmp_path, 2)
+        inp = _LazyContainersInput(
+            many=[self._durable(paths[0])],
+            by_table={"t": self._durable(paths[1])},
+        )
+
+        result = await materialize_file_refs(store, inp)
+
+        # Nothing to materialise: the input comes back as itself.
+        assert result is inp
+
+    async def test_lazy_container_ref_shared_with_eager_field_stays_durable(
+        self, tmp_path: Path
+    ) -> None:
+        """An eager download of the same key does not leak into a Lazy list."""
+        store, paths = await self._durable_paths(tmp_path, 1)
+        inp = _LazyContainersInput(
+            eager=self._durable(paths[0]),
+            many=[self._durable(paths[0])],
+        )
+
+        result = await materialize_file_refs(store, inp)
+
+        assert result.eager.local_path is not None
+        assert result.many[0].local_path is None
+        assert result.many[0].is_durable is True
+
+    async def test_each_skipped_ref_is_logged_once(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """The scatter pass reuses the filter but does not log the skips again."""
+        from application_sdk.storage import file_ref_sync
+
+        events: list[tuple[str, object]] = []
+        real_debug = file_ref_sync.logger.debug
+
+        def _record(msg: str, *args: object, **kwargs: object) -> None:
+            events.append((msg, kwargs.get("storage_path")))
+            real_debug(msg, *args, **kwargs)
+
+        monkeypatch.setattr(file_ref_sync.logger, "debug", _record)
+        store, paths = await self._durable_paths(tmp_path, 3)
+        inp = _LazyContainersInput(
+            # An eager ref that needs a download, so the scatter pass runs.
+            eager=self._durable(paths[0]),
+            many=[self._durable(paths[1]), self._durable(paths[2])],
+        )
+
+        result = await materialize_file_refs(store, inp)
+
+        assert result.eager.local_path is not None
+        skipped = [p for msg, p in events if msg == "file_ref.materialize.lazy_skipped"]
+        assert sorted(skipped) == sorted(paths[1:])
 
 
 class TestPersistRefusesSensitivePaths:

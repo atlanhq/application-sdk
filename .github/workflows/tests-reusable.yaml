@@ -118,6 +118,7 @@ on:
           the calling repo, ghcr.io/<github.repository>, so it cannot disagree
           with the repo the install step publishes for. A value that differs from
           the repo name draws a warning. Still accepted so existing callers parse.
+          Will be removed in v3.76.0 (FND-6156).
       test-paths:
         required: false
         type: string
@@ -256,7 +257,7 @@ on:
         required: false
         type: string
         default: ""
-        description: "Deprecated, ignored (FND-5743): nothing has read it since 2026-07-14; the e2e job always uses agent-name ci-<run_id>. Still declared so a caller that passes it keeps validating (a reusable rejects an undeclared input at startup). The bootstrap template no longer forwards it."
+        description: "Deprecated, ignored (FND-5743): nothing has read it since 2026-07-14; the e2e job always uses agent-name ci-<run_id>. Still declared so a caller that passes it keeps validating (a reusable rejects an undeclared input at startup). The bootstrap template no longer forwards it. Will be removed in v3.72.0 (FND-6156)."
       distinct-id:
         required: false
         type: string
@@ -564,7 +565,8 @@ on:
           external daprd + Temporal steps even when the installed SDK reports
           embedded-runtime support.  Set only while the connector's main.py
           still expects external daprd at :3500 / Temporal at :7233; the
-          embedded runtime is the preferred end state.
+          embedded runtime is the preferred end state.  The action installs a
+          pinned, checksum-verified Temporal CLI release on this path.
       health-check-timeout-seconds:
         required: false
         type: string

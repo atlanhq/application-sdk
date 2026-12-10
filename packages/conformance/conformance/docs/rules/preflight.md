@@ -413,12 +413,15 @@ activities.
 - **Interacts with:** Applied together with P031. P031 moves asyncio.to_thread / run_in_executor(None, ...)
   onto the SDK's run_in_thread; on a preflight path that is the module-level
   application_sdk.execution.heartbeat.run_in_thread, because Handler has no
-  run_in_thread and App.run_in_thread raises outside a @task. run_in_thread carries no
-  deadline of its own, so the swapped call is still an executor wait in F011's view. On
-  a preflight path, add the deadline when moving: wrap the run_in_thread await in
-  asyncio.wait_for(..., timeout=...) or async with asyncio.timeout(...) sized from the
-  remaining preflight budget. Swapping without the deadline leaves F011 firing on the
-  new line.
+  run_in_thread and App.run_in_thread raises outside a @task. On a preflight path, give
+  the moved call its deadline in the same edit: run_in_thread(fn, arg,
+  offload_timeout=...) sized from the remaining preflight budget, which F011 recognises.
+  Only the module-level function takes offload_timeout; the App and task-context
+  wrappers pass every keyword to fn. On an SDK without offload_timeout, wrap the await
+  in asyncio.wait_for(..., timeout=...) or async with asyncio.timeout(...) instead.
+  Either deadline frees the caller, not the thread, so fn still needs a driver-level
+  connect, socket or statement timeout. Swapping without a deadline leaves F011 firing
+  on the new line.
 
 Keep source probes awaitable and bounded across every connection phase.
 
@@ -533,7 +536,7 @@ guide](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance
 
 **Tier:** `warn` · **Scope:** `app` · **Category:** `preflight-gate` · **Autofixable:** — · **Since:** 0.27.0
 
-> Define every required real-handler preflight scenario for each entrypoint.
+> Define every required preflight scenario for each distinct entrypoint input contract.
 
 **Rationale:** Customer impact: Static shape checks cannot prove verdict semantics, probe coverage,
 recovery, or resource lifetime, so each scenario must exist as a test the test gate
@@ -541,28 +544,42 @@ runs. A missing scenario is a behaviour nothing verifies.
 
 ### What correct looks like
 
-- **Compliant example:** atlan-openapi-app tests/unit/test_preflight_conformance.py — each required scenario
-  (healthy, mandatory_failure, recoverable_transient, hung_probe, cancellation_cleanup
-  and the rest) is a test that drives the real `OpenAPIConnectorHandler.preflight_check`
-  and is registered with `@pytest.mark.preflight_conformance(rule="F016",
-  scenario=...)`. The marker, not the file's presence, is what counts as a defined
-  scenario. atlan-metabase-app registers the same matrix once per `@entrypoint` through
-  a module-level `entrypoint_matrix(scenario)` parametrize helper.
+- **Compliant example:** atlan-openapi-app tests/unit/test_preflight_conformance.py — each app-owned scenario
+  (healthy, mandatory_failure, recoverable_transient and the rest) is a test that drives
+  the real `OpenAPIConnectorHandler.preflight_check` and is registered with
+  `@pytest.mark.preflight_conformance(rule="F016", scenario=...)`. The marker, not the
+  file's presence, is what counts as a defined scenario. atlan-metabase-app registers
+  the same matrix once per `@entrypoint` through a module-level
+  `entrypoint_matrix(scenario)` parametrize helper; entrypoints that share one input
+  contract need it only once between them. The SDK-owned hung_probe,
+  cancellation_cleanup and budget_retry inject a probe in place of the handler; an app
+  owes them only below SDK 3.65.0.
 - **Migrate with:** [`docs/preflight-guide.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/docs/preflight-guide.md)
 
-Every scenario in the F016 matrix must be defined, for each `@entrypoint` the app
-declares, as a pytest-collected test under `tests/unit/` (the tier the test gate always
-runs) marked `preflight_conformance(rule="F016", scenario=..., entrypoint=...)` that
-calls `assert_preflight_result` from `conformance.preflight_testing` (and
-`assert_probe_lifetime` for hung_probe, cancellation_cleanup and budget_retry) as a
-statement of the test body or of a top-level loop over a non-empty literal. The reader
-accepts the shapes the reference apps use and reports anything else rather than
-modelling it. A registration on a test that does not run (skip, a true skipif or xfail
-condition, no runnable parametrized case), a declared-unsupported one, a case whose
-entrypoint argument differs from its marker, and one outside the accepted shapes do not
-define the scenario. This rule checks the matrix is defined; whether the tests pass is
-the test gate's measure, and conformance never executes them. WARN while the fleet
-registers its scenarios; promoted to BLOCK once it has.
+Every scenario in the F016 matrix must be defined, once for each distinct input contract
+the app's `@entrypoint` methods take, as a pytest-collected test under `tests/unit/`
+(the tier the test gate always runs) marked `preflight_conformance(rule="F016",
+scenario=..., entrypoint=...)` that calls `assert_preflight_result` from
+`conformance.preflight_testing` (and `assert_probe_lifetime` for hung_probe,
+cancellation_cleanup and budget_retry) as a statement of the test body or of a top-level
+loop over a non-empty literal. The reader accepts the shapes the reference apps use and
+reports anything else rather than modelling it. A registration on a test that does not
+run (skip, a true skipif or xfail condition, no runnable parametrized case), a
+declared-unsupported one, a case whose entrypoint argument differs from its marker, and
+one outside the accepted shapes do not define the scenario. A scenario drives the
+handler with one input contract, so entrypoints whose first parameter resolves to the
+same declaration (through imports, rebindings and string annotations, as the contract
+ledger reads it) share the matrix: a registration for any of them covers all, and a
+missing scenario is reported once, under the first by name. An entrypoint whose contract
+does not resolve owes the matrix on its own; an app with no `@entrypoint` owes it once,
+for `default`. hung_probe, cancellation_cleanup and budget_retry test the SDK's
+preflight runner rather than the app, and the SDK proves them once in its own suite
+through its scenario harness: an app whose `uv.lock` resolves atlan-application-sdk
+3.65.0 or later is not asked for them, and a registration it keeps for one is left
+ungraded. Below that release, or with no lock F016 can read, they stay required. This
+rule checks the matrix is defined; whether the tests pass is the test gate's measure,
+and conformance never executes them. WARN while the fleet registers its scenarios;
+promoted to BLOCK once it has.
 
 [Investigation, remediation and verification
 guide](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/docs/preflight-guide.md#f016).
