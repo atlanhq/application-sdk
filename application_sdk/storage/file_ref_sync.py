@@ -333,8 +333,14 @@ def _is_lazy_field(node: object, name: str) -> bool:
 
 
 def _materialize_descends(node: object, name: str, value: object) -> bool:
-    """The materialise pass's field filter: skip a ``Lazy`` ref field."""
-    return not (isinstance(value, FileReference) and _is_lazy_field(node, name))
+    """The materialise pass's field filter: skip a ``Lazy`` field's whole subtree.
+
+    ``Lazy`` marks the field, not a value shape: a list, dict or nested model
+    of refs under a ``Lazy`` field is left un-materialised just as a bare ref
+    is (FND-6195). Before that, only a field whose value was itself a
+    ``FileReference`` was skipped, so a ``Lazy`` list was downloaded in full.
+    """
+    return not _is_lazy_field(node, name)
 
 
 class _LocalCopy(Enum):
@@ -636,11 +642,12 @@ async def _replace_refs(
             return True
         if _materialize_descends(node, name, value):
             return True
-        # conformance: ignore[L018] storage_path is in _KNOWN_EXTRA_KEYS; _build_extra_dict promotes it to an indexed OTLP attribute — %-style would lose the promotion
-        logger.debug(
-            "file_ref.materialize.lazy_skipped",
-            storage_path=getattr(value, "storage_path", None),
-        )
+        for skipped in _walk_file_refs(value):
+            # conformance: ignore[L018] storage_path is in _KNOWN_EXTRA_KEYS; _build_extra_dict promotes it to an indexed OTLP attribute — %-style would lose the promotion
+            logger.debug(
+                "file_ref.materialize.lazy_skipped",
+                storage_path=skipped.ref.storage_path,
+            )
         return False
 
     for named in _walk_file_refs(data, descend=_descend):
@@ -751,8 +758,13 @@ async def _replace_refs(
         return node
 
     # The same field filter as pass 1, so a lazy field is left as the
-    # original durable ref.
-    return _map_file_refs(data, _scatter, descend=_descend)
+    # original durable ref, but without its logging: pass 1 already logged
+    # each skipped ref once.
+    return _map_file_refs(
+        data,
+        _scatter,
+        descend=_materialize_descends if mode == "materialize" else None,
+    )
 
 
 @overload
