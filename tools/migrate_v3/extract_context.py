@@ -31,7 +31,12 @@ import libcst as cst
 import orjson
 
 from application_sdk.observability.logger_adaptor import get_logger
-from tools.migrate_v3 import HANDLER_BASE_NAMES, SDK_APP_BASE_NAMES, iter_py_files
+from tools.migrate_v3 import (
+    HANDLER_BASE_NAMES,
+    SDK_APP_BASE_NAMES,
+    V2_APP_BASE_NAMES,
+    iter_py_files,
+)
 from tools.migrate_v3.check_migration import _is_test_path
 from tools.migrate_v3.contract_mapping import _CONTRACT_TABLE
 from tools.migrate_v3.fingerprint import fingerprint_connector
@@ -69,6 +74,12 @@ _TEMPORAL_V2_RE = re.compile(
 _COMPLEX_ENTRY_RE = re.compile(
     r"\b(?:start_worker|start_server|setup_server|include_router)\b"
 )
+
+# A v2 application class defined (``class MyApplication(...)``) or
+# instantiated (``BaseApplication(...)``, ``MyApplication(...)``). The entry
+# point lives in the file that does either, so only such a file is tested
+# against _COMPLEX_ENTRY_RE.
+_APPLICATION_REF_RE = re.compile(r"\b\w*Application\s*\(")
 
 
 # ---------------------------------------------------------------------------
@@ -114,6 +125,10 @@ class ConnectorContext:
     total_loc: int
     difficulty: str  # "simple" | "moderate" | "complex"
     difficulty_score: float  # 0.0–1.0
+    # Every connector type detected in the tree, in priority order. A v2 app
+    # with both a metadata and a query workflow has
+    # ``["sql_metadata", "sql_query"]``; ``connector_type`` is only the first.
+    connector_types: list[str] = field(default_factory=list)
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -136,7 +151,11 @@ def _determine_role(bases: list[str]) -> str:
     for base in bases:
         if base in HANDLER_BASE_NAMES or base.endswith("Handler"):
             return "handler"
-        if base in SDK_APP_BASE_NAMES or base.endswith(("Extractor", "App")):
+        if (
+            base in SDK_APP_BASE_NAMES
+            or base in V2_APP_BASE_NAMES
+            or base.endswith(("Extractor", "App", "Application"))
+        ):
             return "app"
         if "Workflow" in base:
             return "workflow"
@@ -327,7 +346,7 @@ def extract_context(root: Path) -> ConnectorContext:
         temporal_v2_count += len(_TEMPORAL_V2_RE.findall(source))
 
         # Complex entry point check
-        if not has_complex_entry_point and "BaseApplication" in source:
+        if not has_complex_entry_point and _APPLICATION_REF_RE.search(source):
             has_complex_entry_point = bool(_COMPLEX_ENTRY_RE.search(source))
 
     difficulty, score = _compute_difficulty(
@@ -346,6 +365,7 @@ def extract_context(root: Path) -> ConnectorContext:
         total_loc=total_loc,
         difficulty=difficulty,
         difficulty_score=score,
+        connector_types=fp.connector_types or [fp.connector_type],
     )
 
 
@@ -355,6 +375,8 @@ def context_summary(ctx: ConnectorContext) -> str:
     lines.append(
         f"Connector Type: {ctx.connector_type} (confidence: {ctx.confidence:.1f})"
     )
+    if len(ctx.connector_types) > 1:
+        lines.append(f"All Connector Types: {', '.join(ctx.connector_types)}")
     if ctx.already_migrated:
         lines.append(
             "NOTE: Already migrated to v3 — verify before re-running codemods."
