@@ -34,6 +34,7 @@ from application_sdk.errors.base import redact_wire_value
 from application_sdk.handler.context import AppIdentity
 from application_sdk.handler.contracts import PreflightCheck, PreflightOutput
 from application_sdk.observability.logger_adaptor import get_logger
+from application_sdk.preflight.outcome import OutcomeRow
 
 if TYPE_CHECKING:
     from application_sdk.execution._temporal.preflight_gate import PreflightGateInput
@@ -298,7 +299,7 @@ def connection_qualified_name(snapshot: dict[str, Any]) -> str | None:
 
 def build_check_result(
     input: PreflightGateInput,
-    result: PreflightOutput,
+    result: PreflightOutput | OutcomeRow,
     *,
     app_id: str = "",
     app_version: str = "",
@@ -311,17 +312,23 @@ def build_check_result(
 
     Args:
         input: The gate's routing envelope, carrying the slug and the snapshot.
-        result: The verdict the handler reached.
+        result: The gate's :class:`~application_sdk.preflight.outcome.OutcomeRow`,
+            whose ``verdict`` is what is stored, so the store and the log row are
+            two views of one object; or the bare verdict.
         app_id: Global Marketplace's id for this app, if the platform stamped one.
         app_version: This app's release, if the platform stamped one.
 
     Returns:
         The row, or ``None`` when *input* names no workflow — rule 1, a documented
-        skip and not a failure.
+        skip and not a failure — or when *result* is a row that carries no verdict.
     """
     slug = _or_none(input.workflow_slug)
     if slug is None:
         return None
+    if isinstance(result, OutcomeRow):
+        if result.verdict is None:
+            return None
+        result = result.verdict
 
     return PreflightCheckResult(
         workflow_slug=slug,
@@ -384,7 +391,7 @@ async def post_check_result(
 
 def persist_check_result(
     input: PreflightGateInput,
-    result: PreflightOutput,
+    result: PreflightOutput | OutcomeRow,
     *,
     app_id: str = "",
     app_version: str = "",
@@ -403,7 +410,7 @@ def persist_check_result(
 
     Args:
         input: The gate's routing envelope.
-        result: The verdict to persist.
+        result: The outcome row whose verdict to persist, or the bare verdict.
         app_id: Global Marketplace's id for this app, if one is stamped.
         app_version: This app's release, if one is stamped.
         endpoint: The store's write route, whole.

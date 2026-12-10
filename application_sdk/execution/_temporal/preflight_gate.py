@@ -169,21 +169,37 @@ with workflow.unsafe.imports_passed_through():
         GATE_DECISION_REASON_KEY,
         GATE_DURATION_KEY,
         GATE_MODE_KEY,
-        GATE_TIER_KEY,
         GATE_TIMEOUT_KEY,
-        WARMUP_DURATION_KEY,
-        WARMUP_OUTCOME_KEY,
-        WARMUP_TRANSITIONS_KEY,
         get_logger,
+    )
+
+    # Written by GateFields (application_sdk/preflight/outcome.py) since
+    # FND-4115; still bound here, where every earlier release served them.
+    from application_sdk.observability.logger_adaptor import (
+        GATE_TIER_KEY as GATE_TIER_KEY,
     )
     from application_sdk.observability.logger_adaptor import (
         PREFLIGHT_SURFACE_KEY as PREFLIGHT_SURFACE_KEY,
+    )
+    from application_sdk.observability.logger_adaptor import (
+        WARMUP_DURATION_KEY as WARMUP_DURATION_KEY,
+    )
+    from application_sdk.observability.logger_adaptor import (
+        WARMUP_OUTCOME_KEY as WARMUP_OUTCOME_KEY,
+    )
+    from application_sdk.observability.logger_adaptor import (
+        WARMUP_TRANSITIONS_KEY as WARMUP_TRANSITIONS_KEY,
     )
     from application_sdk.observability.logger_adaptor import (
         AtlanLoggerAdapter as AtlanLoggerAdapter,
     )
     from application_sdk.preflight import policy as _policy
     from application_sdk.preflight import runner as _runner
+    from application_sdk.preflight.outcome import (
+        GateFields,
+        OutcomeRow,
+        WarmupFields,
+    )
     from application_sdk.preflight.platform import (
         StoragePlatformCheck,
         downgrade_on_storage_failure,
@@ -996,6 +1012,64 @@ GATE_DECISION_ROW_KEYS: tuple[str, ...] = (GATE_DECISION_KEY, GATE_DECISION_REAS
 ran no gate and so decided nothing."""
 
 
+def gate_row(
+    *,
+    app_name: str,
+    entrypoint: str,
+    outcome: _outcome.PreflightRowOutcome,
+    reason: str,
+    checks: list[PreflightCheck],
+    mode: PreflightGateMode,
+    classification: PreflightClassification,
+    duration_ms: float,
+    budget_seconds: int,
+    attempt: int,
+    decision: _policy.GateAction | None,
+    audience: str | None = None,
+    primary: FailureDetails | None = None,
+    tier: CheckTier | None = None,
+    warmup: WarmupWait | None = None,
+    verdict: PreflightOutput | None = None,
+) -> OutcomeRow:
+    """The gate's :class:`~application_sdk.preflight.outcome.OutcomeRow`, for the activity and the workflow.
+
+    The same schema the interactive surfaces record, with the gate-only fields
+    (:class:`~application_sdk.preflight.outcome.GateFields`) set. ``gate_tier``
+    and ``warmup_outcome`` are conditional, like ``failure.audience``: only
+    the rows of a run that waited on a warmup carry them.
+    ``warmup_duration_ms`` and ``warmup_transitions`` follow once the wait has
+    ended — a ``warming`` row has neither.
+
+    ``decision`` is the :class:`~application_sdk.preflight.policy.GateAction`
+    the caller enforced (:func:`gate_decision`), stamped as ``gate_decision``
+    and ``gate_decision_reason`` so a reader can tell a stopped run from one
+    that went on past a NOT_READY verdict without knowing the app's posture.
+    Required, so no emit site can forget it; ``None`` only for a ``skipped``
+    row, where no gate ran. ``verdict`` is what the activity persists, read
+    off this same row.
+    """
+    return OutcomeRow(
+        app_name=app_name,
+        entrypoint=entrypoint,
+        outcome=outcome,
+        reason=reason,
+        checks=checks,
+        primary=primary,
+        audience=audience,
+        gate=GateFields(
+            mode=mode,
+            classification=classification,
+            duration_ms=duration_ms,
+            budget_seconds=int(budget_seconds),
+            attempt=attempt,
+            decision=decision,
+            tier=tier,
+            warmup=_warmup_fields(warmup) if warmup is not None else None,
+        ),
+        verdict=verdict,
+    )
+
+
 def gate_outcome_row(
     *,
     app_name: str,
@@ -1014,62 +1088,46 @@ def gate_outcome_row(
     tier: CheckTier | None = None,
     warmup: WarmupWait | None = None,
 ) -> dict[str, Any]:
-    """The one ``Preflight gate outcome`` row shape, for the activity and the workflow.
+    """The ``Preflight gate outcome`` row's attributes: :func:`gate_row`'s log view.
 
     Both frames emit through this builder so a consumer parsing ``gate_mode`` or
     ``gate_duration_ms`` never finds a row missing the key it filters on.
     ``check_matrix`` is present on every row, ``[]`` where no check ran.
-    ``gate_tier`` and ``warmup_outcome`` are conditional, like
-    ``failure.audience``: only the rows of a run that waited on a warmup carry
-    them. ``warmup_duration_ms`` and ``warmup_transitions`` follow once the wait
-    has ended — a ``warming`` row has neither.
-
-    ``decision`` is the :class:`~application_sdk.preflight.policy.GateAction`
-    the caller enforced (:func:`gate_decision`), stamped as ``gate_decision``
-    and ``gate_decision_reason`` so a reader can tell a stopped run from one
-    that went on past a NOT_READY verdict without knowing the app's posture.
-    Required, so no emit site can forget it; ``None`` only for a ``skipped``
-    row, where no gate ran.
     """
-    row: dict[str, Any] = {
-        "app_name": app_name,
-        "entrypoint": entrypoint,
-        "outcome": outcome.value,
-        "reason": reason,
-        "checks": len(checks),
-        CHECK_MATRIX_KEY: _outcome._check_matrix_json(checks),
-        GATE_MODE_KEY: mode.value,
-        GATE_CLASSIFICATION_KEY: classification.value,
-        GATE_DURATION_KEY: duration_ms,
-        GATE_TIMEOUT_KEY: int(budget_seconds),
-        GATE_ATTEMPTS_KEY: attempt,
-    }
-    if decision is not None:
-        row[GATE_DECISION_KEY] = decision.decision.value
-        row[GATE_DECISION_REASON_KEY] = decision.reason.value
-    if audience is not None:
-        row[_outcome.FAILURE_AUDIENCE_KEY] = audience
-    if tier is not None:
-        row[GATE_TIER_KEY] = tier.value
-    if warmup is not None:
-        row.update(_warmup_fields(warmup))
-    row.update(_outcome._failure_fields(checks, primary))
-    return row
+    return gate_row(
+        app_name=app_name,
+        entrypoint=entrypoint,
+        outcome=outcome,
+        reason=reason,
+        checks=checks,
+        mode=mode,
+        classification=classification,
+        duration_ms=duration_ms,
+        budget_seconds=budget_seconds,
+        attempt=attempt,
+        decision=decision,
+        audience=audience,
+        primary=primary,
+        tier=tier,
+        warmup=warmup,
+    ).attributes()
 
 
-def _warmup_fields(warmup: WarmupWait) -> dict[str, Any]:
-    """*warmup* as row attributes. ``warmup_transitions`` is one JSON string,
+def _warmup_fields(warmup: WarmupWait) -> WarmupFields:
+    """*warmup* in its row form. ``warmup_transitions`` is one JSON string,
     like ``check_matrix``, so it lands as a single ``JSONExtract``-able value."""
-    fields: dict[str, Any] = {WARMUP_OUTCOME_KEY: warmup.outcome.value}
-    if warmup.duration_ms is not None:
-        fields[WARMUP_DURATION_KEY] = warmup.duration_ms
-        fields[WARMUP_TRANSITIONS_KEY] = orjson.dumps(
+    if warmup.duration_ms is None:
+        return WarmupFields(outcome=warmup.outcome)
+    return WarmupFields(
+        outcome=warmup.outcome,
+        duration_ms=warmup.duration_ms,
+        transitions=orjson.dumps(
             [
                 {"state": t.state.value, "at_ms": t.at_ms}
                 for t in warmup.transitions[:WARMUP_TRANSITIONS_MAX]
             ]
-        ).decode()
-    return fields
+        ).decode(),
+    )
 
 
 def gate_outcome_level(
@@ -2303,8 +2361,9 @@ def build_preflight_gate_activity(
             handler abandoned at ``start_to_close`` keeps running and reports a
             duration past the budget.
 
-            Takes the whole ``verdict`` rather than its ``checks`` so
-            :func:`_persist` runs here too, behind the same liveness guard.
+            Takes the whole ``verdict`` rather than its ``checks`` so the
+            :class:`OutcomeRow` carries it and :func:`_persist` writes the
+            store row off that same object, behind the same liveness guard.
             The store and the log are two views of one outcome; an abandoned
             attempt that skipped the row but still appended a stale verdict
             next to the live attempt's row would corrupt the store exactly the
@@ -2325,7 +2384,7 @@ def build_preflight_gate_activity(
                 )
                 return
             emit = getattr(logger, gate_outcome_level(outcome, classification, checks))
-            row = gate_outcome_row(
+            row = gate_row(
                 app_name=app_name,
                 entrypoint=entry,
                 outcome=outcome,
@@ -2341,13 +2400,15 @@ def build_preflight_gate_activity(
                 primary=primary,
                 tier=row_tier,
                 warmup=row_warmup,
+                verdict=verdict,
             )
+            attributes = row.attributes()
             if exc_info is not None:
-                row["exc_info"] = exc_info
-            emit(PREFLIGHT_OUTCOME_EVENT, **row)
-            _persist(verdict)
+                attributes["exc_info"] = exc_info
+            emit(PREFLIGHT_OUTCOME_EVENT, **attributes)
+            _persist(row)
 
-        def _persist(verdict: PreflightOutput) -> None:
+        def _persist(row: OutcomeRow) -> None:
             """Append this verdict to the tenant's preflight-results store.
 
             Called from :func:`_emit_outcome` only, so "an outcome row implies a
@@ -2365,7 +2426,7 @@ def build_preflight_gate_activity(
             try:
                 persist_check_result(
                     input,
-                    verdict,
+                    row,
                     app_id=app.app_id or "",
                     app_version=app.version or "",
                     endpoint=PREFLIGHT_RESULTS_ENDPOINT,

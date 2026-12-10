@@ -24,8 +24,10 @@ The other differences are the seams a thin package needs:
 
 * ``app_package`` names the package holding per-entrypoint handler modules
   (``app`` on the worker, e.g. ``atlan_mysql_api`` on the host);
-* preflight outcome rows go through a :class:`PreflightObserver` — the worker
-  passes the preflight gate's emitters, the host logs;
+* preflight outcome rows go through a :class:`PreflightObserver` — both
+  record the same :class:`~application_sdk.preflight.outcome.OutcomeRow`; the
+  worker logs it through the structured logger, the host through
+  :func:`~application_sdk._logging.get_logger`'s;
 * the request normalization is injected (``normalize``): both surfaces pass one
   built from the app's generated credential forms.
 """
@@ -93,6 +95,11 @@ from application_sdk.handler.request_contract import (
     RequestContractError,
     read_json_object,
     validate_request,
+)
+from application_sdk.preflight.outcome import (
+    PREFLIGHT_CHECK_EVENT,
+    OutcomeRow,
+    PreflightSurface,
 )
 
 __all__ = [
@@ -481,11 +488,16 @@ def _validated_entrypoint(name: str) -> str:
 
 
 class PreflightObserver(Protocol):
-    """Where the ``/check`` route reports a verdict or a crash.
+    """Where the ``/check`` route reports a verdict or a crash: the row's sink.
 
-    The worker's handler service passes one backed by the preflight gate's
-    ``emit_preflight_check_outcome`` / ``emit_preflight_crash_outcome`` (the setup
-    funnel's rows). The API host has no gate and uses :class:`LoggingPreflightObserver`.
+    Every implementation records the same row,
+    :class:`~application_sdk.preflight.outcome.OutcomeRow`, built by
+    :meth:`~application_sdk.preflight.outcome.OutcomeRow.for_verdict` or
+    :meth:`~application_sdk.preflight.outcome.OutcomeRow.for_crash`; only the
+    sink differs. The worker's handler service passes one backed by the
+    structured logger's ``emit_preflight_check_outcome`` /
+    ``emit_preflight_crash_outcome`` (the setup funnel's rows). The API host
+    has no structured logger and uses :class:`LoggingPreflightObserver`.
     """
 
     def outcome(
@@ -498,7 +510,14 @@ class PreflightObserver(Protocol):
 
 
 class LoggingPreflightObserver:
-    """Default observer: one structured log line per verdict or crash."""
+    """Default observer: the ``Preflight check outcome`` row, through the SDK logger.
+
+    The same :class:`~application_sdk.preflight.outcome.OutcomeRow` the
+    worker records for the HTTP surface, at the same level, passed as
+    ``extra=`` so it works with either logger :func:`get_logger` returns: the
+    structured logger spreads it into the row's attributes, and the stdlib
+    logger of an api-only install sets them on the record.
+    """
 
     def __init__(self, app_name: str) -> None:
         self._app_name = app_name
@@ -506,22 +525,32 @@ class LoggingPreflightObserver:
     def outcome(
         self, result: PreflightOutput, *, entrypoint: str, request_id: str
     ) -> None:
-        logger.info(
-            "Preflight check outcome: app=%s entrypoint=%s request=%s status=%s",
-            self._app_name,
-            entrypoint or "<implicit>",
-            request_id,
-            result.status.value,
+        _log_outcome_row(
+            OutcomeRow.for_verdict(
+                result,
+                self._app_name,
+                surface=PreflightSurface.HTTP,
+                entrypoint=entrypoint,
+                request_id=request_id,
+            )
         )
 
     def crash(self, exc: BaseException, *, entrypoint: str, request_id: str) -> None:
-        logger.warning(
-            "Preflight check crashed: app=%s entrypoint=%s request=%s error=%s",
-            self._app_name,
-            entrypoint or "<implicit>",
-            request_id,
-            type(exc).__name__,
+        _log_outcome_row(
+            OutcomeRow.for_crash(
+                exc,
+                self._app_name,
+                surface=PreflightSurface.HTTP,
+                entrypoint=entrypoint,
+                request_id=request_id,
+            )
         )
+
+
+def _log_outcome_row(row: OutcomeRow) -> None:
+    """Log *row* at its interactive level, its attributes as ``extra``."""
+    emit = getattr(logger, row.interactive_level())
+    emit(PREFLIGHT_CHECK_EVENT, extra=row.attributes())
 
 
 def has_warmup(handler: Handler, entrypoint: str, app_package: str = "app") -> bool:

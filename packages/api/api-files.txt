@@ -81,6 +81,7 @@ application_sdk/handler/request_contract.py
 application_sdk/handler/routes.py
 application_sdk/handler/service_errors.py
 application_sdk/preflight/__init__.py
+application_sdk/preflight/outcome.py
 application_sdk/preflight/policy.py
 application_sdk/preflight/runner.py
 application_sdk/preflight/transport.py
