@@ -423,6 +423,14 @@ Returns the Dapr pub/sub subscription configuration. Called by the Dapr sidecar 
 
 Receive a Dapr cloud event. Dispatches the event by starting a Temporal workflow via the app's workflow client (`client.start_workflow`), using the event payload as input.
 
+| Outcome | Status | Body | Dapr does |
+|---|---|---|---|
+| Workflow started | 200 | `{"status": "SUCCESS", "workflow_id", "run_id", "correlation_id"}` | Acknowledges the event |
+| Body is not a JSON object, or its `data` does not fit the entry point's input | 200 | `{"status": "DROP"}` | Drops the event: redelivery cannot make it fit |
+| Starting the workflow failed (Temporal unreachable, start rejected) | 500 | `{"status": "RETRY"}` | Redelivers per the pub/sub component's retry policy |
+
+A dropped event is logged at WARNING with the names of the fields that failed, never their values.
+
 ### `POST /events/v1/drop`
 
 Returns a Dapr `DROP` status, instructing the sidecar to drop the event without retry or dead-lettering.
