@@ -995,9 +995,9 @@ embedded Dapr locally) — not a real verdict, re-run. `source_unverifiable` on 
 - Returning a transient (429, no answer, overrun) on a check the run needs →
   as an untyped `NOT_READY` it is attributed to `PRECONDITION`, so a hard
   gate fails *closed* on a blip; as a failed row on `READY` or `PARTIAL` it
-  starts the run against a source nobody verified. Raise the retryable
-  `SourceUnavailableError` / `RateLimitedError` / `AppTimeoutError` leaf
-  instead. Only an *advisory* check keeps a transient as a failed row on
+  starts the run against a source nobody verified. Raise a retryable
+  SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf (`SourceUnavailableError` /
+  `RateLimitedError` / `AppTimeoutError`) instead. Only an *advisory* check keeps a transient as a failed row on
   `READY`.
 - Keeping the old `_FAIL_OPEN_ERRORS: raise` idiom from pre-3.33 exemplar apps
   → raises `DependencyUnavailableError` / `ResourceExhaustedError` /

@@ -204,6 +204,31 @@ CLAIMS = (
         _RAISABLE_TRANSIENT,
         exact=True,
     ),
+    Claim(
+        _CONTRACTS,
+        "a hard gate retries SOURCE_UNAVAILABLE and RATE_LIMITED, and blocks on them "
+        "only at its final attempt",
+        policy.RETRIED,
+        exact=True,
+    ),
+    Claim(
+        _CONTRACTS,
+        "unverifiable source and never blocks on a TIMEOUT",
+        policy.NEVER_BLOCKING,
+    ),
+    Claim(
+        _F008,
+        "Returning a SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT transient instead, as "
+        "the only failed evidence of a NOT_READY verdict, is flagged too",
+        _RAISABLE_TRANSIENT,
+        exact=True,
+    ),
+    Claim(
+        _ADOPT,
+        "Raise a retryable SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf",
+        _RAISABLE_TRANSIENT,
+        exact=True,
+    ),
     Claim(_F008, "TIMEOUT never blocks", policy.NEVER_BLOCKING),
     Claim(
         _F008,

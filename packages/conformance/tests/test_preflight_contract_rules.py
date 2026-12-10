@@ -737,12 +737,27 @@ def test_transient_returned_as_not_ready_verdict_is_f008(
         "return PreflightOutput(status=PreflightStatus.NOT_READY, checks=["
         + _row(f'SourceUnavailableError(message="No answer", {_ACTION})')
         + ", self.tables_row()])",
+        # A later annotated rebinding replaces the transient: the value is unknown.
+        f'error = RateLimitedError(message="429", {_ACTION})\n'
+        f'error: AppError = AuthError(message="Bad password", {_ACTION})\n'
+        "return PreflightOutput(status=PreflightStatus.NOT_READY, checks=["
+        + _row("error.to_failure_details()")
+        + "])",
+        # So does a loop rebinding.
+        f'error = RateLimitedError(message="429", {_ACTION})\n'
+        "for error in candidates:\n"
+        "    pass\n"
+        "return PreflightOutput(status=PreflightStatus.NOT_READY, checks=["
+        + _row("error")
+        + "])",
     ],
     ids=[
         "ready-advisory",
         "definitive-failure-alongside",
         "not-retryable",
         "unresolved-row",
+        "annotated-rebinding",
+        "loop-rebinding",
     ],
 )
 def test_returned_transient_that_is_not_the_verdict_is_not_f008(

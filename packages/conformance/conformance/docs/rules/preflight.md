@@ -333,15 +333,15 @@ a retryable leaf whose category is SOURCE_UNAVAILABLE (it did not answer), RATE_
 (it answered 429) or TIMEOUT (the probe overran). The gate records that raise as an
 unverifiable source (a NOT_READY output, row classified source_unverifiable). A hard
 gate retries SOURCE_UNAVAILABLE and RATE_LIMITED and blocks only if they persist to its
-final attempt, each under its own reason; it never blocks on TIMEOUT. Returning that
-transient instead, as the only failed evidence of a NOT_READY verdict, is flagged too:
-the source said nothing, so there is no verdict to return, and the outcome row would
-record one. A transient on an advisory check is not a verdict either way: it stays a
-failed row on a READY output. Compute that is cold, warming or queued is not a transient
-to raise: report it from Handler.warmup. Never raise DEPENDENCY_UNAVAILABLE,
-RESOURCE_EXHAUSTED or CANCELLED leaves to make the gate fail open: the gate deprecated
-that idiom. A raise whose category or retryability the checker cannot read from the
-error class (or a literal `retryable=`) stays flagged.
+final attempt, each under its own reason; it never blocks on TIMEOUT. Returning a
+SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT transient instead, as the only failed
+evidence of a NOT_READY verdict, is flagged too: the source said nothing, so there is no
+verdict to return, and the outcome row would record one. A transient on an advisory
+check is not a verdict either way: it stays a failed row on a READY output. Compute that
+is cold, warming or queued is not a transient to raise: report it from Handler.warmup.
+Never raise DEPENDENCY_UNAVAILABLE, RESOURCE_EXHAUSTED or CANCELLED leaves to make the
+gate fail open: the gate deprecated that idiom. A raise whose category or retryability
+the checker cannot read from the error class (or a literal `retryable=`) stays flagged.
 
 [Investigation, remediation and verification
 guide](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/docs/preflight-guide.md#f008).

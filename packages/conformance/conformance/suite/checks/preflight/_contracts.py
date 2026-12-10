@@ -650,7 +650,7 @@ class _Checker:
                 src,
                 call,
                 "F008",
-                "A transient is returned as the only evidence of a NOT_READY verdict. The source could not be asked, so there is no verdict to return: raise the retryable SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf instead, and the gate records an unverifiable source and retries it.",
+                "A transient is returned as the only evidence of a NOT_READY verdict. The source could not be asked, so there is no verdict to return: raise the retryable SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf instead. The gate records the raise as an unverifiable source and never blocks on a TIMEOUT; a hard gate retries SOURCE_UNAVAILABLE and RATE_LIMITED, and blocks on them only at its final attempt.",
             )
         if (
             status_name == "READY"
@@ -666,18 +666,37 @@ class _Checker:
             )
 
     def _sole_assignment(self, func: Function, name: ast.Name) -> ast.expr | None:
-        """The one value bound to ``name`` before its use in ``func``, else None."""
-        bound = [
-            stmt.value
-            for stmt in _nodes(func)
-            if isinstance(stmt, ast.Assign)
-            and getattr(stmt, "lineno", name.lineno) < name.lineno
-            and any(
+        """The one value bound to ``name`` before its use in ``func``, else None.
+
+        Every binding form counts toward "one": an annotated, augmented, loop,
+        ``with``, walrus or ``except ... as`` rebinding makes the value unknown,
+        so a stale earlier assignment is never read as the current one.
+        """
+        bindings = 0
+        value: ast.expr | None = None
+        for node in _nodes(func):
+            if getattr(node, "lineno", name.lineno) >= name.lineno:
+                continue
+            if isinstance(node, ast.ExceptHandler) and node.name == name.id:
+                bindings += 1
+            elif (
+                isinstance(node, ast.Name)
+                and node.id == name.id
+                and isinstance(node.ctx, ast.Store)
+            ):
+                bindings += 1
+            elif isinstance(node, ast.Assign) and any(
                 isinstance(target, ast.Name) and target.id == name.id
-                for target in stmt.targets
-            )
-        ]
-        return bound[0] if len(bound) == 1 else None
+                for target in node.targets
+            ):
+                value = node.value
+            elif (
+                isinstance(node, ast.AnnAssign)
+                and isinstance(node.target, ast.Name)
+                and node.target.id == name.id
+            ):
+                value = node.value
+        return value if bindings == 1 else None
 
     def _row_error(self, func: Function, error: ast.AST | None) -> ast.AST | None:
         """The error constructor a row's ``error=`` reads, through one binding
