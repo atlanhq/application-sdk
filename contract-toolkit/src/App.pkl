@@ -2566,6 +2566,38 @@ class E2EOverrides {
   /// entrypoint's `sourceCategory` on a bundle entrypoint, else the contract's
   /// `connector.category`.
   connectionCategory: ConnectorsPkg.AtlanConnectionCategory?
+
+  /// `required_dag_nodes` — the DAG nodes that must genuinely succeed for an e2e
+  /// run to pass. The harness's DAG gate tolerates a Skipped node everywhere
+  /// else, and refuses an empty tuple at setup.
+  ///
+  /// Default: `null`, which keeps the derived value. On a bundle entrypoint that
+  /// is `extract` and/or `publish` when the pipeline has them; with neither, the
+  /// one node of a single-node DAG (the toolkit's own `notifications` node counts
+  /// as a node); otherwise `()` plus a comment asking for this field (no rule can
+  /// tell which of several custom nodes must succeed). A single-entrypoint root
+  /// emits no `required_dag_nodes` at all unless this is set, so the harness
+  /// default `("extract", "publish")` applies; set it there when the DAG lacks
+  /// `extract` or `publish`.
+  ///
+  /// Set it when the entrypoint's DAG is built from `extraNodes` with more than
+  /// one node, or to require a different subset than the derived one. Every name
+  /// must be a node of the DAG this contract generates (a key in `manifest.json`'s
+  /// `dag`), listed once; the listing may not be empty. Otherwise eval fails.
+  /// Refused on a contract with no `uiConfig`: it generates no manifest, so there
+  /// is no DAG to check the names against; its suite sets `manifest_path` and
+  /// `required_dag_nodes` itself (for a system app, to a caller's fixture DAG).
+  ///
+  /// Caveat: the harness reads `required_dag_nodes` only when `expect_lineage` is
+  /// False. With lineage expected it requires every node to succeed, so this
+  /// field cannot narrow a lineage-producing entrypoint's gate. The empty-tuple
+  /// refusal is in the SDK's e2e harness from the release that ships FND-6185;
+  /// on an older SDK `()` passes the gate without checking any node.
+  ///
+  /// Changes only the `required_dag_nodes` line of that entrypoint's
+  /// `_e2e_base.py`, never the DAG itself, `expect_connection`,
+  /// `require_nonempty_assets` or `expect_lineage`.
+  requiredDagNodes: Listing<String>?
 }
 
 // ── Entrypoint class ──────────────────────────────────────────────────────────
@@ -3679,6 +3711,15 @@ local function generateDAG(): Mapping<String, Any> = new Mapping {
   }
 }
 
+/// Node ids of the DAG this contract generates, in `manifest.json` order.
+/// Internal; not a stable API.
+///
+/// Derived, not settable: read by a bundle to check an entrypoint's
+/// `e2eOverrides.requiredDagNodes` and to pick a single-node DAG's required
+/// node. It is the same `generateDAG()` the manifest renders, so the two cannot
+/// disagree.
+hidden fixed _dagNodeIds: List<String> = generateDAG().keys.toList()
+
 local function validateWorkflowNodeErrorHandling(errorHandling: ErrorHandlingConfig?, propertyName: String): Any =
   if (errorHandling != null && errorHandling.heartbeatTimeoutSeconds != null)
     throw("\(propertyName).heartbeatTimeoutSeconds is not valid for toolkit-managed workflow nodes. "
@@ -4651,6 +4692,11 @@ local function generateE2EBasePy(): FileOutput = new FileOutput {
       "    # This app generates no manifest.json: its callers declare its DAG node.\n" +
       "    # Set manifest_path in the suite to a fixture DAG copied from a calling\n" +
       "    # connector's manifest, and required_dag_nodes to the nodes it runs.\n"
+    // Only when declared: without it the base names no required nodes and the
+    // harness default applies, exactly as before the field existed.
+    else if (e2eOverrides.requiredDagNodes != null)
+      "    # Declared in contract/app.pkl (e2eOverrides.requiredDagNodes).\n" +
+      e2eAttr("required_dag_nodes") + pyStrTuple(e2eOverrides.requiredDagNodes!!.toList()) + "\n"
     else ""))
 }
 
@@ -4704,13 +4750,45 @@ local function epProducesLineage(c: Typed): Boolean =
 // are legitimately Skipped by AE, and the harness's skip-tolerant gate is built
 // for exactly that. This reproduces the SDK's own ("extract", "publish") default
 // on a full crawler pipeline, and narrows it to ("extract",) on a miner.
-local function epRequiredDagNodes(c: Typed): String =
-  let (parts = (new Listing {
-    when (c.pipeline.extract != null) { "\"extract\"" }
-    when (epPublishes(c)) { "\"publish\"" }
-  }).toList())
+local function epPipelineRequiredDagNodes(c: Typed): List<String> =
+  (new Listing {
+    when (c.pipeline.extract != null) { "extract" }
+    when (epPublishes(c)) { "publish" }
+  }).toList()
+
+// `names` as a Python tuple of string literals.
+local function pyStrTuple(names: List<String>): String =
+  let (parts = names.map((n) -> InputsPkg.pyStr(n)))
   // A 1-tuple needs its trailing comma or Python reads it as a parenthesised string.
   if (parts.length == 1) "(\(parts.first),)" else "(\(parts.join(", ")))"
+
+// Refuses an `e2eOverrides.requiredDagNodes` that cannot be asserted: empty,
+// repeating a node, naming a node the generated DAG does not have, or on a
+// contract that generates no manifest at all. Forced from `_e2eOverridesCheck`
+// before any file is written, so the renderers only format the value. `label`
+// names the declaring property; `dagNodeIds` is read only when a manifest exists.
+local function requiredDagNodesCheck(declared: Listing<String>, hasManifest: Boolean, dagNodeIds: () -> List<String>, label: String): Any =
+  let (names = declared.toList())
+  let (repeated = names.filter((n) -> names.filter((m) -> m == n).length > 1).distinct)
+  if (!hasManifest)
+    throw("App.pkl: \(label) is set on a contract with no `uiConfig`. It generates no "
+      + "manifest.json, so there is no DAG to check the names against. Set "
+      + "`required_dag_nodes` in the suite instead, next to its `manifest_path`.")
+  else if (names.isEmpty)
+    throw("App.pkl: \(label) is empty. The e2e harness refuses an empty "
+      + "`required_dag_nodes`, because a run whose nodes never started would pass. "
+      + "Name at least one node that must succeed, or drop the field to keep the derived value.")
+  else if (!repeated.isEmpty)
+    throw("App.pkl: \(label) lists \(repeated.join(", ")) more than once.")
+  else
+    let (ids = dagNodeIds.apply())
+    let (missing = names.filter((n) -> !ids.contains(n)))
+    if (!missing.isEmpty)
+      throw("App.pkl: \(label) names \(missing.join(", ")), which "
+        + (if (missing.length == 1) "is not a node" else "are not nodes")
+        + " of the generated DAG. Its nodes are: "
+        + (if (ids.isEmpty) "(none)" else ids.join(", ")) + ".")
+    else null
 
 local function pyBool(b: Boolean): String = if (b) "True" else "False"
 
@@ -4777,6 +4855,31 @@ local function generateBundleE2EBasePy(ep: Entrypoint): FileOutput = new FileOut
   local configName = ep.e2eOverrides.connectorConfigName ?? connectorConfigName
   local publishes = epPublishes(c)
   local expectsLineage = epProducesLineage(c)
+  // Precedence: the contract's declaration, then extract/publish from the
+  // pipeline, then a single-node DAG's one node. With several custom nodes and
+  // nothing declared no rule picks the right subset, so `()` is kept and the
+  // author is told where to state it (the harness refuses `()` at setup).
+  local declaredNodes = ep.e2eOverrides.requiredDagNodes
+  local pipelineNodes = epPipelineRequiredDagNodes(c)
+  local requiredDagNodesLines: String =
+    if (declaredNodes != null)
+      "    # Declared on this entrypoint in contract/app.pkl\n" +
+      "    # (e2eOverrides.requiredDagNodes).\n" +
+      e2eAttr("required_dag_nodes") + pyStrTuple(declaredNodes.toList()) + "\n"
+    else if (!pipelineNodes.isEmpty)
+      "    # Derived from this entrypoint's pipeline, so the assertions match the\n" +
+      "    # DAG that was generated rather than the crawler-shaped SDK defaults.\n" +
+      e2eAttr("required_dag_nodes") + pyStrTuple(pipelineNodes) + "\n"
+    else if (c._dagNodeIds.length == 1)
+      "    # This entrypoint's DAG has no extract or publish step and one node,\n" +
+      "    # which must succeed for the run to pass.\n" +
+      e2eAttr("required_dag_nodes") + pyStrTuple(c._dagNodeIds) + "\n"
+    else
+      "    # This entrypoint's DAG has no extract or publish step and is not a single\n" +
+      "    # node, so no required node can be derived, and the harness refuses an\n" +
+      "    # empty tuple. Set e2eOverrides.requiredDagNodes on this entrypoint in\n" +
+      "    # contract/app.pkl, or override required_dag_nodes in the suite.\n" +
+      e2eAttr("required_dag_nodes") + "()\n"
   // `connection_type` is always emitted (never gated on `value != name`): the SDK
   // falls back to `connector_short_name`, which is now the BUNDLE name and so is
   // wrong for every bundle whose source differs from it.
@@ -4812,9 +4915,7 @@ local function generateBundleE2EBasePy(ep: Entrypoint): FileOutput = new FileOut
       "    # fetches THIS entrypoint's manifest from the deployed pod. A bare fetch\n" +
       "    # 404s \"No manifest available\" on a multi-entrypoint app.\n" +
       e2eAttr("entrypoint") + "\(InputsPkg.pyStr(ep.name))\n" +
-      "    # Derived from this entrypoint's pipeline, so the assertions match the\n" +
-      "    # DAG that was generated rather than the crawler-shaped SDK defaults.\n" +
-      e2eAttr("required_dag_nodes") + "\(epRequiredDagNodes(c))\n" +
+      requiredDagNodesLines +
       e2eAttr("expect_connection") + "\(pyBool(publishes))\n" +
       e2eAttr("require_nonempty_assets") + "\(pyBool(publishes))\n" +
       e2eAttr("expect_lineage") + "\(pyBool(expectsLineage))\n"))
@@ -5669,7 +5770,17 @@ hidden _e2eOverridesCheck: Any =
       + "configs are `additionalCredentialConfigs`, so _e2e_base.py has no primary config to "
       + "pin and the harness would look for `atlan-connectors-<alias>`, which is never "
       + "generated. Drop the alias, or declare the primary credential config.")
-  else null
+  else if (entrypoints.isEmpty && e2eOverrides.requiredDagNodes != null)
+    requiredDagNodesCheck(e2eOverrides.requiredDagNodes!!, uiConfig != null,
+      () -> _dagNodeIds, "`e2eOverrides.requiredDagNodes`")
+  else
+    let (_ = entrypoints.toList().map((ep) ->
+      if (ep.contract == null || ep.e2eOverrides.requiredDagNodes == null) null
+      else requiredDagNodesCheck(ep.e2eOverrides.requiredDagNodes!!,
+        ep.contract!!.getPropertyOrNull("uiConfig") != null,
+        () -> ep.contract!!.getProperty("_dagNodeIds") as List<String>,
+        "`e2eOverrides.requiredDagNodes` on entrypoint \"\(ep.name)\"")))
+    null
 
 // A bundle root has no contract model of its own, so a key here could never name a
 // real `FileReference` field. Emitting it anyway would put a shared
