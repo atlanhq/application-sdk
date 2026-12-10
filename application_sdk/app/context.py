@@ -288,6 +288,26 @@ class AppContext:
             )
         return self._logger
 
+    def _attach_infrastructure(self) -> None:
+        """Wire this process's infrastructure (stores, storage) into the context.
+
+        Shared by every execution path that builds a context outside a
+        workflow (a Temporal activity, an MCP tool call), so the stores a task
+        reaches through ``self.context`` are the same on each. Nothing is
+        attached when the process set no infrastructure.
+        """
+        from application_sdk.infrastructure.context import (  # noqa: PLC0415 — circular: infrastructure.context imports storage, which imports app modules
+            get_infrastructure,
+        )
+
+        infra = get_infrastructure()
+        if infra is None:
+            return
+        self._state_store = infra.state_store
+        self._secret_store = infra.secret_store
+        self._storage = infra.storage
+        self._upstream_storage = infra.upstream_storage
+
     def is_cancelled(self) -> bool:
         """Check if execution has been cancelled.
 

@@ -11,13 +11,20 @@ import inspect
 import traceback
 from collections.abc import Callable
 from typing import Any
+from uuid import uuid4
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from fastmcp.server.http import StarletteWithLifespan
 
+from application_sdk.app.base import App, _remove_run_scratch_dir
+from application_sdk.app.context import AppContext, TaskExecutionContext
+from application_sdk.app.registry import _running_app_name
+from application_sdk.common.build_identity import build_identity
 from application_sdk.constants import MCP_METADATA_KEY
 from application_sdk.errors.base import AppError, redact_secrets
+from application_sdk.execution.heartbeat import NoopHeartbeatController
+from application_sdk.observability.correlation import get_correlation_context
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.server.mcp.models import MCPMetadata
 
@@ -129,7 +136,78 @@ def _guard_tool_errors(
     return _guarded_sync
 
 
-def _bind_task_for_mcp(app_name: str, task_meta: Any) -> Callable[..., Any]:
+#: Prefix of the workflow ID an MCP tool call runs under; the tool name follows.
+_MCP_WORKFLOW_ID_PREFIX = "mcp-"
+
+
+def _mcp_workflow_id(tool_name: str) -> str:
+    """The workflow ID an MCP call to *tool_name* runs under: ``mcp-<tool name>``."""
+    return f"{_MCP_WORKFLOW_ID_PREFIX}{tool_name}"
+
+
+async def _call_with_bound_context(
+    app_instance: App,
+    app_name: str,
+    app_version: str,
+    task_name: str,
+    workflow_id: str,
+    func: Callable[..., Any],
+    args: tuple[Any, ...],
+    kwargs: dict[str, Any],
+) -> object:
+    """Run one MCP tool call with an app and task context bound, as an activity does.
+
+    A task reads ``self.logger``, ``self.context.run_id``, ``self.task_context``
+    and the stores; all of them raise ``AppContextError`` on a bare instance.
+    So each call gets the context the Temporal activity path builds, minus what
+    only Temporal supplies:
+
+    - a fresh ``run_id`` per call, under the workflow ID ``mcp-<tool name>``
+      (no workflow owns the call; the prefix lets logs and dashboards pick
+      MCP calls out, by tool);
+    - the correlation ID from the request's correlation context, else the run ID;
+    - the process's infrastructure (state, secret and object stores);
+    - a local heartbeat controller: heartbeats go nowhere, and only the
+      call's own last details can be read back (a call is never retried);
+    - ``workflow_id`` bound on the context logger. ``AppContext.logger`` binds
+      only the app name, run ID and correlation ID, and no Temporal execution
+      context exists to add the workflow ID, so without this a task's
+      ``self.logger`` records could not be told apart as MCP calls.
+
+    The call's scratch directory is removed when the call ends; no run-state
+    sweeper ever sees an MCP call, so nothing else would remove it.
+    """
+    run_id = str(uuid4())
+    corr_ctx = get_correlation_context()
+    app_context = AppContext(
+        app_name=app_name,
+        app_version=app_version,
+        build_id=build_identity(),
+        run_id=run_id,
+        workflow_id=workflow_id,
+        correlation_id=corr_ctx.correlation_id if corr_ctx else "",
+    )
+    app_context._attach_infrastructure()
+    app_context._logger = app_context.logger.bind(workflow_id=workflow_id)
+    app_instance._context = app_context
+    app_instance._task_context = TaskExecutionContext(
+        app_context=app_context,
+        task_name=task_name,
+        heartbeat_controller=NoopHeartbeatController(),
+    )
+    app_name_token = _running_app_name.set(app_name)
+    try:
+        return await func(app_instance, *args, **kwargs)
+    finally:
+        _running_app_name.reset(app_name_token)
+        app_instance._task_context = None
+        app_instance._context = None
+        await _remove_run_scratch_dir((workflow_id, run_id), app_name)
+
+
+def _bind_task_for_mcp(
+    app_name: str, tool_name: str, task_meta: Any
+) -> Callable[..., Any]:
     """Return an MCP-callable wrapper around an unbound ``@task`` method.
 
     ``TaskMetadata.func`` is the original *unbound* method, so handing it to
@@ -154,8 +232,18 @@ def _bind_task_for_mcp(app_name: str, task_meta: Any) -> Callable[..., Any]:
             AppRegistry,
         )
 
-        app_instance = AppRegistry.get_instance().get(app_name).app_cls()
-        return await func(app_instance, *args, **kwargs)
+        app_metadata = AppRegistry.get_instance().get(app_name)
+        app_instance = app_metadata.app_cls()
+        return await _call_with_bound_context(
+            app_instance,
+            app_name,
+            app_metadata.version,
+            task_meta.name,
+            _mcp_workflow_id(tool_name),
+            func,
+            args,
+            kwargs,
+        )
 
     _invoke.__signature__ = signature.replace(  # pyright: ignore[reportAttributeAccessIssue]
         parameters=[
@@ -206,9 +294,10 @@ class MCPServer:
         for the ``MCP_METADATA_KEY`` attribute set by ``@mcp_tool``.
 
         Tool calls execute in-process in the server (no Temporal hop), against
-        a fresh App instance per call — matching the Temporal activity
-        execution model. ``@task`` timeout/retry semantics do NOT apply on the
-        MCP path.
+        a fresh App instance per call with an app and task context bound —
+        matching the Temporal activity execution model (see
+        :func:`_call_with_bound_context`). ``@task`` timeout/retry semantics do
+        NOT apply on the MCP path.
 
         Args:
             app_name: The app name used to look up tasks in the registry.
@@ -240,7 +329,7 @@ class MCPServer:
                     _guard_tool_errors(
                         mcp_metadata.name,
                         app_name,
-                        _bind_task_for_mcp(app_name, task_meta),
+                        _bind_task_for_mcp(app_name, mcp_metadata.name, task_meta),
                     ),
                     name=mcp_metadata.name,
                     description=mcp_metadata.description,

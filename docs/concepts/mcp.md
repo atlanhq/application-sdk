@@ -9,7 +9,7 @@ MCP integration allows you to expose your application's tasks as AI tools that c
 ## Key Features
 
 - **Zero-code AI integration**: Simply add the `@mcp_tool` decorator to existing tasks
-- **Automatic parameter flattening**: Pydantic models are automatically expanded into individual parameters for better AI experience
+- **Typed input**: each tool takes one `input` argument whose JSON Schema is generated from the task's `Input` model
 - **FastMCP 4.x compatibility**: Uses the latest MCP server implementation with streamable HTTP transport
 - **Hot-pluggable**: Enable/disable MCP without changing your core application logic
 
@@ -57,7 +57,9 @@ class MyApp(App):
     @task
     @mcp_tool(description="Fetch data from external API")
     async def fetch_data(self, input: FetchInput) -> FetchOutput:
-        # Your existing task code unchanged
+        # Task code runs as it does on Temporal: self.logger, self.context and
+        # self.task_context are bound for the call
+        self.logger.info("Fetching %s", input.query)
         return FetchOutput(result=f"Data for {input.query}")
 
     @task
@@ -87,11 +89,25 @@ When MCP is enabled, your application will automatically:
 python main.py
 ```
 
-You should see logs like:
+When the server starts it logs each tool it registers, then the full list:
 
 ```
-Mounted MCP at root - MCP endpoint: http://localhost:8000/mcp | Transport: streamable_http | Debug with MCP Inspector using the above URL
+Registering MCP tool fetch_data: Fetch data from external API
+Registering MCP tool send_notification: Send notification with custom message
+Registered 2 MCP tools from registry: ['fetch_data', 'send_notification']
 ```
+
+The MCP endpoint is `http://localhost:8000/mcp`, served over streamable HTTP.
+
+## How a Tool Call Runs
+
+A tool call runs the task in the handler process, not on a Temporal worker. Each call gets a fresh App instance with an app and task context bound, as a Temporal activity does, so task code that uses `self.logger`, `self.context`, `self.run_id`, `self.task_context` or the state, secret and object stores works unchanged. What differs from a Temporal run:
+
+- Each call gets its own `run_id`, under the workflow ID `mcp-<tool name>` (for example `mcp-fetch_data`). No workflow owns the call; records a task writes through `self.logger` carry this `workflow_id`, so filter logs on the `mcp-` prefix to find MCP calls.
+- The correlation ID is the request's, when one is set, else the call's `run_id`.
+- Heartbeats are not sent to Temporal. The local controller keeps the most recent details, so `get_last_heartbeat_details()` returns what this call last sent. No earlier attempt's details exist, because a call is never retried.
+- `@task` timeouts and retry policies do not apply.
+- The call's `run_scratch_dir` is deleted when the call returns or fails. Do not keep a file there across calls.
 
 ## AI Client Configuration
 
