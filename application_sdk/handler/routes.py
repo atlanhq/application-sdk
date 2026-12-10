@@ -441,10 +441,11 @@ def _route_failure_response(
         typed: AppError = e
         detail = redact_secrets(str(e) if isinstance(e, HandlerError) else e.message)
     else:
+        # No ``cause``: this error exists only to type the body, which never
+        # renders a cause. The raise itself is logged above by _route_failure.
         typed = InternalError(
             message=f"{what} could not complete due to an internal error.",
             app_name=app_name,
-            cause=e,
             retryable=False,
             component=component,
             classification_pending=True,
@@ -970,11 +971,12 @@ def register_handler_routes(
                 _crash_row(e)
                 if isinstance(e, AppError):
                     return _preflight_failure_response(e, app_name, status)
+                # No ``cause``: this error only types the body, which never
+                # renders one; the raise is logged and recorded above.
                 return _preflight_failure_response(
                     InternalError(
                         message="Preflight could not be verified due to an internal error.",
                         app_name=app_name,
-                        cause=e,
                         retryable=False,
                         component="preflight_handler",
                         classification_pending=True,
