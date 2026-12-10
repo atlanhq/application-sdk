@@ -840,7 +840,7 @@ def _claim_slot(label: str) -> _OffloadSlot:
 async def run_in_thread(
     func: Callable[..., T],
     *args: Any,
-    wait_timeout: float | None = None,
+    offload_timeout: float | None = None,
     **kwargs: Any,
 ) -> T:
     """Last-resort escape hatch: run a blocking function in a thread pool.
@@ -922,8 +922,8 @@ async def run_in_thread(
       declared allowance governs; the SDK never adds a vouch that would outlive
       the one you asked for.
 
-    **A deadline for the caller: ``wait_timeout``.** Pass
-    ``wait_timeout=seconds`` to stop waiting after that long. When it expires,
+    **A deadline for the caller: ``offload_timeout``.** Pass
+    ``offload_timeout=seconds`` to stop waiting after that long. When it expires,
     the call is treated exactly as if its awaiting task had been cancelled —
     its :class:`CancelHandle` is requested (a registered driver cancel fires
     and :func:`is_cancelled` turns ``True`` inside the thread), a call still
@@ -931,14 +931,14 @@ async def run_in_thread(
     counted *stranded* — and then :class:`TimeoutError` is raised. A
     :class:`TimeoutError` that ``func`` raises itself (``socket.timeout`` is
     one) propagates unchanged. ``None``, the default, waits as long as the
-    call runs. ``wait_timeout`` is the one keyword this function keeps for
+    call runs. ``offload_timeout`` is the one keyword this function keeps for
     itself; every other keyword reaches ``func``, so a driver's own
     ``timeout=`` is never taken from it.
 
     **A deadline frees the caller, not the thread.** Python cannot stop a
     running thread, so a timed-out call keeps its blocking-pool slot, and its
     app's count against ``ATLAN_OFFLOAD_MAX_THREADS_PER_APP``, until the
-    call returns on its own. ``wait_timeout`` is a bound on how long *you*
+    call returns on its own. ``offload_timeout`` is a bound on how long *you*
     wait; it never replaces the driver-level timeout below.
 
     **CRITICAL: your blocking code MUST have its own timeout.**
@@ -951,10 +951,10 @@ async def run_in_thread(
     another thread, bind a :class:`CancelHandle` to ``func``
     (``run_in_thread(handle.bind(func), ...)``) and register the driver's
     cancel on it from inside ``func``; the handle is fired when the awaiting
-    task is cancelled or its ``wait_timeout`` expires, and ``CancelledError``
+    task is cancelled or its ``offload_timeout`` expires, and ``CancelledError``
     (or ``TimeoutError``) is raised as usual. The handle travels on the
     callable, never in ``**kwargs``, so every keyword argument other than
-    ``wait_timeout`` still reaches ``func``.
+    ``offload_timeout`` still reaches ``func``.
 
     **Every call has a handle.** Without ``bind``, a fresh one is created, and
     code anywhere inside the call reaches it with :func:`current_cancel_handle`
@@ -969,7 +969,7 @@ async def run_in_thread(
         func: Blocking function to run. MUST have internal timeout handling.
             A :meth:`CancelHandle.bind` result is cancelled at the driver too.
         *args: Positional arguments for ``func``.
-        wait_timeout: Seconds to wait for the call before giving up on it, or
+        offload_timeout: Seconds to wait for the call before giving up on it, or
             ``None`` (the default) to wait as long as it runs. Bounds the
             caller's wait only; the thread runs on until ``func`` returns.
         **kwargs: Keyword arguments for ``func``, all passed through.
@@ -978,18 +978,18 @@ async def run_in_thread(
         Result of ``func(*args, **kwargs)``.
 
     Raises:
-        TimeoutError: ``wait_timeout`` elapsed before the call returned. The
+        TimeoutError: ``offload_timeout`` elapsed before the call returned. The
             call is cancelled if still queued, otherwise counted stranded.
 
     See Also:
         - ``docs/adr/0010-async-first-blocking-code.md`` — full rationale.
         - ``self.context.storage`` / ``self.context.state`` — already async.
     """
-    if wait_timeout is not None and wait_timeout <= 0:
+    if offload_timeout is not None and offload_timeout <= 0:
         # The caller's budget is already spent: starting the call would only
         # strand a thread the caller will never wait for.
         raise TimeoutError(
-            f"run_in_thread was given wait_timeout={wait_timeout}s for "
+            f"run_in_thread was given offload_timeout={offload_timeout}s for "
             f"{_offloaded_callable_name(func)}; the call was not started"
         )
     ctx = contextvars.copy_context()
@@ -1039,9 +1039,9 @@ async def run_in_thread(
             raise
         # Released when the *thread* is done — see the containment notes above.
         future.add_done_callback(lambda _done: _on_offload_done(slot))
-        if wait_timeout is not None:
+        if offload_timeout is not None:
             return await _wait_with_deadline(
-                future, loop, wait_timeout, cancel_handle, slot
+                future, loop, offload_timeout, cancel_handle, slot
             )
         try:
             return await asyncio.wrap_future(future, loop=loop)
@@ -1056,11 +1056,11 @@ async def run_in_thread(
 async def _wait_with_deadline(
     future: "concurrent.futures.Future[T]",
     loop: asyncio.AbstractEventLoop,
-    wait_timeout: float,
+    offload_timeout: float,
     cancel_handle: CancelHandle,
     slot: _OffloadSlot,
 ) -> T:
-    """Await *future* for at most *wait_timeout* seconds (FND-4109).
+    """Await *future* for at most *offload_timeout* seconds (FND-4109).
 
     Not ``asyncio.wait_for`` / ``asyncio.timeout``: both report expiry as a
     ``TimeoutError``, which a blocking call raises too (``socket.timeout``), so
@@ -1072,7 +1072,7 @@ async def _wait_with_deadline(
     """
     wrapped = asyncio.wrap_future(future, loop=loop)
     try:
-        done, _ = await asyncio.wait({wrapped}, timeout=wait_timeout)
+        done, _ = await asyncio.wait({wrapped}, timeout=offload_timeout)
     except asyncio.CancelledError:
         cancel_handle.request()
         _abandon(slot, future)
@@ -1084,7 +1084,7 @@ async def _wait_with_deadline(
     _abandon(slot, future)
     _consume_abandoned(wrapped)
     raise TimeoutError(
-        f"run_in_thread gave up waiting for {slot.label} after {wait_timeout}s; "
+        f"run_in_thread gave up waiting for {slot.label} after {offload_timeout}s; "
         "the thread runs on until the call returns, so give it a driver-level "
         "timeout"
     )

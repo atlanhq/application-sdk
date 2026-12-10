@@ -414,13 +414,14 @@ activities.
   onto the SDK's run_in_thread; on a preflight path that is the module-level
   application_sdk.execution.heartbeat.run_in_thread, because Handler has no
   run_in_thread and App.run_in_thread raises outside a @task. On a preflight path, give
-  the moved call its deadline in the same edit: run_in_thread(fn, arg, wait_timeout=...)
-  sized from the remaining preflight budget, which F011 recognises. Only the
-  module-level function takes wait_timeout; the App and task-context wrappers pass every
-  keyword to fn. On an SDK without wait_timeout, wrap the await in asyncio.wait_for(...,
-  timeout=...) or async with asyncio.timeout(...) instead. Either deadline frees the
-  caller, not the thread, so fn still needs a driver-level connect, socket or statement
-  timeout. Swapping without a deadline leaves F011 firing on the new line.
+  the moved call its deadline in the same edit: run_in_thread(fn, arg,
+  offload_timeout=...) sized from the remaining preflight budget, which F011 recognises.
+  Only the module-level function takes offload_timeout; the App and task-context
+  wrappers pass every keyword to fn. On an SDK without offload_timeout, wrap the await
+  in asyncio.wait_for(..., timeout=...) or async with asyncio.timeout(...) instead.
+  Either deadline frees the caller, not the thread, so fn still needs a driver-level
+  connect, socket or statement timeout. Swapping without a deadline leaves F011 firing
+  on the new line.
 
 Keep source probes awaitable and bounded across every connection phase.
 

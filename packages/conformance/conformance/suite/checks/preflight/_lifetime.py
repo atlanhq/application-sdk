@@ -74,16 +74,16 @@ def _deadline(node: ast.AST, parents: dict[ast.AST, ast.AST], src: Source) -> bo
 
 
 def _self_bounded(node: ast.Call, src: Source) -> bool:
-    """The SDK's module-level ``run_in_thread`` given its own ``wait_timeout=``.
+    """The SDK's module-level ``run_in_thread`` given its own ``offload_timeout=``.
 
     Only the module-level function takes the deadline; ``App.run_in_thread``
     and ``TaskContext.run_in_thread`` pass every keyword to the offloaded
-    callable, so a ``wait_timeout=`` there bounds nothing and still fires.
+    callable, so a ``offload_timeout=`` there bounds nothing and still fires.
     """
     if not _sdk(src, node.func, "run_in_thread"):
         return False
     return any(
-        kw.arg == "wait_timeout"
+        kw.arg == "offload_timeout"
         and not (isinstance(kw.value, ast.Constant) and kw.value.value is None)
         for kw in node.keywords
     )

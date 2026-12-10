@@ -1,4 +1,4 @@
-"""``run_in_thread(..., wait_timeout=...)`` gives the caller a deadline (FND-4109).
+"""``run_in_thread(..., offload_timeout=...)`` gives the caller a deadline (FND-4109).
 
 What is under test is the contract F011's fix guidance relies on: the deadline
 frees the *caller* at once, the thread runs on and is counted stranded exactly
@@ -85,10 +85,10 @@ async def _wait_until(predicate: Any, what: str) -> None:
 
 class TestWithinTheDeadline:
     async def test_a_prompt_call_returns_its_result(self) -> None:
-        assert await run_in_thread(lambda: "done", wait_timeout=5) == "done"
+        assert await run_in_thread(lambda: "done", offload_timeout=5) == "done"
 
     async def test_func_keeps_its_own_timeout_keyword(self) -> None:
-        """``wait_timeout`` is the only reserved keyword: a driver's ``timeout=`` still reaches it.
+        """``offload_timeout`` is the only reserved keyword: a driver's ``timeout=`` still reaches it.
 
         Taking ``timeout`` for the deadline would silently strip a driver's own
         socket timeout, the one bound that actually returns the thread.
@@ -97,7 +97,7 @@ class TestWithinTheDeadline:
         def _driver(*, timeout: float) -> float:
             return timeout
 
-        assert await run_in_thread(_driver, timeout=30, wait_timeout=5) == 30
+        assert await run_in_thread(_driver, timeout=30, offload_timeout=5) == 30
         assert await run_in_thread(_driver, timeout=30) == 30
 
     async def test_func_raising_timeout_error_is_not_the_deadline(self) -> None:
@@ -106,10 +106,10 @@ class TestWithinTheDeadline:
         def _driver_timed_out() -> None:
             raise TimeoutError("driver read timed out")
 
-        with offload_owner("wait-timeout-driver-own"):
+        with offload_owner("offload-timeout-driver-own"):
             with pytest.raises(TimeoutError, match="driver read timed out"):
-                await run_in_thread(_driver_timed_out, wait_timeout=5)
-        assert "wait-timeout-driver-own" not in offload._LEDGER.stranded()
+                await run_in_thread(_driver_timed_out, offload_timeout=5)
+        assert "offload-timeout-driver-own" not in offload._LEDGER.stranded()
 
     async def test_no_deadline_waits_as_long_as_the_call_runs(self) -> None:
         def _slower_than_a_deadline_would_be() -> str:
@@ -124,9 +124,9 @@ class TestOnExpiry:
         self, hangs: list[_Hang]
     ) -> None:
         hang = _hang(hangs)
-        with offload_owner("wait-timeout-freed"):
+        with offload_owner("offload-timeout-freed"):
             with pytest.raises(TimeoutError) as expired:
-                await run_in_thread(hang, wait_timeout=_DEADLINE)
+                await run_in_thread(hang, offload_timeout=_DEADLINE)
         assert hang.started.is_set()
         # The property, not a timing: the caller is back while the thread is
         # still blocked, so it did not wait for the call.
@@ -139,11 +139,11 @@ class TestOnExpiry:
         self, hangs: list[_Hang]
     ) -> None:
         """The FND-2973 accounting: stranded on expiry, released when the thread returns."""
-        app = "wait-timeout-stranded"
+        app = "offload-timeout-stranded"
         hang = _hang(hangs)
         with offload_owner(app):
             with pytest.raises(TimeoutError):
-                await run_in_thread(hang, wait_timeout=_DEADLINE)
+                await run_in_thread(hang, offload_timeout=_DEADLINE)
 
         assert offload._LEDGER.stranded().get(app) == 1
         assert offload._LEDGER.in_flight(app) == 1
@@ -157,12 +157,12 @@ class TestOnExpiry:
     ) -> None:
         """A deadline frees the caller, not the slot: the cap still sees the thread."""
         monkeypatch.setenv(OFFLOAD_MAX_THREADS_PER_APP_ENV, "1")
-        app = "wait-timeout-capped"
+        app = "offload-timeout-capped"
         with offload_owner(app):
             with pytest.raises(TimeoutError):
-                await run_in_thread(_hang(hangs), wait_timeout=_DEADLINE)
+                await run_in_thread(_hang(hangs), offload_timeout=_DEADLINE)
             with pytest.raises(ResourceExhaustedError):
-                await run_in_thread(lambda: "never runs", wait_timeout=_DEADLINE)
+                await run_in_thread(lambda: "never runs", offload_timeout=_DEADLINE)
 
     async def test_expiry_requests_the_calls_cancel_handle(
         self, hangs: list[_Hang]
@@ -172,9 +172,9 @@ class TestOnExpiry:
         handle = CancelHandle()
         handle.set(hang.release.set)
 
-        with offload_owner("wait-timeout-cancel-handle"):
+        with offload_owner("offload-timeout-cancel-handle"):
             with pytest.raises(TimeoutError):
-                await run_in_thread(handle.bind(hang), wait_timeout=_DEADLINE)
+                await run_in_thread(handle.bind(hang), offload_timeout=_DEADLINE)
 
         await _wait_until(hang.returned.is_set, "the driver cancel to free the thread")
         assert handle.requested
@@ -191,16 +191,16 @@ class TestOnExpiry:
             seen.append(handle)
             return hang()
 
-        with offload_owner("wait-timeout-fresh-handle"):
+        with offload_owner("offload-timeout-fresh-handle"):
             with pytest.raises(TimeoutError):
-                await run_in_thread(_call, wait_timeout=_DEADLINE)
+                await run_in_thread(_call, offload_timeout=_DEADLINE)
         await _wait_until(lambda: bool(seen), "the call to start")
         assert seen[0].requested
 
     async def test_a_call_still_queued_at_expiry_never_starts(
         self, hangs: list[_Hang]
     ) -> None:
-        app = "wait-timeout-queued"
+        app = "offload-timeout-queued"
         blocker = _hang(hangs)
         queued = _hang(hangs)
         pool = concurrent.futures.ThreadPoolExecutor(
@@ -211,7 +211,7 @@ class TestOnExpiry:
                 first = asyncio.create_task(run_in_thread(blocker))
                 await _wait_until(blocker.started.is_set, "the blocker to start")
                 with pytest.raises(TimeoutError):
-                    await run_in_thread(queued, wait_timeout=_DEADLINE)
+                    await run_in_thread(queued, offload_timeout=_DEADLINE)
                 # Cancelled in the queue, so nothing is stranded and its slot is back.
                 assert app not in offload._LEDGER.stranded()
                 assert offload._LEDGER.in_flight(app) == 1
@@ -226,10 +226,10 @@ class TestOnExpiry:
     async def test_a_spent_budget_never_starts_the_call(self, budget: float) -> None:
         """A remaining budget at or below zero fails at once instead of stranding a thread."""
         ran = threading.Event()
-        app = "wait-timeout-spent"
+        app = "offload-timeout-spent"
         with offload_owner(app):
             with pytest.raises(TimeoutError, match="not started"):
-                await run_in_thread(ran.set, wait_timeout=budget)
+                await run_in_thread(ran.set, offload_timeout=budget)
         assert not ran.is_set()
         assert offload._LEDGER.in_flight(app) == 0
 
@@ -239,12 +239,12 @@ class TestCancellationDuringADeadline:
         self, hangs: list[_Hang]
     ) -> None:
         """An outer cancel inside the deadline takes the same path as without one."""
-        app = "wait-timeout-outer-cancel"
+        app = "offload-timeout-outer-cancel"
         hang = _hang(hangs)
         handle = CancelHandle()
         with offload_owner(app):
             task = asyncio.create_task(
-                run_in_thread(handle.bind(hang), wait_timeout=_RELEASE_AFTER)
+                run_in_thread(handle.bind(hang), offload_timeout=_RELEASE_AFTER)
             )
         await _wait_until(hang.started.is_set, "the call to start")
         task.cancel()
@@ -262,9 +262,9 @@ class TestTheProgressHoldIsUnchanged:
     ) -> None:
         tracker = RecordingProgressTracker()
         hang = _hang(hangs)
-        with bind_progress_tracker(tracker), offload_owner("wait-timeout-hold"):
+        with bind_progress_tracker(tracker), offload_owner("offload-timeout-hold"):
             with pytest.raises(TimeoutError):
-                await run_in_thread(hang, wait_timeout=_DEADLINE)
+                await run_in_thread(hang, offload_timeout=_DEADLINE)
             assert tracker.held() is False, "the hold outlived the caller's wait"
 
         assert len(tracker.holds) == 1
@@ -275,6 +275,6 @@ class TestTheProgressHoldIsUnchanged:
         tracker = RecordingProgressTracker()
         with bind_progress_tracker(tracker):
             async with holding_progress("declared probe", timeout=30):
-                assert await run_in_thread(lambda: "ok", wait_timeout=5) == "ok"
+                assert await run_in_thread(lambda: "ok", offload_timeout=5) == "ok"
 
         assert [hold.label for hold in tracker.holds] == ["declared probe"]

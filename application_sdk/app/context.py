@@ -758,7 +758,7 @@ class TaskExecutionContext:
         Every keyword reaches ``func``, so this method takes no deadline of its
         own. To stop waiting after a deadline, call the module-level
         :func:`~application_sdk.execution.heartbeat.run_in_thread` with
-        ``wait_timeout=``: on expiry it fires the call's cancel handle, counts
+        ``offload_timeout=``: on expiry it fires the call's cancel handle, counts
         the call stranded, and raises ``TimeoutError``. That frees the caller,
         not the thread; the driver-level timeout above is still required.
 
