@@ -109,9 +109,13 @@ resync_bots = ["atlan-conformance-sync[bot]"]
 # is one of version_bump_files (exact paths, not globs). release-version-bump.yaml opens
 # it as the fleet App and commits as atlan-ci. A person's bump-version branch, or one
 # carrying any other file, is reviewed. It still needs `/gate-check`.
+# version_bump_updaters may also have commits on it (at least one commit must still be
+# a version_bump_bots one): the release train's "Merge branch 'main'" when it brings a
+# behind bump branch up to date. The changed-files rule still covers the whole diff.
 version_bump_branches = ["bump-version"]
 version_bump_bots = ["atlan-app-fleet[bot]", "atlan-ci"]
 version_bump_files = ["pyproject.toml", "uv.lock", "CHANGELOG.md"]
+version_bump_updaters = ["atlan-connectivity-release-train[bot]"]
 # What `atlan-application-sdk-conformance bootstrap` writes, removes or merges into in a
 # connector repo. A managed workflow is named one by one, so the app's own workflows are
 # not covered. test_connector_reviewer_triage_exempt.py reads the destination lists out of
