@@ -34,7 +34,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 157 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
-| `application_sdk.preflight` | _(no description)_ | 42 |
+| `application_sdk.preflight` | _(no description)_ | 74 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
@@ -9568,6 +9568,13 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Summary:** What the gate did with a run, as the outcome row's ``gate_decision`` says.
 - **Defined in:** `application_sdk/preflight/policy.py`
 
+#### `GateFields`
+
+- **Import:** `from application_sdk.preflight.outcome import GateFields`
+- **Signature:** `class GateFields(*, ...)`
+- **Summary:** The fields only the Temporal gate's row carries.
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
 #### `GateReason`
 
 - **Import:** `from application_sdk.preflight.policy import GateReason`
@@ -9596,6 +9603,13 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Summary:** The default transport: call a ``Handler`` instance in this process.
 - **Defined in:** `application_sdk/preflight/transport.py`
 
+#### `OutcomeRow`
+
+- **Import:** `from application_sdk.preflight.outcome import OutcomeRow`
+- **Signature:** `class OutcomeRow(*, ...)`
+- **Summary:** One preflight outcome, as every surface records it.
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
 #### `OutsideTiers`
 
 - **Import:** `from application_sdk.preflight.runner import OutsideTiers`
@@ -9616,6 +9630,20 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Signature:** `class Posture(gate_mode: PreflightGateMode = PreflightGateMode.SOFT, ...)`
 - **Summary:** The app's declared preflight posture: every per-app preflight setting.
 - **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `PreflightRowOutcome`
+
+- **Import:** `from application_sdk.preflight.outcome import PreflightRowOutcome`
+- **Signature:** `class PreflightRowOutcome`
+- **Summary:** The ``outcome`` vocabulary the SDK's own machinery stamps on preflight rows.
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `PreflightSurface`
+
+- **Import:** `from application_sdk.preflight.outcome import PreflightSurface`
+- **Signature:** `class PreflightSurface`
+- **Summary:** Which surface ran ``Handler.preflight_check`` outside a gated run.
+- **Defined in:** `application_sdk/preflight/outcome.py`
 
 #### `PreflightTransport`
 
@@ -9687,6 +9715,13 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Summary:** What a warmup probe's raise in one category does to the gate's wait.
 - **Defined in:** `application_sdk/preflight/policy.py`
 
+#### `WarmupFields`
+
+- **Import:** `from application_sdk.preflight.outcome import WarmupFields`
+- **Signature:** `class WarmupFields(*, ...)`
+- **Summary:** A gate row's warmup wait, already in its wire form.
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
 ### Functions
 
 #### `coerce_gate_mode`
@@ -9739,6 +9774,13 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 
 ### Constants and Enums
 
+#### `APP_NAME_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import APP_NAME_KEY`
+- **Signature:** `APP_NAME_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
 #### `ATTRIBUTION_RANKS`
 
 - **Import:** `from application_sdk.preflight.policy import ATTRIBUTION_RANKS`
@@ -9752,6 +9794,20 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Signature:** `BLOCKING: frozenset[FailureCategory]`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `CHECK_MATRIX_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import CHECK_MATRIX_KEY`
+- **Signature:** `CHECK_MATRIX_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `CHECKS_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import CHECKS_KEY`
+- **Signature:** `CHECKS_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
 
 #### `DEPRECATED_FAIL_OPEN`
 
@@ -9774,6 +9830,111 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/preflight/policy.py`
 
+#### `EMPTY_CHECK_MATRIX`
+
+- **Import:** `from application_sdk.preflight.outcome import EMPTY_CHECK_MATRIX`
+- **Signature:** `EMPTY_CHECK_MATRIX`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `ENTRYPOINT_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import ENTRYPOINT_KEY`
+- **Signature:** `ENTRYPOINT_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `FAILURE_AUDIENCE_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import FAILURE_AUDIENCE_KEY`
+- **Signature:** `FAILURE_AUDIENCE_KEY`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `FAILURE_CHECK_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import FAILURE_CHECK_KEY`
+- **Signature:** `FAILURE_CHECK_KEY`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `FAILURE_MESSAGE_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import FAILURE_MESSAGE_KEY`
+- **Signature:** `FAILURE_MESSAGE_KEY`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `FAILURE_SUGGESTED_ACTION_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import FAILURE_SUGGESTED_ACTION_KEY`
+- **Signature:** `FAILURE_SUGGESTED_ACTION_KEY`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `GATE_ATTEMPTS_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import GATE_ATTEMPTS_KEY`
+- **Signature:** `GATE_ATTEMPTS_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `GATE_CLASSIFICATION_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import GATE_CLASSIFICATION_KEY`
+- **Signature:** `GATE_CLASSIFICATION_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `GATE_DECISION_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import GATE_DECISION_KEY`
+- **Signature:** `GATE_DECISION_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `GATE_DECISION_REASON_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import GATE_DECISION_REASON_KEY`
+- **Signature:** `GATE_DECISION_REASON_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `GATE_DURATION_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import GATE_DURATION_KEY`
+- **Signature:** `GATE_DURATION_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `GATE_MODE_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import GATE_MODE_KEY`
+- **Signature:** `GATE_MODE_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `GATE_TIER_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import GATE_TIER_KEY`
+- **Signature:** `GATE_TIER_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `GATE_TIMEOUT_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import GATE_TIMEOUT_KEY`
+- **Signature:** `GATE_TIMEOUT_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `INTERACTIVE_RAISE_OUTCOMES`
+
+- **Import:** `from application_sdk.preflight.outcome import INTERACTIVE_RAISE_OUTCOMES`
+- **Signature:** `INTERACTIVE_RAISE_OUTCOMES: tuple[PreflightRowOutcome, ...]`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
 #### `MIN_HANDLER_SECONDS`
 
 - **Import:** `from application_sdk.preflight.runner import MIN_HANDLER_SECONDS`
@@ -9788,12 +9949,54 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/preflight/policy.py`
 
+#### `OUTCOME_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import OUTCOME_KEY`
+- **Signature:** `OUTCOME_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `PREFLIGHT_CHECK_EVENT`
+
+- **Import:** `from application_sdk.preflight.outcome import PREFLIGHT_CHECK_EVENT`
+- **Signature:** `PREFLIGHT_CHECK_EVENT: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `PREFLIGHT_FALLBACK_CODE`
+
+- **Import:** `from application_sdk.preflight.outcome import PREFLIGHT_FALLBACK_CODE`
+- **Signature:** `PREFLIGHT_FALLBACK_CODE`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `PREFLIGHT_SURFACE_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import PREFLIGHT_SURFACE_KEY`
+- **Signature:** `PREFLIGHT_SURFACE_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
 #### `PreflightRun`
 
 - **Import:** `from application_sdk.preflight.runner import PreflightRun`
 - **Signature:** `PreflightRun`
 - **Summary:** What one run found. The surface decides what each means for its caller.
 - **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `REASON_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import REASON_KEY`
+- **Signature:** `REASON_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `REQUEST_ID_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import REQUEST_ID_KEY`
+- **Signature:** `REQUEST_ID_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
 
 #### `RETRIED`
 
@@ -9802,12 +10005,33 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/preflight/policy.py`
 
+#### `WARMUP_DURATION_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import WARMUP_DURATION_KEY`
+- **Signature:** `WARMUP_DURATION_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `WARMUP_OUTCOME_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import WARMUP_OUTCOME_KEY`
+- **Signature:** `WARMUP_OUTCOME_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
+
 #### `WARMUP_TERMINAL`
 
 - **Import:** `from application_sdk.preflight.policy import WARMUP_TERMINAL`
 - **Signature:** `WARMUP_TERMINAL: frozenset[FailureCategory]`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/preflight/policy.py`
+
+#### `WARMUP_TRANSITIONS_KEY`
+
+- **Import:** `from application_sdk.preflight.outcome import WARMUP_TRANSITIONS_KEY`
+- **Signature:** `WARMUP_TRANSITIONS_KEY: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/outcome.py`
 
 ## `application_sdk.server`
 

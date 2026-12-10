@@ -49,6 +49,41 @@ from application_sdk.handler.contracts import (
 )
 from application_sdk.preflight import policy as _policy
 
+__all__ = [
+    "APP_NAME_KEY",
+    "CHECKS_KEY",
+    "CHECK_MATRIX_KEY",
+    "EMPTY_CHECK_MATRIX",
+    "ENTRYPOINT_KEY",
+    "FAILURE_AUDIENCE_KEY",
+    "FAILURE_CHECK_KEY",
+    "FAILURE_MESSAGE_KEY",
+    "FAILURE_SUGGESTED_ACTION_KEY",
+    "GATE_ATTEMPTS_KEY",
+    "GATE_CLASSIFICATION_KEY",
+    "GATE_DECISION_KEY",
+    "GATE_DECISION_REASON_KEY",
+    "GATE_DURATION_KEY",
+    "GATE_MODE_KEY",
+    "GATE_TIER_KEY",
+    "GATE_TIMEOUT_KEY",
+    "GateFields",
+    "INTERACTIVE_RAISE_OUTCOMES",
+    "OUTCOME_KEY",
+    "OutcomeRow",
+    "PREFLIGHT_CHECK_EVENT",
+    "PREFLIGHT_FALLBACK_CODE",
+    "PREFLIGHT_SURFACE_KEY",
+    "PreflightRowOutcome",
+    "PreflightSurface",
+    "REASON_KEY",
+    "REQUEST_ID_KEY",
+    "WARMUP_DURATION_KEY",
+    "WARMUP_OUTCOME_KEY",
+    "WARMUP_TRANSITIONS_KEY",
+    "WarmupFields",
+]
+
 #: The body of the interactive surfaces' row. Same string as
 #: ``application_sdk.observability.events.PREFLIGHT_CHECK_EVENT``.
 PREFLIGHT_CHECK_EVENT: Final = "Preflight check outcome"
