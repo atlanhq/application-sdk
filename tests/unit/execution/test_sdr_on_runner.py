@@ -153,8 +153,14 @@ class TestSdrStorageCheckStaysInTheBudget:
     """lens F-0ae207: the object-store probes run inside the run's budget."""
 
     async def test_a_hung_store_gives_an_unverified_row_at_the_budget(self) -> None:
+        cancelled = asyncio.Event()
+
         async def _hang(_infra: object) -> list[object]:
-            await asyncio.sleep(30)
+            try:
+                await asyncio.sleep(30)
+            except asyncio.CancelledError:
+                cancelled.set()
+                raise
             return []
 
         result = PreflightOutput(status=PreflightStatus.READY)
@@ -164,10 +170,9 @@ class TestSdrStorageCheckStaysInTheBudget:
             mock.patch.object(sdr, "get_infrastructure", return_value=None),
             mock.patch.object(sdr, "logger"),
         ):
-            started = time.monotonic()
             downgraded = await SdrStorageCheck().append(result, budget)
-            elapsed = time.monotonic() - started
-        assert elapsed < 5
+        # The probe was abandoned at the budget, not awaited to its end.
+        await asyncio.wait_for(cancelled.wait(), timeout=5)
         assert downgraded is False
         assert result.status is PreflightStatus.READY
         (row,) = result.checks
