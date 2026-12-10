@@ -170,8 +170,9 @@ class InterceptorSettings:
         This setting (``APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR``) still
         decides whether ``App.on_complete()`` runs cleanup: the worker reads it
         once at start and pins it on each run it starts, and ``on_complete``
-        reads the run's pinned value. The interceptor itself is no longer added
-        to the worker.
+        reads the run's pinned value, as does each worker that releases a
+        closed run's tracked local files and scratch directory. The
+        interceptor itself is no longer added to the worker.
     """
 
 
