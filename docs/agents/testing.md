@@ -152,6 +152,54 @@ wrapper's `skipped` / `no_verdict` rows go through Temporal's `workflow.logger`
 (`app/base.py`), which the capture does not read — pin those paths against
 `workflow.logger` directly.
 
+## Running the Preflight Scenarios
+
+`run_preflight_scenarios` runs the standard preflight faults against an app's
+handler on both surfaces that serve it: the worker's gate activity (in a real
+Temporal activity context, hard posture, final attempt) and `POST
+/workflows/v1/check` on the API host's app from `build_asgi_app`. Nothing
+between the surface and the handler is mocked; the run goes through the shared
+preflight runner. One call, inside a suite that already uses the integration
+kit:
+
+```python
+from application_sdk.testing.preflight import run_preflight_scenarios
+
+
+async def test_preflight_scenarios(integration_handler, source_credentials):
+    await run_preflight_scenarios(
+        integration_handler,
+        app_name="mysql",
+        credentials=source_credentials,
+        unreachable_credentials={**source_credentials, "port": 1},
+    )
+```
+
+| Fault | Runs | Expected |
+| --- | --- | --- |
+| `none` | the app's handler, `credentials` | READY or PARTIAL; the gate proceeds |
+| `auth_failure` | the app's handler, every secret-named value replaced | NOT_READY, `AUTH`; the gate blocks |
+| `unreachable_source` | the app's handler, `unreachable_credentials` | NOT_READY, `SOURCE_UNAVAILABLE`; the gate blocks |
+| `hung_probe` | an injected probe that never answers | `TIMEOUT` within the budget (504 on the host); the probe is cancelled |
+| `budget_overrun` | an injected probe that ignores cancellation | `TIMEOUT` within the budget; the runner asked it to stop |
+| `cancellation` | an injected probe; the caller is cancelled mid-probe | the cancellation reaches the caller; the probe stops; no gate row |
+| `malformed_output` | an injected probe returning a dict | `INTERNAL` (500 on the host); never a verdict |
+
+Every cell also fails if a failed check has no typed error, or if the value of
+a secret-named credential it ran with (`extra` included) reaches the verdict,
+the HTTP body or the gate's outcome row. Values are compared decoded, so JSON
+escaping cannot hide one. A value of four characters or more counts anywhere;
+a shorter one only as a token of its own, the rule the runner masks by. Gate
+cells run one at a time per process, because the secret store they swap is
+process-wide. It raises one `AssertionError` naming every failed cell; pass
+`check=False` for the `PreflightScenarioReport` instead. Narrow a run with
+`faults=` and `surfaces=`. The hung and overrun cells take the budget (5s at
+least) each.
+
+The injected faults test the runner, not the app, so the SDK proves them in
+its own suite (`tests/unit/testing/test_preflight_harness.py`); an app runs
+them to prove its handler is wired to the real surfaces.
+
 ## Asserting Other Log Lines
 
 Assert a log line from the record a real sink received, not from a patched

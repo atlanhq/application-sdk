@@ -184,7 +184,13 @@ runs:
         #
         # `pyc` marks entries that carry bytecode (see Install dependencies). It
         # was added so entries saved before that were never restored again.
-        key: venv-${{ runner.os }}-${{ steps.setup-python.outputs.python-version }}-pyc-${{ hashFiles('uv.lock') }}
+        #
+        # `runner.arch` keeps an ARM job and an x64 job on the same Python
+        # patch from restoring each other's venv: it holds compiled native
+        # wheels, which then fail at import with an error that never names the
+        # cache. The uv binary key above carries it for the same reason;
+        # test_setup_deps_uv_cache_key.py asserts both do.
+        key: venv-${{ runner.os }}-${{ runner.arch }}-${{ steps.setup-python.outputs.python-version }}-pyc-${{ hashFiles('uv.lock') }}
         lookup-only: ${{ inputs.lookup-only }}
 
     - name: Install dependencies

@@ -484,17 +484,18 @@ RULES: tuple[RuleDefinition, ...] = (
         ),
         rule_interactions=(
             "Applied together with F011 on preflight paths. run_in_thread moves "
-            "the work to the SDK's pool but carries no deadline, so F011 treats "
-            "the swapped call exactly as it treated asyncio.to_thread: an "
-            "executor wait that must sit under an enclosing deadline. When the "
-            "flagged offload is on a preflight path, add the deadline in the "
-            "same edit, using the module-level "
-            "application_sdk.execution.heartbeat.run_in_thread (preflight runs on "
-            "Handler, and App.run_in_thread raises outside a @task): "
-            "asyncio.wait_for(run_in_thread(fn, arg), "
-            "timeout=...) or async with asyncio.timeout(...) sized from the "
-            "remaining preflight budget. A swap that keeps an existing deadline "
-            "must keep it around the new call."
+            "the work to the SDK's pool but waits as long as the call runs unless "
+            "given a deadline, so F011 treats a bare swapped call exactly as it "
+            "treated asyncio.to_thread. When the flagged offload is on a "
+            "preflight path, add the deadline in the same edit, using the "
+            "module-level application_sdk.execution.heartbeat.run_in_thread "
+            "(preflight runs on Handler, and App.run_in_thread raises outside a "
+            "@task): run_in_thread(fn, arg, offload_timeout=...) sized from the "
+            "remaining preflight budget, or, on an SDK without offload_timeout, "
+            "asyncio.wait_for(run_in_thread(fn, arg), timeout=...). The deadline "
+            "frees the caller, not the thread, so fn keeps its driver-level "
+            "timeout. A swap that keeps an existing deadline must keep it around "
+            "the new call."
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.PRESCRIPTION,

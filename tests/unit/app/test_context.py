@@ -946,11 +946,19 @@ class TestTaskExecutionContextRunInThread:
         offload lands on the SDK's blocking pool and inside its auto-hold. A
         local re-implementation would satisfy every behavioural test above while
         losing both.
+
+        Since FND-4109 the name is ``_run_in_thread_passthrough``: the same
+        substrate body as ``run_in_thread``, without the ``offload_timeout``
+        keyword the module-level function keeps for itself, so every keyword
+        still reaches ``func`` through this wrapper.
         """
-        from application_sdk._runtime.offload import run_in_thread
+        from application_sdk._runtime import offload
         from application_sdk.app import context as context_module
 
-        assert context_module.run_in_thread is run_in_thread
+        assert (
+            context_module._run_in_thread_passthrough
+            is offload._run_in_thread_passthrough
+        )
 
 
 # ---------------------------------------------------------------------------

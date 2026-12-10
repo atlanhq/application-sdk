@@ -94,6 +94,7 @@ Implementation references:
 - [Discovery](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/suite/checks/preflight/_common.py), [typed failure detector](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/suite/checks/preflight/_untyped_failure.py), and [metadata parity detector](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/suite/checks/preflight/_metadata_parity.py).
 - [Rule schema](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/suite/schema/disposition.py) and [suite runner](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/suite/runner.py).
 - [Outcome assertion helpers](https://github.com/atlanhq/application-sdk/blob/main/application_sdk/testing/preflight.py).
+- [Scenario harness](https://github.com/atlanhq/application-sdk/blob/main/application_sdk/testing/preflight_harness.py): `run_preflight_scenarios` runs the standard faults against a handler on the worker gate and the hosted ASGI app, through the real runner.
 
 ## Proposed rule allocation
 
