@@ -81,14 +81,112 @@ _USE_DEFAULT = object()
 #: accidentally — see ADR-0018 → *Migration*.
 _START_TO_CLOSE_BACKSTOP_SECONDS = 86_400
 
+#: The default beat interval when a task declares no ``auto_heartbeat_seconds``.
+_DEFAULT_AUTO_HEARTBEAT_SECONDS = 10
+
 # Env-var-driven defaults for @task timeouts. Read once at import time so the
 # value is stable for the process lifetime (same pattern as constants.py).
 # Apps that need a different per-task value pass it explicitly to @task().
 HEARTBEAT_TIMEOUT_ENV = "ATLAN_HEARTBEAT_TIMEOUT_SECONDS"
-_DEFAULT_HEARTBEAT_TIMEOUT_SECONDS: int = env_int(HEARTBEAT_TIMEOUT_ENV, 60)
-_DEFAULT_TIMEOUT_SECONDS: int = env_int(
-    "ATLAN_START_TO_CLOSE_TIMEOUT_SECONDS", _START_TO_CLOSE_BACKSTOP_SECONDS
-)
+START_TO_CLOSE_TIMEOUT_ENV = "ATLAN_START_TO_CLOSE_TIMEOUT_SECONDS"
+
+
+def _load_default_heartbeat_timeout_seconds() -> int:
+    """Read the fleet-wide heartbeat timeout. Warns and uses 60 when unusable.
+
+    The floor is one second above the default beat, not one second. A timeout
+    at or below the beat interval fails every attempt that outlives it with a
+    heartbeat timeout, and :func:`task` rejects that pair at decoration. Taking
+    it from the env would make every ``@task`` that inherits both defaults raise
+    at import, so a typo in one deployment manifest would stop the worker
+    booting rather than cost one config value.
+    """
+    return env_int(
+        HEARTBEAT_TIMEOUT_ENV, 60, minimum=_DEFAULT_AUTO_HEARTBEAT_SECONDS + 1
+    )
+
+
+def _load_default_timeout_seconds() -> int:
+    """Read the fleet-wide ``start_to_close`` default. Warns and uses 24 h when unusable.
+
+    Zero or negative would make every inheriting ``@task`` raise at decoration
+    (see :func:`_load_default_heartbeat_timeout_seconds` for why that is the
+    wrong place to find out), so the reader rejects it first.
+    """
+    return env_int(
+        START_TO_CLOSE_TIMEOUT_ENV, _START_TO_CLOSE_BACKSTOP_SECONDS, minimum=1
+    )
+
+
+_DEFAULT_HEARTBEAT_TIMEOUT_SECONDS: int = _load_default_heartbeat_timeout_seconds()
+_DEFAULT_TIMEOUT_SECONDS: int = _load_default_timeout_seconds()
+
+
+def _validate_timing_declaration(
+    timeout_seconds: int,
+    heartbeat_timeout_seconds: int | None,
+    auto_heartbeat_seconds: int | None,
+    retry_max_attempts: int,
+) -> None:
+    """Reject resolved timing values that can never work.
+
+    Each check names a failure that otherwise surfaces only in a production run:
+
+    * ``timeout_seconds <= 0``: not a bound on an attempt. Temporal reads a
+      zero timeout as "unset", and a negative one is not a duration.
+    * ``heartbeat_timeout_seconds <= 0``: every attempt fails its heartbeat
+      check at once. ``None`` disables heartbeating and is allowed.
+    * ``auto_heartbeat_seconds <= 0``: the beat loop waits zero seconds between
+      beats, so it spins on the activity's event loop for the whole attempt.
+      ``None`` disables auto-heartbeating and is allowed.
+    * ``auto_heartbeat_seconds >= heartbeat_timeout_seconds``: the beat never
+      arrives inside the window, so every attempt that outlives the timeout
+      fails with a heartbeat timeout and burns its retries.
+    * ``retry_max_attempts < 0``: not a retry count. ``0`` is Temporal's
+      "unlimited" and is allowed.
+
+    Raises:
+        TaskDeclarationError: On the first unusable value. Raised at decoration,
+            like the watchdog checks: an app's own source is where these values
+            come from (the env defaults are floored by their readers).
+    """
+    if not timeout_seconds > 0:
+        raise TaskDeclarationError(
+            message=f"timeout_seconds={timeout_seconds!r} must be a positive number "
+            "of seconds. Omit it to take the 24 h backstop; a zero or negative "
+            "start_to_close bound does not bound an attempt."
+        )
+    if heartbeat_timeout_seconds is not None and not heartbeat_timeout_seconds > 0:
+        raise TaskDeclarationError(
+            message=f"heartbeat_timeout_seconds={heartbeat_timeout_seconds!r} must be "
+            "a positive number of seconds. Pass None to disable heartbeating; a "
+            "zero or negative window fails every attempt on its first check."
+        )
+    if auto_heartbeat_seconds is not None and not auto_heartbeat_seconds > 0:
+        raise TaskDeclarationError(
+            message=f"auto_heartbeat_seconds={auto_heartbeat_seconds!r} must be a "
+            "positive number of seconds. Pass None to disable auto-heartbeating; "
+            "a zero or negative interval turns the beat into a busy loop on the "
+            "activity's event loop."
+        )
+    if (
+        auto_heartbeat_seconds is not None
+        and heartbeat_timeout_seconds is not None
+        and auto_heartbeat_seconds >= heartbeat_timeout_seconds
+    ):
+        raise TaskDeclarationError(
+            message=f"auto_heartbeat_seconds={auto_heartbeat_seconds!r} must be less "
+            f"than heartbeat_timeout_seconds={heartbeat_timeout_seconds!r}. A beat "
+            "that does not land inside the heartbeat window fails every attempt "
+            "that outlives it with a heartbeat timeout. Keep the beat at about a "
+            "sixth of the timeout (the defaults are 10 s and 60 s)."
+        )
+    if retry_max_attempts < 0:
+        raise TaskDeclarationError(
+            message=f"retry_max_attempts={retry_max_attempts!r} must be zero or more. "
+            "Use 1 for a single attempt with no retries; 0 means unlimited "
+            "attempts, as in Temporal's RetryPolicy."
+        )
 
 
 def _validate_watchdog_declaration(
@@ -542,8 +640,9 @@ def task(
             instead. Passing any of the three alongside ``retry_policy`` warns
             at decoration today and raises :class:`TaskDeclarationError` from
             v4.0.0.
-        retry_max_attempts: Maximum retry attempts (default 3). Not allowed
-            together with retry_policy.
+        retry_max_attempts: Maximum retry attempts (default 3). ``0`` means
+            unlimited, as in Temporal's ``RetryPolicy``; negative is rejected.
+            Not allowed together with retry_policy.
         retry_initial_interval_seconds: Delay before the first retry, in seconds
             (default 1). Later delays grow from it by the backoff coefficient,
             so this is the knob that widens the window a small attempt budget
@@ -556,10 +655,12 @@ def task(
             is received within this window, Temporal restarts the activity. Set to
             None to disable heartbeating entirely. Defaults to
             ``ATLAN_HEARTBEAT_TIMEOUT_SECONDS`` env var, or 60 s if unset.
-            Explicit values take precedence over the env var.
+            Explicit values take precedence over the env var. Must be positive,
+            and greater than ``auto_heartbeat_seconds`` when both are set.
         auto_heartbeat_seconds: Auto-heartbeat interval - framework sends
             heartbeats at this rate in a background task. Set to None to disable
             auto-heartbeating (manual only). Default: 10 seconds (~1/6 of timeout).
+            Must be positive, and less than ``heartbeat_timeout_seconds``.
         pool: Logical worker-pool name for this task. When set, the framework
             routes this activity to the task queue registered for that pool via
             ``ATLAN_POOL_<POOL>_QUEUE``. Must match a key in the app's pkl
@@ -599,7 +700,9 @@ def task(
         The decorated function with task metadata attached.
 
     Raises:
-        TaskDeclarationError: If the method doesn't follow the contract pattern.
+        TaskDeclarationError: If the method doesn't follow the contract pattern,
+            or a timing value can never work (a non-positive timeout or beat,
+            a beat at or above the heartbeat timeout, negative retry attempts).
     """
     if pool is not None:
         if not pool or not pool.strip():
@@ -656,9 +759,15 @@ def task(
         else cast("int | None", heartbeat_timeout_seconds)
     )
     resolved_auto_heartbeat: int | None = (
-        10
+        _DEFAULT_AUTO_HEARTBEAT_SECONDS
         if auto_heartbeat_seconds is _USE_DEFAULT
         else cast("int | None", auto_heartbeat_seconds)
+    )
+    _validate_timing_declaration(
+        resolved_timeout,
+        resolved_heartbeat_timeout,
+        resolved_auto_heartbeat,
+        resolved_retry_max_attempts,
     )
     resolved_schedule_to_close: int | None = (
         _DEFAULT_SCHEDULE_TO_CLOSE_SECONDS

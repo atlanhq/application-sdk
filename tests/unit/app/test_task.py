@@ -673,6 +673,124 @@ class TestTaskEnvVarDefaults:
         result = env_int("ATLAN_HEARTBEAT_TIMEOUT_SECONDS", 60)
         assert result == 60
 
+    @staticmethod
+    def _capture_env_warnings(monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        """Record what the reader reports. It warns through the SDK logger,
+        which caplog cannot see, so swap the one reporting seam instead."""
+        import application_sdk.common._env as common_env
+
+        reported: list[str] = []
+        monkeypatch.setattr(common_env, "_report", reported.append)
+        return reported
+
+    @pytest.mark.parametrize("raw", ["0", "-5", "10"])
+    def test_an_unusable_heartbeat_timeout_falls_back_to_60_with_a_warning(
+        self, monkeypatch: pytest.MonkeyPatch, raw: str
+    ) -> None:
+        """A window at or below the default 10 s beat fails every long attempt.
+
+        Taking it from the env would make every ``@task`` that inherits both
+        defaults raise at import, so the reader refuses it instead: the worker
+        boots on 60 s and the warning names the rejected value.
+        """
+        warnings = self._capture_env_warnings(monkeypatch)
+        monkeypatch.setenv("ATLAN_HEARTBEAT_TIMEOUT_SECONDS", raw)
+        assert self._task_module()._load_default_heartbeat_timeout_seconds() == 60
+        assert warnings == [
+            f"ATLAN_HEARTBEAT_TIMEOUT_SECONDS={raw} is below 11; using the default 60"
+        ]
+
+    def test_a_heartbeat_timeout_above_the_beat_is_taken(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        monkeypatch.setenv("ATLAN_HEARTBEAT_TIMEOUT_SECONDS", "11")
+        assert self._task_module()._load_default_heartbeat_timeout_seconds() == 11
+
+    @pytest.mark.parametrize("raw", ["0", "-5"])
+    def test_an_unusable_start_to_close_falls_back_to_the_backstop_with_a_warning(
+        self, monkeypatch: pytest.MonkeyPatch, raw: str
+    ) -> None:
+        module = self._task_module()
+        warnings = self._capture_env_warnings(monkeypatch)
+        monkeypatch.setenv("ATLAN_START_TO_CLOSE_TIMEOUT_SECONDS", raw)
+        assert (
+            module._load_default_timeout_seconds()
+            == module._START_TO_CLOSE_BACKSTOP_SECONDS
+        )
+        assert warnings == [
+            f"ATLAN_START_TO_CLOSE_TIMEOUT_SECONDS={raw} is below 1; "
+            "using the default 86400"
+        ]
+
+
+# =============================================================================
+# @task timing values that cannot work (FND-6138)
+# =============================================================================
+
+
+class TestTaskTimingValidation:
+    """Values that only ever fail in a production run are rejected at decoration."""
+
+    @pytest.mark.parametrize(
+        ("kwargs", "match"),
+        [
+            # The default 10 s beat never lands inside a 5 s window.
+            ({"heartbeat_timeout_seconds": 5}, "must be less than"),
+            ({"auto_heartbeat_seconds": 0}, "auto_heartbeat_seconds=0 must be"),
+            ({"auto_heartbeat_seconds": -1}, "auto_heartbeat_seconds=-1 must be"),
+            ({"timeout_seconds": 0}, "timeout_seconds=0 must be"),
+            ({"timeout_seconds": -5}, "timeout_seconds=-5 must be"),
+            ({"heartbeat_timeout_seconds": 0}, "heartbeat_timeout_seconds=0 must be"),
+            ({"retry_max_attempts": -1}, "retry_max_attempts=-1 must be"),
+            (
+                {"heartbeat_timeout_seconds": 10, "auto_heartbeat_seconds": 30},
+                "must be less than",
+            ),
+        ],
+    )
+    def test_an_unworkable_declaration_is_rejected(
+        self, kwargs: dict[str, int], match: str
+    ) -> None:
+        with pytest.raises(TaskDeclarationError, match=match):
+
+            class MyApp:
+                @task(**kwargs)
+                async def my_task(self, input: SimpleInput) -> SimpleOutput:
+                    return SimpleOutput()
+
+    def test_a_beat_equal_to_the_window_is_rejected(self) -> None:
+        """A beat exactly at the window races it, and loses whenever it is late."""
+        with pytest.raises(TaskDeclarationError, match="must be less than"):
+
+            class MyApp:
+                @task(heartbeat_timeout_seconds=30, auto_heartbeat_seconds=30)
+                async def my_task(self, input: SimpleInput) -> SimpleOutput:
+                    return SimpleOutput()
+
+    @pytest.mark.parametrize(
+        "kwargs",
+        [
+            {"heartbeat_timeout_seconds": None},
+            {"auto_heartbeat_seconds": None},
+            {"heartbeat_timeout_seconds": None, "auto_heartbeat_seconds": 600},
+            {"heartbeat_timeout_seconds": 11},
+            {"heartbeat_timeout_seconds": 120, "auto_heartbeat_seconds": 119},
+            {"retry_max_attempts": 0},
+            {"timeout_seconds": 1},
+        ],
+    )
+    def test_the_boundaries_and_opt_outs_are_accepted(
+        self, kwargs: dict[str, int | None]
+    ) -> None:
+        """``None`` disables, ``0`` attempts is Temporal's "unlimited"."""
+
+        class MyApp:
+            @task(**kwargs)
+            async def my_task(self, input: SimpleInput) -> SimpleOutput:
+                return SimpleOutput()
+
+        assert get_task_metadata(MyApp.my_task) is not None
+
 
 # =============================================================================
 # @task stall watchdog (ADR-0018 / FND-296)
