@@ -255,13 +255,14 @@ class AppConfig:
     # Common
     log_level: str = "INFO"
     """Uvicorn's log level (the handler's HTTP server). The SDK logger is
-    configured at import time from ``ATLAN_LOG_LEVEL`` (``constants.LOG_LEVEL``)
-    and does not read this field."""
+    configured at import time from ``ATLAN_LOG_LEVEL``, falling back to
+    ``LOG_LEVEL`` (``constants.LOG_LEVEL``), and does not read this field."""
 
     service_name: str = ""
-    """The ``service.name`` telemetry carries: ``constants.SERVICE_NAME``, read
-    from ``OTEL_SERVICE_NAME`` at import time. Reported, not applied: setting
-    it does not rename traces, metrics or logs."""
+    """The ``service.name`` telemetry carries: ``service.name`` from
+    ``OTEL_RESOURCE_ATTRIBUTES`` if set, else ``OTEL_SERVICE_NAME``, both read
+    at import time. Reported, not applied: setting it does not rename traces,
+    metrics or logs."""
     health_port: int = 8081
 
     # TLS
@@ -342,18 +343,20 @@ class AppConfig:
         if "," in app_module:
             raise MultiAppModuleError(app_module=app_module)
 
-        from application_sdk.constants import (  # noqa: PLC0415 — cold path: lazy access to env-var-derived constants
-            SERVICE_NAME,
+        from application_sdk.observability.utils import (  # noqa: PLC0415 — cold path: config resolution runs once at startup
+            resolve_service_name,
         )
 
+        service_name = resolve_service_name()
         if getattr(args, "service_name", None):
             # Telemetry is configured when application_sdk.observability is
             # imported, before argv is parsed, so the flag never reached it.
             logger.warning(
                 "--service-name is ignored and will be removed in v4.0.0: "
                 "telemetry is exported as service.name=%s. Set "
-                "OTEL_SERVICE_NAME to change it",
-                SERVICE_NAME,
+                "OTEL_SERVICE_NAME, or service.name in OTEL_RESOURCE_ATTRIBUTES, "
+                "to change it",
+                service_name,
             )
 
         # Task queue: prefer ATLAN_APPLICATION_NAME+ATLAN_DEPLOYMENT_NAME (matches v2
@@ -393,7 +396,7 @@ class AppConfig:
             health_port=_health_port_arg
             if (_health_port_arg := getattr(args, "health_port", None)) is not None
             else _env_int("ATLAN_HEALTH_PORT", 8081),
-            service_name=SERVICE_NAME,
+            service_name=service_name,
             # TLS
             # v2 compat: ATLAN_WORKFLOW_TLS_ENABLED is the legacy name; charts
             # predating the v3 rename still set it. Fall back to the v2 name
@@ -1279,8 +1282,8 @@ Examples:
         "--log-level",
         choices=["DEBUG", "INFO", "WARNING", "ERROR"],
         help=(
-            "Uvicorn (handler HTTP server) log level. The SDK logger reads "
-            "ATLAN_LOG_LEVEL only"
+            "Uvicorn (handler HTTP server) log level. Does not change the SDK "
+            "logger, which reads ATLAN_LOG_LEVEL (falling back to LOG_LEVEL)"
         ),
     )
     # Deprecated, removed in v4.0.0: accepted so existing commands still parse,

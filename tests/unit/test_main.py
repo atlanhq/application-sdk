@@ -282,6 +282,24 @@ class TestAppConfigFromArgsAndEnv:
         assert config.service_name == resource_name
         assert config.service_name not in {"flag-name", "env-name", "my-app"}
 
+    def test_service_name_follows_a_resource_attribute_override(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """``service.name`` in ``OTEL_RESOURCE_ATTRIBUTES`` wins on the OTel
+        resource, so ``service_name`` reports it too, not ``OTEL_SERVICE_NAME``."""
+        from application_sdk.observability.utils import build_otel_resource
+
+        monkeypatch.setenv("ATLAN_APP_MODE", "worker")
+        monkeypatch.setenv("ATLAN_APP_MODULE", "pkg:MyApp")
+        monkeypatch.setattr(
+            "application_sdk.observability.utils.OTEL_RESOURCE_ATTRIBUTES",
+            "deployment.environment=test,service.name=custom-name",
+        )
+        config = AppConfig.from_args_and_env(self._make_args())
+
+        assert config.service_name == "custom-name"
+        assert build_otel_resource().attributes["service.name"] == "custom-name"
+
     def test_service_name_flag_warns_that_it_is_ignored(
         self, monkeypatch: pytest.MonkeyPatch
     ) -> None:

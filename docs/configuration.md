@@ -488,7 +488,7 @@ Every SDK connection that can go through an egress proxy resolves it with one ru
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `OTEL_SERVICE_NAME` | `atlan-application-sdk` | Service name in telemetry data: the OTel resource `service.name`, the tracer, the meter and the OTLP logger. The only way to set it: read once at import, before argv is parsed. `ATLAN_SERVICE_NAME` is no longer read (it never reached telemetry; the startup warning names it when set), and `--service-name` is ignored with a warning and removed in v4.0.0. |
+| `OTEL_SERVICE_NAME` | `atlan-application-sdk` | Service name in telemetry data: the OTel resource `service.name`, the tracer, the meter and the OTLP logger. Read once at import, before argv is parsed. `service.name` in `OTEL_RESOURCE_ATTRIBUTES` overrides it on the resource. `ATLAN_SERVICE_NAME` is no longer read (it never reached telemetry; the startup warning names it when set), and `--service-name` is ignored with a warning and removed in v4.0.0. |
 | `OTEL_SERVICE_VERSION` | _(SDK version)_ | Service version in telemetry data. |
 | `OTEL_RESOURCE_ATTRIBUTES` | _(empty)_ | Additional OTel resource attributes (key=value pairs). |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | `http://localhost:4317` | OTLP collector endpoint. Set to the node IP collector in Kubernetes: `$(K8S_NODE_IP):4317`. |

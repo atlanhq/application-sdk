@@ -95,7 +95,7 @@ With sidecar approach: 50+ pods minimum (can't scale to zero).
 | Variable | Description |
 |----------|-------------|
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | OTLP collector endpoint (set to `$(K8S_NODE_IP):4317` by Helm) |
-| `OTEL_SERVICE_NAME` | Service name for all telemetry: traces, metrics and logs. The only way to set it; `ATLAN_SERVICE_NAME` was removed because it never reached telemetry (FND-6142) |
+| `OTEL_SERVICE_NAME` | Service name for all telemetry: traces, metrics and logs. `service.name` in `OTEL_RESOURCE_ATTRIBUTES` overrides it. `ATLAN_SERVICE_NAME` was removed because it never reached telemetry (FND-6142) |
 | `OTEL_RESOURCE_ATTRIBUTES` | Cluster/pod metadata attributes |
 
 ## Consequences
