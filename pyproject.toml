@@ -589,6 +589,9 @@ filterwarnings = [
     # The message starts "App <name>: ..."; pytest splits entries on ":", so
     # `.+?` stands in for the name and its colon.
     "default:App .+? 'workflow_type' body field is deprecated:DeprecationWarning:application_sdk(\\.|$)",
+    # The whole /start route is deprecated (FND-6204); the tests of the route
+    # itself, and the dev runner's auto-start, still call it until v4.0.0.
+    "default:POST /workflows/v1/start is deprecated:DeprecationWarning:application_sdk(\\.|$)",
     "default:application_sdk\\.clients\\.redis_errors\\.\\w+ is deprecated:DeprecationWarning:application_sdk(\\.|$)",
     "default:application_sdk\\.execution\\._temporal\\._lock_errors\\.\\w+ is deprecated:DeprecationWarning:application_sdk(\\.|$)",
 ]
