@@ -127,6 +127,7 @@ def _validate_timing_declaration(
     heartbeat_timeout_seconds: int | None,
     auto_heartbeat_seconds: int | None,
     retry_max_attempts: int,
+    retry_attempts_source: str = "retry_max_attempts",
 ) -> None:
     """Reject resolved timing values that can never work.
 
@@ -143,7 +144,9 @@ def _validate_timing_declaration(
       arrives inside the window, so every attempt that outlives the timeout
       fails with a heartbeat timeout and burns its retries.
     * ``retry_max_attempts < 0``: not a retry count. ``0`` is Temporal's
-      "unlimited" and is allowed.
+      "unlimited" and is allowed. This is the *active* attempt count: a
+      supplied ``retry_policy``'s ``max_attempts`` when there is one, which
+      ``retry_attempts_source`` names in the message.
 
     Raises:
         TaskDeclarationError: On the first unusable value. Raised at decoration,
@@ -183,7 +186,7 @@ def _validate_timing_declaration(
         )
     if retry_max_attempts < 0:
         raise TaskDeclarationError(
-            message=f"retry_max_attempts={retry_max_attempts!r} must be zero or more. "
+            message=f"{retry_attempts_source}={retry_max_attempts!r} must be zero or more. "
             "Use 1 for a single attempt with no retries; 0 means unlimited "
             "attempts, as in Temporal's RetryPolicy."
         )
@@ -763,11 +766,22 @@ def task(
         if auto_heartbeat_seconds is _USE_DEFAULT
         else cast("int | None", auto_heartbeat_seconds)
     )
+    # A supplied policy replaces the scalar retry knobs, so its count is the
+    # one Temporal will run and the one to check.
     _validate_timing_declaration(
         resolved_timeout,
         resolved_heartbeat_timeout,
         resolved_auto_heartbeat,
-        resolved_retry_max_attempts,
+        (
+            retry_policy.max_attempts
+            if retry_policy is not None
+            else resolved_retry_max_attempts
+        ),
+        (
+            "retry_policy.max_attempts"
+            if retry_policy is not None
+            else "retry_max_attempts"
+        ),
     )
     resolved_schedule_to_close: int | None = (
         _DEFAULT_SCHEDULE_TO_CLOSE_SECONDS

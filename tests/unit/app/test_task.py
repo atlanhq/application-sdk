@@ -767,6 +767,31 @@ class TestTaskTimingValidation:
                 async def my_task(self, input: SimpleInput) -> SimpleOutput:
                     return SimpleOutput()
 
+    def test_a_negative_count_in_a_supplied_retry_policy_is_rejected(self) -> None:
+        """The policy replaces the scalar knobs, so its count is the one to check."""
+        from application_sdk.execution.retry import RetryPolicy
+
+        with pytest.raises(
+            TaskDeclarationError, match=r"retry_policy\.max_attempts=-1 must be"
+        ):
+
+            class MyApp:
+                @task(retry_policy=RetryPolicy(max_attempts=-1))
+                async def my_task(self, input: SimpleInput) -> SimpleOutput:
+                    return SimpleOutput()
+
+    def test_an_unlimited_retry_policy_is_accepted(self) -> None:
+        from application_sdk.execution.retry import RetryPolicy
+
+        class MyApp:
+            @task(retry_policy=RetryPolicy(max_attempts=0))
+            async def my_task(self, input: SimpleInput) -> SimpleOutput:
+                return SimpleOutput()
+
+        metadata = get_task_metadata(MyApp.my_task)
+        assert metadata is not None
+        assert metadata.retry_policy is not None
+
     @pytest.mark.parametrize(
         "kwargs",
         [
