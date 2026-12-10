@@ -38,7 +38,8 @@ inputs:
     description: |
       Deprecated and ignored (FND-6109). The built image is always named after
       the calling repo, ghcr.io/<github.repository>:sdr-test-<short-sha> (see
-      build-app-image). Still accepted so existing callers parse.
+      build-app-image). Still accepted so existing callers parse. Will be
+      removed in v3.76.0 (FND-6156).
     required: false
     default: ""
   test-path:

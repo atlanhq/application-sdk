@@ -43,7 +43,7 @@ inputs:
       digest of the SDK ref and base image when either is pinned (see
       derive_e2e_image_name.py and derive_e2e_image_tag.py). A value that differs
       from the repo name draws a warning. Still accepted so existing callers
-      parse.
+      parse. Will be removed in v3.76.0 (FND-6156).
     required: false
     default: ""
   application-sdk-ref:

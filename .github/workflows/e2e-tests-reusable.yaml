@@ -22,7 +22,7 @@ on:
       app-image-name:
         type: string
         required: true
-        description: "Forwarded by tests-reusable.yaml; see the input of the same name there."
+        description: "Deprecated and ignored (FND-6109): forwarded by tests-reusable.yaml only into build-app-image's and sdr-e2e's deprecated input of the same name. Will be removed in v3.76.0 (FND-6156), with tests-reusable.yaml's forward."
       app-name:
         type: string
         required: true
