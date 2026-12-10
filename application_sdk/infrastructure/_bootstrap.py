@@ -61,38 +61,39 @@ def _parse_all_component_yamls(components_dir: Path) -> dict[str, dict[str, str]
 
     Returns a mapping of component name → dict of allowlisted metadata values.
     Non-allowlisted keys (secrets, connection strings, credentials) are never included.
-    Silently returns an empty dict on any parse error.
+
+    Files are read by the shared component loader
+    (:func:`application_sdk.infrastructure._components.iter_components`), the
+    same one the object-store resolver uses: ``*.yaml`` and ``*.yml``,
+    multi-document files, and a file that does not parse is skipped with a
+    warning without dropping the other files' components.
 
     Values sourced from a ``secretKeyRef`` are redacted to ``"(from secret)"``:
     they resolve to secret-store contents on the secure k8s path, so emitting
     them would leak to startup INFO logs even when the key itself is on the
     allowlist (``endpoint``, ``accountName``).
     """
-    import yaml  # noqa: PLC0415 — cold path: yaml only when reading dapr binding YAML
+    from application_sdk.infrastructure._components import (  # noqa: PLC0415
+        iter_components,
+    )
 
     result: dict[str, dict[str, str]] = {}
-    try:
-        for yaml_file in sorted(components_dir.glob("*.yaml")):
-            with yaml_file.open(encoding="utf-8") as fh:
-                doc = yaml.safe_load(fh)
-            if not doc or doc.get("kind") != "Component":
+    for doc in iter_components(components_dir):
+        name = doc["metadata"]["name"]
+        spec = doc.get("spec")
+        items = spec.get("metadata") if isinstance(spec, dict) else None
+        safe: dict[str, str] = {}
+        for item in items if isinstance(items, list) else []:
+            if not isinstance(item, dict):
                 continue
-            name = doc.get("metadata", {}).get("name")
-            if not name:
+            key = item.get("name")
+            if not key or key not in _SAFE_METADATA_KEYS:
                 continue
-            spec = doc.get("spec", {})
-            safe: dict[str, str] = {}
-            for item in spec.get("metadata", []) or []:
-                key = item.get("name")
-                if not key or key not in _SAFE_METADATA_KEYS:
-                    continue
-                if "secretKeyRef" in item:
-                    safe[key] = "(from secret)"
-                elif "value" in item:
-                    safe[key] = str(item["value"])
-            result[name] = safe
-    except Exception:
-        logger.warning("Could not parse component YAMLs for diagnostics", exc_info=True)
+            if "secretKeyRef" in item:
+                safe[key] = "(from secret)"
+            elif "value" in item:
+                safe[key] = str(item["value"])
+        result[name] = safe
     return result
 
 

@@ -705,52 +705,30 @@ def _reset_direct_publish_state() -> None:
 def _read_http_binding_url(components_dir: str, name: str) -> str | None:
     """Return the ``url`` of the ``bindings.http`` Component *name* in *components_dir*.
 
-    Reads every ``*.yaml`` file with a per-file guard, so one malformed or
-    unrendered sibling cannot hide a valid eventstore component. Returns
+    Reads the directory through the shared component loader, so one malformed
+    or unrendered sibling cannot hide a valid eventstore component, and
+    ``*.yml`` and multi-document files are read as Dapr reads them. Returns
     ``None`` when the component is absent, is not ``bindings.http`` (e.g. the
     SDK's local-dev ``bindings.localstorage`` eventstore), or has no ``url``.
     """
-    from pathlib import Path  # noqa: PLC0415 — cold path
+    from application_sdk.infrastructure._components import (  # noqa: PLC0415 — cold path
+        find_component,
+    )
 
-    import yaml  # noqa: PLC0415 — cold path
-
-    directory = Path(components_dir)
-    if not directory.is_dir():
+    doc = find_component(name, components_dir)
+    if doc is None:
         return None
-    for yaml_file in sorted(directory.glob("*.yaml")):
-        try:
-            with yaml_file.open(encoding="utf-8") as fh:
-                doc = yaml.safe_load(fh)
-        # conformance: ignore[E004] a sibling component that fails to parse must not hide the eventstore component; skip it and keep looking
-        except Exception:
-            logger.debug(
-                "Skipping unreadable Dapr component file %s", yaml_file, exc_info=True
-            )
-            continue
-        metadata = doc.get("metadata") if isinstance(doc, dict) else None
-        if not (
-            isinstance(doc, dict)
-            and doc.get("kind") == "Component"
-            and isinstance(metadata, dict)
-            and metadata.get("name") == name
-        ):
-            continue
-        spec = doc.get("spec") or {}
-        if spec.get("type") != "bindings.http":
-            logger.debug(
-                "Dapr component %s is %s, not bindings.http; no direct HTTPS fallback",
-                name,
-                spec.get("type"),
-            )
-            return None
-        for item in spec.get("metadata") or []:
-            if (
-                isinstance(item, dict)
-                and item.get("name") == "url"
-                and item.get("value")
-            ):
-                return str(item["value"])
+    spec = doc.get("spec") or {}
+    if spec.get("type") != "bindings.http":
+        logger.debug(
+            "Dapr component %s is %s, not bindings.http; no direct HTTPS fallback",
+            name,
+            spec.get("type"),
+        )
         return None
+    for item in spec.get("metadata") or []:
+        if isinstance(item, dict) and item.get("name") == "url" and item.get("value"):
+            return str(item["value"])
     return None
 
 
