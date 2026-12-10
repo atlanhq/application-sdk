@@ -413,12 +413,14 @@ activities.
 - **Interacts with:** Applied together with P031. P031 moves asyncio.to_thread / run_in_executor(None, ...)
   onto the SDK's run_in_thread; on a preflight path that is the module-level
   application_sdk.execution.heartbeat.run_in_thread, because Handler has no
-  run_in_thread and App.run_in_thread raises outside a @task. run_in_thread carries no
-  deadline of its own, so the swapped call is still an executor wait in F011's view. On
-  a preflight path, add the deadline when moving: wrap the run_in_thread await in
-  asyncio.wait_for(..., timeout=...) or async with asyncio.timeout(...) sized from the
-  remaining preflight budget. Swapping without the deadline leaves F011 firing on the
-  new line.
+  run_in_thread and App.run_in_thread raises outside a @task. On a preflight path, give
+  the moved call its deadline in the same edit: run_in_thread(fn, arg, wait_timeout=...)
+  sized from the remaining preflight budget, which F011 recognises. Only the
+  module-level function takes wait_timeout; the App and task-context wrappers pass every
+  keyword to fn. On an SDK without wait_timeout, wrap the await in asyncio.wait_for(...,
+  timeout=...) or async with asyncio.timeout(...) instead. Either deadline frees the
+  caller, not the thread, so fn still needs a driver-level connect, socket or statement
+  timeout. Swapping without a deadline leaves F011 firing on the new line.
 
 Keep source probes awaitable and bounded across every connection phase.
 

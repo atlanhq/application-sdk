@@ -755,6 +755,13 @@ class TaskExecutionContext:
         threads cannot be forcibly killed; a hang here hangs the thread
         forever.
 
+        Every keyword reaches ``func``, so this method takes no deadline of its
+        own. To stop waiting after a deadline, call the module-level
+        :func:`~application_sdk.execution.heartbeat.run_in_thread` with
+        ``wait_timeout=``: on expiry it fires the call's cancel handle, counts
+        the call stranded, and raises ``TimeoutError``. That frees the caller,
+        not the thread; the driver-level timeout above is still required.
+
         Args:
             func: Blocking function to run. MUST have internal timeout handling.
                 Bind a :class:`~application_sdk.execution.heartbeat.CancelHandle`
