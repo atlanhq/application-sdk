@@ -847,9 +847,13 @@ class SqlApp(_SqlPrimeAuthMixin, _SqlFinalizeMixin, App):
         routing ever changes.
 
         Delegates to :meth:`CredentialRef.resolve_or_none` — prefers the input's
-        own ``credential_ref``, routes direct (credential_guid) / agent
-        (agent_json) modes, and degrades to a GUID ref or ``None`` on a
-        routing edge case.
+        own ``credential_ref``, then routes direct (credential_guid) / agent
+        (agent_json) modes through the strict :meth:`CredentialRef.resolve`,
+        the reader :func:`~application_sdk.credentials.routing.route_credentials`
+        uses too. A misrouted input (``extraction_method="agent"`` with an empty
+        or placeholder ``agent_json``, or an unknown ``extraction_method``)
+        raises :class:`~application_sdk.credentials.errors.CredentialRoutingError`;
+        it is never sent to the vault GUID.
 
         When the input names no credential at all (no GUID, pre-built ref,
         declared named refs or agent signal), falls back to the connection's
@@ -857,6 +861,10 @@ class SqlApp(_SqlPrimeAuthMixin, _SqlFinalizeMixin, App):
         gate uses, so a miner input that reuses a crawler's connection resolves
         the same credential in both places. Before this fallback such an input
         returned ``None`` here.
+
+        Raises:
+            CredentialRoutingError: The input names a credential that cannot be
+                routed.
         """
         ref = CredentialRef.resolve_or_none(input)
         if ref is not None:
