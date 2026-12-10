@@ -225,3 +225,99 @@ def test_worker_and_host_resolve_an_unmatched_id_through_its_entrypoint(
     configmap = w.json()["data"]
     assert configmap["metadata"]["name"] == "parity-miner"
     assert json.loads(configmap["data"]["config"]) == {"form": "miner"}
+
+
+@pytest.fixture
+def shared_stem_clients(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> tuple[TestClient, TestClient]:
+    """Two entry points, ``alpha`` and ``beta``, that each ship a form and a
+    manifest under the same names, so only ``?entrypoint=`` tells them apart."""
+    import application_sdk.handler.service as svc_module
+    from application_sdk.handler.service import create_app_handler_service
+
+    gen = tmp_path / "generated"
+    for ep in ("alpha", "beta"):
+        ep_dir = gen / ep
+        ep_dir.mkdir(parents=True)
+        (ep_dir / "manifest.json").write_text(json.dumps(_MANIFEST))
+        (ep_dir / "form.json").write_text(json.dumps({"config": {"form": ep}}))
+    (gen / "flat.json").write_text(json.dumps({"config": {"form": "flat"}}))
+    (gen / "beta" / "flat.json").write_text(json.dumps({"config": {"form": "nested"}}))
+    monkeypatch.setenv("ATLAN_APPLICATION_NAME", "parity")
+    monkeypatch.setattr(svc_module, "CONTRACT_GENERATED_DIR", gen)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", DeprecationWarning)
+        worker = create_app_handler_service(StaticHandler(), app_name="parity")
+    host = build_asgi_app(StaticHandler(), app_name="parity", generated_dir=gen)
+    return (
+        TestClient(worker, raise_server_exceptions=False),
+        TestClient(host, raise_server_exceptions=False),
+    )
+
+
+def _served_form(client: TestClient, path: str) -> object:
+    response = client.get(path)
+    assert response.status_code == 200, response.text
+    return json.loads(response.json()["data"]["data"]["config"])
+
+
+@pytest.mark.parametrize("ep", ["alpha", "beta"])
+def test_a_shared_stem_resolves_under_the_named_entrypoint(
+    shared_stem_clients: tuple[TestClient, TestClient], ep: str
+) -> None:
+    """FND-6137: a stem present under two entry points is served from the one
+    ``?entrypoint=`` names, not whichever the directory listing yields first."""
+    for client in shared_stem_clients:
+        assert _served_form(
+            client, f"/workflows/v1/configmap/form?entrypoint={ep}"
+        ) == {"form": ep}
+
+
+def test_a_shared_stem_without_an_entrypoint_resolves_in_sorted_order(
+    shared_stem_clients: tuple[TestClient, TestClient],
+) -> None:
+    worker, host = shared_stem_clients
+    path = "/workflows/v1/configmap/form"
+    w, h = worker.get(path), host.get(path)
+    assert (w.status_code, w.content) == (h.status_code, h.content)
+    assert _served_form(worker, path) == {"form": "alpha"}
+
+
+def test_the_flat_root_wins_over_another_entrypoints_copy(
+    shared_stem_clients: tuple[TestClient, TestClient],
+) -> None:
+    """``alpha`` has no ``flat.json``; the flat root's copy is served, not
+    ``beta``'s, which only ``?entrypoint=beta`` reaches."""
+    for client in shared_stem_clients:
+        assert _served_form(
+            client, "/workflows/v1/configmap/flat?entrypoint=alpha"
+        ) == {"form": "flat"}
+        assert _served_form(client, "/workflows/v1/configmap/flat?entrypoint=beta") == {
+            "form": "nested"
+        }
+
+
+@pytest.mark.parametrize("query", ["", "?entrypoint=alpha", "?entrypoint=../beta"])
+def test_the_configmap_route_never_serves_the_manifest(
+    shared_stem_clients: tuple[TestClient, TestClient], query: str
+) -> None:
+    """FND-6137: the manifest goes out only through ``/workflows/v1/manifest``,
+    which stamps its task queue; this route would serve the raw DAG."""
+    worker, host = shared_stem_clients
+    path = f"/workflows/v1/configmap/manifest{query}"
+    w, h = worker.get(path), host.get(path)
+    assert (w.status_code, w.content) == (h.status_code, h.content)
+    assert w.status_code == 404
+    assert "/workflows/v1/manifest" in w.text
+
+
+def test_an_unknown_entrypoint_is_never_joined_onto_the_path(
+    shared_stem_clients: tuple[TestClient, TestClient],
+) -> None:
+    """A query value that is not one of the tree's entry points falls back to
+    the flat root, so it cannot name a directory outside ``generated/``."""
+    for client in shared_stem_clients:
+        assert _served_form(
+            client, "/workflows/v1/configmap/flat?entrypoint=beta%2F..%2Fbeta"
+        ) == {"form": "flat"}
