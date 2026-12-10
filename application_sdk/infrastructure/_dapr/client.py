@@ -510,7 +510,9 @@ def classify_secret_fetch_error(name: str, exc: Exception) -> SecretStoreError:
             body = _dapr_secrets_error_body(exc) or {}
             code = body.get("errorCode")
             if code == _ERR_SECRET_STORES_NOT_CONFIGURED:
-                return SecretStoreUnavailableError(name, cause=exc)
+                return SecretStoreUnavailableError(
+                    name, cause=_keyless_status_error(exc)
+                )
             if code == _ERR_SECRET_GET:
                 if _is_secret_absent_message(name, body.get("message")):
                     return SecretNotFoundError(name)

@@ -704,3 +704,30 @@ async def test_secret_key_absent_from_vault_error_text(case):
     own_str = str(raised).replace(f" | secret={_BUNDLE_KEY}", "")
     for text in (raised.message, own_str, details.message, details.cause_repr):
         assert _BUNDLE_KEY not in (text or "")
+
+
+def test_unconfigured_store_cause_omits_the_request_url():
+    """``ERR_SECRET_STORES_NOT_CONFIGURED`` keeps a cause whose text has no URL:
+    the request path ends in the secret key, and the redactor does not mask
+    URL paths."""
+    from application_sdk.infrastructure._dapr.client import (
+        classify_secret_fetch_error,
+    )
+    from application_sdk.infrastructure.secrets import SecretStoreUnavailableError
+
+    req = httpx.Request(
+        "GET", f"http://localhost:3500/v1.0/secrets/secretstore/{_BUNDLE_KEY}"
+    )
+    body = {"errorCode": "ERR_SECRET_STORES_NOT_CONFIGURED", "message": "none"}
+    resp = httpx.Response(500, request=req, content=json.dumps(body).encode())
+    raw = httpx.HTTPStatusError(
+        f"Server error for url '{req.url}'", request=req, response=resp
+    )
+
+    err = classify_secret_fetch_error(_BUNDLE_KEY, raw)
+
+    assert isinstance(err, SecretStoreUnavailableError)
+    assert isinstance(err.cause, httpx.HTTPStatusError)
+    assert err.cause.response is resp
+    assert _BUNDLE_KEY not in str(err.cause)
+    assert _BUNDLE_KEY not in (err.to_failure_details().cause_repr or "")
