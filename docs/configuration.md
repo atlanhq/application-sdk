@@ -140,8 +140,8 @@ Process-wide defaults for `@task` timing, read once at startup. An explicit valu
 
 | Variable | Default | Description |
 |----------|---------|-------------|
-| `ATLAN_START_TO_CLOSE_TIMEOUT_SECONDS` | `86400` (24 h) | Default `timeout_seconds`: Temporal ends one activity attempt after this many seconds. |
-| `ATLAN_HEARTBEAT_TIMEOUT_SECONDS` | `60` | Default `heartbeat_timeout_seconds`: Temporal retries the activity when no heartbeat arrives within this window. The framework heartbeats every 10 s. |
+| `ATLAN_START_TO_CLOSE_TIMEOUT_SECONDS` | `86400` (24 h) | Default `timeout_seconds`: Temporal ends one activity attempt after this many seconds. A value below 1 logs a warning and uses the default. |
+| `ATLAN_HEARTBEAT_TIMEOUT_SECONDS` | `60` | Default `heartbeat_timeout_seconds`: Temporal retries the activity when no heartbeat arrives within this window. The framework heartbeats every 10 s, so a value below 11 logs a warning and uses the default: a window at or below the beat fails every attempt that outlives it. |
 | `ATLAN_SCHEDULE_TO_CLOSE_TIMEOUT_SECONDS` | _(unset: unbounded)_ | Default `schedule_to_close_seconds`: ceiling on a task's total time across every retry. `0` reads as unset; a negative value logs a warning and is ignored. |
 | `ATLAN_PROGRESS_WATCHDOG` | `warn` | Stall-watchdog mode: `off`, `warn` or `enforce`. `off` disables the watchdog and beats a per-task declaration. An unrecognised value logs a warning and uses `warn`. |
 | `ATLAN_MAX_NO_PROGRESS_SECONDS` | `900` | Default `max_no_progress_seconds`: how long an attempt may report no progress before the watchdog reports a gap. Seconds, fractional allowed (`1200.0` is 1200). A value below `1` (including `0` and negative) or a non-number logs a warning and uses the default, since the lock-wait cadence never drops below 1 s; the storage lock-wait cap (`ATLAN_STORAGE_LOCK_WAIT_PROGRESS_SECONDS`) is computed from the same resolved value. |
