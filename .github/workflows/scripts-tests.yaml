@@ -22,7 +22,11 @@ name: CI script tests
 #   * test_no_wall_clock_asserts.py holds the same three roots to no assertion
 #     on elapsed wall-clock time. It moved here from tests/unit for the same
 #     reason (FND-6119).
-#     The test-root-guards job runs both with no bump-version skip; each
+#   * test_no_dead_fixtures.py holds the same three roots to no unused fixture
+#     or support definition. It moved here from tests/unit too (FND-6148).
+#     test_test_root_guards.py fails if a module under tests/ reads another
+#     test root, so a fourth such guard cannot land there.
+#     The test-root-guards job runs all four with no bump-version skip; each
 #     module's test_this_guard_runs_on_every_pr fails if this workflow gains a
 #     filter or that job gains an `if:`.
 #
@@ -82,7 +86,8 @@ jobs:
         run: uv run --frozen --extra workflows python -m pytest .github/scripts/tests -q
 
   # The guards that read every test root, again, with no bump-version skip:
-  # module size (FND-5877) and wall-clock asserts (FND-6119). The pytest job
+  # module size (FND-5877), wall-clock asserts (FND-6119), dead fixtures and
+  # the check that no such guard lives under tests/ (FND-6148). The pytest job
   # above runs them too, but skips bump-version branches, and nothing stops
   # such a branch from touching a test root. This job costs one runner and a
   # few seconds of tests, so every PR runs the guards. Each module's
@@ -98,5 +103,5 @@ jobs:
         with:
           version: "0.13.10"
 
-      - name: Check test module sizes and wall-clock asserts
-        run: uv run --frozen --extra workflows python -m pytest .github/scripts/tests/test_module_size.py .github/scripts/tests/test_no_wall_clock_asserts.py -q
+      - name: Check test module sizes, wall-clock asserts and dead fixtures
+        run: uv run --frozen --extra workflows python -m pytest .github/scripts/tests/test_module_size.py .github/scripts/tests/test_no_wall_clock_asserts.py .github/scripts/tests/test_no_dead_fixtures.py .github/scripts/tests/test_test_root_guards.py -q
