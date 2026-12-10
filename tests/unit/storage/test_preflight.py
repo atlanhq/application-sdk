@@ -269,7 +269,7 @@ async def test_verify_timeout_is_dependency_unavailable(monkeypatch) -> None:
     """A probe timeout needs no config change, so it stays a retryable outage."""
     import application_sdk.constants as constants_mod
     from application_sdk.errors.categories import FailureCategory
-    from application_sdk.storage.errors import ObjectStorePreflightUnavailableError
+    from application_sdk.storage.errors import ObjectStorePreflightError
 
     monkeypatch.setattr(constants_mod, "ENABLE_ATLAN_UPLOAD", True)
 
@@ -283,7 +283,7 @@ async def test_verify_timeout_is_dependency_unavailable(monkeypatch) -> None:
             side_effect=_stall,
         ),
         patch("application_sdk.storage.preflight._PROBE_TIMEOUT_SECS", 0.01),
-        pytest.raises(ObjectStorePreflightUnavailableError) as exc_info,
+        pytest.raises(ObjectStorePreflightError) as exc_info,
     ):
         await verify_object_store_access(infra)
 
@@ -298,25 +298,25 @@ async def test_verify_connectivity_failure_is_dependency_unavailable(
     monkeypatch,
 ) -> None:
     """An unclassified network failure on every failed store is an outage."""
-    from application_sdk.storage.errors import ObjectStorePreflightUnavailableError
+    from application_sdk.storage.errors import ObjectStorePreflightError
 
     err = await _verify_with_put_error(
         monkeypatch, Exception("connection reset by peer"), None
     )
-    assert type(err) is ObjectStorePreflightUnavailableError
+    assert type(err) is ObjectStorePreflightError
     assert err.failure_count == 1
 
 
 async def test_verify_relocation_is_dependency_unavailable(monkeypatch) -> None:
     """A bucket relocation clears on its own, so it is not a precondition."""
-    from application_sdk.storage.errors import ObjectStorePreflightUnavailableError
+    from application_sdk.storage.errors import ObjectStorePreflightError
 
     err = await _verify_with_put_error(
         monkeypatch,
         Exception("PreconditionFailed: the bucket relocation is in progress"),
         None,
     )
-    assert type(err) is ObjectStorePreflightUnavailableError
+    assert type(err) is ObjectStorePreflightError
 
 
 @pytest.mark.parametrize(
@@ -327,10 +327,10 @@ async def test_verify_relocation_is_dependency_unavailable(monkeypatch) -> None:
 async def test_verify_credential_failure_is_precondition(monkeypatch, message) -> None:
     """A denied or invalid credential clears only once the config changes."""
     from application_sdk.errors.categories import FailureCategory
-    from application_sdk.storage.errors import ObjectStorePreflightError
+    from application_sdk.storage.errors import ObjectStorePreflightConfigError
 
     err = await _verify_with_put_error(monkeypatch, Exception(message), None)
-    assert type(err) is ObjectStorePreflightError
+    assert type(err) is ObjectStorePreflightConfigError
     assert err.category is FailureCategory.PRECONDITION
     assert err.code == "PRECONDITION_STORAGE_PREFLIGHT"
     assert err.effective_retryable is False
@@ -338,19 +338,22 @@ async def test_verify_credential_failure_is_precondition(monkeypatch, message) -
 
 async def test_verify_mixed_failures_are_precondition(monkeypatch) -> None:
     """One store needing a config change makes the whole report PRECONDITION."""
-    from application_sdk.storage.errors import ObjectStorePreflightError
+    from application_sdk.storage.errors import ObjectStorePreflightConfigError
 
     err = await _verify_with_put_error(
         monkeypatch, Exception("connection reset by peer"), Exception("403 Forbidden")
     )
-    assert type(err) is ObjectStorePreflightError
+    assert type(err) is ObjectStorePreflightConfigError
     assert err.failure_count == 2
 
 
 async def test_verify_missing_upstream_is_precondition(monkeypatch) -> None:
     """A missing upstream binding is a config fact, whatever the probes say."""
     import application_sdk.constants as constants_mod
-    from application_sdk.storage.errors import ObjectStorePreflightError
+    from application_sdk.storage.errors import (
+        ObjectStorePreflightConfigError,
+        ObjectStorePreflightError,
+    )
 
     monkeypatch.setattr(constants_mod, "ENABLE_ATLAN_UPLOAD", True)
     fake_obstore = MagicMock()
@@ -361,7 +364,7 @@ async def test_verify_missing_upstream_is_precondition(monkeypatch) -> None:
     with patch.dict("sys.modules", {"obstore": fake_obstore}):
         with pytest.raises(ObjectStorePreflightError) as exc_info:
             await verify_object_store_access(infra)
-    assert type(exc_info.value) is ObjectStorePreflightError
+    assert type(exc_info.value) is ObjectStorePreflightConfigError
 
 
 async def test_verify_probe_failure_propagates_to_preflight_error(monkeypatch) -> None:

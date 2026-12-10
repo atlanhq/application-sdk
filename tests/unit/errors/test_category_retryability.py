@@ -22,7 +22,11 @@ from application_sdk.infrastructure.secrets import (
     SecretStoreAccessDeniedError,
     SecretStoreError,
 )
-from application_sdk.storage.errors import ObjectStorePreflightError, StorageError
+from application_sdk.storage.errors import (
+    ObjectStorePreflightConfigError,
+    ObjectStorePreflightError,
+    StorageError,
+)
 from tests.unit.errors.test_identity_classvars import _LEAVES, _qualified
 
 _RETRYABLE_CATEGORIES: frozenset[FailureCategory] = frozenset(
@@ -114,16 +118,28 @@ class TestSecretStoreAccessDenied:
 
 
 class TestObjectStorePreflight:
-    """A boot-time probe failure that only a config change clears is PRECONDITION."""
+    """The boot probe splits: transient failures stay a retryable outage, and a
+    failure only a config change clears is PRECONDITION."""
 
-    def test_identity(self) -> None:
-        assert ObjectStorePreflightError.category is FailureCategory.PRECONDITION
-        assert ObjectStorePreflightError.code == "PRECONDITION_STORAGE_PREFLIGHT"
+    def test_transient_identity(self) -> None:
+        assert (
+            ObjectStorePreflightError.category is FailureCategory.DEPENDENCY_UNAVAILABLE
+        )
+        assert (
+            ObjectStorePreflightError.code == "DEPENDENCY_UNAVAILABLE_STORAGE_PREFLIGHT"
+        )
         assert ObjectStorePreflightError.audience is Audience.APP_OWNER
-        assert ObjectStorePreflightError.default_retryable is False
+        assert ObjectStorePreflightError.default_retryable is True
 
-    def test_still_caught_as_storage_error(self) -> None:
-        err = ObjectStorePreflightError("store a: denied", failure_count=1)
+    def test_config_identity(self) -> None:
+        assert ObjectStorePreflightConfigError.category is FailureCategory.PRECONDITION
+        assert ObjectStorePreflightConfigError.code == "PRECONDITION_STORAGE_PREFLIGHT"
+        assert ObjectStorePreflightConfigError.audience is Audience.APP_OWNER
+        assert ObjectStorePreflightConfigError.default_retryable is False
+
+    def test_config_error_still_caught_as_preflight_and_storage_error(self) -> None:
+        err = ObjectStorePreflightConfigError("store a: denied", failure_count=1)
+        assert isinstance(err, ObjectStorePreflightError)
         assert isinstance(err, StorageError)
         assert err.message == "store a: denied"
         assert err.failure_count == 1

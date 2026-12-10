@@ -103,8 +103,8 @@ from application_sdk._install import lazy_getattr
 # the SDR preflight, the batch helpers) is worker code the host does not ship:
 # it loads on first use, through ``_LAZY`` below.
 from application_sdk.storage.errors import (
+    ObjectStorePreflightConfigError,
     ObjectStorePreflightError,
-    ObjectStorePreflightUnavailableError,
     StorageAuthError,
     StorageBindingBrokenError,
     StorageBindingNotFoundError,
@@ -282,8 +282,8 @@ __all__ = [
     "StorageConfigError",
     "StorageBindingNotFoundError",
     "StorageBindingBrokenError",
+    "ObjectStorePreflightConfigError",
     "ObjectStorePreflightError",
-    "ObjectStorePreflightUnavailableError",
     "create_store_from_binding_with_put_attrs",
     # Binding secret refs (SDR startup wiring)
     "BindingSecretRefs",

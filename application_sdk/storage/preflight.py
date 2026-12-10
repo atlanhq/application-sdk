@@ -53,8 +53,8 @@ from application_sdk.storage._classify import (
     classify_access_error as _classify_access_error,
 )
 from application_sdk.storage.errors import (
+    ObjectStorePreflightConfigError,
     ObjectStorePreflightError,
-    ObjectStorePreflightUnavailableError,
 )
 
 if TYPE_CHECKING:
@@ -406,12 +406,12 @@ async def verify_object_store_access(infra: InfrastructureContext) -> None:
             ``_create_infrastructure`` in ``infrastructure/_bootstrap.py``.
 
     Raises:
-        ObjectStorePreflightUnavailableError: If every failed store failed
-            only transiently (a timeout, an unclassified connectivity failure
-            or a bucket relocation); category DEPENDENCY_UNAVAILABLE.
-        ObjectStorePreflightError: If any store is inaccessible for a
+        ObjectStorePreflightConfigError: If any store is inaccessible for a
             configuration or credential reason, or the upstream store is absent
             while SDR mode is enabled; category PRECONDITION.
+        ObjectStorePreflightError: If every failed store failed only
+            transiently (a timeout, an unclassified connectivity failure or a
+            bucket relocation); category DEPENDENCY_UNAVAILABLE.
     """
     from application_sdk.constants import (  # noqa: PLC0415 — cold path: SDR-gated; constants only loaded when needed
         DEPLOYMENT_OBJECT_STORE_NAME,
@@ -494,9 +494,9 @@ async def verify_object_store_access(infra: InfrastructureContext) -> None:
         count = len(failures)
         summary = "\n".join(failures)
         error_cls = (
-            ObjectStorePreflightUnavailableError
+            ObjectStorePreflightError
             if all_transient
-            else ObjectStorePreflightError
+            else ObjectStorePreflightConfigError
         )
         raise error_cls(
             f"Object-store access check failed ({count} store(s) with errors):\n{summary}",

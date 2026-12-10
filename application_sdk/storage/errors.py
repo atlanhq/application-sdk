@@ -34,8 +34,8 @@ from application_sdk.errors.leaves import (
 __all__ = [
     "DeploymentObjectStoreMissingError",
     "ObjectStoreNotProvidedError",
+    "ObjectStorePreflightConfigError",
     "ObjectStorePreflightError",
-    "ObjectStorePreflightUnavailableError",
     "SdrStorageDiskFullError",
     "StorageAuthError",
     "StorageBindingBrokenError",
@@ -753,7 +753,7 @@ class StorageIntegrityError(DataIntegrityError, StorageError):
 
 
 @dataclass(kw_only=True)
-class ObjectStorePreflightError(PreconditionError, StorageError):
+class ObjectStorePreflightError(StorageError):
     """One or more object stores failed the SDR boot-time access preflight.
 
     Raised by ``application_sdk.storage.preflight.verify_object_store_access``
@@ -765,21 +765,16 @@ class ObjectStorePreflightError(PreconditionError, StorageError):
     intended for an operator reading container logs.  ``failure_count`` is
     the number of individual store failures found.
 
-    The categorical parent is ``PreconditionError`` (category PRECONDITION):
-    the probe runs once at boot and the process exits, so nothing retries the
-    same call, and a missing binding or a wrong credential only clears once
-    the store configuration changes. ``StorageError`` stays a parent so
-    ``except StorageError`` still catches it. When every failed store failed
-    only transiently, :class:`ObjectStorePreflightUnavailableError` is raised
-    instead.
+    Raised as this class (DEPENDENCY_UNAVAILABLE, retryable) when every failed
+    store failed for a reason a later attempt may clear: a probe timeout, an
+    unclassified connectivity failure, or a bucket relocation in progress.
+    When any store failed for a configuration or credential reason,
+    :class:`ObjectStorePreflightConfigError` is raised instead, and
+    ``except ObjectStorePreflightError`` catches both.
     """
 
-    code: ClassVar[str] = "PRECONDITION_STORAGE_PREFLIGHT"
-    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
-    category: ClassVar[FailureCategory] = FailureCategory.PRECONDITION
-    default_retryable: ClassVar[bool] = False
+    code: ClassVar[str] = "DEPENDENCY_UNAVAILABLE_STORAGE_PREFLIGHT"
     audience: ClassVar[Audience] = Audience.APP_OWNER
-    _CATEGORICAL_BASE: ClassVar[type[AppError]] = PreconditionError
     # The message already holds the full per-store report, one line per store.
     _STR_FIELDS: ClassVar[tuple[tuple[str, str], ...]] = ()
 
@@ -798,29 +793,26 @@ class ObjectStorePreflightError(PreconditionError, StorageError):
 
 
 @dataclass(kw_only=True)
-class ObjectStorePreflightUnavailableError(ObjectStorePreflightError):
-    """The SDR boot-time access preflight failed, and only transiently.
+class ObjectStorePreflightConfigError(PreconditionError, ObjectStorePreflightError):
+    """The SDR boot-time access preflight failed for a configuration reason.
 
     Raised by ``verify_object_store_access`` in place of
-    :class:`ObjectStorePreflightError` when every failed store failed for a
-    reason a later attempt may clear: a probe timeout, an unclassified
-    connectivity failure, or a bucket relocation in progress. No binding is
-    missing and no store denied the credentials, so no configuration change
-    is known to be needed, and the category is DEPENDENCY_UNAVAILABLE. If any
-    store failed for a configuration or credential reason, the whole report
-    is the PRECONDITION parent, because that store needs a change whatever
-    the others did.
-
-    A subclass of :class:`ObjectStorePreflightError`, so
-    ``except ObjectStorePreflightError`` still catches it.
+    :class:`ObjectStorePreflightError` when at least one store failed in a way
+    only a configuration change clears: a missing or unparseable binding, an
+    absent upstream store, a 403 or a 401. That store needs a change whatever
+    the others did, so the whole report is PRECONDITION and not retryable.
+    ``PreconditionError`` comes first, as for
+    :class:`~application_sdk.infrastructure.secrets.SdrSecretStoreAccessDeniedError`;
+    ``ObjectStorePreflightError`` stays a parent so existing ``except`` clauses
+    still catch it.
     """
 
-    code: ClassVar[str] = "DEPENDENCY_UNAVAILABLE_STORAGE_PREFLIGHT"
-    # conformance: ignore[P002] declared so the parent's PRECONDITION identity cannot leak in
-    category: ClassVar[FailureCategory] = FailureCategory.DEPENDENCY_UNAVAILABLE
-    default_retryable: ClassVar[bool] = True
+    code: ClassVar[str] = "PRECONDITION_STORAGE_PREFLIGHT"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
+    category: ClassVar[FailureCategory] = FailureCategory.PRECONDITION
+    default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.APP_OWNER
-    _CATEGORICAL_BASE: ClassVar[type[AppError]] = DependencyUnavailableError
+    _CATEGORICAL_BASE: ClassVar[type[AppError]] = PreconditionError
 
     # Restated so the capability manifest and the surface gate read the
     # signature from this class body (see ``StorageError``).

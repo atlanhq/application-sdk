@@ -10470,20 +10470,20 @@ Object-store abstraction — factory, formats, batch, transfer, cloud bindings
 - **Summary:** No object store is available — must pass store= or configure infrastructure.
 - **Defined in:** `application_sdk/storage/errors.py`
 
+#### `ObjectStorePreflightConfigError`
+
+- **Import:** `from application_sdk.storage import ObjectStorePreflightConfigError`
+- **Also importable from:** `application_sdk.storage.errors`
+- **Signature:** `class ObjectStorePreflightConfigError(message: str, ...)`
+- **Summary:** The SDR boot-time access preflight failed for a configuration reason.
+- **Defined in:** `application_sdk/storage/errors.py`
+
 #### `ObjectStorePreflightError`
 
 - **Import:** `from application_sdk.storage import ObjectStorePreflightError`
 - **Also importable from:** `application_sdk.storage.errors`
 - **Signature:** `class ObjectStorePreflightError(message: str, ...)`
 - **Summary:** One or more object stores failed the SDR boot-time access preflight.
-- **Defined in:** `application_sdk/storage/errors.py`
-
-#### `ObjectStorePreflightUnavailableError`
-
-- **Import:** `from application_sdk.storage import ObjectStorePreflightUnavailableError`
-- **Also importable from:** `application_sdk.storage.errors`
-- **Signature:** `class ObjectStorePreflightUnavailableError(message: str, ...)`
-- **Summary:** The SDR boot-time access preflight failed, and only transiently.
 - **Defined in:** `application_sdk/storage/errors.py`
 
 #### `ObjectStoreReadError`
