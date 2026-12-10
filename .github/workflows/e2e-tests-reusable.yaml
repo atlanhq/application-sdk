@@ -1062,12 +1062,13 @@ jobs:
     # only after a failed install and so sits on top of the install budget, not
     # inside it. The lease TTL rose to 16800s with it (1.5 × (65 + 120) min).
     #
-    # 105 for a hosted api app (FND-5377): ~5 min of setup, the 8-min Twingate
-    # connect, the 30-min common-app-server install, then the app's 45-min
+    # 109 for a hosted api app (FND-5377): ~5 min of setup, the 12-min Twingate
+    # connect (8 until its install learned to ride out a package-host outage,
+    # FND-6223), the 30-min common-app-server install, then the app's 45-min
     # install and 15-min restore, so the restore still fits after a slow connect.
-    # Its lease TTL is HOSTED_TTL_SECONDS (> 1.5 × (40 + 105 + 120) min, the 40
+    # Its lease TTL is HOSTED_TTL_SECONDS (> 1.5 × (40 + 109 + 120) min, the 40
     # being the shared lease's wait).
-    timeout-minutes: ${{ needs.prepare-host-image.outputs.hosted == 'true' && 105 || 65 }}
+    timeout-minutes: ${{ needs.prepare-host-image.outputs.hosted == 'true' && 109 || 65 }}
     concurrency:
       # Run-unique, i.e. deliberately NOT a serialising group. Tenant exclusion
       # is the lease's job now (lease-tenant above), and the lease is strictly
