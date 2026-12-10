@@ -115,6 +115,12 @@ desired end state is already true for it): it is logged as a warning naming the
 prefix and excluded from the returned count rather than failing the caller.
 Every other deletion error still raises `StorageError`.
 
+`delete_prefix` refuses a prefix that names the store root — `""`, `"."`,
+`"/"`, or the staging root `./local/tmp` itself — with `StorageRootKeyError`
+(an `InvalidInputValueError`) before it lists anything: each of those
+normalises to the empty prefix, which is every object in the bucket. With
+`normalize=False`, `""` and an all-`/` prefix are refused.
+
 ### Prefix downloads
 
 `download_prefix` writes one of two layouts, and picking the wrong one is
