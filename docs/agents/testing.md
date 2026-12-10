@@ -185,9 +185,13 @@ async def test_preflight_scenarios(integration_handler, source_credentials):
 | `cancellation` | an injected probe; the caller is cancelled mid-probe | the cancellation reaches the caller; the probe stops; no gate row |
 | `malformed_output` | an injected probe returning a dict | `INTERNAL` (500 on the host); never a verdict |
 
-Every cell also fails if a secret value from its credentials reaches the
-verdict, the HTTP body or the gate's outcome row, or if a failed check has no
-typed error. It raises one `AssertionError` naming every failed cell; pass
+Every cell also fails if a failed check has no typed error, or if the value of
+a secret-named credential it ran with (`extra` included) reaches the verdict,
+the HTTP body or the gate's outcome row. Values are compared decoded, so JSON
+escaping cannot hide one. A value of four characters or more counts anywhere;
+a shorter one only as a token of its own, the rule the runner masks by. Gate
+cells run one at a time per process, because the secret store they swap is
+process-wide. It raises one `AssertionError` naming every failed cell; pass
 `check=False` for the `PreflightScenarioReport` instead. Narrow a run with
 `faults=` and `surfaces=`. The hung and overrun cells take the budget (5s at
 least) each.

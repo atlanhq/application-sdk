@@ -14182,7 +14182,7 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 #### `outcome_row_capture`
 
 - **Import:** `from application_sdk.testing.preflight import outcome_row_capture`
-- **Signature:** `outcome_row_capture()`
+- **Signature:** `outcome_row_capture(*, scoped: bool = False)`
 - **Summary:** The sink behind :func:`capture_preflight_outcomes`, as a context manager.
 - **Defined in:** `application_sdk/testing/_preflight_capture.py`
 

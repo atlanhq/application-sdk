@@ -12,12 +12,20 @@ from __future__ import annotations
 import json
 from collections.abc import Iterator
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from loguru import Message
 
 __all__ = ["OUTCOME_LEVELS", "PreflightOutcomeCapture", "outcome_row_capture"]
+
+#: The scoped capture the current task's code runs under, if any. A sink is
+#: called synchronously in the task that logged, so it sees this task's value,
+#: and a task started inside the block (the gate activity) inherits it.
+_capture_scope: ContextVar[object | None] = ContextVar(
+    "preflight_outcome_capture_scope", default=None
+)
 
 
 #: Levels the outcome row can be emitted at, in ascending severity. Both entry
@@ -105,12 +113,17 @@ class PreflightOutcomeCapture:
 
 
 @contextmanager
-def outcome_row_capture() -> Iterator[PreflightOutcomeCapture]:
+def outcome_row_capture(*, scoped: bool = False) -> Iterator[PreflightOutcomeCapture]:
     """The sink behind :func:`capture_preflight_outcomes`, as a context manager.
 
     For code that is not a pytest fixture: the scenario harness
     (:func:`run_preflight_scenarios`) reads each gate run's row through it.
     The sink is added on entry and removed on exit.
+
+    Unscoped (the fixture's mode), it records every outcome row the process
+    emits while it is open. ``scoped=True`` records only rows logged by code
+    running inside this block, including tasks started there, so two
+    captures open at once in one process do not see each other's rows.
     """
     from loguru import (  # noqa: PLC0415 — deferred: keeps loguru off this module's import path until a capture is asked for
         logger as loguru_logger,
@@ -123,8 +136,11 @@ def outcome_row_capture() -> Iterator[PreflightOutcomeCapture]:
     capture = PreflightOutcomeCapture()
     gate_logger_name = preflight_gate.logger.logger_name
     event = _outcome_event_name()
+    scope = object() if scoped else None
 
     def _sink(message: Message) -> None:
+        if scope is not None and _capture_scope.get() is not scope:
+            return
         record = message.record
         extra = record["extra"]
         if extra.get("logger_name") != gate_logger_name:
@@ -137,9 +153,12 @@ def outcome_row_capture() -> Iterator[PreflightOutcomeCapture]:
         capture._rows.append((record["level"].name.lower(), payload))
 
     sink_id = loguru_logger.add(_sink, level="DEBUG", format="{message}")
+    token = _capture_scope.set(scope) if scope is not None else None
     try:
         yield capture
     finally:
+        if token is not None:
+            _capture_scope.reset(token)
         try:
             loguru_logger.remove(sink_id)
         except ValueError:  # conformance: ignore[E002] the sink was already removed by an adapter initialised mid-test; nothing left to take out

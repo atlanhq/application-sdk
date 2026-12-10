@@ -9,11 +9,14 @@ regression it exists to catch, introduced on purpose, has to fail the cell.
 
 from __future__ import annotations
 
+import asyncio
+import json
 from typing import Any
 
 import pytest
 
 from application_sdk.errors.leaves import AuthError, SourceUnavailableError
+from application_sdk.execution._temporal import preflight_gate
 from application_sdk.handler.base import DefaultHandler
 from application_sdk.handler.contracts import (
     PreflightCheck,
@@ -27,6 +30,8 @@ from application_sdk.infrastructure.context import (
     get_infrastructure,
     set_infrastructure,
 )
+from application_sdk.observability.events import PREFLIGHT_OUTCOME_EVENT
+from application_sdk.testing._preflight_capture import outcome_row_capture
 from application_sdk.testing.preflight import (
     PreflightFault,
     PreflightScenarioReport,
@@ -205,6 +210,38 @@ class TestTheHarnessFailsAHandlerThatMisbehaves:
                 result.problems
             ), result.describe()
 
+    @pytest.mark.parametrize(
+        ("password", "name", "leaks"),
+        [
+            # Short: a token of its own is a leak.
+            pytest.param("abc", "abc", True, id="short-token"),
+            # Short: inside a word it is not, as the runner masks it.
+            pytest.param("abc", "fabcde", False, id="short-in-word"),
+            # JSON escapes the quote in the body and the row; the value a
+            # client decodes is still the secret.
+            pytest.param('a"bcd', 'login a"bcd', True, id="json-escaped"),
+        ],
+    )
+    async def test_the_leak_check_reads_decoded_values_by_the_runners_rule(
+        self, password: str, name: str, leaks: bool
+    ) -> None:
+        class _Named(DefaultHandler):
+            async def preflight_check(self, input: PreflightInput) -> PreflightOutput:
+                return PreflightOutput(
+                    status=PreflightStatus.READY,
+                    checks=[PreflightCheck(name=name, passed=True)],
+                )
+
+        report = await _run(
+            _Named(),
+            [PreflightFault.NONE],
+            credentials={"host": "db.example", "password": password},
+        )
+        for surface in PreflightSurface:
+            result = report.result(PreflightFault.NONE, surface)
+            found = "a credential's secret value reached the output" in result.problems
+            assert found is leaks, result.describe()
+
 
 class TestTheHarnessFailsARunnerThatRegresses:
     """Break the runner the way each SDK-owned scenario guards against, and the
@@ -298,3 +335,111 @@ class TestArguments:
         clear_infrastructure()
         await _run(_SourceHandler(), [PreflightFault.NONE], [PreflightSurface.GATE])
         assert get_infrastructure() is None
+
+    async def test_a_secret_only_in_a_json_string_extra_is_got_wrong(self) -> None:
+        # ``extra`` as a JSON string is a legal credential shape; its secret is
+        # the one auth_failure must replace, and the shape is kept.
+        class _ExtraPassword(DefaultHandler):
+            async def preflight_check(self, input: PreflightInput) -> PreflightOutput:
+                creds = {c.key: c.value for c in input.credentials}
+                if creds.get("extra.password") != _PASSWORD:
+                    raise AuthError(message="The source refused the login")
+                return PreflightOutput(
+                    status=PreflightStatus.READY,
+                    checks=[PreflightCheck(name="login", passed=True)],
+                )
+
+        report = await _run(
+            _ExtraPassword(),
+            [PreflightFault.NONE, PreflightFault.AUTH_FAILURE],
+            credentials={
+                "host": "db.example",
+                "extra": json.dumps({"password": _PASSWORD}),
+            },
+        )
+        assert report.passed, [r.describe() for r in report.failures]
+
+
+class TestScopedOutcomeCapture:
+    """A scoped capture reads only rows logged inside its own block, so a gate
+    run elsewhere in the process (another suite's worker, another harness
+    call) cannot add to a cell's exactly-one-row count."""
+
+    async def test_reads_its_own_rows_and_not_a_sibling_tasks(self) -> None:
+        inside = asyncio.Event()
+        released = asyncio.Event()
+
+        async def _emit(outcome: str) -> None:
+            preflight_gate.logger.info(PREFLIGHT_OUTCOME_EVENT, outcome=outcome)
+
+        async def _scoped_run() -> list[dict[str, Any]]:
+            with outcome_row_capture(scoped=True) as capture:
+                # A task started inside the block (as the gate activity is)
+                # inherits the scope.
+                await asyncio.ensure_future(_emit("mine"))
+                inside.set()
+                await released.wait()
+            return capture.rows
+
+        async def _sibling() -> None:
+            await inside.wait()
+            await _emit("someone_elses")
+            released.set()
+
+        rows, _ = await asyncio.gather(_scoped_run(), _sibling())
+        assert [row["outcome"] for row in rows] == ["mine"]
+
+    async def test_unscoped_reads_every_row_as_the_fixture_always_has(self) -> None:
+        released = asyncio.Event()
+
+        async def _sibling() -> None:
+            preflight_gate.logger.info(PREFLIGHT_OUTCOME_EVENT, outcome="any")
+            released.set()
+
+        with outcome_row_capture() as capture:
+            await asyncio.gather(_sibling(), released.wait())
+        assert [row["outcome"] for row in capture.rows] == ["any"]
+
+
+class TestConcurrentRuns:
+    async def test_overlapping_runs_keep_their_own_credentials_and_rows(
+        self,
+    ) -> None:
+        # Two apps' runs in one process at once. Each handler accepts only its
+        # own password and answers slowly, so the runs overlap; a shared secret
+        # store or a shared outcome capture fails one of them.
+        def _accepting(password: str) -> DefaultHandler:
+            class _Slow(DefaultHandler):
+                async def preflight_check(
+                    self, input: PreflightInput
+                ) -> PreflightOutput:
+                    await asyncio.sleep(0.2)
+                    creds = {c.key: c.value for c in input.credentials}
+                    if creds.get("password") != password:
+                        raise AuthError(message="The source refused the login")
+                    return PreflightOutput(
+                        status=PreflightStatus.READY,
+                        checks=[PreflightCheck(name="login", passed=True)],
+                    )
+
+            return _Slow()
+
+        installed = InfrastructureContext()
+        set_infrastructure(installed)
+        try:
+            reports = await asyncio.gather(
+                *(
+                    _run(
+                        _accepting(password),
+                        [PreflightFault.NONE, PreflightFault.AUTH_FAILURE],
+                        [PreflightSurface.GATE],
+                        credentials={"host": "db.example", "password": password},
+                    )
+                    for password in ("first-app-password", "second-app-password")
+                )
+            )
+            for report in reports:
+                assert report.passed, [r.describe() for r in report.failures]
+            assert get_infrastructure() is installed
+        finally:
+            clear_infrastructure()

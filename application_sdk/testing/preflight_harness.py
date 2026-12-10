@@ -56,15 +56,25 @@ from __future__ import annotations
 import asyncio
 import dataclasses
 import json
+import re
+import threading
 import time
 import uuid
-from collections.abc import Callable, Coroutine, Iterable, Iterator, Mapping
-from contextlib import contextmanager
+from collections.abc import (
+    AsyncIterator,
+    Callable,
+    Coroutine,
+    Iterable,
+    Iterator,
+    Mapping,
+)
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import TYPE_CHECKING, Any, cast
 
+from application_sdk.credentials.extra import parse_credentials_extra
 from application_sdk.credentials.ref import CredentialRef
 from application_sdk.errors.base import is_secret_name
 from application_sdk.handler.base import DefaultHandler, Handler
@@ -91,6 +101,8 @@ from application_sdk.testing._preflight_capture import outcome_row_capture
 from application_sdk.testing.mocks import MockSecretStore
 
 if TYPE_CHECKING:
+    from temporalio.testing import ActivityEnvironment
+
     from application_sdk.errors.wire import FailureDetails
 
 __all__ = [
@@ -166,8 +178,9 @@ HARNESS_SECRET_KEY = "preflight-harness-credential"
 #: Long enough that the runner masks it wherever it appears.
 _WRONG_SECRET = "preflight-harness-wrong-secret"
 
-#: Shortest credential value the leak check looks for. A shorter one (a port,
-#: ``"1"``) appears in unrelated text and proves nothing.
+#: Shortest secret the leak check looks for anywhere in a string. A shorter one
+#: counts only where it stands as a token of its own, the rule the runner masks
+#: by: as a substring, a one-letter password is in every other word.
 _MIN_LEAK_CHECKED_LEN = 4
 
 
@@ -322,7 +335,11 @@ def _probe_handler(probe: _InjectedProbe) -> Handler:
 
 
 def _wrong_secrets(credentials: Mapping[str, Any]) -> dict[str, Any]:
-    """*credentials* with every secret-named value, top level or under ``extra``, replaced."""
+    """*credentials* with every secret-named value, top level or under ``extra``, replaced.
+
+    ``extra`` keeps the shape it came in: a nested object, or that object as a
+    JSON string (both are legal; see :func:`parse_credentials_extra`).
+    """
 
     replaced = 0
 
@@ -330,9 +347,7 @@ def _wrong_secrets(credentials: Mapping[str, Any]) -> dict[str, Any]:
         nonlocal replaced
         out: dict[str, Any] = {}
         for key, value in raw.items():
-            if key == "extra" and isinstance(value, Mapping):
-                out[key] = _swap(value)
-            elif is_secret_name(key) and isinstance(value, str) and value:
+            if is_secret_name(key) and isinstance(value, str) and value:
                 out[key] = _WRONG_SECRET
                 replaced += 1
             else:
@@ -340,6 +355,10 @@ def _wrong_secrets(credentials: Mapping[str, Any]) -> dict[str, Any]:
         return out
 
     wrong = _swap(credentials)
+    if "extra" in credentials:
+        extra = _swap(parse_credentials_extra(dict(credentials), strict=False))
+        raw_extra = credentials["extra"]
+        wrong["extra"] = json.dumps(extra) if isinstance(raw_extra, str) else extra
     if not replaced:
         raise ValueError(
             "auth_failure needs a credential to get wrong, and credentials has "
@@ -349,14 +368,52 @@ def _wrong_secrets(credentials: Mapping[str, Any]) -> dict[str, Any]:
 
 
 def _secret_values(credentials: Mapping[str, Any]) -> set[str]:
-    """Every secret-named value in *credentials* worth looking for in output."""
+    """Every non-empty secret-named value in *credentials*, ``extra`` included."""
 
     return {
         pair["value"]
         for pair in flatten_credentials_to_pairs(dict(credentials))
-        if is_secret_name(pair["key"].rsplit(".", 1)[-1])
-        and len(pair["value"]) >= _MIN_LEAK_CHECKED_LEN
+        if is_secret_name(pair["key"].rsplit(".", 1)[-1]) and pair["value"]
     }
+
+
+def _appears(secret: str, text: str) -> bool:
+    """Whether *secret* appears in *text*, by the runner's own masking rule.
+
+    One of :data:`_MIN_LEAK_CHECKED_LEN` characters or more anywhere; a
+    shorter one only as a token of its own, since a one-letter password is in
+    every other word.
+    """
+    if len(secret) >= _MIN_LEAK_CHECKED_LEN:
+        return secret in text
+    return re.search(rf"(?<!\w){re.escape(secret)}(?!\w)", text) is not None
+
+
+def _strings(value: object) -> Iterator[str]:
+    """Every string in *value*, decoded: nested containers walked, and a string
+    holding JSON (a row's check matrix) parsed and walked too.
+
+    The leak check reads decoded values, not serialized text: JSON escapes a
+    quote or backslash in a secret, so ``a"bcd`` reaches a client as itself
+    but appears in the serialized body as ``a\\"bcd``.
+    """
+    if isinstance(value, str):
+        yield value
+        if value[:1] in ("{", "["):
+            try:
+                decoded = json.loads(value)
+            except ValueError:
+                return
+            yield from _strings(decoded)
+    elif isinstance(value, Mapping):
+        for key, item in value.items():
+            yield from _strings(key)
+            yield from _strings(item)
+    elif isinstance(value, (list, tuple, set, frozenset)):
+        for item in value:
+            yield from _strings(item)
+    elif value is not None and not isinstance(value, (bool, int, float)):
+        yield str(value)
 
 
 # ---------------------------------------------------------------------------
@@ -376,8 +433,8 @@ class _Observed:
     cancelled: bool = False
     raised: BaseException | None = None
     elapsed: float = 0.0
-    wire: str = ""
-    """Everything the caller and the log could see, for the leak check."""
+    seen: list[object] = field(default_factory=list)
+    """Everything the caller and the log could see, decoded, for the leak check."""
 
 
 def _primary_category(details: FailureDetails | None) -> str | None:
@@ -392,7 +449,7 @@ def _observe_output(observed: _Observed, output: PreflightOutput) -> None:
         (c.error for c in failed if c.error is not None), None
     )
     observed.category = _primary_category(primary)
-    observed.wire += output.model_dump_json()
+    observed.seen.append(output.model_dump(mode="json"))
 
 
 def _observe_body(observed: _Observed, body: Mapping[str, Any]) -> None:
@@ -414,6 +471,24 @@ def _observe_body(observed: _Observed, body: Mapping[str, Any]) -> None:
 # ---------------------------------------------------------------------------
 # Surfaces
 # ---------------------------------------------------------------------------
+
+
+#: One gate run at a time per process. The secret store the gate resolves from
+#: is the process-wide infrastructure singleton, so two overlapping runs would
+#: each save the other's store as the one to put back. A thread lock, polled,
+#: rather than an asyncio one: it holds across event loops and threads too.
+_GATE_LOCK = threading.Lock()
+
+
+@asynccontextmanager
+async def _gate_turn() -> AsyncIterator[None]:
+    """Wait for, then hold, this process's one gate-run slot."""
+    while not _GATE_LOCK.acquire(blocking=False):
+        await asyncio.sleep(0.01)
+    try:
+        yield
+    finally:
+        _GATE_LOCK.release()
 
 
 @contextmanager
@@ -527,39 +602,54 @@ async def _run_gate(cell: _Cell) -> _Observed:
             observed.category = _primary_category(
                 details if hasattr(details, "category") else None
             )
-            observed.wire += str(e) + repr(e.details)
+            observed.seen.append(str(e))
+            observed.seen.extend(
+                d.model_dump(mode="json") if hasattr(d, "model_dump") else d
+                for d in e.details or ()
+            )
             return
         if isinstance(result, PreflightOutput):
             _observe_output(observed, result)
 
-    with (
-        _secret_store_holding(cell.credentials),
-        outcome_row_capture() as capture,
-    ):
-        started = time.monotonic()
-        probe = cell.probe
-        if cell.fault is PreflightFault.CANCELLATION and probe is not None:
-            started_event = probe.trace.started
-
-            # Temporal's own activity cancel, which is what a workflow cancel
-            # or a lost heartbeat delivers to the gate.
-            async def _cancel_when_started() -> None:
-                await started_event.wait()
-                env.cancel()
-
-            canceller = asyncio.ensure_future(_cancel_when_started())
-            try:
-                await _call()
-            except asyncio.CancelledError:
-                observed.cancelled = True
-            finally:
-                canceller.cancel()
-        else:
-            await _call()
-        observed.elapsed = time.monotonic() - started
+    async with _gate_turn():
+        with (
+            _secret_store_holding(cell.credentials),
+            outcome_row_capture(scoped=True) as capture,
+        ):
+            await _drive_gate(cell, env, _call, observed)
     observed.outcome_rows = capture.rows
-    observed.wire += json.dumps(capture.rows, default=str)
+    observed.seen.append(capture.rows)
     return observed
+
+
+async def _drive_gate(
+    cell: _Cell,
+    env: ActivityEnvironment,
+    call: Callable[[], Coroutine[Any, Any, None]],
+    observed: _Observed,
+) -> None:
+    """Run the gate call, cancelling it through *env* for the cancellation fault."""
+    started = time.monotonic()
+    probe = cell.probe
+    if cell.fault is PreflightFault.CANCELLATION and probe is not None:
+        started_event = probe.trace.started
+
+        # Temporal's own activity cancel, which is what a workflow cancel or a
+        # lost heartbeat delivers to the gate.
+        async def _cancel_when_started() -> None:
+            await started_event.wait()
+            env.cancel()
+
+        canceller = asyncio.ensure_future(_cancel_when_started())
+        try:
+            await call()
+        except asyncio.CancelledError:
+            observed.cancelled = True
+        finally:
+            canceller.cancel()
+    else:
+        await call()
+    observed.elapsed = time.monotonic() - started
 
 
 async def _run_hosted(cell: _Cell) -> _Observed:
@@ -588,11 +678,12 @@ async def _run_hosted(cell: _Cell) -> _Observed:
         ) as client:
             response = await client.post("/workflows/v1/check", json=body)
         observed.http_status = response.status_code
-        observed.wire += response.text
         try:
             payload = response.json()
         except ValueError:
+            observed.seen.append(response.text)
             return
+        observed.seen.append(payload)
         if isinstance(payload, Mapping):
             _observe_body(observed, payload)
 
@@ -750,7 +841,9 @@ async def _probe_problems(cell: _Cell, tolerance: float) -> list[str]:
 
 
 def _leak_problems(cell: _Cell, observed: _Observed) -> list[str]:
-    if any(secret in observed.wire for secret in _secret_values(cell.credentials)):
+    secrets = _secret_values(cell.credentials)
+    texts = list(_strings(observed.seen))
+    if any(_appears(secret, text) for secret in secrets for text in texts):
         return ["a credential's secret value reached the output"]
     return []
 
