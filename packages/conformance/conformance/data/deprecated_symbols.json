@@ -4101,6 +4101,16 @@
       "symbol": "SQLAppE2EFullTest"
     },
     {
+      "kind": "method",
+      "marker_via": "decorator",
+      "message": "AEClient.list_workflow_slugs is deprecated; use AEClient.scan_workflow_slugs, which keeps the slugs it read when it could not read the whole listing and says whether it did \u2014 will be removed in v4.0.0.",
+      "migration_target": true,
+      "module": "application_sdk.testing.harness.automation_engine.client",
+      "owner": "AEClient",
+      "removal_version": "4.0.0",
+      "symbol": "list_workflow_slugs"
+    },
+    {
       "kind": "constant",
       "marker_via": "module-getattr",
       "message": "database_entry_strategy is deprecated; use a strategy built from your app's own metadata rows \u2014 no SDK code or test uses this module. Will be removed in v4.0.0.",
@@ -5962,6 +5972,10 @@
         "bases": [
           "application_sdk.templates.base_metadata_extractor.BaseMetadataExtractor"
         ]
+      },
+      "application_sdk.testing.harness.automation_engine.client.AEClient": {
+        "attributes": {},
+        "bases": []
       },
       "application_sdk.testing.integration.fixtures.AppExecutor": {
         "attributes": {
