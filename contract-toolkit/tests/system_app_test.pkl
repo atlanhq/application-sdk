@@ -6,7 +6,10 @@
 
 amends "pkl:test"
 
+import "pkl:json"
 import "../examples/bundle/miner.pkl" as Miner
+import "../examples/system-bundle/app.pkl" as systemBundleApp
+import "../examples/system-bundle/usage-analysis.pkl" as UsageAnalysis
 import "../examples/minimal/app.pkl" as minimalApp
 import "../examples/system-app/app.pkl" as systemApp
 import "../src/App.pkl" as App
@@ -48,6 +51,21 @@ local systemBundleWithPackage = (systemApp) {
   }
 }
 
+// A form-less DAG: `emitManifest` with `inputs` and no uiConfig.
+local systemDag = (systemApp) { emitManifest = true }
+local systemDagArgs =
+  let (text = systemDag.output.files["app/generated/manifest.json"].text)
+  new json.Parser { useMapping = true }.parse(text)["dag"]["extract"]["inputs"]["args"]
+
+local bundleDag = (systemBundleApp) {
+  entrypoints = new Listing {
+    new App.Entrypoint {
+      name = "usage-analysis"
+      contract = (UsageAnalysis) { emitManifest = true }
+    }
+  }
+}
+
 local systemE2eBase: String = systemApp.output.files["app/generated/_e2e_base.py"].text
 local bundleE2eBase: String = systemBundle.output.files["app/generated/miner/_e2e_base.py"].text
 
@@ -77,6 +95,30 @@ facts {
     !systemWithUi.output.files.containsKey("app/generated/atlan-connectors-system-app.json")
     !systemWithUi.output.files["atlan.yaml"].text.contains("entrypoints:")
     !systemWithUi.output.files["app/generated/_input.py"].text.contains("_credential")
+  }
+
+  ["emitManifest without uiConfig renders manifest.json but no setup form"] {
+    systemDag.output.files.containsKey("app/generated/manifest.json")
+    !systemDag.output.files.containsKey("app/generated/system-app.json")
+    !systemDag.output.files["app/generated/_e2e_base.py"].text.contains("Set manifest_path")
+  }
+
+  ["A form-less manifest's extract args are one placeholder per input"] {
+    systemDagArgs.keys == systemApp.inputs.keys.toSet().add("app_name")
+    systemDagArgs["window_days"] == "{{window_days}}"
+    systemDagArgs["app_name"] == "system-app"
+  }
+
+  ["emitManifest defaults to whether there is a uiConfig"] {
+    systemApp.emitManifest == false
+    systemWithUi.emitManifest == true
+  }
+
+  ["A form-less system entrypoint with emitManifest keeps its kebab-case manifest"] {
+    bundleDag.output.files.containsKey("app/generated/usage-analysis/manifest.json")
+    !bundleDag.output.files.containsKey("app/generated/usage-analysis/usage-analysis.json")
+    bundleDag.output.files["app/generated/usage-analysis/_e2e_base.py"].text
+      .contains("    manifest_path = \"app/generated/usage-analysis/manifest.json\"\n")
   }
 
   ["System bundle renders entrypoint artifacts but no entrypoints block"] {
