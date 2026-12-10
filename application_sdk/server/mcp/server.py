@@ -167,7 +167,12 @@ async def _call_with_bound_context(
       MCP calls out, by tool);
     - the correlation ID from the request's correlation context, else the run ID;
     - the process's infrastructure (state, secret and object stores);
-    - a no-op heartbeat controller: nothing reads a heartbeat here.
+    - a local heartbeat controller: heartbeats go nowhere, and only the
+      call's own last details can be read back (a call is never retried);
+    - ``workflow_id`` bound on the context logger. ``AppContext.logger`` binds
+      only the app name, run ID and correlation ID, and no Temporal execution
+      context exists to add the workflow ID, so without this a task's
+      ``self.logger`` records could not be told apart as MCP calls.
 
     The call's scratch directory is removed when the call ends; no run-state
     sweeper ever sees an MCP call, so nothing else would remove it.
@@ -183,6 +188,7 @@ async def _call_with_bound_context(
         correlation_id=corr_ctx.correlation_id if corr_ctx else "",
     )
     app_context._attach_infrastructure()
+    app_context._logger = app_context.logger.bind(workflow_id=workflow_id)
     app_instance._context = app_context
     app_instance._task_context = TaskExecutionContext(
         app_context=app_context,

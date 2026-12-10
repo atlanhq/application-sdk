@@ -103,9 +103,9 @@ The MCP endpoint is `http://localhost:8000/mcp`, served over streamable HTTP.
 
 A tool call runs the task in the handler process, not on a Temporal worker. Each call gets a fresh App instance with an app and task context bound, as a Temporal activity does, so task code that uses `self.logger`, `self.context`, `self.run_id`, `self.task_context` or the state, secret and object stores works unchanged. What differs from a Temporal run:
 
-- Each call gets its own `run_id`, under the workflow ID `mcp-<tool name>` (for example `mcp-fetch_data`). No workflow owns the call; filter logs on the `mcp-` prefix to find MCP calls.
+- Each call gets its own `run_id`, under the workflow ID `mcp-<tool name>` (for example `mcp-fetch_data`). No workflow owns the call; records a task writes through `self.logger` carry this `workflow_id`, so filter logs on the `mcp-` prefix to find MCP calls.
 - The correlation ID is the request's, when one is set, else the call's `run_id`.
-- Heartbeats are accepted and discarded. `get_last_heartbeat_details()` returns nothing, because a call is never retried.
+- Heartbeats are not sent to Temporal. The local controller keeps the most recent details, so `get_last_heartbeat_details()` returns what this call last sent. No earlier attempt's details exist, because a call is never retried.
 - `@task` timeouts and retry policies do not apply.
 - The call's `run_scratch_dir` is deleted when the call returns or fails. Do not keep a file there across calls.
 

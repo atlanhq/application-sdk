@@ -16,6 +16,7 @@ from dataclasses import dataclass, field
 
 import pytest
 from fastmcp import Client
+from loguru import logger as loguru_logger
 
 from application_sdk.app.base import App
 from application_sdk.app.registry import AppRegistry, TaskRegistry
@@ -186,3 +187,34 @@ class TestScratchDir:
         assert result.is_error
         (path,) = seen.scratch_dirs
         assert not os.path.exists(path)
+
+
+class TestLogRecords:
+    async def test_task_log_record_carries_mcp_workflow_id(
+        self, mcp_server: MCPServer
+    ) -> None:
+        """``self.logger`` records carry ``workflow_id=mcp-<tool name>``.
+
+        ``AppContext.logger`` binds only app name, run ID and correlation ID,
+        and no Temporal execution context adds the workflow ID on this path,
+        so the MCP call binds it, or the ``mcp-`` filter finds nothing.
+        """
+        records: list[dict[str, object]] = []
+        sink_id = loguru_logger.add(
+            lambda message: records.append(dict(message.record["extra"])),
+            level="INFO",
+        )
+        try:
+            async with Client(mcp_server.server) as client:
+                result = await client.call_tool(
+                    "uses_context", {"input": {"value": "a"}}
+                )
+        finally:
+            loguru_logger.remove(sink_id)
+
+        assert result.structured_content is not None
+        task_records = [r for r in records if r.get("app_name") == APP_NAME]
+        assert task_records, records
+        (record,) = task_records
+        assert record["workflow_id"] == "mcp-uses_context"
+        assert record["run_id"] == result.structured_content["run_id"]
