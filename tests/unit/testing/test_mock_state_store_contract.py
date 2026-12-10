@@ -62,6 +62,8 @@ async def store(request: pytest.FixtureRequest) -> AsyncIterator[StateStore]:
         return
     sidecar = _FakeDaprStateSidecar()
     client = AsyncDaprClient()
+    # Close the client's own transport before swapping in the fake sidecar's.
+    await client.close()
     client._client = httpx.AsyncClient(
         transport=httpx.MockTransport(sidecar.handle),
         base_url="http://localhost:3500",
