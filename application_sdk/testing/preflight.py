@@ -49,12 +49,37 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 import pytest
 
+from application_sdk.testing.preflight_harness import (
+    PreflightFault,
+    PreflightScenarioReport,
+    PreflightScenarioResult,
+    PreflightSurface,
+    run_preflight_scenarios,
+)
+
 if TYPE_CHECKING:
     from unittest.mock import MagicMock
+
+__all__ = [
+    "OUTCOME_LEVELS",
+    "PreflightFault",
+    "PreflightOutcomeCapture",
+    "PreflightScenarioReport",
+    "PreflightScenarioResult",
+    "PreflightSurface",
+    "capture_preflight_outcomes",
+    "first_outcome_or_none",
+    "outcome_level",
+    "outcome_row_capture",
+    "outcome_rows",
+    "run_preflight_scenarios",
+    "single_outcome",
+]
 
 #: Levels the outcome row can be emitted at, in ascending severity. Both entry
 #: points scan all of them, so a verdict that changes level cannot silently
@@ -162,7 +187,19 @@ def capture_preflight_outcomes(
     gate *activity* emits; the workflow-emitted ``skipped``/``no_verdict`` rows
     go through ``workflow.logger`` instead — see the module docstring.
     """
-    from loguru import (  # noqa: PLC0415 — deferred: keeps loguru off this module's import path until a test asks for the fixture
+    with outcome_row_capture() as capture:
+        yield capture
+
+
+@contextmanager
+def outcome_row_capture() -> Iterator[PreflightOutcomeCapture]:
+    """The sink behind :func:`capture_preflight_outcomes`, as a context manager.
+
+    For code that is not a pytest fixture: the scenario harness
+    (:func:`run_preflight_scenarios`) reads each gate run's row through it.
+    The sink is added on entry and removed on exit.
+    """
+    from loguru import (  # noqa: PLC0415 — deferred: keeps loguru off this module's import path until a capture is asked for
         logger as loguru_logger,
     )
 
