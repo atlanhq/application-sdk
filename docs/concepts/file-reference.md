@@ -403,6 +403,10 @@ class MyInput(Input):
     full_export: Annotated[FileReference | None, Lazy()] = None
 ```
 
+`Lazy` covers the whole field, whatever its shape. On a
+`list[FileReference]`, a `dict[str, FileReference]` or a nested model, no ref
+under the field is downloaded.
+
 Inside the task, call `fetch()` to download on demand:
 
 ```python
