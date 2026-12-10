@@ -234,6 +234,11 @@ class MyConnectorTest(BaseIntegrationTest):
     scenarios = scenarios
 ```
 
+A run that produced no transformed assets at all — the
+`<base>/<workflow_id>/<run_id>/<output_subdirectory>` path is missing, empty,
+or holds no `*.json` NDJSON files — is not a pass: it fails in strict mode and
+logs a warning naming the path otherwise.
+
 Turn the check off for a class or a single scenario with `validate_assets = False`.
 
 ## Assertion Examples
