@@ -10,8 +10,9 @@ conformance package's own B001 matcher (`scan_consumer`) against the committed
 an import resolves through re-exports (`from application_sdk.templates import
 SqlMetadataExtractor`) exactly as it does in an app, and an enum member
 (`PreflightStatus.PARTIAL`) is matched through the enum it was imported with.
-Deprecated methods match by name, as in B001, on any receiver not proven a
-module. Deprecated properties are never matched: B001 does not match them
+A deprecated method matches, as in B001, only on a receiver proven to be its
+owner class (``get_logger(...).activity(...)`` is an ``AtlanLoggerAdapter``
+call). Deprecated properties are never matched: B001 does not match them
 either, since a read cannot be told from an unrelated attribute of that name.
 
 A page's examples are read in order, so SDK imports carry from one block to the
@@ -39,6 +40,7 @@ Exits 1 and prints `path:line: message` per finding.
 from __future__ import annotations
 
 import ast
+import dataclasses
 import subprocess
 import sys
 from collections.abc import Iterator, Sequence
@@ -108,9 +110,14 @@ def _last_nonblank(lines: list[str]) -> int | None:
 
 
 def matchable(manifest: Manifest) -> Manifest:
-    """The records B001 can match: every kind but ``property``."""
-    return Manifest(
-        symbols=tuple(s for s in manifest.symbols if s.kind in _MATCHED_KINDS)
+    """The records B001 can match: every kind but ``property``.
+
+    The manifest's type graph is kept: B001 needs it to prove a method call's
+    receiver is the deprecated method's owner class.
+    """
+    return dataclasses.replace(
+        manifest,
+        symbols=tuple(s for s in manifest.symbols if s.kind in _MATCHED_KINDS),
     )
 
 

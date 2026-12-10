@@ -101,11 +101,6 @@
       "create_activity_from_task.activity_fn"
     ]
   },
-  "application_sdk/execution/_temporal/app_workflow.py": {
-    "C901": [
-      "_demote"
-    ]
-  },
   "application_sdk/execution/_temporal/interceptors/events.py": {
     "C901": [
       "_send_lifecycle_event_to_segment"
@@ -170,8 +165,7 @@
   },
   "application_sdk/handler/routes.py": {
     "C901": [
-      "register_handler_routes",
-      "register_handler_routes.preflight_check"
+      "register_handler_routes"
     ],
     "PLR0915": [
       "register_handler_routes"
@@ -231,9 +225,7 @@
   },
   "application_sdk/storage/file_ref_sync.py": {
     "C901": [
-      "_replace_refs",
-      "_replace_refs._collect",
-      "_replace_refs._scatter"
+      "_replace_refs"
     ],
     "PLR0915": [
       "_replace_refs"

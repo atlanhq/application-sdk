@@ -29,6 +29,7 @@
     "application_sdk.observability.metrics.ObservableCallback": "Callable[[CallbackOptions], Iterable[Observation]]",
     "application_sdk.observability.temporal_core_metrics.CoreMetricsRead": "CoreMetricsBody | CoreMetricsUnavailable",
     "application_sdk.outputs.skipped.SkippableRecord": "Mapping[str, object] | BaseModel",
+    "application_sdk.preflight.runner.ContextBinder": "Callable[[list[HandlerCredential]], AbstractContextManager[HandlerContext]]",
     "application_sdk.preflight.runner.PreflightRun": "Verdict | HandlerRaised | TimedOut | OutsideTiers | CredentialsFailed",
     "application_sdk.storage.SecretMap": "Mapping[str, Mapping[str, str]]",
     "application_sdk.storage.binding.SecretMap": "Mapping[str, Mapping[str, str]]",

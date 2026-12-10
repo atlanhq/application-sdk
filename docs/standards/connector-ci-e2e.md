@@ -103,6 +103,11 @@ routing, polling, grading and teardown are unchanged.
 - Declare `connector_short_name`, `manifest_path` (the app's generated manifest,
   or a fixture whose top-level `dag` is the graph to run) and
   `required_dag_nodes`. `argo_package_name` / `argo_template_name` are optional.
+  `required_dag_nodes` must name at least one node of the app's own DAG. A
+  system app has no Atlas check after the DAG gate, so setup rejects an empty
+  tuple (`EmptyRequiredDAGNodesError`): with nothing required, a DAG whose nodes
+  never started would grade green. A generated base for an entrypoint with no
+  `extract` or publish step carries `()`; the suite overrides it.
 - Nothing substitutes placeholders on this path except the harness, so give the
   substitutions model an aliased field for every `{{...}}` the DAG carries and
   return it from `_mustache_substitutions()`, as connector suites already do.

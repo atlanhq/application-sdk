@@ -28,17 +28,17 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 87 |
 | `application_sdk.execution` | Task/workflow execution — retry, heartbeat, sandbox, AppWorker, Temporal client | 69 |
 | `application_sdk.handler` | HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service factory | 128 |
-| `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 57 |
+| `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 58 |
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
 | `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 157 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
-| `application_sdk.preflight` | _(no description)_ | 74 |
+| `application_sdk.preflight` | _(no description)_ | 78 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
-| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 523 |
+| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 524 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
 | `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 96 |
@@ -7932,6 +7932,13 @@ Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, Capaci
 - **Signature:** `CREDENTIAL_VAULT_ERROR`
 - **Summary:** Deprecated alias, served with a warning.
 
+#### `list_keys` (deprecated)
+
+- **Deprecated:** StateStore.list_keys is deprecated and will be removed in v4.0.0. A Dapr state store cannot list keys, so DaprStateStore.list_keys always raises DaprListKeysUnsupportedError. Track the keys you need explicitly in a saved state document instead: save() one key whose value lists them, and load() it back. Do not use in new code.
+- **Import:** `from application_sdk.infrastructure.state import list_keys`
+- **Signature:** `list_keys`
+- **Summary:** Deprecated alias, served with a warning.
+
 #### `MessageHandler` (deprecated)
 
 - **Deprecated:** MessageHandler is deprecated; use SubscriptionConfig.handler in application_sdk.handler.contracts — it typed PubSub.subscribe handlers, which DaprPubSub never called. Will be removed in v4.0.0. Do not use in new code.
@@ -9599,8 +9606,8 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 #### `InProcessPreflightTransport`
 
 - **Import:** `from application_sdk.preflight.transport import InProcessPreflightTransport`
-- **Signature:** `class InProcessPreflightTransport(handler: Handler) -> None`
-- **Summary:** The default transport: call a ``Handler`` instance in this process.
+- **Signature:** `class InProcessPreflightTransport(handler: Handler, *, app_package: str = 'app') -> None`
+- **Summary:** The default transport: call an app's handler in this process.
 - **Defined in:** `application_sdk/preflight/transport.py`
 
 #### `OutcomeRow`
@@ -9724,6 +9731,13 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 
 ### Functions
 
+#### `check_budget_seconds`
+
+- **Import:** `from application_sdk.preflight.runner import check_budget_seconds`
+- **Signature:** `check_budget_seconds(requested: object) -> int`
+- **Summary:** An interactive run's budget, from the request's ``timeout_seconds``.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
 #### `coerce_gate_mode`
 
 - **Import:** `from application_sdk.preflight.policy import coerce_gate_mode`
@@ -9795,6 +9809,20 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/preflight/policy.py`
 
+#### `CHECK_BUDGET_MAX_SECONDS`
+
+- **Import:** `from application_sdk.preflight.runner import CHECK_BUDGET_MAX_SECONDS`
+- **Signature:** `CHECK_BUDGET_MAX_SECONDS`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `CHECK_BUDGET_MIN_SECONDS`
+
+- **Import:** `from application_sdk.preflight.runner import CHECK_BUDGET_MIN_SECONDS`
+- **Signature:** `CHECK_BUDGET_MIN_SECONDS`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/runner.py`
+
 #### `CHECK_MATRIX_KEY`
 
 - **Import:** `from application_sdk.preflight.outcome import CHECK_MATRIX_KEY`
@@ -9808,6 +9836,13 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Signature:** `CHECKS_KEY: Final`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `ContextBinder`
+
+- **Import:** `from application_sdk.preflight.runner import ContextBinder`
+- **Signature:** `ContextBinder`
+- **Summary:** Binds the ``HandlerContext`` the handler call runs in, given its credentials.
+- **Defined in:** `application_sdk/preflight/runner.py`
 
 #### `DEPRECATED_FAIL_OPEN`
 
@@ -15357,6 +15392,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Signature:** `Handler`
 - **Summary:** Deprecated alias, served with a warning.
 - **Defined in:** `application_sdk/testing/__init__.py`
+
+#### `list_keys` (deprecated)
+
+- **Deprecated:** MockStateStore.list_keys is deprecated and will be removed in v4.0.0. A Dapr state store cannot list keys, so DaprStateStore.list_keys always raises DaprListKeysUnsupportedError. Track the keys you need explicitly in a saved state document instead: save() one key whose value lists them, and load() it back. Do not use in new code.
+- **Import:** `from application_sdk.testing.mocks import list_keys`
+- **Signature:** `list_keys`
+- **Summary:** Deprecated alias, served with a warning.
 
 #### `list_workflow_slugs` (deprecated)
 

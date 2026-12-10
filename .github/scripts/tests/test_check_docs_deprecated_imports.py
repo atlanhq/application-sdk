@@ -12,9 +12,12 @@ from conformance.suite.checks.deprecation._manifest import (
     Manifest,
     load_manifest,
 )
+from conformance.suite.checks.deprecation._sdk_types import SdkClass
 
 
-def _record(symbol: str, module: str, kind: str = "class") -> DeprecatedSymbol:
+def _record(
+    symbol: str, module: str, kind: str = "class", owner: str | None = None
+) -> DeprecatedSymbol:
     return DeprecatedSymbol(
         symbol=symbol,
         kind=kind,
@@ -23,7 +26,12 @@ def _record(symbol: str, module: str, kind: str = "class") -> DeprecatedSymbol:
         message=f"{symbol} is deprecated.",
         migration_target=True,
         removal_version="4.0.0",
+        owner=owner,
     )
+
+
+_LOGGER_MODULE = "application_sdk.observability.logger_adaptor"
+_ADAPTER = f"{_LOGGER_MODULE}.AtlanLoggerAdapter"
 
 
 MANIFEST = check.matchable(
@@ -39,11 +47,12 @@ MANIFEST = check.matchable(
                 "application_sdk.handler.contracts",
                 "enum_member",
             ),
-            # Methods match by bare attribute name, so the check leaves them out.
-            _record(
-                "activity", "application_sdk.observability.logger_adaptor", "method"
-            ),
-        )
+            # A method matches only on a receiver proven to be its owner,
+            # which the manifest's type graph lets get_logger() prove.
+            _record("activity", _LOGGER_MODULE, "method", owner="AtlanLoggerAdapter"),
+        ),
+        classes={_ADAPTER: SdkClass()},
+        functions={f"{_LOGGER_MODULE}.get_logger": _ADAPTER},
     )
 )
 
