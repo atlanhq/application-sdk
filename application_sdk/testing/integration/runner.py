@@ -972,7 +972,9 @@ class BaseIntegrationTest:
             base_path: Resolved extracted-output base directory (non-empty).
 
         Raises:
-            AssertionError: Only when strict mode is enabled and validation fails.
+            AssertionError: Only when strict mode is enabled and validation fails,
+                including when the transformed path yields no assets at all
+                (missing, empty, or no ``*.json`` files).
         """
         data = response.get("data", {})
         workflow_id = data.get("workflow_id")
@@ -999,6 +1001,28 @@ class BaseIntegrationTest:
             else self.asset_validation_rules
         )
         report = validate_transformed_dir(transformed_path, creation_rules=rules)
+        strict = (
+            scenario.asset_validation_strict
+            if scenario.asset_validation_strict is not None
+            else self.asset_validation_strict
+        )
+
+        if report.total == 0:
+            # A missing directory, an empty one, or one holding only non-NDJSON
+            # files (e.g. ``.parquet``) yields an empty report whose ``ok`` is
+            # True. That is "nothing was validated", not "validation passed":
+            # the check the scenario opted into never ran.
+            message = (
+                f"Asset validation found no transformed assets for scenario "
+                f"'{scenario.name}' at {transformed_path}: the path is missing, "
+                f"empty, or holds no NDJSON (*.json) files. Check that the "
+                f"transform writes to output_subdirectory="
+                f"'{scenario.output_subdirectory}'."
+            )
+            if strict:
+                raise AssertionError(message)
+            logger.warning("%s", message)
+            return
 
         if report.ok:
             logger.info(
@@ -1009,11 +1033,6 @@ class BaseIntegrationTest:
             )
             return
 
-        strict = (
-            scenario.asset_validation_strict
-            if scenario.asset_validation_strict is not None
-            else self.asset_validation_strict
-        )
         message = (
             f"Asset validation failed for scenario '{scenario.name}':\n\n"
             + report.format_report()

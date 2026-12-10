@@ -64,6 +64,22 @@ typename for a rule to key on. Two legitimate patterns for that tier:
               default_rule=RULES[typename],
           )
 
+What "equal" means
+------------------
+
+Field values compare by JSON type as well as by value, and a key present on one
+side only is a diff. Python's ``==`` is not used directly, because it says
+``True == 1``, ``False == 0`` and ``1.0 == 1``, and ``dict.get`` reads an
+absent key as ``None``. In the Atlas wire format each of those pairs is two
+different payloads: an explicit ``null`` clears an attribute while an absent
+key leaves it alone, and a flag published as an integer is a type regression
+Atlas may reject. So a golden ``{"description": None}`` against a record that
+dropped ``description`` reports a mismatch, with the missing side shown as
+:data:`ABSENT`; ``isPartitioned: True`` against ``1`` and ``sizeBytes: 1.0``
+against ``1`` report mismatches. This is the rule
+:class:`~application_sdk.testing.harness.expectations.Exactly` and
+:class:`~application_sdk.testing.harness.expectations.Absent` already apply.
+
 Per-typename strictness
 -----------------------
 
@@ -106,7 +122,6 @@ from application_sdk.testing.integration._errors import (
     GoldenRuleError,
 )
 from application_sdk.testing.parity.comparator import (
-    diff_dicts,
     get_qualified_name,
     strip_volatile,
 )
@@ -207,9 +222,37 @@ class TypenameRule:
 DEFAULT_RULE = TypenameRule()
 
 
+class _Absent:
+    """Type of :data:`ABSENT`. One instance only."""
+
+    _instance: "_Absent | None" = None
+
+    def __new__(cls) -> "_Absent":
+        if cls._instance is None:
+            cls._instance = super().__new__(cls)
+        return cls._instance
+
+    def __repr__(self) -> str:
+        return "<absent>"
+
+    def __reduce__(self) -> str:
+        return "ABSENT"
+
+
+ABSENT = _Absent()
+"""The value a :class:`FieldDiff` carries for a side that has no such key.
+
+Distinct from ``None``, which is an explicit null: compare with ``is ABSENT``.
+"""
+
+
 @dataclass(frozen=True)
 class FieldDiff:
-    """One field whose value differs between the golden fixture and ours."""
+    """One field whose value differs between the golden fixture and ours.
+
+    ``golden_value`` or ``ours_value`` is :data:`ABSENT` when that side has no
+    such key; ``None`` means the side holds an explicit null.
+    """
 
     field_path: str
     golden_value: Any
@@ -450,23 +493,13 @@ def diff_golden(
 
         mismatches: list[AssetMismatch] = []
         for asset_key in sorted(set(ours) & set(theirs)):
-            field_diffs = diff_dicts(
+            field_diffs = _diff_fields(
                 strip_volatile(dict(theirs[asset_key]), ignored),
                 strip_volatile(dict(ours[asset_key]), ignored),
             )
             if field_diffs:
                 mismatches.append(
-                    AssetMismatch(
-                        key=asset_key,
-                        field_diffs=tuple(
-                            FieldDiff(
-                                field_path=d.field_path,
-                                golden_value=d.baseline_value,
-                                ours_value=d.candidate_value,
-                            )
-                            for d in field_diffs
-                        ),
-                    )
+                    AssetMismatch(key=asset_key, field_diffs=tuple(field_diffs))
                 )
 
         diffs.append(
@@ -646,6 +679,53 @@ def _assert_expected_typenames(
         )
 
 
+def _diff_fields(
+    golden: Mapping[str, Any],
+    ours: Mapping[str, Any],
+    prefix: str = "",
+) -> list[FieldDiff]:
+    """Field-level diff under the module's equality rule (see "What equal means").
+
+    Nested mappings are recursed so the diff names the leaf field; any other
+    unequal value, lists included, is reported whole at its own path.
+    """
+    diffs: list[FieldDiff] = []
+    for name in sorted(set(golden) | set(ours)):
+        path = f"{prefix}.{name}" if prefix else name
+        golden_value = golden.get(name, ABSENT)
+        ours_value = ours.get(name, ABSENT)
+        if isinstance(golden_value, Mapping) and isinstance(ours_value, Mapping):
+            diffs.extend(_diff_fields(golden_value, ours_value, path))
+        elif not _strictly_equal(golden_value, ours_value):
+            diffs.append(
+                FieldDiff(
+                    field_path=path, golden_value=golden_value, ours_value=ours_value
+                )
+            )
+    return diffs
+
+
+def _strictly_equal(left: object, right: object) -> bool:
+    """``==`` that also requires the same JSON type, at every depth.
+
+    ``bool`` is not an ``int`` here and ``float`` is not an ``int``, so
+    ``True``/``1``, ``False``/``0`` and ``1.0``/``1`` are unequal. Mappings
+    are equal only with the same keys, so an explicit null never equals a
+    missing key.
+    """
+    if isinstance(left, Mapping) and isinstance(right, Mapping):
+        return left.keys() == right.keys() and all(
+            _strictly_equal(left[name], right[name]) for name in left
+        )
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, (list, tuple)) and isinstance(right, (list, tuple)):
+        return len(left) == len(right) and all(
+            _strictly_equal(a, b) for a, b in zip(left, right, strict=True)
+        )
+    return bool(left == right)
+
+
 def _callable_name(func: Callable[..., Any]) -> str:
     return getattr(func, "__name__", repr(func))
 
@@ -698,6 +778,7 @@ def _format_typename_detail(diff: TypenameDiff) -> list[str]:
 
 
 __all__ = [
+    "ABSENT",
     "NO_TYPENAME",
     "AssetMismatch",
     "DiffPolicy",

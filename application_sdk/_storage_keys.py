@@ -171,7 +171,9 @@ def require_safe_relative_key(value: str, *, field: str) -> str:
     return key
 
 
-def require_non_root_key(value: str | None, *, field: str) -> str:
+def require_non_root_key(
+    value: str | None, *, field: str, normalize: bool = True
+) -> str:
     """Return *value* as a normalised store key, or refuse the store root.
 
     The shared root-key guard: every storage call that lists, downloads or
@@ -185,14 +187,24 @@ def require_non_root_key(value: str | None, *, field: str) -> str:
         value: The caller-supplied key or prefix, or ``None`` when none was
             given.
         field: The input field it came from, carried on the error.
+        normalize: When ``False``, *value* is a raw store key the caller
+            will use as given (a storage call's ``normalize=False``): it is
+            returned unchanged, and refused only when it is empty or all
+            ``/`` — the raw spellings of the root. A raw ``./local/tmp`` is
+            a literal key, not the staging root, so it passes.
 
     Returns:
-        The normalised key, never empty.
+        The normalised key (or, with ``normalize=False``, *value* as given),
+        never empty.
 
     Raises:
-        StorageRootKeyError: *value* is ``None`` or normalises to ``""``. The
+        StorageRootKeyError: *value* is ``None`` or names the store root. The
             value is never put in the error.
     """
+    if not normalize:
+        if not (value or "").strip("/"):
+            raise StorageRootKeyError(field=field)
+        return value or ""
     key = normalize_key(value or "")
     if not key:
         raise StorageRootKeyError(field=field)

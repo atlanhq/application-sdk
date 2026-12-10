@@ -7,7 +7,12 @@ from pathlib import Path
 import pytest
 
 from tools.migrate_v3 import SDK_APP_BASE_NAMES
+from tools.migrate_v3.contract_mapping import V2_CLASS_TO_CONNECTOR_TYPE
 from tools.migrate_v3.fingerprint import (
+    _RE_INCREMENTAL,
+    _RE_SQL_METADATA_APP,
+    _RE_SQL_METADATA_V2,
+    _RE_SQL_QUERY_V2,
     _V3_BASE_CONNECTOR_TYPES,
     fingerprint_connector,
 )
@@ -148,6 +153,34 @@ class TestV3Detection:
 
     def test_v3_bases_are_sdk_app_bases(self) -> None:
         assert {base for base, _ in _V3_BASE_CONNECTOR_TYPES} <= SDK_APP_BASE_NAMES
+
+
+class TestV2PatternsMatchTable:
+    """The v2 detection regexes and the per-class resolver read one table."""
+
+    _PATTERNS = (
+        (_RE_INCREMENTAL, "incremental_sql"),
+        (_RE_SQL_METADATA_V2, "sql_metadata"),
+        (_RE_SQL_QUERY_V2, "sql_query"),
+        (_RE_SQL_METADATA_APP, "sql_metadata"),
+    )
+
+    @pytest.mark.parametrize("name", sorted(V2_CLASS_TO_CONNECTOR_TYPE))
+    def test_every_table_class_matches_exactly_its_type(self, name: str) -> None:
+        hits = [kind for pattern, kind in self._PATTERNS if pattern.search(name)]
+        assert hits == [V2_CLASS_TO_CONNECTOR_TYPE[name]]
+
+    def test_patterns_match_no_class_outside_the_table(self) -> None:
+        alternatives = {
+            alt
+            for pattern, _ in self._PATTERNS
+            for alt in pattern.pattern.removeprefix(r"\b(?:")
+            .removeprefix(r"\b")
+            .removesuffix(r")\b")
+            .removesuffix(r"\b")
+            .split("|")
+        }
+        assert alternatives == set(V2_CLASS_TO_CONNECTOR_TYPE)
 
 
 # ---------------------------------------------------------------------------

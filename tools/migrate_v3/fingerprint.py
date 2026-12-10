@@ -96,24 +96,33 @@ def _strip_comments_and_strings(text: str) -> tuple[str, bool]:
 # Detection patterns (priority order matches the detection rules)
 # ---------------------------------------------------------------------------
 
+# Priorities 1-4 are built from ``V2_CLASS_TO_CONNECTOR_TYPE`` so a v2 base
+# added there is detected here too. The application-level class is split out
+# into its own, lower-confidence priority.
+_V2_APP_CLASS = "BaseSQLMetadataExtractionApplication"
+
+
+def _v2_pattern(connector_type: str) -> re.Pattern[str]:
+    names = sorted(
+        name
+        for name, kind in V2_CLASS_TO_CONNECTOR_TYPE.items()
+        if kind == connector_type and name != _V2_APP_CLASS
+    )
+    return re.compile(r"\b(?:" + "|".join(map(re.escape, names)) + r")\b")
+
+
 # Priority 1 — must test before sql_metadata patterns because incremental
 # connectors ALSO inherit from SQL metadata classes.
-_RE_INCREMENTAL = re.compile(
-    r"\bIncrementalSQLMetadataExtraction(?:Workflow|Activities)\b"
-)
+_RE_INCREMENTAL = _v2_pattern("incremental_sql")
 
 # Priority 2
-_RE_SQL_METADATA_V2 = re.compile(
-    r"\b(?:BaseSQLMetadataExtractionWorkflow|BaseSQLMetadataExtractionActivities)\b"
-)
+_RE_SQL_METADATA_V2 = _v2_pattern("sql_metadata")
 
 # Priority 3
-_RE_SQL_QUERY_V2 = re.compile(
-    r"\b(?:SQLQueryExtractionWorkflow|SQLQueryExtractionActivities)\b"
-)
+_RE_SQL_QUERY_V2 = _v2_pattern("sql_query")
 
 # Priority 4 — application-level class (lower confidence)
-_RE_SQL_METADATA_APP = re.compile(r"\bBaseSQLMetadataExtractionApplication\b")
+_RE_SQL_METADATA_APP = re.compile(r"\b" + _V2_APP_CLASS + r"\b")
 
 
 # Priority 5 — already-migrated v3 patterns.
