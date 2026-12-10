@@ -1,0 +1,21 @@
+# AUTO-GENERATED from contract/app.pkl — DO NOT EDIT MANUALLY.
+# To regenerate: pkl eval -m . contract/app.pkl
+name: snake-input-packages
+display_name: Snake-case Input Packages Example
+type: connector
+execution_mode: native
+icon_url: https://atlan.com/favicon.ico
+visibility: public
+build_tag: v1
+self_deployed_runtime: true
+entrypoints:
+- name: policy-sync
+  display_name: Policy Sync
+  icon_url: https://atlan.com/favicon.ico
+  type: utility
+  marketplace_card: true
+- name: audit
+  display_name: Audit
+  icon_url: https://atlan.com/favicon.ico
+  type: utility
+  marketplace_card: false
