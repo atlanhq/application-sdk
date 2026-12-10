@@ -81,7 +81,8 @@ class RunResult:
     # ``connector_type`` (resolved from the v2 base of the classes it defines).
     connector_type_by_file: dict[str, str] = field(default_factory=dict)
     # Activity / workflow-run methods with no contract for the type applied to
-    # their file: left with a v2 signature and the default @task timeout.
+    # their file: left with a v2 signature (an activity also gets the default
+    # @task timeout).
     unresolved_methods: list[str] = field(default_factory=list)
 
     @property
@@ -267,8 +268,8 @@ def _is_codemod_target(node: ast.FunctionDef | ast.AsyncFunctionDef) -> bool:
 def _unresolved_methods(source: str, rel: str, connector_type: str) -> list[str]:
     """List the v2 activity / run methods in *source* with no typed contract.
 
-    A1 gives such a method the default timeout and A3/A4 leave its signature
-    v2-shaped, so the run report must name it rather than imply success.
+    A3/A4 leave its signature v2-shaped (and A1 gives an activity the default
+    timeout), so the run report must name it rather than imply success.
     """
     try:
         tree = ast.parse(source)
@@ -504,7 +505,7 @@ def main(argv: list[str] | None = None) -> int:
 
     if result.unresolved_methods:
         # conformance: ignore[L005] direct dev-mode CLI report; see rationale above
-        print("  Unresolved (v2 signature kept, default timeout; migrate by hand):")
+        print("  Unresolved (v2 signature kept; migrate by hand):")
         for entry in result.unresolved_methods:
             # conformance: ignore[L005] direct dev-mode CLI report; ANSI color codes would be lost through the logging pipeline
             print(f"    {_color('UNRESOLVED', '33', no_color=no_color)}: {entry}")

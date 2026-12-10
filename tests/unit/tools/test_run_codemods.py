@@ -377,3 +377,64 @@ class TestUnresolvedMethods:
         out = capsys.readouterr().out
         assert "UNRESOLVED: app/activities.py:5: A.do_thing" in out
         assert "1 unresolved method(s)" in out
+
+
+class TestIncrementalRun:
+    def test_incremental_workflow_run_takes_incremental_contract(
+        self, tmp_path: Path
+    ) -> None:
+        root = tmp_path / "atlan-test-app"
+        _write(
+            root,
+            "app/workflow.py",
+            "from temporalio import workflow\n"
+            "from x import IncrementalSQLMetadataExtractionWorkflow\n\n"
+            "@workflow.defn\n"
+            "class MyWorkflow(IncrementalSQLMetadataExtractionWorkflow):\n"
+            "    @workflow.run\n"
+            "    async def run(self, workflow_config):\n"
+            "        pass\n",
+        )
+
+        result = run_codemods(root, dry_run=True)
+
+        a3 = result.changes_by_file["app/workflow.py"]["A3"]
+        assert (
+            "Rewrote run param: workflow_config → input: IncrementalExtractionInput"
+            in a3
+        )
+        assert "Updated run return type → IncrementalExtractionOutput" in a3
+        assert result.unresolved_methods == []
+
+
+class TestMixedTypeFile:
+    def test_mixed_file_takes_app_type_and_lists_other_types_methods(
+        self, tmp_path: Path
+    ) -> None:
+        root = tmp_path / "atlan-test-app"
+        _write(
+            root,
+            "app/activities.py",
+            "from temporalio import activity\n"
+            "from x import BaseSQLMetadataExtractionActivities\n"
+            "from x import SQLQueryExtractionActivities\n\n"
+            "class M(BaseSQLMetadataExtractionActivities):\n"
+            "    @activity.defn\n"
+            "    async def fetch_tables(self, workflow_args):\n"
+            "        pass\n\n"
+            "class Q(SQLQueryExtractionActivities):\n"
+            "    @activity.defn\n"
+            "    async def fetch_queries(self, workflow_args):\n"
+            "        pass\n",
+        )
+
+        result = run_codemods(root, dry_run=True)
+
+        assert result.connector_type == "sql_metadata"
+        assert result.connector_type_by_file == {}
+        a3 = result.changes_by_file["app/activities.py"]["A3"]
+        assert any("FetchTablesInput" in c for c in a3)
+        assert not any("fetch_queries" in c for c in a3)
+        assert result.unresolved_methods == [
+            "app/activities.py:12: Q.fetch_queries (no sql_metadata contract)"
+        ]

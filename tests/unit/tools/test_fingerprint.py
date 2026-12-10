@@ -514,3 +514,73 @@ class TestPerFileConnectorTypes:
         assert result.file_connector_types == {
             "app/activities.py": ["sql_metadata", "sql_query"]
         }
+
+    def test_same_class_name_in_two_files_keeps_each_files_type(
+        self, tmp_path: Path
+    ) -> None:
+        _write(
+            tmp_path,
+            "app/metadata.py",
+            "from x import BaseSQLMetadataExtractionActivities\n"
+            "class Activities(BaseSQLMetadataExtractionActivities): pass\n",
+        )
+        _write(
+            tmp_path,
+            "app/query.py",
+            "from x import SQLQueryExtractionActivities\n"
+            "class Activities(SQLQueryExtractionActivities): pass\n",
+        )
+        result = fingerprint_connector(tmp_path)
+        assert result.file_connector_types == {
+            "app/metadata.py": ["sql_metadata"],
+            "app/query.py": ["sql_query"],
+        }
+
+    def test_imported_base_resolves_to_the_imported_files_class(
+        self, tmp_path: Path
+    ) -> None:
+        # Two files define Base; each subclass follows its own import.
+        _write(
+            tmp_path,
+            "app/metadata_base.py",
+            "from x import BaseSQLMetadataExtractionActivities\n"
+            "class Base(BaseSQLMetadataExtractionActivities): pass\n",
+        )
+        _write(
+            tmp_path,
+            "app/query_base.py",
+            "from x import SQLQueryExtractionActivities\n"
+            "class Base(SQLQueryExtractionActivities): pass\n",
+        )
+        _write(
+            tmp_path,
+            "app/query.py",
+            "from app.query_base import Base\nclass Q(Base): pass\n",
+        )
+        _write(
+            tmp_path,
+            "app/metadata.py",
+            "from .metadata_base import Base\nclass M(Base): pass\n",
+        )
+        result = fingerprint_connector(tmp_path)
+        assert result.file_connector_types["app/query.py"] == ["sql_query"]
+        assert result.file_connector_types["app/metadata.py"] == ["sql_metadata"]
+
+    def test_ambiguous_unimported_base_resolves_to_nothing(
+        self, tmp_path: Path
+    ) -> None:
+        _write(
+            tmp_path,
+            "app/a.py",
+            "from x import BaseSQLMetadataExtractionActivities\n"
+            "class Base(BaseSQLMetadataExtractionActivities): pass\n",
+        )
+        _write(
+            tmp_path,
+            "app/b.py",
+            "from x import SQLQueryExtractionActivities\n"
+            "class Base(SQLQueryExtractionActivities): pass\n",
+        )
+        _write(tmp_path, "app/c.py", "class C(Base): pass\n")
+        result = fingerprint_connector(tmp_path)
+        assert "app/c.py" not in result.file_connector_types

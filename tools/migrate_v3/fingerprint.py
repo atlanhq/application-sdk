@@ -224,31 +224,122 @@ def _base_name(expr: ast.expr) -> str | None:
     return None
 
 
+# A class is identified by the file that defines it and its name, so two
+# files that each define e.g. ``Activities`` on different v2 bases stay apart.
+_ClassKey = tuple[str, str]
+
+
+@dataclass
+class _ParsedFile:
+    # class name → names of its bases (a name defined twice is merged)
+    classes: dict[str, set[str]] = field(default_factory=dict)
+    # local name → (module candidate paths, name in that module)
+    imports: dict[str, tuple[tuple[str, ...], str]] = field(default_factory=dict)
+
+
+def _module_paths(rel: str, module: str | None, level: int) -> tuple[str, ...]:
+    """Relative paths that ``from <level dots><module> import ...`` in *rel*
+    could name: ``pkg/mod.py`` or ``pkg/mod/__init__.py``."""
+    parts = module.split(".") if module else []
+    if level:
+        package = rel.split("/")[:-1]
+        if level > 1:
+            package = package[: -(level - 1)] if level - 1 <= len(package) else []
+        parts = package + parts
+    if not parts:
+        return ()
+    stem = "/".join(parts)
+    return (f"{stem}.py", f"{stem}/__init__.py")
+
+
+def _parse_file(rel: str, tree: ast.Module) -> _ParsedFile:
+    parsed = _ParsedFile()
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ClassDef):
+            bases = parsed.classes.setdefault(node.name, set())
+            for base in node.bases:
+                base_name = _base_name(base)
+                if base_name is not None:
+                    bases.add(base_name)
+        elif isinstance(node, ast.ImportFrom):
+            paths = _module_paths(rel, node.module, node.level)
+            for alias in node.names:
+                parsed.imports[alias.asname or alias.name] = (paths, alias.name)
+    return parsed
+
+
+def _find_module_file(
+    paths: tuple[str, ...], files: dict[str, _ParsedFile]
+) -> str | None:
+    """The scanned file a module path names. An absolute import is matched as
+    a path suffix, since the scan root may sit above or below the package
+    root (``src/`` layouts)."""
+    for rel in files:
+        for path in paths:
+            if rel == path or rel.endswith("/" + path):
+                return rel
+    return None
+
+
+def _resolve_base(
+    rel: str,
+    name: str,
+    base: str,
+    files: dict[str, _ParsedFile],
+    definers: dict[str, list[str]],
+) -> _ClassKey | None:
+    """The local class that *base*, written in class *name* of file *rel*,
+    refers to: a class of the same file, then the class an import names,
+    then the only class of that name anywhere in the tree."""
+    parsed = files[rel]
+    if base != name and base in parsed.classes:
+        return (rel, base)
+    imported = parsed.imports.get(base)
+    if imported is not None:
+        paths, original = imported
+        target = _find_module_file(paths, files)
+        if target is not None and original in files[target].classes:
+            return (target, original)
+    candidates = [f for f in definers.get(base, []) if (f, base) != (rel, name)]
+    if len(candidates) == 1:
+        return (candidates[0], base)
+    return None
+
+
 def _resolve_class_types(
-    class_bases: dict[str, set[str]],
-) -> dict[str, frozenset[str]]:
+    files: dict[str, _ParsedFile],
+) -> dict[_ClassKey, frozenset[str]]:
     """Resolve each locally defined class to the v2 connector types it extends.
 
     A class whose base is a v2 template class takes that template's type; a
     class whose base is another local class takes that class's types.
     """
-    resolved: dict[str, frozenset[str]] = {}
+    definers: dict[str, list[str]] = {}
+    for rel, parsed in files.items():
+        for name in parsed.classes:
+            definers.setdefault(name, []).append(rel)
 
-    def visit(name: str, seen: frozenset[str]) -> frozenset[str]:
-        if name in resolved:
-            return resolved[name]
+    resolved: dict[_ClassKey, frozenset[str]] = {}
+
+    def visit(key: _ClassKey, seen: frozenset[_ClassKey]) -> frozenset[str]:
+        if key in resolved:
+            return resolved[key]
+        rel, name = key
         types: set[str] = set()
-        for base in class_bases.get(name, ()):
+        for base in files[rel].classes[name]:
             v2_type = V2_CLASS_TO_CONNECTOR_TYPE.get(base)
             if v2_type is not None:
                 types.add(v2_type)
-            elif base in class_bases and base not in seen:
-                types |= visit(base, seen | {base})
-        resolved[name] = frozenset(types)
-        return resolved[name]
+                continue
+            target = _resolve_base(rel, name, base, files, definers)
+            if target is not None and target not in seen:
+                types |= visit(target, seen | {target})
+        resolved[key] = frozenset(types)
+        return resolved[key]
 
-    for name in class_bases:
-        visit(name, frozenset({name}))
+    for rel, parsed in files.items():
+        for name in parsed.classes:
+            visit((rel, name), frozenset({(rel, name)}))
     return resolved
 
 
@@ -258,31 +349,21 @@ def _file_connector_types(sources: dict[str, str]) -> dict[str, list[str]]:
     *sources* maps a relative path to the file's source text. A file that
     does not parse is left out: the codemods cannot rewrite it either.
     """
-    classes_by_file: dict[str, list[str]] = {}
-    class_bases: dict[str, set[str]] = {}
+    files: dict[str, _ParsedFile] = {}
     for rel, text in sources.items():
         try:
             tree = ast.parse(text)
         except (SyntaxError, ValueError) as e:
             logger.debug("Skipping unparseable file %s: %s", rel, e, exc_info=True)
             continue
-        names: list[str] = []
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ClassDef):
-                names.append(node.name)
-                bases = class_bases.setdefault(node.name, set())
-                for base in node.bases:
-                    base_name = _base_name(base)
-                    if base_name is not None:
-                        bases.add(base_name)
-        classes_by_file[rel] = names
+        files[rel] = _parse_file(rel, tree)
 
-    class_types = _resolve_class_types(class_bases)
+    class_types = _resolve_class_types(files)
     result: dict[str, list[str]] = {}
-    for rel, names in classes_by_file.items():
+    for rel, parsed in files.items():
         found: set[str] = set()
-        for name in names:
-            found |= class_types.get(name, frozenset())
+        for name in parsed.classes:
+            found |= class_types[(rel, name)]
         if found:
             result[rel] = [t for t in _TYPE_PRIORITY if t in found]
     return result

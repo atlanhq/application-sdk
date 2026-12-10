@@ -113,8 +113,8 @@ every file. `incremental_sql` uses its own contracts for `fetch_tables`,
 
 Any `@activity.defn` or `@workflow.run` method with no contract for its
 file's type is listed as `UNRESOLVED` (and in `unresolved_methods` in the
-`--output-json` report): it keeps its v2 signature and gets the default
-`@task(timeout_seconds=600)`, so migrate it by hand.
+`--output-json` report): it keeps its v2 signature, and an activity gets the
+default `@task(timeout_seconds=600)`, so migrate it by hand.
 
 ---
 
