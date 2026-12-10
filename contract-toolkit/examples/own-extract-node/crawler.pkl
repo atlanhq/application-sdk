@@ -1,0 +1,18 @@
+/// Crawler entrypoint of the own-extract-node example: built-in extract and publish.
+amends "../../src/App.pkl"
+
+name = "own-extract-crawler"
+displayName = "Crawler"
+icon = "https://assets.atlan.com/assets/snowflake.svg"
+hasCredentialConfig = false
+taskQueuePrefix = "atlan-own-extract"
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Connection"] {
+      inputs {
+        ["connection"] = new ConnectionCreator { placeholderText = "Connection" }
+      }
+    }
+  }
+}

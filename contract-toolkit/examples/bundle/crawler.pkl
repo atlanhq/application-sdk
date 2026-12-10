@@ -27,8 +27,13 @@ legacyWorkflowTypes {
 }
 
 credentialCommonFields {
-  new FieldSpec { name = "host"; displayName = "Host"; width = 6 }
+  // `addonBefore` shows a fixed "https://" before a scheme-less host.
+  new FieldSpec { name = "host"; displayName = "Host"; width = 6; addonBefore = "https://" }
 }
+
+// The same workflow config is also written as `bundle.json`, a legacy name
+// older workflows still request.
+workflowConfigAliases { "bundle" }
 
 credentialAuthOptions {
   ["basic"] = new AuthOption {

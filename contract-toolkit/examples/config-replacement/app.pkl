@@ -1,0 +1,51 @@
+/// Config-replacement example — ship hand-maintained setup and credential forms
+/// in place of the generated ones.
+///
+/// `workflowConfigReplacement` and `credentialConfigReplacement` write the two
+/// files in `forms/` verbatim as `app/generated/config-replacement.json` and
+/// `app/generated/atlan-connectors-config-replacement.json`. Use them only for
+/// legacy forms the widget catalog cannot express; here, a custom frontend widget
+/// and a credential nested under a per-auth object.
+///
+/// The typed `uiConfig` and `credential*` properties are still declared: they
+/// drive `manifest.json` (extract args), `_input.py` and the e2e credential codegen.
+/// Keep them describing the same fields as the files.
+amends "../../src/App.pkl"
+
+import "../../src/Connectors.pkl"
+
+name = "config-replacement"
+displayName = "Config Replacement"
+connector = new Connectors.Type { value = "config-replacement"; category = "bi" }
+icon = "https://assets.atlan.com/assets/snowflake.svg"
+
+workflowConfigReplacement = read("forms/config-replacement.json")
+credentialConfigReplacement = read("forms/atlan-connectors-config-replacement.json")
+
+credentialFieldName = null
+credentialAuthOptions {
+  ["api"] = new AuthOption {
+    label = "API"
+    fields {
+      new FieldSpec { name = "username"; displayName = "API key" }
+      new FieldSpec { name = "password"; displayName = "API secret"; sensitive = true }
+    }
+  }
+}
+
+uiConfig {
+  tasks {
+    ["Setup"] {
+      inputs {
+        ["credential-guid"] = new CredentialInput {
+          credType = "atlan-connectors-config-replacement"
+        }
+      }
+    }
+    ["Connection"] {
+      inputs {
+        ["connection"] = new ConnectionCreator { title = "Connection"; required = true }
+      }
+    }
+  }
+}
