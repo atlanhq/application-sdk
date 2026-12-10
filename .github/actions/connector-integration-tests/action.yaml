@@ -24,7 +24,8 @@ description: |
   - Only on SDK < 3.13 (or when `force-external-runtime: true`): downloads the
     `daprd` runtime binary (NOT the Dapr CLI) + Temporal CLI and starts daprd
     directly alongside a Temporal dev server before the app server. The daprd
-    version follows the SDK's pinned `__dapr_version`. No Dapr CLI / `dapr init`
+    version follows the SDK's pinned `__dapr_version`; the Temporal CLI is a
+    pinned, SHA-256-checked release tarball. No Dapr CLI / `dapr init`
     / `dapr run` is involved anywhere — daprd is invoked directly, the same way
     the SDK container entrypoint and embedded local-dev runtime do.
   - Runs `pytest tests/integration/` with pytest-xdist for in-process parallelism.
@@ -325,11 +326,27 @@ runs:
     - name: Install Temporal CLI
       if: steps.runtime.outputs.embedded != 'true' || inputs.force-external-runtime == 'true'
       shell: bash
+      # A pinned release tarball from temporalio/cli, checked against the
+      # SHA-256 that release publishes in its checksums.txt — never the
+      # temporal.download install script, which fetches whatever CLI is latest
+      # and runs it unverified (FND-6158). These two env values are the only
+      # place this action names a Temporal CLI version: bump them together,
+      # to a release at least 7 days old. Pinned by
+      # .github/scripts/tests/test_no_network_pipe_to_shell.py.
+      env:
+        TEMPORAL_CLI_VERSION: "1.10.1"
+        TEMPORAL_CLI_SHA256: "4c1500e2ce2d4de136e5fe8852d9b7f82eb62f19b6b383b3e0c040519a9d20b1"
       # Block scalar: a `run:` value that *starts* with a quote is parsed by YAML
       # as a single quoted string, leaving the trailing args as an unexpected
       # token (this exact line took the connector fleet down — invalid manifest).
       run: |
-        "${{ github.action_path }}/../../scripts/with-retry.sh" bash -c "curl -sSf https://temporal.download/cli.sh | sh"
+        set -euo pipefail
+        TARBALL="temporal_cli_${TEMPORAL_CLI_VERSION}_linux_amd64.tar.gz"
+        "${{ github.action_path }}/../../scripts/with-retry.sh" wget -q "https://github.com/temporalio/cli/releases/download/v${TEMPORAL_CLI_VERSION}/${TARBALL}" -O "/tmp/${TARBALL}"
+        echo "${TEMPORAL_CLI_SHA256}  /tmp/${TARBALL}" | sha256sum -c -
+        mkdir -p "$HOME/.temporalio/bin"
+        tar -xzf "/tmp/${TARBALL}" -C "$HOME/.temporalio/bin" temporal
+        "$HOME/.temporalio/bin/temporal" --version
 
     - name: Add Temporal to PATH
       if: steps.runtime.outputs.embedded != 'true' || inputs.force-external-runtime == 'true'

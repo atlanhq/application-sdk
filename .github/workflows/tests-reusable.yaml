@@ -564,7 +564,8 @@ on:
           external daprd + Temporal steps even when the installed SDK reports
           embedded-runtime support.  Set only while the connector's main.py
           still expects external daprd at :3500 / Temporal at :7233; the
-          embedded runtime is the preferred end state.
+          embedded runtime is the preferred end state.  The action installs a
+          pinned, checksum-verified Temporal CLI release on this path.
       health-check-timeout-seconds:
         required: false
         type: string
