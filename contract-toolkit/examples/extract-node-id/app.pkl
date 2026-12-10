@@ -1,0 +1,46 @@
+/// Example demonstrating `pipeline.extract.nodeId`: an event-triggered
+/// entrypoint whose single DAG node is a sync, not an extraction.
+///
+/// Automation Engine names the node's child workflow `<run>-sync`, and the
+/// trigger acks from `$.sync.outputs.ack_path`. The generated e2e base's
+/// `required_dag_nodes` follows the id. A renamed node must be the DAG's only
+/// node, so `pipeline.publish = null`.
+amends "../../src/App.pkl"
+
+import "../../src/Connectors.pkl"
+
+name = "extract-node-id"
+displayName = "Tag Sync Example"
+icon = "https://assets.atlan.com/assets/lineage-colored-24.svg"
+connector = Connectors.POSTGRES
+hasCredentialConfig = false
+marketplaceCard = false
+
+// An empty form: the manifest (which carries the trigger) is emitted only for a
+// contract with a uiConfig.
+uiConfig = new UIConfig {}
+
+pipeline {
+  extract {
+    nodeId = "sync"
+    displayName = "Sync tags to the source"
+  }
+  publish = null
+}
+
+events {
+  new EventTriggerSpec {
+    name = "tag-sync"
+    source = new EventSource { name = "atlan-kafka"; topic = "ATLAS_ENTITIES" }
+    filterRules {
+      new FilterRuleSpec {
+        field = "message.operationType"
+        operator = "in"
+        value = new Listing { "CLASSIFICATION_ADD"; "CLASSIFICATION_DELETE" }
+      }
+    }
+    triggerConfig = new EventTriggerConfig {
+      ackPaths { "$.sync.outputs.ack_path" }
+    }
+  }
+}

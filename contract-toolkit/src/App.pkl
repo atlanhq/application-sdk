@@ -2383,6 +2383,26 @@ class ExtractStep {
   errorHandling: ErrorHandlingConfig? = new ErrorHandlingConfig {
     startToCloseTimeoutSeconds = 86400
   }
+
+  /// DAG node id of the built-in extract node. Default `"extract"` changes nothing.
+  ///
+  /// Automation Engine names the node's child workflow `<run>-<node id>`, and a
+  /// trigger's `ackPaths` address the node as `$.<node id>.outputs...`, so an
+  /// event-triggered entrypoint whose single node is, say, a sync can name it
+  /// `"sync"`. Use `displayName` for the step's label; this is only the id.
+  ///
+  /// Another value renames the node in `manifest.json` and in the generated e2e
+  /// base's `required_dag_nodes`. Nothing else changes.
+  ///
+  /// It is supported only when the extract node is the DAG's only node: no
+  /// `pipeline` step other than `extract` (set `publish = null`), no `extraNodes`
+  /// and no `notifications`. With more nodes, the typed nodes' `upstream` /
+  /// `extractNode` defaults, their `$.extract.outputs...` refs and the SDK e2e
+  /// harness's queue routing (which sends the node named `extract` to the test
+  /// worker) all assume the literal id, so generation fails instead. Generation
+  /// also fails when the rendered manifest still refers to `$.extract.` (for
+  /// example an ack path), or when the id is one the toolkit uses for another node.
+  nodeId: KebabCase = "extract"
 }
 
 /// Query Intelligence step — opt-in. Extends `QueryIntelligenceNode` with no
@@ -3626,7 +3646,7 @@ local manifestData: Mapping<String, Any> = new Mapping {
 
 local function generateDAG(): Mapping<String, Any> = new Mapping {
   when (pipeline.extract != null) {
-    ["extract"] = generateExtractNode()
+    [pipeline.extract!!.nodeId] = generateExtractNode()
   }
   when (pipeline.parseQueries != null) {
     ["qi"] = renderNode(pipeline.parseQueries!!)
@@ -4645,6 +4665,12 @@ local function generateE2EBasePy(): FileOutput = new FileOutput {
     (if (!isSystemApp && primaryConfigmapWritten && e2eOverrides.connectorShortName != null)
       e2eAttr("connector_config_name") + "\(InputsPkg.pyStr(connectorConfigName))\n"
     else "") +
+    // A renamed extract node (the DAG's only node, see ExtractStep.nodeId) is not
+    // the harness default ("extract", "publish"), so name it. Unrenamed contracts
+    // keep relying on the default and their output is unchanged.
+    (if (pipeline.extract != null && pipeline.extract!!.nodeId != "extract")
+      e2eAttr("required_dag_nodes") + "(\"\(pipeline.extract!!.nodeId)\",)\n"
+    else "") +
     // No manifest.json is generated without a uiConfig, so the harness's
     // default manifest_path names a file that does not exist.
     (if (isSystemApp && uiConfig == null)
@@ -4706,7 +4732,7 @@ local function epProducesLineage(c: Typed): Boolean =
 // on a full crawler pipeline, and narrows it to ("extract",) on a miner.
 local function epRequiredDagNodes(c: Typed): String =
   let (parts = (new Listing {
-    when (c.pipeline.extract != null) { "\"extract\"" }
+    when (c.pipeline.extract != null) { "\"\(c.pipeline.extract!!.nodeId)\"" }
     when (epPublishes(c)) { "\"publish\"" }
   }).toList())
   // A 1-tuple needs its trailing comma or Python reads it as a parenthesised string.
@@ -5850,6 +5876,35 @@ local _treeSelectionWidgetCheck: Any =
   else throw("ConditionalInput \(bad.join(", ")) sets treeSelection; "
     + "treeSelection applies only to baseWidgetType = \"apitree\".")
 
+// `pipeline.extract.nodeId` other than "extract": allowed only as the DAG's single
+// node, where no other node, typed-node default or harness route can still point
+// at the literal id. Forced from `output`.
+local toolkitNodeIds: Set<String> = Set("qi", "popularity", "lineage-app", "publish", "lineage-publish", "notifications")
+
+local _extractNodeIdCheck: Any =
+  if (pipeline.extract == null || pipeline.extract!!.nodeId == "extract") null
+  else
+    let (id = pipeline.extract!!.nodeId)
+    let (others = (new Listing {
+      when (pipeline.parseQueries != null) { "pipeline.parseQueries" }
+      when (pipeline.popularity != null) { "pipeline.popularity" }
+      when (pipeline.lineage != null) { "pipeline.lineage" }
+      when (pipeline.publish != null) { "pipeline.publish" }
+      when (notifications) { "notifications" }
+      for (k, _ in extraNodes) { "extraNodes[\"\(k)\"]" }
+    }).toList())
+    if (toolkitNodeIds.contains(id))
+      throw("pipeline.extract.nodeId = \"\(id)\" is the id the toolkit gives another node. Pick a different id.")
+    else if (!others.isEmpty)
+      throw("pipeline.extract.nodeId = \"\(id)\" is supported only when the extract node is the DAG's only node, "
+        + "but this contract also declares \(others.join(", ")). With more nodes, the typed nodes' upstream defaults, "
+        + "their `$.extract.outputs` refs and the SDK e2e harness's queue routing assume the literal id `extract`. "
+        + "Keep the id `extract`, or remove the other nodes (set `pipeline.publish = null`).")
+    else if (uiConfig != null && new JsonRenderer {}.renderValue(manifestData).contains("\"$.extract."))
+      throw("pipeline.extract.nodeId = \"\(id)\", but the manifest still refers to `$.extract.` (for example a trigger's ackPaths), "
+        + "which no longer resolves. Point it at `$.\(id).` instead.")
+    else null
+
 local _stringMapWidgetCheck: Any =
   let (stringMaps = (uiConfig?.properties ?? Map())
     .filter((_, u) -> u is Widgets.ConditionalInput && (u as Widgets.ConditionalInput).stringMap))
@@ -5998,6 +6053,7 @@ output =
   let (_bundleInputNameCheck = _bundleInputClassNameCheck)
   let (_treeSelectionCheck = _treeSelectionWidgetCheck)
   let (_stringMapCheck = _stringMapWidgetCheck)
+  let (_extractNodeIdOutputCheck = _extractNodeIdCheck)
   let (_treeFilterCheck = _treeFilterModeCheck)
   let (_e2eCredOutput = generateE2ECredentialPy())
   let (_e2eSubsOutput = generateE2ESubstitutionsPy())

@@ -1,0 +1,54 @@
+{
+  "execution_mode": "automation-engine",
+  "dag": {
+    "sync": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Sync tags to the source",
+      "app_name": "extract-node-id",
+      "inputs": {
+        "workflow_type": "extract-node-id",
+        "app_name": "extract-node-id",
+        "app_id": "",
+        "argo_workflow_slug": "",
+        "task_queue": "atlan-extract-node-id-{deployment_name}",
+        "args": {
+          "app_name": "extract-node-id",
+          "credential": "{{credential}}",
+          "agent_json": "{{agent-json}}",
+          "extraction_method": "{{extraction-method}}"
+        }
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    }
+  },
+  "triggers": {
+    "events": [
+      {
+        "name": "tag-sync",
+        "source": {
+          "name": "atlan-kafka",
+          "topic": "ATLAS_ENTITIES"
+        },
+        "filter_rules": [
+          {
+            "field": "message.operationType",
+            "operator": "in",
+            "value": [
+              "CLASSIFICATION_ADD",
+              "CLASSIFICATION_DELETE"
+            ]
+          }
+        ],
+        "trigger_config": {
+          "max_retries": 3,
+          "ack_paths": [
+            "$.sync.outputs.ack_path"
+          ]
+        },
+        "status": "ACTIVE"
+      }
+    ]
+  }
+}
