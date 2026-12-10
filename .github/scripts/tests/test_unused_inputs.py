@@ -40,8 +40,11 @@ _SDK_USES = re.compile(
     r"^(?:\./|atlanhq/application-sdk/)(\.github/(?:workflows|actions)/[^@\s]+)"
 )
 
-#: A ``with:`` value that is only a forward of one input.
-_FORWARD = re.compile(r"^\$\{\{\s*inputs\.([\w-]+)\s*\}\}$")
+#: A ``with:`` value that is only a forward of one input, in either notation
+#: ``_read_pattern`` counts as a read: ``inputs.x`` or ``inputs['x']``.
+_FORWARD = re.compile(
+    r"^\$\{\{\s*inputs(?:\.([\w-]+)|\[\s*['\"]([\w-]+)['\"]\s*\])\s*\}\}$"
+)
 
 
 def sdk_version() -> Version:
@@ -128,9 +131,14 @@ def is_deprecated(spec: object) -> bool:
 
 
 def removal_version(spec: object) -> Version | None:
-    """The version a deprecated input's description says it is removed in."""
-    match = _REMOVAL.search(_description(spec))
-    return Version(match.group(1)) if match else None
+    """The version a deprecated input's description says it is removed in.
+
+    The last one named: a description that keeps a superseded deadline before
+    the current one ("was to be removed in v3.10.0; will be removed in
+    v3.72.0") means the later, as the symbol-deprecation extractor reads it.
+    """
+    matches = _REMOVAL.findall(_description(spec))
+    return Version(matches[-1]) if matches else None
 
 
 def _read_pattern(name: str) -> re.Pattern[str]:
@@ -180,7 +188,8 @@ def _forwards_into_deprecated(path: Path, root: Path) -> dict[str, int]:
         for key, value in _mapping(call["with"]).items():
             match = _FORWARD.match(str(value).strip())
             if match and key in callee and is_deprecated(callee[key]):
-                counts[match.group(1)] = counts.get(match.group(1), 0) + 1
+                name = match.group(1) or match.group(2)
+                counts[name] = counts.get(name, 0) + 1
     return counts
 
 
@@ -329,6 +338,10 @@ def _deprecated_spec(text: str) -> dict[str, object]:
         ("Deprecated, ignored. Will be removed in v4.0.", None),
         ("Deprecated, ignored; drop it once the fleet migrates.", None),
         ("Deprecated (FND-4905) since v3.10.0.", None),
+        (
+            "Deprecated. Was to be removed in v3.10.0; will be removed in v3.72.0.",
+            Version("3.72.0"),
+        ),
     ],
 )
 def test_removal_version_is_a_full_version_after_removed_in(
@@ -415,6 +428,20 @@ def test_a_pure_passthrough_into_a_deprecated_input_is_unread(
         "          image: ${{ inputs.image }}\n"
         "      - uses: ./.github/actions/callee\n        with:\n"
         "          image: ${{ inputs.image }}\n",
+    )
+    assert unread_inputs(caller, tmp_path) == ["image"]
+
+
+def test_a_bracket_notation_passthrough_into_a_deprecated_input_is_unread(
+    tmp_path: Path,
+) -> None:
+    caller = _sdk_tree(
+        tmp_path,
+        _DEPRECATED,
+        "      - uses: ./.github/actions/callee\n        with:\n"
+        "          image: ${{ inputs['image'] }}\n"
+        "      - uses: ./.github/actions/callee\n        with:\n"
+        '          image: ${{ inputs[ "image" ] }}\n',
     )
     assert unread_inputs(caller, tmp_path) == ["image"]
 
