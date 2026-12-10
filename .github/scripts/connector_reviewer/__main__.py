@@ -124,6 +124,13 @@ SHIPPED_CONFIG_DIR = Path(__file__).resolve().parents[2] / "connector-reviewer"
 PRINCIPLES_ROOT_ENV = "CONNECTOR_REVIEWER_PRINCIPLES_ROOT"
 
 
+# The model client's read timeout. It bounds each read of a stream, not the whole
+# call. A final turn may reason through `final_max_tokens` (64,000: about 5 minutes
+# at the 116 s a live 24,000-token turn took) before its first output event, and
+# past the client's default 300 s that would be a transport error (FND-6218).
+CLIENT_READ_TIMEOUT_S = 600.0
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(prog="connector-reviewer")
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -373,6 +380,7 @@ def main(argv: list[str] | None = None) -> int:
             ledger=ledger,
             reasoning_effort=cfg.reasoning_effort,
             api=cfg.api,
+            timeout_s=CLIENT_READ_TIMEOUT_S,
         )
         # Every model request is logged live, as it completes (counts only, no content).
         client.log = lambda event: print(

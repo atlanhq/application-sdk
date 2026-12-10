@@ -810,14 +810,15 @@ context ceiling, the core one at turn 3 of 24. What changed, and in which copy:
   | `[agent] context_limit_tokens` | 60,000 | 200,000 | both |
   | `[agent] max_tool_turns` / `max_tool_turns_cap` | 16 / 30 | 24 / 48 | both |
   | `[agent] plan_max_tokens` | 8,000 | 24,000 | both |
-  | `[agent] bundle_time_limit_s` | 120 | 240 | connector-reviewer (lens has none) |
+  | `[agent] bundle_time_limit_s` | 120 | 300 (FND-6218; was 240) | connector-reviewer (lens has none) |
   | `[agent] principles_max_tokens` | none | 24,000 | connector-reviewer (lens has rule cards) |
   | `[budget] cap_usd_per_pr` | 1.00 | 3.75 | both |
   | `[scope] max_bundles` | 8 | 16 | both |
   | `[scope] max_changed_files` | 60 | 200 | both |
   | re-pack size past `max_bundles` | half the ceiling (30,000) | `review.MAX_REPACK_DIFF_TOKENS` = 30,000 | both |
   | approach check `max_input_tokens` / `max_lookups` (`holistic.check`) | 8,000 / 4 | 32,000 / 8 | both |
-  | `review_max_tokens`, `final_retry_max_tokens` | 24,000 | 24,000 (unchanged) | both |
+  | `review_max_tokens` | 24,000 | 24,000 (unchanged) | both |
+  | `[agent] final_max_tokens` (was `final_retry_max_tokens`), forced final turn and its retry | 24,000 | 64,000 (FND-6218: a forced final turn spent all 24,000 reasoning; 64,000 proven on the route 2026-12-10) | connector-reviewer |
 
   The window: the LiteLLM proxy reports `max_input_tokens` 922,000 for gpt-6-luna, as
   quoted in mothership's `atlanClaw/src/agent.ts`. Nothing in this repository or the
