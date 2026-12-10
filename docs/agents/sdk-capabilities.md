@@ -37,7 +37,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.preflight` | _(no description)_ | 74 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
-| `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
+| `application_sdk.templates` | SQL metadata extractor templates and their contracts | 45 |
 | `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 520 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
@@ -11529,12 +11529,62 @@ SQL metadata extractor templates and their contracts
 
 ### Constants and Enums
 
+#### `FILTER_TREE_MAX_CHILDREN`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import FILTER_TREE_MAX_CHILDREN`
+- **Signature:** `FILTER_TREE_MAX_CHILDREN`
+- **Summary:** Most keys in one object of a ``FilterTree``.
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `FILTER_TREE_MAX_DEPTH`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import FILTER_TREE_MAX_DEPTH`
+- **Signature:** `FILTER_TREE_MAX_DEPTH`
+- **Summary:** Most object levels in a ``FilterTree``, the root included.
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `FILTER_TREE_MAX_LIST_ITEMS`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import FILTER_TREE_MAX_LIST_ITEMS`
+- **Signature:** `FILTER_TREE_MAX_LIST_ITEMS`
+- **Summary:** Most items in one list leaf of a ``FilterTree``.
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `FILTER_TREE_MAX_NODES`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import FILTER_TREE_MAX_NODES`
+- **Signature:** `FILTER_TREE_MAX_NODES`
+- **Summary:** Most keys and list items in one ``FilterTree``, counted over the whole tree.
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `FILTER_TREE_MAX_STRING_LENGTH`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import FILTER_TREE_MAX_STRING_LENGTH`
+- **Signature:** `FILTER_TREE_MAX_STRING_LENGTH`
+- **Summary:** Longest key, string leaf or list item in a ``FilterTree``, in characters.
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `FILTER_TREE_MAX_TOTAL_CHARS`
+
+- **Import:** `from application_sdk.templates.contracts.sql_metadata import FILTER_TREE_MAX_TOTAL_CHARS`
+- **Signature:** `FILTER_TREE_MAX_TOTAL_CHARS`
+- **Summary:** Most characters of keys, string leaves and list items in one ``FilterTree``.
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
 #### `FilterMap`
 
 - **Import:** `from application_sdk.templates.contracts import FilterMap`
 - **Also importable from:** `application_sdk.templates.contracts.sql_metadata`
 - **Signature:** `FilterMap`
 - **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
+
+#### `FilterTree`
+
+- **Import:** `from application_sdk.templates.contracts import FilterTree`
+- **Also importable from:** `application_sdk.templates.contracts.sql_metadata`
+- **Signature:** `FilterTree`
+- **Summary:** A legacy filter tree, bounded at every level and payload-safe.
 - **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
 
 #### `MAX_CONCURRENT_COLUMN_BATCHES`
