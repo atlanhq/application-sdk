@@ -3,6 +3,7 @@
 import json
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 
 from application_sdk.credentials.errors import (
@@ -21,7 +22,8 @@ from application_sdk.credentials.types import (
     BasicCredential,
     RawCredential,
 )
-from application_sdk.errors import DependencyUnavailableError
+from application_sdk.errors import AppError, DependencyUnavailableError
+from application_sdk.errors.leaves import InvalidInputError
 from application_sdk.infrastructure.secrets import SecretStoreUnavailableError
 from application_sdk.testing.mocks import MockSecretStore
 
@@ -471,3 +473,177 @@ class TestEndToEndCredentialResolution:
         assert result["password"] == "s3cret"
         assert result["extra"] == {"ssl_cert": "-----BEGIN CERT-----"}
         assert result["credentialSource"] == "direct"
+
+
+# ---------------------------------------------------------------------------
+# FND-6192: the classifier's verdict survives the vault and the resolver
+# ---------------------------------------------------------------------------
+
+_SECRET_KEY = "guid-abc"
+_DAPR_PREFIX = (
+    f"failed getting secret with key {_SECRET_KEY} from secret store secretstore: "
+)
+
+
+def _secret_500(backend_message: str) -> httpx.HTTPStatusError:
+    """A Dapr secrets-API 500 with ``ERR_SECRET_GET`` and *backend_message*."""
+    req = httpx.Request("GET", "http://localhost:3500/v1.0/secrets/secretstore/x")
+    body = {"errorCode": "ERR_SECRET_GET", "message": _DAPR_PREFIX + backend_message}
+    resp = httpx.Response(500, request=req, content=json.dumps(body).encode())
+    return httpx.HTTPStatusError("500", request=req, response=resp)
+
+
+def _secret_4xx(status: int) -> httpx.HTTPStatusError:
+    req = httpx.Request("GET", "http://localhost:3500/v1.0/secrets/secretstore/x")
+    resp = httpx.Response(status, request=req)
+    return httpx.HTTPStatusError(str(status), request=req, response=resp)
+
+
+#: One raw Dapr failure per non-absent output of classify_secret_fetch_error.
+_CLASSIFIER_CASES = {
+    "access_denied": lambda: _secret_500(
+        "AccessDeniedException: User is not authorized to perform "
+        "secretsmanager:GetSecretValue"
+    ),
+    "throttle": lambda: _secret_500("ThrottlingException: Rate exceeded"),
+    "unrecognised_store_failure": lambda: _secret_500("backend exploded"),
+    "rejection_4xx": lambda: _secret_4xx(403),
+    "unreachable": lambda: httpx.ConnectError("all connection attempts failed"),
+}
+
+
+class TestClassifierVerdictSurvivesGuidResolution:
+    """Through the real DaprCredentialVault and CredentialResolver, the error a
+    GUID resolution raises keeps the secret classifier's retryability and
+    audience, instead of becoming a retryable vault outage (vault) or a
+    non-retryable, user-facing "credential not found" (resolver).
+    """
+
+    @pytest.mark.parametrize("case", sorted(_CLASSIFIER_CASES))
+    async def test_resolver_keeps_inner_retryability_and_audience(
+        self, case, deterministic_dapr_cold_start_deadline
+    ):
+        from unittest.mock import MagicMock, patch
+
+        from application_sdk.infrastructure._dapr.client import (
+            classify_secret_fetch_error,
+        )
+        from application_sdk.infrastructure._dapr.http import BindingResult
+
+        make_error = _CLASSIFIER_CASES[case]
+        inner = classify_secret_fetch_error(_SECRET_KEY, make_error())
+
+        dapr_client = MagicMock()
+        dapr_client.invoke_binding = AsyncMock(
+            return_value=BindingResult(
+                data=json.dumps({"credentialSource": "direct"}).encode(),
+                metadata={},
+            )
+        )
+        dapr_client.get_secret = AsyncMock(side_effect=lambda **_: _raise(make_error()))
+        dapr_client.close = AsyncMock()
+
+        with (
+            patch("application_sdk.constants.DEPLOYMENT_NAME", "production"),
+            patch(
+                "application_sdk.infrastructure.AsyncDaprClient",
+                MagicMock(return_value=dapr_client),
+            ),
+        ):
+            resolver = CredentialResolver(MockSecretStore())
+            with pytest.raises(AppError) as exc_info:
+                await resolver.resolve_raw(_guid_credential_ref(_SECRET_KEY))
+
+        raised = exc_info.value
+        assert not isinstance(raised, CredentialNotFoundError)
+        assert raised.effective_retryable is inner.effective_retryable
+        assert type(raised).audience is type(inner).audience
+        assert type(raised).category is type(inner).category
+        dapr_client.close.assert_awaited_once()
+
+    async def test_access_denial_leaves_as_the_classifier_error(
+        self, deterministic_dapr_cold_start_deadline
+    ):
+        """A denied fetch is not wrapped: its PERMISSION identity reaches the caller."""
+        from unittest.mock import MagicMock, patch
+
+        from application_sdk.infrastructure._dapr.http import BindingResult
+        from application_sdk.infrastructure.secrets import (
+            SecretStoreAccessDeniedError,
+        )
+
+        dapr_client = MagicMock()
+        dapr_client.invoke_binding = AsyncMock(
+            return_value=BindingResult(
+                data=json.dumps({"credentialSource": "direct"}).encode(),
+                metadata={},
+            )
+        )
+        dapr_client.get_secret = AsyncMock(
+            side_effect=_CLASSIFIER_CASES["access_denied"]()
+        )
+        dapr_client.close = AsyncMock()
+
+        with (
+            patch("application_sdk.constants.DEPLOYMENT_NAME", "production"),
+            patch(
+                "application_sdk.infrastructure.AsyncDaprClient",
+                MagicMock(return_value=dapr_client),
+            ),
+        ):
+            resolver = CredentialResolver(MockSecretStore())
+            with pytest.raises(SecretStoreAccessDeniedError) as exc_info:
+                await resolver.resolve_raw(_guid_credential_ref(_SECRET_KEY))
+
+        assert exc_info.value.effective_retryable is False
+
+    async def test_malformed_guid_is_non_retryable_invalid_input(self):
+        from unittest.mock import MagicMock, patch
+
+        dapr_client = MagicMock()
+        dapr_client.invoke_binding = AsyncMock()
+        dapr_client.close = AsyncMock()
+        with patch(
+            "application_sdk.infrastructure.AsyncDaprClient",
+            MagicMock(return_value=dapr_client),
+        ):
+            resolver = CredentialResolver(MockSecretStore())
+            with pytest.raises(InvalidInputError) as exc_info:
+                await resolver.resolve_raw(_guid_credential_ref("../../etc/passwd"))
+
+        assert exc_info.value.effective_retryable is False
+        dapr_client.invoke_binding.assert_not_called()
+
+    @pytest.mark.parametrize("cause_retryable", [True, False])
+    async def test_wrapped_outage_propagates_only_when_retryable(
+        self, store, resolver, cause_retryable
+    ):
+        """A CredentialVaultUnavailableError whose cause is a dependency outage
+        propagates when that cause is retryable (any outage, not only a
+        ColdStartRaceError), and collapses to not-found otherwise."""
+        from application_sdk.infrastructure.credential_vault import (
+            CredentialVaultUnavailableError,
+        )
+        from application_sdk.infrastructure.secrets import SecretStoreTransientError
+
+        wrapper = CredentialVaultUnavailableError(
+            message="Failed to resolve credentials for abc-123",
+            credential_guid="abc-123",
+            cause=SecretStoreTransientError(
+                "throttled", secret_name="abc-123", retryable=cause_retryable
+            ),
+        )
+        p_vault, p_dapr, _ = _make_vault_patches(vault_side_effect=wrapper)
+        with p_vault, p_dapr:
+            ref = _guid_credential_ref("abc-123")
+            with pytest.raises(AppError) as exc_info:
+                await resolver.resolve_raw(ref)
+
+        if cause_retryable:
+            assert exc_info.value is wrapper
+        else:
+            assert isinstance(exc_info.value, CredentialNotFoundError)
+
+
+def _raise(exc: BaseException) -> None:
+    raise exc
