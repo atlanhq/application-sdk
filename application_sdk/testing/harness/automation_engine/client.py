@@ -354,8 +354,8 @@ class WorkflowSlugScan:
 
     complete: bool
     """``True`` when the listing was read to its last page. ``False`` when a
-    page could not be read, carried no ``data`` list, or the page budget ran
-    out with AE still reporting more."""
+    page could not be read, carried no ``data`` list or no boolean
+    ``has_more``, or the page budget ran out with AE still reporting more."""
 
 
 class _DAGProgress:
@@ -1438,9 +1438,11 @@ class AEClient:
 
         Returns:
             The matching slugs read, and whether the listing was read to its
-            end. It is not when a page could not be read, a page carried no
-            ``data`` list, or *max_pages* pages were read with the last still
-            reporting ``has_more``.
+            end: an empty page, or a page whose ``has_more`` is ``False``. It
+            is not when a page could not be read, a page carried no ``data``
+            list, a non-empty page carried no boolean ``has_more``, or
+            *max_pages* pages were read with the last still reporting
+            ``has_more``.
         """
         slugs: list[str] = []
         for page in range(max_pages):
@@ -1472,8 +1474,20 @@ class AEClient:
                 and (description is None or row.get("description") == description)
                 and isinstance(row.get("slug"), str)
             )
+            if not rows:
+                return WorkflowSlugScan(slugs=tuple(slugs), complete=True)
             pagination = body.get("pagination_info")
-            if not (isinstance(pagination, dict) and pagination.get("has_more")):
+            has_more = (
+                pagination.get("has_more") if isinstance(pagination, dict) else None
+            )
+            # A missing or non-boolean flag is not "no more pages", the same
+            # rule as application_sdk.common.published_workflows.
+            if not isinstance(has_more, bool):
+                logger.warning(
+                    "workflow listing page %d carried no boolean has_more", page
+                )
+                return WorkflowSlugScan(slugs=tuple(slugs), complete=False)
+            if not has_more:
                 return WorkflowSlugScan(slugs=tuple(slugs), complete=True)
         logger.warning(
             "workflow listing still had more after %d page(s); marking it incomplete",

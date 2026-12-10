@@ -84,6 +84,32 @@ class TestScan:
         assert scan.complete is False
         assert len(scan.slugs) == 100
 
+    @pytest.mark.parametrize(
+        "pagination",
+        [None, {}, {"has_more": None}, {"has_more": 0}, {"has_more": "false"}],
+        ids=["no-pagination", "no-flag", "null", "int", "string"],
+    )
+    def test_a_non_empty_page_without_a_boolean_has_more_is_incomplete(
+        self, pagination: dict[str, object] | None
+    ) -> None:
+        # Nothing says the listing ended, so a slug on an unread page would
+        # otherwise read as absent.
+        body: dict[str, object] = {"data": [{"slug": "wf-a"}]}
+        if pagination is not None:
+            body["pagination_info"] = pagination
+        client = _make_client()
+        with patch.object(client._ae, "_request", return_value=AEResponse(200, body)):
+            scan = run_sync(client._ae.scan_workflow_slugs())
+        assert scan == WorkflowSlugScan(slugs=("wf-a",), complete=False)
+
+    def test_an_empty_page_ends_the_listing_without_a_flag(self) -> None:
+        client = _make_client()
+        pages = [_page(0, has_more=True), AEResponse(200, {"data": []})]
+        with patch.object(client._ae, "_request", side_effect=pages):
+            scan = run_sync(client._ae.scan_workflow_slugs())
+        assert scan.complete is True
+        assert len(scan.slugs) == 100
+
     def test_an_empty_data_list_is_a_complete_answer(self) -> None:
         client = _make_client()
         page = AEResponse(200, {"data": [], "pagination_info": {"has_more": False}})

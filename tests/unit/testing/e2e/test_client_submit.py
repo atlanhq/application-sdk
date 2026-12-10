@@ -812,7 +812,9 @@ class TestScanWorkflowSlugs:
 
     def test_stops_at_max_pages(self):
         client = _make_client()
-        page = AEResponse(200, {"data": [], "pagination_info": {"has_more": True}})
+        page = AEResponse(
+            200, {"data": [{"slug": "a"}], "pagination_info": {"has_more": True}}
+        )
         with patch.object(client._ae, "_request", return_value=page) as mock_req:
             scan = run_sync(
                 client._ae.scan_workflow_slugs(description="x", max_pages=2)
