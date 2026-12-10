@@ -423,7 +423,7 @@ def fingerprint_connector(root: Path) -> FingerprintResult:
         text5, stripped5_ok = _strip_comments_and_strings(raw_text)
 
         try:
-            rel = path.relative_to(scan_root).as_posix()
+            rel_path = path.relative_to(scan_root)
         except ValueError as e:
             logger.debug(
                 "Path %s not under scan root %s; using basename: %s",
@@ -432,8 +432,11 @@ def fingerprint_connector(root: Path) -> FingerprintResult:
                 e,
                 exc_info=True,
             )
-            rel = path.name
-        sources[rel] = raw_text
+            rel_path = Path(path.name)
+        # Evidence keeps the native separator; per-file keys are POSIX, to
+        # match the relative paths run_codemods reports.
+        rel = str(rel_path)
+        sources[rel_path.as_posix()] = raw_text
 
         # Priority 1
         if _RE_INCREMENTAL.search(text):
