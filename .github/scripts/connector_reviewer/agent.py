@@ -119,13 +119,6 @@ class AgentLimits:
     # to accept the value: a 400 is fatal and opens the run-wide breaker, so
     # every later bundle (all test bundles) would fail with it.
     final_retry_max_tokens: int = 24_000
-    # The reasoning effort of the forced final turn and its retry (FND-6218).
-    # At the run's effort ("max") such a turn could spend its whole output
-    # budget reasoning and call no tool, and the retry, sent the same way,
-    # did the same: the bundle ended with no answer. A lower effort leaves
-    # tokens to call code_comment/task_done. Never raises the run's effort
-    # (`Client.effective_effort`); "" sends the final turn at the run's effort.
-    final_reasoning_effort: str = "medium"
     # The room a bundle's principles may take (estimated tokens): in full while
     # they fit, the rest by title (`PrincipleSet.render_for`).
     principles_max_tokens: int = 24_000
@@ -1038,7 +1031,6 @@ def _loop(
             tools=TOOL_SCHEMAS,
             tool_choice="required" if final else "auto",
             cache_key="connector-reviewer-review",
-            reasoning_effort=(limits.final_reasoning_effort or None) if final else None,
         )
         turns += 1
         res.turns += 1
@@ -1141,9 +1133,8 @@ def _retry_final(
     code_comment or task_done). The cause seen in replays is a forced final
     turn whose whole output budget went to reasoning; two plain turns with no
     tool call end the same way. This turn gets a message that asks for the
-    answer, not more analysis, `final_retry_max_tokens` (at least
-    `review_max_tokens`) and `final_reasoning_effort`, as the forced final
-    turn does: sent at the run's effort it failed the same way (FND-6218).
+    answer, not more
+    analysis, and `final_retry_max_tokens` (at least `review_max_tokens`).
     Not bounded by the bundle's
     budget share or its time limit: an app-code bundle with no answer is
     worth more than its share, and it runs before any test bundle starts
@@ -1164,7 +1155,6 @@ def _retry_final(
             tools=TOOL_SCHEMAS,
             tool_choice="required",
             cache_key="connector-reviewer-review",
-            reasoning_effort=limits.final_reasoning_effort or None,
         )
     except (BudgetExhausted, LLMError) as e:
         trace.line(f"[{bundle.label}]   retry not made: {trace.short(str(e), 140)}")

@@ -414,15 +414,6 @@ def _least_remaining(data: Any) -> float | None:
     return min(found) if found else None
 
 
-def _sent_effort(body: dict[str, Any]) -> str:
-    """The reasoning effort a request body carries, or "" when it carries none."""
-    return str(
-        (body.get("reasoning") or EMPTY).get("effort")
-        or body.get("reasoning_effort")
-        or ""
-    )
-
-
 class Client:
     """One model endpoint, shared by every stage and bundle of a run.
 
@@ -505,19 +496,6 @@ class Client:
     @property
     def send_cache_key(self) -> bool:
         return "prompt_cache_key" not in self.unsupported
-
-    def effective_effort(self, override: str | None = None) -> str | None:
-        """The effort one call is sent with: the lower of the client's and
-        `override`. An override never raises it, so it never turns reasoning
-        back on after the chat fallback set "none" (chat calls tools only
-        without reasoning), and never undoes a level the gateway refused."""
-        base = self.reasoning_effort
-        if not override or not base or base == "none":
-            return base
-        ladder = self.EFFORT_LADDER
-        if override not in ladder or base not in ladder:
-            return base
-        return ladder[max(ladder.index(base), ladder.index(override))]
 
     # ---- pricing -------------------------------------------------------
     def worst_case_cost(
@@ -712,10 +690,7 @@ class Client:
         | None = None,  # omitted: reasoning models reject non-default values
         tool_choice: Any = "auto",
         cache_key: str | None = None,
-        reasoning_effort: str | None = None,
     ) -> Completion:
-        """`reasoning_effort` lowers this one call's effort (`effective_effort`);
-        None keeps the client's."""
         if self._breaker_open():
             raise LLMError(
                 f"{stage}: not sent — the run was stopped after {self.ledger.failed_requests} failed request(s)"
@@ -740,7 +715,6 @@ class Client:
                 tool_choice,
                 cache_key,
                 hold=hold,
-                reasoning_effort=reasoning_effort,
             )
         finally:
             self.ledger.release(hold[0])
@@ -754,7 +728,6 @@ class Client:
         temperature: float | None,
         tool_choice: Any,
         cache_key: str | None,
-        effort: str | None = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "model": self.model,
@@ -772,8 +745,8 @@ class Client:
             )
         if response_format:
             body["response_format"] = response_format
-        if effort and "reasoning_effort" not in self.unsupported:
-            body["reasoning_effort"] = effort
+        if self.reasoning_effort and "reasoning_effort" not in self.unsupported:
+            body["reasoning_effort"] = self.reasoning_effort
         if cache_key and self.send_cache_key:
             # Routes requests sharing a prefix to the same cache (OpenAI `prompt_cache_key`).
             body["prompt_cache_key"] = cache_key
@@ -796,10 +769,7 @@ class Client:
         )
         if effort and names_level and effort in self.EFFORT_LADDER[:-1]:
             lower = self.EFFORT_LADDER[self.EFFORT_LADDER.index(effort) + 1]
-            # A refused per-call override (`complete(reasoning_effort=...)`) steps
-            # down this request only: the run's own level was not the one refused.
-            if effort == self.reasoning_effort:
-                self.reasoning_effort = lower
+            self.reasoning_effort = lower
             if "reasoning" in body:
                 body["reasoning"] = {"effort": lower}
             else:
@@ -894,7 +864,6 @@ class Client:
         temperature: float | None,
         tool_choice: Any,
         cache_key: str | None,
-        effort: str | None = None,
     ) -> dict[str, Any]:
         body: dict[str, Any] = {
             "model": self.model,
@@ -912,8 +881,8 @@ class Client:
                 if tool_choice == "required" and not self.required_tool_choice_ok
                 else tool_choice
             )
-        if effort and "reasoning" not in self.unsupported:
-            body["reasoning"] = {"effort": effort}
+        if self.reasoning_effort and "reasoning" not in self.unsupported:
+            body["reasoning"] = {"effort": self.reasoning_effort}
             if "include" not in self.unsupported:
                 body["include"] = ["reasoning.encrypted_content"]
         if temperature is not None and "temperature" not in self.unsupported:
@@ -993,22 +962,14 @@ class Client:
         cache_key: str | None,
         *,
         hold: list[float] | None = None,
-        reasoning_effort: str | None = None,
     ) -> Completion:
         # The reservation `complete` took for this call; None when called directly.
         worst = hold[0] if hold else 0.0
 
         def build() -> dict[str, Any]:
-            effort = self.effective_effort(reasoning_effort)
             if self.api == "responses":
                 return self._responses_body(
-                    messages,
-                    max_tokens,
-                    tools,
-                    temperature,
-                    tool_choice,
-                    cache_key,
-                    effort,
+                    messages, max_tokens, tools, temperature, tool_choice, cache_key
                 )
             return self._body(
                 [{k: v for k, v in m.items() if k != "_items"} for m in messages],
@@ -1018,7 +979,6 @@ class Client:
                 temperature,
                 tool_choice,
                 cache_key,
-                effort,
             )
 
         body = build()
@@ -1096,9 +1056,7 @@ class Client:
                         reasoning=int(usage.get("reasoning_tokens") or 0),
                         cost=round(cost, 6),
                         tool_calls=len(msg.get("tool_calls") or []),
-                        # What this request was sent with: an override and a
-                        # refused level both show here, not the client's level.
-                        effort=_sent_effort(body),
+                        effort=self.reasoning_effort or "",
                     )
                     return Completion(
                         content=msg.get("content") or "",
