@@ -12428,7 +12428,7 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 #### `MockStateStore`
 
 - **Import:** `from application_sdk.testing import MockStateStore`
-- **Signature:** `class MockStateStore(*, list_keys_supported: bool = False)`
+- **Signature:** `class MockStateStore()`
 - **Summary:** In-memory state store with call-tracking for unit tests.
 - **Defined in:** `application_sdk/testing/mocks.py`
 

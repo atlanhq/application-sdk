@@ -5,6 +5,9 @@ from datetime import UTC, datetime
 import pytest
 
 from application_sdk.errors.leaves import NonJsonValueError
+from application_sdk.infrastructure._dapr._dapr_errors import (
+    DaprListKeysUnsupportedError,
+)
 from application_sdk.infrastructure.state import StateStoreError
 from application_sdk.testing.mocks import MockStateStore
 
@@ -58,68 +61,42 @@ class TestMockStateStore:
 
         assert deleted is True
 
-    async def test_list_keys_no_prefix(self) -> None:
-        """Test listing all keys when no prefix is given."""
-        store = MockStateStore(list_keys_supported=True)
+    async def test_list_keys_no_prefix_raises(self) -> None:
+        """list_keys raises, as DaprStateStore.list_keys does, even with saved keys."""
+        store = MockStateStore()
         await store.save("alpha", {"a": 1})
-        await store.save("beta", {"b": 2})
-        await store.save("gamma", {"c": 3})
 
-        keys = await store.list_keys()
+        with pytest.raises(DaprListKeysUnsupportedError):
+            await store.list_keys()
 
-        assert sorted(keys) == ["alpha", "beta", "gamma"]
-
-    async def test_list_keys_with_prefix(self) -> None:
-        """Test listing keys filtered by prefix."""
-        store = MockStateStore(list_keys_supported=True)
+    async def test_list_keys_with_prefix_raises(self) -> None:
+        """A prefix does not make list_keys work: Dapr cannot list state keys."""
+        store = MockStateStore()
         await store.save("app:workflow:1", {"a": 1})
-        await store.save("app:workflow:2", {"b": 2})
-        await store.save("app:creds:1", {"c": 3})
-        await store.save("other:key", {"d": 4})
 
-        keys = await store.list_keys(prefix="app:workflow:")
-
-        assert sorted(keys) == ["app:workflow:1", "app:workflow:2"]
-
-    async def test_list_keys_empty_prefix_returns_all(self) -> None:
-        """Test that empty prefix returns all keys."""
-        store = MockStateStore(list_keys_supported=True)
-        await store.save("a", {})
-        await store.save("b", {})
-
-        keys = await store.list_keys(prefix="")
-
-        assert sorted(keys) == ["a", "b"]
-
-    async def test_list_keys_no_matches_returns_empty(self) -> None:
-        """Test that a non-matching prefix returns an empty list."""
-        store = MockStateStore(list_keys_supported=True)
-        await store.save("alpha", {})
-
-        keys = await store.list_keys(prefix="beta:")
-
-        assert keys == []
+        with pytest.raises(DaprListKeysUnsupportedError):
+            await store.list_keys(prefix="app:workflow:")
 
     async def test_clear_removes_all_data(self) -> None:
         """Test that clear() removes all stored data."""
-        store = MockStateStore(list_keys_supported=True)
+        store = MockStateStore()
         await store.save("key1", {"a": 1})
         await store.save("key2", {"b": 2})
 
         store.clear()
 
-        assert await store.list_keys() == []
         assert await store.load("key1") is None
+        assert await store.load("key2") is None
 
     async def test_clear_then_save_works(self) -> None:
         """Test that saving after clear works correctly."""
-        store = MockStateStore(list_keys_supported=True)
+        store = MockStateStore()
         await store.save("key1", {"a": 1})
         store.clear()
         await store.save("key2", {"b": 2})
 
-        keys = await store.list_keys()
-        assert keys == ["key2"]
+        assert await store.load("key1") is None
+        assert await store.load("key2") == {"b": 2}
 
 
 class TestStateStoreError:

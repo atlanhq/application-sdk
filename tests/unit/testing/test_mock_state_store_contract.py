@@ -150,16 +150,8 @@ class TestListKeys:
             await store.list_keys()
 
 
-class TestMockOnlyBehaviour:
-    """Mock features with no production counterpart, kept opt-in."""
-
-    async def test_list_keys_opt_in_lists_by_prefix(self) -> None:
-        store = MockStateStore(list_keys_supported=True)
-        await store.save("app:1", {})
-        await store.save("other", {})
-
-        assert await store.list_keys("app:") == ["app:1"]
-        assert sorted(await store.list_keys()) == ["app:1", "other"]
+class TestMockCallLog:
+    """The mock's call log, which has no production counterpart."""
 
     async def test_list_keys_call_is_tracked_when_it_raises(self) -> None:
         store = MockStateStore()

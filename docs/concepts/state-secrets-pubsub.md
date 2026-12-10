@@ -64,7 +64,7 @@ mock_state = MockStateStore()
 
 - `save` stores a JSON round-tripped copy and `load` returns a fresh copy. Mutating a loaded dict changes nothing until you `save` it.
 - `delete` returns `True` whether or not the key existed.
-- `list_keys` raises `DaprListKeysUnsupportedError`, because Dapr state stores cannot list keys. `MockStateStore(list_keys_supported=True)` lists keys, for tests of a backend that can.
+- `list_keys` raises `DaprListKeysUnsupportedError`, because Dapr state stores cannot list keys.
 
 ---
 

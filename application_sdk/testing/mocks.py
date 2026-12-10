@@ -39,14 +39,12 @@ class MockStateStore:
       copy each call. Mutating a dict after ``save``, or mutating a loaded
       dict without saving it, does not change what the next ``load`` returns.
     * ``delete`` returns ``True`` whether or not the key existed.
-    * ``list_keys`` raises ``DaprListKeysUnsupportedError``. Pass
-      ``list_keys_supported=True`` only to test code written for a state
-      store backend that can list keys.
+    * ``list_keys`` raises ``DaprListKeysUnsupportedError``: Dapr state
+      stores cannot list keys. The call is still recorded.
     """
 
-    def __init__(self, *, list_keys_supported: bool = False) -> None:
+    def __init__(self) -> None:
         self._data: dict[str, bytes] = {}
-        self._list_keys_supported = list_keys_supported
         self._save_calls: list[tuple[str, dict[str, Any]]] = []
         self._load_calls: list[str] = []
         self._delete_calls: list[str] = []
@@ -74,10 +72,8 @@ class MockStateStore:
 
     async def list_keys(self, prefix: str = "") -> list[str]:
         self._list_keys_calls.append(prefix)
-        if not self._list_keys_supported:
-            # Same as DaprStateStore.list_keys: Dapr cannot list state keys.
-            raise DaprListKeysUnsupportedError()
-        return [k for k in self._data if k.startswith(prefix)]
+        # Same as DaprStateStore.list_keys: Dapr cannot list state keys.
+        raise DaprListKeysUnsupportedError()
 
     def get_save_calls(self) -> list[tuple[str, dict[str, Any]]]:
         """Return all recorded save calls as (key, value) tuples."""
