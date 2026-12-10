@@ -448,8 +448,9 @@ MARKDOWN_READS: dict[str, tuple[str, ...]] = {
     "tests/unit/test_scaffold_app_skill.py": (".claude/skills/scaffold-app/SKILL.md",),
 }
 
-# A path-like string literal ending in `.md`, or a `*.md` glob.
-_MD_LITERAL = re.compile(r"\A(?:\*|[\w.-]+(?:/[\w.-]+)*)\.md\Z")
+# A path-like string literal ending in `.md`, or a glob for one (`*.md`,
+# `**/*.md`, `docs/**/*.md`): any segment may hold `*` wildcards.
+_MD_LITERAL = re.compile(r"\A(?:[\w.*-]+/)*[\w.*-]*\.md\Z")
 # Where a test anchors a path at the repo root.
 _REPO_ANCHOR = re.compile(
     r"parents\[\d\]|from tests\.unit\._pyright import [^\n]*\bREPO\b"
@@ -547,7 +548,9 @@ def test_markdown_discovery_finds_the_known_readers() -> None:
 def test_markdown_discovery_ignores_a_docstring_reference() -> None:
     tree = ast.parse('"""See ``docs/standards/symbols.md``."""\nx = "a.py"\n')
     assert not any(_MD_LITERAL.match(s) for s in _non_docstring_strings(tree))
-    tree = ast.parse('x = "docs/concepts/apps.md"\ny = "*.md"\n')
+    tree = ast.parse(
+        'x = "docs/concepts/apps.md"\ny = "*.md"\nz = "**/*.md"\nw = "docs/**/*.md"\n'
+    )
     assert all(_MD_LITERAL.match(s) for s in _non_docstring_strings(tree))
 
 
