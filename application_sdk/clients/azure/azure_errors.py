@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import socket
 from dataclasses import dataclass
 from typing import ClassVar
 
@@ -117,7 +118,9 @@ class AzureClientUnreachableError(SourceUnavailableError):
 #: wraps transport failures in ``ServiceRequestError`` (the request was not
 #: sent: DNS, connection refused) and ``ServiceResponseError`` (the response
 #: was lost: connection reset, read timeout); the builtins cover a socket error
-#: or an ``asyncio`` deadline that reaches the client unwrapped. Neither
+#: or an ``asyncio`` deadline that reaches the client unwrapped.
+#: ``socket.gaierror`` (a failed ``getaddrinfo``) is listed on its own: it is
+#: an ``OSError`` but not a ``ConnectionError``. Neither
 #: ``ClientAuthenticationError`` nor ``HttpResponseError`` is here: both
 #: normally mean Azure answered (see :func:`_transport_failure`).
 _AZURE_TRANSPORT_ERRORS: tuple[type[BaseException], ...] = (
@@ -125,6 +128,7 @@ _AZURE_TRANSPORT_ERRORS: tuple[type[BaseException], ...] = (
     ServiceResponseError,
     TimeoutError,
     ConnectionError,
+    socket.gaierror,
 )
 
 

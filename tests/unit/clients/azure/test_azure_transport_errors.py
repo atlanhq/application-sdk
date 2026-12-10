@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import io
 import json
+import socket
 from collections.abc import Callable
 from typing import Any
 from unittest.mock import AsyncMock, MagicMock
@@ -227,8 +228,15 @@ class TestRealCredentialRejection:
         ServiceResponseError("connection reset"),
         TimeoutError(),
         ConnectionResetError(104, "Connection reset by peer"),
+        socket.gaierror(8, "nodename nor servname provided, or not known"),
     ],
-    ids=["service-request", "service-response", "timeout", "connection-reset"],
+    ids=[
+        "service-request",
+        "service-response",
+        "timeout",
+        "connection-reset",
+        "dns-gaierror",
+    ],
 )
 class TestUnwrappedTransportFailure:
     """A transport failure that reaches the client as itself, unwrapped."""
@@ -273,3 +281,19 @@ class TestAuthErrorWithNonTransportCause:
 
         with pytest.raises(AzureClientAuthError):
             await _client_with(credential).load()
+
+
+class TestWrappedResolverError:
+    """azure-identity's wrapper around a raw resolver error is not auth."""
+
+    async def test_load(self) -> None:
+        resolver = socket.gaierror(8, "nodename nor servname provided, or not known")
+        err = ClientAuthenticationError(f"Authentication failed: {resolver}")
+        err.__cause__ = resolver
+        credential = MagicMock()
+        credential.get_token.side_effect = err
+
+        with pytest.raises(AzureClientUnreachableError) as ei:
+            await _client_with(credential).load()
+
+        _assert_unreachable(ei.value, socket.gaierror)
