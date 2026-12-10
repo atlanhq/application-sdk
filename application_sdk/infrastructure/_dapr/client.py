@@ -157,6 +157,13 @@ class DaprStateStore:
                 cause=e,
             ) from e
 
+    @deprecated(
+        "DaprStateStore.list_keys is deprecated and will be removed in v4.0.0. A Dapr "
+        "state store cannot list keys, so DaprStateStore.list_keys always raises "
+        "DaprListKeysUnsupportedError. Track the keys you need explicitly in a "
+        "saved state document instead: save() one key whose value lists them, "
+        "and load() it back."
+    )
     async def list_keys(self, prefix: str = "") -> list[str]:
         """List keys via Dapr.
 

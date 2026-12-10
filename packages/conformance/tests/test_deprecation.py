@@ -24,7 +24,6 @@ from conformance.suite.checks._version import parse_version, version_reached
 from conformance.suite.checks.deprecation._authoring import scan_authoring
 from conformance.suite.checks.deprecation._consumer import (
     PUBLIC_RENAMES,
-    own_module_paths,
     scan_consumer,
     unsafe_renames,
 )
@@ -41,6 +40,7 @@ from conformance.suite.checks.deprecation._private_imports import (
     own_import_roots,
     scan_private_imports,
 )
+from conformance.suite.checks.deprecation._sdk_types import SdkClass
 from conformance.suite.rules import get_rule
 from conformance.suite.schema.disposition import EnforcementTier, RuleScope
 from conformance.suite.schema.extensions import SafeSwap
@@ -49,6 +49,8 @@ from conformance.suite.schema.extensions import SafeSwap
 def _tree_and_directives(src: str) -> tuple[ast.Module, dict]:
     return ast.parse(src), _parse_directives(src)
 
+
+_BME = "application_sdk.templates.base_metadata_extractor.BaseMetadataExtractor"
 
 # A small fixture manifest for the consumer (B001) tests.
 _MANIFEST = Manifest(
@@ -79,6 +81,7 @@ _MANIFEST = Manifest(
             message="upload_to_atlan is deprecated. Migrate to App.upload(...).",
             migration_target=True,
             removal_version=None,
+            owner="BaseMetadataExtractor",
         ),
         DeprecatedSymbol(
             symbol="DataframeType.daft",
@@ -93,6 +96,7 @@ _MANIFEST = Manifest(
             removal_version="4.0.0",
         ),
     ),
+    classes={_BME: SdkClass()},
 )
 
 
@@ -138,110 +142,6 @@ def test_b001_fires_on_subclassing_deprecated_base() -> None:
     # One finding for the import, one for the subclass.
     ids = [f.rule_id for f in _b001(src)]
     assert ids == ["B001", "B001"]
-
-
-def test_b001_fires_on_deprecated_method_call() -> None:
-    src = "def run(extractor):\n    return extractor.upload_to_atlan(data)\n"
-    findings = _b001(src)
-    assert [f.rule_id for f in findings] == ["B001"]
-    assert "upload_to_atlan" in findings[0].message
-
-
-def _b001_own(src: str, file: str, own: frozenset[str]) -> list:
-    tree, directives = _tree_and_directives(src)
-    return scan_consumer(tree, file, _MANIFEST, directives, own_modules=own)
-
-
-def test_b001_skips_a_method_name_called_on_an_own_module() -> None:
-    # FND-4919: an app's own module exposing a function named like a
-    # deprecated SDK method. ``events.upload_to_atlan(...)`` runs the
-    # module's function; it cannot be the SDK method.
-    src = (
-        "from app.toolshed import events\n"
-        "def run(data):\n    return events.upload_to_atlan(data)\n"
-    )
-    own = own_module_paths_of("app/toolshed/events.py")
-    assert _b001_own(src, "app/main.py", own) == []
-
-
-def test_b001_skips_a_method_name_called_on_an_imported_module() -> None:
-    src = (
-        "import events as ev\nimport pkg.events\n"
-        "ev.upload_to_atlan(1)\npkg.upload_to_atlan(2)\n"
-    )
-    assert _b001(src) == []
-
-
-def test_b001_resolves_a_relative_import_of_an_own_module() -> None:
-    src = "from . import events\nevents.upload_to_atlan(1)\n"
-    own = own_module_paths_of("app/toolshed/events.py")
-    assert _b001_own(src, "app/toolshed/runner.py", own) == []
-
-
-def test_b001_still_fires_when_from_import_is_not_a_known_module() -> None:
-    # ``logger`` imported from an app module is an object, maybe an SDK one.
-    src = "from app.utils import logger\nlogger.upload_to_atlan(1)\n"
-    own = own_module_paths_of("app/utils.py")
-    assert [f.rule_id for f in _b001_own(src, "app/main.py", own)] == ["B001"]
-
-
-def test_b001_still_fires_when_a_module_name_is_rebound() -> None:
-    src = (
-        "import events\n"
-        "def run(make):\n"
-        "    events = make()\n"
-        "    return events.upload_to_atlan(1)\n"
-    )
-    assert [f.rule_id for f in _b001(src)] == ["B001"]
-
-
-def test_b001_still_fires_on_an_attribute_receiver_of_a_module() -> None:
-    # ``mod.obj.method()`` — the receiver is ``mod.obj``, not the module.
-    src = "import mod\nmod.extractor.upload_to_atlan(1)\n"
-    assert [f.rule_id for f in _b001(src)] == ["B001"]
-
-
-def test_b001_scan_all_exempts_own_module_receiver(tmp_path) -> None:
-    """The FND-4919 shape, through scan_all and the committed manifest.
-
-    An app module's ``activity()`` context manager must not be reported as
-    the deprecated ``AtlanLoggerAdapter.activity``; the SDK logger's own
-    ``activity()`` call in the same file still is.
-    """
-    from conformance.suite.checks.deprecation import scan_all
-
-    root = _repo(
-        tmp_path,
-        {
-            "pyproject.toml": '[project]\nname = "atlan-example-app"\nversion = "0.1.0"\n',
-            "app/toolshed/lookup_events.py": "def activity(labels):\n    pass\n",
-            "app/main.py": (
-                "from application_sdk.observability.logger_adaptor import get_logger\n"
-                "from app.toolshed import lookup_events\n"
-                "logger = get_logger(__name__)\n"
-                "with lookup_events.activity({}):\n"
-                "    logger.activity('x')\n"
-            ),
-        },
-    )
-    lines = [
-        f.line
-        for f in scan_all([root / "app/main.py"], root)
-        if f.rule_id == "B001" and "'activity'" in f.message
-    ]
-    assert lines == [5]
-
-
-def own_module_paths_of(*files: str) -> frozenset[str]:
-    """``own_module_paths`` for a tree holding exactly *files*."""
-    import tempfile
-
-    with tempfile.TemporaryDirectory() as d:
-        for f in files:
-            path = Path(d) / f
-            path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text("")
-        return own_module_paths(Path(d))
 
 
 def test_b001_never_matches_a_deprecated_property_as_a_call() -> None:
@@ -535,6 +435,7 @@ def test_b001_real_manifest_flags_sql_app_private_run_helpers() -> None:
     """
     manifest = load_manifest()
     src = (
+        "from application_sdk.templates import SqlApp\n"
         "class MyConnector(SqlApp):\n"
         "    async def run(self, input):\n"
         "        ref = self._resolve_credential_ref(input)\n"
@@ -559,6 +460,7 @@ def test_b001_real_manifest_flags_sql_app_per_entity_engine_shims() -> None:
     """
     manifest = load_manifest()
     src = (
+        "from application_sdk.templates import SqlApp\n"
         "class MyConnector(SqlApp):\n"
         "    async def extract_functions(self, input):\n"
         "        path = self._resolve_output_path(input)\n"
@@ -2231,12 +2133,13 @@ def test_b001_leaves_a_rename_call_unmarked_when_any_binding_of_either_name_exis
         "    def run(self, input):\n        return self._resolve_credential_ref(input)\n",
     ],
 )
-def test_b001_leaves_a_rename_call_unmarked_when_the_receiver_is_not_proven_sqlapp(
+def test_b001_does_not_match_a_rename_call_when_the_receiver_is_not_proven_sqlapp(
     tmp_path, src: str
 ) -> None:
+    # Before FND-6220 each of these was a finding, left without a safe swap.
+    # A receiver not proven to be SqlApp is now not matched at all.
     root = _repo(tmp_path, {"app/connector.py": src})
-    marks = _rename_marks(root)
-    assert marks == [None]
+    assert _rename_marks(root) == []
 
 
 def test_b001_marks_a_rename_call_through_a_same_file_sqlapp_subclass_chain(
@@ -2290,7 +2193,7 @@ def test_b001_rename_check_prunes_skipped_directories_from_the_walk(
 ) -> None:
     import os
 
-    from conformance.suite.checks.deprecation import _consumer
+    from conformance.suite.checks.deprecation import _receiver_types
 
     root = _repo(
         tmp_path,
@@ -2309,7 +2212,7 @@ def test_b001_rename_check_prunes_skipped_directories_from_the_walk(
             visited.append(entry[0])
             yield entry
 
-    monkeypatch.setattr(_consumer.os, "walk", spy)
+    monkeypatch.setattr(_receiver_types.os, "walk", spy)
     unsafe_renames(root)
     entered = {Path(d).relative_to(root).parts for d in visited}
     assert not any(
