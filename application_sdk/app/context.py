@@ -14,8 +14,8 @@ from temporalio import workflow as _workflow
 from typing_extensions import deprecated
 
 from application_sdk import _deprecation
+from application_sdk._runtime.offload import _run_in_thread_passthrough
 from application_sdk._runtime.offload import is_cancelled as _is_cancelled
-from application_sdk._runtime.offload import run_in_thread
 from application_sdk._runtime.progress import holding_progress
 from application_sdk.app.base_errors import (
     SecretStoreNotConfiguredError,
@@ -785,7 +785,9 @@ class TaskExecutionContext:
         See Also:
             ``docs/adr/0010-async-first-blocking-code.md`` for full rationale.
         """
-        return await run_in_thread(func, *args, **kwargs)
+        # Not `run_in_thread`: that one keeps `offload_timeout` for itself,
+        # and this signature promises every keyword reaches `func`.
+        return await _run_in_thread_passthrough(func, *args, **kwargs)
 
     def holding_progress(
         self, label: str, *, timeout: float | None

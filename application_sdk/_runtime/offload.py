@@ -23,6 +23,7 @@ import concurrent.futures
 import contextlib
 import contextvars
 import functools
+import math
 import multiprocessing
 import os
 import re
@@ -985,13 +986,51 @@ async def run_in_thread(
         - ``docs/adr/0010-async-first-blocking-code.md`` — full rationale.
         - ``self.context.storage`` / ``self.context.state`` — already async.
     """
-    if offload_timeout is not None and offload_timeout <= 0:
-        # The caller's budget is already spent: starting the call would only
-        # strand a thread the caller will never wait for.
-        raise TimeoutError(
-            f"run_in_thread was given offload_timeout={offload_timeout}s for "
-            f"{_offloaded_callable_name(func)}; the call was not started"
-        )
+    if offload_timeout is not None:
+        if not math.isfinite(offload_timeout):
+            # NaN compares false with everything, so it would pass the spent-
+            # budget check below and reach `asyncio.wait`, which may raise on
+            # it after the thread has started. `inf` means "no deadline",
+            # which is spelled `None`. Refused before anything is submitted.
+            raise InvalidInputValueError(
+                message=(
+                    f"offload_timeout must be a finite number of seconds or None, "
+                    f"got {offload_timeout!r}"
+                ),
+                field="offload_timeout",
+                constraint="finite seconds, or None for no deadline",
+                value_summary=repr(offload_timeout),
+            )
+        if offload_timeout <= 0:
+            # The caller's budget is already spent: starting the call would only
+            # strand a thread the caller will never wait for.
+            raise TimeoutError(
+                f"run_in_thread was given offload_timeout={offload_timeout}s for "
+                f"{_offloaded_callable_name(func)}; the call was not started"
+            )
+    return await _offload(func, args, kwargs, offload_timeout)
+
+
+async def _run_in_thread_passthrough(
+    func: Callable[P, T], /, *args: P.args, **kwargs: P.kwargs
+) -> T:
+    """Run *func* exactly like :func:`run_in_thread`, but with no deadline keyword.
+
+    For the ``App`` / ``TaskContext`` wrappers, whose ParamSpec signatures
+    promise that every keyword reaches ``func``: through them,
+    ``offload_timeout=`` is the callable's own argument, as it was before
+    :func:`run_in_thread` gained the keyword, and as F011 assumes.
+    """
+    return await _offload(func, args, kwargs, None)
+
+
+async def _offload(
+    func: Callable[..., T],
+    args: tuple[object, ...],
+    kwargs: dict[str, object],
+    offload_timeout: float | None,
+) -> T:
+    """The body of :func:`run_in_thread`; *offload_timeout* is already validated."""
     ctx = contextvars.copy_context()
     # Every call gets a handle, bound or fresh, and the thread can reach it
     # through `current_cancel_handle()` / `is_cancelled()`. Set in the copy, so
@@ -1073,7 +1112,9 @@ async def _wait_with_deadline(
     wrapped = asyncio.wrap_future(future, loop=loop)
     try:
         done, _ = await asyncio.wait({wrapped}, timeout=offload_timeout)
-    except asyncio.CancelledError:
+    except BaseException:
+        # Cancellation, or anything else that stops this wait before the call
+        # returns: the caller is gone either way, so abandon the call.
         cancel_handle.request()
         _abandon(slot, future)
         _consume_abandoned(wrapped)

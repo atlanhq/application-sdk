@@ -32,7 +32,9 @@ from application_sdk._runtime.offload import (
     offload_owner,
     run_in_thread,
 )
-from application_sdk.errors import ResourceExhaustedError
+from application_sdk.app.context import AppContext, TaskExecutionContext
+from application_sdk.errors import InvalidInputValueError, ResourceExhaustedError
+from application_sdk.execution.heartbeat import NoopHeartbeatController
 from application_sdk.execution.progress import bind_progress_tracker, holding_progress
 from tests.unit.conftest import RecordingProgressTracker
 
@@ -232,6 +234,55 @@ class TestOnExpiry:
                 await run_in_thread(ran.set, offload_timeout=budget)
         assert not ran.is_set()
         assert offload._LEDGER.in_flight(app) == 0
+
+
+class TestNonFiniteDeadlinesAreRefused:
+    @pytest.mark.parametrize("budget", [float("nan"), float("inf"), float("-inf")])
+    async def test_refused_before_the_call_starts(self, budget: float) -> None:
+        """NaN slips past ``<= 0`` and ``inf`` is spelled ``None``: neither may reach the pool (lens F-240d59)."""
+        ran = threading.Event()
+        app = "offload-timeout-non-finite"
+        with offload_owner(app):
+            with pytest.raises(InvalidInputValueError) as refused:
+                await run_in_thread(ran.set, offload_timeout=budget)
+        assert isinstance(refused.value, ValueError)
+        assert refused.value.field == "offload_timeout"
+        assert not ran.is_set()
+        assert offload._LEDGER.in_flight(app) == 0
+
+
+class TestTheWrappersForwardTheKeyword:
+    """``TaskExecutionContext.run_in_thread`` (and ``App.run_in_thread``, which delegates
+    to it) promise every keyword reaches ``func`` — ``offload_timeout`` included, as
+    before the module-level function gained it, and as F011 assumes (lens A1)."""
+
+    async def test_offload_timeout_reaches_func_through_the_task_context(self) -> None:
+        context = TaskExecutionContext(
+            app_context=AppContext(app_name="_wrapper-app", app_version="0.0.0"),
+            task_name="extract",
+            heartbeat_controller=NoopHeartbeatController(),
+        )
+
+        def _driver(*, offload_timeout: float) -> float:
+            return offload_timeout
+
+        assert await context.run_in_thread(_driver, offload_timeout=0.001) == 0.001
+
+    async def test_the_wrapper_sets_no_deadline(self) -> None:
+        """A non-positive value would fail at once if the wrapper had consumed it."""
+        context = TaskExecutionContext(
+            app_context=AppContext(app_name="_wrapper-app", app_version="0.0.0"),
+            task_name="extract",
+            heartbeat_controller=NoopHeartbeatController(),
+        )
+        received: list[float] = []
+
+        def _driver(*, offload_timeout: float) -> str:
+            received.append(offload_timeout)
+            return "ran"
+
+        assert await context.run_in_thread(_driver, offload_timeout=-1) == "ran"
+        assert received == [-1]
 
 
 class TestCancellationDuringADeadline:
