@@ -42,7 +42,9 @@
 # breaks an override fails, including a new optional keyword-only parameter.
 # 3.63.0 shipped exactly that on BaseClient.execute_http_get_request and broke
 # every app that overrode it. A deliberate break needs a `!` PR title AND a
-# `## Migration` section in the PR body naming the method.
+# `## Migration` section in the PR body naming the method. The class list is
+# read from the PR's base revision (FND-6154): dropping a class from it is
+# itself a finding, blocking unless the PR title declares a break.
 #
 # Release PRs are handled INSIDE the job, per step, so the job always concludes
 # with a real verdict rather than a skip.
@@ -109,11 +111,17 @@ jobs:
           # merge_group has no PR body, so a declared override break needs no
           # Migration section there: the PR run already required one.
           EVENT_NAME: ${{ github.event_name }}
+          # The override class list (override_surface.json) is read from the
+          # base revision, not from the PR's own tree, so a PR cannot drop a
+          # class from the list and break its overrides in one change
+          # (FND-6154). The script exits 2 when this is empty.
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
         run: |
           python3 .github/scripts/check_symbol_removals.py check \
             --repo . \
             --head-label "$HEAD_LABEL" \
             --event-name "$EVENT_NAME" \
+            --override-base-sha "$BASE_SHA" \
             --commit-subject-file "$RUNNER_TEMP/subject.txt" \
             --summary-file "$RUNNER_TEMP/surface.md"
 
