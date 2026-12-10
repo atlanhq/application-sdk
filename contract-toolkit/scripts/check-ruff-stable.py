@@ -5,15 +5,17 @@ output is not already ruff-clean, what an app commits differs from what
 ``pkl eval`` writes, and the contract-drift gate fails even when the contract
 has not changed.
 
-For every ``examples/*/app.pkl`` this script:
+For every ``examples/*/app.pkl``, plus the contracts in ``FIXTURE_CONTRACTS``,
+this script:
 
 1. evaluates the contract into a temporary directory outside this repo, so
    ruff sees the same layout as an app repo (``application_sdk`` is a
    third-party package there, not first-party as it is inside the SDK repo);
-2. runs ``ruff check --fix`` (default rules plus ``I``) and ``ruff format``
+2. fails on any generated ``.py`` file Python cannot parse;
+3. runs ``ruff check --fix`` (default rules plus ``I``) and ``ruff format``
    with ``--isolated``, i.e. ruff's default settings;
-3. reports every generated ``.py`` file ruff changed, with a diff;
-4. fails on any lint error ruff cannot fix (``F821`` undefined name, ...),
+4. reports every generated ``.py`` file ruff changed, with a diff;
+5. fails on any lint error ruff cannot fix (``F821`` undefined name, ...),
    which an app's pre-commit would also reject.
 
 It also runs ruff on ``tests/fixtures/py_format/input.py.txt`` and compares
@@ -29,6 +31,7 @@ dependency), so the version is pinned in ``uv.lock``. Run with:
     uv run python contract-toolkit/scripts/check-ruff-stable.py [example ...]
 """
 
+import ast
 import difflib
 import shutil
 import subprocess
@@ -39,6 +42,9 @@ from pathlib import Path
 TOOLKIT_ROOT = Path(__file__).resolve().parent.parent
 EXAMPLES_DIR = TOOLKIT_ROOT / "examples"
 FIXTURE_DIR = TOOLKIT_ROOT / "tests" / "fixtures" / "py_format"
+# Contracts that reach renderer paths no example does: help text and defaults
+# that need escaping (backslashes, a trailing quote, a ``"""`` run).
+FIXTURE_CONTRACTS = [TOOLKIT_ROOT / "tests" / "fixtures" / "python_escapes"]
 
 
 def _run(cmd: list[str], cwd: Path) -> None:
@@ -64,6 +70,17 @@ def _generate(examples: list[Path], out_root: Path) -> list[Path]:
             TOOLKIT_ROOT,
         )
     return sorted(p.relative_to(out_root) for p in out_root.rglob("*.py"))
+
+
+def _unparseable(root: Path, files: list[Path]) -> list[str]:
+    """Return a message for every generated file Python cannot parse."""
+    errors = []
+    for rel in files:
+        try:
+            ast.parse((root / rel).read_text(), filename=str(rel))
+        except SyntaxError as exc:
+            errors.append(f"{rel}:{exc.lineno}: {exc.msg}")
+    return errors
 
 
 def _ruff(args: list[str], files: list[Path], cwd: Path) -> None:
@@ -109,6 +126,7 @@ def main(argv: list[str]) -> int:
         examples = [EXAMPLES_DIR / name for name in argv]
     else:
         examples = sorted(p.parent for p in EXAMPLES_DIR.glob("*/app.pkl"))
+    examples += FIXTURE_CONTRACTS
 
     with tempfile.TemporaryDirectory(prefix="toolkit-ruff-") as tmp:
         # resolve(): pkl rejects outputs whose real path (macOS /private/var)
@@ -116,6 +134,12 @@ def main(argv: list[str]) -> int:
         raw_root = Path(tmp).resolve() / "raw"
         fmt_root = Path(tmp).resolve() / "formatted"
         files = _generate(examples, raw_root)
+        # ruff cannot format a module that does not parse; report it as such.
+        syntax_errors = _unparseable(raw_root, files)
+        if syntax_errors:
+            print("Generated Python does not parse. Fix the renderer:")
+            print("\n".join(syntax_errors))
+            return 1
         shutil.copytree(raw_root, fmt_root)
 
         _ruff(
