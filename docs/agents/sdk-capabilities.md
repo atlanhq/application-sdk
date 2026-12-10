@@ -38,7 +38,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
-| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 520 |
+| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 521 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
 | `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 96 |
@@ -14936,6 +14936,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Defined in:** `application_sdk/testing/_setup_routes.py`
 
 ### Constants and Enums
+
+#### `ABSENT`
+
+- **Import:** `from application_sdk.testing.golden import ABSENT`
+- **Signature:** `ABSENT`
+- **Summary:** The value a :class:`FieldDiff` carries for a side that has no such key.
+- **Defined in:** `application_sdk/testing/golden.py`
 
 #### `ADMIN_ROLE_NAME`
 
