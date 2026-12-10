@@ -107,7 +107,7 @@ class TestVerdictOnAnyAttempt:
     async def test_store_probe_failure_on_a_non_final_attempt_still_retries(
         self, capture_preflight_outcomes
     ) -> None:
-        async def _fail_store(result: PreflightOutput, budget, started) -> bool:
+        async def _fail_store(_check, result: PreflightOutput, budget) -> bool:
             result.checks.append(
                 PreflightCheck(
                     name="objectStoreAccess:deployment",
@@ -128,7 +128,7 @@ class TestVerdictOnAnyAttempt:
         )
         with (
             _non_final_attempt(),
-            mock.patch(f"{_GATE}._append_storage_checks", _fail_store),
+            mock.patch(f"{_GATE}._StorageCheck._append", _fail_store),
         ):
             with pytest.raises(ApplicationError) as excinfo:
                 await gate(PreflightGateInput())

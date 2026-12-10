@@ -376,3 +376,77 @@ class TestStartMemo:
         assert client.start_workflow.await_args.kwargs["memo"] == {
             "correlation_id": "corr-123"
         }
+
+
+class TestStartDeprecated:
+    """``POST /workflows/v1/start`` is deprecated for removal in v4.0.0 (FND-6204)."""
+
+    def test_only_start_is_marked_deprecated_in_openapi(self) -> None:
+        app = FastAPI()
+        register_workflow_routes(
+            app,
+            WorkflowRoutesSource(
+                app_name="routes-test",
+                workflow_config=_config(),
+                temporal_client=AsyncMock(),
+                normalize=lambda body: body,
+            ),
+        )
+
+        paths = app.openapi()["paths"]
+
+        assert paths["/workflows/v1/start"]["post"]["deprecated"] is True
+        others = [
+            op
+            for path, ops in paths.items()
+            if path != "/workflows/v1/start"
+            for op in ops.values()
+        ]
+        assert others and not any(op.get("deprecated") for op in others)
+
+    def test_a_call_warns_and_logs_the_notice(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        log = _Log()
+        monkeypatch.setattr(workflow_routes, "logger", log)
+
+        with pytest.warns(
+            DeprecationWarning,
+            match=r"POST /workflows/v1/start is deprecated.*v4\.0\.0",
+        ) as caught:
+            workflow_routes._warn_start_deprecated("routes-test")
+
+        assert log.warnings == [f"App routes-test: {caught[0].message}"]
+
+    def test_an_unconfigured_call_still_warns_before_the_503(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A caller the configuration guard rejects must still be discoverable."""
+        log = _Log()
+        monkeypatch.setattr(workflow_routes, "logger", log)
+        http, get_client = _routes(_temporal(), configured=False)
+
+        with pytest.warns(
+            DeprecationWarning, match="POST /workflows/v1/start is deprecated"
+        ):
+            response = http.post("/workflows/v1/start")
+
+        assert response.status_code == 503
+        assert len(log.warnings) == 1
+        assert log.warnings[0].startswith("App routes-test: POST /workflows/v1/start")
+        get_client.assert_not_awaited()
+
+
+class _Log:
+    """Stands in for the module logger and keeps each formatted WARNING line."""
+
+    def __init__(self) -> None:
+        self.warnings: list[str] = []
+
+    def warning(self, msg: str, *args: object, **_: object) -> None:
+        self.warnings.append(msg % args)
+
+    def _ignore(self, *_: object, **__: object) -> None:
+        return None
+
+    debug = info = error = _ignore

@@ -170,6 +170,8 @@ Delegates to `Handler.fetch_metadata(MetadataInput)`.
 
 ### `POST /workflows/v1/start`
 
+> **Deprecated, removed in v4.0.0.** Production starts runs through Automation Engine, not this route. In tests, start a run with `AppExecutor` from `application_sdk.testing.integration.fixtures` (see [Shared Integration Fixtures](../guides/integration-fixtures.md)). Every call logs a deprecation WARNING naming the app, and the route is marked deprecated in the OpenAPI schema.
+
 Start a workflow run.
 
 **Served in combined mode only** (`ATLAN_APP_MODE=combined`: `run_dev_combined()`, local dev and tests). A handler-mode service answers 404: the route is unauthenticated, and production starts runs through Automation Engine, which submits to Temporal by task queue. A service built directly with `create_app_handler_service()` serves it only with `serve_workflow_start=True`. The consolidated API host never serves it.

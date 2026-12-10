@@ -34,6 +34,7 @@ from temporalio.client import (
     WorkflowHandle,
 )
 
+from application_sdk import _deprecation
 from application_sdk._logging import get_logger
 from application_sdk.app.entrypoint import _resolve_default_entrypoint
 from application_sdk.app.registry import AppNotRegisteredError, AppRegistry
@@ -823,6 +824,25 @@ def _require_configured(
     return configured
 
 
+def _warn_start_deprecated(app_name: str) -> None:
+    """Deprecation notice for one ``POST /workflows/v1/start`` call.
+
+    Production starts runs through Automation Engine, and no production caller
+    of ``/start`` is known. An HTTP caller never sees a Python warning, so the
+    notice is also logged as a WARNING on every call: that log line is how a
+    remaining caller is found before the route is removed.
+    """
+    message = _deprecation.warn_deprecated(
+        "POST /workflows/v1/start",
+        "Automation Engine to start a run, or AppExecutor "
+        "(application_sdk.testing.integration.fixtures) in tests",
+        "4.0.0",
+        note="the route starts a workflow from any HTTP request and has no "
+        "production caller",
+    )
+    logger.warning("App %s: %s", app_name, message)
+
+
 def register_workflow_routes(
     app: FastAPI, source: WorkflowRoutesSource, *, include_start: bool = True
 ) -> None:
@@ -836,13 +856,20 @@ def register_workflow_routes(
         return source.workflow_config
 
     configured = [Depends(_require_configured(workflow_config))]
+
+    async def warn_start_deprecated() -> None:
+        _warn_start_deprecated(source.app_name)
+
+    # FastAPI resolves route dependencies in order: the notice comes first so a
+    # call the 503 guard rejects still shows up as a remaining caller.
     start_configured = [
-        Depends(_require_configured(workflow_config, _START_NOT_CONFIGURED))
+        Depends(warn_start_deprecated),
+        Depends(_require_configured(workflow_config, _START_NOT_CONFIGURED)),
     ]
 
     if include_start:
 
-        @app.post("/workflows/v1/start", dependencies=start_configured)
+        @app.post("/workflows/v1/start", dependencies=start_configured, deprecated=True)
         async def start_workflow(request: Request) -> JSONResponse:
             return await _start_workflow(source, request)
 

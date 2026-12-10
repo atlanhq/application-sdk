@@ -369,19 +369,19 @@ class TestReadyAtTheFirstProbe:
         lookup, refused on every attempt the activity's retry policy allows —
         so the probe never reaches the handler. The run still gets its
         verdict: one check dispatch with every tier, its row marked broken."""
-        real = preflight_gate._resolve_gate_credentials
+        real = preflight_gate.GateCredentialSource.resolve
         refusals = {"left": preflight_gate.WARMUP_ATTEMPTS}
 
         async def _refuse_the_probe_attempts(
-            input: preflight_gate.PreflightGateInput,
+            source: preflight_gate.GateCredentialSource,
         ) -> Any:
             if refusals["left"] > 0:
                 refusals["left"] -= 1
                 raise ConnectionError("secret store refused the lookup")
-            return await real(input)
+            return await real(source)
 
         monkeypatch.setattr(
-            preflight_gate, "_resolve_gate_credentials", _refuse_the_probe_attempts
+            preflight_gate.GateCredentialSource, "resolve", _refuse_the_probe_attempts
         )
         fake = warming_fake(COLD)
         run = await _run(

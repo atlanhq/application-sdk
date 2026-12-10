@@ -541,9 +541,13 @@ class TestStartWorkflowRouting:
             assert started_name.endswith(":extract"), (
                 f"Expected :extract, got {started_name!r}"
             )
+            # The route itself is deprecated (FND-6204), so it warns for that;
+            # the canonical selector must not add the workflow_type notice.
             assert not any(
-                issubclass(w.category, DeprecationWarning) for w in caught
-            ), "Canonical ?entrypoint= path must not emit DeprecationWarning"
+                issubclass(w.category, DeprecationWarning)
+                and "workflow_type" in str(w.message)
+                for w in caught
+            ), "Canonical ?entrypoint= path must not emit the workflow_type notice"
         finally:
             patcher.stop()
 
