@@ -141,10 +141,13 @@ verdict was reached.
   until 3.40.0 with a `DeprecationWarning` naming the app and the leaf. From 3.40.0 they are
   source-attributable like any other raise, and still never block a hard gate.
 
-So a handler signals "ask me later" by **returning** `READY` with the failed check carrying
-a typed retryable error as an advisory row, never by raising one and never by returning
-`NOT_READY`: raising discards the other checks, and an untyped `NOT_READY` is attributed to
-`PRECONDITION`, which blocks a hard gate on a transient.
+So a handler signals "ask me later" on a check the run needs by **raising** a retryable
+SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT leaf: the source said nothing, so there is no verdict to
+return. A `READY` carrying the transient as a failed row would start the run against an unverified
+source, and an untyped `NOT_READY` is attributed to `PRECONDITION`, which blocks a hard gate on a
+blip. A transient on an advisory check stays a failed row on `READY`; cold compute is reported from
+`Handler.warmup`. The full rule is in `docs/concepts/apps.md` under "How a handler signals a
+transient".
 
 Every gated run emits a structured `Preflight gate outcome` event
 (`outcome ∈ {proceeded, blocked, would_block, no_verdict, skipped}`), plus a

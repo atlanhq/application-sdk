@@ -566,10 +566,11 @@ def test_f007_reports_each_failed_error_on_one_line(tmp_path):
 # F008: a retryable, non-deprecated transient may be raised
 # ---------------------------------------------------------------------------
 
-# The gate's no-verdict path records a raise as an unverifiable source and never
-# blocks on SOURCE_UNAVAILABLE or TIMEOUT, so the run proceeds. A retryable leaf
-# in one of those is "could not ask this time", not an expected failure escaping. The fail-open categories
-# the gate deprecated (DEPENDENCY_UNAVAILABLE, RATE_LIMITED, RESOURCE_EXHAUSTED,
+# The gate's no-verdict path records a raise as an unverifiable source. A hard
+# gate retries SOURCE_UNAVAILABLE and RATE_LIMITED and blocks only on the final
+# attempt, and never blocks on TIMEOUT. A retryable leaf in one of those is
+# "could not ask this time", not an expected failure escaping. The fail-open
+# categories the gate deprecated (DEPENDENCY_UNAVAILABLE, RESOURCE_EXHAUSTED,
 # CANCELLED) stay flagged, as does any raise whose category or retryability the
 # detector cannot read.
 _TRANSIENT_IMPORTS = (
@@ -656,6 +657,103 @@ def test_transient_raise_the_detector_cannot_clear_is_f008(
     tmp_path: Path, extra: str, raised: str
 ) -> None:
     assert "F008" in check(tmp_path, f"raise {raised}", _TRANSIENT_IMPORTS + extra)
+
+
+# ---------------------------------------------------------------------------
+# F008: a transient returned as a NOT_READY verdict (FND-4112)
+# ---------------------------------------------------------------------------
+
+_ACTION = 'suggested_action="Retry once the source answers."'
+
+
+def _row(error: str, passed: str = "False") -> str:
+    return f'PreflightCheck(name="auth", passed={passed}, error={error})'
+
+
+@pytest.mark.parametrize(
+    "extra, body",
+    [
+        (
+            "",
+            "return PreflightOutput(status=PreflightStatus.NOT_READY, checks=["
+            + _row(
+                f'SourceUnavailableError(message="No answer", {_ACTION}).to_failure_details()'
+            )
+            + "])",
+        ),
+        (
+            "",
+            "return PreflightOutput(status=PreflightStatus.NOT_READY, checks=["
+            + _row(f'RateLimitedError(message="429", {_ACTION})')
+            + "])",
+        ),
+        (
+            "",
+            f'blip = AppTimeoutError(message="Overran", {_ACTION})\n'
+            "row = " + _row("blip.to_failure_details()") + "\n"
+            "return PreflightOutput(status=PreflightStatus.NOT_READY, checks=[row])",
+        ),
+        (
+            "class SourceRestartingError(SourceUnavailableError):\n"
+            '    code: ClassVar[str] = "SOURCE_UNAVAILABLE_EXAMPLE_RESTART"\n'
+            '    message: str = "Restarting"\n'
+            '    suggested_action: str = "Retry once the source answers."\n',
+            "return PreflightOutput(status=PreflightStatus.NOT_READY, checks=["
+            + _row("SourceRestartingError().to_failure_details()")
+            + ', PreflightCheck(name="tables", passed=True)])',
+        ),
+    ],
+    ids=[
+        "sdk-source-unavailable",
+        "sdk-rate-limited",
+        "bound-timeout",
+        "app-leaf-with-passed-row",
+    ],
+)
+def test_transient_returned_as_not_ready_verdict_is_f008(
+    tmp_path: Path, extra: str, body: str
+) -> None:
+    assert "F008" in check(tmp_path, body, _VERDICT_IMPORTS + extra)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        # A transient on an advisory row of a READY output is the sanctioned shape.
+        "return PreflightOutput(status=PreflightStatus.READY, checks=["
+        + _row(f'SourceUnavailableError(message="No answer", {_ACTION})')
+        + "])",
+        # A definitive failure makes the verdict real; the transient row is context.
+        "return PreflightOutput(status=PreflightStatus.NOT_READY, checks=["
+        + _row(f'SourceUnavailableError(message="No answer", {_ACTION})')
+        + ", "
+        + _row(f'AuthError(message="Bad password", {_ACTION})')
+        + "])",
+        # A non-retryable SOURCE_UNAVAILABLE is not a raisable transient.
+        "return PreflightOutput(status=PreflightStatus.NOT_READY, checks=["
+        + _row(f'SourceUnavailableError(message="Gone", retryable=False, {_ACTION})')
+        + "])",
+        # A row the analysis cannot read clears the list.
+        "return PreflightOutput(status=PreflightStatus.NOT_READY, checks=["
+        + _row(f'SourceUnavailableError(message="No answer", {_ACTION})')
+        + ", self.tables_row()])",
+    ],
+    ids=[
+        "ready-advisory",
+        "definitive-failure-alongside",
+        "not-retryable",
+        "unresolved-row",
+    ],
+)
+def test_returned_transient_that_is_not_the_verdict_is_not_f008(
+    tmp_path: Path, body: str
+) -> None:
+    assert "F008" not in check(tmp_path, body, _VERDICT_IMPORTS)
+
+
+_VERDICT_IMPORTS = _TRANSIENT_IMPORTS + (
+    "from application_sdk.handler.contracts import PreflightStatus\n"
+)
 
 
 def test_sdk_error_category_matches_runtime():
