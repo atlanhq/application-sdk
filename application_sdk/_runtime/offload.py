@@ -74,22 +74,78 @@ P = ParamSpec("P")
 # network rather than use CPU, so a wide fan-out of blocking calls would queue
 # where it ran in parallel before. The floor still halves what a small pod on
 # a big node got.
+#
+# :data:`OFFLOAD_BLOCKING_POOL_WIDTH_ENV` replaces the formula with an exact
+# width (FND-6222), so a process serving many apps can size the pool to the
+# per-app cap: width >= cap x the apps that might hang at once. Unset, the
+# formula applies and nothing changes.
 _MAX_BLOCKING_POOL_WIDTH = 32
 _MIN_BLOCKING_POOL_WIDTH = 16
 
+#: Env var setting the exact width of the ``sdk-blocking-`` pool. Unset or
+#: empty means the CPU-derived default. Read once, when the pool is built.
+OFFLOAD_BLOCKING_POOL_WIDTH_ENV = "ATLAN_OFFLOAD_BLOCKING_POOL_WIDTH"
+
 
 def _blocking_pool_width() -> int:
-    """Threads in ``_BLOCKING_EXECUTOR``: ``min(32, max(16, available_cpus() + 4))``."""
+    """Threads in ``_BLOCKING_EXECUTOR``.
+
+    :data:`OFFLOAD_BLOCKING_POOL_WIDTH_ENV` when it is a positive integer, else
+    ``min(32, max(16, available_cpus() + 4))``. An invalid value warns and falls
+    back to the formula rather than raising: the pool is built at import, so
+    raising would make the SDK unimportable over a configuration typo.
+    """
+    configured = env_int(
+        OFFLOAD_BLOCKING_POOL_WIDTH_ENV,
+        None,
+        minimum=1,
+        report=_report_bad_pool_width,
+    )
+    if configured is not None:
+        return configured
     return min(
         _MAX_BLOCKING_POOL_WIDTH,
         max(_MIN_BLOCKING_POOL_WIDTH, available_cpus() + 4),
     )
 
 
-_BLOCKING_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
-    max_workers=_blocking_pool_width(),
-    thread_name_prefix="sdk-blocking-",
-)
+def _report_bad_pool_width(message: str) -> None:
+    logger.warning(
+        "Ignoring env var: %s; the blocking pool uses its CPU-derived width",
+        message,
+    )
+
+
+def _warn_if_pool_narrower_than_cap(width: int) -> None:
+    """Warn when the per-app cap lets one app take every thread in the pool.
+
+    With the cap at or above the width, one app's hung calls can hold every
+    slot before the cap stops them, and every other app's calls queue behind
+    them.
+    """
+    cap = _per_app_cap()
+    if cap is not None and width < cap:
+        logger.warning(
+            "Blocking pool width %d (%s) is below the per-app cap %d (%s): "
+            "one app's hung run_in_thread calls can take the whole pool. "
+            "Set the width to at least the cap times the apps that might hang "
+            "at once.",
+            width,
+            OFFLOAD_BLOCKING_POOL_WIDTH_ENV,
+            cap,
+            OFFLOAD_MAX_THREADS_PER_APP_ENV,
+        )
+
+
+def _build_blocking_executor() -> concurrent.futures.ThreadPoolExecutor:
+    """The ``sdk-blocking-`` pool, sized by :func:`_blocking_pool_width`."""
+    width = _blocking_pool_width()
+    _warn_if_pool_narrower_than_cap(width)
+    return concurrent.futures.ThreadPoolExecutor(
+        max_workers=width,
+        thread_name_prefix="sdk-blocking-",
+    )
+
 
 # The pool ``run_in_thread`` uses instead of _BLOCKING_EXECUTOR in this context.
 # The consolidated API host serves many apps from one process and gives each its
@@ -628,6 +684,12 @@ def _report_bad_cap(message: str) -> None:
         return
     _REPORTED_BAD_CAPS.add(message)
     logger.warning("Ignoring env var: %s; offloads are not capped per app", message)
+
+
+# The process-wide pool for run_in_thread (see the comment above
+# ``_blocking_pool_width``). Built here rather than beside its sizing helpers
+# because the startup warning reads the per-app cap, defined just above.
+_BLOCKING_EXECUTOR = _build_blocking_executor()
 
 
 class _OffloadSlot:

@@ -209,8 +209,11 @@ unavailable the poll state is reported as *unknown*, never as zero.
 
 ## Blocking offload (`run_in_thread`)
 
+The two settings below size the process-wide `sdk-blocking-` pool and how much of it one app may hold. When one process runs several apps on that pool, size them together: **pool width ≥ per-app cap × the number of apps that might hang at once.** With the width below the cap, one app's hung calls can take every thread before the cap stops them, and every other app's calls queue behind them; the SDK logs a WARNING at startup when that is the case. Both are process-wide: set them in the deployment environment of the process that runs the apps, not as `ATLAN_APPENV__<APP>__...` settings. On the consolidated API host, requests to an app run on that app's own pool (`build_asgi_app(blocking_threads=...)`), not on `sdk-blocking-`.
+
 | Variable | Default | Description |
 |----------|---------|-------------|
+| `ATLAN_OFFLOAD_BLOCKING_POOL_WIDTH` | `min(32, max(16, CPUs + 4))` | Exact number of threads in the `sdk-blocking-` pool that `run_in_thread` uses when no per-app pool is bound. Unset, the width follows the container's CPU limit: 16 threads up to 12 CPUs, one more per CPU above that, at most 32. Read once, when the pool is built at import, so restart the process after changing it. A value that isn't a positive integer is ignored, with one warning, and the default applies. Logs a WARNING at startup when it is below `ATLAN_OFFLOAD_MAX_THREADS_PER_APP`. |
 | `ATLAN_OFFLOAD_MAX_THREADS_PER_APP` | _(unset: no cap)_ | Process-wide: set it in the deployment environment of the process that runs the apps (on the consolidated API host, the host's own deployment), not as an `ATLAN_APPENV__<APP>__...` setting. One value applies to every app in the process; there is no per-app override. Most `run_in_thread` calls each app may have in flight (running or queued). A call past it fails at once with a retryable `ResourceExhaustedError` (`resource="offload_threads"`) instead of queueing. A call counts until its thread finishes, not until its caller stops waiting. On the consolidated API host, keep it at or below the app's `blocking_threads` pool width. A value that isn't a positive integer is ignored, with one warning. See [ADR-0010](adr/0010-async-first-blocking-code.md#addendum-containing-stranded-threads-per-app-fnd-2973). |
 
 ---
