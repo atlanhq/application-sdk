@@ -49,6 +49,12 @@ inside ``if``/``try``/``with``, or made by a helper, is not counted.
 A name resolves only when the module binds it exactly once — by the import
 the reader expects — and the test does not rebind it. A star import leaves
 every name unresolved.
+
+Ownership: the scenarios in ``SDK_OWNED_SCENARIOS`` test the SDK's runner, not
+the app, and the SDK's own suite proves them through the scenario harness. An
+app whose ``uv.lock`` resolves an SDK at or above ``SDK_OWNED_SCENARIOS_FLOOR``
+is not asked for them, and a registration it keeps for one is left ungraded.
+Below the floor, or with no lock F016 can read, they stay required.
 """
 
 from __future__ import annotations
@@ -60,13 +66,18 @@ from dataclasses import dataclass, field, replace
 from enum import Enum
 from pathlib import Path
 
-from conformance.preflight_scenarios import SCENARIOS
+from conformance.preflight_scenarios import (
+    SCENARIOS,
+    SDK_OWNED_SCENARIOS,
+    SDK_OWNED_SCENARIOS_FLOOR,
+)
 from conformance.suite.checks._ast_common import make_finding
 from conformance.suite.checks._ast_common._pytest_collection import (
     is_collectable_test_file,
     is_test_class,
     is_test_function,
 )
+from conformance.suite.checks._version import locked_sdk_reaches
 from conformance.suite.schema.findings import Finding
 
 from ._common import Registry, Source, binding_targets, entrypoint_contracts
@@ -888,7 +899,9 @@ def _assertions(func: ast.FunctionDef | ast.AsyncFunctionDef, mod: _Module) -> s
 
 
 def _registrations(
-    marks: tuple[_Mark, ...], body_skips: bool
+    marks: tuple[_Mark, ...],
+    body_skips: bool,
+    ungraded: frozenset[str] = frozenset(),
 ) -> Iterator[_Registration]:
     """Every scenario registration *marks* make, and whether each one runs."""
     parametrizes = [m for m in marks if m.name == "parametrize"]
@@ -899,7 +912,7 @@ def _registrations(
         # combined with has at least one case that runs — and, where one
         # supplies `entrypoint`, a runnable case with the claimed value.
         reg = _as_registration(
-            mark, _combine(base, *(_any_case_runs(p) for p in parametrizes))
+            mark, ungraded, _combine(base, *(_any_case_runs(p) for p in parametrizes))
         )
         yield _match_entrypoint(reg, parametrizes)
     for index, parametrize in enumerate(parametrizes):
@@ -909,7 +922,7 @@ def _registrations(
                 base, _marks_run(param.marks), *(_any_case_runs(p) for p in others)
             )
             for mark in (m for m in param.marks if m.name == MARKER):
-                reg = _as_registration(mark, runs)
+                reg = _as_registration(mark, ungraded, runs)
                 if "entrypoint" in param.values:
                     yield _check_value(reg, param.values["entrypoint"])
                 else:
@@ -963,8 +976,14 @@ def _match_entrypoint(reg: _Registration, parametrizes: list[_Mark]) -> _Registr
     return reg
 
 
-def _as_registration(mark: _Mark, runs: _Runs) -> _Registration:
+def _as_registration(
+    mark: _Mark, ungraded: frozenset[str], runs: _Runs
+) -> _Registration:
     rule, scenario = mark.kwargs.get("rule"), mark.kwargs.get("scenario")
+    if rule == RULE and isinstance(scenario, str) and scenario in ungraded:
+        # A scenario the SDK proves is left ungraded before anything else on
+        # the marker is read: an unreadable entrypoint must not report it.
+        return _Registration("", "", False, _Runs.NO)
     entrypoint = mark.kwargs.get("entrypoint", "default")
     if not all(isinstance(v, str) for v in (rule, scenario, entrypoint)):
         raise _Unresolved(MARKER)
@@ -998,7 +1017,10 @@ _UNRESOLVED_REGISTRATION = (
 
 
 def _scan_test_module(
-    mod: _Module, expected: set[tuple[str, str]], covered: set[tuple[str, str]]
+    mod: _Module,
+    expected: set[tuple[str, str]],
+    covered: set[tuple[str, str]],
+    ungraded: frozenset[str] = frozenset(),
 ) -> list[Finding]:
     findings: list[Finding] = []
     module_marks = _pytestmark(mod.src.tree.body, mod)
@@ -1013,7 +1035,9 @@ def _scan_test_module(
                 _finding(mod, dec, _UNRESOLVED_REGISTRATION.format(name=func.name))
             )
         try:
-            regs = list(_registrations((*inherited, *own), _runtime_skip(func, mod)))
+            regs = list(
+                _registrations((*inherited, *own), _runtime_skip(func, mod), ungraded)
+            )
         except _Unresolved:
             findings.append(
                 _finding(
@@ -1025,6 +1049,9 @@ def _scan_test_module(
                 )
             )
             return
+        # Empty: another rule's marker, or a scenario the SDK proves (kept, not
+        # graded: the app's test still runs in its test gate, F016 no longer
+        # needs it).
         regs = [r for r in regs if r.scenario]
         if not regs:
             return
@@ -1131,18 +1158,39 @@ def declares_preflight(reg: Registry) -> bool:
     )
 
 
-def scan(reg: Registry, tests: Registry) -> list[Finding]:
-    """Grade the scenario registrations in *tests* against the matrix *reg* implies."""
+def sdk_owns_scenarios(root: Path | None) -> bool:
+    """Whether the app's locked SDK proves ``SDK_OWNED_SCENARIOS`` itself.
+
+    Fails closed: no root, no lock, or an unreadable version keeps the
+    scenarios required, so an app never loses one its SDK does not cover.
+    """
+    return root is not None and locked_sdk_reaches(root, SDK_OWNED_SCENARIOS_FLOOR)
+
+
+def _sdk_floor() -> str:
+    return ".".join(map(str, SDK_OWNED_SCENARIOS_FLOOR))
+
+
+def scan(reg: Registry, tests: Registry, root: Path | None = None) -> list[Finding]:
+    """Grade the scenario registrations in *tests* against the matrix *reg* implies.
+
+    *root* is the app's repository root, read for the SDK version its
+    ``uv.lock`` resolves; see :func:`sdk_owns_scenarios`.
+    """
     if not declares_preflight(reg):
         return []
     entrypoints = tuple(entrypoint_contracts(reg)) or ("default",)
     expected = {(entry, name) for entry in entrypoints for name in SCENARIOS[RULE]}
+    ungraded = (
+        frozenset(SDK_OWNED_SCENARIOS) if sdk_owns_scenarios(root) else frozenset()
+    )
+    required = {(entry, name) for entry, name in expected if name not in ungraded}
     covered: set[tuple[str, str]] = set()
     findings: list[Finding] = []
     for src in tests.sources:
         if is_scenario_test_path(src.rel):
-            findings.extend(_scan_test_module(_load(src), expected, covered))
-    for entry, scenario in sorted(expected - covered):
+            findings.extend(_scan_test_module(_load(src), expected, covered, ungraded))
+    for entry, scenario in sorted(required - covered):
         findings.append(
             Finding(
                 rule_id=RULE,
@@ -1158,6 +1206,13 @@ def scan(reg: Registry, tests: Registry) -> list[Finding]:
                     f'scenario="{scenario}"'
                     + ("" if entry == "default" else f', entrypoint="{entry}"')
                     + ")."
+                    + (
+                        f" Or upgrade atlan-application-sdk to {_sdk_floor()} or "
+                        "later, whose own tests prove this scenario; F016 then "
+                        "no longer asks the app for it."
+                        if scenario in SDK_OWNED_SCENARIOS
+                        else ""
+                    )
                 ),
             )
         )

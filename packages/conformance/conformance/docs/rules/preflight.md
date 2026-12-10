@@ -536,7 +536,7 @@ guide](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance
 
 **Tier:** `warn` · **Scope:** `app` · **Category:** `preflight-gate` · **Autofixable:** — · **Since:** 0.27.0
 
-> Define every required real-handler preflight scenario for each entrypoint.
+> Define every required preflight scenario for each entrypoint.
 
 **Rationale:** Customer impact: Static shape checks cannot prove verdict semantics, probe coverage,
 recovery, or resource lifetime, so each scenario must exist as a test the test gate
@@ -544,13 +544,15 @@ runs. A missing scenario is a behaviour nothing verifies.
 
 ### What correct looks like
 
-- **Compliant example:** atlan-openapi-app tests/unit/test_preflight_conformance.py — each required scenario
-  (healthy, mandatory_failure, recoverable_transient, hung_probe, cancellation_cleanup
-  and the rest) is a test that drives the real `OpenAPIConnectorHandler.preflight_check`
-  and is registered with `@pytest.mark.preflight_conformance(rule="F016",
-  scenario=...)`. The marker, not the file's presence, is what counts as a defined
-  scenario. atlan-metabase-app registers the same matrix once per `@entrypoint` through
-  a module-level `entrypoint_matrix(scenario)` parametrize helper.
+- **Compliant example:** atlan-openapi-app tests/unit/test_preflight_conformance.py — each app-owned scenario
+  (healthy, mandatory_failure, recoverable_transient and the rest) is a test that drives
+  the real `OpenAPIConnectorHandler.preflight_check` and is registered with
+  `@pytest.mark.preflight_conformance(rule="F016", scenario=...)`. The marker, not the
+  file's presence, is what counts as a defined scenario. atlan-metabase-app registers
+  the same matrix once per `@entrypoint` through a module-level
+  `entrypoint_matrix(scenario)` parametrize helper. The SDK-owned hung_probe,
+  cancellation_cleanup and budget_retry inject a probe in place of the handler; an app
+  owes them only below SDK 3.65.0.
 - **Migrate with:** [`docs/preflight-guide.md`](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/docs/preflight-guide.md)
 
 Every scenario in the F016 matrix must be defined, for each `@entrypoint` the app
@@ -563,9 +565,14 @@ accepts the shapes the reference apps use and reports anything else rather than
 modelling it. A registration on a test that does not run (skip, a true skipif or xfail
 condition, no runnable parametrized case), a declared-unsupported one, a case whose
 entrypoint argument differs from its marker, and one outside the accepted shapes do not
-define the scenario. This rule checks the matrix is defined; whether the tests pass is
-the test gate's measure, and conformance never executes them. WARN while the fleet
-registers its scenarios; promoted to BLOCK once it has.
+define the scenario. hung_probe, cancellation_cleanup and budget_retry test the SDK's
+preflight runner rather than the app, and the SDK proves them once in its own suite
+through its scenario harness: an app whose `uv.lock` resolves atlan-application-sdk
+3.65.0 or later is not asked for them, and a registration it keeps for one is left
+ungraded. Below that release, or with no lock F016 can read, they stay required. This
+rule checks the matrix is defined; whether the tests pass is the test gate's measure,
+and conformance never executes them. WARN while the fleet registers its scenarios;
+promoted to BLOCK once it has.
 
 [Investigation, remediation and verification
 guide](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/docs/preflight-guide.md#f016).
