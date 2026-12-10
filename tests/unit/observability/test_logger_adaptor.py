@@ -1354,14 +1354,19 @@ class TestLogLevelAtImport:
     )
 
     def _run(self, value: str) -> "subprocess.CompletedProcess[str]":
+        # Drop every inherited OTEL_* setting: a remote OTEL_EXPORTER_OTLP_ENDPOINT
+        # turns the primary exporter on even with ENABLE_OTLP_LOGS off, and the
+        # canary records would be flushed to a real collector at shutdown.
         env = {
             k: v
             for k, v in os.environ.items()
-            if k not in {"ATLAN_LOG_LEVEL", "LOG_LEVEL"}
+            if k not in {"ATLAN_LOG_LEVEL", "LOG_LEVEL"} and not k.startswith("OTEL_")
         }
         env["ATLAN_LOG_LEVEL"] = value
         env["ENABLE_OBSERVABILITY_STORE_SINK"] = "false"
         env["ENABLE_OTLP_LOGS"] = "false"
+        env["ENABLE_OTLP_WORKFLOW_LOGS"] = "false"
+        env["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://localhost:4317"
         return subprocess.run(
             [sys.executable, "-c", self._PROBE],
             capture_output=True,
