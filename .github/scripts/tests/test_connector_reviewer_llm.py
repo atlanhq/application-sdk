@@ -965,6 +965,89 @@ def test_a_rejected_effort_level_steps_down_one_rung_instead_of_dropping_reasoni
     assert c.reasoning_effort == "xhigh"
 
 
+# ---- per-call effort override (FND-6218) -------------------------------------------------
+
+
+def _effort_client(sent: Script, effort: str | None, api: str = "responses") -> Client:
+    return Client(
+        identity=IDENTITY,
+        model="gpt-6-luna",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=sent,
+        api=api,
+        reasoning_effort=effort,
+    )
+
+
+def _task_done_reply() -> Any:
+    return _responses_reply(
+        [
+            {
+                "type": "function_call",
+                "call_id": "c",
+                "name": "task_done",
+                "arguments": "{}",
+            }
+        ]
+    )
+
+
+def test_a_call_can_lower_its_own_effort_and_the_next_call_keeps_the_run_level():
+    """The forced final turn is sent at a lower effort than the rest of the run;
+    the calls after it are not."""
+    sent = Script(_task_done_reply(), _task_done_reply())
+    c = _effort_client(sent, "max")
+    msgs = [{"role": "user", "content": "hi"}]
+    c.complete("x", msgs, max_tokens=5, reasoning_effort="medium")
+    c.complete("x", msgs, max_tokens=5)
+    assert sent.requests[0]["reasoning"] == {"effort": "medium"}
+    assert sent.requests[1]["reasoning"] == {"effort": "max"}
+    assert [call["effort"] for call in c.calls] == ["medium", "max"]
+
+
+def test_an_override_never_raises_the_effort_or_turns_reasoning_back_on():
+    """Chat calls tools only without reasoning: after the fallback set "none",
+    an override must not send a level. Nor may it lift a lower run level."""
+    assert _effort_client(Script(), "none").effective_effort("medium") == "none"
+    assert _effort_client(Script(), None).effective_effort("medium") is None
+    assert _effort_client(Script(), "low").effective_effort("medium") == "low"
+    assert _effort_client(Script(), "max").effective_effort("high") == "high"
+    assert _effort_client(Script(), "max").effective_effort("bogus") == "max"
+
+
+def test_an_override_after_the_chat_fallback_still_sends_reasoning_none():
+    chat_ok = response([tool_call("task_done", {"state": "DONE"})])
+    sent = Script((404, {}, '{"error": "Not Found"}'), chat_ok)
+    c = _effort_client(sent, "max")
+    c.complete(
+        "x",
+        [{"role": "user", "content": "hi"}],
+        max_tokens=5,
+        tools=agent_mod.TOOL_SCHEMAS,
+        reasoning_effort="medium",
+    )
+    assert sent.requests[0]["reasoning"] == {"effort": "medium"}
+    assert sent.requests[1]["reasoning_effort"] == "none"
+
+
+def test_a_refused_override_level_steps_down_that_request_only():
+    """A gateway that refuses the final turn's level must not lower every
+    later bundle's ordinary turns."""
+    sent = Script(
+        (400, {}, '{"error": "reasoning.effort \'medium\' is not supported"}'),
+        _task_done_reply(),
+        _task_done_reply(),
+    )
+    c = _effort_client(sent, "max")
+    msgs = [{"role": "user", "content": "hi"}]
+    c.complete("x", msgs, max_tokens=5, reasoning_effort="medium")
+    c.complete("x", msgs, max_tokens=5)
+    assert sent.requests[1]["reasoning"] == {"effort": "low"}
+    assert c.reasoning_effort == "max"
+    assert sent.requests[2]["reasoning"] == {"effort": "max"}
+
+
 # ---- streaming: Model Gateway cuts a non-streaming call at 90 s ------------------------------
 
 

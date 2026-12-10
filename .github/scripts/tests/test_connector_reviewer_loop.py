@@ -36,7 +36,7 @@ from connector_reviewer import agent as agent_mod
 from connector_reviewer import prompts as prompts_mod
 from connector_reviewer import report as report_mod
 from connector_reviewer import review as review_mod
-from connector_reviewer.config import load_config
+from connector_reviewer.config import load_config, validate
 from connector_reviewer.findings import Finding, PRState
 from connector_reviewer.identity import IDENTITY
 from connector_reviewer.principles import (
@@ -794,6 +794,66 @@ def test_the_retry_never_sends_less_than_a_review_turn_and_ships_a_proven_budget
     assert agent_mod.AgentLimits().final_retry_max_tokens >= (
         agent_mod.AgentLimits().review_max_tokens
     )
+
+
+def test_the_forced_final_turn_and_its_retry_reason_less_than_the_review_turns(
+    repo: Path,
+):
+    """FND-6218: at "max", a forced final turn spent its whole output budget
+    reasoning and called no tool, and the retry, sent the same way, did the
+    same. Both are now sent at `final_reasoning_effort`, with the same output
+    cap; every other turn keeps the run's effort."""
+    ws, bundle = _ws(repo)
+    script = Script(
+        response([tool_call("find_symbol", {"name": "fetch"})]),
+        response(content="still reasoning"),  # the forced final turn: no tool call
+        response(
+            [
+                tool_call("code_comment", {"comments": [COMMENT]}),
+                tool_call("task_done", {"state": "DONE"}, 1),
+            ]
+        ),
+        response([tool_call("approve_all_comments", {})]),
+    )
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+        reasoning_effort="max",
+    )
+    lim = _one_turn_limits()
+    res = agent_mod.review_bundle(
+        client, ws, bundle, PrincipleSet(), {}, [], lim, retry_empty=True
+    )
+    assert res.retried and res.stop == "done"
+    review, final, retry = script.requests[:3]
+    assert review["reasoning_effort"] == "max" and review["tool_choice"] == "auto"
+    assert final["tool_choice"] == "required" and retry["tool_choice"] == "required"
+    assert final["reasoning_effort"] == retry["reasoning_effort"] == "medium"
+    assert final["max_tokens"] == retry["max_tokens"] == lim.review_max_tokens
+    assert client.reasoning_effort == "max"
+
+
+def test_shipped_final_effort_is_a_known_level_below_the_runs():
+    """A level the gateway does not know would be a 400 on every final turn,
+    and a 400 can open the run-wide breaker."""
+    cfg = load_config(Path(__file__).resolve().parents[2] / "connector-reviewer")
+    ladder = Client.EFFORT_LADDER
+    assert cfg.limits.final_reasoning_effort in ladder
+    assert cfg.reasoning_effort in ladder
+    assert ladder.index(cfg.limits.final_reasoning_effort) > ladder.index(
+        cfg.reasoning_effort
+    )
+    assert not cfg.load_errors
+
+
+def test_an_unknown_final_effort_refuses_the_run(tmp_path: Path):
+    (tmp_path / "config.toml").write_text('[agent]\nfinal_reasoning_effort = "maxx"\n')
+    cfg = load_config(tmp_path)
+    assert any("final_reasoning_effort" in e for e in validate(cfg))
+    assert cfg.limits.final_reasoning_effort == "medium"  # the default is kept
 
 
 def test_an_empty_retry_or_a_test_bundle_ends_unanswered(repo: Path):

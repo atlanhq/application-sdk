@@ -18,7 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
-from reviewer_core.llm import Price
+from reviewer_core.llm import Client, Price
 
 from .agent import AgentLimits
 from .exempt import ExemptConfig
@@ -138,9 +138,22 @@ def load_config(config_dir: Path) -> Config:
     cfg.facts = facts
     cfg.skeptic = _skeptic(data.get("skeptic", {}), cfg.load_errors)
     a = data.get("agent", {})
-    cfg.limits = AgentLimits(
-        **{k: int(v) for k, v in a.items() if k in AgentLimits.__dataclass_fields__}
-    )
+    limits = AgentLimits()
+    for k, v in a.items():
+        if k not in AgentLimits.__dataclass_fields__:
+            continue
+        if isinstance(getattr(limits, k), str):
+            # A level the ladder does not hold would be a 400 on every final
+            # turn, and a 400 can open the run-wide breaker: refuse the run.
+            if isinstance(v, str) and (v == "" or v in Client.EFFORT_LADDER):
+                setattr(limits, k, v)
+            else:
+                cfg.load_errors.append(
+                    f'agent.{k} must be one of {", ".join(Client.EFFORT_LADDER)} or "", not {v!r}.'
+                )
+        else:
+            setattr(limits, k, int(v))
+    cfg.limits = limits
     cfg.raw_hash = hashlib.sha1(raw).hexdigest()[:10]
     return cfg
 
