@@ -74,9 +74,11 @@ from application_sdk.observability.logger_adaptor import (
     ASSET_VALIDATION_SUMMARY_KEY,
     get_logger,
 )
+from application_sdk.validation import artifacts as _artifacts
 from application_sdk.validation._ndjson_walk import iter_ndjson_lines
 from application_sdk.validation.artifacts import (
     OUTCOME_ABSENT,
+    ArtifactFailureKind,
     ArtifactValidationFailure,
     ArtifactValidationReport,
     ModelDeclaration,
@@ -177,9 +179,58 @@ REFERENTIAL_CHECK_SKIPPED_UNAVAILABLE: Final = "skipped_unavailable"
 REFERENTIAL_CHECK_UNKNOWN: Final = "unknown"
 
 
+_FAILURE_INVALID: Final = "invalid"
+_FAILURE_UNDESERIALIZABLE: Final = "undeserializable"
+_FAILURE_ORPHAN: Final = "orphan"
+
+_SummaryKey = tuple[str, str, str]
+"""``(kind, type_name, detail)`` — one ``asset_validation_summary`` row's key."""
+
+
+def _retained_failures() -> int:
+    """How many failures, and separately orphans, a report keeps as samples.
+
+    The same number as the field-map cells keep
+    (:data:`~application_sdk.validation.artifacts._RETAINED_FAILURES`), read at
+    call time so one cap governs both reports and a test that lifts it lifts it
+    for both.
+    """
+    return _artifacts._RETAINED_FAILURES
+
+
+def _failure_summary_key(failure: AssetValidationFailure) -> Iterator[_SummaryKey]:
+    """The ``asset_validation_summary`` keys one per-asset failure counts toward.
+
+    An undeserializable record counts once, under its decode reason. A decoded
+    asset counts once under each distinct rule it broke.
+    """
+    if failure.deserialize_error:
+        reason = failure.decode_reason or "unknown"
+        yield (_FAILURE_UNDESERIALIZABLE, failure.type_name, f"decode:{reason}")
+        return
+    rules = {rule for error in failure.errors for rule in _validation_rules(error)}
+    for rule in sorted(rules or (_RULE_OTHER,)):
+        yield (_FAILURE_INVALID, failure.type_name, rule)
+
+
+def _orphan_summary_key(orphan: ReferentialFailure) -> _SummaryKey:
+    """The ``asset_validation_summary`` key one orphan counts toward."""
+    return (_FAILURE_ORPHAN, orphan.missing_type_name, orphan.relationship)
+
+
 @dataclass
 class AssetValidationReport:
-    """Aggregate outcome of validating a batch of transformed assets."""
+    """Aggregate outcome of validating a batch of transformed assets.
+
+    :attr:`failures` and :attr:`orphans` are bounded samples when recorded through
+    :meth:`add_failure` and :meth:`add_orphan`: the first
+    :data:`~application_sdk.constants.ASSET_VALIDATION_MAX_ITEMS_PER_AXIS` of each
+    are kept and every later one is only counted. Every count the report gives —
+    :attr:`failed`, :attr:`orphan_count`, :attr:`ok`, the ``format_report()``
+    headline and overflow lines, the event's summary — is the samples plus what was
+    only counted, so it reflects the whole batch. A report built by hand, with
+    every failure in the lists, still reads the same.
+    """
 
     total: int = 0
     """Total NDJSON records seen."""
@@ -188,23 +239,82 @@ class AssetValidationReport:
     undeserializable: int = 0
     """Records that could not be decoded into a pyatlan_v9 asset."""
     failures: list[AssetValidationFailure] = field(default_factory=list)
-    """Per-asset validation failures (includes deserialize failures)."""
+    """Sample per-asset validation failures (includes deserialize failures), in
+    scan order. Read :attr:`failed` for the total, never ``len(failures)``.
+
+    Before FND-6146 :func:`validate_transformed_dir` kept every failure here. It
+    now keeps a sample; a consumer that counted this list must read
+    :attr:`failed` instead."""
     orphans: list[ReferentialFailure] = field(default_factory=list)
-    """Referential-integrity failures from the second pass."""
+    """Sample referential-integrity failures from the second pass. Read
+    :attr:`orphan_count` for the total, never ``len(orphans)``."""
     referential_check: str = REFERENTIAL_CHECK_UNKNOWN
     """Whether the orphan pass ran: ``ran``, ``not_requested`` (the caller turned
     it off, e.g. an incomplete fan-in batch) or ``skipped_unavailable`` (no spill
     store). Zero orphans means "none found" only when this is ``ran``."""
+    dropped_failures: dict[str, int] = field(default_factory=dict)
+    """Per-asset failures counted but not kept, by kind: ``invalid`` or
+    ``undeserializable``."""
+    dropped_orphans: int = 0
+    """Orphans counted but not kept."""
+    dropped_summary: dict[_SummaryKey, tuple[int, int]] = field(default_factory=dict)
+    """What the dropped failures and orphans contribute to
+    :func:`asset_validation_summary_json`, keyed ``(kind, type_name, detail)`` to
+    ``(count, references)``. Tallied as each one is dropped, so the summary stays
+    complete over the whole batch without the report holding every failure. Its
+    size is bounded by the schema (types x rules), not by how many records
+    failed."""
+
+    # -- recording -------------------------------------------------------
+
+    def add_failure(self, failure: AssetValidationFailure) -> None:
+        """Record one per-asset failure: kept as a sample while fewer than the cap
+        are held, otherwise counted by kind and tallied into the summary.
+
+        Does not touch :attr:`undeserializable`, which the walk counts itself.
+        """
+        if len(self.failures) < _retained_failures():
+            self.failures.append(failure)
+            return
+        kind = (
+            _FAILURE_UNDESERIALIZABLE if failure.deserialize_error else _FAILURE_INVALID
+        )
+        self.dropped_failures[kind] = self.dropped_failures.get(kind, 0) + 1
+        for key in _failure_summary_key(failure):
+            self._tally(key, 1, 0)
+
+    def add_orphan(self, orphan: ReferentialFailure) -> None:
+        """Record one orphan: kept as a sample while fewer than the cap are held,
+        otherwise counted and tallied into the summary."""
+        if len(self.orphans) < _retained_failures():
+            self.orphans.append(orphan)
+            return
+        self.dropped_orphans += 1
+        self._tally(_orphan_summary_key(orphan), 1, orphan.reference_count)
+
+    def _tally(self, key: _SummaryKey, count: int, references: int) -> None:
+        held_count, held_references = self.dropped_summary.get(key, (0, 0))
+        self.dropped_summary[key] = (held_count + count, held_references + references)
+
+    # -- derived ---------------------------------------------------------
 
     @property
     def ok(self) -> bool:
         """True when nothing failed on any axis."""
-        return not self.failures and not self.orphans and self.undeserializable == 0
+        return (
+            self.failed == 0 and self.orphan_count == 0 and self.undeserializable == 0
+        )
 
     @property
     def failed(self) -> int:
-        """Count of per-asset validation failures."""
-        return len(self.failures)
+        """Count of per-asset validation failures, kept or not (includes the
+        undeserializable records)."""
+        return len(self.failures) + sum(self.dropped_failures.values())
+
+    @property
+    def orphan_count(self) -> int:
+        """Count of distinct missing reference targets, kept or not."""
+        return len(self.orphans) + self.dropped_orphans
 
     def format_report(
         self, *, max_items: int = ASSET_VALIDATION_MAX_ITEMS_PER_AXIS
@@ -217,13 +327,13 @@ class AssetValidationReport:
         the same cap the upload activity applies to the structured
         ``asset_validation_matrix`` telemetry, so the two surfaces stay in lockstep.
         """
-        # ``failed`` (len(failures)) includes the undeserializable records, so
-        # report the two disjointly: "invalid" is the per-asset validation
-        # failures only, with undeserializable counted separately.
+        # ``failed`` includes the undeserializable records, so report the two
+        # disjointly: "invalid" is the per-asset validation failures only, with
+        # undeserializable counted separately.
         invalid = self.failed - self.undeserializable
         lines = [
             f"Asset validation: {self.passed}/{self.total} passed, "
-            f"{invalid} invalid, {len(self.orphans)} orphaned, "
+            f"{invalid} invalid, {self.orphan_count} orphaned, "
             f"{self.undeserializable} undeserializable"
         ]
         for failure in self.failures[:max_items]:
@@ -240,10 +350,15 @@ class AssetValidationReport:
                     + "; ".join(failure.errors)
                 )
         # Split the overflow so undeserializable records are not miscounted as
-        # "invalid assets" — matching the disjoint headline.
+        # "invalid assets" — matching the disjoint headline. Counted failures
+        # are overflow too: they were never kept, so never listed.
         remaining = self.failures[max_items:]
-        extra_invalid = sum(1 for f in remaining if not f.deserialize_error)
-        extra_undeser = sum(1 for f in remaining if f.deserialize_error)
+        extra_invalid = sum(
+            1 for f in remaining if not f.deserialize_error
+        ) + self.dropped_failures.get(_FAILURE_INVALID, 0)
+        extra_undeser = sum(
+            1 for f in remaining if f.deserialize_error
+        ) + self.dropped_failures.get(_FAILURE_UNDESERIALIZABLE, 0)
         if extra_invalid > 0:
             lines.append(f"  ... and {extra_invalid} more invalid assets")
         if extra_undeser > 0:
@@ -257,7 +372,7 @@ class AssetValidationReport:
                 f"[{orphan.type_name}] {orphan.qualified_name}{loc} "
                 f"via '{orphan.relationship}'"
             )
-        extra_orphans = len(self.orphans) - max_items
+        extra_orphans = self.orphan_count - min(len(self.orphans), max_items)
         if extra_orphans > 0:
             lines.append(f"  ... and {extra_orphans} more orphans")
         return "\n".join(lines)
@@ -654,7 +769,7 @@ def validate_transformed_dir(
                 asset = _deserialize(raw)
             except Exception as exc:  # noqa: BLE001 — any decode failure is a data defect, not a crash
                 report.undeserializable += 1
-                report.failures.append(
+                report.add_failure(
                     AssetValidationFailure(
                         file=file_path,
                         line=line_no,
@@ -681,7 +796,7 @@ def validate_transformed_dir(
                 qualified_name, connection_qn, type_name, refs
             )
             if errors:
-                report.failures.append(
+                report.add_failure(
                     AssetValidationFailure(
                         file=file_path,
                         line=line_no,
@@ -736,7 +851,7 @@ def validate_transformed_dir(
                     qualified_name,
                     rel_name,
                 ) = referenced[target_key]
-                report.orphans.append(
+                report.add_orphan(
                     ReferentialFailure(
                         missing_type_name=target_tn,
                         missing_qualified_name=target_qn,
@@ -809,6 +924,12 @@ class AssetArtifactReport(ArtifactValidationReport):
 
     The shared counts and :attr:`assets` are populated together in
     :func:`validate_assets_as_artifact`, off one walk — they cannot disagree.
+
+    Both are bounded the same way (FND-6146): each keeps a capped sample of
+    failures and counts the rest, so the report's size does not grow with the
+    number of failing records. That matters because the artifact interceptor's
+    model-sourced arm pickles this report from its isolated child back into the
+    worker.
     """
 
     assets: AssetValidationReport = field(default_factory=AssetValidationReport)
@@ -932,15 +1053,43 @@ def validate_assets_as_artifact(
             assets=assets,
         )
 
-    return AssetArtifactReport(
-        total=assets.total,
-        passed=assets.passed,
-        failures=(
-            [_as_record_failure(f) for f in assets.failures]
-            + [_as_reference_failure(o) for o in assets.orphans]
-        ),
-        assets=assets,
+    return _project(assets)
+
+
+def _project(assets: AssetValidationReport) -> AssetArtifactReport:
+    """Build the shared-shape report over an asset report, bounded the same way.
+
+    Samples go through :meth:`ArtifactValidationReport.add_failure` in the order
+    the unbounded projection listed them — record failures, then orphans — so the
+    shared report keeps exactly the first ``_RETAINED_FAILURES`` of that list. What
+    the asset report only counted is carried across by kind, so every shared count
+    equals the asset report's: ``undecodable`` is ``undeserializable``,
+    ``invalid`` the rest of :attr:`AssetValidationReport.failed`, ``missing``
+    :attr:`AssetValidationReport.orphan_count`.
+    """
+    report = AssetArtifactReport(
+        total=assets.total, passed=assets.passed, assets=assets
     )
+    for failure in assets.failures:
+        report.add_failure(_as_record_failure(failure))
+    _carry_dropped(report, "invalid", assets.dropped_failures.get(_FAILURE_INVALID, 0))
+    _carry_dropped(
+        report,
+        "undecodable",
+        assets.dropped_failures.get(_FAILURE_UNDESERIALIZABLE, 0),
+    )
+    for orphan in assets.orphans:
+        report.add_failure(_as_reference_failure(orphan))
+    _carry_dropped(report, "missing", assets.dropped_orphans)
+    return report
+
+
+def _carry_dropped(
+    report: ArtifactValidationReport, kind: ArtifactFailureKind, count: int
+) -> None:
+    """Count ``count`` failures of ``kind`` the asset report did not keep."""
+    if count:
+        report.dropped_failures[kind] = report.dropped_failures.get(kind, 0) + count
 
 
 # ---------------------------------------------------------------------------
@@ -1088,7 +1237,8 @@ def asset_validation_summary_json(
     """Complete per-(kind, type, detail) failure counts for the outcome event.
 
     The matrix is a bounded sample of individual failures; this is the aggregate
-    over **every** failure in the batch, so a fleet query can answer "which asset
+    over **every** failure in the batch — the kept samples plus
+    :attr:`AssetValidationReport.dropped_summary`, the tally of the rest — so a fleet query can answer "which asset
     types fail which checks, how often" without the sample cap. One JSON array, each
     row ``{"kind", "type_name", "detail", "count"}``:
 
@@ -1109,20 +1259,19 @@ def asset_validation_summary_json(
     so both totals survive the cap. Like the matrix, this is not internally guarded; the emitting
     hook's ``try/except`` owns that.
     """
-    counts: collections.Counter[tuple[str, str, str]] = collections.Counter()
-    references: collections.Counter[tuple[str, str, str]] = collections.Counter()
+    counts: collections.Counter[_SummaryKey] = collections.Counter()
+    references: collections.Counter[_SummaryKey] = collections.Counter()
+    # The kept samples, then what was only counted: together, every failure.
     for failure in report.failures:
-        if failure.deserialize_error:
-            reason = failure.decode_reason or "unknown"
-            counts["undeserializable", failure.type_name, f"decode:{reason}"] += 1
-            continue
-        rules = {rule for error in failure.errors for rule in _validation_rules(error)}
-        for rule in rules or (_RULE_OTHER,):
-            counts["invalid", failure.type_name, rule] += 1
+        for key in _failure_summary_key(failure):
+            counts[key] += 1
     for orphan in report.orphans:
-        key = ("orphan", orphan.missing_type_name, orphan.relationship)
+        key = _orphan_summary_key(orphan)
         counts[key] += 1
         references[key] += orphan.reference_count
+    for key, (count, refs) in report.dropped_summary.items():
+        counts[key] += count
+        references[key] += refs
 
     ordered = sorted(counts.items(), key=lambda item: (-item[1], item[0]))
     rows: list[dict[str, object]] = []
@@ -1221,7 +1370,7 @@ def asset_validation_event_fields(
         "assets_total": report.total,
         "assets_passed": report.passed,
         "assets_invalid": report.failed - report.undeserializable,
-        "assets_orphaned": len(report.orphans),
+        "assets_orphaned": report.orphan_count,
         "assets_undeserializable": report.undeserializable,
         ASSET_VALIDATION_MATRIX_KEY: asset_validation_matrix_json(
             report, max_items=max_items
@@ -1272,12 +1421,13 @@ def _bounded_report(text: str, *, max_items: int) -> str:
 class AssetValidationOutcome:
     """What an isolated upload-validation scan sends back to the worker: bounded.
 
-    :class:`AssetArtifactReport` carries every failure twice (the asset list and its
-    shared-shape projection) and is unbounded by contract, so pickling it from the
-    isolated child back into the Temporal worker re-creates the whole batch's
-    findings there — about 250 B per failing record, ~0.9 GiB at a million. A
-    systematic mapper bug is exactly when that happens, and exactly the case the
-    isolation exists for (ADR-0017). This carries only what the upload hook emits:
+    Before FND-6146 :class:`AssetArtifactReport` carried every failure twice (the
+    asset list and its shared-shape projection), so pickling it from the isolated
+    child back into the Temporal worker re-created the whole batch's findings there
+    — about 250 B per failing record, ~0.9 GiB at a million. Both lists are now
+    capped samples, so the report itself is bounded; this outcome is smaller still,
+    because the upload hook needs no per-failure objects at all. It carries only
+    what the hook emits:
     the ``ASSET_VALIDATION_EVENT`` attribute map (counts plus the row-capped matrix
     and the per-type/per-rule summary) and the capped ``format_report()`` text, all
     built in the child by :func:`summarize_asset_validation`. Its size depends on

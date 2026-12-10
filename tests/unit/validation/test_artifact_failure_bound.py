@@ -241,3 +241,149 @@ class TestReportCounts:
         assert report.reason == "why"
         assert report.dropped_failures == {}
         assert report.ok
+
+
+# ---------------------------------------------------------------------------
+# The asset cell (FND-6146): NDJSON x ModelSource, reached through the wrapper
+# ---------------------------------------------------------------------------
+
+_ASSET_CONN = "default/snow/123"
+_ASSET_RECORDS = 3_000
+
+
+def _write_all_failing_assets(base: Path) -> Path:
+    """Write ``_ASSET_RECORDS`` asset lines failing on every axis in turn.
+
+    A third are not JSON (undecodable), a third are Tables with no
+    ``qualifiedName`` (invalid), and a third are valid Tables each under its own
+    un-emitted schema (one orphan per record). The invalid Tables all point at
+    the one un-emitted schema ``S``, which is one orphan more.
+    """
+    from pyatlan_v9.model.assets import Table
+
+    invalid = Table.creator(name="T", schema_qualified_name=f"{_ASSET_CONN}/DB/S")
+    invalid.qualified_name = None
+    invalid_line = invalid.to_nested_bytes()
+    lines = []
+    for i in range(_ASSET_RECORDS):
+        if i % 3 == 0:
+            lines.append(b"{not json")
+        elif i % 3 == 1:
+            lines.append(invalid_line)
+        else:
+            lines.append(
+                Table.creator(
+                    name=f"T{i}", schema_qualified_name=f"{_ASSET_CONN}/DB/S{i}"
+                ).to_nested_bytes()
+            )
+    out = base / "transformed" / "Table"
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "entities.json").write_bytes(b"\n".join(lines) + b"\n")
+    return base / "transformed"
+
+
+def _ndjson_cell(tmp_path: Path) -> tuple[ArtifactValidationReport, int]:
+    artifact = _write_all_failing(tmp_path / "out.json")
+    undecodable = _RECORDS // _UNDECODABLE_EVERY
+    report = NdjsonValidator().validate(artifact, _NDJSON_DECLARATION)
+    return report, undecodable + 2 * (_RECORDS - undecodable)
+
+
+def _asset_cell(tmp_path: Path) -> tuple[ArtifactValidationReport, int]:
+    from pyatlan_v9.model.assets import Asset
+
+    from application_sdk.validation import ModelSource, validate_artifact
+
+    target = _write_all_failing_assets(tmp_path)
+    report = validate_artifact(target, ModelSource(model=Asset))
+    return report, _ASSET_RECORDS + 1
+
+
+@pytest.mark.parametrize("cell", [_ndjson_cell, _asset_cell], ids=["ndjson", "asset"])
+def test_every_cell_keeps_a_bounded_sample_and_counts_every_failure(
+    tmp_path: Path, cell
+) -> None:
+    from application_sdk.constants import ARTIFACT_VALIDATION_MAX_ITEMS_PER_AXIS
+
+    report, expected = cell(tmp_path)
+
+    assert len(report.failures) <= ARTIFACT_VALIDATION_MAX_ITEMS_PER_AXIS
+    assert report.failure_count == expected
+    assert report.outcome == OUTCOME_FLAGGED
+
+
+class TestAssetCellAllFailing:
+    @staticmethod
+    def _scan(target: Path):
+        from pyatlan_v9.model.assets import Asset
+
+        from application_sdk.validation import ModelSource, validate_artifact
+
+        return validate_artifact(target, ModelSource(model=Asset))
+
+    def test_both_vocabularies_are_capped_and_every_count_is_unchanged(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        from application_sdk.validation.assets import (
+            AssetArtifactReport,
+            asset_validation_event_fields,
+        )
+
+        target = _write_all_failing_assets(tmp_path)
+        third = _ASSET_RECORDS // 3
+
+        report = self._scan(target)
+
+        assert isinstance(report, AssetArtifactReport)
+        assets = report.assets
+        assert len(report.failures) == _CAP
+        assert len(assets.failures) == _CAP
+        assert len(assets.orphans) == _CAP
+        assert report.failure_counts == {
+            "undecodable": third,
+            "invalid": third,
+            "missing": third + 1,
+        }
+        assert assets.failed == 2 * third
+        assert assets.undeserializable == third
+        assert assets.orphan_count == third + 1
+        assert report.undecodable == assets.undeserializable
+
+        with monkeypatch.context() as m:
+            _uncapped(m)
+            full = self._scan(target)
+        assert len(full.failures) == full.failure_count == report.failure_count
+        assert len(full.assets.failures) == full.assets.failed == assets.failed
+        assert len(full.assets.orphans) == assets.orphan_count
+
+        # What a reader sees is the same as when every failure was kept: both
+        # rendered reports, the shared matrix, and the shipped asset event —
+        # including its complete per-rule summary.
+        assert report.format_report() == full.format_report()
+        assert assets.format_report() == full.assets.format_report()
+        assert artifact_validation_matrix_json(
+            report
+        ) == artifact_validation_matrix_json(full)
+        assert asset_validation_event_fields(
+            assets, app_name="app"
+        ) == asset_validation_event_fields(full.assets, app_name="app")
+        assert report.failures == full.failures[:_CAP]
+        assert assets.failures == full.assets.failures[:_CAP]
+        assert assets.orphans == full.assets.orphans[:_CAP]
+
+    def test_the_pickled_report_does_not_grow_with_failing_records(
+        self, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import pickle
+
+        target = _write_all_failing_assets(tmp_path)
+        bounded = len(pickle.dumps(self._scan(target)))
+        with monkeypatch.context() as m:
+            _uncapped(m)
+            unbounded = len(pickle.dumps(self._scan(target)))
+
+        # This report is what the interceptor's model arm pickles back from its
+        # isolated child into the worker. Measured: ~20 KB capped against ~1 MB
+        # with every failure kept.
+        assert bounded < 64 * 1024, bounded
+        assert bounded * 20 < unbounded, (bounded, unbounded)

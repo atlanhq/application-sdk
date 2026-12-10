@@ -16,6 +16,7 @@ import orjson
 import pytest
 from pyatlan_v9.model.assets import Column, Database, Schema, Table, View
 
+from application_sdk.constants import ASSET_VALIDATION_MAX_ITEMS_PER_AXIS
 from application_sdk.validation import (
     AssetValidationReport,
     ReferentialFailure,
@@ -972,3 +973,106 @@ class TestSameConnectionReferences:
 
         report = validate_transformed_dir(tmp_path / "transformed")
         assert [o.missing_qualified_name for o in report.orphans] == [missing]
+
+
+class TestBoundedReport:
+    """FND-6146: the asset report keeps a capped sample and counts the rest."""
+
+    _CAP = assets_module._retained_failures()
+
+    @staticmethod
+    def _invalid(i: int = 0) -> assets_module.AssetValidationFailure:
+        return assets_module.AssetValidationFailure(
+            file="f.json",
+            line=i,
+            type_name="Table",
+            qualified_name=f"qn/{i}",
+            errors=["qualified_name is required"],
+        )
+
+    @staticmethod
+    def _undecodable(i: int = 0) -> assets_module.AssetValidationFailure:
+        return assets_module.AssetValidationFailure(
+            file="f.json",
+            line=i,
+            type_name="Table",
+            qualified_name="",
+            errors=["could not deserialize"],
+            deserialize_error=True,
+            decode_reason="malformed_json",
+        )
+
+    @staticmethod
+    def _orphan(i: int = 0) -> ReferentialFailure:
+        return ReferentialFailure(
+            missing_type_name="Schema",
+            missing_qualified_name=f"s/{i}",
+            reference_count=2,
+            file="f.json",
+            line=i,
+            type_name="Table",
+            qualified_name=f"t/{i}",
+            relationship="atlan_schema",
+        )
+
+    def test_add_failure_and_add_orphan_keep_the_cap_and_count_the_rest(
+        self,
+    ) -> None:
+        report = AssetValidationReport(total=100)
+        for i in range(self._CAP + 3):
+            report.add_failure(self._invalid(i))
+        report.add_failure(self._undecodable())
+        report.undeserializable += 1
+        for i in range(self._CAP + 4):
+            report.add_orphan(self._orphan(i))
+
+        assert len(report.failures) == self._CAP
+        assert len(report.orphans) == self._CAP
+        assert report.dropped_failures == {"invalid": 3, "undeserializable": 1}
+        assert report.dropped_orphans == 4
+        assert report.failed == self._CAP + 4
+        assert report.orphan_count == self._CAP + 4
+        assert not report.ok
+
+        text = report.format_report()
+        assert (
+            f"{self._CAP + 3} invalid, {self._CAP + 4} orphaned, 1 undeserializable"
+            in text
+        )
+        assert "  ... and 3 more invalid assets" in text
+        assert "  ... and 1 more undeserializable records" in text
+        assert text.endswith("  ... and 4 more orphans")
+
+    def test_the_summary_counts_dropped_failures_and_references(self) -> None:
+        report = AssetValidationReport()
+        for i in range(self._CAP + 3):
+            report.add_failure(self._invalid(i))
+        report.add_failure(self._undecodable())
+        for i in range(self._CAP + 4):
+            report.add_orphan(self._orphan(i))
+
+        rows = {
+            (r["kind"], r["detail"]): r
+            for r in orjson.loads(assets_module.asset_validation_summary_json(report))
+        }
+        assert rows["invalid", "required:qualified_name"]["count"] == self._CAP + 3
+        assert rows["undeserializable", "decode:malformed_json"]["count"] == 1
+        orphan = rows["orphan", "atlan_schema"]
+        assert orphan["count"] == self._CAP + 4
+        assert orphan["references"] == 2 * (self._CAP + 4)
+
+    def test_a_report_built_from_lists_counts_every_entry(self) -> None:
+        report = AssetValidationReport(
+            failures=[self._invalid(i) for i in range(self._CAP + 5)],
+            orphans=[self._orphan(i) for i in range(self._CAP + 6)],
+        )
+        assert report.failed == self._CAP + 5
+        assert report.orphan_count == self._CAP + 6
+        assert report.format_report().endswith(
+            f"  ... and {self._CAP + 6 - ASSET_VALIDATION_MAX_ITEMS_PER_AXIS} more orphans"
+        )
+
+    def test_only_dropped_entries_still_fail_the_report(self) -> None:
+        assert not AssetValidationReport(dropped_failures={"invalid": 1}).ok
+        assert not AssetValidationReport(dropped_orphans=1).ok
+        assert AssetValidationReport().ok
