@@ -644,6 +644,47 @@ credentialSharedExtraNestedValue: Boolean?
 /// `credentialSharedExtraFields`, since the form could never satisfy it.
 credentialSharedExtraRules: Listing<UIRule> = new Listing {}
 
+/// Render the shared `extra` group just before this `credentialCommonFields`
+/// entry, instead of after the auth-type panes. Default `null`: the group
+/// renders last in `config.properties`, as it always has.
+///
+/// The frontend lays the credential form out in `config.properties` order. Use
+/// it when a common field depends on a field inside the group, for example a
+/// host that a network-mode select in `extra` reveals: the select then renders
+/// above the field it reveals. Only the position of `extra` in
+/// `config.properties` changes; the group's content, the other properties, the
+/// submitted credential body and the e2e credential models are the same.
+///
+/// Refused when no shared `extra` group renders (`credentialSharedExtraFields`
+/// is empty, or `credentialUrlGroup` is set), and when the name is not a
+/// `credentialCommonFields` entry.
+credentialSharedExtraBefore: String?
+
+/// Conditional-required rules for the whole credential form, appended to
+/// `config.anyOf` after the auth-type branches.
+///
+/// Each [UIRule] renders as `{"properties": {<property>: {"const": <value>}},
+/// "required": [...]}`, the shape of the auth-type branches. A `whenInputs` key
+/// names a top-level property, or a shared extra field as `extra.<name>`; a
+/// `required` entry names a top-level property. Use it when a top-level field
+/// is required only in some mode chosen elsewhere in the form, for example a
+/// host required only when a network-mode select in the shared `extra` group
+/// is set to a private endpoint. Set `required = false` on that field (it must
+/// not be required in every mode); the rule adds the requirement in its mode.
+///
+/// The frontend also uses `config.anyOf` for visibility: a property named in a
+/// rule's `required` is hidden unless that rule (or another naming it) matches.
+///
+/// Default empty: `config.anyOf` holds only the auth-type branches, as before.
+/// Only `config.anyOf` changes: the properties, `extra.anyOf`
+/// (`credentialSharedExtraRules`), the credential body and the e2e credential
+/// models are the same.
+///
+/// Refused with `credentialUrlGroup`, whose form renders no `config.anyOf`, and
+/// when a rule names a property the form does not render, since the form could
+/// never satisfy it.
+credentialRules: Listing<UIRule> = new Listing {}
+
 /// Emit the hidden `name` / `connector` / `connectorType` properties in the
 /// primary credential config. Default `true`.
 ///
@@ -1488,6 +1529,33 @@ open class FieldSpec {
   /// Display only: the submitted value does not include it, so the app adds
   /// the prefix itself. Changes only this field's `ui`.
   addonBefore: String?
+
+  /// `ui.disabled`, rendered after `addonBefore`. Default `null` omits it.
+  ///
+  /// `true` shows the field but makes it read-only, e.g. a port that is fixed
+  /// once a mode is chosen. Display only: the field's `default` is still
+  /// submitted. Changes only this field's `ui`.
+  uiDisabled: Boolean?
+
+  /// Render the field as a conditional property: `type` becomes
+  /// `"conditional"` and `conditions` is written before `ui`. Default `null`:
+  /// a plain typed property, as before.
+  ///
+  /// Each [Widgets.Condition] overrides the field while its `property` has its
+  /// `value`, typically with `overrideRequired` and an `overrideUi` that shows
+  /// it. Use it for a field revealed by another field's value, e.g. a host
+  /// shown only in private-network mode: set `isHidden = true` for the base
+  /// `ui`, `required = false` with `includeRequiredWhenFalse = true` for an
+  /// explicit `"required": false`, and add the requirement in the condition
+  /// and, for the form's validation, in `credentialRules`.
+  ///
+  /// Unlike [ConditionalFieldSpec], the field keeps its typed base `ui`, its
+  /// `default` and its line in the generated e2e credential model (same type
+  /// and default as without `conditions`). Only this property in the
+  /// credential config changes.
+  ///
+  /// An empty listing is refused: the field would never be revealed.
+  conditions: Listing<Widgets.Condition>(!isEmpty)?
 }
 
 /// A credential field whose visibility/label/placeholder is driven by a compound boolean filter.
@@ -1636,6 +1704,14 @@ class CredentialConfig {
   /// `extra.anyOf`. Default empty omits the key. Mirrors
   /// `credentialSharedExtraRules`.
   sharedExtraRules: Listing<Widgets.UIRule> = new Listing {}
+
+  /// Render the shared `extra` group just before this `commonFields` entry.
+  /// Default `null`: last. Mirrors `credentialSharedExtraBefore`.
+  sharedExtraBefore: String?
+
+  /// Conditional-required rules appended to `config.anyOf` after the auth-type
+  /// branches. Default empty. Mirrors `credentialRules`.
+  rules: Listing<Widgets.UIRule> = new Listing {}
 
   /// Label of the auth-type radio.
   authTitle: String = "Authentication"
@@ -3398,7 +3474,8 @@ local function checkDefaultInE2eModel(f: FieldSpec): Any =
 local function renderField(f: FieldSpec): Mapping<String, Any> =
   let (_e2eDefaultCheck = checkDefaultInE2eModel(f))
   new Mapping {
-  ["type"] = if (f.fieldType == "number") "number"
+  ["type"] = if (f.conditions != null) "conditional"
+    else if (f.fieldType == "number") "number"
     else if (f.fieldType == "checkbox") "boolean"
     else if (f.fieldType == "inputRepeater") "object"
     else "string"
@@ -3421,6 +3498,8 @@ local function renderField(f: FieldSpec): Mapping<String, Any> =
       else if (f.fieldType == "checkbox") f.defaultValue == "true"
       else f.defaultValue
   }
+
+  when (f.conditions != null) { ["conditions"] = f.conditions }
 
   ["ui"] = new Mapping {
     when (f.includeUiWidget) {
@@ -3452,6 +3531,7 @@ local function renderField(f: FieldSpec): Mapping<String, Any> =
       when ((f.fieldType == "fileUpload" || f.fieldType == "credentialFileInput") && f.removeBeforeUpload) { ["removeBeforeUpload"] = true }
     }
     when (f.addonBefore != null) { ["addonBefore"] = f.addonBefore }
+    when (f.uiDisabled != null) { ["disabled"] = f.uiDisabled }
     when (f.validationRules != null) {
       ["rules"] = f.validationRules
     }
@@ -4061,6 +4141,8 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
   sharedExtraHeader = credentialSharedExtraHeader
   sharedExtraNestedValue = credentialSharedExtraNestedValue
   sharedExtraRules = credentialSharedExtraRules
+  sharedExtraBefore = credentialSharedExtraBefore
+  rules = credentialRules
   identityProperties = credentialIdentityProperties
   authTitle = credentialAuthTitle
   authDefault = credentialAuthDefault
@@ -4089,6 +4171,7 @@ local function renderCredentialConfigWith(
   beforeConfig: Mapping<String, Any>
 ): Mapping<String, Any> =
   let (_sharedExtraCheck = checkSharedExtraGroup(c, urlGroup))
+  let (_layoutCheck = checkCredentialLayout(c, urlGroup))
   let (_aliasCheck = checkAuthTypeAliases(c))
   // Same rule as `credentialAuthHidden` (a one-option radio adds nothing),
   // unless the config forces it.
@@ -4130,6 +4213,8 @@ local function renderCredentialConfigWith(
       }
       when (urlGroup == null) {
         for (f in c.commonFields) {
+          // `checkCredentialLayout` refuses a `sharedExtraBefore` with no group.
+          when (c.sharedExtraBefore == f.name) { ["extra"] = renderSharedExtraGroup(c) }
           [f.name] = renderAnyField(f)
         }
       }
@@ -4167,25 +4252,8 @@ local function renderCredentialConfigWith(
           [k] = renderAuthOption(opt)
         }
       }
-      when (!c.sharedExtraFields.isEmpty && urlGroup == null) {
-        ["extra"] = new Mapping {
-          ["type"] = "object"
-          ["ui"] = new Mapping {
-            ["widget"] = "nested"
-            ["label"] = c.sharedExtraLabel
-            when (c.sharedExtraHeader != null) { ["header"] = c.sharedExtraHeader }
-            ["hidden"] = false
-            when (c.sharedExtraNestedValue != null) { ["nestedValue"] = c.sharedExtraNestedValue }
-          }
-          ["properties"] = new Mapping {
-            for (f in c.sharedExtraFields) {
-              [f.name] = renderAnyField(f)
-            }
-          }
-          when (!c.sharedExtraRules.isEmpty) {
-            ["anyOf"] = c.sharedExtraRules.toList()
-          }
-        }
+      when (!c.sharedExtraFields.isEmpty && urlGroup == null && c.sharedExtraBefore == null) {
+        ["extra"] = renderSharedExtraGroup(c)
       }
     }
     when (urlGroup == null) {
@@ -4218,6 +4286,10 @@ local function renderCredentialConfigWith(
             }
           }
         }
+        // Form-wide rules; `checkCredentialLayout` refuses unknown names.
+        for (r in c.rules) {
+          r
+        }
       }
     }
   }
@@ -4227,6 +4299,62 @@ local function renderCredentialConfigWith(
     [k] = v
   }
 }
+
+/// The shared `extra` group of a credential config (`credentialSharedExtra*` on
+/// the primary). Rendered after the auth-type panes, or just before
+/// `sharedExtraBefore`.
+local function renderSharedExtraGroup(c: CredentialConfig): Mapping<String, Any> = new Mapping {
+  ["type"] = "object"
+  ["ui"] = new Mapping {
+    ["widget"] = "nested"
+    ["label"] = c.sharedExtraLabel
+    when (c.sharedExtraHeader != null) { ["header"] = c.sharedExtraHeader }
+    ["hidden"] = false
+    when (c.sharedExtraNestedValue != null) { ["nestedValue"] = c.sharedExtraNestedValue }
+  }
+  ["properties"] = new Mapping {
+    for (f in c.sharedExtraFields) {
+      [f.name] = renderAnyField(f)
+    }
+  }
+  when (!c.sharedExtraRules.isEmpty) {
+    ["anyOf"] = c.sharedExtraRules.toList()
+  }
+}
+
+/// Refuse a `sharedExtraBefore` the renderer would drop or can't place, and
+/// form-wide `rules` the form can't render or satisfy
+/// (`credentialSharedExtraBefore` / `credentialRules` on the primary).
+local function checkCredentialLayout(c: CredentialConfig, urlGroup: AdvancedJDBCUrlGroup?): Any =
+  let (commonNames = c.commonFields.toList().map((f) -> f.name))
+  let (extraNames = c.sharedExtraFields.toList().map((f) -> f.name))
+  let (topNames = (if (c.identityProperties) List("name", "connector", "connectorType") else List())
+    + commonNames + List("auth-type") + c.authOptions.keys.toList()
+    + (if (extraNames.isEmpty) List() else List("extra")))
+  let (whenNames = topNames + extraNames.map((n) -> "extra.\(n)"))
+  let (unknownWhen = c.rules.toList().flatMap((r) -> r.whenInputs.keys.toList())
+    .filter((n) -> !whenNames.contains(n)).distinct)
+  let (unknownRequired = c.rules.toList().flatMap((r) -> r.required.toList())
+    .filter((n) -> !topNames.contains(n)).distinct)
+  if (c.sharedExtraBefore != null && (c.sharedExtraFields.isEmpty || urlGroup != null))
+    throw("Credential config `\(c.name)` sets sharedExtraBefore (credentialSharedExtraBefore on the primary "
+      + "config), but renders no shared `extra` group: it has no shared extra fields, or it uses "
+      + "credentialUrlGroup. The position would be dropped. Remove it.")
+  else if (c.sharedExtraBefore != null && !commonNames.contains(c.sharedExtraBefore))
+    throw("Credential config `\(c.name)` sets sharedExtraBefore = \"\(c.sharedExtraBefore)\", which is not a "
+      + "common field (\(commonNames.join(", "))). Name the common field the `extra` group must render before.")
+  else if (!c.rules.isEmpty && urlGroup != null)
+    throw("Credential config `\(c.name)` sets rules (credentialRules on the primary config) with "
+      + "credentialUrlGroup, whose form renders no `config.anyOf`. The rules would be dropped. Remove them.")
+  else if (!unknownWhen.isEmpty)
+    throw("Credential config `\(c.name)` has a form-wide rule whose whenInputs names \(unknownWhen.join(", ")), "
+      + "which the form does not render. Name a top-level property (\(topNames.join(", "))) or a shared "
+      + "extra field as `extra.<name>`.")
+  else if (!unknownRequired.isEmpty)
+    throw("Credential config `\(c.name)` has a form-wide rule that requires \(unknownRequired.join(", ")), "
+      + "which is not a top-level property of the form (\(topNames.join(", "))). The form could never "
+      + "satisfy it.")
+  else null
 
 /// Refuse `authTypeAliases` entries that would duplicate an option's own
 /// `anyOf` branch or require a pane the form doesn't render.

@@ -920,6 +920,8 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `credentialSharedExtraNestedValue` | Boolean? | null | `extra.ui.nestedValue`, after `hidden`; null omits it. |
 | `credentialSharedExtraRules` | Listing<UIRule> | `[]` | Conditional-required rules rendered as `extra.anyOf`; each names only shared extra fields. |
 | `credentialIdentityProperties` | Boolean | `true` | `false` omits the hidden `name` / `connector` / `connectorType` properties of the primary config. |
+| `credentialSharedExtraBefore` | String? | null | Render the shared `extra` group just before this common field; null renders it last. See [Revealed fields and form-wide rules](#revealed-fields-and-form-wide-rules). |
+| `credentialRules` | Listing<UIRule> | `[]` | Form-wide conditional-required rules appended to `config.anyOf` after the auth-type branches. |
 | `credentialAuthOptions` | Mapping<String, AuthOption>? | null | Auth type options. |
 | `credentialAuthTitle` | String | `"Authentication"` | Auth radio label. |
 | `credentialAuthDefault` | String? | null | Default auth type (defaults to first key). |
@@ -1882,6 +1884,8 @@ class FieldSpec {
   byocDisabled: Boolean?                 // Emit BYOCdisabled for frontend credential UIs
   byocDisabledAtRoot: Boolean?           // Emit BYOCdisabled at the property root, after ui (legacy shape)
   addonBefore: String?                   // Fixed text before the input (ui.addonBefore), e.g. "https://"
+  uiDisabled: Boolean?                   // ui.disabled (after addonBefore): shown read-only
+  conditions: Listing<Condition>?        // Render as "type": "conditional" with these conditions
   includeUiWidget: Boolean = true
   includeUiLabel: Boolean = true
   includeUiHidden: Boolean = true
@@ -2124,6 +2128,83 @@ With `false`, `credentialConnectorDefault` and a non-default
 them.
 
 Example: `examples/credential-extra-group/`.
+
+#### Revealed fields and form-wide rules
+
+Legacy private-endpoint forms show a host only when another field picks a
+private endpoint. Four knobs express that shape; each default reproduces
+today's output.
+
+| Knob (`CredentialConfig` mirror) | Default | Renders |
+|---|---|---|
+| `FieldSpec.conditions` | `null` | `"type": "conditional"` and `conditions` (before `ui`) on that field |
+| `FieldSpec.uiDisabled` | `null` | `ui.disabled`, after `addonBefore`; `null` omits it |
+| `credentialRules` (`rules`) | `[]` | extra `config.anyOf` entries after the auth-type branches (and `authTypeAliases`) |
+| `credentialSharedExtraBefore` (`sharedExtraBefore`) | `null` | the shared `extra` group just before the named common field, instead of last |
+
+```pkl
+credentialCommonFields {
+  new FieldSpec {
+    name = "host"
+    defaultValue = "https://api.example.com"
+    required = false
+    includeRequiredWhenFalse = true   // explicit "required": false
+    isHidden = true                   // hidden until revealed
+    conditions {
+      new Condition {
+        property = "extra.network_mode"
+        value = "private"
+        overrideRequired = true
+        overrideUi = new Mapping { ["widget"] = ""; ["label"] = "Host"; ["hidden"] = false }
+      }
+    }
+  }
+}
+credentialSharedExtraFields {
+  new FieldSpec { name = "network_mode"; fieldType = "select"; options { "public"; "private" } }
+}
+credentialSharedExtraBefore = "host"   // the select renders above the host
+credentialRules {
+  new UIRule { whenInputs { ["extra.network_mode"] = "private" }; required { "host" } }
+}
+```
+
+`FieldSpec.conditions` differs from `ConditionalFieldSpec`: the field keeps its
+typed base `ui` (widget, label, placeholder, grid, rules), its typed `default`
+(a `number` field stays numeric) and its line in the generated
+`_e2e_credential.py` model, with the same type and default as without
+`conditions`. A `ConditionalFieldSpec` renders no base `ui` and becomes
+`str | None` in the e2e model. Each `Condition` renders as `{"property",
+"value", "required", "ui"}` with the overrides you set.
+
+Each `credentialRules` entry renders as `{"properties": {<property>:
+{"const": <value>}}, "required": [...]}`, the shape of the auth-type branches.
+The frontend reads `config.anyOf` for visibility too: it hides every property a
+rule names in `required`, and shows it again while all of that rule's
+`properties` match the form. A property named only in a rule is therefore
+hidden outside that rule's mode, as an auth pane is outside its auth type.
+The frontend lays the form out in `config.properties` order, so
+`credentialSharedExtraBefore` puts a select that reveals a field above it.
+
+What doesn't change: every other property, `extra.anyOf`
+(`credentialSharedExtraRules`), `_input.py` and the e2e credential models.
+
+Refused at generation:
+* `conditions {}` (empty): the field would never be revealed.
+* `credentialSharedExtraBefore` when no shared `extra` group renders (no
+  shared extra fields, or `credentialUrlGroup`), or naming something other than
+  a `credentialCommonFields` entry.
+* `credentialRules` with `credentialUrlGroup`, whose form renders no
+  `config.anyOf`.
+* A rule whose `whenInputs` key is not a top-level property or
+  `extra.<shared extra field>`, or whose `required` entry is not a top-level
+  property. The form could never satisfy it.
+
+Before these knobs, such a form was patched after generation. A
+`NamedProperty` could render the conditional host, but it drops the field from
+the e2e credential model.
+
+Example: `examples/credential-reveal-field/`.
 
 ### NamedWidget — UIElement in credential forms
 

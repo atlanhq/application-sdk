@@ -1,0 +1,142 @@
+/// Credential-reveal-field example: a host and port that a network-mode select
+/// in the shared `extra` group reveals, the way legacy private-endpoint forms
+/// are shaped.
+///
+/// - `FieldSpec.conditions` renders `host` and `port` as conditional
+///   properties: hidden by default, shown when `extra.network_mode` is
+///   `private`. They keep their typed base `ui`, `default` and e2e model lines.
+/// - `FieldSpec.uiDisabled` shows `port` read-only.
+/// - `credentialRules` adds a form-wide `config.anyOf` rule that requires
+///   `host` only in private mode, after the auth-type branches.
+/// - `credentialSharedExtraBefore = "host"` renders the `extra` group (with the
+///   select) above the field it reveals, instead of after the auth panes.
+///
+/// Only `app/generated/atlan-connectors-credential-reveal-field.json` reflects
+/// these knobs; `_input.py` and the e2e credential models are what the same
+/// fields render without them.
+amends "../../src/App.pkl"
+
+import "../../src/Connectors.pkl"
+
+name = "credential-reveal-field"
+displayName = "Credential Reveal Field Example"
+icon = "https://assets.atlan.com/assets/fullscreen-exit.svg"
+connector = Connectors.API
+
+credentialCommonFields {
+  new FieldSpec {
+    name = "host"
+    displayName = "Host"
+    placeholder = "https://private.example.com"
+    defaultValue = "https://api.example.com"
+    helpText = "Private endpoint host"
+    // Not required in public mode: the condition and the form-wide rule
+    // require it in private mode only.
+    required = false
+    includeRequiredWhenFalse = true
+    isHidden = true
+    width = 6
+    conditions {
+      new Condition {
+        property = "extra.network_mode"
+        value = "private"
+        overrideRequired = true
+        overrideUi = new Mapping {
+          ["widget"] = ""
+          ["label"] = "Host"
+          ["hidden"] = false
+          ["help"] = "Private endpoint host"
+          ["placeholder"] = "https://private.example.com"
+          ["grid"] = 6
+          ["rules"] = new Listing {
+            new Mapping {
+              ["required"] = true
+              ["message"] = "Please enter a valid private endpoint host"
+              ["trigger"] = "blur"
+            }
+          }
+        }
+      }
+    }
+  }
+  new FieldSpec {
+    name = "port"
+    displayName = "Port"
+    placeholder = "443"
+    defaultValue = "443"
+    fieldType = "number"
+    required = false
+    includeRequiredWhenFalse = true
+    isHidden = true
+    uiDisabled = true
+    width = 2
+    conditions {
+      new Condition {
+        property = "extra.network_mode"
+        value = "private"
+        overrideRequired = false
+        overrideUi = new Mapping {
+          ["widget"] = ""
+          ["label"] = "Port"
+          ["hidden"] = false
+          ["disabled"] = true
+          ["placeholder"] = "443"
+          ["grid"] = 2
+        }
+      }
+    }
+  }
+}
+
+credentialSharedExtraFields {
+  new FieldSpec {
+    name = "network_mode"
+    displayName = "Network"
+    fieldType = "select"
+    options { "public"; "private" }
+    optionLabels { ["public"] = "Public endpoint"; ["private"] = "Private endpoint" }
+    defaultValue = "public"
+    required = true
+  }
+}
+
+// The select renders above the host it reveals.
+credentialSharedExtraBefore = "host"
+
+// Host is required only in private mode.
+credentialRules {
+  new UIRule {
+    whenInputs { ["extra.network_mode"] = "private" }
+    required { "host" }
+  }
+}
+
+credentialAuthOptions {
+  ["basic"] = new AuthOption {
+    label = "Basic"
+    fields {
+      new FieldSpec { name = "username"; displayName = "Username"; required = true }
+      new FieldSpec { name = "password"; displayName = "Password"; sensitive = true; required = true }
+    }
+  }
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Credentials"] {
+      inputs {
+        ["credential-guid"] = new CredentialInput {
+          title = "Credential"
+          credType = "atlan-connectors-credential-reveal-field"
+        }
+      }
+    }
+    ["Configuration"] {
+      inputs {
+        ["connection"] = new ConnectionCreator {
+          placeholderText = "Connection Name"
+        }
+      }
+    }
+  }
+}
