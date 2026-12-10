@@ -289,7 +289,7 @@ Retrieve a named configuration object from the state store.
 
 - `404` — no config is stored under this id and type.
 - `503 {"detail": "No object store configured"}` — no store.
-- `503` — the store could not answer. On the consolidated API host the detail names the failure: `"Object store gateway is not ready; retry shortly"` (the gateway's transient `404 "no Route matched"`, after the same retries the worker makes), `"Object store gateway could not verify the request; retry shortly"`, `"Object store container does not exist"`, or `"Object store unavailable"` for anything else, including a missing bucket.
+- `503` — the store could not answer. The detail names the failure, on the worker and the consolidated API host alike: `"Object store gateway is not ready; retry shortly"` (the gateway's transient `404 "no Route matched"`, after the store's retries), `"Object store gateway could not verify the request; retry shortly"`, `"Object store container does not exist"`, or `"Object store unavailable"` for anything else, including a missing bucket.
 
 ### `POST /workflows/v1/config/{config_id}`
 
@@ -297,12 +297,13 @@ Store a named configuration object.
 
 **Query params:** `type` (string, default `"workflows"`) — namespace key. Using `type=workflows` is deprecated; pass a specific config type instead.
 
-**Request body:** Any JSON object.
+**Request body:** A JSON object.
 
 **Error responses:**
 
+- `422` — the body is not valid JSON, or is not a JSON object (an array or a scalar). Nothing is stored. The body is the same `{"success": false, "message": "Invalid request: body", "detail": [...]}` every other body-reading route answers.
 - `503 {"detail": "No object store configured"}` — no store.
-- `503` — on the consolidated API host, a failed write, with the same details as the `GET`.
+- `503` — a failed write, with the same details as the `GET`, on the worker and the consolidated API host alike.
 
 ---
 
@@ -385,7 +386,7 @@ Upload a file to be used as workflow input (e.g. CSV for file-based connectors).
 
 - `400` — `prefix` is unsafe, or (on the worker) starts with an SDK-owned root.
 - `503 {"detail": "Storage not configured"}`
-- `503` — on the consolidated API host, a failed upload, with the same details as `GET /workflows/v1/config/{config_id}`.
+- `503` — a failed upload, with the same details as `GET /workflows/v1/config/{config_id}`, on the worker and the consolidated API host alike.
 
 The stored object gets a `{key}.sha256` integrity sidecar beside it, on the worker and on the host alike, unless `ATLAN_STORAGE_WRITE_SIDECARS=false`.
 
