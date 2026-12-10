@@ -4,9 +4,15 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
+import pytest
+
 from application_sdk.errors.leaves import AuthError
-from application_sdk.handler.base import DefaultHandler
+from application_sdk.handler.base import DefaultHandler, Handler
 from application_sdk.handler.contracts import (
+    AuthInput,
+    AuthOutput,
+    MetadataInput,
+    MetadataOutput,
     PreflightCheck,
     PreflightInput,
     PreflightOutput,
@@ -871,3 +877,60 @@ class TestPreflightEndpoint:
         assert body["data"]["loginCheck"]["failureMessage"] == "Credentials are invalid"
         assert body["preflight"]["checks"][0]["message"] == "Credentials are invalid"
         assert "suggested_action" not in body["preflight"]["checks"][0]
+
+
+class _RaisesEverywhere(Handler):
+    """Raises the same leaf, or the same crash, from all three credential ops."""
+
+    def __init__(self, exc: Exception) -> None:
+        self._exc = exc
+
+    async def test_auth(self, input: AuthInput) -> AuthOutput:
+        raise self._exc
+
+    async def preflight_check(self, input: PreflightInput) -> PreflightOutput:
+        raise self._exc
+
+    async def fetch_metadata(self, input: MetadataInput) -> MetadataOutput:
+        raise self._exc
+
+
+_CREDENTIAL_ROUTES = ("auth", "check", "metadata")
+# The envelope every route answers a raise with; /check adds its verdict.
+_FAILURE_KEYS = {"success", "message", "data", "detail", "error"}
+
+
+@pytest.mark.parametrize(
+    ("exc", "status", "code"),
+    [
+        (AuthError(message="bad password"), 401, "AUTH"),
+        (RuntimeError("boom at db.internal:5432"), 500, "INTERNAL"),
+    ],
+    ids=["typed-leaf", "untyped-crash"],
+)
+def test_a_raise_answers_the_same_typed_envelope_on_every_credential_route(
+    exc: Exception, status: int, code: str
+) -> None:
+    """FND-6132: one raise, one answer shape, whichever route it came from.
+
+    ``/auth`` and ``/metadata`` used to answer a raise with a bare
+    ``{"detail"}``; only ``/check`` carried the typed ``error``.
+    """
+    client = _make_client(handler=_RaisesEverywhere(exc))
+    bodies = {}
+    for route in _CREDENTIAL_ROUTES:
+        resp = client.post(f"/workflows/v1/{route}", json={"credentials": []})
+        assert resp.status_code == status, (route, resp.text)
+        bodies[route] = resp.json()
+
+    for route, body in bodies.items():
+        extra = {"preflight"} if route == "check" else set()
+        assert set(body) == _FAILURE_KEYS | extra, route
+        assert body["success"] is False, route
+        assert body["error"]["code"] == code, route
+        assert "cause_repr" not in body["error"], route
+    # The untyped crash's text reaches no route's body.
+    assert all("db.internal" not in str(b) for b in bodies.values())
+    assert {r: bodies[r]["error"]["code"] for r in bodies} == dict.fromkeys(
+        _CREDENTIAL_ROUTES, code
+    )
