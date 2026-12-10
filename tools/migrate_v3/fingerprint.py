@@ -14,6 +14,7 @@ Usage::
 
 from __future__ import annotations
 
+import ast
 import io
 import re
 import tokenize
@@ -23,6 +24,7 @@ from pathlib import Path
 from application_sdk.observability import get_logger
 from tools.migrate_v3 import iter_py_files
 from tools.migrate_v3.check_migration import _is_test_path
+from tools.migrate_v3.contract_mapping import V2_CLASS_TO_CONNECTOR_TYPE
 
 logger = get_logger(__name__)
 
@@ -96,7 +98,9 @@ def _strip_comments_and_strings(text: str) -> tuple[str, bool]:
 
 # Priority 1 — must test before sql_metadata patterns because incremental
 # connectors ALSO inherit from SQL metadata classes.
-_RE_INCREMENTAL = re.compile(r"\bIncrementalSQLMetadataExtractionWorkflow\b")
+_RE_INCREMENTAL = re.compile(
+    r"\bIncrementalSQLMetadataExtraction(?:Workflow|Activities)\b"
+)
 
 # Priority 2
 _RE_SQL_METADATA_V2 = re.compile(
@@ -190,6 +194,98 @@ class FingerprintResult:
     confidence: float  # 0.0–1.0
     evidence: list[str] = field(default_factory=list)
     already_migrated: bool = False
+    # Every v2 connector type seen anywhere in the tree, in priority order.
+    # ``connector_type`` is only the first of these; a metadata+query app has
+    # ``["sql_metadata", "sql_query"]``.
+    connector_types: list[str] = field(default_factory=list)
+    # File path (POSIX, relative to the scanned root) → the connector types of
+    # the classes that file defines, resolved from each class's v2 base
+    # (directly or through a local subclass chain). Files that define no such
+    # class are absent.
+    file_connector_types: dict[str, list[str]] = field(default_factory=dict)
+
+
+# ---------------------------------------------------------------------------
+# Per-class resolution
+# ---------------------------------------------------------------------------
+
+# Order a file's types the same way the app-level priority rules do.
+_TYPE_PRIORITY: tuple[str, ...] = ("incremental_sql", "sql_metadata", "sql_query")
+
+
+def _base_name(expr: ast.expr) -> str | None:
+    """``Foo`` for ``class X(Foo)``, ``Foo`` for ``class X(mod.Foo)``."""
+    if isinstance(expr, ast.Name):
+        return expr.id
+    if isinstance(expr, ast.Attribute):
+        return expr.attr
+    if isinstance(expr, ast.Subscript):  # Generic[T]-style base
+        return _base_name(expr.value)
+    return None
+
+
+def _resolve_class_types(
+    class_bases: dict[str, set[str]],
+) -> dict[str, frozenset[str]]:
+    """Resolve each locally defined class to the v2 connector types it extends.
+
+    A class whose base is a v2 template class takes that template's type; a
+    class whose base is another local class takes that class's types.
+    """
+    resolved: dict[str, frozenset[str]] = {}
+
+    def visit(name: str, seen: frozenset[str]) -> frozenset[str]:
+        if name in resolved:
+            return resolved[name]
+        types: set[str] = set()
+        for base in class_bases.get(name, ()):
+            v2_type = V2_CLASS_TO_CONNECTOR_TYPE.get(base)
+            if v2_type is not None:
+                types.add(v2_type)
+            elif base in class_bases and base not in seen:
+                types |= visit(base, seen | {base})
+        resolved[name] = frozenset(types)
+        return resolved[name]
+
+    for name in class_bases:
+        visit(name, frozenset({name}))
+    return resolved
+
+
+def _file_connector_types(sources: dict[str, str]) -> dict[str, list[str]]:
+    """Map each file to the connector types of the classes it defines.
+
+    *sources* maps a relative path to the file's source text. A file that
+    does not parse is left out: the codemods cannot rewrite it either.
+    """
+    classes_by_file: dict[str, list[str]] = {}
+    class_bases: dict[str, set[str]] = {}
+    for rel, text in sources.items():
+        try:
+            tree = ast.parse(text)
+        except (SyntaxError, ValueError) as e:
+            logger.debug("Skipping unparseable file %s: %s", rel, e, exc_info=True)
+            continue
+        names: list[str] = []
+        for node in ast.walk(tree):
+            if isinstance(node, ast.ClassDef):
+                names.append(node.name)
+                bases = class_bases.setdefault(node.name, set())
+                for base in node.bases:
+                    base_name = _base_name(base)
+                    if base_name is not None:
+                        bases.add(base_name)
+        classes_by_file[rel] = names
+
+    class_types = _resolve_class_types(class_bases)
+    result: dict[str, list[str]] = {}
+    for rel, names in classes_by_file.items():
+        found: set[str] = set()
+        for name in names:
+            found |= class_types.get(name, frozenset())
+        if found:
+            result[rel] = [t for t in _TYPE_PRIORITY if t in found]
+    return result
 
 
 # ---------------------------------------------------------------------------
@@ -214,6 +310,7 @@ def fingerprint_connector(root: Path) -> FingerprintResult:
 
     already_migrated_type: str | None = None
     already_migrated_evidence: list[str] = []
+    sources: dict[str, str] = {}
 
     for path in py_files:
         if _is_test_path(path, root=scan_root):
@@ -245,7 +342,7 @@ def fingerprint_connector(root: Path) -> FingerprintResult:
         text5, stripped5_ok = _strip_comments_and_strings(raw_text)
 
         try:
-            rel = str(path.relative_to(scan_root))
+            rel = path.relative_to(scan_root).as_posix()
         except ValueError as e:
             logger.debug(
                 "Path %s not under scan root %s; using basename: %s",
@@ -255,12 +352,13 @@ def fingerprint_connector(root: Path) -> FingerprintResult:
                 exc_info=True,
             )
             rel = path.name
+        sources[rel] = raw_text
 
         # Priority 1
         if _RE_INCREMENTAL.search(text):
             has_incremental = True
             evidence.append(
-                f"{rel}: references IncrementalSQLMetadataExtractionWorkflow"
+                f"{rel}: references IncrementalSQLMetadataExtractionWorkflow/Activities"
             )
 
         # Priority 2
@@ -290,30 +388,49 @@ def fingerprint_connector(root: Path) -> FingerprintResult:
                 already_migrated_evidence.append(f"{rel}: already uses {base} (v3)")
                 break
 
+    file_types = _file_connector_types(sources)
+    seen_types = [
+        kind
+        for kind, seen in (
+            ("incremental_sql", has_incremental),
+            ("sql_metadata", has_sql_metadata_v2 or has_sql_metadata_app),
+            ("sql_query", has_sql_query_v2),
+        )
+        if seen
+    ]
+
     # Apply priority rules (highest-confidence first).
     if has_incremental:
         return FingerprintResult(
             connector_type="incremental_sql",
             confidence=1.0,
             evidence=evidence,
+            connector_types=seen_types,
+            file_connector_types=file_types,
         )
     if has_sql_metadata_v2:
         return FingerprintResult(
             connector_type="sql_metadata",
             confidence=1.0,
             evidence=evidence,
+            connector_types=seen_types,
+            file_connector_types=file_types,
         )
     if has_sql_query_v2:
         return FingerprintResult(
             connector_type="sql_query",
             confidence=1.0,
             evidence=evidence,
+            connector_types=seen_types,
+            file_connector_types=file_types,
         )
     if has_sql_metadata_app:
         return FingerprintResult(
             connector_type="sql_metadata",
             confidence=0.9,
             evidence=evidence,
+            connector_types=seen_types,
+            file_connector_types=file_types,
         )
     if already_migrated_type is not None:
         return FingerprintResult(

@@ -4,7 +4,14 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from tools.migrate_v3.run_codemods import RunResult, derive_app_class_name, run_codemods
+import pytest
+
+from tools.migrate_v3.run_codemods import (
+    RunResult,
+    derive_app_class_name,
+    main,
+    run_codemods,
+)
 
 
 def _write(tmp_path: Path, filename: str, source: str) -> Path:
@@ -212,3 +219,161 @@ class TestCollectionUnderDottedAncestor:
             _write(root, f"{skipped}/pkg/activities.py", _ACTIVITIES_SOURCE)
         result = run_codemods(root, dry_run=True)
         assert list(result.changes_by_file) == ["app/activities.py"]
+
+
+# ---------------------------------------------------------------------------
+# Connector type per file, from the v2 base of the classes it defines
+# ---------------------------------------------------------------------------
+
+_METADATA_ACTIVITIES = (
+    "from temporalio import activity\n"
+    "from application_sdk.activities.metadata_extraction.sql import (\n"
+    "    BaseSQLMetadataExtractionActivities,\n"
+    ")\n\n"
+    "class MetadataActivities(BaseSQLMetadataExtractionActivities):\n"
+    "    @activity.defn\n"
+    "    async def fetch_tables(self, workflow_args):\n"
+    "        pass\n"
+)
+
+_QUERY_ACTIVITIES = (
+    "from temporalio import activity\n"
+    "from application_sdk.activities.query_extraction.sql import (\n"
+    "    SQLQueryExtractionActivities,\n"
+    ")\n\n"
+    "class QueryActivities(SQLQueryExtractionActivities):\n"
+    "    @activity.defn\n"
+    "    async def fetch_queries(self, workflow_args):\n"
+    "        pass\n"
+)
+
+_INCREMENTAL_WORKFLOW = (
+    "from temporalio import workflow\n"
+    "from application_sdk.workflows.metadata_extraction.incremental_sql import (\n"
+    "    IncrementalSQLMetadataExtractionWorkflow,\n"
+    ")\n\n"
+    "@workflow.defn\n"
+    "class MyWorkflow(IncrementalSQLMetadataExtractionWorkflow):\n"
+    "    pass\n"
+)
+
+
+class TestPerFileConnectorType:
+    def test_two_workflow_app_rewrites_query_signatures(self, tmp_path: Path) -> None:
+        root = tmp_path / "atlan-test-app"
+        _write(root, "app/activities.py", _METADATA_ACTIVITIES)
+        _write(root, "app/query.py", _QUERY_ACTIVITIES)
+
+        result = run_codemods(root, dry_run=True)
+
+        # The app fingerprints as sql_metadata ...
+        assert result.connector_type == "sql_metadata"
+        # ... but the query file takes the type of its own v2 base.
+        assert result.connector_type_by_file == {"app/query.py": "sql_query"}
+        query = result.changes_by_file["app/query.py"]
+        assert "Added @task(timeout_seconds=3600) to fetch_queries" in query["A1"]
+        assert (
+            "Rewrote fetch_queries param: workflow_args → input: QueryFetchInput"
+            in query["A3"]
+        )
+        assert "Updated fetch_queries return type → QueryFetchOutput" in query["A3"]
+        metadata = result.changes_by_file["app/activities.py"]
+        assert (
+            "Rewrote fetch_tables param: workflow_args → input: FetchTablesInput"
+            in metadata["A3"]
+        )
+        assert result.unresolved_methods == []
+
+    def test_incremental_app_rewrites_fetch_tables(self, tmp_path: Path) -> None:
+        root = tmp_path / "atlan-test-app"
+        _write(root, "app/workflow.py", _INCREMENTAL_WORKFLOW)
+        _write(
+            root,
+            "app/activities.py",
+            "from temporalio import activity\n\n"
+            "class MyActivities:\n"
+            "    @activity.defn\n"
+            "    async def fetch_tables(self, workflow_args):\n"
+            "        pass\n"
+            "    @activity.defn\n"
+            "    async def fetch_databases(self, workflow_args):\n"
+            "        pass\n",
+        )
+
+        result = run_codemods(root, dry_run=True)
+
+        assert result.connector_type == "incremental_sql"
+        changes = result.changes_by_file["app/activities.py"]
+        assert "Added @task(timeout_seconds=1800) to fetch_tables" in changes["A1"]
+        assert (
+            "Rewrote fetch_tables param: workflow_args → input: FetchTablesIncrementalInput"
+            in changes["A3"]
+        )
+        assert "Updated fetch_tables return type → FetchTablesOutput" in changes["A3"]
+        # Methods incremental shares with sql_metadata take that contract.
+        assert "Added @task(timeout_seconds=1800) to fetch_databases" in changes["A1"]
+        assert (
+            "Rewrote fetch_databases param: workflow_args → input: FetchDatabasesInput"
+            in changes["A3"]
+        )
+        assert result.unresolved_methods == []
+
+    def test_override_applies_to_every_file(self, tmp_path: Path) -> None:
+        root = tmp_path / "atlan-test-app"
+        _write(root, "app/activities.py", _METADATA_ACTIVITIES)
+        _write(root, "app/query.py", _QUERY_ACTIVITIES)
+
+        result = run_codemods(root, connector_type="sql_metadata", dry_run=True)
+
+        assert result.connector_type_by_file == {}
+        assert "A3" not in result.changes_by_file["app/query.py"]
+        assert result.unresolved_methods == [
+            "app/query.py:8: QueryActivities.fetch_queries (no sql_metadata contract)"
+        ]
+
+
+class TestUnresolvedMethods:
+    def test_custom_activity_is_listed(self, tmp_path: Path) -> None:
+        root = tmp_path / "atlan-test-app"
+        _write(
+            root,
+            "app/activities.py",
+            "from temporalio import activity\n"
+            "from x import BaseSQLMetadataExtractionActivities\n\n"
+            "class A(BaseSQLMetadataExtractionActivities):\n"
+            "    @activity.defn\n"
+            "    async def fetch_tables(self, workflow_args):\n"
+            "        pass\n\n"
+            "    @activity.defn(name='custom')\n"
+            "    async def fetch_custom_lineage(self, workflow_args):\n"
+            "        pass\n\n"
+            "    async def helper(self, workflow_args):\n"
+            "        pass\n",
+        )
+
+        result = run_codemods(root, dry_run=True)
+
+        assert result.unresolved_methods == [
+            "app/activities.py:10: A.fetch_custom_lineage (no sql_metadata contract)"
+        ]
+        assert "unresolved_methods" in result.to_dict()
+
+    def test_cli_prints_unresolved(
+        self, tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    ) -> None:
+        root = tmp_path / "atlan-test-app"
+        _write(
+            root,
+            "app/activities.py",
+            "from temporalio import activity\n\n"
+            "class A:\n"
+            "    @activity.defn\n"
+            "    async def do_thing(self, workflow_args):\n"
+            "        pass\n",
+        )
+
+        main([str(root), "--dry-run", "--no-color"])
+
+        out = capsys.readouterr().out
+        assert "UNRESOLVED: app/activities.py:5: A.do_thing" in out
+        assert "1 unresolved method(s)" in out

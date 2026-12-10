@@ -95,6 +95,29 @@ Imports that the rewriter **cannot** fix automatically (structural work):
 
 ---
 
+## Step 1b — Run the structural codemods
+
+```bash
+# Preview, then apply
+python -m tools.migrate_v3.run_codemods --dry-run src/my_connector/
+python -m tools.migrate_v3.run_codemods src/my_connector/
+```
+
+Each file is rewritten against the contracts of the v2 template its classes
+extend (directly or through a local subclass), so in a metadata + query app the
+query activities get the `sql_query` contracts while the rest get
+`sql_metadata`. A file with no v2 class, or classes of more than one type,
+takes the app-level fingerprint. `--connector-type` overrides the type for
+every file. `incremental_sql` uses its own contracts for `fetch_tables`,
+`fetch_columns` and `run`, and the `sql_metadata` ones for the rest.
+
+Any `@activity.defn` or `@workflow.run` method with no contract for its
+file's type is listed as `UNRESOLVED` (and in `unresolved_methods` in the
+`--output-json` report): it keeps its v2 signature and gets the default
+`@task(timeout_seconds=600)`, so migrate it by hand.
+
+---
+
 ## Step 2 — Check what remains
 
 ```bash
