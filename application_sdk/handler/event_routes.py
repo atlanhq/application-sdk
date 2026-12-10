@@ -22,6 +22,7 @@ from uuid import uuid4
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.responses import JSONResponse
+from pydantic import BaseModel
 
 from application_sdk._logging import get_logger
 from application_sdk.app.entrypoint import _resolve_default_entrypoint
@@ -45,6 +46,7 @@ if TYPE_CHECKING:
     from temporalio.client import Client
 
     from application_sdk.app.base import App
+    from application_sdk.app.entrypoint import EntryPointMetadata
     from application_sdk.contracts.base import Input
     from application_sdk.handler.service import WorkflowClientConfig
 
@@ -133,6 +135,63 @@ async def _read_event_body(request: Request) -> object:
         raise HTTPException(status_code=400, detail="Invalid JSON body") from None
 
 
+def _resolve_event_input(
+    app_cls: type[App],
+) -> tuple[EntryPointMetadata | None, type[Input] | None]:
+    """The app's default entry point, and the input type an event is validated into."""
+    ep = _resolve_default_entrypoint(
+        getattr(getattr(app_cls, "_app_metadata", None), "entry_points", {})
+    )
+    input_type = (
+        ep.input_type if ep is not None else getattr(app_cls, "_input_type", None)
+    )
+    return ep, input_type
+
+
+def _declared_path(model: type[Input] | None, loc: tuple[int | str, ...]) -> str:
+    """The leading part of *loc* that names declared model fields.
+
+    Pydantic puts a mapping's keys in ``loc`` (``payload.<key>.[key]``), and
+    those keys are the caller's data: an event could carry a credential as
+    one. The walk keeps a segment only while it is a field (by name or alias)
+    of the model reached so far, and stops at the first one that is not.
+    """
+    parts: list[str] = []
+    current: object = model
+    for segment in loc:
+        if not (isinstance(current, type) and issubclass(current, BaseModel)):
+            break
+        field = next(
+            (
+                (name, info)
+                for name, info in current.model_fields.items()
+                if segment in (name, info.alias)
+            ),
+            None,
+        )
+        if field is None:
+            break
+        parts.append(str(segment))
+        current = field[1].annotation
+    return ".".join(parts) or "<input>"
+
+
+def _drop_summary(app_cls: type[App], error: RequestContractError) -> str:
+    """Why an event was dropped, naming declared fields only and never a value or key."""
+    cause = error.validation_error
+    if cause is None:
+        # A non-object body: the message names only the body's JSON type.
+        return error.message
+    _, model = _resolve_event_input(app_cls)
+    failures = sorted(
+        {
+            f"{_declared_path(model, tuple(failure['loc']))} ({failure['type']})"
+            for failure in cause.errors(include_url=False, include_input=False)
+        }
+    )
+    return f"Event data does not fit {cause.title}: invalid {', '.join(failures)}."
+
+
 async def _start_event_workflow(
     source: EventRoutesSource,
     config: WorkflowClientConfig,
@@ -147,12 +206,7 @@ async def _start_event_workflow(
     entry point's input), which the route answers ``DROP``. Raises on any
     other failure, which the route answers ``RETRY`` so Dapr redelivers.
     """
-    ep = _resolve_default_entrypoint(
-        getattr(getattr(app_cls, "_app_metadata", None), "entry_points", {})
-    )
-    input_type = (
-        ep.input_type if ep is not None else getattr(app_cls, "_input_type", None)
-    )
+    ep, input_type = _resolve_event_input(app_cls)
     if input_type is None:
         raise HTTPException(
             status_code=500,
@@ -236,13 +290,13 @@ async def _handle_event(
     except RequestContractError as e:
         # Redelivery cannot make this event fit, so RETRY would only loop a
         # poison message (and on an ordered broker, block the topic). DROP
-        # discards it. The message names the failing fields, never their
-        # values: an event's data is caller-controlled.
+        # discards it. The log names declared fields, never a value or a
+        # mapping key: an event's data is caller-controlled.
         # conformance: ignore[E005,L004] intentional: the traceback chains the pydantic ValidationError, whose text holds the rejected input values; a caller's misfit has no root cause to trace, and the message names the failing fields.
         logger.warning(
             "Dropping event %s: it cannot start a workflow. %s",
             event_id,
-            e.message,
+            _drop_summary(app_cls, e),
         )
         return JSONResponse(content={"status": "DROP"})
     except Exception as e:

@@ -7,14 +7,16 @@ worker wires them.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from pydantic import BaseModel
 
 from application_sdk.contracts.base import Input
+from application_sdk.contracts.types import MaxItems
 from application_sdk.handler.contracts import (
     EventFilterRule,
     EventTriggerConfig,
@@ -34,8 +36,20 @@ _TRIGGER = EventTriggerConfig(
 )
 
 
+class _Endpoint(BaseModel):
+    """A nested model, whose field path the drop log names in full."""
+
+    port: int = 0
+    """The endpoint's port."""
+
+
 class _EventInput(Input):
     """The app's input: the route validates the event's data into it."""
+
+    endpoint: _Endpoint = _Endpoint()
+    """A nested model field."""
+    labels: Annotated[dict[int, str], MaxItems(8)] = {}
+    """A mapping whose keys pydantic reports inside the failure's location."""
 
     kind: str = ""
     """The source kind the trigger filters on."""
@@ -276,6 +290,42 @@ class TestUndeliverableEventIsDropped:
         assert "name" in rendered
         assert "synthetic-secret-value" not in rendered
         assert call.kwargs.get("exc_info") is None
+
+    def _dropped_log_line(
+        self, monkeypatch: pytest.MonkeyPatch, data: dict[str, Any]
+    ) -> str:
+        from application_sdk.handler import event_routes
+
+        logged = MagicMock()
+        monkeypatch.setattr(event_routes, "logger", logged)
+        http, _ = _routes()
+
+        response = http.post("/events/v1/event/extract", json={"data": data})
+
+        assert response.json() == {"status": "DROP"}
+        (call,) = logged.warning.call_args_list
+        return call.args[0] % call.args[1:]
+
+    def test_drop_log_omits_a_caller_supplied_mapping_key(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """Pydantic puts a dict's keys in the failure's loc: the log stops before them."""
+        rendered = self._dropped_log_line(
+            monkeypatch, {"labels": {"synthetic-secret-key": "v"}}
+        )
+
+        assert "labels" in rendered
+        assert "synthetic-secret-key" not in rendered
+
+    def test_drop_log_names_a_nested_field_path(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        rendered = self._dropped_log_line(
+            monkeypatch, {"endpoint": {"port": "synthetic-not-a-port"}}
+        )
+
+        assert "endpoint.port (int_parsing)" in rendered
+        assert "synthetic-not-a-port" not in rendered
 
 
 def test_workflow_config_is_read_per_event() -> None:
