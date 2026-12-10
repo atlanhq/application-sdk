@@ -148,7 +148,7 @@ REQUESTS = (
 # Twingate list would otherwise fail every later `apt-get update` on the
 # runner, and an interrupted install can leave dpkg half-configured.
 DPKG_TIMEOUT_S, DPKG_KILL_S = 30, 5
-CLEANUP = (
+CLEANUP: tuple[tuple[str, ...], ...] = (
     ("sudo", "rm", "-f", SOURCE_LIST),
     (
         "sudo",

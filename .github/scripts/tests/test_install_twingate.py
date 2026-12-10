@@ -199,7 +199,11 @@ def test_every_command_is_bounded() -> None:
 
 
 def _cleanup_calls(host: Host) -> list[list[str]]:
-    return [argv for _, argv in host.calls if list(argv) in map(list, install_twingate.CLEANUP)]
+    return [
+        argv
+        for _, argv in host.calls
+        if list(argv) in map(list, install_twingate.CLEANUP)
+    ]
 
 
 def test_a_failed_install_cleans_up_after_itself(
@@ -214,7 +218,9 @@ def test_a_failed_install_cleans_up_after_itself(
     # among the annotations a reader scans for.
     assert _cleanup_calls(host) == [list(argv) for argv in install_twingate.CLEANUP]
     assert host.calls[-2][1] == ["sudo", "rm", "-f", install_twingate.SOURCE_LIST]
-    assert "::error::could not fetch the Twingate signing key." in capsys.readouterr().out
+    assert (
+        "::error::could not fetch the Twingate signing key." in capsys.readouterr().out
+    )
     assert clock.now <= WORST_CASE_S
 
 
@@ -248,8 +254,12 @@ def test_the_action_has_no_failure_branch_of_its_own() -> None:
         / "twingate-connect"
         / "action.yml"
     ).read_text(encoding="utf-8")
-    lines = [line.strip() for line in action.splitlines() if "install_twingate.py" in line]
-    assert lines == ['python3 "${GITHUB_ACTION_PATH}/../../scripts/install_twingate.py"']
+    lines = [
+        line.strip() for line in action.splitlines() if "install_twingate.py" in line
+    ]
+    assert lines == [
+        'python3 "${GITHUB_ACTION_PATH}/../../scripts/install_twingate.py"'
+    ]
 
 
 # ---------------------------------------------------------------------------
