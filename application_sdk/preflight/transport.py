@@ -14,6 +14,14 @@ filter and the typed-output check. The surface keeps credential resolution and
 ``FailureCategory`` attribution of whatever the call returns or raises. A
 transport only carries one input to the handler and one result back.
 
+The in-process transport resolves each call through
+:func:`~application_sdk.handler._dispatch.resolve_handler_op`, the resolver the
+HTTP routes and SDR's ``test_auth`` and ``fetch_metadata`` already use, so a
+per-entrypoint module hook (``app.<segment>.handler.preflight_check`` or
+``.warmup``) answers on every surface that calls through it: the worker gate,
+SDR test-connection and HTTP ``/check`` on the worker and on the API host
+(FND-4114).
+
 Nothing here imports Temporal, storage or worker code, so the api distribution
 can import it. ``execution/_temporal/preflight_transport.py`` re-exports both
 names from here.
@@ -23,6 +31,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Protocol
 
+from application_sdk.errors.leaves import InternalError
+from application_sdk.handler._dispatch import resolve_handler_op
+from application_sdk.handler.context import HandlerContext, get_handler_context
 from application_sdk.handler.contracts import (
     PreflightInput,
     PreflightOutput,
@@ -69,17 +80,55 @@ class PreflightTransport(Protocol):
 
 
 class InProcessPreflightTransport:
-    """The default transport: call a ``Handler`` instance in this process.
+    """The default transport: call an app's handler in this process.
 
-    Today's behaviour — the handler runs on the worker's event loop, in the
-    caller's frame — behind the :class:`PreflightTransport` seam.
+    Each call goes to what
+    :func:`~application_sdk.handler._dispatch.resolve_handler_op` resolves for
+    the input's ``entrypoint``: the entry point's module hook
+    (``<app_package>.<segment>.handler.preflight_check`` or ``.warmup``) when it
+    has one, else the ``Handler`` method. A hook is called with the
+    :class:`~application_sdk.handler.context.HandlerContext` the caller bound,
+    as every surface does before calling (the runner, the gate's warmup probe,
+    HTTP's ``/check`` and ``/warmup``).
+
+    ``app_package`` names the package that holds the per-entrypoint modules:
+    ``app`` on the worker, the app's api package on the host.
     """
 
-    def __init__(self, handler: Handler) -> None:
+    def __init__(self, handler: Handler, *, app_package: str = "app") -> None:
         self.handler = handler
+        self.app_package = app_package
 
     async def preflight_check(self, input: PreflightInput) -> PreflightOutput:
-        return await self.handler.preflight_check(input)
+        run = resolve_handler_op(
+            self.handler,
+            "preflight_check",
+            input.entrypoint,
+            app_package=self.app_package,
+        )
+        return await run(input, _bound_context())
 
     async def warmup(self, input: WarmupInput) -> WarmupObservation:
-        return await self.handler.warmup(input)
+        run = resolve_handler_op(
+            self.handler, "warmup", input.entrypoint, app_package=self.app_package
+        )
+        return await run(input, _bound_context())
+
+
+def _bound_context() -> HandlerContext:
+    """The context the caller bound for this call.
+
+    Every surface binds one before calling the handler, and a module hook takes
+    it as its second argument, so an unbound call is the surface's own bug.
+    """
+    context = get_handler_context()
+    if context is None:
+        raise InternalError(
+            message=(
+                "Preflight transport called with no HandlerContext bound; bind "
+                "one (bind_invocation_context) before calling the handler"
+            ),
+            retryable=False,
+            component="preflight_transport",
+        )
+    return context

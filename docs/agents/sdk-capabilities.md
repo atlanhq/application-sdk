@@ -34,7 +34,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 157 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
-| `application_sdk.preflight` | _(no description)_ | 74 |
+| `application_sdk.preflight` | _(no description)_ | 78 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
@@ -9599,8 +9599,8 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 #### `InProcessPreflightTransport`
 
 - **Import:** `from application_sdk.preflight.transport import InProcessPreflightTransport`
-- **Signature:** `class InProcessPreflightTransport(handler: Handler) -> None`
-- **Summary:** The default transport: call a ``Handler`` instance in this process.
+- **Signature:** `class InProcessPreflightTransport(handler: Handler, *, app_package: str = 'app') -> None`
+- **Summary:** The default transport: call an app's handler in this process.
 - **Defined in:** `application_sdk/preflight/transport.py`
 
 #### `OutcomeRow`
@@ -9724,6 +9724,13 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 
 ### Functions
 
+#### `check_budget_seconds`
+
+- **Import:** `from application_sdk.preflight.runner import check_budget_seconds`
+- **Signature:** `check_budget_seconds(requested: object) -> int`
+- **Summary:** An interactive run's budget, from the request's ``timeout_seconds``.
+- **Defined in:** `application_sdk/preflight/runner.py`
+
 #### `coerce_gate_mode`
 
 - **Import:** `from application_sdk.preflight.policy import coerce_gate_mode`
@@ -9795,6 +9802,20 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/preflight/policy.py`
 
+#### `CHECK_BUDGET_MAX_SECONDS`
+
+- **Import:** `from application_sdk.preflight.runner import CHECK_BUDGET_MAX_SECONDS`
+- **Signature:** `CHECK_BUDGET_MAX_SECONDS`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/runner.py`
+
+#### `CHECK_BUDGET_MIN_SECONDS`
+
+- **Import:** `from application_sdk.preflight.runner import CHECK_BUDGET_MIN_SECONDS`
+- **Signature:** `CHECK_BUDGET_MIN_SECONDS`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/preflight/runner.py`
+
 #### `CHECK_MATRIX_KEY`
 
 - **Import:** `from application_sdk.preflight.outcome import CHECK_MATRIX_KEY`
@@ -9808,6 +9829,13 @@ The Pkl toolchain pin — the one version CI renders contracts with, readable by
 - **Signature:** `CHECKS_KEY: Final`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/preflight/outcome.py`
+
+#### `ContextBinder`
+
+- **Import:** `from application_sdk.preflight.runner import ContextBinder`
+- **Signature:** `ContextBinder`
+- **Summary:** Binds the ``HandlerContext`` the handler call runs in, given its credentials.
+- **Defined in:** `application_sdk/preflight/runner.py`
 
 #### `DEPRECATED_FAIL_OPEN`
 

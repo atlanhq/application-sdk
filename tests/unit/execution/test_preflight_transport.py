@@ -7,6 +7,8 @@ reached around the seam (``transport.handler``, an ``isinstance`` check, a
 
 from __future__ import annotations
 
+import sys
+import types
 from typing import Any
 from unittest import mock
 
@@ -14,6 +16,7 @@ import pytest
 
 from application_sdk.app.base import App
 from application_sdk.contracts.base import Input, Output
+from application_sdk.errors.leaves import InternalError
 from application_sdk.execution._temporal import preflight_gate
 from application_sdk.execution._temporal.preflight_gate import (
     PreflightGateInput,
@@ -26,6 +29,7 @@ from application_sdk.execution._temporal.preflight_transport import (
 )
 from application_sdk.execution._temporal.worker import create_worker
 from application_sdk.handler.base import DefaultHandler
+from application_sdk.handler.context import HandlerContext, bind_invocation_context
 from application_sdk.handler.contracts import (
     CheckTier,
     PreflightCheck,
@@ -36,6 +40,7 @@ from application_sdk.handler.contracts import (
     WarmupObservation,
     WarmupState,
 )
+from tests.unit.handler._service_support import _install_fake_app_module
 
 
 class _RecordingTransport:
@@ -112,13 +117,81 @@ class TestTheInProcessTransport:
     async def test_each_call_is_the_handlers_own_answer(self) -> None:
         transport = InProcessPreflightTransport(_Handler())
         input = PreflightInput(entrypoint="crawl")
-        assert (await transport.preflight_check(input)).message == "crawl"
-        warmup = await transport.warmup(WarmupInput(entrypoint="crawl"))
+        with bind_invocation_context("myapp", []):
+            assert (await transport.preflight_check(input)).message == "crawl"
+            warmup = await transport.warmup(WarmupInput(entrypoint="crawl"))
         assert warmup.source_state == "probe"
+
+    async def test_a_call_with_no_context_bound_is_refused(self) -> None:
+        # A module hook takes the bound context as its second argument, so an
+        # unbound call is the surface's bug, named as one, not a hook crash.
+        transport = InProcessPreflightTransport(_Handler())
+        with pytest.raises(InternalError, match="no HandlerContext bound"):
+            await transport.preflight_check(PreflightInput())
 
     def test_a_handler_satisfies_the_protocol(self) -> None:
         # Structural: existing callers passing a Handler keep type-checking.
         assert _as_transport(DefaultHandler()) is not None
+
+
+class TestTheTransportHonoursEntrypointHooks:
+    """FND-4114: a per-entrypoint ``handler.py`` hook answers through the
+    transport, so the gate and SDR honour it as HTTP ``/check`` always has."""
+
+    @pytest.fixture
+    def hooks(self, monkeypatch: pytest.MonkeyPatch) -> list[str]:
+        seen: list[str] = []
+        module = types.ModuleType("fnd4114app.crawl.handler")
+
+        async def preflight_check(
+            input: PreflightInput, ctx: HandlerContext
+        ) -> PreflightOutput:
+            seen.append(f"hook:preflight_check:{ctx.app_name}")
+            return PreflightOutput(status=PreflightStatus.READY, message="hook")
+
+        async def warmup(input: WarmupInput, ctx: HandlerContext) -> WarmupObservation:
+            seen.append(f"hook:warmup:{ctx.app_name}")
+            return WarmupObservation(state=WarmupState.WARMING, source_state="hook")
+
+        module.preflight_check = preflight_check  # type: ignore[attr-defined]
+        module.warmup = warmup  # type: ignore[attr-defined]
+        for name in ("fnd4114app", "fnd4114app.crawl"):
+            pkg = types.ModuleType(name)
+            pkg.__path__ = []  # type: ignore[attr-defined]
+            monkeypatch.setitem(sys.modules, name, pkg)
+        monkeypatch.setitem(sys.modules, "fnd4114app.crawl.handler", module)
+        return seen
+
+    async def test_the_hook_answers_for_its_entrypoint(self, hooks: list[str]) -> None:
+        transport = InProcessPreflightTransport(_Handler(), app_package="fnd4114app")
+        with bind_invocation_context("myapp", []):
+            checked = await transport.preflight_check(
+                PreflightInput(entrypoint="crawl")
+            )
+            warmed = await transport.warmup(WarmupInput(entrypoint="crawl"))
+        assert checked.message == "hook"
+        assert warmed.source_state == "hook"
+        assert hooks == ["hook:preflight_check:myapp", "hook:warmup:myapp"]
+
+    async def test_other_entrypoints_reach_the_handler(self, hooks: list[str]) -> None:
+        transport = InProcessPreflightTransport(_Handler(), app_package="fnd4114app")
+        with bind_invocation_context("myapp", []):
+            checked = await transport.preflight_check(PreflightInput(entrypoint="load"))
+            implicit = await transport.preflight_check(PreflightInput())
+        assert checked.message == "load"
+        assert implicit.message == ""
+        assert hooks == []
+
+    async def test_the_gate_honours_the_hook(self, hooks: list[str]) -> None:
+        transport = InProcessPreflightTransport(_Handler(), app_package="fnd4114app")
+        gate = build_preflight_gate_activity(transport, "myapp")
+        with mock.patch.object(preflight_gate, "logger"):
+            result = await gate(PreflightGateInput(entrypoint="crawl"))
+        assert result.message == "hook"
+        poll = build_preflight_warmup_activity(transport, "myapp")
+        polled = await poll(PreflightGateInput(entrypoint="crawl"))
+        assert polled.observation.source_state == "hook"
+        assert hooks == ["hook:preflight_check:myapp", "hook:warmup:myapp"]
 
 
 class _In(Input, allow_unbounded_fields=True):
@@ -162,3 +235,40 @@ class TestTheWorkerWiring:
             create_worker(client, enable_sdr=False)
         assert len(seen) == 2
         assert all(isinstance(t, InProcessPreflightTransport) for t in seen)
+
+    @pytest.mark.parametrize("hooked", [True, False], ids=["hook", "no-hook"])
+    def test_an_entrypoint_warmup_hook_turns_the_gates_warmup_on(
+        self, monkeypatch: pytest.MonkeyPatch, hooked: bool
+    ) -> None:
+        # FND-4114: the transport resolves app.<segment>.handler.warmup, so the
+        # worker must not skip the warmup activity for an app whose Handler
+        # keeps the default warmup but whose entry point has a hook.
+        class _HookedWarmApp(App):
+            async def run(self, input: _In) -> _Out:
+                return _Out()
+
+        if hooked:
+
+            async def warmup(input: WarmupInput, ctx: Any) -> WarmupObservation:
+                return WarmupObservation(state=WarmupState.WARMING)
+
+            _install_fake_app_module(monkeypatch, "run", "handler", warmup=warmup)
+
+        seen: dict[str, Any] = {}
+
+        def _warmups(transport: Any, *args: Any, **kwargs: Any) -> Any:
+            seen.update(kwargs)
+            return real_warmups(transport, *args, **kwargs)
+
+        real_warmups = preflight_gate.build_preflight_warmup_activity
+        client = mock.MagicMock()
+        client.namespace = "default"
+        client.service_client.config.target_host = "localhost:7233"
+        with (
+            mock.patch.object(
+                preflight_gate, "build_preflight_warmup_activity", _warmups
+            ),
+            mock.patch("application_sdk.execution._temporal.worker.Worker"),
+        ):
+            create_worker(client, enable_sdr=False)
+        assert seen["has_warmup"] is hooked

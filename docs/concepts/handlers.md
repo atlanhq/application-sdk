@@ -67,7 +67,7 @@ class PreflightInput(BaseModel):
     connection_config: dict[str, Any] = {}     # host, port, database, etc.
     checks_to_run: list[str] = []              # specific checks (empty = all)
     tiers: frozenset[CheckTier] = ALL_CHECK_TIERS  # run only these tiers; skip checks outside them (default = every tier)
-    timeout_seconds: int = 60                  # on the gate path the SDK stamps the real per-attempt budget (~25s); advisory on HTTP/SDR
+    timeout_seconds: int = 60                  # what is left of the run's budget; the SDK stamps it on every surface (see below)
 
 class PreflightOutput(BaseModel):
     status: PreflightStatus           # READY or NOT_READY; PARTIAL is deprecated (removal anchored at v3.40.0); PENDING is set by the SDK, never by a handler
@@ -77,6 +77,16 @@ class PreflightOutput(BaseModel):
     total_duration_ms: float = 0.0    # total time for all checks
     warmup: WarmupObservation | None = None  # set by the SDK on a PENDING /check verdict; a handler leaves it unset
 ```
+
+**The preflight budget.** Every surface runs `preflight_check` on one runner (`application_sdk.preflight.runner.run_preflight`), which waits on the handler for the run's budget and abandons it at the deadline. `timeout_seconds` is what is left of that budget when the handler is called, in whole seconds; size your probes to it.
+
+| Surface | Budget | A handler still running at the budget |
+|---|---|---|
+| The injected gate | `Posture.gate_timeout_seconds` (default 150s, 5–300s) | `TIMEOUT`, which never blocks a run |
+| HTTP `/check` (worker and API host) | the request's `timeout_seconds` (default 60s), clamped to 5–300s | HTTP 504 with a `TIMEOUT` verdict |
+| SDR test-connection | the request's `timeout_seconds`, clamped to 5–300s, and at most the activity's start-to-close less 10s | the activity fails with `AppTimeoutError` |
+
+Before FND-4114 HTTP `/check` and SDR test-connection awaited the handler with no bound but the caller's own.
 
 `PreflightOutput.error` is additive (`None` by default). Handlers that only set `message` keep working. When `error` is set, `resolved_message` prefers it over `message` — the same precedence `PreflightCheck.error` already uses. Pass a `FailureDetails` (or a bare `AppError`, which is coerced).
 
@@ -528,8 +538,7 @@ These are **module-level `async` functions** taking `(input, ctx)` — not metho
 > - **Per-op, not all-or-nothing.** A module that defines only `fetch_metadata` leaves `test_auth`/`preflight_check` for that entry point falling back to the app-level `Handler`. One entry point's lifecycle can therefore be split across two files — don't assume `handler.py` owns everything.
 > - **Wrong name / wrong shape falls through quietly.** A misspelled function name, or a non-`async def`, won't match discovery and falls back to the app-level `Handler` (which may be `DefaultHandler`, returning a generic success). A sync `def` is named in a startup WARNING; a misspelled name is not, since nothing ties it to a hook. If your per-entry-point hook "isn't running," check the exact name and that it's `async`.
 > - **Which code runs depends on the request.** The same endpoint routes to `app.<segment>.handler` vs the app-level `Handler` purely based on the request's `entrypoint` field — you can't tell from the code alone.
-> - **SDR honours `test_auth` and `fetch_metadata`, not `preflight_check`.** The SDR test-auth and fetch-metadata activities resolve the hook through `application_sdk.handler._dispatch.resolve_handler_op`, the same helper the HTTP routes use, so these two hooks answer identically on both surfaces. Over SDR a malformed `entrypoint` fails the activity with `InvalidInputError` instead of a `400`. Every SDR activity (`test_auth`, `preflight_check`, `fetch_metadata`) fails the way a `@task` does: a typed `AppError` reaches the workflow as an `ApplicationError` whose `type` is the error's class name, with its `FailureDetails` envelope as `details[0]` and its own retryability, and the message and every cause are redacted before they reach workflow history. The SDR preflight activity still calls the app-level `Handler.preflight_check`.
-> - **The preflight gate does not use them.** The injected gate calls the app-level `Handler` only, so a module `preflight_check` or `warmup` hook is honoured by `/check` and `/warmup` but not on a real run: the gate runs the app-level checks, and an entry point whose warmup lives only in a module hook is not warmed up before its `WARMUP`-tier checks. Put gate-relevant checks and the warmup on the app-level `Handler` until FND-3345 lands.
+> - **Every surface honours every hook.** HTTP, SDR's test-auth and fetch-metadata activities resolve the hook through `application_sdk.handler._dispatch.resolve_handler_op`. `preflight_check` and `warmup` go through `application_sdk.preflight.transport.InProcessPreflightTransport`, which uses the same resolver, on HTTP `/check` and `/warmup` (worker and API host), SDR test-connection and the injected preflight gate, so a module `preflight_check` or `warmup` hook answers identically everywhere (FND-4114). The worker turns the gate's warmup activity on when any registered entry point has a `warmup` hook, as it does for a `Handler` that overrides `warmup`. Over SDR a malformed `entrypoint` fails the activity with `InvalidInputError` instead of a `400`. Every SDR activity (`test_auth`, `preflight_check`, `fetch_metadata`) fails the way a `@task` does: a typed `AppError` reaches the workflow as an `ApplicationError` whose `type` is the error's class name, with its `FailureDetails` envelope as `details[0]` and its own retryability, and the message and every cause are redacted before they reach workflow history.
 
 > The `entrypoint`/`entrypoint_ref` fields on the input contracts: `entrypoint` is the authoritative bare name used for routing; `entrypoint_ref` carries the legacy `connector` wire value (accepted via a validation alias, serialized back as `connector`) and is **informational only** — it is not parsed for dispatch. See [Entry Points — Per-entry-point handler and core modules](entry-points.md#per-entry-point-handler-and-core-modules) for the kebab→snake module-name rule.
 

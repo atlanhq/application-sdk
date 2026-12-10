@@ -58,7 +58,9 @@ Run preflight checks (connectivity, permission, schema access).
 
 Each check in `PreflightOutput.checks` is mapped to a key in `data` by lower-casing the first character of the check name (e.g. `"AuthCheck"` → `"authCheck"`). Names are not fully camelCased; spaces and inner capitals are preserved.
 
-Delegates to `Handler.preflight_check(PreflightInput)`.
+Delegates to `Handler.preflight_check(PreflightInput)`, or to the entry point's `preflight_check` module hook when one exists, through the shared preflight runner the gate and SDR use.
+
+**Budget.** The handler gets the request's `timeout_seconds` (default 60), clamped to 5–300 seconds, and is told what is left of it as `PreflightInput.timeout_seconds`. A handler still running at the budget is abandoned and the route answers **HTTP 504** with the unverified verdict every handler failure uses: `not_ready` and one failed `preflightVerdict` row carrying a typed `TIMEOUT` error ("Preflight checks did not finish within the 60s budget"). The budget covers the checks only, not a `warmup` probe the request asked for, which has its own bound. The worker and the API host apply the same rule; neither reads an app setting for it. A handler that returns anything but a `PreflightOutput` answers **HTTP 500** with a typed `INTERNAL` error. The other status codes are unchanged: a typed raise maps through its category (`SOURCE_UNAVAILABLE`, `DEPENDENCY_UNAVAILABLE` and `RESOURCE_EXHAUSTED` are 503). Hosted `/check` reports what it saw and never a block decision.
 
 **Check tiers (optional).** Add `"tiers"` to the body to run only some of the checks: `["preflight"]`, `["warmup"]`, or both. A `preflight` check runs with no preparation; a `warmup` check needs the source's compute and runs only once the app's `Handler.warmup` reports `ready`. A check with no tier is `preflight`, and a `preflight` check carries no `tier` key in the response. A body with no `tiers` runs every check and never calls `warmup`, so its response is exactly what it was before tiers existed. See [Check tiers and warmup](../concepts/handlers.md#check-tiers-and-warmup) for which checks belong in which tier.
 
@@ -70,7 +72,7 @@ Delegates to `Handler.preflight_check(PreflightInput)`.
 
 An app *has a warmup* when its handler overrides `Handler.warmup`, or when the entry point has a `warmup` module hook. `not_ready` always wins over `pending`. A `pending` verdict means the checks that ran passed, or failed only advisorily, but the `warmup` checks have not run. `preflight.warmup` explains it: the probe's `WarmupObservation` (`state` and `source_state`, plus `queued_queries` and `next_poll_seconds` when set), or `null` for a `["preflight"]` request, which never probes. `preflight.warmup` is present on every `pending` verdict and on a `not_ready` verdict from a request that probed; otherwise it is absent. The envelope `success` is `true` on a `pending` verdict even when no check ran.
 
-The probe is bounded by the app's `Posture.warmup_probe_timeout_seconds` (default 10s). A probe still running at that point reads as `warming`. An `unavailable` probe turns the verdict into `not_ready` with the message "The source reported its compute as unavailable (…)".
+The probe is bounded by the app's `Posture.warmup_probe_timeout_seconds` (default 10s; the API host reads no app setting and always uses the defaults, a 10s probe and a 600s `ceiling_seconds`). A probe still running at that point reads as `warming`. An `unavailable` probe turns the verdict into `not_ready` with the message "The source reported its compute as unavailable (…)".
 
 `tiers: ["preflight", "warmup"]` against a source that is still resuming:
 

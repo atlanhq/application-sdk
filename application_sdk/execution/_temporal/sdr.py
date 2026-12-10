@@ -74,7 +74,15 @@ with workflow.unsafe.imports_passed_through():
         StoragePlatformCheck,
         downgrade_on_storage_failure,
     )
-    from application_sdk.preflight.runner import ResolvedCredentials, RunBudget
+    from application_sdk.preflight.runner import (
+        CredentialsFailed,
+        ResolvedCredentials,
+        RunBudget,
+        Verdict,
+        check_budget_seconds,
+        run_preflight,
+    )
+    from application_sdk.preflight.transport import InProcessPreflightTransport
     from application_sdk.storage.preflight import check_object_store_access
 
 if TYPE_CHECKING:
@@ -369,6 +377,22 @@ SDR_WORKFLOWS: tuple[type, ...] = (
 )
 
 
+#: Seconds of the preflight activity's start-to-close kept back from the run's
+#: budget, so the runner reports an overrun as TIMEOUT, and the crash row and
+#: outcome are written, before Temporal ends the attempt.
+_SDR_BUDGET_MARGIN_SECONDS = 10
+
+
+def _sdr_check_budget_seconds(requested: object) -> int:
+    """SDR test-connection's budget: HTTP ``/check``'s rule
+    (:func:`~application_sdk.preflight.runner.check_budget_seconds`), and never
+    past the activity's start-to-close less :data:`_SDR_BUDGET_MARGIN_SECONDS`."""
+    ceiling = (
+        int(_PREFLIGHT_START_TO_CLOSE.total_seconds()) - _SDR_BUDGET_MARGIN_SECONDS
+    )
+    return max(1, min(check_budget_seconds(requested), ceiling))
+
+
 @dataclass
 class _SdrBinding:
     handler: Handler
@@ -632,8 +656,16 @@ def build_sdr_activities(
     ``app.<segment>.handler.<op>`` hook answers for ``input.entrypoint`` over SDR
     exactly as it does over HTTP. ``app_package`` names the package holding those
     modules, as it does for :func:`~application_sdk.handler.routes.register_handler_routes`;
-    the worker uses the default ``app`` for both. ``preflight_check`` still calls
-    the app-level ``Handler`` directly.
+    the worker uses the default ``app`` for both. ``preflight_check`` runs on the
+    shared preflight runner (:func:`~application_sdk.preflight.runner.run_preflight`)
+    through :class:`~application_sdk.preflight.transport.InProcessPreflightTransport`,
+    which resolves the same hook, so it too honours
+    ``app.<segment>.handler.preflight_check``. Its budget is the input's
+    ``timeout_seconds``, clamped as HTTP ``/check`` clamps it and kept inside the
+    activity's start-to-close (:func:`_sdr_check_budget_seconds`). SDR asks for
+    the input's tiers (every tier unless the caller names them) and never
+    probes ``warmup``: an untiered request never does, on HTTP either, so it
+    never answers ``PENDING``.
 
     Credentials come from :class:`SdrCredentialSource`, SDR's one credential
     source: an ``agent_json`` reference (SDR / customer-infra connections,
@@ -658,6 +690,7 @@ def build_sdr_activities(
     """
     binding = _SdrBinding(handler=handler, app_name=app_name, app_package=app_package)
     app = worker_app_identity(app_name)
+    transport = InProcessPreflightTransport(handler, app_package=app_package)
 
     @activity.defn(name=SDR_TEST_AUTH_ACTIVITY)
     @_translate_activity_failures
@@ -695,32 +728,53 @@ def build_sdr_activities(
             raise
 
     async def _preflight_check_body(input: PreflightInput) -> PreflightOutput:
-        # SDR's three plugins; FND-4114 hands the same ones to the runner.
+        # SDR's three plugins on the shared preflight runner (FND-4114): the
+        # same budget, cancellation, typed-output check, row redaction, tier
+        # filter and per-entrypoint hook resolution as the gate and HTTP.
         credentials = SdrCredentialSource(
             input.agent_json, input.credentials, probe_secret_store=True
         )
         platform_checks = (SecretStoreCheck(credentials), SdrStorageCheck())
-        # SDR has no budget of its own; the activity's start-to-close bounds it.
         budget = RunBudget(
-            seconds=_PREFLIGHT_START_TO_CLOSE.total_seconds(),
+            seconds=_sdr_check_budget_seconds(input.timeout_seconds),
             started=time.monotonic(),
         )
-        try:
-            input.credentials = (await credentials.resolve()).credentials
-        except _SecretStoreUnusable as e:
+        run = await run_preflight(
+            transport,
+            app=app,
+            budget=budget,
+            tiers=input.tiers,
+            credentials=credentials,
+            build_input=lambda resolved, handler_budget: input.model_copy(
+                update={
+                    "credentials": resolved.credentials,
+                    "timeout_seconds": handler_budget,
+                }
+            ),
+            platform_checks=platform_checks,
+        )
+        if isinstance(run, Verdict):
+            output = run.output
+        elif isinstance(run, CredentialsFailed) and isinstance(
+            run.exc, _SecretStoreUnusable
+        ):
+            # The store cannot yield the credentials: a NOT_READY verdict about
+            # the customer's store, not a crash. The handler never ran, so the
+            # platform rows are added here, as the runner would after a verdict.
             output = PreflightOutput(
                 status=PreflightStatus.NOT_READY,
-                message=e.result.message,
-                error=e.row.error,
+                message=run.exc.result.message,
+                error=run.exc.row.error,
                 checks=[],
             )
+            for check in platform_checks:
+                await check.append(output, budget)
         else:
-            with bind_invocation_context(app, input.credentials):
-                output = await binding.handler.preflight_check(input)
-        # SDR-only: fold the secret-store + object-store access checks into the
-        # interactive preflight so they show up as UI check rows. Non-raising.
-        for check in platform_checks:
-            await check.append(output, budget)
+            # A handler raise or untyped return, a budget overrun (TIMEOUT),
+            # rows outside the tiers, or credentials that would not resolve:
+            # the activity's crash boundary records it and the failure wire
+            # carries its category.
+            raise run.exc
         emit_preflight_check_outcome(
             logger,
             binding.app_name,
