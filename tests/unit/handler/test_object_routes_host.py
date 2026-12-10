@@ -1192,6 +1192,55 @@ def test_a_raising_source_of_any_kind_is_503_not_500() -> None:
         assert response.json()["detail"] == "Object store unavailable"
 
 
+@pytest.mark.parametrize(
+    ("raised", "status", "detail"),
+    [
+        (500, 503, "Object store unavailable"),
+        (502, 503, "Object store unavailable"),
+        (503, 503, "Object store gateway is not ready; retry shortly"),
+        (400, 400, "Object store gateway is not ready; retry shortly"),
+    ],
+)
+def test_a_sources_own_http_error_is_a_503_unless_a_4xx_or_its_503(
+    raised: int, status: int, detail: str
+) -> None:
+    """A source that reports a store outage as a 500 still answers 503; the
+    classified 503 the worker's and the host's sources raise, and a 4xx
+    verdict on the request, stand as given."""
+    from fastapi import FastAPI, HTTPException
+
+    from application_sdk.handler.object_routes import (
+        ObjectRoutesSource,
+        register_object_routes,
+    )
+
+    async def _answer(*_: object) -> Any:
+        raise HTTPException(
+            status_code=raised,
+            detail="Object store gateway is not ready; retry shortly",
+        )
+
+    app = FastAPI()
+    register_object_routes(
+        app,
+        ObjectRoutesSource(
+            configured=lambda: True,
+            load_config=_answer,
+            save_config=_answer,
+            upload_file=_answer,
+        ),
+    )
+    client = TestClient(app, raise_server_exceptions=False)
+    responses = [
+        client.get("/workflows/v1/config/g?type=credentials"),
+        client.post("/workflows/v1/config/g?type=credentials", json={"a": 1}),
+        client.post("/workflows/v1/file", files={"file": ("a.csv", b"x\n")}),
+    ]
+    for response in responses:
+        assert response.status_code == status
+        assert response.json()["detail"] == detail
+
+
 def test_an_upload_named_like_a_sidecar_is_stored_as_data(
     host: TestClient, memory: MemoryStore, tmp_path: Path
 ) -> None:

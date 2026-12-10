@@ -207,7 +207,9 @@ class ObjectRoutesSource:
             Raises on a failed write (the route answers 503). The worker's
             and the host's sources raise the classified 503 of
             :func:`_store_failure` themselves, so both answer a store failure
-            with the same status and detail.
+            with the same status and detail. A source's own ``HTTPException``
+            stands when it is a 4xx or a 503; any other status is answered
+            as 503 (:func:`_source_answer_stands`).
         upload_namespace: When set, every upload key is placed under it. The
             consolidated host sets the app's own
             ``persistent-artifacts/apps/<app>/uploads``: one identity writes to
@@ -478,9 +480,14 @@ def register_object_routes(app: FastAPI, source: ObjectRoutesSource) -> None:
         """Fetch workflow config from object store."""
         try:
             config = await source.load_config(config_id, type)
-        except HTTPException:
-            # Already answered: the host maps a store failure to its own 503.
-            raise
+        except HTTPException as exc:
+            # Already answered: the worker's and the host's sources map a store
+            # failure to their classified 503. Any other 5xx is normalised.
+            if _source_answer_stands(exc):
+                raise
+            raise _unclassified_store_failure(
+                exc, "config read", config_id=config_id, config_type=type
+            ) from exc
         except Exception as exc:
             # A missing key loads as None (404 below). Anything else (IAM,
             # network, a 5xx, an unreadable object) means the store could not
@@ -536,13 +543,12 @@ def register_object_routes(app: FastAPI, source: ObjectRoutesSource) -> None:
 
         try:
             saved = await source.save_config(config_id, body, type)
-        except HTTPException:
-            # Already answered: the worker's and the host's sources map a store
-            # failure to their classified 503.
-            raise
         except Exception as exc:
-            # Any other source: the store could not take the write, as the GET
-            # answers a failed read.
+            # The worker's and the host's sources raise their classified 503,
+            # which stands; any other failure is a 503, as the GET answers a
+            # failed read.
+            if isinstance(exc, HTTPException) and _source_answer_stands(exc):
+                raise
             raise _unclassified_store_failure(
                 exc, "config write", config_id=config_id, config_type=type
             ) from exc
@@ -668,12 +674,22 @@ async def _upload_through(
     """Store the upload through *source*, a failed write answering 503."""
     try:
         await source.upload_file(key, local_path)
-    except HTTPException:
-        # Already answered: the worker's and the host's sources map a store
-        # failure to their classified 503.
-        raise
     except Exception as exc:
+        if isinstance(exc, HTTPException) and _source_answer_stands(exc):
+            raise
         raise _unclassified_store_failure(exc, "file upload", key=key) from exc
+
+
+def _source_answer_stands(exc: HTTPException) -> bool:
+    """Whether a source's own ``HTTPException`` is the route's answer.
+
+    A 4xx is the source's verdict on the request, and a 503 is the classified
+    store failure the worker's and the host's sources raise; both stand. Any
+    other status (a source reporting a store outage as a 500, say) is a store
+    failure the route answers as 503, so a failed store call is never a 5xx
+    other than 503 whatever source serves the route.
+    """
+    return exc.status_code < 500 or exc.status_code == 503
 
 
 def _unclassified_store_failure(
