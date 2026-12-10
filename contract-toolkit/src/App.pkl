@@ -4220,8 +4220,14 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     "    raise ImportError(\"This input contract requires atlan-application-sdk>=\(sdkFloorVersion!!)\")\n\n\n"
   local nestedClassText: String =
     inputNestedClasses.fold("", (acc: String, o: InputsPkg.ObjectField) -> acc + InputsPkg.renderClass(o) + "\n\n")
-  // Everything the module declares, for import detection.
-  local fieldText: String = fieldLines + nestedClassText
+  // The declaration line of every field the module renders, top-level and
+  // nested, with string literals emptied: the code imports are chosen from.
+  // Docstrings (help text) and string defaults are left out, so prose that
+  // mentions `Literal[` or `: ConnectionRef` adds no import ruff would delete.
+  local fieldText: String = PyFormatPkg.blankStrings(
+    (classFields + inputNestedClasses.flatMap((o) -> o.fields.toMap().entries.toList()))
+      .map((e) -> InputsPkg.renderFieldLine(e.first, e.second))
+      .join("\n"))
   local stringMapCoercionFields: List<String> = (new Listing {
     for (k, u in props) {
       when (u.includeInInput && !skipFields.contains(toPyFieldName(k))
@@ -4828,8 +4834,10 @@ local function generateE2ESubstitutionsPy(): FileOutput? =
   else new FileOutput {
     local parentClass = e2eSubsParent()
     local cname = pascalCase(name)
-    local usesLiteral = fieldLines.contains("Literal[")
-    local usesAny = fieldLines.contains("dict[str, Any]")
+    // String defaults emptied: a default that mentions `Literal[` needs no import.
+    local codeText = PyFormatPkg.blankStrings(fieldLines)
+    local usesLiteral = codeText.contains("Literal[")
+    local usesAny = codeText.contains("dict[str, Any]")
     local typingLine =
       if (usesLiteral && usesAny) "from typing import Any, Literal\n"
       else if (usesLiteral) "from typing import Literal\n"
