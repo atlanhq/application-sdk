@@ -276,7 +276,16 @@ def test_a_shared_stem_resolves_under_the_named_entrypoint(
 
 def test_a_shared_stem_without_an_entrypoint_resolves_in_sorted_order(
     shared_stem_clients: tuple[TestClient, TestClient],
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    """The directory listing is forced into reverse order, so a resolver that
+    takes the first file ``rglob`` yields would serve ``beta``'s copy."""
+    real_rglob = Path.rglob
+
+    def reverse_rglob(self: Path, pattern: str, **kwargs: object) -> list[Path]:
+        return sorted(real_rglob(self, pattern, **kwargs), reverse=True)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(Path, "rglob", reverse_rglob)
     worker, host = shared_stem_clients
     path = "/workflows/v1/configmap/form"
     w, h = worker.get(path), host.get(path)
