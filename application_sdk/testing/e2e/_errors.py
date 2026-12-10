@@ -174,6 +174,24 @@ class AmbiguousDAGRunError(InvalidInputError):
 
 
 @dataclass(kw_only=True)
+class EmptyRequiredDAGNodesError(InvalidInputError):
+    """A run resolved with an empty ``required_dag_nodes``.
+
+    The skip-tolerant DAG gate passes when every required node succeeded and no
+    node hard-failed. With nothing required, the first half is vacuously true
+    and Pending or Running nodes are tolerated, so a DAG that never started
+    grades green. On a suite with ``expect_connection`` False nothing in Atlas
+    is checked after that gate, so no other verdict catches it.
+
+    Raised when the run is resolved, so it surfaces at setup rather than as a
+    green run that proved nothing.
+    """
+
+    code: ClassVar[str] = "INVALID_INPUT_EMPTY_REQUIRED_DAG_NODES"
+    field: str | None = "required_dag_nodes"
+
+
+@dataclass(kw_only=True)
 class InvalidLineageEdgeDeclarationError(InvalidInputError):
     """An ``expected_lineage_edges`` entry cannot be graded as written.
 
