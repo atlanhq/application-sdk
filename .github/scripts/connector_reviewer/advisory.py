@@ -22,7 +22,7 @@ import functools
 import re
 from dataclasses import dataclass
 
-from reviewer_core.diff import FileDiff
+from reviewer_core.diff import changed_paths  # noqa: F401 - re-exported
 
 _MAX_NAMED = 3
 _PATHS = "{paths}"
@@ -130,17 +130,6 @@ def glob_match(path: str, glob: str) -> bool:
             return False
         states = _closure(steps, nxt)
     return len(steps) in states
-
-
-def changed_paths(files: list[FileDiff]) -> list[str]:
-    """Every path a diff touches, a rename's former name included: renaming a
-    Dockerfile away still changes the Dockerfile."""
-    out: list[str] = []
-    for fd in files:
-        for p in (fd.old_path, fd.path):
-            if p and p not in out:
-                out.append(p)
-    return out
 
 
 def _code(path: str) -> str:
