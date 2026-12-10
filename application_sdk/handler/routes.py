@@ -20,6 +20,10 @@ Second, the request body is read with :func:`read_json_object`, so a body
 that is not valid JSON, or is valid JSON but not an object, answers the same 422
 envelope as a body that fails its typed contract (``Invalid request: body``,
 never echoing the body) instead of a bare 500, on both surfaces.
+Since then, a handler raise on ``/auth`` and ``/metadata`` answers the same
+failure envelope ``/check`` does (:func:`_failure_envelope`: ``success``,
+``message``, ``detail``, the typed ``error``), not a bare ``{"detail"}``; the
+status and ``detail`` are unchanged.
 The other differences are the seams a thin package needs:
 
 * ``app_package`` names the package holding per-entrypoint handler modules
@@ -369,17 +373,88 @@ def _preflight_failure_response(
 def _preflight_failure_body(
     exc: AppError, app_name: str, detail: str | None = None
 ) -> dict[str, Any]:
-    """The body :func:`_preflight_failure_response` sends."""
+    """The body :func:`_preflight_failure_response` sends.
+
+    The shared :func:`_failure_envelope`, with ``data`` and ``preflight`` filled
+    from the unverifiable verdict the SageV2 widget renders.
+    """
     output = unverifiable_preflight_result(exc, app_name, include_cause=False)
-    body = _preflight_response(output, success=False)
-    failure = output.checks[0].error
-    body["detail"] = redact_secrets(detail if detail is not None else output.message)
-    body["error"] = (
-        _redacted_error(failure.model_dump(mode="json", exclude_none=True))
-        if failure is not None
-        else None
+    return {
+        **_failure_envelope(output, detail),
+        **_preflight_response(output, success=False),
+    }
+
+
+def _failure_envelope(
+    unverified: PreflightOutput, detail: str | None = None
+) -> dict[str, Any]:
+    """The body every credential route answers a handler raise with.
+
+    ``/auth``, ``/check`` and ``/metadata`` all answer a raise with this
+    envelope, so a caller reads the same ``error`` (the typed, redacted
+    ``FailureDetails``: ``code``, ``audience``, ``retryable``,
+    ``suggested_action``) whichever route failed. ``success`` is false and
+    ``data`` is ``None``; ``/check`` overlays its verdict ``data`` and
+    ``preflight``.
+
+    ``unverified`` is :func:`unverifiable_preflight_result` for the raise, built
+    with ``include_cause=False``: its one check carries the leaf's own details,
+    or an ``InternalError`` when the leaf cannot build them, so this never
+    raises. ``detail`` is kept for callers that read the pre-envelope
+    ``{"detail": ...}`` body; it defaults to the error message.
+    """
+    failure = unverified.checks[0].error
+    message = redact_secrets(unverified.message)
+    return {
+        "success": False,
+        "message": message,
+        "data": None,
+        "detail": redact_secrets(detail) if detail is not None else message,
+        "error": (
+            _redacted_error(failure.model_dump(mode="json", exclude_none=True))
+            if failure is not None
+            else None
+        ),
+    }
+
+
+def _route_failure_response(
+    e: Exception,
+    what: str,
+    app_name: str,
+    request_id: str,
+    *,
+    component: str,
+) -> JSONResponse:
+    """The ``/auth`` and ``/metadata`` answer to a handler raise.
+
+    Status and ``detail`` are what :func:`_http_error_boundary` answered before:
+    the category status (a ``HandlerError``'s own ``http_status``) and the
+    redacted message (``str(e)`` for a ``HandlerError``, a fixed
+    ``"Internal server error"`` for an untyped raise). The body is the shared
+    :func:`_failure_envelope`, so the raise is typed for the caller as it is on
+    ``/check``: an untyped raise is an ``InternalError`` with
+    ``classification_pending``, never its own text.
+    """
+    status = _route_failure(e, what, app_name, request_id)
+    if isinstance(e, AppError):
+        typed: AppError = e
+        detail = redact_secrets(str(e) if isinstance(e, HandlerError) else e.message)
+    else:
+        # No ``cause``: this error exists only to type the body, which never
+        # renders a cause. The raise itself is logged above by _route_failure.
+        typed = InternalError(
+            message=f"{what} could not complete due to an internal error.",
+            app_name=app_name,
+            retryable=False,
+            component=component,
+            classification_pending=True,
+        )
+        detail = "Internal server error"
+    unverified = unverifiable_preflight_result(typed, app_name, include_cause=False)
+    return JSONResponse(
+        status_code=status, content=_failure_envelope(unverified, detail)
     )
-    return body
 
 
 def _preflight_runtime_summary(result: PreflightOutput) -> dict[str, Any]:
@@ -755,47 +830,60 @@ def register_handler_routes(
             HandlerCredential(key=c.key, value=c.value) for c in auth_input.credentials
         ]
         context = _create_context(credentials)
-        with (
-            bind_handler_context(context),
-            _http_error_boundary("Auth test", app_name, context.request_id_str),
-        ):
-            logger.info(
-                "Auth test started: app=%s request=%s",
-                app_name,
-                context.request_id_str,
-            )
-            # Per-entrypoint dispatch: multi-entrypoint apps may ship
-            # `app.<segment>.handler.test_auth`. The orchestrator sends the
-            # exact entry-point name (resolved from the marketplace catalog),
-            # so this is a direct lookup — when it maps to a per-entrypoint
-            # module, route to it; else (empty/single-entrypoint) fall through
-            # to the app-level `Handler` instance. The SDR activity resolves
-            # through the same helper.
-            entrypoint = _validated_entrypoint(auth_input.entrypoint)
-            run_test_auth = resolve_handler_op(
-                handler, "test_auth", entrypoint, app_package=app_package
-            )
-            result = await run_test_auth(auth_input, context)
-            logger.info(
-                "Auth test completed: app=%s request=%s status=%s",
-                app_name,
-                context.request_id_str,
-                result.status.value,
-            )
-            data = result.model_dump(mode="json", exclude={"error": {"cause_repr"}})
-            data["message"] = redact_secrets(data["message"])
-            if data.get("error") is not None:
-                data["error"] = _redacted_error(data["error"])
-            return JSONResponse(
-                status_code=result.status.http_status,
-                content=_wrap_response(
-                    data,
-                    message=redact_secrets(
-                        result.message or f"Authentication {result.status.value}"
-                    ),
-                    success=result.status.is_success,
+        with bind_handler_context(context):
+            try:
+                return await _test_auth(auth_input, context)
+            except HTTPException:
+                raise
+            except Exception as e:  # noqa: BLE001 — _route_failure_response logs it and answers the failure envelope
+                return _route_failure_response(
+                    e,
+                    "Auth test",
+                    app_name,
+                    context.request_id_str,
+                    component="auth_handler",
+                )
+
+    async def _test_auth(
+        auth_input: AuthInput, context: HandlerContext
+    ) -> JSONResponse:
+        logger.info(
+            "Auth test started: app=%s request=%s",
+            app_name,
+            context.request_id_str,
+        )
+        # Per-entrypoint dispatch: multi-entrypoint apps may ship
+        # `app.<segment>.handler.test_auth`. The orchestrator sends the
+        # exact entry-point name (resolved from the marketplace catalog),
+        # so this is a direct lookup — when it maps to a per-entrypoint
+        # module, route to it; else (empty/single-entrypoint) fall through
+        # to the app-level `Handler` instance. The SDR activity resolves
+        # through the same helper.
+        entrypoint = _validated_entrypoint(auth_input.entrypoint)
+        run_test_auth = resolve_handler_op(
+            handler, "test_auth", entrypoint, app_package=app_package
+        )
+        result = await run_test_auth(auth_input, context)
+        logger.info(
+            "Auth test completed: app=%s request=%s status=%s",
+            app_name,
+            context.request_id_str,
+            result.status.value,
+        )
+        data = result.model_dump(mode="json", exclude={"error": {"cause_repr"}})
+        data["message"] = redact_secrets(data["message"])
+        if data.get("error") is not None:
+            data["error"] = _redacted_error(data["error"])
+        return JSONResponse(
+            status_code=result.status.http_status,
+            content=_wrap_response(
+                data,
+                message=redact_secrets(
+                    result.message or f"Authentication {result.status.value}"
                 ),
-            )
+                success=result.status.is_success,
+            ),
+        )
 
     # ------------------------------------------------------------------
     # Preflight
@@ -883,11 +971,12 @@ def register_handler_routes(
                 _crash_row(e)
                 if isinstance(e, AppError):
                     return _preflight_failure_response(e, app_name, status)
+                # No ``cause``: this error only types the body, which never
+                # renders one; the raise is logged and recorded above.
                 return _preflight_failure_response(
                     InternalError(
                         message="Preflight could not be verified due to an internal error.",
                         app_name=app_name,
-                        cause=e,
                         retryable=False,
                         component="preflight_handler",
                         classification_pending=True,
@@ -964,40 +1053,53 @@ def register_handler_routes(
             for c in metadata_input.credentials
         ]
         context = _create_context(credentials)
-        with (
-            bind_handler_context(context),
-            _http_error_boundary("Metadata fetch", app_name, context.request_id_str),
-        ):
-            logger.info(
-                "Metadata fetch started: app=%s request=%s",
-                app_name,
-                context.request_id_str,
-            )
-            # Per-entrypoint dispatch (see test_auth above for rationale).
-            entrypoint = _validated_entrypoint(metadata_input.entrypoint)
-            run_fetch_metadata = resolve_handler_op(
-                handler, "fetch_metadata", entrypoint, app_package=app_package
-            )
-            result = await run_fetch_metadata(metadata_input, context)
+        with bind_handler_context(context):
+            try:
+                return await _fetch_metadata(metadata_input, context)
+            except HTTPException:
+                raise
+            except Exception as e:  # noqa: BLE001 — _route_failure_response logs it and answers the failure envelope
+                return _route_failure_response(
+                    e,
+                    "Metadata fetch",
+                    app_name,
+                    context.request_id_str,
+                    component="metadata_handler",
+                )
 
-            # Both SqlMetadataOutput and ApiMetadataOutput expose
-            # .objects — model_dump() produces the correct shape for
-            # the corresponding frontend widget (sqltree / apitree).
-            data = [
-                obj.model_dump() if hasattr(obj, "model_dump") else obj
-                for obj in result.objects
-            ]
-            count = len(result.objects)
-            logger.info(
-                "Metadata fetch completed: app=%s request=%s type=%s objects=%d",
-                app_name,
-                context.request_id_str,
-                type(result).__name__,
-                count,
-            )
-            # message omitted: a non-empty message field caused the
-            # frontend filter widgets to render empty dropdowns
-            return JSONResponse(content=_wrap_response(data))
+    async def _fetch_metadata(
+        metadata_input: MetadataInput, context: HandlerContext
+    ) -> JSONResponse:
+        logger.info(
+            "Metadata fetch started: app=%s request=%s",
+            app_name,
+            context.request_id_str,
+        )
+        # Per-entrypoint dispatch (see test_auth above for rationale).
+        entrypoint = _validated_entrypoint(metadata_input.entrypoint)
+        run_fetch_metadata = resolve_handler_op(
+            handler, "fetch_metadata", entrypoint, app_package=app_package
+        )
+        result = await run_fetch_metadata(metadata_input, context)
+
+        # Both SqlMetadataOutput and ApiMetadataOutput expose
+        # .objects — model_dump() produces the correct shape for
+        # the corresponding frontend widget (sqltree / apitree).
+        data = [
+            obj.model_dump() if hasattr(obj, "model_dump") else obj
+            for obj in result.objects
+        ]
+        count = len(result.objects)
+        logger.info(
+            "Metadata fetch completed: app=%s request=%s type=%s objects=%d",
+            app_name,
+            context.request_id_str,
+            type(result).__name__,
+            count,
+        )
+        # message omitted: a non-empty message field caused the
+        # frontend filter widgets to render empty dropdowns
+        return JSONResponse(content=_wrap_response(data))
 
     if include_app_routers:
         include_app_routers_on(app, handler, app_name)
