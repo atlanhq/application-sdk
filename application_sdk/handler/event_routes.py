@@ -238,6 +238,7 @@ async def _handle_event(
         # poison message (and on an ordered broker, block the topic). DROP
         # discards it. The message names the failing fields, never their
         # values: an event's data is caller-controlled.
+        # conformance: ignore[E005,L004] intentional: the traceback chains the pydantic ValidationError, whose text holds the rejected input values; a caller's misfit has no root cause to trace, and the message names the failing fields.
         logger.warning(
             "Dropping event %s: it cannot start a workflow. %s",
             event_id,
