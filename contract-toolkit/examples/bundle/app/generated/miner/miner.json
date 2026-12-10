@@ -1,7 +1,7 @@
 {
   "id": "miner",
   "name": "Query Miner",
-  "logo": "https://assets.atlan.com/assets/snowflake.svg",
+  "logo": "https://assets.atlan.com/assets/ph-gear-light.svg",
   "config": {
     "properties": {
       "credential-guid": {
