@@ -31,8 +31,14 @@ Once enabled, AI assistants (Claude Desktop, Claude Code, Cursor) can discover a
 
 When `ENABLE_MCP=true`, the handler mounts an MCP server at `/mcp`. At startup,
 it scans the `TaskRegistry` for methods decorated with `@mcp_tool` and registers
-them as tools. Each tool's parameters are derived from the task's `Input` Pydantic
-model — fields are automatically converted to JSON Schema.
+them as tools. Each tool takes one `input` argument whose JSON Schema is generated
+from the task's `Input` Pydantic model.
+
+A tool call runs the task in the handler process with an app and task context bound,
+as a Temporal activity does, so `self.logger`, `self.context`, `self.run_id` and
+`self.task_context` work. Each call gets its own `run_id`; heartbeats are discarded;
+`@task` timeouts and retries do not apply; the call's `run_scratch_dir` is deleted
+when the call ends. See `docs/concepts/mcp.md`.
 
 ## Steps
 
@@ -139,14 +145,18 @@ class FetchInput(Input):
     max_tables: Annotated[int, Field(le=1000)] = 100
 ```
 
-The MCP tool parameters become:
+The tool takes one required `input` argument, whose schema holds the model's fields
+(abridged):
 ```json
 {
-  "database": { "type": "string", "required": true },
-  "schema_filter": { "type": "string", "default": ".*" },
-  "max_tables": { "type": "integer", "maximum": 1000, "default": 100 }
+  "input": {
+    "database": { "type": "string", "required": true },
+    "schema_filter": { "type": "string", "default": ".*" },
+    "max_tables": { "type": "integer", "maximum": 1000, "default": 100 }
+  }
 }
 ```
+An AI client calls it as `{"input": {"database": "sales"}}`.
 
 ## Security Note
 
