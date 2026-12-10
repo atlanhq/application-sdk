@@ -46,9 +46,11 @@ This ensures that:
 from __future__ import annotations
 
 import asyncio
+import copy
 import os
+from collections import deque
 from collections.abc import Callable, Coroutine, Iterator
-from dataclasses import dataclass
+from dataclasses import dataclass, fields, is_dataclass
 from enum import Enum
 from typing import TYPE_CHECKING, Any, TypeVar, overload
 
@@ -121,6 +123,170 @@ class NamedFileRef:
     """
 
 
+#: Decides whether the walk descends into field *name* of *parent* (a model or
+#: dataclass instance), whose value is *value*. ``False`` leaves the whole
+#: subtree alone: not yielded, not rebuilt.
+_FieldFilter = Callable[[object, str, object], bool]
+
+
+def _named_children(node: object) -> list[tuple[str, object]] | None:
+    """The named children of a model or dataclass instance, or ``None``.
+
+    A model contributes its declared fields, then its extras (an
+    ``extra="allow"`` contract carrying app state): a ref riding there is as
+    much a hand-off as one in a typed field. A dataclass contributes every
+    field, ``init=False`` ones included, since a ref there is carried too.
+    """
+    if isinstance(node, BaseModel):
+        children = [(name, getattr(node, name)) for name in type(node).model_fields]
+        children.extend((node.model_extra or {}).items())
+        return children
+    if is_dataclass(node) and not isinstance(node, type):
+        return [(f.name, getattr(node, f.name)) for f in fields(node)]
+    return None
+
+
+#: The collections a contract may carry refs in: everything payload safety
+#: admits with ``MaxItems`` (``Sequence`` / ``Set`` / ``Mapping`` validate to
+#: one of these). ``dict`` is walked by value, separately.
+_SEQUENCES = (list, tuple, set, frozenset, deque)
+
+
+def _rebuild_named(node: object, changes: dict[str, object]) -> object:
+    """Copy of model or dataclass *node* with *changes* applied, unvalidated.
+
+    A dataclass is shallow-copied and its fields set past ``frozen``, rather
+    than rebuilt through ``__init__`` / ``dataclasses.replace``: that would
+    re-run ``__post_init__`` and refuse ``init=False`` fields, and a model's
+    ``model_copy`` does not re-validate either.
+    """
+    if isinstance(node, BaseModel):
+        return node.model_copy(update=changes)
+    clone = copy.copy(node)
+    for name, value in changes.items():
+        object.__setattr__(clone, name, value)
+    return clone
+
+
+def _rebuild_sequence(node: object, items: list[object]) -> object:
+    """*items* in the collection type of *node*.
+
+    A ``NamedTuple`` keeps its class; any other subclass of a built-in comes
+    back as the built-in.
+    """
+    if isinstance(node, list):
+        return items
+    if isinstance(node, tuple):
+        make = getattr(type(node), "_make", None)
+        return make(items) if make is not None else tuple(items)
+    if isinstance(node, deque):
+        return deque(items, maxlen=node.maxlen)
+    if isinstance(node, frozenset):
+        return frozenset(items)
+    return set(items)
+
+
+def _walk_file_refs(
+    data: object,
+    *,
+    descend: _FieldFilter | None = None,
+    field: str = "",
+    owner: type | None = None,
+) -> Iterator[NamedFileRef]:
+    """Yield every ``FileReference`` in *data*, with the field it was reached by.
+
+    The one definition of where a ref can sit in a contract tree; every walk
+    in the SDK is this one or :func:`_map_file_refs`, which descends the same
+    shapes. Containers pass the enclosing ``(owner, field)`` down unchanged; a
+    model or dataclass re-keys to its own fields, so a ref on an inner model
+    reports that inner model as its owner.
+
+    Args:
+        data: Model, dataclass, container or scalar to walk.
+        descend: Field filter; ``None`` descends into every field.
+        field: Field name the recursion arrived through.
+        owner: Class declaring ``field``.
+    """
+    if isinstance(data, FileReference):
+        yield NamedFileRef(ref=data, field=field, owner=owner)
+        return
+    named = _named_children(data)
+    if named is not None:
+        for name, value in named:
+            if descend is None or descend(data, name, value):
+                yield from _walk_file_refs(
+                    value, descend=descend, field=name, owner=type(data)
+                )
+    elif isinstance(data, _SEQUENCES):
+        for item in data:
+            yield from _walk_file_refs(item, descend=descend, field=field, owner=owner)
+    elif isinstance(data, dict):
+        for value in data.values():
+            yield from _walk_file_refs(value, descend=descend, field=field, owner=owner)
+
+
+def _map_file_refs(
+    data: object,
+    fn: Callable[[FileReference], object],
+    *,
+    descend: _FieldFilter | None = None,
+    on_dict: Callable[[dict[Any, object]], dict[Any, object]] | None = None,
+) -> object:
+    """Rebuild *data* with every ``FileReference`` replaced by ``fn(ref)``.
+
+    Descends exactly the shapes :func:`_walk_file_refs` does. Never mutates:
+    a node none of whose descendants changed is returned as itself (so
+    ``result is data`` means nothing changed), and a changed one is copied.
+
+    Args:
+        data: Model, dataclass, container or scalar to rebuild.
+        fn: Replacement for one ref; return the ref itself to leave it.
+        descend: Field filter; ``None`` descends into every field.
+        on_dict: Called on each plain dict after its values are mapped, with
+            the mapped copy, and returns the dict to use. Lets a caller treat
+            a dict shaped like a dumped ``FileReference`` as one.
+    """
+    if isinstance(data, FileReference):
+        return fn(data)
+
+    def recurse(value: object) -> object:
+        return _map_file_refs(value, fn, descend=descend, on_dict=on_dict)
+
+    named = _named_children(data)
+    if named is not None:
+        changes: dict[str, object] = {}
+        for name, old in named:
+            if descend is not None and not descend(data, name, old):
+                continue
+            new = recurse(old)
+            if new is not old:
+                changes[name] = new
+        return _rebuild_named(data, changes) if changes else data
+    if isinstance(data, _SEQUENCES):
+        old_items = list(data)
+        items = [recurse(v) for v in old_items]
+        if all(a is b for a, b in zip(items, old_items)):
+            return data
+        return _rebuild_sequence(data, items)
+    if isinstance(data, dict):
+        return _map_dict(data, recurse, on_dict)
+    return data
+
+
+def _map_dict(
+    data: dict[Any, object],
+    recurse: Callable[[object], object],
+    on_dict: Callable[[dict[Any, object]], dict[Any, object]] | None,
+) -> dict[Any, object]:
+    """The dict step of :func:`_map_file_refs`: map values, then *on_dict*."""
+    mapped = {k: recurse(v) for k, v in data.items()}
+    if on_dict is not None:
+        mapped = on_dict(mapped)
+    if mapped.keys() == data.keys() and all(mapped[k] is data[k] for k in data):
+        return data
+    return mapped
+
+
 def iter_named_file_refs(
     data: object, *, field: str = "", owner: type | None = None
 ) -> Iterator[NamedFileRef]:
@@ -128,10 +294,12 @@ def iter_named_file_refs(
 
     The same traversal :func:`_find_file_refs` does — that function is written in
     terms of this one, so the two cannot drift into disagreeing about which refs
-    a tree contains. Containers pass the enclosing ``(owner, field)`` down
-    unchanged; a nested model re-keys to its own fields, so a ref on an inner
-    model reports that inner model as its owner and is therefore never counted as
-    a boundary hand-off.
+    a tree contains, and both are the walk persist and materialise run. It
+    reaches model fields and extras, dataclass fields, and lists, tuples, sets,
+    frozensets, deques and dict values. Containers pass the enclosing
+    ``(owner, field)`` down unchanged; a nested model or dataclass re-keys to
+    its own fields, so a ref on an inner model reports that inner model as its
+    owner and is therefore never counted as a boundary hand-off.
 
     Args:
         data: Model, container or scalar to walk.
@@ -141,24 +309,25 @@ def iter_named_file_refs(
     Yields:
         One :class:`NamedFileRef` per reference, in the tree's own field order.
     """
-    if isinstance(data, FileReference):
-        yield NamedFileRef(ref=data, field=field, owner=owner)
-    elif isinstance(data, BaseModel):
-        for name in type(data).model_fields:
-            yield from iter_named_file_refs(
-                getattr(data, name), field=name, owner=type(data)
-            )
-    elif isinstance(data, (list, tuple)):
-        for item in data:
-            yield from iter_named_file_refs(item, field=field, owner=owner)
-    elif isinstance(data, dict):
-        for value in data.values():
-            yield from iter_named_file_refs(value, field=field, owner=owner)
+    return _walk_file_refs(data, field=field, owner=owner)
 
 
 def _find_file_refs(data: object) -> list[FileReference]:
-    """Recursively find all FileReference instances in a BaseModel/dataclass tree."""
-    return [named.ref for named in iter_named_file_refs(data)]
+    """Every ``FileReference`` in a model / dataclass / container tree."""
+    return [named.ref for named in _walk_file_refs(data)]
+
+
+def _is_lazy_field(node: object, name: str) -> bool:
+    """Whether declared field *name* of model *node* carries the ``Lazy`` marker."""
+    if not isinstance(node, BaseModel):
+        return False
+    info = type(node).model_fields.get(name)
+    return info is not None and any(isinstance(m, Lazy) for m in info.metadata)
+
+
+def _materialize_descends(node: object, name: str, value: object) -> bool:
+    """The materialise pass's field filter: skip a ``Lazy`` ref field."""
+    return not (isinstance(value, FileReference) and _is_lazy_field(node, name))
 
 
 class _LocalCopy(Enum):
@@ -411,13 +580,20 @@ async def _replace_refs(
       best effort, what the refs that finished first uploaded under keys the
       SDK generated, since no result will name them (see
       ``_discard_persisted``).
-    - **Pass 3 (scatter)**: rebuild the tree synchronously via ``model_copy``
-      for frozen ``BaseModel`` parents, writing results from the dict.
+    - **Pass 3 (scatter)**: rebuild the tree synchronously through
+      ``_map_file_refs`` (copies, never mutates), writing results from the
+      dict.
+
+    Passes 1 and 3 are the shared walk (``_walk_file_refs`` /
+    ``_map_file_refs``), so a ref in any shape a contract can declare (model
+    fields and extras, dataclasses, list, tuple, set, frozenset, deque, dict)
+    is persisted or materialised, not only those under a model, list, tuple
+    or dict (FND-6194).
       Subsequent refs sharing a ``storage_path`` adopt the winner's
       ``local_path`` and emit a ``file_ref.materialize.dedup_hit`` debug event.
 
     Args:
-        data: Input model, list, tuple, dict, or scalar.
+        data: Input model, dataclass, collection, or scalar.
         store: obstore store used for upload/download.
         mode: ``"persist"`` or ``"materialize"``.
         output_path: Run-scoped base prefix passed through to
@@ -448,52 +624,31 @@ async def _replace_refs(
     _candidates: list[FileReference] = []
     _needs: dict[int, bool] = {}
 
-    def _is_lazy(node: BaseModel, name: str) -> bool:
-        """Return True if field *name* on *node* carries the ``Lazy`` marker."""
-        return any(isinstance(m, Lazy) for m in type(node).model_fields[name].metadata)
+    def _descend(node: object, name: str, value: object) -> bool:
+        if mode != "materialize":
+            return True
+        if _materialize_descends(node, name, value):
+            return True
+        # conformance: ignore[L018] storage_path is in _KNOWN_EXTRA_KEYS; _build_extra_dict promotes it to an indexed OTLP attribute — %-style would lose the promotion
+        logger.debug(
+            "file_ref.materialize.lazy_skipped",
+            storage_path=getattr(value, "storage_path", None),
+        )
+        return False
 
-    def _collect(node: object) -> None:
-        if isinstance(node, FileReference):
-            if not node.auto_materialize:
-                return  # app owns the lifecycle for this ref — skip
-            if (
-                mode == "persist"
-                and node.local_path is not None
-                and not node.is_durable
-            ):
-                key = str(id(node))
-                if key not in _factories:
-                    _ref = node
-                    _factories[key] = lambda r=_ref: persist_file_reference(
-                        store, r, output_path=output_path
-                    )
-                    _winners[key] = node
-            elif mode == "materialize":
-                _candidates.append(node)
-            return
-        if isinstance(node, BaseModel):
-            for name in type(node).model_fields:
-                value = getattr(node, name)
-                if (
-                    mode == "materialize"
-                    and isinstance(value, FileReference)
-                    and _is_lazy(node, name)
-                ):
-                    # conformance: ignore[L018] storage_path is in _KNOWN_EXTRA_KEYS; _build_extra_dict promotes it to an indexed OTLP attribute — %-style would lose the promotion
-                    logger.debug(
-                        "file_ref.materialize.lazy_skipped",
-                        storage_path=value.storage_path,
-                    )
-                    continue
-                _collect(value)
-        elif isinstance(node, (list, tuple)):
-            for item in node:
-                _collect(item)
-        elif isinstance(node, dict):
-            for v in node.values():
-                _collect(v)
-
-    _collect(data)
+    for named in _walk_file_refs(data, descend=_descend):
+        node = named.ref
+        if not node.auto_materialize:
+            continue  # app owns the lifecycle for this ref — skip
+        if mode == "persist" and node.local_path is not None and not node.is_durable:
+            key = str(id(node))
+            if key not in _factories:
+                _factories[key] = lambda r=node: persist_file_reference(
+                    store, r, output_path=output_path
+                )
+                _winners[key] = node
+        elif mode == "materialize":
+            _candidates.append(node)
 
     if _candidates:
         rehashes: dict[str, asyncio.Task[bool]] = {}
@@ -570,59 +725,27 @@ async def _replace_refs(
     _results: dict[str, FileReference] = dict(pairs)
 
     # ── Pass 3: scatter results back through the tree ─────────────────────────
-    def _scatter(node: Any) -> Any:
-        if isinstance(node, FileReference):
-            if (
-                mode == "persist"
-                and node.local_path is not None
-                and not node.is_durable
-            ):
-                return _results.get(str(id(node)), node)
-            if mode == "materialize" and _needs.get(id(node), False):
-                key = _materialize_key(node)
-                result = _results.get(key, node)
-                if node is not _winners.get(key):
-                    # conformance: ignore[L018] storage_path/dedup_key/reused_local_path/local_path are in _KNOWN_EXTRA_KEYS; _build_extra_dict promotes them to indexed OTLP attributes — %-style would lose the promotion
-                    logger.debug(
-                        "file_ref.materialize.dedup_hit",
-                        storage_path=node.storage_path,
-                        dedup_key=key,
-                        reused_local_path=result.local_path,
-                        local_path=node.local_path,
-                    )
-                return result
-            return node
-
-        if isinstance(node, BaseModel):
-            changes: dict[str, Any] = {}
-            for name in type(node).model_fields:
-                old_val = getattr(node, name)
-                if (
-                    mode == "materialize"
-                    and isinstance(old_val, FileReference)
-                    and _is_lazy(node, name)
-                ):
-                    continue  # leave lazy field as the original durable ref
-                new_val = _scatter(old_val)
-                if new_val is not old_val:
-                    changes[name] = new_val
-            return node.model_copy(update=changes) if changes else node
-
-        if isinstance(node, list):
-            new_list = [_scatter(item) for item in node]
-            return new_list if any(n is not o for n, o in zip(new_list, node)) else node
-
-        if isinstance(node, tuple):
-            new_tuple = tuple(_scatter(item) for item in node)
-            return new_tuple if new_tuple != node else node
-
-        if isinstance(node, dict):
-            new_dict = {k: _scatter(v) for k, v in node.items()}
-            return new_dict if any(new_dict[k] is not node[k] for k in node) else node
-
+    def _scatter(node: FileReference) -> FileReference:
+        if mode == "persist" and node.local_path is not None and not node.is_durable:
+            return _results.get(str(id(node)), node)
+        if mode == "materialize" and _needs.get(id(node), False):
+            key = _materialize_key(node)
+            result = _results.get(key, node)
+            if node is not _winners.get(key):
+                # conformance: ignore[L018] storage_path/dedup_key/reused_local_path/local_path are in _KNOWN_EXTRA_KEYS; _build_extra_dict promotes them to indexed OTLP attributes — %-style would lose the promotion
+                logger.debug(
+                    "file_ref.materialize.dedup_hit",
+                    storage_path=node.storage_path,
+                    dedup_key=key,
+                    reused_local_path=result.local_path,
+                    local_path=node.local_path,
+                )
+            return result
         return node
 
-    return _scatter(data)
+    # The same field filter as pass 1, so a lazy field is left as the
+    # original durable ref.
+    return _map_file_refs(data, _scatter, descend=_descend)
 
 
 @overload
