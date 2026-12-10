@@ -38,7 +38,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 148 |
 | `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
-| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 522 |
+| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 523 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
 | `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 96 |
@@ -15357,6 +15357,13 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Signature:** `Handler`
 - **Summary:** Deprecated alias, served with a warning.
 - **Defined in:** `application_sdk/testing/__init__.py`
+
+#### `list_workflow_slugs` (deprecated)
+
+- **Deprecated:** AEClient.list_workflow_slugs is deprecated; use AEClient.scan_workflow_slugs, which keeps the slugs it read when it could not read the whole listing and says whether it did — will be removed in v4.0.0. Do not use in new code.
+- **Import:** `from application_sdk.testing.harness.automation_engine.client import list_workflow_slugs`
+- **Signature:** `list_workflow_slugs`
+- **Summary:** Deprecated alias, served with a warning.
 
 #### `logger` (deprecated)
 
