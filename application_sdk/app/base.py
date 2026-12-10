@@ -117,6 +117,7 @@ from application_sdk.outputs import Metric, get_outputs
 from application_sdk.outputs.fetch_failures import (
     FETCH_FAILURES_LAYOUT,
     FETCH_FAILURES_TRUNCATED_METRIC,
+    _write_incomplete_marker,
 )
 from application_sdk.preflight.policy import Posture
 from application_sdk.storage import _app_tasks
@@ -2297,7 +2298,10 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         ``MAX_SKIPPED_RECORDS`` lines), adds it as the run artifact
         ``fetch-failures``, and records ``fetch-failures-truncated`` for every
         failure that was counted but neither kept nor lost to a storage
-        failure. See ``application_sdk.outputs.fetch_failures``.
+        failure. When any failure is truncated or unpersisted it also writes
+        ``{run prefix}/fetch-failures.incomplete.json``, so a reader can tell
+        from storage alone that the file is incomplete. See
+        ``application_sdk.outputs.fetch_failures``.
         """
         from application_sdk.execution import (  # noqa: PLC0415 — circular: execution/__init__.py loads _temporal which imports app.base
             build_output_path,
@@ -2307,13 +2311,19 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         )
         from application_sdk.outputs.skipped import merge_run_log  # noqa: PLC0415
 
-        merged = await merge_run_log(
-            build_output_path(), run_temp_dir(), FETCH_FAILURES_LAYOUT
-        )
+        run_prefix, scratch_dir = build_output_path(), run_temp_dir()
+        merged = await merge_run_log(run_prefix, scratch_dir, FETCH_FAILURES_LAYOUT)
         truncated = max(0, input.failure_count - input.unpersisted_count - merged.kept)
         if truncated:
             get_outputs().add_metric(
                 Metric(name=FETCH_FAILURES_TRUNCATED_METRIC, value=truncated)
+            )
+        if truncated or input.unpersisted_count:
+            await _write_incomplete_marker(
+                run_prefix,
+                scratch_dir,
+                truncated=truncated,
+                unpersisted=input.unpersisted_count,
             )
         return MergeFetchFailuresOutput(
             key=merged.key, kept=merged.kept, truncated=truncated

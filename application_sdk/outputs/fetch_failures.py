@@ -23,6 +23,24 @@ the per-item coroutine, and lets everything else propagate::
     async with asyncio.TaskGroup() as tg:  # anything else fails the activity
         tasks = [tg.create_task(fetch_report(r)) for r in report_ids]
 
+When the failure leaves a whole *part* of the source unfetched (one database,
+one data model), pass ``scope=`` so the Publish App keeps the cached assets
+under that qualified-name prefix instead of deleting them::
+
+    record_fetch_failure(
+        FetchFailureReason.SOURCE_UNAVAILABLE,
+        entity_type="Database",
+        record_id="DB1",
+        http_status=503,
+        scope=FetchFailureScope(prefix="default/snowflake/1700000000/DB1"),
+    )
+
+The line then carries ``"scope": {"prefix": ..., "types": ...}``; without
+``scope=`` it carries ``"scope": null`` and protects nothing. ``types`` narrows
+the scope to some Atlan type names (``("Table", "View")``); ``None`` means all.
+Publish treats an asset as in scope when its qualified name equals the prefix
+or starts with ``prefix + "/"``; a ``not_found`` line protects nothing.
+
 This is the sibling of :func:`~application_sdk.outputs.skip_record`, for a
 different question. ``skip_record`` keeps a record the app *received* and chose
 not to emit; a fetch failure has no record, only the id of what is missing, so
@@ -46,7 +64,11 @@ When the activity returns, the output interceptor:
 After ``run()`` returns, the framework task ``App.merge_fetch_failures``
 concatenates the parts into ``{run prefix}/fetch-failures.ndjson``, adds it as
 the run artifact ``fetch-failures``, and the workflow result is marked
-:attr:`~application_sdk.contracts.base.OutputStatus.PARTIAL_SUCCESS`.
+:attr:`~application_sdk.contracts.base.OutputStatus.PARTIAL_SUCCESS`. When the
+file is incomplete (some failures were truncated by the cap or lost to a
+storage failure) it also writes ``{run prefix}/fetch-failures.incomplete.json``
+= ``{"truncated": N, "unpersisted": M}``, so a reader can tell from storage alone
+that the file does not hold every failure.
 
 A run that records nothing produces none of this. An activity that raises
 records nothing either: its failures are dropped with it, and the retry that
@@ -88,12 +110,14 @@ __all__ = [
     "current_fetch_failures",
     "FETCH_FAILURES_ARTIFACT",
     "FETCH_FAILURES_FILE",
+    "FETCH_FAILURES_INCOMPLETE_FILE",
     "FETCH_FAILURES_LAYOUT",
     "FETCH_FAILURES_METRIC",
     "FETCH_FAILURES_PARTS_DIR",
     "FETCH_FAILURES_TRUNCATED_METRIC",
     "FETCH_FAILURES_UNPERSISTED_METRIC",
     "FetchFailureReason",
+    "FetchFailureScope",
     "FetchFailureSink",
     "FetchFailureSnapshot",
     "persist_activity_fetch_failures",
@@ -112,6 +136,7 @@ FETCH_FAILURES_ARTIFACT: Final = "fetch-failures"
 #: Object-store layout under the run prefix (``build_output_path()``).
 FETCH_FAILURES_PARTS_DIR: Final = "fetch-failures/parts"
 FETCH_FAILURES_FILE: Final = "fetch-failures.ndjson"
+FETCH_FAILURES_INCOMPLETE_FILE: Final = "fetch-failures.incomplete.json"
 
 FETCH_FAILURES_LAYOUT: Final = RunLogLayout(
     parts_dir=FETCH_FAILURES_PARTS_DIR,
@@ -136,12 +161,70 @@ class FetchFailureReason(StrEnum):
             source-side permission error).
         RATE_LIMITED: The source kept throttling the request (429) past the
             app's retry budget.
+        INVALID_REQUEST: The source rejected the request as malformed or
+            unsupported (400/422).
     """
 
     SOURCE_UNAVAILABLE = "source_unavailable"
     NOT_FOUND = "not_found"
     FORBIDDEN = "forbidden"
     RATE_LIMITED = "rate_limited"
+    INVALID_REQUEST = "invalid_request"
+
+
+_MAX_SCOPE_PREFIX_LEN: Final = 1024
+_MAX_SCOPE_TYPES: Final = 50
+
+
+@dataclass(frozen=True)
+class FetchFailureScope:
+    """The part of the source a fetch failure left unfetched, by qualified-name prefix.
+
+    Attributes:
+        prefix: A qualified-name prefix, e.g. ``default/snowflake/1700000000/DB1``.
+            Non-empty, at most 1024 characters, with no ``*``, no whitespace,
+            no ``..`` segment and no trailing ``/``.
+        types: Atlan type names the scope is limited to, e.g.
+            ``("Table", "View")``; ``None`` means every type. When set, 1 to 50
+            non-empty names without whitespace.
+
+    Raises:
+        ValueError: If ``prefix`` or ``types`` breaks the rules above.
+    """
+
+    prefix: str
+    types: tuple[str, ...] | None = None
+
+    def __post_init__(self) -> None:
+        prefix = self.prefix
+        if (
+            not isinstance(prefix, str)
+            or not prefix
+            or len(prefix) > _MAX_SCOPE_PREFIX_LEN
+            or "*" in prefix
+            or any(c.isspace() for c in prefix)
+            or ".." in prefix.split("/")
+            or prefix.endswith("/")
+        ):
+            raise ValueError(
+                f"scope prefix must be a non-empty qualified-name prefix of at most "
+                f"{_MAX_SCOPE_PREFIX_LEN} characters with no '*', whitespace, '..' "
+                f"segment or trailing '/', got {prefix!r}"
+            )
+        types = self.types
+        if types is None:
+            return
+        if isinstance(types, str) or not 0 < len(types) <= _MAX_SCOPE_TYPES:
+            raise ValueError(
+                f"scope types must be None or a list of 1 to {_MAX_SCOPE_TYPES} "
+                f"type names, got {types!r}"
+            )
+        types = tuple(types)
+        if not all(
+            isinstance(t, str) and t and not any(c.isspace() for c in t) for t in types
+        ):
+            raise ValueError(f"scope types must be non-empty type names, got {types!r}")
+        object.__setattr__(self, "types", types)
 
 
 def reason_metric_name(reason: FetchFailureReason) -> str:
@@ -225,6 +308,7 @@ def record_fetch_failure(
     endpoint: str | None = None,
     http_status: int | None = None,
     detail: str | None = None,
+    scope: FetchFailureScope | None = None,
 ) -> None:
     """Record that one item could not be fetched, keeping its id for review after the run.
 
@@ -244,14 +328,23 @@ def record_fetch_failure(
             Written to the file only.
         http_status: The HTTP status the source returned, when there was one.
         detail: Optional specifics for the reviewer. Written to the file only.
+        scope: The part of the source this failure left unfetched, when it is
+            more than the one item. The Publish App keeps cached assets in
+            scope instead of deleting them. Written to the file only.
 
     Raises:
-        TypeError: If ``reason`` is not a :class:`FetchFailureReason`.
+        TypeError: If ``reason`` is not a :class:`FetchFailureReason`, or
+            ``scope`` is neither ``None`` nor a :class:`FetchFailureScope`.
     """
     if not isinstance(reason, FetchFailureReason):
         raise TypeError(
             f"reason must be a FetchFailureReason, got {type(reason).__name__}; "
             "free-string reasons cannot be aggregated across the fleet"
+        )
+    if scope is not None and not isinstance(scope, FetchFailureScope):
+        raise TypeError(
+            f"scope must be a FetchFailureScope, got {type(scope).__name__}; "
+            "an unvalidated scope could keep the wrong assets"
         )
     sink = current_fetch_failures.get()
     if sink is None:
@@ -269,6 +362,7 @@ def record_fetch_failure(
             "endpoint": endpoint,
             "http_status": http_status,
             "detail": detail,
+            "scope": scope,
         },
         option=orjson.OPT_APPEND_NEWLINE,
     )
@@ -324,6 +418,27 @@ def _part_location() -> tuple[Path, str]:
 def _write_lines(path: Path, lines: tuple[bytes, ...]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"".join(lines))
+
+
+async def _write_incomplete_marker(
+    run_prefix: str, scratch_dir: str, *, truncated: int, unpersisted: int
+) -> None:
+    """Upload ``{run prefix}/fetch-failures.incomplete.json`` with the missing counts.
+
+    Called by ``App.merge_fetch_failures`` when the merged file does not hold
+    every failure. Raises on a storage failure, so the task retries.
+    """
+    from application_sdk._runtime.offload import (  # noqa: PLC0415 — keep the workflow sandbox import set small
+        run_in_thread,
+    )
+    from application_sdk.storage import (  # noqa: PLC0415 — lazy: heavy
+        upload_file,
+    )
+
+    path = Path(scratch_dir) / FETCH_FAILURES_INCOMPLETE_FILE
+    body = orjson.dumps({"truncated": truncated, "unpersisted": unpersisted})
+    await run_in_thread(_write_lines, path, (body,))
+    await upload_file(f"{run_prefix}/{FETCH_FAILURES_INCOMPLETE_FILE}", local_path=path)
 
 
 async def persist_activity_fetch_failures(sink: FetchFailureSink) -> None:

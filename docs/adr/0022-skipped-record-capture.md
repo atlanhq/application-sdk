@@ -111,8 +111,9 @@ A failed per-item fetch is a different gap from a skip: the app never received a
 is nothing to keep but the id, and the cause is the source, not the data's shape. Filing it under a
 `SkipReason` would mislabel fleet-wide aggregates. It gets a sibling helper,
 `record_fetch_failure(reason, *, entity_type, record_id, endpoint=None, http_status=None,
-detail=None)` (`application_sdk.outputs.fetch_failures`), with its own closed
-`FetchFailureReason` (`source_unavailable`, `not_found`, `forbidden`, `rate_limited`), its own
+detail=None, scope=None)` (`application_sdk.outputs.fetch_failures`), with its own closed
+`FetchFailureReason` (`source_unavailable`, `not_found`, `forbidden`, `rate_limited`,
+`invalid_request`), its own
 metrics (`fetch-failures`, `fetch-failures-<reason>`, `-truncated`, `-unpersisted`), its own
 artifact (`fetch-failures`) and its own framework task (`merge_fetch_failures`). The part layout,
 the merge, the cap, fail-open storage and the derived `PARTIAL_SUCCESS` are shared with skipped
@@ -131,6 +132,12 @@ Two choices differ from `skip_record`, both because a line carries ids only:
 
 The failure threshold stays with the app: an all-items failure is an outage and must raise, but
 only the app knows how many items it expected.
+
+A failure can also name the part of the source it left unfetched: `scope=FetchFailureScope(prefix,
+types=None)`, a validated qualified-name prefix written to the line as `"scope"`. The Publish App
+keeps cached assets in scope instead of deleting them. Because a capped or partly unpersisted file
+would hide scopes, the merge writes `fetch-failures.incomplete.json` beside the file whenever
+`truncated` or `unpersisted` is above zero, and a reader treats the run's failures as unknown.
 
 ## Relationship to `AssetValidationReport`
 

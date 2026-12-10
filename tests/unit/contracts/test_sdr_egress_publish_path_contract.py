@@ -31,6 +31,7 @@ from application_sdk.contracts.base import PublishInputMixin
 from application_sdk.contracts.storage import UploadInput
 from application_sdk.contracts.types import StorageTier
 from application_sdk.execution import get_object_store_prefix
+from application_sdk.outputs.fetch_failures import FETCH_FAILURES_FILE
 from application_sdk.storage.batch import list_keys
 from application_sdk.storage.factory import create_local_store
 
@@ -76,6 +77,13 @@ def test_publish_read_prefix_anchors_to_workflow_output_template() -> None:
     )
     assert egress_transformed == expected
     assert pub.transformed_data_prefix == egress_transformed
+
+
+def test_fetch_failures_path_is_where_the_merge_writes() -> None:
+    """``fetch_failures_path`` == ``<run_prefix>/fetch-failures.ndjson``, the key
+    ``App.merge_fetch_failures`` uploads to, derived like ``transformed_data_prefix``."""
+    pub = PublishInputMixin(output_path=_output_path())
+    assert pub.fetch_failures_path == f"{_run_prefix()}/{FETCH_FAILURES_FILE}"
 
 
 async def test_app_upload_egress_lands_under_publish_run_prefix(tmp_path) -> None:

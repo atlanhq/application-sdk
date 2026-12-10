@@ -25,6 +25,7 @@ from application_sdk.outputs.fetch_failures import (
     FETCH_FAILURES_LAYOUT,
     FETCH_FAILURES_METRIC,
     FETCH_FAILURES_UNPERSISTED_METRIC,
+    FetchFailureScope,
     FetchFailureSink,
     current_fetch_failures,
     persist_activity_fetch_failures,
@@ -116,8 +117,65 @@ class TestRecordFetchFailure:
                 "endpoint": "/reports/{id}",
                 "http_status": 404,
                 "detail": "gone",
+                "scope": None,
             }
         ]
+
+    async def test_scope_reaches_the_part(self, collector, sink, store):
+        record_fetch_failure(
+            FetchFailureReason.SOURCE_UNAVAILABLE,
+            entity_type="Database",
+            record_id="DB1",
+            http_status=503,
+            scope=FetchFailureScope(
+                prefix="default/snowflake/1700000000/DB1", types=["Table", "View"]
+            ),
+        )
+        record_fetch_failure(
+            FetchFailureReason.INVALID_REQUEST,
+            entity_type="Database",
+            record_id="DB2",
+            scope=FetchFailureScope(prefix="default/snowflake/1700000000/DB2"),
+        )
+        await persist_activity_fetch_failures(sink)
+
+        assert [line["scope"] for line in _lines(store[_PART_KEY])] == [
+            {"prefix": "default/snowflake/1700000000/DB1", "types": ["Table", "View"]},
+            {"prefix": "default/snowflake/1700000000/DB2", "types": None},
+        ]
+
+    @pytest.mark.parametrize(
+        ("prefix", "types"),
+        [
+            ("", None),
+            ("default/snowflake/1700000000/*", None),
+            ("default/snowflake/1700000000/DB 1", None),
+            ("default/snowflake/1700000000/../DB1", None),
+            ("default/snowflake/1700000000/DB1/", None),
+            ("d" * 1025, None),
+            ("default/snowflake/1700000000/DB1", ()),
+            ("default/snowflake/1700000000/DB1", "Table"),
+            ("default/snowflake/1700000000/DB1", ("Table", "")),
+            ("default/snowflake/1700000000/DB1", tuple(f"T{i}" for i in range(51))),
+        ],
+    )
+    def test_bad_scope_is_rejected(self, prefix, types):
+        with pytest.raises(ValueError, match="scope"):
+            FetchFailureScope(prefix=prefix, types=types)
+
+    def test_scope_allows_dots_inside_a_segment(self):
+        scope = FetchFailureScope(prefix="default/snowflake/1700000000/DB.v1..x")
+        assert scope.prefix.endswith("DB.v1..x")
+
+    def test_unvalidated_scope_is_rejected(self, sink):
+        with pytest.raises(TypeError, match="FetchFailureScope"):
+            record_fetch_failure(
+                FetchFailureReason.NOT_FOUND,
+                entity_type="R",
+                record_id="x",
+                scope={"prefix": "*"},  # type: ignore[arg-type]
+            )
+        assert sink.seen == 0
 
     async def test_metrics_land_when_the_activity_returns(self, collector, sink, store):
         _record(1)
@@ -140,6 +198,7 @@ class TestRecordFetchFailure:
             "fetch-failures-not-found",
             "fetch-failures-forbidden",
             "fetch-failures-rate-limited",
+            "fetch-failures-invalid-request",
         }
 
     def test_free_string_reason_is_rejected(self, sink):

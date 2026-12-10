@@ -1193,8 +1193,17 @@ Three rules make the pattern work:
   run where every item failed is an outage and must fail, not end `PARTIAL_SUCCESS`.
 
 `reason` is a closed `FetchFailureReason`: `SOURCE_UNAVAILABLE`, `NOT_FOUND`, `FORBIDDEN`,
-`RATE_LIMITED`. Put specifics in `detail`, and give `endpoint` as a template (`/reports/{id}`), not
-a URL with ids or query strings; both reach the file only.
+`RATE_LIMITED`, `INVALID_REQUEST`. Put specifics in `detail`, and give `endpoint` as a template
+(`/reports/{id}`), not a URL with ids or query strings; both reach the file only.
+
+When a failure leaves a whole part of the source unfetched (one database, one data model), pass
+`scope=FetchFailureScope(prefix=..., types=None)` (from `application_sdk.outputs`). `prefix` is a
+qualified-name prefix such as `default/snowflake/1700000000/DB1`; `types` optionally limits it to
+some Atlan type names (`("Table", "View")`). The line gets `"scope": {"prefix", "types"}` (else
+`"scope": null`), and the Publish App keeps cached assets whose qualified name is the prefix or
+starts with `prefix + "/"` instead of deleting them, unless the reason is `NOT_FOUND`. An invalid
+prefix (empty, `*`, whitespace, a `..` segment, a trailing `/`, over 1024 characters) or more than
+50 types raises `ValueError`.
 
 `record_fetch_failure` is a plain function, not a coroutine. It is safe from the event loop, from
 `gather`/`TaskGroup` child tasks, and from a sync function run through `run_in_thread`, which
@@ -1208,6 +1217,10 @@ and uploads its lines. A task that raises records nothing: its retry records its
 result is marked `PARTIAL_SUCCESS`. A run that records nothing is unchanged. Bounding and
 fail-open storage are as for `skip_record`: `MAX_SKIPPED_RECORDS` caps the lines and warnings, and
 `fetch-failures-truncated` / `fetch-failures-unpersisted` account for every failure not in the file.
+When either is above zero the merge also writes `{run prefix}/fetch-failures.incomplete.json`
+(`{"truncated": N, "unpersisted": M}`), so a reader can tell from storage alone that the file is
+incomplete. `PublishInputMixin.fetch_failures_path` carries the merged file's key
+(`{run prefix}/fetch-failures.ndjson`) to the Publish App.
 
 Use `skip_record` for a record the app *received* and chose not to emit; use
 `record_fetch_failure` when there is no record because the fetch failed. See
