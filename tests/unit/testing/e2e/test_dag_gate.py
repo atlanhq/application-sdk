@@ -195,6 +195,11 @@ def _all_pending(
 class TestEmptyRequiredDAGNodesRejected:
     """An empty tuple made the gate vacuously pass a DAG that never ran."""
 
+    def test_the_error_is_in_the_errors_module_export_surface(self) -> None:
+        from application_sdk.testing.e2e import _errors
+
+        assert "EmptyRequiredDAGNodesError" in _errors.__all__
+
     def test_resolving_a_spec_with_an_empty_tuple_raises(self) -> None:
         with pytest.raises(EmptyRequiredDAGNodesError, match="required_dag_nodes"):
             _NoLineage().resolve_dag(DAGSpec(required_dag_nodes=()))
