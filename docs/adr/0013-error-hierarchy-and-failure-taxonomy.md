@@ -174,6 +174,16 @@ Retryability is encoded as a typed `bool` with a per-class `default_retryable`
 ClassVar and a per-instance `retryable: bool | None` override, resolved
 through `AppError.effective_retryable`.
 
+A subclass's `default_retryable` must agree with its category. A leaf whose
+category is `DEPENDENCY_UNAVAILABLE`, `SOURCE_UNAVAILABLE` or `TIMEOUT` defaults
+to retryable; when no retry of the same call can succeed, re-parent it under
+`PreconditionError` or `AppPermissionDeniedError` instead, keeping the domain
+base in the MRO so `except` clauses still catch it. A permission denial from a
+dependency that answered (a 403 from the secret store or object store) is
+`PERMISSION`, not `DEPENDENCY_UNAVAILABLE`: the dependency is up, so it is not
+an outage. `tests/unit/errors/test_category_retryability.py` enforces this over
+every SDK leaf, with an allowlist that needs a written reason per entry.
+
 ---
 
 ### 3. Dataclass-as-schema and the wire envelope

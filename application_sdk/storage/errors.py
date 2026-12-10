@@ -752,7 +752,7 @@ class StorageIntegrityError(DataIntegrityError, StorageError):
 
 
 @dataclass(kw_only=True)
-class ObjectStorePreflightError(StorageError):
+class ObjectStorePreflightError(PreconditionError, StorageError):
     """One or more object stores failed the SDR boot-time access preflight.
 
     Raised by ``application_sdk.storage.preflight.verify_object_store_access``
@@ -764,14 +764,19 @@ class ObjectStorePreflightError(StorageError):
     intended for an operator reading container logs.  ``failure_count`` is
     the number of individual store failures found.
 
-    Because the failure may be due to config, credentials, or connectivity,
-    the categorical parent is ``StorageError`` (``DependencyUnavailableError``)
-    rather than any narrower leaf.
+    The categorical parent is ``PreconditionError`` (category PRECONDITION):
+    the probe runs once at boot and the process exits, so nothing retries the
+    same call, and a missing binding or a wrong credential only clears once
+    the store configuration changes. ``StorageError`` stays a parent so
+    ``except StorageError`` still catches it.
     """
 
-    code: ClassVar[str] = "DEPENDENCY_UNAVAILABLE_STORAGE_PREFLIGHT"
+    code: ClassVar[str] = "PRECONDITION_STORAGE_PREFLIGHT"
+    # conformance: ignore[P002] the AppError parents disagree; declared so base order cannot pick it
+    category: ClassVar[FailureCategory] = FailureCategory.PRECONDITION
     default_retryable: ClassVar[bool] = False
     audience: ClassVar[Audience] = Audience.APP_OWNER
+    _CATEGORICAL_BASE: ClassVar[type[AppError]] = PreconditionError
     # The message already holds the full per-store report, one line per store.
     _STR_FIELDS: ClassVar[tuple[tuple[str, str], ...]] = ()
 

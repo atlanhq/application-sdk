@@ -7687,7 +7687,7 @@ Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, Capaci
 
 - **Import:** `from application_sdk.infrastructure import SecretStoreAccessDeniedError`
 - **Also importable from:** `application_sdk.infrastructure.secrets`
-- **Signature:** `class SecretStoreAccessDeniedError`
+- **Signature:** `class SecretStoreAccessDeniedError(message: str, ...)`
 - **Summary:** The secret store answered with a permission denial for this identity
 - **Defined in:** `application_sdk/infrastructure/secrets.py`
 
