@@ -583,7 +583,8 @@ _CONTRACT_RULES = (
             '`@pytest.mark.preflight_conformance(rule="F016", scenario=...)`. The marker, '
             "not the file's presence, is what counts as a defined scenario. "
             "atlan-metabase-app registers the same matrix once per `@entrypoint` "
-            "through a module-level `entrypoint_matrix(scenario)` parametrize helper. "
+            "through a module-level `entrypoint_matrix(scenario)` parametrize helper; "
+            "entrypoints that share one input contract need it only once between them. "
             "The SDK-owned hung_probe, cancellation_cleanup and budget_retry inject a "
             "probe in place of the handler; an app owes them only below SDK 3.65.0."
         ),
@@ -593,10 +594,11 @@ _CONTRACT_RULES = (
         category="preflight-gate",
         orthogonal_gate="tests",
         since="0.27.0",
-        short_description="Define every required preflight scenario for each entrypoint.",
+        short_description="Define every required preflight scenario for each distinct entrypoint input contract.",
         full_description=(
-            "Every scenario in the F016 matrix must be defined, for each "
-            "``@entrypoint`` the app declares, as a pytest-collected test under "
+            "Every scenario in the F016 matrix must be defined, once for each "
+            "distinct input contract the app's ``@entrypoint`` methods take, as a "
+            "pytest-collected test under "
             "``tests/unit/`` (the tier the test gate always runs) marked "
             '``preflight_conformance(rule="F016", scenario=..., entrypoint=...)`` '
             "that calls ``assert_preflight_result`` from "
@@ -608,7 +610,14 @@ _CONTRACT_RULES = (
             "run (skip, a true skipif or xfail condition, no runnable parametrized "
             "case), a declared-unsupported one, a case whose entrypoint argument "
             "differs from its marker, and one outside the accepted shapes do not "
-            "define the scenario. hung_probe, cancellation_cleanup and budget_retry "
+            "define the scenario. A scenario drives the handler with one input "
+            "contract, so entrypoints whose first parameter resolves to the same "
+            "declaration (through imports, rebindings and string annotations, as "
+            "the contract ledger reads it) share the matrix: a registration for any "
+            "of them covers all, and a missing scenario is reported once, under the "
+            "first by name. An entrypoint whose contract does not resolve owes the "
+            "matrix on its own; an app with no ``@entrypoint`` owes it once, for "
+            "``default``. hung_probe, cancellation_cleanup and budget_retry "
             "test the SDK's preflight runner rather than the app, and the SDK proves "
             "them once in its own suite through its scenario harness: an app whose "
             "``uv.lock`` resolves atlan-application-sdk 3.65.0 or later is not asked "
