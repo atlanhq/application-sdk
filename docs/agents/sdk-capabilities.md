@@ -32,7 +32,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
 | `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 157 |
-| `application_sdk.outputs` | Output collectors and record models for Automation Engine | 47 |
+| `application_sdk.outputs` | Output collectors and record models for Automation Engine | 50 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.preflight` | _(no description)_ | 78 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
@@ -9209,7 +9209,7 @@ Output collectors and record models for Automation Engine
 #### `FetchFailureSnapshot`
 
 - **Import:** `from application_sdk.outputs.fetch_failures import FetchFailureSnapshot`
-- **Signature:** `class FetchFailureSnapshot(seen: int, by_reason: dict[FetchFailureReason, int], lines: tuple[bytes, ...]) -> None`
+- **Signature:** `class FetchFailureSnapshot(seen: int, ...)`
 - **Summary:** What one activity recorded, taken once when its sink is closed.
 - **Defined in:** `application_sdk/outputs/fetch_failures.py`
 
@@ -9432,6 +9432,20 @@ Output collectors and record models for Automation Engine
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/outputs/fetch_failures.py`
 
+#### `FETCH_FAILURES_SCOPED_TRUNCATED_METRIC`
+
+- **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_SCOPED_TRUNCATED_METRIC`
+- **Signature:** `FETCH_FAILURES_SCOPED_TRUNCATED_METRIC: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/outputs/fetch_failures.py`
+
+#### `FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC`
+
+- **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC`
+- **Signature:** `FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/outputs/fetch_failures.py`
+
 #### `FETCH_FAILURES_TRUNCATED_METRIC`
 
 - **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_TRUNCATED_METRIC`
@@ -9443,6 +9457,13 @@ Output collectors and record models for Automation Engine
 
 - **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_UNPERSISTED_METRIC`
 - **Signature:** `FETCH_FAILURES_UNPERSISTED_METRIC: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/outputs/fetch_failures.py`
+
+#### `MAX_SCOPED_FETCH_FAILURES`
+
+- **Import:** `from application_sdk.outputs.fetch_failures import MAX_SCOPED_FETCH_FAILURES`
+- **Signature:** `MAX_SCOPED_FETCH_FAILURES: Final`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/outputs/fetch_failures.py`
 
@@ -16785,10 +16806,11 @@ Strongly-typed Pydantic models for SDK methods. Contracts in `application_sdk.co
   - `PUBLISH_STATE_PREFIX_TEMPLATE: ClassVar[str]` `= 'persistent-artifacts/apps/atlan-publish-app/state/{connection_qn}/publish-state'`
   - `STAGING_DATA_PREFIX_TEMPLATE: ClassVar[str]` `= 'persistent-artifacts/apps/atlan-publish-app/state/{connection_qn}'`
   - `CURRENT_STATE_PREFIX_TEMPLATE: ClassVar[str]` `= 'argo-artifacts/{connection_qn}/current-state'`
-  - `output_path: str` `= ''` — SDK output path. Used to derive ``transformed_data_prefix`` and ``fetch_failures_path``.
+  - `output_path: str` `= ''` — SDK output path. Used to derive ``transformed_data_prefix``.
   - `output_prefix: str` `= ''` — Prefix to strip from ``output_path`` before deriving transformed prefix.
   - `transformed_data_prefix: str` `= ''` — Object-store-relative path to transformed data files.
   - `fetch_failures_path: str` `= ''` — Object-store key of the run's merged ``fetch-failures.ndjson``.
+  - `fetch_failure_count: int` `= -1` — The run's ``fetch-failures`` metric, set by the framework on the
   - `connection_qualified_name: str` `= ''` — Qualified name of the Atlan connection.
   - `publish_state_prefix: str` `= ''` — Auto-derived from ``connection_qualified_name`` if not set.
   - `staging_data_prefix: str` `= ''` — Auto-derived from ``connection_qualified_name`` if not set.
@@ -17285,6 +17307,7 @@ Strongly-typed Pydantic models for SDK methods. Contracts in `application_sdk.co
   - `output_prefix: str` `= ''` — Prefix to strip from ``output_path`` before deriving transformed prefix.
   - `transformed_data_prefix: str` `= ''` — Object-store-relative path to transformed data files.
   - `fetch_failures_path: str` `= ''` — Object-store key of the run's merged ``fetch-failures.ndjson``.
+  - `fetch_failure_count: int` `= -1` — The run's ``fetch-failures`` metric, set by the framework on the
   - `connection_qualified_name: str` `= ''` — Qualified name of the Atlan connection.
   - `publish_state_prefix: str` `= ''` — Auto-derived from ``connection_qualified_name`` if not set.
   - `staging_data_prefix: str` `= ''` — Auto-derived from ``connection_qualified_name`` if not set.
@@ -17653,6 +17676,7 @@ Strongly-typed Pydantic models for SDK methods. Contracts in `application_sdk.co
   - `output_prefix: str` `= ''` — Prefix to strip from ``output_path`` before deriving transformed prefix.
   - `transformed_data_prefix: str` `= ''` — Object-store-relative path to transformed data files.
   - `fetch_failures_path: str` `= ''` — Object-store key of the run's merged ``fetch-failures.ndjson``.
+  - `fetch_failure_count: int` `= -1` — The run's ``fetch-failures`` metric, set by the framework on the
   - `connection_qualified_name: str` `= ''` — Qualified name of the Atlan connection.
   - `publish_state_prefix: str` `= ''` — Auto-derived from ``connection_qualified_name`` if not set.
   - `staging_data_prefix: str` `= ''` — Auto-derived from ``connection_qualified_name`` if not set.

@@ -39,7 +39,10 @@ The line then carries ``"scope": {"prefix": ..., "types": ...}``; without
 ``scope=`` it carries ``"scope": null`` and protects nothing. ``types`` narrows
 the scope to some Atlan type names (``("Table", "View")``); ``None`` means all.
 Publish treats an asset as in scope when its qualified name equals the prefix
-or starts with ``prefix + "/"``; a ``not_found`` line protects nothing.
+or starts with ``prefix + "/"``; a ``not_found`` line protects nothing. Scoped
+lines are kept outside :data:`MAX_SKIPPED_RECORDS`, once per (prefix, types,
+reason), up to :data:`MAX_SCOPED_FETCH_FAILURES` distinct per activity and per
+run.
 
 This is the sibling of :func:`~application_sdk.outputs.skip_record`, for a
 different question. ``skip_record`` keeps a record the app *received* and chose
@@ -51,8 +54,9 @@ shape.
 loop, from ``asyncio.gather`` / ``TaskGroup`` child tasks, and from a sync
 function run through ``run_in_thread`` — all of which see the activity's sink
 through the copied context. A line holds ids only, never source data, so the
-activity's lines are kept in memory (bounded by :data:`MAX_SKIPPED_RECORDS`)
-and written once when the activity returns.
+activity's lines are kept in memory (bounded by :data:`MAX_SKIPPED_RECORDS`
+and :data:`MAX_SCOPED_FETCH_FAILURES`) and written once when the activity
+returns.
 
 When the activity returns, the output interceptor:
 
@@ -66,12 +70,17 @@ concatenates the parts into ``{run prefix}/fetch-failures.ndjson``, adds it as
 the run artifact ``fetch-failures``, and the workflow result is marked
 :attr:`~application_sdk.contracts.base.OutputStatus.PARTIAL_SUCCESS`. Before
 merging it writes ``{run prefix}/fetch-failures.incomplete.json`` =
-``{"pending": true}`` (plus ``"unpersisted"`` when known). After the merge it
-overwrites the marker with ``{"truncated": N, "unpersisted": M}`` when the file
-is incomplete (failures truncated by the cap or lost to a storage failure), or
-deletes it when the file is complete. A reader can so tell from storage alone
-whether the file holds every failure; a marker left by a failed merge or delete
-only makes it keep more.
+``{"pending": true}`` (plus ``"unpersisted"`` when scoped lines are known lost).
+After the merge it overwrites the marker with ``{"truncated": N,
+"unpersisted": M}`` -- *scoped* lines dropped past the bound or lost to a
+storage failure -- when a scoped line may be missing, and deletes it otherwise.
+A lost unscoped line protects nothing, so it is a metric only. A reader can so
+tell from storage alone whether the file holds every scope; a marker left by a
+failed merge or delete only makes it keep more. The workflow sets
+``fetch_failures_path`` and ``fetch_failure_count`` on a
+:class:`~application_sdk.contracts.base.PublishInputMixin` result to the merged
+file's key under ``build_output_path()`` and the run's ``fetch-failures``
+count.
 
 A run that records nothing produces none of this. An activity that raises
 records nothing either: its failures are dropped with it, and the retry that
@@ -94,6 +103,7 @@ from __future__ import annotations
 import contextvars
 import tempfile
 import threading
+import unicodedata
 import uuid
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -105,9 +115,10 @@ import orjson
 from application_sdk._logging import get_logger
 from application_sdk._storage_keys import has_unsafe_segment
 from application_sdk.outputs.collector import get_outputs
-from application_sdk.outputs.models import Metric
+from application_sdk.outputs.models import Artifact, Metric
 from application_sdk.outputs.skipped import (
     MAX_SKIPPED_RECORDS,
+    MergeResult,
     RunLogLayout,
     activity_part_stem,
 )
@@ -120,8 +131,11 @@ __all__ = [
     "FETCH_FAILURES_LAYOUT",
     "FETCH_FAILURES_METRIC",
     "FETCH_FAILURES_PARTS_DIR",
+    "FETCH_FAILURES_SCOPED_TRUNCATED_METRIC",
+    "FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC",
     "FETCH_FAILURES_TRUNCATED_METRIC",
     "FETCH_FAILURES_UNPERSISTED_METRIC",
+    "MAX_SCOPED_FETCH_FAILURES",
     "FetchFailureReason",
     "FetchFailureScope",
     "FetchFailureSink",
@@ -137,6 +151,10 @@ _logger = get_logger(__name__)
 FETCH_FAILURES_METRIC: Final = "fetch-failures"
 FETCH_FAILURES_TRUNCATED_METRIC: Final = "fetch-failures-truncated"
 FETCH_FAILURES_UNPERSISTED_METRIC: Final = "fetch-failures-unpersisted"
+#: Scoped lines dropped past :data:`MAX_SCOPED_FETCH_FAILURES`, and scoped lines
+#: in a part that failed to upload. Either makes the merge keep the marker.
+FETCH_FAILURES_SCOPED_TRUNCATED_METRIC: Final = "fetch-failures-scoped-truncated"
+FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC: Final = "fetch-failures-scoped-unpersisted"
 FETCH_FAILURES_ARTIFACT: Final = "fetch-failures"
 
 #: Object-store layout under the run prefix (``build_output_path()``).
@@ -178,6 +196,11 @@ class FetchFailureReason(StrEnum):
     INVALID_REQUEST = "invalid_request"
 
 
+#: Distinct scoped lines kept per activity and per run, deduplicated by
+#: (prefix, types, reason). Scoped lines are kept outside
+#: :data:`MAX_SKIPPED_RECORDS`; past this bound the run's file is incomplete.
+MAX_SCOPED_FETCH_FAILURES: Final = 1000
+
 _MAX_SCOPE_PREFIX_LEN: Final = 1024
 _MAX_SCOPE_TYPES: Final = 50
 
@@ -188,9 +211,9 @@ class FetchFailureScope:
 
     Attributes:
         prefix: A qualified-name prefix, e.g. ``default/snowflake/1700000000/DB1``.
-            Non-empty, at most 1024 characters, with no ``*``, no whitespace,
-            no ``.`` or ``..`` segment (``has_unsafe_segment``) and no trailing
-            ``/``.
+            Non-empty, at most 1024 characters, with no ``*``, no control
+            character, no ``.`` or ``..`` segment (``has_unsafe_segment``) and
+            no trailing ``/``. Spaces are allowed (``.../My DB``).
         types: Atlan type names the scope is limited to, e.g.
             ``("Table", "View")``; ``None`` means every type. When set, 1 to 50
             non-empty names without whitespace.
@@ -209,14 +232,14 @@ class FetchFailureScope:
             or not prefix
             or len(prefix) > _MAX_SCOPE_PREFIX_LEN
             or "*" in prefix
-            or any(c.isspace() for c in prefix)
+            or any(unicodedata.category(c) == "Cc" for c in prefix)
             or has_unsafe_segment(prefix)
             or prefix.endswith("/")
         ):
             raise ValueError(
                 f"scope prefix must be a non-empty qualified-name prefix of at most "
-                f"{_MAX_SCOPE_PREFIX_LEN} characters with no '*', whitespace, '.' or "
-                f"'..' segment or trailing '/', got {prefix!r}"
+                f"{_MAX_SCOPE_PREFIX_LEN} characters with no '*', control character, "
+                f"'.' or '..' segment or trailing '/', got {prefix!r}"
             )
         types = self.types
         if types is None:
@@ -246,12 +269,18 @@ class FetchFailureSnapshot:
     Attributes:
         seen: Every failure recorded, including those past the cap.
         by_reason: ``seen`` split by reason.
-        lines: The kept NDJSON lines; at most :data:`MAX_SKIPPED_RECORDS`.
+        lines: The kept NDJSON lines, scoped first: every distinct scoped line
+            (at most :data:`MAX_SCOPED_FETCH_FAILURES`), then at most
+            :data:`MAX_SKIPPED_RECORDS` unscoped ones.
+        scoped: How many of ``lines`` are scoped.
+        scoped_truncated: Scoped lines dropped past the bound.
     """
 
     seen: int
     by_reason: dict[FetchFailureReason, int]
     lines: tuple[bytes, ...]
+    scoped: int = 0
+    scoped_truncated: int = 0
 
 
 @dataclass
@@ -268,11 +297,24 @@ class FetchFailureSink:
     _seen: int = 0
     _by_reason: dict[FetchFailureReason, int] = field(default_factory=dict)
     _lines: list[bytes] = field(default_factory=list)
+    _scoped: dict[tuple[FetchFailureScope, FetchFailureReason], bytes] = field(
+        default_factory=dict
+    )
+    _scoped_truncated: int = 0
     _closed: bool = False
     _lock: threading.Lock = field(default_factory=threading.Lock)
 
-    def add(self, reason: FetchFailureReason, line: bytes) -> int | None:
-        """Count one failure and keep ``line`` while under the cap.
+    def add(
+        self,
+        reason: FetchFailureReason,
+        line: bytes,
+        scope: FetchFailureScope | None = None,
+    ) -> int | None:
+        """Count one failure and keep ``line``.
+
+        An unscoped line is kept while under :data:`MAX_SKIPPED_RECORDS`. A
+        scoped line is kept outside that cap, once per (scope, reason), up to
+        :data:`MAX_SCOPED_FETCH_FAILURES` distinct.
 
         Returns the activity's running count, or ``None`` when the sink was
         already closed (the activity returned before the call landed).
@@ -282,8 +324,14 @@ class FetchFailureSink:
                 return None
             self._seen += 1
             self._by_reason[reason] = self._by_reason.get(reason, 0) + 1
-            if len(self._lines) < MAX_SKIPPED_RECORDS:
-                self._lines.append(line)
+            if scope is None:
+                if len(self._lines) < MAX_SKIPPED_RECORDS:
+                    self._lines.append(line)
+            elif (scope, reason) not in self._scoped:
+                if len(self._scoped) < MAX_SCOPED_FETCH_FAILURES:
+                    self._scoped[(scope, reason)] = line
+                else:
+                    self._scoped_truncated += 1
             return self._seen
 
     @property
@@ -298,7 +346,10 @@ class FetchFailureSink:
             return FetchFailureSnapshot(
                 seen=self._seen,
                 by_reason=dict(self._by_reason),
-                lines=tuple(self._lines),
+                # Scoped first: the merge reads scopes up to the first unscoped line.
+                lines=(*self._scoped.values(), *self._lines),
+                scoped=len(self._scoped),
+                scoped_truncated=self._scoped_truncated,
             )
 
 
@@ -373,7 +424,7 @@ def record_fetch_failure(
         },
         option=orjson.OPT_APPEND_NEWLINE,
     )
-    seen = sink.add(reason, line)
+    seen = sink.add(reason, line, scope)
 
     if seen is None:
         _logger.warning(
@@ -425,6 +476,93 @@ def _part_location() -> tuple[Path, str]:
 def _write_lines(path: Path, lines: tuple[bytes, ...]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(b"".join(lines))
+
+
+def _append_part(
+    part: Path, merged: Path, room: int, scopes: set[tuple[object, ...]]
+) -> tuple[int, int, int]:
+    """Append one part to ``merged``: its new scoped lines, then up to ``room`` unscoped.
+
+    A part lists its scoped lines first (:meth:`FetchFailureSink.close`), so
+    lines are parsed only until the first unscoped one; the rest are copied.
+    A scoped line already in ``scopes`` (same prefix, types and reason) is
+    skipped; one past :data:`MAX_SCOPED_FETCH_FAILURES` distinct is dropped.
+
+    Returns (scoped lines appended, unscoped lines appended, scoped dropped).
+    """
+    scoped = unscoped = dropped = 0
+    with part.open("rb") as src, merged.open("ab") as dst:
+        for line in src:
+            record = orjson.loads(line)
+            scope = record.get("scope")
+            if scope is None:
+                if unscoped < room:
+                    dst.write(line)
+                    unscoped += 1
+                break
+            key = (scope["prefix"], tuple(scope["types"] or ()), record["reason"])
+            if key in scopes:
+                continue
+            if len(scopes) >= MAX_SCOPED_FETCH_FAILURES:
+                dropped += 1
+                continue
+            scopes.add(key)
+            dst.write(line)
+            scoped += 1
+        for line in src:
+            if unscoped >= room:
+                break
+            dst.write(line)
+            unscoped += 1
+    return scoped, unscoped, dropped
+
+
+async def _merge_fetch_failure_parts(
+    run_prefix: str, scratch_dir: str
+) -> tuple[MergeResult, int]:
+    """Merge the run's parts into ``{run prefix}/fetch-failures.ndjson`` and register the artifact.
+
+    Every distinct scoped line is kept (up to :data:`MAX_SCOPED_FETCH_FAILURES`
+    per run); unscoped lines share the :data:`MAX_SKIPPED_RECORDS` cap, as in
+    :func:`~application_sdk.outputs.skipped.merge_run_log`. Returns the merge
+    result (``key=None`` when there were no parts) and the scoped lines
+    dropped past the bound.
+    """
+    from application_sdk._runtime.offload import (  # noqa: PLC0415 — keep the workflow sandbox import set small
+        run_in_thread,
+    )
+    from application_sdk.storage import (  # noqa: PLC0415 — lazy: heavy
+        download_file,
+        list_data_keys,
+        upload_file,
+    )
+
+    layout = FETCH_FAILURES_LAYOUT
+    parts = sorted(await list_data_keys(f"{run_prefix}/{layout.parts_dir}/"))
+    if not parts:
+        return MergeResult(key=None, kept=0), 0
+
+    work = Path(scratch_dir) / f"{layout.artifact}-merge"
+    merged = work / layout.file_name
+    await run_in_thread(work.mkdir, parents=True, exist_ok=True)
+    await run_in_thread(merged.write_bytes, b"")  # truncate a retried attempt's file
+
+    scopes: set[tuple[object, ...]] = set()
+    kept = unscoped = dropped = 0
+    for index, part_key in enumerate(parts):
+        local_part = work / f"part-{index}.ndjson"
+        await download_file(part_key, local_path=local_part)
+        s, u, d = await run_in_thread(
+            _append_part, local_part, merged, MAX_SKIPPED_RECORDS - unscoped, scopes
+        )
+        kept, unscoped, dropped = kept + s + u, unscoped + u, dropped + d
+
+    key = f"{run_prefix}/{layout.file_name}"
+    await upload_file(key, local_path=merged)
+    get_outputs().add_artifact(
+        Artifact(name=layout.artifact, path=key, display_name=layout.display_name)
+    )
+    return MergeResult(key=key, kept=kept), dropped
 
 
 async def _write_incomplete_marker(
@@ -484,6 +622,13 @@ async def persist_activity_fetch_failures(sink: FetchFailureSink) -> None:
     for reason, count in snapshot.by_reason.items():
         outputs.add_metric(Metric(name=reason_metric_name(reason), value=count))
 
+    if snapshot.scoped_truncated:
+        outputs.add_metric(
+            Metric(
+                name=FETCH_FAILURES_SCOPED_TRUNCATED_METRIC,
+                value=snapshot.scoped_truncated,
+            )
+        )
     kept = len(snapshot.lines)
     try:
         from application_sdk._runtime.offload import (  # noqa: PLC0415 — keep the workflow sandbox import set small
@@ -510,3 +655,10 @@ async def persist_activity_fetch_failures(sink: FetchFailureSink) -> None:
             exc_info=True,
         )
         outputs.add_metric(Metric(name=FETCH_FAILURES_UNPERSISTED_METRIC, value=kept))
+        if snapshot.scoped:
+            outputs.add_metric(
+                Metric(
+                    name=FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC,
+                    value=snapshot.scoped,
+                )
+            )

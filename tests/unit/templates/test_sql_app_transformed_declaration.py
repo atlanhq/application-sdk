@@ -175,11 +175,6 @@ class TestRunVerifiesTransformedDeclaration:
 
         assert result.transformed_data_prefix == PREFIX
         assert result.output_path == OUTPUT_PATH
-        # The merged fetch-failures key sits beside it, as an object-store key
-        # rather than the mixin's derivation from the local OUTPUT_PATH.
-        assert result.fetch_failures_path == (
-            "artifacts/apps/test/workflows/wf-1/run-1/fetch-failures.ndjson"
-        )
 
     async def test_verification_does_not_download_the_transformed_files(self) -> None:
         """The check is a HEAD. Left on, the interceptor would materialise

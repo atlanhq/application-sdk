@@ -136,10 +136,14 @@ only the app knows how many items it expected.
 A failure can also name the part of the source it left unfetched: `scope=FetchFailureScope(prefix,
 types=None)`, a validated qualified-name prefix written to the line as `"scope"`. The Publish App
 keeps cached assets in scope instead of deleting them. Because a capped or partly unpersisted file
-would hide scopes, the merge writes `fetch-failures.incomplete.json` (`{"pending": true}`) before
-it merges, overwrites it with the `truncated` / `unpersisted` counts when either is above zero, and
-deletes it only when the file is complete; a reader that finds it treats the run's failures as
-unknown. Writing it first means a merge that fails after uploading the file still leaves a marker.
+would hide scopes, scoped lines are kept outside that cap (deduplicated by prefix, types and
+reason, at most `MAX_SCOPED_FETCH_FAILURES` distinct), and the merge writes
+`fetch-failures.incomplete.json` (`{"pending": true}`) before it merges, overwrites it with the
+scoped `truncated` / `unpersisted` counts when a scoped line may be missing, and deletes it
+otherwise; a reader that finds it treats the run's failures as unknown. Lost unscoped lines protect
+nothing, so they stay metrics, and a large unscoped tail never makes every run keep everything. The
+workflow, not `output_path`, sets `fetch_failures_path` and `fetch_failure_count` on the result, so
+the path is where the merge writes even for an app with a custom `output_path`. Writing it first means a merge that fails after uploading the file still leaves a marker.
 One gap remains: a call that lands after its activity's sink closed is logged but lost, with no
 metric and no marker.
 

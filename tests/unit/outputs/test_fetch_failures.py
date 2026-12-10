@@ -23,15 +23,17 @@ from application_sdk.outputs import (
     record_fetch_failure,
 )
 from application_sdk.outputs.fetch_failures import (
-    FETCH_FAILURES_LAYOUT,
     FETCH_FAILURES_METRIC,
+    FETCH_FAILURES_SCOPED_TRUNCATED_METRIC,
+    FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC,
     FETCH_FAILURES_UNPERSISTED_METRIC,
     FetchFailureSink,
+    _merge_fetch_failure_parts,
     current_fetch_failures,
     persist_activity_fetch_failures,
     reason_metric_name,
 )
-from application_sdk.outputs.skipped import activity_part_stem, merge_run_log
+from application_sdk.outputs.skipped import activity_part_stem
 
 _RUN_PREFIX = "artifacts/apps/a/workflows/wf/run"
 
@@ -149,7 +151,8 @@ class TestRecordFetchFailure:
         [
             ("", None),
             ("default/snowflake/1700000000/*", None),
-            ("default/snowflake/1700000000/DB 1", None),
+            ("default/snowflake/1700000000/DB\t1", None),
+            ("default/snowflake/1700000000/DB\n1", None),
             ("default/snowflake/1700000000/../DB1", None),
             ("default/snowflake/1700000000\\..\\DB1", None),
             ("default/snowflake/1700000000/DB1/", None),
@@ -163,6 +166,45 @@ class TestRecordFetchFailure:
     def test_bad_scope_is_rejected(self, prefix, types):
         with pytest.raises(ValueError, match="scope"):
             FetchFailureScope(prefix=prefix, types=types)
+
+    def test_scope_allows_spaces(self):
+        """R3.3: real qualified names have spaces (a Snowflake ``"My DB"``)."""
+        scope = FetchFailureScope(prefix="default/snowflake/1700000000/My DB")
+        assert scope.prefix == "default/snowflake/1700000000/My DB"
+
+    async def test_scoped_lines_bypass_the_cap_dedupe_and_come_first(
+        self, collector, sink, store
+    ):
+        db1 = FetchFailureScope(prefix="default/snowflake/1700000000/DB1")
+        with mock.patch.object(fetch_failures, "MAX_SKIPPED_RECORDS", 2):
+            for i in range(3):
+                _record(i)
+            for i in range(2):  # the same scope and reason twice: kept once
+                record_fetch_failure(
+                    FetchFailureReason.SOURCE_UNAVAILABLE,
+                    entity_type="Database",
+                    record_id=f"db{i}",
+                    scope=db1,
+                )
+            await persist_activity_fetch_failures(sink)
+
+        lines = _lines(store[_PART_KEY])
+        assert [line["record_id"] for line in lines] == ["db0", "r0", "r1"]
+        assert collector.to_dict()["metrics"][FETCH_FAILURES_METRIC] == 5
+
+    async def test_scoped_bound_is_counted(self, collector, sink, store):
+        with mock.patch.object(fetch_failures, "MAX_SCOPED_FETCH_FAILURES", 1):
+            for i in range(3):
+                record_fetch_failure(
+                    FetchFailureReason.SOURCE_UNAVAILABLE,
+                    entity_type="Database",
+                    record_id=f"db{i}",
+                    scope=FetchFailureScope(prefix=f"default/snowflake/1/DB{i}"),
+                )
+            await persist_activity_fetch_failures(sink)
+
+        assert len(_lines(store[_PART_KEY])) == 1
+        assert collector.numeric_metric(FETCH_FAILURES_SCOPED_TRUNCATED_METRIC) == 2
 
     def test_scope_allows_dots_inside_a_segment(self):
         scope = FetchFailureScope(prefix="default/snowflake/1700000000/DB.v1..x")
@@ -368,6 +410,38 @@ class TestPersistFailsOpen:
         # The counts still land; the lost lines are accounted for.
         assert metrics[FETCH_FAILURES_METRIC] == 2
         assert metrics[FETCH_FAILURES_UNPERSISTED_METRIC] == 2
+        assert FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC not in metrics
+
+    async def test_unpersisted_scoped_lines_are_counted(
+        self, collector, sink, tmp_path
+    ):
+        _record(1)
+        record_fetch_failure(
+            FetchFailureReason.SOURCE_UNAVAILABLE,
+            entity_type="Database",
+            record_id="DB1",
+            scope=FetchFailureScope(prefix="default/snowflake/1700000000/DB1"),
+        )
+        with (
+            mock.patch(
+                "application_sdk.execution._temporal.activity_utils.build_output_path",
+                return_value=_RUN_PREFIX,
+            ),
+            mock.patch.object(
+                fetch_failures,
+                "_part_location",
+                return_value=(tmp_path / "a.ndjson", "a.ndjson"),
+            ),
+            mock.patch.object(
+                storage, "upload_file", new_callable=mock.AsyncMock, side_effect=OSError
+            ),
+            mock.patch.object(fetch_failures, "_logger"),
+        ):
+            await persist_activity_fetch_failures(sink)
+
+        metrics = collector.to_dict()["metrics"]
+        assert metrics[FETCH_FAILURES_UNPERSISTED_METRIC] == 2
+        assert metrics[FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC] == 1
 
 
 class TestMerge:
@@ -375,7 +449,7 @@ class TestMerge:
         store[f"{_RUN_PREFIX}/fetch-failures/parts/a.ndjson"] = b'{"n":1}\n'
         store[f"{_RUN_PREFIX}/fetch-failures/parts/b.ndjson"] = b'{"n":2}\n{"n":3}\n'
 
-        result = await merge_run_log(_RUN_PREFIX, str(tmp_path), FETCH_FAILURES_LAYOUT)
+        result, _ = await _merge_fetch_failure_parts(_RUN_PREFIX, str(tmp_path))
 
         key = f"{_RUN_PREFIX}/fetch-failures.ndjson"
         assert (result.key, result.kept) == (key, 3)
@@ -385,7 +459,7 @@ class TestMerge:
         }
 
     async def test_no_parts_adds_no_artifact(self, collector, store, tmp_path):
-        result = await merge_run_log(_RUN_PREFIX, str(tmp_path), FETCH_FAILURES_LAYOUT)
+        result, _ = await _merge_fetch_failure_parts(_RUN_PREFIX, str(tmp_path))
         assert result.key is None
         assert collector.to_dict() == {}
 

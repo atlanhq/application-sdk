@@ -39,14 +39,13 @@ from application_sdk.outputs import (
     skip_record,
 )
 from application_sdk.outputs.fetch_failures import (
-    FETCH_FAILURES_LAYOUT,
     FETCH_FAILURES_METRIC,
+    _merge_fetch_failure_parts,
 )
 from application_sdk.outputs.skipped import (
     SKIPPED_RECORDS_METRIC,
     SkippableRecord,
     SkippedRecordSink,
-    merge_run_log,
     merge_run_skips,
 )
 from tests.unit._doubles import ActivityInfo, ExecuteInput
@@ -1119,7 +1118,7 @@ class TestFetchFailuresThroughInterceptors:
         assert part_key.startswith(f"{_RUN_PREFIX}/fetch-failures/parts/")
 
         async def merge(input):
-            await merge_run_log(_RUN_PREFIX, str(tmp_path), FETCH_FAILURES_LAYOUT)
+            await _merge_fetch_failure_parts(_RUN_PREFIX, str(tmp_path))
             return Output()
 
         merged = await self._run_activity(merge)

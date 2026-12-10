@@ -1482,21 +1482,3 @@ class TestPublishInputMixinDerivation:
         )
 
         assert obj.transformed_data_prefix == "artifacts/custom/path/transformed"
-        # fetch_failures_path still derives from output_path on its own.
-        assert obj.fetch_failures_path == (
-            "artifacts/apps/x/workflows/wf/run/fetch-failures.ndjson"
-        )
-
-    def test_explicit_fetch_failures_path_not_overridden(self) -> None:
-        from application_sdk.contracts.base import PublishInputMixin
-
-        obj = PublishInputMixin(
-            output_path="artifacts/apps/x/workflows/wf/run",
-            fetch_failures_path="artifacts/custom/fetch-failures.ndjson",
-        )
-
-        assert obj.fetch_failures_path == "artifacts/custom/fetch-failures.ndjson"
-        assert (
-            obj.transformed_data_prefix
-            == "artifacts/apps/x/workflows/wf/run/transformed"
-        )

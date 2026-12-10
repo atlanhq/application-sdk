@@ -1201,9 +1201,11 @@ When a failure leaves a whole part of the source unfetched (one database, one da
 qualified-name prefix such as `default/snowflake/1700000000/DB1`; `types` optionally limits it to
 some Atlan type names (`("Table", "View")`). The line gets `"scope": {"prefix", "types"}` (else
 `"scope": null`), and the Publish App keeps cached assets whose qualified name is the prefix or
-starts with `prefix + "/"` instead of deleting them, unless the reason is `NOT_FOUND`. An invalid
-prefix (empty, `*`, whitespace, a `.` or `..` segment, a trailing `/`, over 1024 characters) or more than
-50 types raises `ValueError`.
+starts with `prefix + "/"` instead of deleting them, unless the reason is `NOT_FOUND`. Spaces are
+allowed (`.../My DB`); an invalid prefix (empty, `*`, a control character, a `.` or `..` segment, a
+trailing `/`, over 1024 characters) or more than 50 types raises `ValueError`. Scoped lines are never
+lost to `MAX_SKIPPED_RECORDS`: they are kept once per (prefix, types, reason), up to
+`MAX_SCOPED_FETCH_FAILURES` (1,000) distinct per task and per run.
 
 `record_fetch_failure` is a plain function, not a coroutine. It is safe from the event loop, from
 `gather`/`TaskGroup` child tasks, and from a sync function run through `run_in_thread`, which
@@ -1218,12 +1220,16 @@ result is marked `PARTIAL_SUCCESS`. A run that records nothing is unchanged. Bou
 fail-open storage are as for `skip_record`: `MAX_SKIPPED_RECORDS` caps the lines and warnings, and
 `fetch-failures-truncated` / `fetch-failures-unpersisted` account for every failure not in the file.
 The merge writes `{run prefix}/fetch-failures.incomplete.json` = `{"pending": true}` *before* it
-merges, then overwrites it with `{"truncated": N, "unpersisted": M}` when either is above zero, or
-deletes it when the file is complete. A reader can so tell from storage alone whether the file is
-complete; a marker left by a failed merge or delete only makes it keep more. A
+merges, then overwrites it with `{"truncated": N, "unpersisted": M}` when a *scoped* line may be
+missing (past the scoped bound, or in a part that failed to upload), or deletes it otherwise. Lost
+unscoped lines protect nothing, so they stay metrics only. A reader can so tell from storage alone
+whether every scope is in the file; a marker left by a failed merge or delete only makes it keep
+more. A
 `record_fetch_failure` call that lands after its task returned is logged but lost: no metric or
-marker reflects it. `PublishInputMixin.fetch_failures_path` carries the merged file's key
-(`{run prefix}/fetch-failures.ndjson`) to the Publish App.
+marker reflects it. On a `PublishInputMixin` result the workflow sets `fetch_failures_path` to the merged file's key
+(`{run prefix}/fetch-failures.ndjson`, where the merge writes, whatever `output_path` is) and
+`fetch_failure_count` to the run's `fetch-failures` count (0 when none; the default `-1` means
+unknown).
 
 Use `skip_record` for a record the app *received* and chose not to emit; use
 `record_fetch_failure` when there is no record because the fetch failed. See

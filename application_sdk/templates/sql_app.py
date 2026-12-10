@@ -147,7 +147,6 @@ from application_sdk.errors.wire import (
 from application_sdk.execution import build_output_path, get_object_store_prefix  # noqa: F401
 from application_sdk.infrastructure.context import get_infrastructure  # noqa: F401
 from application_sdk.observability.logger_adaptor import get_logger
-from application_sdk.outputs.fetch_failures import FETCH_FAILURES_FILE
 
 # The prime task, the per-entity I/O and the run()-override helpers are
 # mixins (FND-4267); ``SqlApp`` inherits them, so every name is still
@@ -819,11 +818,6 @@ class SqlApp(_SqlPrimeAuthMixin, _SqlFinalizeMixin, App):
             columns_extracted=column_result.total_record_count,
             connection_qualified_name=connection_qn,
             transformed_data_prefix=transformed_data_prefix,
-            # An object-store key like transformed_data_prefix: the mixin
-            # would derive it from the local resolved_base below.
-            fetch_failures_path=get_object_store_prefix(
-                os.path.join(resolved_base, FETCH_FAILURES_FILE)
-            ),
             # Expose the resolved local base path so subclasses can derive
             # additional prefixes (e.g. lineage-specific dirs) without calling
             # workflow.info() a second time.

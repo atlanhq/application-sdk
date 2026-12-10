@@ -156,6 +156,13 @@
     },
     {
       "contract": "ExtractionOutput",
+      "field": "fetch_failure_count",
+      "required": false,
+      "status": "active",
+      "type": "int"
+    },
+    {
+      "contract": "ExtractionOutput",
       "field": "fetch_failures_path",
       "required": false,
       "status": "active",
@@ -506,6 +513,13 @@
     },
     {
       "contract": "IncrementalExtractionOutput",
+      "field": "fetch_failure_count",
+      "required": false,
+      "status": "active",
+      "type": "int"
+    },
+    {
+      "contract": "IncrementalExtractionOutput",
       "field": "fetch_failures_path",
       "required": false,
       "status": "active",
@@ -699,6 +713,13 @@
       "required": false,
       "status": "active",
       "type": "str"
+    },
+    {
+      "contract": "PublishInputMixin",
+      "field": "fetch_failure_count",
+      "required": false,
+      "status": "active",
+      "type": "int"
     },
     {
       "contract": "PublishInputMixin",

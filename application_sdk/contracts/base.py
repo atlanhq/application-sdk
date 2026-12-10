@@ -1283,7 +1283,7 @@ class PublishInputMixin(BaseModel):
 
     # ── Input fields (used to derive output fields) ────────────────
     output_path: str = ""
-    """SDK output path. Used to derive ``transformed_data_prefix`` and ``fetch_failures_path``."""
+    """SDK output path. Used to derive ``transformed_data_prefix``."""
 
     output_prefix: str = ""
     """Prefix to strip from ``output_path`` before deriving transformed prefix."""
@@ -1295,8 +1295,13 @@ class PublishInputMixin(BaseModel):
     fetch_failures_path: str = ""
     """Object-store key of the run's merged ``fetch-failures.ndjson``.
 
-    Auto-derived from ``output_path`` like ``transformed_data_prefix``. The file
+    Set by the framework on the workflow result to where
+    ``merge_fetch_failures`` writes, whatever ``output_path`` is. The file
     exists only when the run recorded fetch failures."""
+
+    fetch_failure_count: int = -1
+    """The run's ``fetch-failures`` metric, set by the framework on the
+    workflow result (0 when none). ``-1`` means unknown (not set)."""
 
     connection_qualified_name: str = ""
     """Qualified name of the Atlan connection."""
@@ -1346,24 +1351,14 @@ class PublishInputMixin(BaseModel):
             except Exception:  # noqa: S110, BLE001 — not in a Temporal workflow context; output_path stays empty by design
                 pass
 
-        # Derive transformed_data_prefix and fetch_failures_path from output_path
-        if self.output_path:
+        # Derive transformed_data_prefix from output_path
+        if not self.transformed_data_prefix and self.output_path:
             relative = self.output_path
             if self.output_prefix and relative.startswith(self.output_prefix):
                 relative = relative[len(self.output_prefix) :].lstrip("/")
-            for name, leaf in (
-                ("transformed_data_prefix", "transformed"),
-                # outputs.fetch_failures.FETCH_FAILURES_FILE; not imported, as
-                # this module ships in the api distribution and outputs does not.
-                ("fetch_failures_path", "fetch-failures.ndjson"),
-            ):
-                result = posixpath.normpath(f"{relative}/{leaf}")
-                if (
-                    not getattr(self, name)
-                    and not result.startswith("..")
-                    and not result.startswith("/")
-                ):
-                    setattr(self, name, result)
+            result = posixpath.normpath(f"{relative}/transformed")
+            if not result.startswith("..") and not result.startswith("/"):
+                self.transformed_data_prefix = result
 
         # Derive state prefixes from connection_qualified_name
         cqn = self.connection_qualified_name

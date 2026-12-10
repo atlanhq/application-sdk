@@ -53,8 +53,9 @@ from application_sdk.app.registry import resolve_pool_queue
 from application_sdk.app.task import get_task_metadata, is_task
 from application_sdk.constants import (
     LOCAL_WORKFLOW_ID,
+    _run_prefix,
 )
-from application_sdk.contracts.base import Input, Output
+from application_sdk.contracts.base import Input, Output, PublishInputMixin
 from application_sdk.contracts.fetch_failures import (
     MergeFetchFailuresInput,
 )
@@ -87,7 +88,10 @@ from application_sdk.execution.retry import (
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.outputs import Metric, get_outputs
 from application_sdk.outputs.fetch_failures import (
+    FETCH_FAILURES_FILE,
     FETCH_FAILURES_METRIC,
+    FETCH_FAILURES_SCOPED_TRUNCATED_METRIC,
+    FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC,
     FETCH_FAILURES_UNPERSISTED_METRIC,
 )
 from application_sdk.outputs.skipped import (
@@ -437,6 +441,27 @@ async def _merge_skipped_records(app_instance: App) -> None:
             )
 
 
+def _stamp_fetch_failures(
+    result: object, app_name: str, workflow_id: str, run_id: str
+) -> None:
+    """Tell the Publish App where the run's fetch failures are and how many there were.
+
+    Workflow code. ``merge_fetch_failures`` writes under ``build_output_path()``,
+    which is ``_run_prefix`` of the same app, workflow and run, so the path is
+    built here from those, never from ``output_path`` (an app may pass a custom
+    one). Sets fields on the returned result only: no command, so replay-safe
+    without a patch marker.
+    """
+    if not isinstance(result, PublishInputMixin):
+        return
+    result.fetch_failures_path = (
+        f"{_run_prefix(app_name, workflow_id, run_id)}/{FETCH_FAILURES_FILE}"
+    )
+    result.fetch_failure_count = int(
+        get_outputs().numeric_metric(FETCH_FAILURES_METRIC)
+    )
+
+
 async def _merge_fetch_failures(app_instance: App) -> None:
     """Schedule ``merge_fetch_failures`` when the run recorded any (FND-5294).
 
@@ -460,7 +485,14 @@ async def _merge_fetch_failures(app_instance: App) -> None:
     try:
         await app_instance.merge_fetch_failures(
             MergeFetchFailuresInput(
-                failure_count=failures, unpersisted_count=unpersisted
+                failure_count=failures,
+                unpersisted_count=unpersisted,
+                scoped_truncated_count=int(
+                    outputs.numeric_metric(FETCH_FAILURES_SCOPED_TRUNCATED_METRIC)
+                ),
+                scoped_unpersisted_count=int(
+                    outputs.numeric_metric(FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC)
+                ),
             )
         )
     except Exception:  # noqa: BLE001 — fail-open by design (FND-5294): logged via _safe_log with exc_info=True and counted in fetch-failures-unpersisted
@@ -964,6 +996,7 @@ def _make_run(
             result = await entry_method(validated)
             await _merge_skipped_records(app_instance)
             await _merge_fetch_failures(app_instance)
+            _stamp_fetch_failures(result, app_name, workflow_id, run_id)
             return cast("Output", result)
 
         # conformance: ignore[E004] top-level entrypoint handler; logged via _safe_log with exc_info=True and re-raised as typed ApplicationError
