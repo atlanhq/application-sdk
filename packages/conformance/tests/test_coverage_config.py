@@ -179,6 +179,18 @@ def test_ci_declared_fail_under_reads_cov_fail_under_flag(tmp_path: Path) -> Non
     assert _ci_declared_fail_under(tmp_path) == 60.0
 
 
+def test_ci_declared_fail_under_reads_space_separated_flag(tmp_path: Path) -> None:
+    """``--cov-fail-under 80`` (space, not ``=``) is the same floor."""
+    _write_workflow(
+        tmp_path,
+        "jobs:\n"
+        "  unit:\n"
+        "    steps:\n"
+        "      - run: uv run pytest tests/unit --cov=app --cov-fail-under 80\n",
+    )
+    assert _ci_declared_fail_under(tmp_path) == 80.0
+
+
 def test_ci_declared_fail_under_reads_reusable_unit_input(tmp_path: Path) -> None:
     _write_workflow(
         tmp_path,
