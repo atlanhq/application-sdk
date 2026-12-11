@@ -1,0 +1,27 @@
+/// `AgentSelector.allowTestAuthentication` defaults to `true`, so every SDR
+/// form offers Test Authentication unless the contract opts out; the flag is
+/// emitted as `ui.showTestAuthentication` (read by the frontend's agent widget
+/// and conformance P074).
+amends "pkl:test"
+
+import "pkl:json"
+import "../examples/agent-e2e/app.pkl" as agentApp
+import "../src/Widgets.pkl"
+
+local agentUi = (
+  new json.Parser { useMapping = true }
+    .parse(agentApp.output.files["app/generated/agent-e2e.json"].text)
+)["config"]["properties"]["agent-json"]["ui"]
+
+facts {
+  ["the default is on"] {
+    new Widgets.AgentSelector {}.allowTestAuthentication == true
+  }
+  ["an unset contract emits showTestAuthentication: true"] {
+    agentUi["showTestAuthentication"] == true
+  }
+  ["an opt-out emits false"] {
+    new Widgets.AgentSelector { allowTestAuthentication = false }.ui.showTestAuthentication
+      == false
+  }
+}

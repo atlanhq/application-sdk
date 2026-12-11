@@ -677,7 +677,7 @@ For an object-valued `ConditionalInput` whose widget stores a flat string map â€
 | `Widgets.NestedInput` | `nested` | `dict[str, Any]` |
 | `Widgets.InfoBanner` | `infoBanner` | omitted |
 | `Widgets.ConditionalInput` | configurable | `str` or `dict`; `dict[str, str]` with `stringMap = true` |
-| `Widgets.AgentSelector` | `agent` | `dict[str, Any]` |
+| `Widgets.AgentSelector` | `agent` | `dict[str, Any]` (Test Authentication on by default: `allowTestAuthentication = true`) |
 | `Widgets.CloudProvider` | `CloudProvider` | `str` |
 | `Widgets.CustomWidget` | `<widgetName>` | `str` |
 | `Widgets.Sage` / `Widgets.SageV2` | `sage`/`sageV2` | `str` |

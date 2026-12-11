@@ -1538,17 +1538,18 @@ class AgentSelector extends UIElement {
 
   hidden placeholderText: String?
 
-  /// (Optional) Show the interactive "Test authentication" action on the agent
-  /// widget (button + auto-fire on validate), in both the create and edit flows.
-  hidden allowTestAuthentication: Boolean?
+  /// Show the interactive "Test authentication" action on the agent widget
+  /// (button + auto-fire on validate), in both the create and edit flows.
+  /// On by default, as on the direct-mode credential widget: an SDR config's
+  /// credentials should be testable before they are saved. Set `false` only
+  /// for an app whose worker cannot serve `sdr:test_auth`.
+  hidden allowTestAuthentication: Boolean = true
 
   fixed ui {
     widget = "agent"
     agentConfigs = agentConfigEntries
     placeholder = placeholderText
-    when (allowTestAuthentication != null) {
-      showTestAuthentication = allowTestAuthentication
-    }
+    showTestAuthentication = allowTestAuthentication
   }
 }
 
