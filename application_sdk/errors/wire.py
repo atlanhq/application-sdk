@@ -320,9 +320,9 @@ class _EnvelopeError(AppError):
         return evidence
 
     def _wire_cause_repr(self) -> str | None:
-        # The producer's ``cause_repr`` passes through; a local ``cause`` is
-        # the fallback when the envelope carried none.
-        return self.cause_repr or super()._wire_cause_repr()
+        # The producer's ``cause_repr`` passes through as it came, ``None``
+        # and ``""`` included: the envelope re-serialises as itself.
+        return self.cause_repr
 
 
 #: What a value under a nested secret-named key is replaced with.

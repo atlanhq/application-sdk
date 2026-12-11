@@ -388,6 +388,23 @@ class TestBuildersAgree:
             assert envelope.evidence.keys().isdisjoint(base)
             assert envelope.cause_repr is not None
 
+    @pytest.mark.parametrize("cause_repr", [None, "", "ValueError('x')"])
+    def test_an_unknown_code_envelope_keeps_its_cause_repr_as_sent(
+        self, cause_repr: str | None
+    ) -> None:
+        sent = FailureDetails(
+            category=FailureCategory.INTERNAL,
+            code="SOME_FUTURE_CODE",
+            retryable=False,
+            audience=Audience.APP_OWNER,
+            message="m",
+            cause_repr=cause_repr,
+        )
+        rebuilt = error_from_failure_details(sent)
+
+        assert rebuilt.to_failure_details().cause_repr == cause_repr
+        assert degraded_failure_details(rebuilt).cause_repr == cause_repr
+
 
 def test_redact_evidence_value_keeps_shape_and_masks_by_name() -> None:
     value = {"conn": {"db_password": "opaque", "port": 5432}, "tags": ("a",)}
