@@ -153,16 +153,18 @@ CrawlerInput(include_filter={"^cat$": "*", "^db$": ["^s1$"], "^lake$": {"^s2$": 
 
 The value is kept exactly as posted, as a plain nested `dict`. `None` and a blank string become `{}`, and a JSON-object string is decoded. Any other string, such as `"[object Object]"`, is rejected rather than widening the filter. Keys and strings must pass the same SQL-injection deny-list as `ExtractionInput`'s filters.
 
-It is payload-safe with no `allow_unbounded_fields` opt-out. Unlike `MaxItems`, its bounds are **enforced at validation time** (constants in `application_sdk.templates.contracts.sql_metadata`):
+It is payload-safe with no `allow_unbounded_fields` opt-out. Unlike `MaxItems`, its bounds are **enforced at validation time** (constants in `application_sdk.templates.contracts.sql_metadata`). They are set so that no tree a workflow could ever have been started with is refused: a workflow's input travels in one Temporal payload (default error limit 2 MiB), and a tree breaking any size bound serializes above twice that.
 
-| Bound | Limit |
-|---|---|
-| Object levels, the root included (`FILTER_TREE_MAX_DEPTH`) | 4 |
-| Keys per object (`FILTER_TREE_MAX_CHILDREN`) | 1000 |
-| Items per list (`FILTER_TREE_MAX_LIST_ITEMS`) | 1000 |
-| Keys and list items in the whole tree (`FILTER_TREE_MAX_NODES`) | 10,000 |
-| Characters per key or string (`FILTER_TREE_MAX_STRING_LENGTH`) | 1024 |
-| Characters in the whole tree (`FILTER_TREE_MAX_TOTAL_CHARS`) | 262,144 |
+| Bound | Limit | Why |
+|---|---|---|
+| Characters in the whole tree (`FILTER_TREE_MAX_TOTAL_CHARS`) | 4,194,304 | A character is at least one byte of JSON |
+| Characters per key or string (`FILTER_TREE_MAX_STRING_LENGTH`) | 4,194,304 | The whole tree's bound |
+| Keys and list items in the whole tree (`FILTER_TREE_MAX_NODES`) | 1,400,000 | Each is at least three bytes of JSON (`"",`) |
+| Keys per object (`FILTER_TREE_MAX_CHILDREN`) | 1,400,000 | The whole tree's bound |
+| Items per list (`FILTER_TREE_MAX_LIST_ITEMS`) | 1,400,000 | The whole tree's bound |
+| Object levels, the root included (`FILTER_TREE_MAX_DEPTH`) | 16 | Four times the deepest legacy shape |
+
+Real selections are far smaller (Unity Catalog, for example, allows 1,000 catalogs per metastore and 10,000 schemas per catalog), so the bounds only limit what a hostile payload can cost.
 
 Overriding `ExtractionInput`'s `include_filter` / `exclude_filter` with `FilterTree` keeps every level of the tree: the base class's coercion, which collapses an APITree selection to two levels, applies only to its own declaration. The SQL extraction templates read the two-level `FilterMap` shape, so use `FilterTree` only in an app that reads the filters itself. In contract-toolkit, set `filterTree = true` on the widget to generate this type.
 

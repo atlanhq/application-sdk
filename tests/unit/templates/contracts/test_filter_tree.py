@@ -145,65 +145,77 @@ class TestRejectsOtherShapes:
             {"a": "b;c"},
             {"a": ["b--c"]},
             {"a": {"b": "/* c */"}},
+            # Deeper than the deny-list helper's own four-level walk.
+            {"a": {"b": {"c": {"d": {"e": {"f": "x'y"}}}}}},
+            {"a": {"b": {"c": {"d": {"e": {"f'": None}}}}}},
         ],
     )
     def test_sql_unsafe_sequences_are_rejected(self, tree: dict[str, Any]) -> None:
         with pytest.raises(ValidationError, match="SQL-unsafe"):
             _validate(tree)
 
-    def test_error_never_echoes_the_value(self) -> None:
-        secret = "s" * (FILTER_TREE_MAX_STRING_LENGTH + 1)
-        with pytest.raises(ValidationError) as info:
-            _validate({"a": secret})
-        # Only the bound is named. (pydantic's own input_value is not part of
-        # the 422 body the SDK's validate route builds.)
-        assert all(secret not in e["msg"] for e in info.value.errors())
+
+@pytest.fixture
+def small_bounds(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Shrink the runtime bounds so each check is exercised on a small tree.
+
+    The real bounds are millions of items (see ``TestRealBounds``); the checks
+    read the module constants at call time, so lowering them tests the same
+    code on trees a unit test can build.
+    """
+    from application_sdk.templates.contracts import sql_metadata
+
+    monkeypatch.setattr(sql_metadata, "FILTER_TREE_MAX_DEPTH", 4)
+    monkeypatch.setattr(sql_metadata, "FILTER_TREE_MAX_CHILDREN", 10)
+    monkeypatch.setattr(sql_metadata, "FILTER_TREE_MAX_LIST_ITEMS", 10)
+    monkeypatch.setattr(sql_metadata, "FILTER_TREE_MAX_NODES", 50)
+    monkeypatch.setattr(sql_metadata, "FILTER_TREE_MAX_STRING_LENGTH", 16)
+    monkeypatch.setattr(sql_metadata, "FILTER_TREE_MAX_TOTAL_CHARS", 100)
 
 
+@pytest.mark.usefixtures("small_bounds")
 class TestBounds:
     def test_depth_at_limit_is_accepted(self) -> None:
-        tree = _nested(FILTER_TREE_MAX_DEPTH)
+        tree = _nested(4)
         assert _validate(tree) == tree
 
     def test_depth_beyond_limit_is_rejected(self) -> None:
         with pytest.raises(ValidationError, match="deeper than"):
-            _validate(_nested(FILTER_TREE_MAX_DEPTH + 1))
+            _validate(_nested(5))
 
     def test_very_deep_tree_is_rejected_without_recursion_error(self) -> None:
         with pytest.raises(ValidationError, match="deeper than"):
             _validate(_nested(5000))
 
     def test_children_at_limit_are_accepted(self) -> None:
-        tree = {f"k{i}": "*" for i in range(FILTER_TREE_MAX_CHILDREN)}
+        tree = {f"k{i}": "*" for i in range(10)}
         assert _validate(tree) == tree
 
     def test_children_beyond_limit_are_rejected(self) -> None:
-        tree = {f"k{i}": "*" for i in range(FILTER_TREE_MAX_CHILDREN + 1)}
+        tree = {f"k{i}": "*" for i in range(11)}
         with pytest.raises(ValidationError, match="more than .* keys"):
             _validate(tree)
 
     def test_list_at_limit_is_accepted(self) -> None:
-        tree = {"a": [f"s{i}" for i in range(FILTER_TREE_MAX_LIST_ITEMS)]}
+        tree = {"a": [f"s{i}" for i in range(10)]}
         assert _validate(tree) == tree
 
     def test_list_beyond_limit_is_rejected(self) -> None:
-        tree = {"a": [f"s{i}" for i in range(FILTER_TREE_MAX_LIST_ITEMS + 1)]}
+        tree = {"a": [f"s{i}" for i in range(11)]}
         with pytest.raises(ValidationError, match="list has more than"):
             _validate(tree)
 
     def test_string_at_limit_is_accepted(self) -> None:
-        tree = {
-            "k" * FILTER_TREE_MAX_STRING_LENGTH: "v" * FILTER_TREE_MAX_STRING_LENGTH
-        }
+        tree = {"k" * 16: "v" * 16}
         assert _validate(tree) == tree
 
     @pytest.mark.parametrize(
         "tree",
         [
-            {"k" * (FILTER_TREE_MAX_STRING_LENGTH + 1): "*"},
-            {"a": "v" * (FILTER_TREE_MAX_STRING_LENGTH + 1)},
-            {"a": ["v" * (FILTER_TREE_MAX_STRING_LENGTH + 1)]},
-            {"a": {"b": "v" * (FILTER_TREE_MAX_STRING_LENGTH + 1)}},
+            {"k" * 17: "*"},
+            {"a": "v" * 17},
+            {"a": ["v" * 17]},
+            {"a": {"b": "v" * 17}},
         ],
     )
     def test_string_beyond_limit_is_rejected(self, tree: dict[str, Any]) -> None:
@@ -212,31 +224,75 @@ class TestBounds:
 
     def test_total_nodes_beyond_limit_are_rejected(self) -> None:
         # Every object and list is within its own bound; only the total is over.
-        per_list = FILTER_TREE_MAX_LIST_ITEMS
-        lists = FILTER_TREE_MAX_NODES // per_list + 1
-        tree = {f"c{i}": [f"s{j}" for j in range(per_list)] for i in range(lists)}
+        tree = {f"c{i}": [f"s{j}" for j in range(9)] for i in range(6)}
         with pytest.raises(ValidationError, match="more than .* keys and items"):
             _validate(tree)
 
     def test_total_nodes_at_limit_are_accepted(self) -> None:
-        per_list = FILTER_TREE_MAX_LIST_ITEMS - 1
-        lists = FILTER_TREE_MAX_NODES // (per_list + 1)
-        tree = {f"c{i}": [f"s{j}" for j in range(per_list)] for i in range(lists)}
+        tree = {f"c{i}": [f"s{j}" for j in range(9)] for i in range(5)}
         assert _validate(tree) == tree
 
     def test_total_characters_beyond_limit_are_rejected(self) -> None:
         # Each string within its bound, the node count within its bound.
-        length = FILTER_TREE_MAX_STRING_LENGTH
-        count = FILTER_TREE_MAX_TOTAL_CHARS // length + 1
-        tree = {"a": ["v" * (length - 4) + f"{i:04d}" for i in range(count)]}
-        assert count <= FILTER_TREE_MAX_LIST_ITEMS
+        tree = {"a": ["v" * 12 + f"{i:04d}" for i in range(7)]}
         with pytest.raises(ValidationError, match="characters"):
             _validate(tree)
 
     def test_json_string_is_bounded_too(self) -> None:
-        payload = orjson.dumps(_nested(FILTER_TREE_MAX_DEPTH + 1)).decode()
+        payload = orjson.dumps(_nested(5)).decode()
         with pytest.raises(ValidationError, match="deeper than"):
             _validate(payload)
+
+    def test_error_never_echoes_the_value(self) -> None:
+        secret = "s" * 17
+        with pytest.raises(ValidationError) as info:
+            _validate({"a": secret})
+        # Only the bound is named. (pydantic's own input_value is not part of
+        # the 422 body the SDK's validate route builds.)
+        assert all(secret not in e["msg"] for e in info.value.errors())
+
+
+# Temporal's default payload error limit; every workflow input fits in one.
+_TEMPORAL_PAYLOAD_LIMIT = 2 * 1024 * 1024
+
+
+class TestRealBounds:
+    """The real bounds refuse nothing a workflow could ever have been started with."""
+
+    def test_each_bound_is_above_the_temporal_payload_limit(self) -> None:
+        # A character is at least one byte of JSON; a key or list item at least
+        # three (``"",``). A tree breaking any bound serializes above twice the
+        # default payload limit, so no stored config that ran can break one.
+        assert FILTER_TREE_MAX_TOTAL_CHARS >= 2 * _TEMPORAL_PAYLOAD_LIMIT
+        assert FILTER_TREE_MAX_STRING_LENGTH >= FILTER_TREE_MAX_TOTAL_CHARS
+        assert 3 * FILTER_TREE_MAX_NODES >= 2 * _TEMPORAL_PAYLOAD_LIMIT
+        assert FILTER_TREE_MAX_CHILDREN >= FILTER_TREE_MAX_NODES
+        assert FILTER_TREE_MAX_LIST_ITEMS >= FILTER_TREE_MAX_NODES
+        assert FILTER_TREE_MAX_DEPTH >= 16
+
+    def test_a_large_catalog_selection_is_accepted(self) -> None:
+        # Unity Catalog's documented limits: 1,000 catalogs per metastore and
+        # 10,000 schemas per catalog. A catalog with every schema listed, and
+        # a thousand catalogs, each well past the previous 1,000-key bound.
+        tree: dict[str, Any] = {
+            "^big_catalog$": {f"^schema_{i:05d}$": None for i in range(10_000)},
+            "^listed$": [f"^schema_{i:05d}$" for i in range(10_000)],
+        }
+        tree.update({f"^catalog_{i:04d}$": "*" for i in range(1_000)})
+        assert _validate(tree) == tree
+
+    def test_a_long_regex_key_is_accepted(self) -> None:
+        # A migrated config can carry one long alternation instead of a list.
+        key = "^(" + "|".join(f"schema_{i:05d}" for i in range(2_000)) + ")$"
+        assert len(key) > 1024
+        tree = {"^catalog$": [key]}
+        assert _validate(tree) == tree
+
+    def test_a_tree_nested_past_the_depth_bound_is_rejected(self) -> None:
+        with pytest.raises(ValidationError, match="deeper than"):
+            _validate(_nested(FILTER_TREE_MAX_DEPTH + 1))
+        tree = _nested(FILTER_TREE_MAX_DEPTH)
+        assert _validate(tree) == tree
 
 
 class TestPayloadSafety:
