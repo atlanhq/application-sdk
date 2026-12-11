@@ -8,6 +8,7 @@ a verdict — all reachable without the SQL template (FND-4687).
 
 from __future__ import annotations
 
+import dataclasses
 import subprocess
 import sys
 import threading
@@ -19,6 +20,7 @@ import pytest
 from pydantic import ValidationError
 
 from application_sdk.errors import wire
+from application_sdk.errors.base import AppError
 from application_sdk.errors.categories import Audience, FailureCategory
 from application_sdk.errors.leaves import (
     AppTimeoutError,
@@ -324,6 +326,67 @@ class TestDegradedFailureDetails:
 
         with pytest.raises(ValidationError):
             degraded_failure_details(AuthError(message="m"))
+
+
+class TestBuildersAgree:
+    """``to_failure_details``, the reconstruction leaf and the degraded builder
+    assemble one envelope, so they agree on ``evidence`` for any leaf."""
+
+    def test_a_field_added_to_a_leaf_reaches_every_builder_the_same(self) -> None:
+        @dataclass(kw_only=True)
+        class _ExtendedError(AuthError):
+            endpoint: str | None = "db.internal"
+            attempts: int = 3
+
+        err = _ExtendedError(message="rejected", run_id="run_123", app_name="app")
+
+        primary = err.to_failure_details()
+        degraded = degraded_failure_details(err)
+        rebuilt = error_from_failure_details(
+            primary.model_copy(update={"code": "SOME_FUTURE_CODE"})
+        )
+        reserialised = rebuilt.to_failure_details()
+        rebuilt_degraded = degraded_failure_details(rebuilt)
+
+        expected = {
+            "auth_method": None,
+            "principal": None,
+            "failure_reason": None,
+            "endpoint": "db.internal",
+            "attempts": 3,
+        }
+        assert primary.evidence == expected
+        assert degraded.evidence == expected
+        assert reserialised.evidence == expected
+        assert rebuilt_degraded.evidence == expected
+        for envelope in (degraded, reserialised, rebuilt_degraded):
+            assert envelope.app_name == primary.app_name
+            assert envelope.run_id == primary.run_id
+            assert envelope.category is primary.category
+            assert envelope.audience is primary.audience
+
+    def test_no_base_field_is_evidence_on_any_builder(self) -> None:
+        base = {f.name for f in dataclasses.fields(AppError)}
+        err = AuthError(
+            message="m",
+            retryable=True,
+            cause=RuntimeError("boom"),
+            app_name="app",
+            run_id="run_123",
+            suggested_action="retry",
+        )
+
+        rebuilt = error_from_failure_details(
+            err.to_failure_details().model_copy(update={"code": "SOME_FUTURE_CODE"})
+        )
+        for envelope in (
+            err.to_failure_details(),
+            degraded_failure_details(err),
+            rebuilt.to_failure_details(),
+            degraded_failure_details(rebuilt),
+        ):
+            assert envelope.evidence.keys().isdisjoint(base)
+            assert envelope.cause_repr is not None
 
 
 def test_redact_evidence_value_keeps_shape_and_masks_by_name() -> None:
