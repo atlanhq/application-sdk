@@ -96,17 +96,14 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `connection-tree`: `ConnectionTreeSelector` widget, with and without its optional settings.
 - `publish-controls`: publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - `fanin`: multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
-- `extract-clones`: `ExtractCloneNode` (a parallel root and a follow-on step
-  running other workflows with the extract node's inputs) and
-  `extraNodesOrder = "declared"`.
+- `extract-form-args`: a `DAGNode` that reuses the extract node's form args
+  (`extractFormArgs`) as a parallel root, plus a narrow hand-off `DAGNode`.
 - `ae-activities`: `FetchEntitiesNode`, `MergeNode` and generic `ActivityNode` in
   `extraNodes`; AE activity nodes mixed with a `DAGNode`, no `extract` step.
 - `config-replacement`: `workflowConfigReplacement` / `credentialConfigReplacement` —
   hand-maintained forms shipped verbatim in place of the generated ones.
 - `jdbc-legacy-credential`: a `credentialUrlGroup` credential config reproducing a legacy
   hand-written shape with the opt-in envelope, top-level and branch knobs.
-- `argless-extract`: `pipeline.extract.formArgs = false` — the built-in extract node with
-  `"args": {}` for an event job that takes no form input.
 - `own-extract-node`: a bundle entrypoint with `pipeline { extract = null }` and its own
   `extraNodes["extract"]`; its generated `_e2e_base.py` still requires `extract`.
 - `artifact-schemas`: `artifactSchemas` data hand-off declarations — parquet + NDJSON, nested paths, arrays of structs (`[]` element step), an input artifact.
@@ -116,7 +113,7 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
   `hiddenExtractionMethod` (hidden single-mode radio), `UIConfig.emitEmptyAnyOf`.
 - `agent-e2e`: agent/SDR e2e codegen — direct and agent credential bodies, an
   `extraction-method` ConditionalInput.
-- `own-input-model`: `emitInputContract = false` — no `_input.py`; `__init__.py` and the rest still emitted.
+- `trigger-only`: `events` and no `uiConfig` — `manifest.json` with `app_name`-only extract args, no form or configs.
 - `scheduled`: cron background job via `schedules`.
 - `streaming`: streaming dispatch via `streaming.enabled`.
 

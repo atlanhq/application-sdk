@@ -6,4 +6,4 @@ from application_sdk.templates.contracts import ExtractionInput
 
 
 class AppInputContract(ExtractionInput):
-    placeholder: str = ""
+    pass

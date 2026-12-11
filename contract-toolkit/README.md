@@ -95,13 +95,6 @@ app/generated/
 
 The SDK auto-serves these from `ATLAN_CONTRACT_GENERATED_DIR`, defaulting to `app/generated`.
 
-An entrypoint with no input model to generate (it takes no form arguments, or
-the app keeps its own hand-written model) sets `emitInputContract = false`: the
-toolkit then writes no `_input.py`, and everything else, including
-`__init__.py`, is unchanged. See
-[`examples/own-input-model/`](examples/own-input-model/) and
-[`emitInputContract`](docs/reference.md#emitinputcontract).
-
 ## Curated Examples
 
 The `examples/` directory contains executable contracts that teach stable toolkit patterns.
@@ -109,7 +102,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/minimal/`](examples/minimal/) — smallest possible contract; uses all defaults. Start here.
 - [`examples/tree-filters/`](examples/tree-filters/) — extraction app whose include/exclude filters are tree pickers with `treeSelection = true`; `AppInputContract` extends `TreeSelectionExtractionInput`.
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
-- [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders; a `workflowConfigAliases` copy of the crawler's form, a per-entrypoint `workflowConfigLogo` on the miner, and `FieldSpec.addonBefore` on the shared host field.
+- [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders; a `workflowConfigAliases` copy of the crawler's form and `FieldSpec.addonBefore` on the shared host field.
 - [`examples/credential-extra-group/`](examples/credential-extra-group/) — the shared `extra` group's knobs (`credentialSharedExtraLabel` / `Header` / `NestedValue` / `Rules`, a conditional-required `extra.anyOf`) and `credentialIdentityProperties = false` on the primary credential config.
 - [`examples/credential-reveal-field/`](examples/credential-reveal-field/) — a host and port revealed by a network-mode select in the shared `extra` group: `FieldSpec.conditions` and `uiDisabled`, a form-wide `credentialRules` entry in `config.anyOf`, and `credentialSharedExtraBefore` to render the group above the host.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
@@ -129,15 +122,14 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/connection-tree/`](examples/connection-tree/) — `ConnectionTreeSelector` widget: connections picked from a tree grouped by connector, with and without its optional settings.
 - [`examples/publish-controls/`](examples/publish-controls/) — publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
-- [`examples/extract-clones/`](examples/extract-clones/) — `ExtractCloneNode`: a parallel root and a follow-on step that run other workflows with the extract node's inputs (one with `inheritRouting = false`), and `extraNodesOrder = "declared"` keeping a `publish` override after `qi`.
+- [`examples/extract-form-args/`](examples/extract-form-args/) — a `DAGNode` that runs a second workflow of the app with the extract node's form args (`extractFormArgs`), next to a narrow hand-off `DAGNode`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
 - [`examples/config-replacement/`](examples/config-replacement/) — `workflowConfigReplacement` / `credentialConfigReplacement`: hand-maintained setup and credential forms shipped verbatim in place of the generated ones.
 - [`examples/jdbc-legacy-credential/`](examples/jdbc-legacy-credential/) — a `credentialUrlGroup` credential config reproducing a legacy hand-written shape: envelope overrides, no `defaultConnectorType`, keys before `config`, no merge targets, grouped `$or` branches, a URL-derived extra field.
-- [`examples/argless-extract/`](examples/argless-extract/) — `pipeline.extract.formArgs = false`: an event-triggered job whose extract node renders `"args": {}`, with a placeholder field kept out of the manifest.
 - [`examples/own-extract-node/`](examples/own-extract-node/) — a bundle entrypoint that declares its own `extraNodes["extract"]` (`pipeline { extract = null }`); its `_e2e_base.py` still requires `extract`.
 - [`examples/legacy-form-keys/`](examples/legacy-form-keys/) — legacy configmap parity without a post-generate hook: `FieldSpec.byocDisabledAtRoot`, a hidden single-mode `extraction-method` radio via `hiddenExtractionMethod`, and `anyOf: []` via `UIConfig.emitEmptyAnyOf`.
 - [`examples/agent-e2e/`](examples/agent-e2e/) — agent/SDR e2e codegen: `_e2e_credential.py` emits both `<Name>CredentialBody` (direct) and `<Name>AgentCredentialBody` (lightweight), plus an `extraction-method` ConditionalInput whose `overrideEnum` widens the substitutions `Literal` to `["direct", "agent"]`.
-- [`examples/own-input-model/`](examples/own-input-model/) — `emitInputContract = false`: no `_input.py` for an entrypoint whose input model is hand-written or that takes no form arguments; `__init__.py` and every other file are still emitted.
+- [`examples/trigger-only/`](examples/trigger-only/) — an event-triggered job with no `uiConfig`: `manifest.json` still renders (the triggers live there) and the extract args are only `app_name`; no setup form, workflow or credential config, and no placeholder field. See [Trigger-only contracts](docs/reference.md#trigger-only-contracts-no-setup-form).
 - [`examples/scheduled/`](examples/scheduled/) — cron background job via `schedules`; renders `triggers.schedules` into `manifest.json` (multiple schedules, non-UTC timezone, a `PAUSED` one). See [Schedules](docs/reference.md#schedules-background-jobs).
 - [`examples/streaming/`](examples/streaming/) — streaming dispatch via `streaming.enabled`: AE starts one short run per Kafka micro-batch and hands it the batch (the generated input model reads it from `batch_key`), instead of a per-batch run that reads the Iceberg events table. Two streaming triggers and `streamingWorkflowType` on the entrypoint. Its own app because a streaming entrypoint cannot also carry schedules or batch triggers — one extract node cannot serve both shells. See [Streaming Dispatch](docs/reference.md#streaming-dispatch-on-event-triggers).
 - [`examples/artifact-schemas/`](examples/artifact-schemas/) — data hand-off declarations via `artifactSchemas`; renders `app/generated/artifact_schemas.json` (parquet + NDJSON, nested paths, arrays of structs via the `[]` element step, an input artifact). See [Artifact Schemas](docs/reference.md#artifact-schemas-data-hand-off-declarations).
@@ -160,8 +152,7 @@ A legacy form the widget catalog cannot express can be shipped verbatim with `wo
 
 `workflowConfigAliases { "legacy-name" }` also writes the file as
 `app/generated/legacy-name.json` (byte-identical) so a legacy configmap name
-keeps resolving, and `workflowConfigLogo` sets this file's top-level `logo`
-without touching the shared credential config's. See
+keeps resolving. See
 [`docs/reference.md`](docs/reference.md#other-apppkl-properties).
 
 Top-level keys: `id`, `name`, `logo`, `config`, then any `workflowConfigExtraTopLevel` keys in declaration order (for example legacy parallelism keys). See [Extra top-level keys](docs/reference.md#extra-top-level-keys-on-credential-and-workflow-configs).
@@ -368,8 +359,6 @@ pipeline {
   extract = new ExtractStep {
     displayName = "Discover"
     errorHandling = new ErrorHandlingConfig { startToCloseTimeoutSeconds = 14400 }
-    // formArgs: default true. false renders "args": {} for a job that takes
-    // no form input (see below).
   }
 
   // default-off steps — set to opt in:
@@ -484,11 +473,7 @@ To replace the generated node, define `extraNodes["notifications"]`.
 
 `extraNodes` is still available as an escape hatch for nodes that fall outside the canonical pipeline (e.g. custom fan-in steps).
 
-**Argless extract.** `pipeline.extract.formArgs = false` renders the built-in extract node with `"args": {}`, for an event- or schedule-triggered job whose workflow takes no form input. Nothing else about the node changes, and no other file changes. It is refused when the args would drop a value silently: with a streaming trigger, with a `uiConfig` property whose `includeInManifest` is `true` (set it to `false` on a placeholder field), or with `hasCredentialConfig = true`. It replaces hand-writing `extraNodes["extract"]` as an `ActivityNode` with empty args. See [ExtractStep.formArgs](docs/reference.md#pipeline-block) and [`examples/argless-extract/`](examples/argless-extract/).
-
-**Extract clones.** An `ExtractCloneNode` in `extraNodes` runs another workflow of this app with the extract node's inputs. It renders a copy of the generated `extract` node with its own `workflowType`, display name, dependencies and error handling (default: extract's), and its args are extract's form args plus `extraArgs`. Use it when one form feeds several workflows, for example a parallel root that mines a second source, or a follow-on step that re-reads extract's output. `inheritRouting = false` drops the SDR routing pair (`extraction_method`, `agent_json`), so a source-free step runs on Atlan's workers even when extract runs on an agent. Nothing else in the DAG changes. It is refused without `pipeline.extract`, on a streaming entrypoint, under the `publish` / `notifications` keys, with extract's own workflow type, and with an `extraArgs` key it already inherits. See [ExtractCloneNode](docs/reference.md#extractclonenode) and [`examples/extract-clones/`](examples/extract-clones/).
-
-**DAG order.** `extraNodes` render after the built-in nodes, in declaration order, except an `extraNodes["publish"]` override, which by default takes the built-in publish slot. `extraNodesOrder = "declared"` (default `"pipeline"`) keeps the override at its declared position instead. Automation Engine starts nodes that become ready together in key order, so this matters when the override must start after a sibling declared before it. Only the `publish` key moves; contracts without the override are unaffected. See [extraNodesOrder](docs/reference.md#extranodesorder).
+**Reusing the extract node's form args.** `extractFormArgs` is the read-only mapping of form args the built-in `extract` node renders (`app_name`, `credential`, the SDR routing pair, `manifestTopLevelArgs` and every `includeInManifest` form field). A `DAGNode` that runs another workflow of this app with the same form spreads it into its `args` (`args { ...module.extractFormArgs }`), so its args follow the form instead of listing every `{{placeholder}}` by hand. Set the node's `appName` and `taskQueue` when it runs on the app's own worker. Nothing else in the DAG changes. See [extractFormArgs](docs/reference.md#extractformargs) and [`examples/extract-form-args/`](examples/extract-form-args/).
 
 **AE activity nodes.** A `DAGNode` always starts a child workflow (`execute_workflow`). To call an Automation Engine activity directly, put a `FetchEntitiesNode`, a `MergeNode`, or the generic `ActivityNode` in `extraNodes`. These render `node_type: "activity"` with the activity's own `inputs`, and allow `errorHandling.heartbeatTimeoutSeconds`. Their `errorHandling` defaults to `null`, so AE's per-activity timeouts apply. See [AE Activity Nodes](docs/reference.md#ae-activity-nodes-fetchentitiesnode-mergenode-activitynode) and [`examples/ae-activities/`](examples/ae-activities/).
 
@@ -642,7 +627,7 @@ See [`examples/system-bundle/`](examples/system-bundle/).
 **System app triggers:** a system bundle whose entrypoint contracts declare `schedules` or `events` renders an `entrypoints` block in `atlan.yaml`. Local Marketplace learns an app's entrypoints only from that block, and reconciles a trigger only for an entrypoint it knows, so without the block those triggers would never be created. The block lists only the trigger-bearing entrypoints: the others are started by callers' DAG nodes (`?entrypoint=`) and may have no manifest for the reconciler to fetch. Each listed entrypoint renders `marketplace_card: false` and no `package_id`, so no card appears. Every entrypoint's `manifest.json` is rendered against the bundle's `taskQueuePrefix`, replacing the sub-contract's own: one worker on the bundle's queue serves every entrypoint, and the served-manifest stamp rewrites only the app's own `atlan-<name>-{deployment_name}` queue. A system app with no trigger-bearing entrypoint still renders no block, so existing system apps are unchanged. Refused at `pkl eval`:
 
 - `schedules` / `events` on the system app's own root contract (single-entrypoint or bundle root): its `atlan.yaml` carries no root entrypoint, so they would never be reconciled. Declare them on an entrypoint's `contract`. Checked when `atlan.yaml` renders (or from `output` when `emitAtlanYaml = false`), so the same system sub-contract is accepted inside a bundle. A sub-contract that itself sets `emitAtlanYaml = false` and declares triggers is refused too.
-- Triggers on an entrypoint whose contract renders no `manifest.json` (no `uiConfig`): triggers render only into the manifest, so they would be dropped.
+- Triggers on an entrypoint whose contract renders no `manifest.json`: triggers render only into the manifest, so they would be dropped. A trigger-only contract (no `uiConfig`) renders one, so it is accepted.
 - A trigger-bearing entrypoint whose `type` is `system` (GM and CI publish reject it) or `connector` (the default): set `type = "utility"` or another allowed non-connector type (`miner`, `orchestrator`, `custom`).
 - `emitAtlanYaml = false` with trigger-bearing entrypoints: the block that carries them would be suppressed.
 - `emitGeneratedArtifacts = false` with trigger-bearing entrypoints: their `manifest.json` files would not be emitted, so Local Marketplace could not fetch them.

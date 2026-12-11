@@ -1,7 +1,7 @@
 # AUTO-GENERATED from contract/app.pkl — DO NOT EDIT MANUALLY.
 # To regenerate: pkl eval -m . contract/app.pkl
-name: own-input-model
-display_name: Own Input Model Example
+name: extract-form-args
+display_name: Extract Form Args Example
 type: connector
 execution_mode: native
 icon_url: https://assets.atlan.com/assets/fullscreen-exit.svg
@@ -9,9 +9,9 @@ visibility: public
 build_tag: v1
 self_deployed_runtime: true
 entrypoints:
-- name: own-input-model
-  display_name: Own Input Model Example
+- name: extract-form-args
+  display_name: Extract Form Args Example
   icon_url: https://assets.atlan.com/assets/fullscreen-exit.svg
   type: connector
-  package_id: '@atlan/own-input-model'
+  package_id: '@atlan/extract-form-args'
   marketplace_card: true

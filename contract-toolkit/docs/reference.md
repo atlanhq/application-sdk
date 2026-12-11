@@ -197,6 +197,52 @@ entrypoint renders its own manifest.
 
 See [`examples/scheduled/`](../examples/scheduled/) for a full worked example.
 
+### Trigger-only contracts (no setup form)
+
+A contract that declares `schedules` or `events` and **no `uiConfig`** is a
+trigger-only job, for example an event-triggered reverse sync or a nightly
+roll-up that takes no form input. It renders `app/generated/manifest.json`,
+because the triggers live there, and its extract node's args are
+`{"app_name": name}`: the log identity the SDK reads per entrypoint
+(`interceptors/log.py` takes it from `args.app_name`).
+
+```pkl
+hasCredentialConfig = false
+pipeline { publish = null }
+events {
+  new EventTriggerSpec {
+    name = "glossary-changes"
+    source = new EventSource { name = "atlan-kafka"; topic = "example.glossary.changes" }
+  }
+}
+// no uiConfig: no placeholder field is needed for the manifest to render
+```
+
+**What it renders:** `manifest.json` (triggers, the extract node with its usual
+`activity_name`, display name, `app_name`, `workflow_type`, `task_queue` and
+`error_handling`, and any other declared node), `_input.py` (an input class
+with no form fields, so conformance K004 is satisfied), `__init__.py`, the e2e
+base and `atlan.yaml`.
+
+**What it does not render:** a workflow config or credential config (there is
+no form), `credential`, the SDR routing pair (`agent_json`,
+`extraction_method`) or any `{{placeholder}}` in the extract args. A streaming
+trigger still gets `batch` / `batch_key`, which the streaming run reads.
+`inputs` (a system sub-contract's caller args) are not added to the args.
+
+**What does not change:** a contract with a `uiConfig` renders exactly as
+before, and a contract with neither a `uiConfig` nor triggers still renders no
+manifest. In a system bundle, a trigger-only entrypoint keeps its kebab-case
+directory (the SDK and Local Marketplace read its manifest under the wire name),
+unlike a UI-less entrypoint with no triggers.
+
+Before this, such a job needed a hidden placeholder field (and a `uiConfig`)
+only so the manifest rendered, which also put `credential`, the routing pair and
+`{{placeholder}}` in its args. Contracts that do that keep working; dropping the
+placeholder and the `uiConfig` moves them to this shape.
+
+See [`examples/trigger-only/`](../examples/trigger-only/).
+
 ### Streaming Dispatch on Event Triggers
 
 By default an event trigger fires a **fresh top-level workflow run** per ingest batch,
@@ -796,43 +842,16 @@ The typed `pipeline` block replaces per-flag properties. Each step is nullable t
 
 | Property | Type | Default | Description |
 |---|---|---|---|
-| `pipeline.extract` | ExtractStep? | `new ExtractStep {}` | Extract node. `name` and `displayName` overridable; `formArgs = false` renders empty args for a job that takes no form input. Null to omit (rare). |
+| `pipeline.extract` | ExtractStep? | `new ExtractStep {}` | Extract node. `name` and `displayName` overridable. Null to omit (rare). |
 | `pipeline.parseQueries` | ParseQueriesStep? | null | Query Intelligence node (default-off). |
 | `pipeline.popularity` | PopularityStep? | null | Popularity node (default-off). |
 | `pipeline.lineage` | LineageStep? | null | Lineage app node (default-off). |
 | `pipeline.publish` | PublishStep? | `new PublishStep {}` | Publish node (default-on). `errorHandling` defaults to 3-day (259200s) `startToCloseTimeoutSeconds`. Set null for utility apps. |
 
 `publish` and `lineage-publish` both default to a **3-day (259200s)** `startToCloseTimeoutSeconds` — both write to Atlas and can be heavy on large tenants. Every other node — `extract`, `qi`, `popularity`, `lineage-app`, `extraNodes`, and the `notifications` node — inherits a **1-day (86400s)** default from `DAGNode`. AE's own default for workflow nodes is 2h, which is too tight for non-trivial work. Override `errorHandling` on any node for a different value (up to the 10-day cap), or set it to `null` to fall back to AE's default.
-| `extraNodes` | Mapping<String, DAGNode\|AEActivityNode\|ExtractCloneNode> | `{}` | Custom nodes outside the typed pipeline, rendered after the built-in nodes in declaration order. `"publish"` key replaces auto-generated publish. See [ExtractCloneNode](#extractclonenode). |
-| `extraNodesOrder` | `"pipeline"\|"declared"` | `"pipeline"` | Where an `extraNodes["publish"]` override sits: the built-in publish slot (`"pipeline"`), or its declared position among `extraNodes` (`"declared"`). See [extraNodesOrder](#extranodesorder). |
+| `extraNodes` | Mapping<String, DAGNode> | `{}` | Custom nodes outside the typed pipeline. `"publish"` key replaces auto-generated publish. A `DAGNode` can reuse the extract node's form args through [extractFormArgs](#extractformargs). |
 
 **Pipeline step classes:**
-
-**`ExtractStep.formArgs`** (default `true`) controls whether the built-in extract node passes the setup form to the workflow in `inputs.args`. With `true` the args are the usual set: `app_name`, `credential`, the SDR routing pair (`agent_json`, `extraction_method`) and one `{{field}}` per `uiConfig` property with `includeInManifest`.
-
-Set `formArgs = false` for an entrypoint whose workflow takes no form input, such as an event- or schedule-triggered job whose form exists only because App.pkl renders a manifest alongside a `uiConfig`. The node then renders `"args": {}`. This replaces hand-writing the extract node as an `extraNodes["extract"]` `ActivityNode` with empty args, or a `post-generate.sh` step that blanks the args.
-
-```pkl
-pipeline {
-  extract { formArgs = false }
-  publish = null
-}
-uiConfig = new UIConfig {
-  tasks { ["Configuration"] { inputs {
-    ["placeholder"] = new TextInput { hide = true; defaultValue = ""; includeInManifest = false }
-  } } }
-}
-```
-
-- **What changes:** only the extract node's `args`, in `manifest.json`.
-- **What doesn't change:** the node id (`extract`), `activity_name`, display name, `app_name` and `inputs.app_name`, `workflow_type`, `task_queue` and `error_handling`; the workflow config JSON, `_input.py`, the e2e files and every other node. `app_name` is no longer repeated inside `args`; the node's own `app_name` still carries the log identity.
-- **Refused at generation** (each would drop a value silently):
-  - an event trigger with `streaming.enabled`, because the streaming run reads its batch from the args;
-  - a `uiConfig` property with `includeInManifest = true`, because its value would be collected and passed nowhere. A placeholder field sets `includeInManifest = false`. An `AgentSelector` always reaches the manifest, so it can't be combined with `formArgs = false`;
-  - `hasCredentialConfig = true`, because `credential` is one of the dropped args.
-- **Caveat:** an `extraNodes` node that copies extract's args (for example an `ExtractCloneNode`, where available) inherits the empty args.
-
-See [`examples/argless-extract/`](../examples/argless-extract/).
 
 ```pkl
 class ExtractStep {
@@ -841,7 +860,6 @@ class ExtractStep {
   errorHandling: ErrorHandlingConfig? = new ErrorHandlingConfig {
     startToCloseTimeoutSeconds = 86400   // 1-day default (base DAGNode default)
   }
-  formArgs: Boolean = true               // false: "args": {} (no form input)
 }
 
 class ParseQueriesStep {                 // wraps QueryIntelligenceNode
@@ -1123,7 +1141,7 @@ property); these properties do not reach into the form. Regenerate and check tha
   | credential | `config` | `credentialAuthOptions` / `credentialCommonFields` / `credentialSharedExtraFields` |
   | workflow | `id` | `workflowConfigName` |
   | workflow | `name` | `displayName` |
-  | workflow | `logo` | `workflowConfigLogo` |
+  | workflow | `logo` | `logo` |
   | workflow | `config` | `uiConfig` |
 
   A `CredentialConfig` with `wrapper = false` is refused the envelope keys too:
@@ -1367,7 +1385,7 @@ A system app runs only inside a tenant and is started by other apps' DAG nodes (
 
 What does **not** change:
 
-- `manifest.json` and the workflow configmap still follow `uiConfig`. A system app with a setup form keeps it; one without renders no manifest.
+- `manifest.json` and the workflow configmap still follow `uiConfig`. A system app with a setup form keeps it; one without renders no manifest (a system bundle's trigger-only entrypoint renders one; see [Trigger-only contracts](#trigger-only-contracts-no-setup-form)).
 - `_input.py` is rendered from `uiConfig`, from `inputs` (below), or both. A system app's input class extends the SDK's `Input` rather than `ExtractionInput`.
 - `_e2e_base.py` extends `SystemAppE2ETest` and omits the `argo_*` names and `app_service_url`; see [E2E Test Harness](#e2e-test-harness).
 - Hiding the app's own listing is the Global Marketplace App row's `is_system_app` flag. Only a GM admin sets it, so the toolkit does not emit it.
@@ -1418,7 +1436,7 @@ A scalar that reaches step 4 fails at `pkl eval`. It has no natural empty value,
 
 **What changes:** `_input.py` and `app/generated/__init__.py` are emitted when `inputs` is non-empty, even with no `uiConfig`.
 
-**What does not:** `manifest.json` and the workflow configmap follow `uiConfig` only, so declaring inputs never creates a manifest. The publish-step scaffold fields (`output_dir`, ...) are added only for an app that renders a manifest.
+**What does not:** `manifest.json` and the workflow configmap follow `uiConfig` (or `schedules` / `events`, for a [trigger-only contract](#trigger-only-contracts-no-setup-form)), so declaring inputs never creates a manifest. The publish-step scaffold fields (`output_dir`, ...) are added only for an app that renders a manifest.
 
 **Refused at `pkl eval`:**
 
@@ -1428,36 +1446,6 @@ A scalar that reaches step 4 fails at `pkl eval`. It has no natural empty value,
 - Two different `ObjectField`s with the same `className`, or a `className` that would shadow a name `_input.py` declares or imports (`Input`, `AppInputContract`, `Field`, `ConnectionRef`, ...).
 - A field name or `className` that is a Python keyword (`class`, `lambda`, `None`, ...).
 - A `JsonObjectField`, at any depth. Declare the shape with an `ObjectField`, or a `MapField` of a known value type.
-
-### emitInputContract
-
-`emitInputContract: Boolean = true`. Whether to write `app/generated/_input.py`,
-the typed input model.
-
-Set `false` for an entrypoint with no input model to generate: one whose form
-posts no arguments (an event- or schedule-triggered job), or an app that keeps
-its own hand-written input model and would otherwise delete the generated file
-after every generation. In a bundle, set it on the entrypoint's `contract`; only
-that entrypoint's `app/generated/<entrypoint>/_input.py` is skipped.
-
-**What changes:** `_input.py` is not written.
-
-**What does not:** `app/generated/__init__.py` (a bundle entrypoint's
-`app/generated/<entrypoint>/__init__.py`) is still emitted, so the generated tree
-stays a package. The workflow config, credential config, `manifest.json` and the
-e2e files are unchanged.
-
-**Caveats:** without the file the SDK serves no generated input contract for the
-entrypoint: its input-contract route falls back to the app's own types, or 404s.
-Conformance's missing-artifact check (K004, a warning) still expects `_input.py`;
-suppress it with a reason.
-
-**Refused at `pkl eval`:**
-
-- `emitInputContract = false` with non-empty `inputs`: they render only into `_input.py`, so they would be dropped.
-- `emitInputContract = false` on a multi-entrypoint bundle root, which renders no `_input.py` of its own. Set it on each entrypoint's `contract`.
-
-See [`examples/own-input-model/`](../examples/own-input-model/).
 
 ### System App Input Contract
 
@@ -1633,7 +1621,7 @@ See [`examples/system-bundle/`](examples/system-bundle/).
 **System app triggers:** a system bundle whose entrypoint contracts declare `schedules` or `events` renders an `entrypoints` block in `atlan.yaml`. Local Marketplace learns an app's entrypoints only from that block, and reconciles a trigger only for an entrypoint it knows, so without the block those triggers would never be created. The block lists only the trigger-bearing entrypoints: the others are started by callers' DAG nodes (`?entrypoint=`) and may have no manifest for the reconciler to fetch. Each listed entrypoint renders `marketplace_card: false` and no `package_id`, so no card appears. Every entrypoint's `manifest.json` is rendered against the bundle's `taskQueuePrefix`, replacing the sub-contract's own: one worker on the bundle's queue serves every entrypoint, and the served-manifest stamp rewrites only the app's own `atlan-<name>-{deployment_name}` queue. A system app with no trigger-bearing entrypoint still renders no block, so existing system apps are unchanged. Refused at `pkl eval`:
 
 - `schedules` / `events` on the system app's own root contract (single-entrypoint or bundle root): its `atlan.yaml` carries no root entrypoint, so they would never be reconciled. Declare them on an entrypoint's `contract`. Checked when `atlan.yaml` renders (or from `output` when `emitAtlanYaml = false`), so the same system sub-contract is accepted inside a bundle. A sub-contract that itself sets `emitAtlanYaml = false` and declares triggers is refused too.
-- Triggers on an entrypoint whose contract renders no `manifest.json` (no `uiConfig`): triggers render only into the manifest, so they would be dropped.
+- Triggers on an entrypoint whose contract renders no `manifest.json`: triggers render only into the manifest, so they would be dropped. A trigger-only contract (no `uiConfig`) renders one, so it is accepted.
 - A trigger-bearing entrypoint whose `type` is `system` (GM and CI publish reject it) or `connector` (the default): set `type = "utility"` or another allowed non-connector type (`miner`, `orchestrator`, `custom`).
 - `emitAtlanYaml = false` with trigger-bearing entrypoints: the block that carries them would be suppressed.
 - `emitGeneratedArtifacts = false` with trigger-bearing entrypoints: their `manifest.json` files would not be emitted, so Local Marketplace could not fetch them.
@@ -1746,7 +1734,6 @@ Example: `examples/extra-files/`.
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `workflowConfigName` | String | `name` | Workflow configmap name / output filename. |
-| `workflowConfigLogo` | String | `logo` | Top-level `logo` of the workflow config only. Use it to give one bundle entrypoint's setup form its own logo while the shared credential config (which must be byte-identical across entrypoints) keeps the app `logo`. Changes no other file or key. The SDK's configmap route serves only the file's `config`, not `logo`, and the tile icon comes from `iconUrl`, so this keeps the generated file what the app commits rather than changing what the SDK route shows. Refused on a bundle root. |
 | `workflowConfigAliases` | Listing<String> | `[]` | Extra file names for the workflow config: each writes a byte-identical copy to `app/generated/<alias>.json` (`app/generated/<entrypoint>/<alias>.json` in a bundle), so a legacy configmap name still resolves on the SDK's configmap route. The copy's `id` stays `workflowConfigName` (the route matches the file stem and serves only `config`). Each alias is one more setup form in the directory: when no single file names the entrypoint, the SDK serves the alphabetically first with a warning (the copies are identical). Refused on a bundle root, with no `uiConfig`, and for a name that is not lowercase kebab-case, starts with `atlan-connectors-` / `csa-connectors-`, is `manifest`, repeats, or collides with the workflow or a credential config. |
 | `credentialFieldName` | String? | `"{name}_credential"` | Credential ref field in Input class. Null to omit. |
 | `atlanYamlOverrides` | Mapping<String, Any> | `{}` | Deep overrides applied to the rendered `atlan.yaml` after typed fields and `metadata`. May not set `entrypoints`, and neither may `metadata` (both refused at `pkl eval`): the typed fields render that block. See [Marketplace Tiles](#marketplace-tiles). |
@@ -3981,6 +3968,54 @@ non-standard node ids. Use `waitForAssetPublish = false` when the Lineage app
 node already depends on asset publish. Use `dependsOn = new Listing { ... }`
 when replacing the default fan-in entirely.
 
+### extractFormArgs
+
+`extractFormArgs: Mapping<String, Any>` (read-only). The form args the built-in
+`extract` node renders into `inputs.args`, in the same order.
+
+Use it when a `DAGNode` in `extraNodes` runs another workflow of this app with
+the same setup form, for example a second root that reads a different part of
+the source in parallel with `extract`. The node's args then follow the form as
+it changes; a `DAGNode` listing every `{{placeholder}}` by hand can drift.
+
+```pkl
+extraNodes {
+  ["history-extract"] = new DAGNode {
+    displayName = "Extract Query History"
+    workflowType = "my-app:history"
+    appName = name
+    taskQueue = "\(module.taskQueuePrefix)-{deployment_name}"
+    args { ...module.extractFormArgs }
+  }
+}
+```
+
+Inside a `new DAGNode { }` body, write `module.extractFormArgs`: an unqualified
+name there resolves against the node first.
+
+**What it holds:** `app_name` (the contract `name`, the log identity),
+`credential`, the SDR routing pair (`agent_json`, `extraction_method`) unless the
+form models those fields itself, the `manifestTopLevelArgs`, and every uiConfig
+property with `includeInManifest`. It does not hold a streaming entrypoint's
+`batch` / `batch_key`, which only the extract node reads.
+
+**What does not change:** the `extract` node renders exactly as before. The
+`DAGNode` still renders its own `app_name`, `task_queue`, `depends_on` and
+`error_handling`. `appName` and `taskQueue` default to Automation Engine's, so
+set both when the workflow runs on this app's worker.
+
+**Caveats:**
+
+- The routing pair is copied as is. Heracles stamps an SDR agent's task queue
+  only on the node named `extract`, so whether another node carrying the pair
+  runs on the agent depends on the app's own routing. Filter the pair out for a
+  step that needs nothing from the customer's network.
+- A follow-on step that only reads extract's output needs no form args: give it
+  a `DAGNode` with narrow `$.extract.outputs.*` hand-off args instead.
+- Assigning `extractFormArgs` is refused at `pkl eval` (it is `fixed`).
+
+See [`examples/extract-form-args/`](../examples/extract-form-args/).
+
 ### AE Activity Nodes (`FetchEntitiesNode`, `MergeNode`, `ActivityNode`)
 
 A `DAGNode` always renders `activity_name = "execute_workflow"` and starts a child
@@ -4051,111 +4086,6 @@ Caveats:
 
 See `examples/ae-activities/` for three fetch → merge branches fanning in to an app
 workflow.
-
-### ExtractCloneNode
-
-An `extraNodes` entry that runs another workflow of this app with the extract
-node's inputs. It renders a copy of the generated `extract` node under its own
-node id.
-
-```pkl
-class ExtractCloneNode {
-  workflowType: String                  // inputs.workflow_type; must differ from extract's
-  displayName: String?                  // activity_display_name; null = extract's
-  dependsOn: Listing<String>?           // as on DAGNode; null = a DAG root alongside extract
-  dependsOnCondition: DependencyCondition?
-  errorHandling: ErrorHandlingConfig?   // null = pipeline.extract.errorHandling
-  inheritRouting: Boolean = true        // false drops extraction_method + agent_json
-  extraArgs: Mapping<String, String|Boolean|Number> = {}   // appended after the inherited args
-}
-```
-
-Use it when one setup form feeds several workflows of the same app. Examples are
-a second root that mines a different source in parallel with `extract`, or a
-follow-on step that re-reads extract's raw output. The clone is rendered from
-the same form args as `extract`, so its args can't drift as the form changes. A
-hand-written `DAGNode` listing every form field can't promise that, and copying
-the extract node after generation is a post-processing patch.
-
-```pkl
-extraNodes {
-  ["history-extract"] = new ExtractCloneNode {
-    workflowType = "my-app:history"
-    displayName = "Extract Query History"
-  }
-  ["transform"] = new ExtractCloneNode {
-    workflowType = "my-app:transform"
-    dependsOn { "extract" }
-    inheritRouting = false
-    extraArgs { ["raw_prefix"] = "$.extract.outputs.raw_prefix" }
-  }
-}
-```
-
-What it renders:
-* Keys in the extract node's order. `activity_name`, `app_name`, `inputs.app_name`,
-  `inputs.app_id`, `inputs.argo_workflow_slug` and `inputs.task_queue` are
-  extract's.
-* `inputs.workflow_type` is `workflowType`.
-* `activity_display_name` is `displayName`, or extract's when unset.
-* `inputs.args` is extract's args in order, then `extraArgs`.
-* `depends_on` and `error_handling` render as on a `DAGNode` (`depends_on`
-  first). `errorHandling` defaults to `pipeline.extract.errorHandling`.
-
-`inheritRouting = false` drops the SDR routing pair (`extraction_method`,
-`agent_json`) from the clone's args. Heracles then routes the clone to Atlan's
-own workers even when extract runs on the customer's agent. Use it only for a
-step that needs nothing from the customer's network (no source connection, no
-credential); it reads what extract handed over from Atlan's store. Both keys are
-always dropped together, because one without the other is half-wired.
-
-What doesn't change: the `extract` node and every other node. Downstream nodes
-still name their upstream explicitly. To read a clone's outputs, point them at
-`$.<clone id>.outputs.*`, for example `QueryIntelligenceNode.upstream` or
-`LineagePublishNode.extractNode`.
-
-Refused at generation:
-* No `pipeline.extract`: there is nothing to copy.
-* A streaming entrypoint.
-* The `publish` or `notifications` key, which replace built-in nodes.
-* The extract node's own `workflowType`: the clone would run extract twice.
-* Both `dependsOn` and `dependsOnCondition`.
-* `errorHandling.heartbeatTimeoutSeconds`: this is a workflow node.
-* An `extraArgs` key the clone already inherits. That includes `agent_json` /
-  `extraction_method` unless `inheritRouting = false`.
-
-The extract node's own id stays `extract`. The SDK e2e harness and the typed
-nodes' defaults read that literal id.
-
-See `examples/extract-clones/`.
-
-### extraNodesOrder
-
-`extraNodes` render after the built-in pipeline nodes, in declaration order,
-with one exception. An `extraNodes["publish"]` override takes the built-in
-publish node's position, after `extract` / `qi` / `popularity` / `lineage-app`
-and before the other `extraNodes`.
-
-`extraNodesOrder = "declared"` renders that override at its declared position
-among the `extraNodes` instead. The default `"pipeline"` keeps the order every
-existing manifest has.
-
-Key order matters to Automation Engine: it starts the nodes that become ready
-together in the DAG's key order. Use `"declared"` when the publish override must
-start after a sibling declared before it, for example a `qi` node waiting on the
-same upstream as `publish`.
-
-```pkl
-extraNodesOrder = "declared"
-extraNodes {
-  ["qi"] = new QueryIntelligenceNode { ... }
-  ["publish"] = new PublishNode { ... }   // stays after qi
-}
-```
-
-Only the position of the `publish` key changes. Every node's content and every
-other key's position are the same, and without an `extraNodes["publish"]`
-override the setting changes nothing.
 
 ### Custom Pipeline Example
 

@@ -1,7 +1,7 @@
 # AUTO-GENERATED from contract/app.pkl — DO NOT EDIT MANUALLY.
 # To regenerate: pkl eval -m . contract/app.pkl
-name: extract-clones
-display_name: Extract Clones Example
+name: trigger-only
+display_name: Trigger-Only Job Example
 type: connector
 execution_mode: native
 icon_url: https://assets.atlan.com/assets/fullscreen-exit.svg
@@ -9,9 +9,9 @@ visibility: public
 build_tag: v1
 self_deployed_runtime: true
 entrypoints:
-- name: extract-clones
-  display_name: Extract Clones Example
+- name: trigger-only
+  display_name: Trigger-Only Job Example
   icon_url: https://assets.atlan.com/assets/fullscreen-exit.svg
   type: connector
-  package_id: '@atlan/extract-clones'
+  package_id: '@atlan/trigger-only'
   marketplace_card: true

@@ -106,7 +106,7 @@ facts {
     err((example) { workflowConfigExtraTopLevel { ["id"] = "other" } })
       .contains("workflowConfigExtraTopLevel sets \"id\", which the toolkit renders itself. Set the typed property instead: \"id\" -> `workflowConfigName`")
     err((example) { workflowConfigExtraTopLevel { ["config"] = new Mapping {} } }).contains("\"config\" -> `uiConfig`")
-    err((example) { workflowConfigExtraTopLevel { ["logo"] = "x" } }).contains("\"logo\" -> `workflowConfigLogo`")
+    err((example) { workflowConfigExtraTopLevel { ["logo"] = "x" } }).contains("\"logo\" -> `logo`")
   }
 
   ["A workflowConfigAliases copy carries the extra keys (it is the same file)"] {

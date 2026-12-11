@@ -3,15 +3,17 @@
   "dag": {
     "extract": {
       "activity_name": "execute_workflow",
-      "activity_display_name": "Apply Entity Events",
-      "app_name": "argless-extract",
+      "activity_display_name": "Extract Trigger-Only Job Example Metadata",
+      "app_name": "trigger-only",
       "inputs": {
-        "workflow_type": "argless-extract:apply",
-        "app_name": "argless-extract",
+        "workflow_type": "trigger-only:apply",
+        "app_name": "trigger-only",
         "app_id": "",
         "argo_workflow_slug": "",
-        "task_queue": "atlan-argless-extract-{deployment_name}",
-        "args": {}
+        "task_queue": "atlan-trigger-only-{deployment_name}",
+        "args": {
+          "app_name": "trigger-only"
+        }
       },
       "error_handling": {
         "start_to_close_timeout_seconds": 86400
@@ -21,20 +23,11 @@
   "triggers": {
     "events": [
       {
-        "name": "argless-extract",
+        "name": "glossary-changes",
         "source": {
           "name": "atlan-kafka",
-          "topic": "ATLAS_ENTITIES"
+          "topic": "example.glossary.changes"
         },
-        "filter_rules": [
-          {
-            "field": "message.entity.typeName",
-            "operator": "in",
-            "value": [
-              "Table"
-            ]
-          }
-        ],
         "trigger_config": {
           "max_retries": 3,
           "ack_paths": [

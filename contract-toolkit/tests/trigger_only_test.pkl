@@ -1,0 +1,93 @@
+/// A trigger-only contract (`schedules` / `events`, no `uiConfig`) renders a
+/// manifest whose extract args are `{"app_name": name}`.
+amends "pkl:test"
+
+import "pkl:json"
+import "../src/App.pkl" as App
+import "../examples/trigger-only/app.pkl" as triggerOnlyApp
+
+local parser = new json.Parser { useMapping = true }
+
+local function extractArgs(m: App): Map =
+  parser.parse(m.output.files["app/generated/manifest.json"].text)["dag"]["extract"]["inputs"]["args"].toMap()
+
+local scheduledOnly = (App) {
+  name = "nightly-job"
+  displayName = "Nightly Job"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  pipeline { publish = null }
+  schedules { new App.ScheduleSpec { name = "nightly"; cronExpression = "0 2 * * *" } }
+}
+
+local streamingOnly = (App) {
+  name = "stream-job"
+  displayName = "Stream Job"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  streamingWorkflowType = "stream-job:stream"
+  pipeline { publish = null }
+  events {
+    new App.EventTriggerSpec {
+      name = "changes"
+      source = new App.EventSource { name = "atlan-kafka"; topic = "example.topic" }
+      triggerConfig = new App.EventTriggerConfig { streaming { enabled = true } }
+    }
+  }
+}
+
+local withForm = (scheduledOnly) {
+  uiConfig = new App.UIConfig {
+    tasks { ["Configuration"] { inputs { ["target"] = new App.TextInput { title = "Target" } } } }
+  }
+}
+
+local noTriggers = (scheduledOnly) { schedules = new Listing {} }
+
+facts {
+  ["an event-triggered contract with no uiConfig renders a manifest with app_name-only args"] {
+    extractArgs(triggerOnlyApp) == Map("app_name", "trigger-only")
+    triggerOnlyApp.output.files["app/generated/manifest.json"].text.contains("\"glossary-changes\"")
+  }
+
+  ["a scheduled contract with no uiConfig renders its schedule and app_name-only args"] {
+    extractArgs(scheduledOnly) == Map("app_name", "nightly-job")
+    scheduledOnly.output.files["app/generated/manifest.json"].text.contains("\"0 2 * * *\"")
+  }
+
+  ["the extract node keeps its log identity and task queue"] {
+    let (node = parser.parse(triggerOnlyApp.output.files["app/generated/manifest.json"].text)["dag"]["extract"])
+      node["app_name"] == "trigger-only"
+        && node["inputs"]["app_name"] == "trigger-only"
+        && node["inputs"]["workflow_type"] == "trigger-only:apply"
+        && node["inputs"]["task_queue"] == "atlan-trigger-only-{deployment_name}"
+  }
+
+  ["no form, workflow config or credential config is written"] {
+    triggerOnlyApp.output.files.keys == Set(
+      "atlan.yaml", "app.yaml",
+      "app/generated/manifest.json",
+      "app/generated/_input.py",
+      "app/generated/__init__.py",
+      "app/generated/_e2e_base.py"
+    )
+  }
+
+  ["a streaming trigger-only contract keeps its batch args"] {
+    extractArgs(streamingOnly) == Map(
+      "batch", "$.event.batch",
+      "batch_key", "$.event.batch_key",
+      "app_name", "stream-job"
+    )
+  }
+
+  // Controls: a form brings the usual args back, and no triggers means no manifest.
+  ["with a uiConfig the extract node renders the usual form args"] {
+    extractArgs(withForm).containsKey("credential")
+    extractArgs(withForm)["target"] == "{{target}}"
+  }
+
+  ["with no uiConfig and no triggers no manifest is written"] {
+    !noTriggers.output.files.containsKey("app/generated/manifest.json")
+  }
+}
