@@ -217,29 +217,19 @@ inputs:
     required: false
     default: ""
 
+  # Passed to setup-deps unchanged; its input of the same name says what each
+  # does. Described there once, not here and in the sibling test action.
   lfs:
     required: false
-    description: |
-      "true" to check out the caller repo's git-LFS objects, passed to
-      setup-deps. For apps whose tests load LFS-tracked files (e.g. a vendored
-      parser jar). Default "false" checks out as before, with no LFS fetch.
+    description: Passed to setup-deps; see its input of the same name.
     default: "false"
-
   git-auth-token:
     required: false
-    description: |
-      Read-only GitHub token for a PRIVATE atlanhq git dependency, passed to
-      setup-deps and to the SDK repin's `uv sync`, each through
-      `.github/scripts/git_auth.py` so no git config is written (FND-4740).
-      Empty (the default) installs without one.
+    description: Passed to setup-deps; see its input of the same name.
     default: ""
-
   checkout:
     required: false
-    description: |
-      "false" when the job already checked the caller repo out, passed to
-      setup-deps so it skips its own checkout. The default "true" keeps
-      setup-deps checking it out, for callers that rely on that.
+    description: Passed to setup-deps; see its input of the same name.
     default: "true"
 
 runs:
@@ -252,16 +242,7 @@ runs:
         git-auth-token: ${{ inputs.git-auth-token }}
         lfs: ${{ inputs.lfs }}
         checkout: ${{ inputs.checkout }}
-
-    - name: Pin application-sdk to dispatched ref
-      if: inputs.application-sdk-ref != ''
-      shell: bash
-      env:
-        SDK_REF: ${{ inputs.application-sdk-ref }}
-      run: |
-        chmod +x "${{ github.action_path }}/repin-application-sdk.sh"
-        "${{ github.action_path }}/repin-application-sdk.sh"
-        python3 "${{ github.action_path }}/../../scripts/git_auth.py" run -- uv sync --all-extras --all-groups
+        application-sdk-ref: ${{ inputs.application-sdk-ref }}
 
     # Regenerate app/generated/** (incl. manifest.json — the AE DAG) from
     # contract/app.pkl before the app server boots, so the host harness exercises
@@ -409,33 +390,13 @@ runs:
 
     # Caller-supplied source credentials, exported before the services-script
     # hook (which may compose config from them), the app server and pytest.
-    # Straight-line call into a tested script per docs/standards/ci.md; the
-    # heredoc form it emits is what makes multi-line values survive $GITHUB_ENV.
-    #
-    # `--mask-only` first, then the env write — the ordering is the security
-    # property, not a style choice. `extra-env` arrives as one registered secret,
-    # and the runner's log masker matches registered strings rather than
-    # substrings of one, so each value pulled out of the blob is unredacted until
-    # `::add-mask::` registers it. That command is read from the step's stdout,
-    # which the second invocation redirects into $GITHUB_ENV — hence two passes,
-    # masks to the log first. Once the values are in $GITHUB_ENV, the next step
-    # to render its `env:` group has already leaked them.
-    #
-    # No live caller yet: tests-reusable.yaml exports the same payload inline
-    # because it pins this action @main, so `extra-env` is invisible to it until
-    # this merges. The relative script path below is asserted by
-    # test_composite_action_invokes_this_script_at_a_real_path; collapsing the
-    # duplication is tracked in that test's TODO(follow-up).
+    # Masked first, then written: the export-extra-env composite documents why
+    # that order is the security property.
     - name: Export caller-supplied env
       if: inputs.extra-env != ''
-      shell: bash
-      env:
-        EXTRA_ENV: ${{ inputs.extra-env }}
-      run: |
-        python3 "${{ github.action_path }}/../../scripts/export_extra_env.py" \
-          --json "$EXTRA_ENV" --mask-only
-        python3 "${{ github.action_path }}/../../scripts/export_extra_env.py" \
-          --json "$EXTRA_ENV" >> "$GITHUB_ENV"
+      uses: atlanhq/application-sdk/.github/actions/export-extra-env@main
+      with:
+        json: ${{ inputs.extra-env }}
 
     - name: Start runtime services (services-script hook)
       if: inputs.services-script != ''
