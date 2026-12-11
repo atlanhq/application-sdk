@@ -1231,8 +1231,10 @@ it, or kept out of that file in the first place.
 including a static check that every call site masks before it writes. A
 payload that arrives whole, as a secret or an input, goes through the
 `export-extra-env` composite (`with: json: ...`) rather than a new copy of the
-two lines; only a step that builds its payload in its own shell (the dataforge
-fetch) calls the script itself.
+two lines. A payload built in a step's own shell cannot be handed to that
+composite, so the step that builds it exports it too: the dataforge fetch is one
+composite, `fetch-dataforge-source`, which captures the fetch's stdout and runs
+the two passes in the same step.
 
 ## Never pass a credential as a Docker `build-arg`
 
@@ -2336,18 +2338,23 @@ Two consequences to know:
   `tests-reusable.yaml` branch still runs `main`'s tiers, because `uses:` cannot
   take an expression. To pilot a change to a tier, also point that tier's
   `uses:` line in `tests-reusable.yaml` at the branch, on the pilot branch only.
-  A change to a composite a tier calls (`prepare-app-job`, `export-extra-env`,
-  the test actions) needs the same edit on that tier's `uses:` line for the
-  composite. `test_self_reference_pinning.py` fails that branch, which is what
-  keeps it from merging.
+  A change to a composite a tier calls at `@main` (`prepare-app-job`,
+  `export-extra-env`, the test actions) needs the same edit on that tier's
+  `uses:` line for the composite. `test_self_reference_pinning.py` fails that
+  branch, which is what keeps it from merging. `twingate-connect` and
+  `fetch-dataforge-source` are the exception: a tier calls them by local path
+  from its `job.workflow_sha` sparse checkout, so they already run at the
+  tier's revision.
 * **Job prep is one composite (FND-6176).** Each tier job opens with
   `prepare-app-job`: apt-packages, the app checkout
   (`persist-credentials: false`), the scoped private-dependency mint and
   java-version, in that order. A whole-payload env export goes through
   `export-extra-env`, and the connector test actions' SDK repin is
-  `setup-deps`' `application-sdk-ref` input. Change the composite, not a tier:
-  `test_prepare_app_job_wiring.py` fails on 10 or more identical step lines
-  between the tiers, or between the two connector test actions. Two
+  `setup-deps`' `application-sdk-ref` input, and the integration and e2e
+  tiers' dataforge fetch-and-export is `fetch-dataforge-source` (FND-6239).
+  Change the composite, not a tier: `test_prepare_app_job_wiring.py` fails on
+  10 or more identical step lines between the tiers, or between the two
+  connector test actions, with no step excepted. Two
   differences are deliberate and pinned there: e2e passes no `java-version`
   (the app runs in its image, whose Dockerfile owns its JDK), and no
   `mint-token`, because its own mint runs on every leg for the image build.
