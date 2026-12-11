@@ -2010,8 +2010,11 @@ class AssetSelection extends UIElement {
   /// must be a key some case draws.
   hidden fieldMappings: Mapping<String, String>?
 
-  /// (Generated) One condition per case.
-  fixed conditions: List<AssetSelectionCase> = cases.toList()
+  /// (Generated) One condition per case. Set [cases], not this.
+  ///
+  /// Not `fixed`, so the class stays compatible with a `conditions` property
+  /// declared on `UIElement` (#5567), which a `fixed` override cannot replace.
+  conditions: List<AssetSelectionCase> = cases.toList()
 
   fixed ui {
     widget = "AssetSelection"
