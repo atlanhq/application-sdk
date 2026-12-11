@@ -140,7 +140,7 @@ Each key is a selected node and its value is the selection beneath it; `{}` is a
 
 ### FilterTree
 
-For a field that receives legacy filter trees, whose values can be a nested object, a list of strings, a string (`"*"`, `""`) or `null` at any level:
+For a field that receives legacy filter trees, whose values can be a nested object, a list of strings, a string (`"*"`, `""`), a boolean (`true` / `false`, strict) or `null` at any level:
 
 ```python
 from application_sdk.templates.contracts import ExtractionInput, FilterTree

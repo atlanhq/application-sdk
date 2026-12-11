@@ -13,6 +13,7 @@ from pydantic import (
     BeforeValidator,
     Field,
     JsonValue,
+    StrictBool,
     ValidationInfo,
     field_validator,
     model_validator,
@@ -94,8 +95,11 @@ FilterMap = Annotated[
 # FilterTree: a bounded legacy filter tree (FND-6212).
 #
 # Legacy filter configs are trees whose values can be a nested object, a list
-# of strings, a string ("*" or "") or null, at any level:
+# of strings, a string ("*" or ""), a boolean or null, at any level:
 #     {"^cat$": "*", "^db$": ["^s1$"], "^lake$": {"^s2$": {"^t$": ""}, "^s3$": None}}
+# A boolean leaf (``{"project": true}``) is a selection flag some tree widgets
+# store; it is strict (a JSON ``true``/``false``), so no number or string is
+# read as one.
 # No other bounded type accepts all of these: FilterMap flattens the tree and
 # rejects "*" and nested leaves, TreeSelection allows only object leaves.
 #
@@ -154,6 +158,7 @@ FilterTreeNode = TypeAliasType(
                 Field(max_length=FILTER_TREE_MAX_LIST_ITEMS),
             ]
             | _FilterTreeString
+            | StrictBool
             | None
             | "FilterTreeNode",
         ],
@@ -275,6 +280,7 @@ Each key is a filter pattern or a selected node. Its value is one of:
 - a nested object (the selection beneath it);
 - a list of strings (patterns beneath it);
 - a string, conventionally ``"*"`` (everything beneath it) or ``""``;
+- a boolean (``true`` / ``false``; strict, so no number or string counts);
 - ``None``.
 
 For example::

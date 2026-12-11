@@ -63,6 +63,10 @@ LEGACY_SHAPES: list[dict[str, Any]] = [
     {"catA": {"sch1": ["tab1"]}},
     {"^cat$": {"^schema$": {"^table$": ""}}},
     {"warehouseId": "f456abc", "config": {}},
+    {"^prod$": True},
+    {"^prod$": False},
+    {"^cat$": {"^schema$": True, "^other$": False}},
+    {"root": {"D|d1": {"P|p1": True}}, "flag": False, "all": "*"},
     {"/sql/1.0/warehouses/abc123": {}},
     {
         "^cat$": "*",
@@ -128,7 +132,10 @@ class TestRejectsOtherShapes:
             True,
             ["a"],
             {"a": 1},
-            {"a": True},
+            {"a": 0},
+            {"a": 1.5},
+            {"a": [True]},
+            {"a": {"b": 1}},
             {"a": [1]},
             {"a": [None]},
             {"a": [{"b": ""}]},
@@ -321,6 +328,7 @@ class TestPayloadSafety:
         kinds = node["additionalProperties"]["anyOf"]
         assert {"$ref": "#/$defs/FilterTreeNode"} in kinds
         assert {"type": "null"} in kinds
+        assert {"type": "boolean"} in kinds
         array = next(k for k in kinds if k.get("type") == "array")
         assert array["maxItems"] == FILTER_TREE_MAX_LIST_ITEMS
 
@@ -330,3 +338,33 @@ def test_exported_from_templates_contracts() -> None:
 
     assert "FilterTree" in contracts.__all__
     assert contracts.FilterTree is FilterTree
+
+
+class TestBooleanLeaves:
+    """A boolean leaf is kept as a bool and adds no node or character to the bounds."""
+
+    def test_bool_leaf_stays_a_bool(self) -> None:
+        parsed = _validate({"a": True, "b": {"c": False}})
+        assert parsed == {"a": True, "b": {"c": False}}
+        assert parsed["a"] is True
+
+    def test_string_true_stays_a_string(self) -> None:
+        assert _validate({"a": "true"}) == {"a": "true"}
+
+    def test_bool_leaves_count_only_their_keys(
+        self, small_bounds: None, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        import application_sdk.templates.contracts.sql_metadata as sm
+
+        monkeypatch.setattr(sm, "FILTER_TREE_MAX_NODES", 2)
+        assert _validate({"a": True, "b": False}) == {"a": True, "b": False}
+        with pytest.raises(ValidationError, match="keys and items"):
+            _validate({"a": True, "b": False, "c": True})
+
+    def test_bool_leaf_under_the_depth_bound(self) -> None:
+        tree: Any = True
+        for level in range(FILTER_TREE_MAX_DEPTH):
+            tree = {f"k{level}": tree}
+        assert _validate(tree) == tree
+        with pytest.raises(ValidationError, match="deeper than"):
+            _validate({"top": tree})
