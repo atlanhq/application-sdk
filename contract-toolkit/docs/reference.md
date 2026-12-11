@@ -1224,6 +1224,36 @@ A scalar that reaches step 4 fails at `pkl eval`. It has no natural empty value,
 - A field name or `className` that is a Python keyword (`class`, `lambda`, `None`, ...).
 - A `JsonObjectField`, at any depth. Declare the shape with an `ObjectField`, or a `MapField` of a known value type.
 
+### emitInputContract
+
+`emitInputContract: Boolean = true`. Whether to write `app/generated/_input.py`,
+the typed input model.
+
+Set `false` for an entrypoint with no input model to generate: one whose form
+posts no arguments (an event- or schedule-triggered job), or an app that keeps
+its own hand-written input model and would otherwise delete the generated file
+after every generation. In a bundle, set it on the entrypoint's `contract`; only
+that entrypoint's `app/generated/<entrypoint>/_input.py` is skipped.
+
+**What changes:** `_input.py` is not written.
+
+**What does not:** `app/generated/__init__.py` (a bundle entrypoint's
+`app/generated/<entrypoint>/__init__.py`) is still emitted, so the generated tree
+stays a package. The workflow config, credential config, `manifest.json` and the
+e2e files are unchanged.
+
+**Caveats:** without the file the SDK serves no generated input contract for the
+entrypoint: its input-contract route falls back to the app's own types, or 404s.
+Conformance's missing-artifact check (K004, a warning) still expects `_input.py`;
+suppress it with a reason.
+
+**Refused at `pkl eval`:**
+
+- `emitInputContract = false` with non-empty `inputs`: they render only into `_input.py`, so they would be dropped.
+- `emitInputContract = false` on a multi-entrypoint bundle root, which renders no `_input.py` of its own. Set it on each entrypoint's `contract`.
+
+See [`examples/own-input-model/`](../examples/own-input-model/).
+
 ### System App Input Contract
 
 A system app has no manifest of its own: each caller declares the app's DAG node. Hand-written node classes such as `PopularityNode` restate the app's args and drift from them. A system app with `inputs` therefore also renders `contract/generated/input.pkl`: the node class callers add to their `extraNodes`, with one typed property per input.
