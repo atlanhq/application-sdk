@@ -1416,11 +1416,11 @@ the blind gate cannot tell a correct hop from a plausible one.
   `application_sdk/clients/sql.py` `BaseSQLClient.run_query` — every driver call
   goes through `run_in_thread` — and the offending call site.
 
-**SDR-readiness rules (P029/P030, P037/P038/P039, P042, P051)** — all suggest-only,
+**SDR-readiness rules (P029/P030, P037/P038/P039, P042, P051, P074–P077)** — all suggest-only,
 scope=app; `classification` is always `"judgment"`.  All gate on
 `self_deployed_runtime: true` in `atlan.yaml`.  Suggest-only is about *how the
 loop treats them* — never auto-edit an SDR finding, always draft and route to
-residue — and is independent of tier: P029, P030, P038 and P039 are BLOCK, so
+residue — and is independent of tier: P029, P030, P038, P039 and P074–P077 are BLOCK, so
 their residue entries are release-blocking for the app and should be written to
 say so.
 
@@ -1572,6 +1572,40 @@ say so.
   contract widgets still have to be declared for the interactive UX to appear.
   Do not bump this to BLOCK — the app still extracts and publishes; it only
   lacks the onboarding UX.
+
+- **P074 SdrTestAuthenticationDisabled** (BLOCK) — an SDR entrypoint form
+  under `app/generated/` has an `agent-json` property whose `ui` does not set
+  `showTestAuthentication: true`, so the SDR setup form offers no Test
+  Authentication.  Anchored at line 1 of the form JSON (no inline suppression).
+  Draft a residue: bump `app-contract-toolkit` in `contract/PklProject` to a
+  version whose `AgentSelector` defaults `allowTestAuthentication` to `true`
+  (or set it on the widget in `contract/app.pkl`) and re-run the repo's own
+  generate task.  Never hand-edit the generated JSON.
+
+- **P075 SdrPreflightNotRequired** (BLOCK) — a non-miner SDR entrypoint form
+  declares no `preflight-check`, or does not list it in a `required` set that
+  lists `agent-json` (the `extraction-method = agent` UIRule).  Forms whose
+  path names a miner are exempt until the SDR preflight dispatch carries the
+  entrypoint.  Draft the `SageV2` widget and the UIRule `required` addition in
+  the entrypoint's `.pkl`, regenerate, and route to residue.
+
+- **P076 SdrSecretFieldNotMarkedSensitive** (BLOCK) — a credential template
+  (`atlan-connectors-*.json` / `csa-connectors-*.json`) has a field whose name
+  or label names a secret (password, secret, token, private key, API key,
+  passphrase, keytab, service-account key/JSON, connection string) but that
+  does not render with the `password` widget or carry `sensitive: true`.
+  File-upload widgets are exempt.  The finding lists the field paths.  Draft
+  `sensitive = true` on each listed `FieldSpec` in `contract/app.pkl` and
+  regenerate.  A label such as "Secret ID" names an identifier and does not
+  fire.
+
+- **P077 SdrLiteralSecretGuardMissing** (BLOCK) — an SDR app locks
+  `atlan-application-sdk` below the first release with the literal-secret
+  guard (a sensitive SDR credential field must resolve from the secret store;
+  a typed-in value is refused).  Reads the *locked* version in `uv.lock`;
+  unresolvable is silent.  Draft a residue that raises the pin, re-locks with
+  `uv lock --upgrade-package atlan-application-sdk`, and redeploys the worker.
+  Ship it in the same release as the P074–P076 contract fixes.
 
 - **P037 SdrAgentJsonNotConsumed** (WARN) — the app performs custom credential
   resolution (a bare `CredentialRef(credential_guid=...)` construction or a

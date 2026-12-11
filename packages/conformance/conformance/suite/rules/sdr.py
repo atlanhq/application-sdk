@@ -865,4 +865,202 @@ RULES: tuple[RuleDefinition, ...] = (
             target="programs/areas/prescriptions.prose.md",
         ),
     ),
+    RuleDefinition(
+        id="P074",
+        canonical_reference=(
+            "application_sdk contract-toolkit/src/Widgets.pkl — the AgentSelector "
+            "widget defaults allowTestAuthentication to true and emits it as "
+            "ui.showTestAuthentication, so an app generated on that toolkit offers "
+            "Test Authentication on its SDR form with no contract change."
+        ),
+        fix_locus=FixLocus.CONTRACT,
+        scope=RuleScope.APP,
+        name="SdrTestAuthenticationDisabled",
+        tier=EnforcementTier.BLOCK,
+        category="sdr-readiness",
+        autofixable=False,
+        orthogonal_gate="tests",
+        since="0.67.0",
+        rationale=(
+            "The SDR (agent) credential form shows its Test Authentication action only "
+            "when the generated agent widget sets ui.showTestAuthentication: true. "
+            "Without it the customer saves SDR credentials untested, and a typed-in "
+            "secret or a wrong secret-store reference is only discovered on the first "
+            "run. Customer impact: credentials are saved and scheduled without ever "
+            "being checked, so a misconfigured or plain-text credential reaches the "
+            "stored workflow config and fails the customer's runs instead of being "
+            "caught on the setup screen."
+        ),
+        short_description=(
+            "SDR entrypoint form does not enable Test Authentication on the agent widget"
+        ),
+        full_description=(
+            "For apps declaring ``self_deployed_runtime: true`` in ``atlan.yaml``, every\n"
+            "generated entrypoint form under ``app/generated/`` that has an\n"
+            "``agent-json`` property must set ``ui.showTestAuthentication: true`` on it.\n"
+            "\n"
+            "The flag comes from the agent widget's ``allowTestAuthentication`` in\n"
+            "``contract/app.pkl``. ``app-contract-toolkit`` versions that default it to\n"
+            "``true`` emit it with no contract change: bump the toolkit in\n"
+            "``contract/PklProject`` and re-run the repo's own generate task. On an\n"
+            "older toolkit, set ``allowTestAuthentication = true`` on the agent widget.\n"
+            "\n"
+            "``BLOCK``: an SDR form without Test Authentication fails the PR.\n"
+        ),
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.GUIDE,
+            target="programs/areas/prescriptions.prose.md",
+        ),
+    ),
+    RuleDefinition(
+        id="P075",
+        canonical_reference=(
+            "application_sdk contract-toolkit/examples/agent-e2e/app.pkl — declares "
+            'a SageV2 "preflight-check" and lists it in the extraction-method=agent '
+            "UIRule's required set, so the SDR form runs preflight before it can be "
+            "saved."
+        ),
+        fix_locus=FixLocus.CONTRACT,
+        scope=RuleScope.APP,
+        name="SdrPreflightNotRequired",
+        tier=EnforcementTier.BLOCK,
+        category="sdr-readiness",
+        autofixable=False,
+        orthogonal_gate="tests",
+        since="0.67.0",
+        rationale=(
+            "An SDR entrypoint form runs preflight only when its agent branch (the "
+            "UIRule whose required set contains agent-json) also requires "
+            "preflight-check. Without it the SDR form is saved with no preflight: the "
+            "secret-store, credential and connectivity checks never run before the "
+            "first scheduled run. Miner entrypoints are exempt until the SDR preflight "
+            "dispatch carries the entrypoint (today it would run the crawler's checks). "
+            "Customer impact: a self-deployed workflow is saved and scheduled without "
+            "its preflight, so a credential typed in as plain text, an unreachable "
+            "source or a missing secret is only found when the customer's run fails."
+        ),
+        short_description=(
+            "SDR entrypoint form does not require preflight-check in its agent branch"
+        ),
+        full_description=(
+            "For apps declaring ``self_deployed_runtime: true`` in ``atlan.yaml``, every\n"
+            "generated entrypoint form under ``app/generated/`` that has an\n"
+            "``agent-json`` property must:\n"
+            "\n"
+            "* declare a ``preflight-check`` property (``SageV2`` with its ``checks``),\n"
+            "  and\n"
+            '* list ``"preflight-check"`` in every ``required`` set that lists\n'
+            '  ``"agent-json"`` (the ``extraction-method = agent`` UIRule).\n'
+            "\n"
+            "Forms whose path or file name names a miner are exempt: the SDR\n"
+            "``sdr:preflight_check`` dispatch does not yet carry the entrypoint, so a\n"
+            "miner's preflight would run the crawler's checks.\n"
+            "\n"
+            "Fix ``contract/app.pkl`` (or the entrypoint's ``.pkl``) and re-run the repo's\n"
+            "own generate task.  ``BLOCK``: an SDR form without preflight fails the PR.\n"
+        ),
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.GUIDE,
+            target="programs/areas/prescriptions.prose.md",
+        ),
+    ),
+    RuleDefinition(
+        id="P076",
+        canonical_reference=(
+            "atlan-mysql-app app/generated/atlan-connectors-mysql.json — every secret "
+            "field (basic.password, iam_user.password) renders with the password "
+            "widget, so the SDK treats it as sensitive and never keeps a typed-in "
+            "value for it."
+        ),
+        fix_locus=FixLocus.CONTRACT,
+        scope=RuleScope.APP,
+        name="SdrSecretFieldNotMarkedSensitive",
+        tier=EnforcementTier.BLOCK,
+        category="sdr-readiness",
+        autofixable=False,
+        orthogonal_gate="tests",
+        since="0.67.0",
+        rationale=(
+            "The SDK refuses to keep a typed-in value for a sensitive credential "
+            "field in SDR mode: a password, key or token must come from the "
+            "customer's secret store. It reads sensitivity from the app's credential "
+            "template (a field rendered with the password widget) and from the field "
+            "name. A secret field the template does not mask and whose name does not "
+            "say so (an IAM service-account key in a text box) keeps the legacy "
+            "fallback, and its plain-text value is stored with the workflow config. "
+            "Customer impact: a customer who types that secret into the SDR form has "
+            "it saved in plain text in the workflow configuration, shown unmasked on "
+            "the Config tab and copied into every run, instead of being refused."
+        ),
+        short_description=(
+            "Credential field that holds a secret is not rendered as a password field"
+        ),
+        full_description=(
+            "For apps declaring ``self_deployed_runtime: true``, every field of the\n"
+            "credential templates (``app/generated/atlan-connectors-*.json`` /\n"
+            "``csa-connectors-*.json``) that holds a secret must render with\n"
+            '``"widget": "password"`` (or carry ``"sensitive": true``).  A field holds a\n'
+            "secret when its name ends in a secret word (password, secret, token,\n"
+            "private key, API key, passphrase, keytab, service-account JSON, connection\n"
+            "string, the same rule the SDK applies at runtime) or its label names one\n"
+            "(password, secret, token, private key, passphrase, service account key /\n"
+            "JSON, keytab).\n"
+            "\n"
+            "File-upload fields (``fileUpload`` / ``credentialFileInput``) are exempt:\n"
+            "the toolkit cannot render them as password fields.\n"
+            "\n"
+            "Fix: set ``sensitive = true`` on the field in ``contract/app.pkl`` and re-run\n"
+            "the repo's own generate task.  ``BLOCK``: an unmasked secret field fails\n"
+            "the PR.\n"
+        ),
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.GUIDE,
+            target="programs/areas/prescriptions.prose.md",
+        ),
+    ),
+    RuleDefinition(
+        id="P077",
+        canonical_reference=(
+            "application_sdk application_sdk/credentials/agent.py — the SDR agent "
+            "credential resolver, which refuses a typed-in value for a sensitive "
+            "field from the guard release on; an app complies once its uv.lock "
+            "resolves that release or newer."
+        ),
+        fix_locus=FixLocus.PACKAGING,
+        scope=RuleScope.APP,
+        name="SdrLiteralSecretGuardMissing",
+        tier=EnforcementTier.BLOCK,
+        category="sdr-readiness",
+        autofixable=False,
+        orthogonal_gate="tests",
+        since="0.67.0",
+        rationale=(
+            "Below the guard floor, application-sdk resolves an SDR credential field "
+            "the secret store has no entry for by keeping the value as typed, "
+            "including for passwords, keys and tokens. A real secret typed into the "
+            "SDR form therefore works and is stored with the workflow config. From "
+            "the floor on, the SDK refuses a literal value for a sensitive field. "
+            "Customer impact: on a worker below the floor, a password typed into the "
+            "SDR form is accepted and used, and stays in plain text in the stored "
+            "workflow config, its versions and runs."
+        ),
+        short_description=(
+            "SDR app locks application-sdk below the literal-secret guard floor"
+        ),
+        full_description=(
+            "For apps declaring ``self_deployed_runtime: true``, ``uv.lock`` must\n"
+            "resolve ``atlan-application-sdk`` to the release that refuses a literal\n"
+            "value for a sensitive SDR credential field, or newer.  An unresolvable\n"
+            "version is left silent (the D-series governs that).\n"
+            "\n"
+            "Fix: raise the pin in ``pyproject.toml``, re-lock\n"
+            "(``uv lock --upgrade-package atlan-application-sdk``), and redeploy the SDR\n"
+            "worker on the new image.  ``BLOCK``: an SDR app below the floor fails the\n"
+            "PR.\n"
+        ),
+        remediation_reference=RemediationReference(
+            kind=RemediationKind.GUIDE,
+            target="programs/areas/prescriptions.prose.md",
+        ),
+    ),
 )

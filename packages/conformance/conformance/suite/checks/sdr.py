@@ -122,6 +122,10 @@ RULE_P038 = "P038"
 RULE_P039 = "P039"
 RULE_P042 = "P042"
 RULE_P051 = "P051"
+RULE_P074 = "P074"
+RULE_P075 = "P075"
+RULE_P076 = "P076"
+RULE_P077 = "P077"
 
 
 __all__ = ["SERIES", "discover", "main", "scan_all"]
@@ -1375,8 +1379,270 @@ def _check_p051(root: Path) -> list[Finding]:
     ]
 
 
+# ── P074–P077: SDR credential safety ────────────────────────────────────────
+
+#: Generated JSON documents that are not entrypoint forms.
+_NON_FORM_JSON = frozenset({"manifest.json", "artifact_schemas.json"})
+#: Credential-template file prefixes (the SDK's CREDENTIAL_TEMPLATE_PREFIXES).
+_CREDENTIAL_TEMPLATE_PREFIXES = ("atlan-connectors-", "csa-connectors-")
+
+
+def _generated_json(root: Path) -> list[Path]:
+    generated = root / "app" / "generated"
+    if not generated.is_dir():
+        return []
+    return sorted(p for p in generated.rglob("*.json") if p.is_file())
+
+
+def _load_json(path: Path) -> object:
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _agent_forms(root: Path) -> list[tuple[Path, dict]]:
+    """Entrypoint forms under app/generated with an ``agent-json`` property."""
+    forms: list[tuple[Path, dict]] = []
+    for path in _generated_json(root):
+        if path.name in _NON_FORM_JSON or path.name.startswith(
+            _CREDENTIAL_TEMPLATE_PREFIXES
+        ):
+            continue
+        document = _load_json(path)
+        if not isinstance(document, dict):
+            continue
+        config = document.get("config")
+        if not isinstance(config, dict):
+            continue
+        properties = config.get("properties")
+        if isinstance(properties, dict) and isinstance(
+            properties.get("agent-json"), dict
+        ):
+            forms.append((path, config))
+    return forms
+
+
+def _check_p074(root: Path) -> list[Finding]:
+    """P074: every SDR entrypoint form enables Test Authentication."""
+    findings: list[Finding] = []
+    for path, config in _agent_forms(root):
+        ui = config["properties"]["agent-json"].get("ui")
+        if isinstance(ui, dict) and ui.get("showTestAuthentication") is True:
+            continue
+        rel = path.relative_to(root).as_posix()
+        findings.append(
+            Finding(
+                rule_id=RULE_P074,
+                file=rel,
+                line=1,
+                column=1,
+                message=(
+                    f"{rel}: the agent-json widget does not set "
+                    "ui.showTestAuthentication: true, so the SDR setup form offers no "
+                    "Test Authentication and credentials are saved untested. Set "
+                    "allowTestAuthentication = true on the agent widget in "
+                    "contract/app.pkl (or bump app-contract-toolkit to a version that "
+                    "defaults it on) and re-run the repo's generate task."
+                ),
+            )
+        )
+    return findings
+
+
+def _required_sets_with_agent(node: object) -> list[list[object]]:
+    """Every ``required`` list in *node* that names ``agent-json``."""
+    found: list[list[object]] = []
+    if isinstance(node, dict):
+        required = node.get("required")
+        if isinstance(required, list) and "agent-json" in required:
+            found.append(required)
+        for value in node.values():
+            found.extend(_required_sets_with_agent(value))
+    elif isinstance(node, list):
+        for value in node:
+            found.extend(_required_sets_with_agent(value))
+    return found
+
+
+def _is_miner_form(path: Path, root: Path) -> bool:
+    return "miner" in path.relative_to(root / "app" / "generated").as_posix().lower()
+
+
+def _check_p075(root: Path) -> list[Finding]:
+    """P075: every non-miner SDR entrypoint form requires preflight-check."""
+    findings: list[Finding] = []
+    for path, config in _agent_forms(root):
+        if _is_miner_form(path, root):
+            continue
+        declared = isinstance(config["properties"].get("preflight-check"), dict)
+        branches = _required_sets_with_agent(config)
+        if declared and branches and all("preflight-check" in b for b in branches):
+            continue
+        rel = path.relative_to(root).as_posix()
+        reason = (
+            "declares no preflight-check property"
+            if not declared
+            else "does not list preflight-check in the required set of its agent "
+            "(extraction-method = agent) branch"
+        )
+        findings.append(
+            Finding(
+                rule_id=RULE_P075,
+                file=rel,
+                line=1,
+                column=1,
+                message=(
+                    f"{rel}: the SDR entrypoint form {reason}, so a self-deployed "
+                    "workflow is saved without its preflight. Declare the "
+                    'preflight-check widget (SageV2) and add "preflight-check" to the '
+                    "agent UIRule's required set in contract/app.pkl, then re-run the "
+                    "repo's generate task."
+                ),
+            )
+        )
+    return findings
+
+
+#: Secret-name endings, compared against a field's last dotted segment
+#: lower-cased with ``_`` / ``-`` removed. Mirrors the SDK's
+#: ``application_sdk.common.sensitive_fields.SECRET_NAME_SUFFIXES`` (the
+#: runtime literal-secret guard): change both together.
+_SECRET_NAME_SUFFIXES: tuple[str, ...] = (
+    "password",
+    "passwd",
+    "pwd",
+    "passphrase",
+    "secret",
+    "secretkey",
+    "credential",
+    "credentials",
+    "privatekey",
+    "apikey",
+    "accesskey",
+    "accountkey",
+    "sharedaccesskey",
+    "saskey",
+    "encryptionkey",
+    "signature",
+    "token",
+    "authheader",
+    "keytab",
+    "keytabfile",
+    "serviceaccountjson",
+    "connectionstring",
+)
+#: A label naming a secret. A secret word followed by ``ID`` / ``name`` /
+#: ``path`` / ``ARN`` / ``URL`` names an identifier of the secret ("Secret ID
+#: (kid claim)"), not the secret, as an ``…id`` field name never matches.
+_SECRET_LABEL_RE = re.compile(
+    r"(?i)\b(?:password|passphrase|secret|token|private\s+key|keytab|"
+    r"service\s+account\s+(?:key|json))\b"
+    r"(?!\s*(?:id|identifier|name|path|arn|url|uri)\b)"
+)
+_FILE_WIDGETS = frozenset({"fileUpload", "credentialFileInput"})
+_NAME_SEPARATORS_RE = re.compile(r"[_\-]")
+
+
+def _names_a_secret(name: str) -> bool:
+    return _NAME_SEPARATORS_RE.sub("", name).lower().endswith(_SECRET_NAME_SUFFIXES)
+
+
+def _unmasked_secret_fields(node: object, prefix: str = "") -> list[str]:
+    """Dotted paths of credential fields that hold a secret but are not masked."""
+    if not isinstance(node, dict):
+        return []
+    properties = node.get("properties")
+    if not isinstance(properties, dict):
+        return []
+    found: list[str] = []
+    for name, child in properties.items():
+        if not isinstance(child, dict):
+            continue
+        path = f"{prefix}.{name}" if prefix else str(name)
+        found.extend(_unmasked_secret_fields(child, path))
+        ui = child.get("ui")
+        if not isinstance(ui, dict) or "type" not in child or child["type"] == "object":
+            continue
+        widget = ui.get("widget")
+        if widget == "password" or widget in _FILE_WIDGETS:
+            continue
+        if child.get("sensitive") is True or ui.get("sensitive") is True:
+            continue
+        label = ui.get("label")
+        if _names_a_secret(str(name)) or (
+            isinstance(label, str) and _SECRET_LABEL_RE.search(label)
+        ):
+            found.append(path)
+    return found
+
+
+def _check_p076(root: Path) -> list[Finding]:
+    """P076: every secret field of a credential template renders masked."""
+    findings: list[Finding] = []
+    for path in _generated_json(root):
+        if not path.name.startswith(_CREDENTIAL_TEMPLATE_PREFIXES):
+            continue
+        document = _load_json(path)
+        if not isinstance(document, dict):
+            continue
+        fields = _unmasked_secret_fields(document.get("config"))
+        if not fields:
+            continue
+        rel = path.relative_to(root).as_posix()
+        findings.append(
+            Finding(
+                rule_id=RULE_P076,
+                file=rel,
+                line=1,
+                column=1,
+                message=(
+                    f"{rel}: credential field(s) {', '.join(fields)} hold a secret "
+                    "(by name or label) but do not render with the password widget, "
+                    "so the SDR form shows them in plain text and a typed-in value can "
+                    "be stored with the workflow config. Set sensitive = true on each "
+                    "field in contract/app.pkl and re-run the repo's generate task."
+                ),
+            )
+        )
+    return findings
+
+
+#: First application-sdk release with the SDR literal-secret guard (a
+#: sensitive credential field must resolve from the secret store).
+_SDR_LITERAL_SECRET_GUARD_FLOOR = (3, 64, 1)
+_SDR_LITERAL_SECRET_GUARD_FLOOR_STR = "3.64.1"
+
+
+def _check_p077(root: Path) -> list[Finding]:
+    """P077: an SDR app locks application-sdk at or above the guard floor."""
+    locked = locked_sdk_version(root)
+    if locked is None:
+        return []
+    parsed = parse_version(locked)
+    if parsed is None or version_reached(_SDR_LITERAL_SECRET_GUARD_FLOOR, parsed):
+        return []
+    return [
+        Finding(
+            rule_id=RULE_P077,
+            file="uv.lock",
+            line=1,
+            column=1,
+            message=(
+                f"uv.lock resolves {_SDK_PACKAGE} to {locked}, below "
+                f"{_SDR_LITERAL_SECRET_GUARD_FLOOR_STR}, the first release that "
+                "refuses a typed-in value for a sensitive SDR credential field. On this "
+                "SDK a password typed into the SDR form is used and stored in plain "
+                f"text. Raise the {_SDK_PACKAGE} pin to >= "
+                f"{_SDR_LITERAL_SECRET_GUARD_FLOOR_STR}, re-lock (uv lock "
+                "--upgrade-package atlan-application-sdk) and redeploy the SDR worker."
+            ),
+        )
+    ]
+
+
 def scan_all(paths: list[Path], root: Path) -> list[Finding]:
-    """Check the SDR-readiness rules (P029, P030, P037–P039, P042).
+    """Check the SDR-readiness rules (P029, P030, P037–P039, P042, P051, P074–P077).
 
     Parameters
     ----------
@@ -1403,6 +1669,10 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
     findings.extend(_check_p038(paths, root))
     findings.extend(_check_p039(manifests, root))
     findings.extend(_check_p051(root))
+    findings.extend(_check_p074(root))
+    findings.extend(_check_p075(root))
+    findings.extend(_check_p076(root))
+    findings.extend(_check_p077(root))
     return findings
 
 
@@ -1412,8 +1682,9 @@ main = make_cli_main(
         "SDR-readiness checks — manifest agent_json slot (P029), "
         "upload call presence / no-op bridge stubs (P030), agent-aware "
         "credential resolution (P037), object-store prefix rooting (P038), "
-        "agent_json input-contract consumption (P039), and interactive-setup "
-        "SDK floor (P051)."
+        "agent_json input-contract consumption (P039), interactive-setup "
+        "SDK floor (P051), SDR test-auth / preflight enabled (P074 / P075), "
+        "masked secret fields (P076) and literal-secret guard floor (P077)."
     ),
 )
 
