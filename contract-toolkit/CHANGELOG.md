@@ -6,6 +6,17 @@ Release notes are generated from [conventional commit](https://www.conventionalc
 messages. Every merge to `main` that touches `contract-toolkit/` files auto-creates or
 updates a release PR — see `.github/workflows/contract-toolkit-release.yml`.
 
+## [1.1.0] - 2026-12-10
+
+### Features
+
+- name a bundle entrypoint's required DAG nodes when it has no extract or publish step [FND-6219] (#5574) ([5a2e199](https://github.com/atlanhq/application-sdk/commit/5a2e199))
+
+### Bug fixes
+
+- choose _input.py imports from field declarations, not help text [FND-6166] (#5550) ([484f1bb](https://github.com/atlanhq/application-sdk/commit/484f1bb))
+- refuse widget keys Python cannot name and escape help-text docstrings [FND-6165] (#5545) ([0991040](https://github.com/atlanhq/application-sdk/commit/0991040))
+
 ## [1.0.0] - 2026-12-09
 
 ### Breaking changes
