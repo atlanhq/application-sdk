@@ -28,7 +28,6 @@ import asyncio
 import threading
 import time
 from collections.abc import Callable
-from concurrent.futures.process import BrokenProcessPool
 from typing import Any
 from unittest.mock import MagicMock
 
@@ -70,6 +69,11 @@ def tracker() -> Any:
 
 def _echo(value: str) -> str:
     return f"echo:{value}"
+
+
+def _sleep_for(seconds: float) -> float:
+    time.sleep(seconds)
+    return seconds
 
 
 def _sleep_forever() -> None:
@@ -883,16 +887,18 @@ class TestTheIsolatedOffloadHold:
         """Both concurrent callers release, including the one killed by the other.
 
         One caller's timeout discards the shared pool and breaks the other's
-        in-flight child. Two offloads went out, so two holds must come back —
-        the abandoned one is exactly the token that would leak.
+        in-flight child, which reruns on a fresh pool (FND-6144). Two offloads
+        went out, so two holds must come back — the retry runs inside its
+        call's one hold, and the abandoned one is exactly the token that would
+        leak.
         """
         hung, foreign = await asyncio.gather(
             run_fault_isolated(_sleep_forever, timeout=0.5),
-            run_fault_isolated(_sleep_forever, timeout=30),
+            run_fault_isolated(_sleep_for, 1.0, timeout=30),
             return_exceptions=True,
         )
 
         assert isinstance(hung, TimeoutError)
-        assert isinstance(foreign, BrokenProcessPool)
+        assert foreign == 1.0
         assert len(tracker.holds) == 2
         assert tracker.held() is False
