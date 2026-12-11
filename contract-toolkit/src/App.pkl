@@ -603,49 +603,6 @@ credentialCommonFields: Listing<CredentialFieldEntry> = new Listing {}
 /// Additional fields nested under a shared top-level `extra` object in the credential payload.
 credentialSharedExtraFields: Listing<CredentialFieldEntry> = new Listing {}
 
-/// Label of the shared `extra` group in the credential form (`extra.ui.label`).
-///
-/// Default `""`, the label the group has always had. Set it when the group
-/// should carry a visible title. Only `extra.ui.label` changes; the fields
-/// inside the group, the credential body and the e2e credential models stay
-/// the same.
-///
-/// The `credentialSharedExtra*` knobs apply only when the group is rendered:
-/// `credentialSharedExtraFields` is non-empty and `credentialUrlGroup` is null.
-/// Setting one otherwise is refused, since it would be dropped.
-credentialSharedExtraLabel: String = ""
-
-/// Header of the shared `extra` group (`extra.ui.header`).
-///
-/// Default `"Advanced"`, the header the group has always had. `null` omits the
-/// key, for a form whose group has no header. Display only.
-credentialSharedExtraHeader: String? = "Advanced"
-
-/// `extra.ui.nestedValue` on the shared `extra` group, rendered after `hidden`.
-///
-/// Default `null` omits the key, and the frontend applies its own default.
-/// Set it only to reproduce a form that carries it. Display only.
-credentialSharedExtraNestedValue: Boolean?
-
-/// Conditional-required rules on the shared `extra` group, rendered as
-/// `extra.anyOf` after `extra.properties`.
-///
-/// Each [UIRule] renders as `{"properties": {<field>: {"const": <value>}},
-/// "required": [...]}`, the same shape as the setup form's `uiConfig.rules`.
-/// Use it when which `extra` fields are required depends on another `extra`
-/// field, for example a network-mode select that makes a private-link field
-/// required only in private mode. `FieldSpec.required` defaults to `true`, so
-/// set `required = false` on a field that must not be required in every mode;
-/// the rules add the requirement per mode.
-///
-/// Default empty omits `anyOf`. Only `extra.anyOf` changes: the top-level
-/// `config.anyOf` auth-type rules, the fields and the e2e credential models are
-/// unchanged.
-///
-/// Refused when a rule's `whenInputs` key or `required` entry is not one of
-/// `credentialSharedExtraFields`, since the form could never satisfy it.
-credentialSharedExtraRules: Listing<UIRule> = new Listing {}
-
 /// Render the shared `extra` group just before this `credentialCommonFields`
 /// entry, instead of after the auth-type panes. Default `null`: the group
 /// renders last in `config.properties`, as it always has.
@@ -662,45 +619,46 @@ credentialSharedExtraRules: Listing<UIRule> = new Listing {}
 /// `credentialCommonFields` entry.
 credentialSharedExtraBefore: String?
 
-/// Conditional-required rules for the whole credential form, appended to
-/// `config.anyOf` after the auth-type branches.
+/// Conditional-required rules for the credential form: the one rule list per
+/// credential config. Each rule lands where the frontend can apply it.
 ///
-/// Each [UIRule] renders as `{"properties": {<property>: {"const": <value>}},
-/// "required": [...]}`, the shape of the auth-type branches. A `whenInputs` key
-/// names a top-level property, or a shared extra field as `extra.<name>`; a
-/// `required` entry names a top-level property. Use it when a top-level field
-/// is required only in some mode chosen elsewhere in the form, for example a
-/// host required only when a network-mode select in the shared `extra` group
-/// is set to a private endpoint. Set `required = false` on that field (it must
-/// not be required in every mode); the rule adds the requirement in its mode.
+/// Each [UIRule] renders as `{"properties": {<field>: {"const": <value>}},
+/// "required": [...]}`, the shape of the auth-type branches.
 ///
-/// The frontend also uses `config.anyOf` for visibility: a property named in a
-/// rule's `required` is hidden unless that rule (or another naming it) matches.
+/// - **A rule whose `required` names only shared extra fields** renders into
+///   the shared group's `extra.anyOf`, after `extra.properties`, with the names
+///   relative to the group. Name the fields bare (`private_link`) or as
+///   `extra.<name>`; its `whenInputs` keys must name shared extra fields too,
+///   since the frontend evaluates `extra.anyOf` inside the nested group. Use it
+///   when which `extra` fields are required depends on another `extra` field,
+///   for example a private-link field required only in private-link mode.
+/// - **Every other rule** is appended to `config.anyOf`, after the auth-type
+///   branches. Its `required` entries name top-level properties; a
+///   `whenInputs` key names a top-level property, or a shared extra field as
+///   `extra.<name>`. Use it when a top-level field is required only in some
+///   mode chosen elsewhere in the form, for example a host required only when a
+///   network-mode select in the shared `extra` group is set to a private
+///   endpoint.
 ///
-/// Default empty: `config.anyOf` holds only the auth-type branches, as before.
-/// Only `config.anyOf` changes: the properties, `extra.anyOf`
-/// (`credentialSharedExtraRules`), the credential body and the e2e credential
-/// models are the same.
+/// Set `required = false` on a field the rules govern (it must not be required
+/// in every mode); a rule adds the requirement in its mode. The frontend also
+/// uses `anyOf` for visibility: a property named in a rule's `required` is
+/// hidden unless that rule (or another naming it) matches.
 ///
-/// Refused with `credentialUrlGroup`, whose form renders no `config.anyOf`, and
-/// when a rule names a property the form does not render, since the form could
-/// never satisfy it.
+/// Readers: the frontend applies both lists. The SDK's credential validation
+/// (`credentials/requirements.py`) reads the top-level `config.anyOf` only, so
+/// a rule routed into `extra.anyOf` is enforced by the form, not by the SDK.
+///
+/// Default empty: `config.anyOf` holds only the auth-type branches and the
+/// group renders no `anyOf`, as before. The properties, the credential body
+/// and the e2e credential models never change.
+///
+/// Refused with `credentialUrlGroup`, whose form renders no `anyOf`; when a
+/// rule names a field the form does not render; when a rule requires both
+/// shared extra fields and top-level properties; and when an `extra` rule's
+/// `whenInputs` names a top-level property. The form could never satisfy any
+/// of those.
 credentialRules: Listing<UIRule> = new Listing {}
-
-/// Emit the hidden `name` / `connector` / `connectorType` properties in the
-/// primary credential config. Default `true`.
-///
-/// `false` leaves them out, as `CredentialConfig.identityProperties` does for an
-/// additional config. Use it only to reproduce a legacy credential form that
-/// never had them: the frontend submits these properties in every credential
-/// body, so removing them changes what new credentials of this type carry.
-/// Nothing else changes: the envelope keys, the auth-type radio, the panes,
-/// `_input.py` and the e2e credential models are the same either way.
-///
-/// With `false`, setting `credentialConnectorDefault` or a non-default
-/// `credentialNamePlaceholder` is refused, since only those properties carry
-/// them.
-credentialIdentityProperties: Boolean = true
 
 /// Auth type options. Each key becomes a radio option.
 credentialAuthOptions: Mapping<String, AuthOption>?
@@ -1604,29 +1562,13 @@ class CredentialConfig {
   /// Fields nested under a shared top-level `extra` object.
   sharedExtraFields: Listing<CredentialFieldEntry> = new Listing {}
 
-  /// Label of the shared `extra` group (`extra.ui.label`). Default `""`.
-  /// Mirrors `credentialSharedExtraLabel`; see it for details.
-  sharedExtraLabel: String = ""
-
-  /// Header of the shared `extra` group (`extra.ui.header`). Default
-  /// `"Advanced"`; `null` omits the key. Mirrors `credentialSharedExtraHeader`.
-  sharedExtraHeader: String? = "Advanced"
-
-  /// `extra.ui.nestedValue`, rendered after `hidden`. Default `null` omits it.
-  /// Mirrors `credentialSharedExtraNestedValue`.
-  sharedExtraNestedValue: Boolean?
-
-  /// Conditional-required rules on the shared `extra` group, rendered as
-  /// `extra.anyOf`. Default empty omits the key. Mirrors
-  /// `credentialSharedExtraRules`.
-  sharedExtraRules: Listing<Widgets.UIRule> = new Listing {}
-
   /// Render the shared `extra` group just before this `commonFields` entry.
   /// Default `null`: last. Mirrors `credentialSharedExtraBefore`.
   sharedExtraBefore: String?
 
-  /// Conditional-required rules appended to `config.anyOf` after the auth-type
-  /// branches. Default empty. Mirrors `credentialRules`.
+  /// Conditional-required rules: those requiring only shared extra fields
+  /// render into `extra.anyOf`, the rest are appended to `config.anyOf` after
+  /// the auth-type branches. Default empty. Mirrors `credentialRules`.
   rules: Listing<Widgets.UIRule> = new Listing {}
 
   /// Label of the auth-type radio.
@@ -3931,13 +3873,8 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
   authOptions = credentialAuthOptions!!
   commonFields = credentialCommonFields
   sharedExtraFields = credentialSharedExtraFields
-  sharedExtraLabel = credentialSharedExtraLabel
-  sharedExtraHeader = credentialSharedExtraHeader
-  sharedExtraNestedValue = credentialSharedExtraNestedValue
-  sharedExtraRules = credentialSharedExtraRules
   sharedExtraBefore = credentialSharedExtraBefore
   rules = credentialRules
-  identityProperties = credentialIdentityProperties
   authTitle = credentialAuthTitle
   authDefault = credentialAuthDefault
   authRules = credentialAuthRules
@@ -3964,7 +3901,6 @@ local function renderCredentialConfigWith(
   omitConnectorType: Boolean,
   beforeConfig: Mapping<String, Any>
 ): Mapping<String, Any> =
-  let (_sharedExtraCheck = checkSharedExtraGroup(c, urlGroup))
   let (_layoutCheck = checkCredentialLayout(c, urlGroup))
   let (_aliasCheck = checkAuthTypeAliases(c))
   // Same rule as `credentialAuthHidden` (a one-option radio adds nothing),
@@ -4080,9 +4016,12 @@ local function renderCredentialConfigWith(
             }
           }
         }
-        // Form-wide rules; `checkCredentialLayout` refuses unknown names.
+        // Form-wide rules; `checkCredentialLayout` refuses unknown names. Rules
+        // that require only shared extra fields render in `extra.anyOf` instead.
         for (r in c.rules) {
-          r
+          when (!isExtraRule(c, r)) {
+            r
+          }
         }
       }
     }
@@ -4094,27 +4033,56 @@ local function renderCredentialConfigWith(
   }
 }
 
-/// The shared `extra` group of a credential config (`credentialSharedExtra*` on
-/// the primary). Rendered after the auth-type panes, or just before
-/// `sharedExtraBefore`.
-local function renderSharedExtraGroup(c: CredentialConfig): Mapping<String, Any> = new Mapping {
-  ["type"] = "object"
-  ["ui"] = new Mapping {
-    ["widget"] = "nested"
-    ["label"] = c.sharedExtraLabel
-    when (c.sharedExtraHeader != null) { ["header"] = c.sharedExtraHeader }
-    ["hidden"] = false
-    when (c.sharedExtraNestedValue != null) { ["nestedValue"] = c.sharedExtraNestedValue }
-  }
-  ["properties"] = new Mapping {
-    for (f in c.sharedExtraFields) {
-      [f.name] = renderAnyField(f)
+/// The shared `extra` group of a credential config. Rendered after the
+/// auth-type panes, or just before `sharedExtraBefore`. Its `anyOf` holds the
+/// `rules` that require only shared extra fields, with group-relative names.
+local function renderSharedExtraGroup(c: CredentialConfig): Mapping<String, Any> =
+  let (extraRules = c.rules.toList().filter((r) -> isExtraRule(c, r)))
+  new Mapping {
+    ["type"] = "object"
+    ["ui"] = new Mapping {
+      ["widget"] = "nested"
+      ["label"] = ""
+      ["header"] = "Advanced"
+      ["hidden"] = false
+    }
+    ["properties"] = new Mapping {
+      for (f in c.sharedExtraFields) {
+        [f.name] = renderAnyField(f)
+      }
+    }
+    when (!extraRules.isEmpty) {
+      ["anyOf"] = extraRules.map((r) -> new Widgets.UIRule {
+        whenInputs {
+          for (k, v in r.whenInputs) { [extraRelativeName(k)] = v }
+        }
+        required {
+          for (n in r.required) { extraRelativeName(n) }
+        }
+      })
     }
   }
-  when (!c.sharedExtraRules.isEmpty) {
-    ["anyOf"] = c.sharedExtraRules.toList()
-  }
-}
+
+/// A shared extra field's name relative to the `extra` group: `extra.x` -> `x`.
+local function extraRelativeName(n: String): String =
+  if (n.startsWith("extra.")) n.drop("extra.".length) else n
+
+/// Whether `n` names a shared extra field of `c`, bare or as `extra.<name>`,
+/// and not a top-level property.
+local function namesExtraField(c: CredentialConfig, n: String): Boolean =
+  let (extraNames = c.sharedExtraFields.toList().map((f) -> f.name))
+  if (n.startsWith("extra.")) extraNames.contains(extraRelativeName(n))
+  else extraNames.contains(n) && !credentialTopNames(c).contains(n)
+
+/// The top-level property names of `c`'s credential form.
+local function credentialTopNames(c: CredentialConfig): List<String> =
+  (if (c.identityProperties) List("name", "connector", "connectorType") else List())
+    + c.commonFields.toList().map((f) -> f.name) + List("auth-type") + c.authOptions.keys.toList()
+    + (if (c.sharedExtraFields.isEmpty) List() else List("extra"))
+
+/// A rule that requires only shared extra fields: it renders into `extra.anyOf`.
+local function isExtraRule(c: CredentialConfig, r: Widgets.UIRule): Boolean =
+  !r.required.isEmpty && r.required.toList().every((n) -> namesExtraField(c, n))
 
 /// Refuse a `sharedExtraBefore` the renderer would drop or can't place, and
 /// form-wide `rules` the form can't render or satisfy
@@ -4122,14 +4090,20 @@ local function renderSharedExtraGroup(c: CredentialConfig): Mapping<String, Any>
 local function checkCredentialLayout(c: CredentialConfig, urlGroup: AdvancedJDBCUrlGroup?): Any =
   let (commonNames = c.commonFields.toList().map((f) -> f.name))
   let (extraNames = c.sharedExtraFields.toList().map((f) -> f.name))
-  let (topNames = (if (c.identityProperties) List("name", "connector", "connectorType") else List())
-    + commonNames + List("auth-type") + c.authOptions.keys.toList()
-    + (if (extraNames.isEmpty) List() else List("extra")))
+  let (topNames = credentialTopNames(c))
   let (whenNames = topNames + extraNames.map((n) -> "extra.\(n)"))
-  let (unknownWhen = c.rules.toList().flatMap((r) -> r.whenInputs.keys.toList())
+  let (extraRules = c.rules.toList().filter((r) -> isExtraRule(c, r)))
+  let (formRules = c.rules.toList().filter((r) -> !isExtraRule(c, r)))
+  // An `extra` rule is evaluated inside the nested group: it can only compare
+  // shared extra fields.
+  let (extraWhenTop = extraRules.flatMap((r) -> r.whenInputs.keys.toList())
+    .filter((n) -> !namesExtraField(c, n)).distinct)
+  let (mixedRequired = formRules.flatMap((r) -> r.required.toList())
+    .filter((n) -> namesExtraField(c, n)).distinct)
+  let (unknownWhen = formRules.flatMap((r) -> r.whenInputs.keys.toList())
     .filter((n) -> !whenNames.contains(n)).distinct)
-  let (unknownRequired = c.rules.toList().flatMap((r) -> r.required.toList())
-    .filter((n) -> !topNames.contains(n)).distinct)
+  let (unknownRequired = formRules.flatMap((r) -> r.required.toList())
+    .filter((n) -> !topNames.contains(n) && !namesExtraField(c, n)).distinct)
   if (c.sharedExtraBefore != null && (c.sharedExtraFields.isEmpty || urlGroup != null))
     throw("Credential config `\(c.name)` sets sharedExtraBefore (credentialSharedExtraBefore on the primary "
       + "config), but renders no shared `extra` group: it has no shared extra fields, or it uses "
@@ -4140,6 +4114,15 @@ local function checkCredentialLayout(c: CredentialConfig, urlGroup: AdvancedJDBC
   else if (!c.rules.isEmpty && urlGroup != null)
     throw("Credential config `\(c.name)` sets rules (credentialRules on the primary config) with "
       + "credentialUrlGroup, whose form renders no `config.anyOf`. The rules would be dropped. Remove them.")
+  else if (!extraWhenTop.isEmpty)
+    throw("Credential config `\(c.name)` has a rule that requires only shared extra fields, so it renders "
+      + "into `extra.anyOf`, which the frontend evaluates inside the `extra` group, but its whenInputs names "
+      + "\(extraWhenTop.join(", ")), which is not a shared extra field (\(extraNames.join(", "))). It could "
+      + "never match there. Compare a shared extra field, or make the rule require a top-level property.")
+  else if (!mixedRequired.isEmpty)
+    throw("Credential config `\(c.name)` has a rule that requires both top-level properties and the shared "
+      + "extra field(s) \(mixedRequired.join(", ")). A rule renders either into `config.anyOf` or into the "
+      + "group's `extra.anyOf`, not both. Split it into one rule per group.")
   else if (!unknownWhen.isEmpty)
     throw("Credential config `\(c.name)` has a form-wide rule whose whenInputs names \(unknownWhen.join(", ")), "
       + "which the form does not render. Name a top-level property (\(topNames.join(", "))) or a shared "
@@ -4164,40 +4147,8 @@ local function checkAuthTypeAliases(c: CredentialConfig): Any =
       + "(options: \(keys.toList().join(", "))). Map each alias to the option whose pane its saved credentials fill.")
   else null
 
-/// Refuse shared-extra group knobs the renderer would drop, and rules that name
-/// a field the group does not have. The knobs are the `sharedExtra*` properties
-/// of a [CredentialConfig] (`credentialSharedExtra*` on the primary).
-local function checkSharedExtraGroup(c: CredentialConfig, urlGroup: AdvancedJDBCUrlGroup?): Any =
-  let (knobsSet = c.sharedExtraLabel != "" || c.sharedExtraHeader != "Advanced"
-    || c.sharedExtraNestedValue != null || !c.sharedExtraRules.isEmpty)
-  let (groupNames = c.sharedExtraFields.toList().map((f) -> f.name))
-  let (ruleNames = c.sharedExtraRules.toList()
-    .flatMap((r) -> r.whenInputs.keys.toList() + r.required.toList()).distinct)
-  let (unknownNames = ruleNames.filter((n) -> !groupNames.contains(n)))
-  if (knobsSet && (c.sharedExtraFields.isEmpty || urlGroup != null))
-    throw("Credential config `\(c.name)` sets a shared-extra group knob (sharedExtraLabel, sharedExtraHeader, "
-      + "sharedExtraNestedValue or sharedExtraRules; credentialSharedExtra* on the primary config), but renders "
-      + "no shared `extra` group: it has no shared extra fields, or it uses credentialUrlGroup. The knob would "
-      + "be dropped. Remove it, or declare the shared extra fields it applies to.")
-  else if (!unknownNames.isEmpty)
-    throw("Credential config `\(c.name)` has a shared-extra rule that names \(unknownNames.join(", ")), which is "
-      + "not a shared extra field (\(groupNames.join(", "))). A rule's `whenInputs` keys and `required` "
-      + "entries must name fields inside the `extra` group, or the form can never satisfy it.")
-  else null
-
-/// Refuse primary identity knobs that `credentialIdentityProperties = false`
-/// would drop.
-local _primaryIdentityCheck: Any =
-  if (!credentialIdentityProperties
-      && (credentialConnectorDefault != null || credentialNamePlaceholder != "Host Name"))
-    throw("credentialIdentityProperties = false omits the hidden `name` / `connector` / `connectorType` "
-      + "properties, but credentialConnectorDefault or credentialNamePlaceholder is set, and only those "
-      + "properties carry them. Remove them.")
-  else null
-
 local function generateCredentialConfig(): Mapping<String, Any> =
   let (_ = jdbcInvariant)
-  let (_identityCheck = _primaryIdentityCheck)
   renderCredentialConfigWith(
     primaryCredentialConfig, credentialUrlGroup,
     credentialOmitDefaultConnectorType, credentialTopLevelBeforeConfig)

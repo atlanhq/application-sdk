@@ -67,9 +67,8 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
   diverse widgets, UIRules, extraNodes.
 - `bundle`: multi-entrypoint app (crawler + miner); shared credential configmap;
   per-entrypoint artifact subfolders; a root `app/generated/__init__.py`.
-- `credential-extra-group`: the shared `extra` group's knobs
-  (`credentialSharedExtraLabel` / `Header` / `NestedValue` / `Rules`) and
-  `credentialIdentityProperties = false` on the primary credential config.
+- `credential-extra-group`: `credentialRules` that require only shared extra
+  fields, rendered into the group's `extra.anyOf`.
 - `credential-reveal-field`: a common field revealed by a shared-extra select
   (`FieldSpec.conditions` / `uiDisabled`), a form-wide `credentialRules` entry
   in `config.anyOf`, and `credentialSharedExtraBefore`.
