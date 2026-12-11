@@ -372,8 +372,13 @@ async def _read_working_set(current: int) -> int | None:
             return await asyncio.get_running_loop().run_in_executor(
                 _STAT_READ_EXECUTOR, memory_working_set_bytes, current
             )
-    # conformance: ignore[E014] a timed-out telemetry read costs one sample; logging per poll would fire every interval while the filesystem stays slow
     except TimeoutError:
+        # DEBUG: it costs one telemetry sample, and fires every poll while the
+        # filesystem stays slow.
+        _logger.debug(
+            "memory.stat read exceeded %.1fs; working-set sample dropped",
+            _STAT_READ_TIMEOUT_SECONDS,
+        )
         return None
 
 
