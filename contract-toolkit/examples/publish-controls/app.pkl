@@ -48,6 +48,10 @@ pipeline {
       rootAttrs {
         ["classifications"] = new Listing {}
       }
+      // Publish's missing-connection guard: a stale asset whose own connection
+      // was deleted from Atlas is marked deleted instead of zeroed out. Unset
+      // omits `delete_missing_connection` and publish defaults it to false.
+      deleteMissingConnection = true
     }
     errorHandling = new ErrorHandlingConfig {
       startToCloseTimeoutSeconds = 14400

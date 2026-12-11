@@ -2710,6 +2710,7 @@ class ZeroOutSpec {
   exclude: Listing<AtlasIdentifier>?             // required; `exclude {}` = zero out every type
   attrs: Mapping<AtlasIdentifier, Any> = new Mapping {}      // -> entity.attributes
   rootAttrs: Mapping<AtlasIdentifier, Any> = new Mapping {}  // -> entity root, emitted as root_attrs
+  deleteMissingConnection: Boolean? = null       // -> delete_missing_connection; null omits it
 }
 
 typealias AtlasIdentifier = String(matches(Regex("[A-Za-z_][A-Za-z0-9_]*")))
@@ -2751,6 +2752,28 @@ scalar, an empty listing for a list-valued attribute such as
 precisely so that falsy-but-valid Atlas values survive. `rootAttrs` is the same
 shape for entity-root fields (`classifications` being the usual one) and renders
 under the publish app's wire name, `root_attrs`.
+
+`deleteMissingConnection` turns on publish's missing-connection guard. With
+`true`, publish marks a stale asset whose own connection no longer exists in
+Atlas as deleted, instead of sending the zero-out UPSERT: Atlas treats an UPSERT
+under a deleted connection as a CREATE and refuses it on every run. Set it on an
+enricher whose cache can still hold assets of a connection deleted since its
+last run.
+
+* Default `null` omits the key; publish then applies its own default (`false`).
+  Specs that don't set it render byte-identically.
+* `false` renders `"delete_missing_connection":false` explicitly.
+* It renders last, after `root_attrs`:
+  `{"exclude":[...],"attrs":{...},"root_attrs":{...},"delete_missing_connection":true}`.
+* Nothing else in the spec or the publish args changes.
+* Caveats: publish applies the guard only when the node runs with
+  `executor_enabled`, and a publish-app version that predates the field ignores
+  the key. The type is `Boolean?`, so a form placeholder is refused at
+  generation.
+
+Before this field, an app that needed the guard hand-wrote `zero_out_config` as
+a raw JSON string and parsed it back into an object after generation; it can set
+the typed property instead.
 
 The default `null` **omits the arg entirely**, and an absent `zero_out_config`
 is exactly how zero-out stays off in publish — so apps that never set it

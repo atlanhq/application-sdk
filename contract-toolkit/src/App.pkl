@@ -1577,6 +1577,25 @@ class ZeroOutSpec {
   /// so declaring either is an error here. Defaults to empty.
   rootAttrs: Mapping<AtlasIdentifier, Any> = new Mapping {}
 
+  /// Publish's missing-connection guard, rendered as `delete_missing_connection`
+  /// after `root_attrs`.
+  ///
+  /// When `true`, publish marks a zero-out candidate whose own connection no
+  /// longer exists in Atlas as deleted, instead of sending the zero-out UPSERT.
+  /// Atlas treats an UPSERT under a deleted connection as a CREATE, and refuses
+  /// it on every run. Set it on an enricher whose cache can still hold assets of
+  /// a connection that was deleted after the enricher last saw them.
+  ///
+  /// Defaults to `null`, which omits the key: publish then applies its own
+  /// default (`false`), and every existing `zero_out_config` renders unchanged.
+  /// `false` renders the key explicitly. Nothing else in the spec or the publish
+  /// args changes.
+  ///
+  /// Caveats: publish applies the guard only when the publish node runs with
+  /// `executor_enabled`. A publish-app version that predates the field ignores
+  /// the key.
+  deleteMissingConnection: Boolean? = null
+
   hidden _specCheck: Any =
     let (clobberedAttrs = attrs.toMap().keys.findOrNull((k) -> k == "qualifiedName" || k == "isPartial"))
     let (reservedRootAttrs = rootAttrs.toMap().keys.findOrNull((k) -> k == "typeName" || k == "attributes"))
@@ -1615,6 +1634,9 @@ const local function renderZeroOutConfig(spec: ZeroOutSpec): RenderDirective =
       ["exclude"] = spec.exclude!!
       ["attrs"] = spec.attrs
       ["root_attrs"] = spec.rootAttrs
+      when (spec.deleteMissingConnection != null) {
+        ["delete_missing_connection"] = spec.deleteMissingConnection
+      }
     })
   }
 
