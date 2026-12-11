@@ -56,7 +56,7 @@ def test_warning_inlines_exc_info_in_message(logger_adapter: AtlanLoggerAdapter)
         logger_adapter.warning("Original warning message", exc_info=exc_info)
 
     mock_loguru.bind.assert_called_once_with(logger_name="test_logger")
-    mock_bound.opt.assert_called_once_with(depth=1, exception=exc_info)
+    mock_bound.opt.assert_called_once_with(depth=2, exception=exc_info)
     mock_opt.log.assert_called_once_with("WARNING", "Processed warning message")
 
 
@@ -817,13 +817,13 @@ class TestLoggingMethodsForwardToLoguru:
     def test_debug_no_exc_info(self, logger_adapter: AtlanLoggerAdapter):
         _, bound, opt = self._wire_mock(logger_adapter)
         logger_adapter.debug("hello %s", "world")
-        bound.opt.assert_called_once_with(depth=1, exception=None)
+        bound.opt.assert_called_once_with(depth=2, exception=None)
         opt.log.assert_called_once_with("DEBUG", "hello world")
 
     def test_info_with_exc_info(self, logger_adapter: AtlanLoggerAdapter):
         _, bound, opt = self._wire_mock(logger_adapter)
         logger_adapter.info("oops", exc_info=True)
-        bound.opt.assert_called_once_with(depth=1, exception=True)
+        bound.opt.assert_called_once_with(depth=2, exception=True)
         opt.log.assert_called_once_with("INFO", "oops")
 
     def test_critical_forces_sync_flush(self, logger_adapter: AtlanLoggerAdapter):
@@ -865,22 +865,57 @@ class TestLoggingMethodsForwardToLoguru:
         assert called_with.get("log_type") == "trace"
         assert opt.log.call_args.args[0] == "TRACING"
 
-    def test_records_are_attributed_to_the_level_method(
+    def test_records_are_attributed_to_the_calling_function(
         self, logger_adapter: AtlanLoggerAdapter
     ):
-        """function/line (exported as OTel code.function) name the public level
-        method, not the shared ``_emit`` frame, on the adapter and the proxy."""
+        """function/line (exported as OTel code.function/code.lineno) name the
+        app code that logged, on every entry point of the adapter and the proxy,
+        however many of the adapter's own frames the entry point passes through."""
+        records: list[tuple[str, str]] = []
+        handler_id = logger_adapter.logger.add(
+            lambda m: records.append((m.record["function"], m.record["file"].path)),
+            level=0,
+        )
+        try:
+            logger_adapter.debug("adapter")
+            logger_adapter.info("adapter")
+            logger_adapter.warning("adapter")
+            logger_adapter.error("adapter")
+            logger_adapter.critical("adapter")
+            try:
+                raise ValueError("boom")
+            except ValueError:
+                logger_adapter.exception("adapter")
+            logger_adapter.log(logging.WARNING, "adapter")
+            logger_adapter.metric("adapter")
+            logger_adapter.tracing("adapter")
+            logger_adapter.opt(lazy=True).info("proxy")
+            logger_adapter.opt(lazy=True).log(logging.ERROR, "proxy")
+        finally:
+            logger_adapter.logger.remove(handler_id)
+        assert (
+            records
+            == [("test_records_are_attributed_to_the_calling_function", __file__)] * 11
+        )
+
+    def test_proxy_caller_depth_counts_from_the_caller(
+        self, logger_adapter: AtlanLoggerAdapter
+    ):
+        """``opt(depth=1)`` attributes past the function that called the proxy,
+        as loguru's own ``opt(depth=1)`` does."""
         functions: list[str] = []
         handler_id = logger_adapter.logger.add(
             lambda m: functions.append(m.record["function"]), level=0
         )
+
+        def helper() -> None:
+            logger_adapter.opt(depth=1).info("via helper")
+
         try:
-            logger_adapter.info("adapter")
-            logger_adapter.warning("adapter")
-            logger_adapter.opt(lazy=True).info("proxy")
+            helper()
         finally:
             logger_adapter.logger.remove(handler_id)
-        assert functions == ["info", "warning", "info"]
+        assert functions == ["test_proxy_caller_depth_counts_from_the_caller"]
 
     @pytest.mark.parametrize(
         "method", ["debug", "info", "warning", "error", "critical", "metric", "tracing"]
@@ -916,7 +951,7 @@ class TestLoggingMethodsForwardToLoguru:
         bind_kwargs = mocked.bind.call_args.kwargs
         assert "exc_info" not in bind_kwargs
         assert bind_kwargs["log_type"] == log_type
-        bound.opt.assert_called_once_with(depth=1, exception=True)
+        bound.opt.assert_called_once_with(depth=2, exception=True)
         opt.log.assert_called_once_with(level, "m")
 
     @pytest.mark.parametrize(
@@ -948,10 +983,11 @@ class TestLoggingMethodsForwardToLoguru:
         self, logger_adapter: AtlanLoggerAdapter, method: str
     ):
         inner = mock.MagicMock()
-        proxy = _LazyLoggerProxy(inner)
+        proxy = _LazyLoggerProxy(inner, {"lazy": True})
         getattr(proxy, method)("m {x}", x=1)
-        inner.log.assert_called_once_with(method.upper(), "m {x}", x=1)
-        inner.log.side_effect = RuntimeError("boom")
+        inner.opt.assert_called_once_with(depth=2, lazy=True)
+        inner.opt.return_value.log.assert_called_once_with(method.upper(), "m {x}", x=1)
+        inner.opt.return_value.log.side_effect = RuntimeError("boom")
         getattr(proxy, method)("m")  # must not raise
 
     def test_debug_logging_swallows_internal_exceptions(

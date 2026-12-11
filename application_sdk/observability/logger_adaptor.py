@@ -6,6 +6,7 @@ import sys
 import threading
 import time
 import traceback as tb_module
+import types
 from collections.abc import Callable
 from typing import Any, ClassVar
 
@@ -879,6 +880,44 @@ def _apply_atlan_context(kwargs: dict[str, Any], *, prefer_caller: bool) -> None
             kwargs["correlation_id"] = v3_ctx.correlation_id
 
 
+def _caller_depth() -> int:
+    """loguru ``opt(depth=...)`` that attributes a record to the code that logged it.
+
+    Counts frames up from the function that calls this one (depth 0) to the
+    first frame outside the logging machinery: stdlib ``logging``, this module,
+    and frozen ``importlib`` bootstrap. That frame's file, function and line
+    become loguru's ``file`` / ``function`` / ``line``, exported as OTel
+    ``code.filepath`` / ``code.function`` / ``code.lineno`` and as the
+    object-store row's ``file`` / ``function`` / ``line``.
+
+    Walking instead of a fixed depth is what stdlib ``Logger.findCaller`` does:
+    the number of internal frames depends on the entry point (``exception()``
+    calls ``error()``; ``log()`` dispatches to a level method; the stdlib
+    bridge enters through ``callHandlers`` and this module's ``handle``), so
+    any constant attributes some path to an internal frame.
+    """
+    frame: types.FrameType | None = sys._getframe(1)
+    depth = 0
+    while frame is not None:
+        filename = frame.f_code.co_filename
+        if not (
+            filename == _THIS_FILE
+            or filename == logging.__file__
+            or ("importlib" in filename and "_bootstrap" in filename)
+        ):
+            return depth
+        frame = frame.f_back
+        depth += 1
+    # Every frame was internal (cannot happen from a real call site): point at
+    # the function that asked rather than past the top of the stack.
+    return 0
+
+
+# The compiled filename of this module, compared against ``co_filename`` the
+# way stdlib logging compares against its own ``_srcfile``.
+_THIS_FILE = _caller_depth.__code__.co_filename
+
+
 class InterceptHandler(logging.Handler):
     """Bridge Python's stdlib logging into loguru, preserving ``extra={...}``.
 
@@ -917,16 +956,9 @@ class InterceptHandler(logging.Handler):
         except ValueError:  # conformance: ignore[E009] unknown log level; numeric levelno fallback is benign
             level = record.levelno
 
-        # Find caller from where originated the logged message
-        frame, depth = logging.currentframe(), 2
-        while frame and frame.f_code.co_filename == logging.__file__:
-            filename = frame.f_code.co_filename
-            is_logging = filename == logging.__file__
-            is_frozen = "importlib" in filename and "_bootstrap" in filename
-            if depth > 0 and not (is_logging or is_frozen):
-                break
-            frame = frame.f_back
-            depth += 1
+        # Attribute the record to the code that called the stdlib logger, not
+        # to ``callHandlers`` or this handler's ``handle``.
+        depth = _caller_depth()
 
         # Forward caller-supplied ``extra={...}``. Python's stdlib spreads
         # ``extra`` directly into ``record.__dict__``; the delta vs. a blank
@@ -1085,14 +1117,20 @@ def _stdlib_level_method(level: int) -> str:
 class _LazyLoggerProxy:
     """Returned by AtlanLoggerAdapter.opt(); context is pre-bound, loguru handles lazy eval."""
 
-    __slots__ = ("_logger",)
+    __slots__ = ("_logger", "_opt_kwargs", "_extra_depth")
 
-    def __init__(self, bound_opt_logger: Any) -> None:
-        self._logger = bound_opt_logger
+    def __init__(self, bound_logger: Any, opt_kwargs: dict[str, Any]) -> None:
+        self._logger = bound_logger
+        self._extra_depth: int = opt_kwargs.pop("depth", 0)
+        self._opt_kwargs = opt_kwargs
 
     def _emit(self, level_name: str, msg: str, kwargs: dict[str, Any]) -> None:
         try:
-            self._logger.log(level_name, msg, **kwargs)
+            # Resolved per call: ``log()`` reaches here through one more of this
+            # module's frames than ``info()`` does.
+            self._logger.opt(
+                depth=_caller_depth() + self._extra_depth, **self._opt_kwargs
+            ).log(level_name, msg, **kwargs)
         except Exception:
             self_failure_logger.warning(
                 "Error in lazy %s logging", level_name.lower(), exc_info=True
@@ -1575,12 +1613,12 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
             if log_type is not None:
                 kwargs["log_type"] = log_type
             msg, kwargs = self.process(msg, kwargs)
-            # depth=1 attributes the record (loguru's function/line, exported
-            # as OTel code.function/code.lineno) to the public level method
-            # that called here, as it was before the methods shared a body.
-            self.logger.bind(**kwargs).opt(depth=1, exception=exc_info or None).log(
-                level_name, msg, *args
-            )
+            # Attribute the record (loguru's file/function/line, exported as
+            # OTel code.*) to the app code that called the level method, past
+            # however many of this module's frames the entry point used.
+            self.logger.bind(**kwargs).opt(
+                depth=_caller_depth(), exception=exc_info or None
+            ).log(level_name, msg, *args)
             if flush:
                 self._sync_flush()
         except Exception:
@@ -1658,13 +1696,12 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         format (not %-style) when passing lazy kwargs.
         """
         _, ctx_kwargs = self.process("", {})
-        # +1 for the proxy's shared ``_emit`` frame, so records stay attributed
-        # to the proxy's level method (or to wherever a caller's depth points).
-        depth = loguru_opt_kwargs.pop("depth", 0) + 1
-        bound = self.logger.bind(**ctx_kwargs).opt(
-            lazy=lazy, depth=depth, **loguru_opt_kwargs
+        # The proxy resolves the frame depth when it emits: a caller's own
+        # ``depth`` counts up from the code that called the proxy.
+        return _LazyLoggerProxy(
+            self.logger.bind(**ctx_kwargs),
+            {"lazy": lazy, **loguru_opt_kwargs},
         )
-        return _LazyLoggerProxy(bound)
 
     @deprecated(
         "AtlanLoggerAdapter.activity is deprecated; use AtlanLoggerAdapter.info "
