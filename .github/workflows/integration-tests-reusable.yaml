@@ -201,8 +201,9 @@ jobs:
       # Exported/run here rather than passed to the composite action below,
       # because every action this workflow calls is pinned @main: an input added
       # on a feature branch is silently ignored until it lands. Sparse-checks-out
-      # .github/scripts and the VPN actions (the latter needed only on the
-      # dataforge path — a couple of extra files otherwise). Unconditional: the
+      # .github/scripts, the VPN action and the dataforge fetch action (the
+      # latter two needed only on the dataforge path — a couple of extra files
+      # otherwise). Unconditional: the
       # Docker Hub mirror step below runs a script from it on every connector.
       - name: Fetch SDK CI scripts (Docker mirror, source credentials, dataforge fetch)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -221,6 +222,7 @@ jobs:
           sparse-checkout: |
             .github/scripts
             .github/actions/twingate-connect
+            .github/actions/fetch-dataforge-source
           sparse-checkout-cone-mode: false
           path: application-sdk-scripts
           # No `token:` here: application-sdk is public, so the run's own
@@ -290,23 +292,12 @@ jobs:
       - name: Fetch connector source credentials from dataforge
         if: inputs.dataforge-datasource != '' && env.E2E_SOURCE_ENV_JSON == ''
         continue-on-error: true
-        env:
-          DF_DATASOURCE: ${{ inputs.dataforge-datasource }}
-          DF_MODE: ${{ inputs.dataforge-mode }}
-          DF_ENV_TIER: ${{ inputs.dataforge-env-tier }}
-          DF_OUTPUT_PREFIX: ${{ inputs.dataforge-output-prefix }}
-        run: |
-          set -euo pipefail
-          DF_ENV_JSON="$(python3 application-sdk-scripts/.github/scripts/fetch_dataforge_source.py \
-            --datasource "$DF_DATASOURCE" \
-            --mode "$DF_MODE" \
-            --resource-id "$DATAFORGE_RESOURCE_ID" \
-            --env-tier "$DF_ENV_TIER" \
-            --output-prefix "$DF_OUTPUT_PREFIX")"
-          python3 application-sdk-scripts/.github/scripts/export_extra_env.py \
-            --json "$DF_ENV_JSON" --mask-only
-          python3 application-sdk-scripts/.github/scripts/export_extra_env.py \
-            --json "$DF_ENV_JSON" >> "$GITHUB_ENV"
+        uses: ./application-sdk-scripts/.github/actions/fetch-dataforge-source
+        with:
+          datasource: ${{ inputs.dataforge-datasource }}
+          mode: ${{ inputs.dataforge-mode }}
+          env-tier: ${{ inputs.dataforge-env-tier }}
+          output-prefix: ${{ inputs.dataforge-output-prefix }}
 
       # The compensating control for the continue-on-error fetch above: this step
       # has no continue-on-error, so it reports the resolved source and — when
