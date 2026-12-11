@@ -1,0 +1,48 @@
+# The one call site of .github/scripts/export_extra_env.py for a payload that
+# arrives whole, as a secret or an input (FND-6176). Its behaviour is tested in
+# .github/scripts/tests/test_export_extra_env.py, which also audits every call
+# site's ordering. Named here in comments only: that audit counts every
+# non-comment line naming the script as an invocation it must be able to read.
+name: Export caller-supplied env
+description: |
+  Exports a JSON object of environment variables to every later step of the
+  job, masking each value first. Called by the connector-integration-tests and
+  sdr-e2e actions, and by the integration and e2e tiers' source-credential
+  export.
+
+  `--mask-only` first, then the env write: the ordering is the security
+  property, not a style choice. The payload arrives as one registered secret,
+  and the runner's log masker matches registered strings rather than
+  substrings of one, so each value pulled out of the blob is unredacted until
+  `::add-mask::` registers it. That command is read from the step's stdout,
+  which the second invocation redirects into $GITHUB_ENV — hence two passes,
+  masks to the log first. Once the values are in $GITHUB_ENV, the next step to
+  render its `env:` group would print an unmasked one. `set -e` is explicit,
+  so a failed mask pass aborts before anything is written.
+
+  The heredoc form the script emits is what makes multi-line values (a PEM, a
+  service-account key) survive $GITHUB_ENV.
+
+inputs:
+  json:
+    required: true
+    description: |
+      JSON object of variable names to scalar values, JSON-encoded by the
+      caller (`toJSON(secrets.NAME)` or the secret itself). Reaches the script
+      through env only, never the shell text. An empty payload exports
+      nothing; callers still gate the step on it being set, so a run without
+      one shows the step as skipped.
+
+runs:
+  using: "composite"
+  steps:
+    - name: Export caller-supplied env
+      shell: bash
+      env:
+        EXTRA_ENV: ${{ inputs.json }}
+      run: |
+        set -euo pipefail
+        python3 "${{ github.action_path }}/../../scripts/export_extra_env.py" \
+          --json "$EXTRA_ENV" --mask-only
+        python3 "${{ github.action_path }}/../../scripts/export_extra_env.py" \
+          --json "$EXTRA_ENV" >> "$GITHUB_ENV"

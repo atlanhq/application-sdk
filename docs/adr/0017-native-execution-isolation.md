@@ -171,6 +171,30 @@ kills the pool's children itself before discarding the pool:
   `test_isolation_pool_exposes_a_kill` fails on any matrix Python that has
   neither, and the timeout test asserts the hung child's `exitcode` is set.
 
+## Addendum: a peer's cancel or timeout retries its siblings (FND-6144)
+
+A running child cannot be cancelled, so a caller that times out or is
+cancelled (FND-5717) kills its pool's children to stop its own. On a shared
+width that kill takes every sibling's child with it. Siblings used to surface
+`BrokenProcessPool`, which `run_best_effort` turned into `None`: one activity's
+cancel on a busy worker made every concurrent validation scan "validator
+broken", and a hard posture shipped unvalidated artifacts.
+
+- **The discarder is recorded.** A cancel or timeout stamps its caller on the
+  pool before killing anything. A sibling whose pool then breaks, or whose
+  queued call is withdrawn, sees someone else discarded it.
+- **The sibling reruns once.** It runs again on a fresh pool, inside its
+  original `timeout` and its one progress hold. A second discard, or no
+  `timeout` left, surfaces `BrokenProcessPool` as before. Isolated work must
+  therefore be safe to start twice; the SDK's decode and validation scans are.
+- **A native crash is not retried.** A crashed child breaks the pool with no
+  culprit the parent can name, so every caller on it still sees
+  `BrokenProcessPool`, and a crash-inducing input never runs twice.
+- **Not a per-call kill.** Killing only the cancelled call's child is not
+  available: `ProcessPoolExecutor` treats any dead child as a broken pool and
+  fails every pending call. Not `fresh_child=True` for every cancellable call
+  either: that would pay a spawn and import on every scan.
+
 ## References
 - [ADR-0010: Async-First Design and Blocking Code Pitfalls](0010-async-first-blocking-code.md)
 - Conformance rule **P036** — `packages/conformance/conformance/docs/rules/prescriptions.md#p036`

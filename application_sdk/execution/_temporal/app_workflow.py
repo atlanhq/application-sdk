@@ -94,7 +94,7 @@ from application_sdk.outputs.skipped import (
     SKIPPED_RECORDS_METRIC,
     SKIPPED_RECORDS_UNPERSISTED_METRIC,
 )
-from application_sdk.storage.file_ref_sync import _find_file_refs
+from application_sdk.storage.file_ref_sync import _find_file_refs, _map_file_refs
 
 if TYPE_CHECKING:
     from application_sdk.execution.progress import ProgressWatchdogMode
@@ -520,47 +520,40 @@ def _log_demoted(storage_path: object) -> None:
     )
 
 
+def _demote_ref(ref: FileReference) -> FileReference:
+    if ref.store is not StoreTarget.UPSTREAM:
+        return ref
+    _log_demoted(ref.storage_path)
+    return ref.model_copy(update={"store": StoreTarget.DEPLOYMENT})
+
+
+def _demote_dumped_ref(mapped: dict[Any, object]) -> dict[Any, object]:
+    """Demote a plain dict shaped like a dumped ``FileReference``, in place.
+
+    *mapped* is already the walk's copy of the dict, never the caller's.
+    """
+    if _REF_DUMP_KEYS <= mapped.keys() and mapped["store"] == StoreTarget.UPSTREAM:
+        _log_demoted(mapped.get("storage_path"))
+        mapped["store"] = StoreTarget.DEPLOYMENT.value
+    return mapped
+
+
 def _demote(node: object) -> object:
     """Tree walk for :func:`_demote_upstream_refs`; returns *node* itself if unchanged.
 
-    Reaches every place a ref can ride in a payload: typed fields, model
-    extras (an ``extra="allow"`` input carrying app state), and plain dicts
-    shaped like a dumped ``FileReference``. That last one is how an app
-    round-trips refs through untyped state (``model_dump()`` out,
-    ``FileReference(**raw)`` back in after ``continue_with``); left alone, the
-    rebuilt ref would carry a tag nobody in this run set.
+    The shared ref walk (``_map_file_refs``), so it reaches every place
+    persist and materialise do: typed fields, model extras (an
+    ``extra="allow"`` input carrying app state), dataclasses, and lists,
+    tuples, sets, frozensets, deques and dicts. Wrapping a ref in a frozenset
+    or a dataclass no longer slips the tag past the boundary (FND-6194).
+
+    On top of that it demotes plain dicts shaped like a dumped
+    ``FileReference``. That is how an app round-trips refs through untyped
+    state (``model_dump()`` out, ``FileReference(**raw)`` back in after
+    ``continue_with``); left alone, the rebuilt ref would carry a tag nobody
+    in this run set.
     """
-    if isinstance(node, FileReference):
-        if node.store is not StoreTarget.UPSTREAM:
-            return node
-        _log_demoted(node.storage_path)
-        return node.model_copy(update={"store": StoreTarget.DEPLOYMENT})
-    if isinstance(node, BaseModel):
-        changes: dict[str, object] = {}
-        for name in type(node).model_fields:
-            old = getattr(node, name)
-            new = _demote(old)
-            if new is not old:
-                changes[name] = new
-        for name, old in (node.model_extra or {}).items():
-            new = _demote(old)
-            if new is not old:
-                changes[name] = new
-        return node.model_copy(update=changes) if changes else node
-    if isinstance(node, (list, tuple)):
-        items = [_demote(v) for v in node]
-        if all(a is b for a, b in zip(items, node)):
-            return node
-        return items if isinstance(node, list) else tuple(items)
-    if isinstance(node, dict):
-        mapped = {k: _demote(v) for k, v in node.items()}
-        if _REF_DUMP_KEYS <= mapped.keys() and mapped["store"] == StoreTarget.UPSTREAM:
-            _log_demoted(mapped.get("storage_path"))
-            mapped["store"] = StoreTarget.DEPLOYMENT.value
-        if all(mapped[k] is node[k] for k in node):
-            return node
-        return mapped
-    return node
+    return _map_file_refs(node, _demote_ref, on_dict=_demote_dumped_ref)
 
 
 def _validate_workflow_input(raw_input: object, input_type: type[Input]) -> Input:

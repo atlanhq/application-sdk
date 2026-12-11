@@ -66,6 +66,7 @@ from reviewer_core.llm import (
     Client,
     Ledger,
 )
+from reviewer_core.rest import RATE_LIMITED
 
 # ---- /review recheck ----------------------------------------------------------------------
 
@@ -972,10 +973,38 @@ def test_github_repo_visibility_reads_the_api_and_never_raises():
             return 200, json.dumps({"visibility": "public"})
         if path == "/repos/o/odd":
             return 200, "not json"
+        if path == "/repos/o/busy":
+            return 403, '{"message": "API rate limit exceeded for installation."}'
+        if path == "/repos/o/slowdown":
+            return 429, '{"message": "You have exceeded a secondary rate limit."}'
         return 404, '{"message": "Not Found"}'
 
     gh = GitHub("o/r", token="t", transport=transport)
     assert gh.repo_visibility("o/pub") == "public"
     assert gh.repo_visibility("o/hidden") is None
     assert gh.repo_visibility("o/odd") is None
-    assert calls == ["GET /repos/o/pub", "GET /repos/o/hidden", "GET /repos/o/odd"]
+    assert gh.repo_visibility("o/busy") == RATE_LIMITED
+    assert gh.repo_visibility("o/slowdown") == RATE_LIMITED
+    assert calls == [
+        "GET /repos/o/pub",
+        "GET /repos/o/hidden",
+        "GET /repos/o/odd",
+        "GET /repos/o/busy",
+        "GET /repos/o/slowdown",
+    ]
+
+
+def test_a_rate_limited_checkout_target_lookup_says_to_recheck_later():
+    """F-b0b86b: a rate-limited lookup is not stated as a plain failure, which
+    reads the same as a repo the token cannot see."""
+    seen: dict[str, str | None] = {"o/busy": RATE_LIMITED, "o/hidden": None}
+    facts = review_mod.checkout_target_facts(
+        ".github/workflows/ci.yml",
+        ["      repository: o/busy\n      repository: o/hidden"],
+        seen.get,
+    )
+    assert facts == [
+        "checkout target o/busy: visibility unknown (the GitHub API rate limit"
+        " refused the lookup; a later recheck can read it)",
+        "checkout target o/hidden: visibility unknown (the GitHub API lookup failed)",
+    ]

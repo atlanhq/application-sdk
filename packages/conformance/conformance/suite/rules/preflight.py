@@ -373,6 +373,10 @@ _CONTRACT_RULES = (
             "source (a NOT_READY output, row classified source_unverifiable). A hard gate "
             "retries SOURCE_UNAVAILABLE and RATE_LIMITED and blocks only if they persist "
             "to its final attempt, each under its own reason; it never blocks on TIMEOUT. "
+            "Returning a SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT transient instead, as "
+            "the only failed evidence of a NOT_READY verdict, is flagged too: the source said nothing, so there is no verdict to "
+            "return, and the outcome row would record one. A transient on an advisory "
+            "check is not a verdict either way: it stays a failed row on a READY output. "
             "Compute that is cold, warming or queued is not a transient to raise: report it "
             "from Handler.warmup. Never raise DEPENDENCY_UNAVAILABLE, "
             "RESOURCE_EXHAUSTED or CANCELLED leaves to make the gate fail open: the gate "
@@ -462,14 +466,17 @@ _CONTRACT_RULES = (
             "run_in_executor(None, ...) onto the SDK's run_in_thread; on a preflight "
             "path that is the module-level "
             "application_sdk.execution.heartbeat.run_in_thread, because Handler has "
-            "no run_in_thread and App.run_in_thread raises outside a @task. "
-            "run_in_thread "
-            "carries no deadline of its own, so the swapped call is still an "
-            "executor wait in F011's view. On a preflight path, add the deadline "
-            "when moving: wrap the run_in_thread await in asyncio.wait_for(..., "
-            "timeout=...) or async with asyncio.timeout(...) sized from the "
-            "remaining preflight budget. Swapping without the deadline leaves F011 "
-            "firing on the new line."
+            "no run_in_thread and App.run_in_thread raises outside a @task. On a "
+            "preflight path, give the moved call its deadline in the same edit: "
+            "run_in_thread(fn, arg, offload_timeout=...) sized from the remaining "
+            "preflight budget, which F011 recognises. Only the module-level "
+            "function takes offload_timeout; the App and task-context wrappers pass "
+            "every keyword to fn. On an SDK without offload_timeout, wrap the await "
+            "in asyncio.wait_for(..., timeout=...) or async with "
+            "asyncio.timeout(...) instead. Either deadline frees the caller, not "
+            "the thread, so fn still needs a driver-level connect, socket or "
+            "statement timeout. Swapping without a deadline leaves F011 firing on "
+            "the new line."
         ),
         remediation_reference=RemediationReference(
             kind=RemediationKind.SKILL,
@@ -573,14 +580,17 @@ _CONTRACT_RULES = (
     RuleDefinition(
         id="F016",
         canonical_reference=(
-            "atlan-openapi-app tests/unit/test_preflight_conformance.py — each required "
-            "scenario (healthy, mandatory_failure, recoverable_transient, hung_probe, "
-            "cancellation_cleanup and the rest) is a test that drives the real "
+            "atlan-openapi-app tests/unit/test_preflight_conformance.py — each app-owned "
+            "scenario (healthy, mandatory_failure, recoverable_transient and the rest) "
+            "is a test that drives the real "
             "`OpenAPIConnectorHandler.preflight_check` and is registered with "
             '`@pytest.mark.preflight_conformance(rule="F016", scenario=...)`. The marker, '
             "not the file's presence, is what counts as a defined scenario. "
             "atlan-metabase-app registers the same matrix once per `@entrypoint` "
-            "through a module-level `entrypoint_matrix(scenario)` parametrize helper."
+            "through a module-level `entrypoint_matrix(scenario)` parametrize helper; "
+            "entrypoints that share one input contract need it only once between them. "
+            "The SDK-owned hung_probe, cancellation_cleanup and budget_retry inject a "
+            "probe in place of the handler; an app owes them only below SDK 3.65.0."
         ),
         name="PreflightBehaviorContract",
         scope=RuleScope.APP,
@@ -588,10 +598,11 @@ _CONTRACT_RULES = (
         category="preflight-gate",
         orthogonal_gate="tests",
         since="0.27.0",
-        short_description="Define every required real-handler preflight scenario for each entrypoint.",
+        short_description="Define every required preflight scenario for each distinct entrypoint input contract.",
         full_description=(
-            "Every scenario in the F016 matrix must be defined, for each "
-            "``@entrypoint`` the app declares, as a pytest-collected test under "
+            "Every scenario in the F016 matrix must be defined, once for each "
+            "distinct input contract the app's ``@entrypoint`` methods take, as a "
+            "pytest-collected test under "
             "``tests/unit/`` (the tier the test gate always runs) marked "
             '``preflight_conformance(rule="F016", scenario=..., entrypoint=...)`` '
             "that calls ``assert_preflight_result`` from "
@@ -603,7 +614,20 @@ _CONTRACT_RULES = (
             "run (skip, a true skipif or xfail condition, no runnable parametrized "
             "case), a declared-unsupported one, a case whose entrypoint argument "
             "differs from its marker, and one outside the accepted shapes do not "
-            "define the scenario. This rule checks the matrix is defined; whether the tests "
+            "define the scenario. A scenario drives the handler with one input "
+            "contract, so entrypoints whose first parameter resolves to the same "
+            "declaration (through imports, rebindings and string annotations, as "
+            "the contract ledger reads it) share the matrix: a registration for any "
+            "of them covers all, and a missing scenario is reported once, under the "
+            "first by name. An entrypoint whose contract does not resolve owes the "
+            "matrix on its own; an app with no ``@entrypoint`` owes it once, for "
+            "``default``. hung_probe, cancellation_cleanup and budget_retry "
+            "test the SDK's preflight runner rather than the app, and the SDK proves "
+            "them once in its own suite through its scenario harness: an app whose "
+            "``uv.lock`` resolves atlan-application-sdk 3.65.0 or later is not asked "
+            "for them, and a registration it keeps for one is left ungraded. Below "
+            "that release, or with no lock F016 can read, they stay required. This "
+            "rule checks the matrix is defined; whether the tests "
             "pass is the test gate's measure, and conformance never executes them. "
             "WARN while the fleet registers its scenarios; promoted to BLOCK once "
             "it has."
@@ -636,9 +660,16 @@ _CONTRACT_RULES = (
             "clearable by executing tests. A *value-level* gap — a computed "
             "aggregation or an unresolvable row inside one, an expanded failure "
             "constructor, an unresolved error expression, a dynamic ``passed`` — "
-            "names a property every F016 scenario asserts through "
-            "``assert_preflight_result``, so it is dropped once the F016 matrix is "
-            "fully defined; the test gate proves those assertions hold. A "
+            "names one property ``assert_preflight_result`` asserts, and each "
+            "clears on its own: it is dropped once the F016 scenarios that exercise "
+            "that property are defined for every input contract, which its message "
+            "names, whatever else the matrix still lacks. A failed row's typed "
+            "details need mandatory_failure, advisory_failure and "
+            "persistent_failure; a passed row's empty error needs healthy; a "
+            "dynamic ``passed`` needs all four; the verdict of a computed "
+            "aggregation or an unreadable row also needs mixed_resources, "
+            "recoverable_transient and extraction_fallback. The test gate proves "
+            "those assertions hold. A "
             "*structural* gap — an unparsed "
             "file, a preflight_check the analysis never resolved, a dynamically "
             "bound callback, an input contract class that is not in the registry — "

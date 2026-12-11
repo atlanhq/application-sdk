@@ -67,6 +67,12 @@ class SizingObservation:
     pod: str | None = None
     concurrency_max: int = 1
 
+    # Usage less inactive file cache. peak_memory_bytes counts page cache, which
+    # the kernel reclaims before an OOM kill, so fit memory tiers on this.
+    # Appended: field order is the public positional constructor.
+    peak_working_set_bytes: int | None = None
+    peak_working_set_fraction: float | None = None
+
     @property
     def mean_cpu_cores(self) -> float | None:
         """CPU per wall-clock second. Read with ``cpu_throttled_fraction``: a
@@ -85,8 +91,9 @@ class SizingObservation:
 
     @property
     def peak_delta_bytes(self) -> int | None:
-        """Peak above the entry baseline. Fit on this; provision on
-        :attr:`peak_memory_bytes`, which is what the OOM killer compares.
+        """Peak above the entry baseline, page cache included. Provision on
+        :attr:`peak_working_set_bytes`: :attr:`peak_memory_bytes` also counts
+        cache the kernel reclaims before an OOM kill.
         """
         if self.peak_memory_bytes is None or self.start_memory_bytes is None:
             return None
@@ -137,6 +144,8 @@ class SizingObservation:
             peak_memory_bytes=trace.peak_memory_bytes,
             peak_memory_fraction=trace.peak_memory_fraction,
             peak_source=trace.peak_source,
+            peak_working_set_bytes=trace.peak_working_set_bytes,
+            peak_working_set_fraction=trace.peak_working_set_fraction,
             memory_limit_bytes=trace.memory_limit_bytes,
             start_memory_bytes=trace.start_memory_bytes,
             cpu_seconds=trace.cpu_seconds,
@@ -178,8 +187,10 @@ def _peak_memory_mib():
             "activity.sizing.peak_memory_mib",
             unit="MiBy",
             description=(
-                "Peak container memory during one activity execution. The counter "
-                "the OOM killer acts on, so what a memory tier has to cover."
+                "Peak container memory during one activity execution, page cache "
+                "included. An activity that writes large local files reads near "
+                "its limit here while holding little; size tiers on "
+                "peak_working_set_mib."
             ),
         )
     return _INSTRUMENTS["peak_mem"]
@@ -205,11 +216,39 @@ def _peak_memory_fraction():
             "activity.sizing.peak_memory_fraction",
             unit="1",
             description=(
-                "Peak container memory as a fraction of the limit. Sustained low "
-                "means over-provisioned; near 1.0 means the next run may OOM."
+                "Peak container memory as a fraction of the limit, page cache "
+                "included, so near 1.0 is not on its own an OOM risk. Read "
+                "peak_working_set_fraction for that."
             ),
         )
     return _INSTRUMENTS["peak_frac"]
+
+
+def _peak_working_set_mib():
+    if "peak_ws" not in _INSTRUMENTS:
+        _INSTRUMENTS["peak_ws"] = create_histogram(
+            "activity.sizing.peak_working_set_mib",
+            unit="MiBy",
+            description=(
+                "Peak container working set (usage less inactive file cache) "
+                "during one activity execution. The kubelet's definition and what "
+                "the OOM path acts on, so what a memory tier has to cover."
+            ),
+        )
+    return _INSTRUMENTS["peak_ws"]
+
+
+def _peak_working_set_fraction():
+    if "peak_ws_frac" not in _INSTRUMENTS:
+        _INSTRUMENTS["peak_ws_frac"] = create_histogram(
+            "activity.sizing.peak_working_set_fraction",
+            unit="1",
+            description=(
+                "Peak container working set as a fraction of the limit. Sustained "
+                "low means over-provisioned; near 1.0 means the next run may OOM."
+            ),
+        )
+    return _INSTRUMENTS["peak_ws_frac"]
 
 
 def _cpu_throttled_fraction():
@@ -238,6 +277,23 @@ def _mean_cpu_cores():
     return _INSTRUMENTS["cpu_cores"]
 
 
+def _record_memory(observation: SizingObservation, attrs: dict[str, str]) -> None:
+    """The memory histograms: usage (page cache included) and working set."""
+    if observation.peak_memory_bytes is not None:
+        _peak_memory_mib().record(observation.peak_memory_bytes / _MIB, attrs)
+    peak_delta = observation.peak_delta_bytes
+    if peak_delta is not None:
+        _peak_delta_mib().record(peak_delta / _MIB, attrs)
+    if observation.peak_memory_fraction is not None:
+        _peak_memory_fraction().record(observation.peak_memory_fraction, attrs)
+    if observation.peak_working_set_bytes is not None:
+        _peak_working_set_mib().record(observation.peak_working_set_bytes / _MIB, attrs)
+    if observation.peak_working_set_fraction is not None:
+        _peak_working_set_fraction().record(
+            observation.peak_working_set_fraction, attrs
+        )
+
+
 def record_observation(observation: SizingObservation) -> None:
     """Emit one observation as histograms plus a JSON log line. Never raises —
     called from an activity's ``finally``, where it would mask the real outcome.
@@ -259,13 +315,7 @@ def record_observation(observation: SizingObservation) -> None:
                 observation.input_bytes / _MIB,
                 {**attrs, "input.basis": observation.input_basis or "unknown"},
             )
-        if observation.peak_memory_bytes is not None:
-            _peak_memory_mib().record(observation.peak_memory_bytes / _MIB, attrs)
-        peak_delta = observation.peak_delta_bytes
-        if peak_delta is not None:
-            _peak_delta_mib().record(peak_delta / _MIB, attrs)
-        if observation.peak_memory_fraction is not None:
-            _peak_memory_fraction().record(observation.peak_memory_fraction, attrs)
+        _record_memory(observation, attrs)
         if observation.cpu_throttled_fraction is not None:
             _cpu_throttled_fraction().record(observation.cpu_throttled_fraction, attrs)
         mean_cores = observation.mean_cpu_cores
@@ -276,7 +326,7 @@ def record_observation(observation: SizingObservation) -> None:
         # Same derived fields the sink writes, and for the same reason: computed
         # once here so no consumer derives them slightly differently.
         payload["mean_cpu_cores"] = mean_cores
-        payload["peak_delta_bytes"] = peak_delta
+        payload["peak_delta_bytes"] = observation.peak_delta_bytes
         payload["delta_per_input_byte"] = observation.delta_per_input_byte
         payload["peak_per_input_byte"] = observation.peak_per_input_byte
         payload["is_attributable"] = observation.is_attributable

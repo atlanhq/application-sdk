@@ -129,11 +129,9 @@ _CONTRACT_TABLE: dict[tuple[str, str], MethodContract] = {
 # keep the sql_metadata contracts).
 _FALLBACK_CONNECTOR_TYPE: dict[str, str] = {"incremental_sql": "sql_metadata"}
 
-CONNECTOR_TYPES: frozenset[str] = frozenset(
-    {"sql_metadata", "sql_query", "handler", "incremental_sql"}
-)
-
-# V2 class name → connector type (used by F3 fingerprinter)
+# v2 template class → the connector type a class extending it is. The single
+# source for this mapping: fingerprint.py resolves each local class through it
+# and builds its v2 detection patterns from it.
 V2_CLASS_TO_CONNECTOR_TYPE: dict[str, str] = {
     "BaseSQLMetadataExtractionWorkflow": "sql_metadata",
     "BaseSQLMetadataExtractionActivities": "sql_metadata",
@@ -142,13 +140,6 @@ V2_CLASS_TO_CONNECTOR_TYPE: dict[str, str] = {
     "SQLQueryExtractionActivities": "sql_query",
     "IncrementalSQLMetadataExtractionWorkflow": "incremental_sql",
     "IncrementalSQLMetadataExtractionActivities": "incremental_sql",
-}
-
-# V3 class name → connector type (for "already migrated" detection)
-V3_CLASS_TO_CONNECTOR_TYPE: dict[str, str] = {
-    "SqlMetadataExtractor": "sql_metadata",
-    "IncrementalSqlMetadataExtractor": "incremental_sql",
-    "SqlQueryExtractor": "sql_query",
 }
 
 

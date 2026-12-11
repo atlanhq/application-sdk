@@ -161,7 +161,9 @@ Every blocking call offloaded through `run_in_thread` is automatically wrapped i
 **unbounded** hold, so a legitimately long blocking call is never false-killed and
 nothing at the call site changes. `run_fault_isolated` (and `run_best_effort` on top of
 it) is held too, **bounded by that call's own `timeout`** — a number it already enforces
-as a wall-clock kill of the child.
+as a wall-clock kill of the child. If a concurrent caller's cancel or timeout kills the
+child and the call reruns on a fresh pool, the rerun stays inside the same hold and the
+same `timeout`.
 
 "Unbounded" is a real, deliberate residual: the watchdog is inactive for the whole call
 and the 24h backstop is its only bound. That is the price of the SDK never inventing a

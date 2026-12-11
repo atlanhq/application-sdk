@@ -50,6 +50,14 @@ first_round_share = 0.6   # round 1 may use at most this share; later rounds get
 max_rounds = 5                    # invocations per PR; `/review force` bypasses (the $ cap still holds)
 later_round_min_severity = "high" # after round 1, only critical/high may be newly raised
 
+[dismiss]
+# Who may dismiss a blocking (critical or high) finding with `/review dismiss <id> <reason>`:
+# "anyone" (whoever may comment `/review`, the PR author included: the reason and who gave it
+# are on record in the summary) or "not-author" (someone other than the PR author). Any finding
+# below blocking severity may be dismissed by anyone. reviewer_core/dismiss_policy.py holds
+# the rule.
+blocking = "anyone"
+
 [scope]
 max_bundles = 16          # was 8: a 100-file, 4,000-line PR packs into 12-16 bundles of at most 9,000 diff tokens
 concurrency = 4
@@ -109,9 +117,13 @@ resync_bots = ["atlan-conformance-sync[bot]"]
 # is one of version_bump_files (exact paths, not globs). release-version-bump.yaml opens
 # it as the fleet App and commits as atlan-ci. A person's bump-version branch, or one
 # carrying any other file, is reviewed. It still needs `/gate-check`.
+# version_bump_updaters may also have commits on it (at least one commit must still be
+# a version_bump_bots one): the release train's "Merge branch 'main'" when it brings a
+# behind bump branch up to date. The changed-files rule still covers the whole diff.
 version_bump_branches = ["bump-version"]
 version_bump_bots = ["atlan-app-fleet[bot]", "atlan-ci"]
 version_bump_files = ["pyproject.toml", "uv.lock", "CHANGELOG.md"]
+version_bump_updaters = ["atlan-connectivity-release-train[bot]"]
 # What `atlan-application-sdk-conformance bootstrap` writes, removes or merges into in a
 # connector repo. A managed workflow is named one by one, so the app's own workflows are
 # not covered. test_connector_reviewer_triage_exempt.py reads the destination lists out of
@@ -242,9 +254,10 @@ max_empty_turns = 2
 # estimate (chars / 3.5, within ~10% of the billed count in the live run), so the
 # request it lets through stays under 272,000 even with one turn's tool replies added.
 context_limit_tokens = 200000
-# Not raised: 24,000 is the largest max_output_tokens this gateway route is known to
-# accept (every review turn sends it), a 400 opens the run-wide breaker, and no live
-# turn wrote more than 4,776.
+# Not raised for ordinary turns: no live review turn wrote more than 4,776. The forced
+# final turn and its retry send final_max_tokens instead (below; FND-6218), the only
+# turns that ran out. The route accepted up to 128,000 on 2026-12-10; a 400 would open
+# the run-wide breaker.
 review_max_tokens = 24000     # reasoning tokens count against this; sized for max effort
 reflect_max_tokens = 8000
 # Verify re-checks still-open findings each round; reasoning tokens count against it too.
@@ -270,20 +283,27 @@ plan_max_tokens = 24000
 # (code_comment/task_done only), so one slow bundle cannot hold the whole review. The
 # final turn and the fact-check still run after it, about one call each. 0 turns it off.
 # Bundles still run `[scope] concurrency` at a time; the approach check runs beside them.
-# Was 120. The slowest live bundle took 121 s for 5 turns (its plan turn alone 44 s);
-# 240 is 2x that. 16 bundles, 4 at a time, at 240 s is 16 minutes, inside the review
-# step's 40-minute timeout with the skeptic and verify after it.
-bundle_time_limit_s = 240
-# A bundle of app code (app, contract, build files, CI) whose loop ends without an answer
-# (empty turns, or a forced final turn with no code_comment or task_done) gets one more
-# final turn, which asks for the answer and no more checking, with this output budget
-# (never below review_max_tokens). In replays the cause was a forced final turn that spent
-# all of review_max_tokens on reasoning; two plain empty turns end the same way, and are
-# retried too. A bundle still without an answer makes the review incomplete, and its
-# files are retried on the next /review. App-code bundles run, retry
-# included, before any test bundle starts. Kept at the value the gateway is known to
-# accept: a 400 opens the run-wide breaker, and every test bundle after it would fail.
-final_retry_max_tokens = 24000
+# Was 120, then 240 (the slowest live bundle took 121 s for 5 turns). 240 still cut 34 of
+# the 37 bundles that ended with no answer over 30 days (FND-6218), so it is 300: 16
+# bundles, 4 at a time, at 300 s is 20 minutes, inside the review step's 40-minute
+# timeout with the skeptic and verify after it.
+bundle_time_limit_s = 300
+# The output budget of the forced final turn (code_comment/task_done only) and of its
+# retry, never below review_max_tokens. Reasoning counts against it, at max effort.
+# At 24,000 a forced final turn could spend it all reasoning and call no tool, and the
+# retry, sent the same way, did the same: the bundle ended with no answer and the review
+# incomplete (FND-6218, 26 of 77 incomplete reviews in 30 days). 64,000 leaves room to
+# reason AND answer. Proven on this route on 2026-12-10: one request each at 24,000,
+# 32,000, 64,000 and 128,000 max_output_tokens (model, api, effort and tools as here)
+# were all accepted; a 400 would open the run-wide breaker. A live 24,000-token final
+# turn took 116 s, so a full 64,000 takes about 5 minutes: the client's read timeout
+# (__main__.py) is sized for it. A bundle of app code (app, contract, build files, CI)
+# whose loop ends without an answer (empty turns, or a forced final turn with no
+# code_comment or task_done) gets one retry, which asks for the answer and no more
+# checking. A bundle still without an answer makes the review incomplete, and its files
+# are retried on the next /review. App-code bundles run, retry included, before any test
+# bundle starts.
+final_max_tokens = 64000
 # Second pass ("what did you miss?") on large bundles. Off until the replay bench shows it
 # finds real defects the first pass misses at an acceptable cost.
 second_pass = 0

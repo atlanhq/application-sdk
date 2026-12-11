@@ -402,3 +402,14 @@ def locate_in_text(text: str, snippet: str) -> int:
 def snippet_in_text(text: str, snippet: str) -> bool:
     """Whether `snippet` still occurs (normalised, consecutively) in a whole file."""
     return locate_in_text(text, snippet) > 0
+
+
+def changed_paths(files: list[FileDiff]) -> list[str]:
+    """Every path a diff touches, a rename's former name included: renaming a
+    Dockerfile away still changes the Dockerfile."""
+    out: list[str] = []
+    for fd in files:
+        for p in (fd.old_path, fd.path):
+            if p and p not in out:
+                out.append(p)
+    return out
