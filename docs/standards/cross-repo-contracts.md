@@ -248,7 +248,7 @@ it is read instead of listing the prefix.
 |---|---|
 | **Produced by** | `skip_record` and `merge_run_skips` in `application_sdk/outputs/skipped.py`; scheduled by `App.merge_skipped_records` ([ADR-0022](../adr/0022-skipped-record-capture.md)) |
 | **Layout** | `{run prefix}/skipped-records.ndjson` (merged, one per run) and `{run prefix}/skipped-records/parts/{activity_id}.ndjson`, where the run prefix is `WORKFLOW_OUTPUT_PATH_TEMPLATE` |
-| **Line shape** | `{"record_id", "entity_type", "reason", "detail", "record"}`; `reason` is a `SkipReason` value (`blank_identity`, `missing_required_field`, `malformed_record`, `unsupported_type`) |
+| **Line shape** | `{"record_id", "entity_type", "reason", "detail", "record"}`; `reason` is a `SkipReason` value (`blank_identity`, `missing_required_field`, `malformed_record`, `unsupported_type`); `detail` is a string or `null`, at most 2 KB of UTF-8, and a longer one is cut on a character boundary and ends with `…[truncated N bytes]` |
 | **Run outputs** | artifact `skipped-records`; metrics `skipped-records`, `skipped-records-<reason>` (kebab-case), `skipped-records-truncated`, `skipped-records-unpersisted`; status `partial_success` |
 | **Read by** | Run-output consumers (the Automation Engine UI) and anyone aggregating skips across the fleet |
 | **Pinned by** | `tests/unit/outputs/test_skipped.py`, `TestSkippedRecordsThroughInterceptors` in `tests/unit/execution/_temporal/interceptors/test_output_interceptor.py`, `tests/unit/app/test_merge_skipped_records.py` |
@@ -265,7 +265,7 @@ renaming existing ones.
 |---|---|
 | **Produced by** | `record_fetch_failure` and `persist_activity_fetch_failures` in `application_sdk/outputs/fetch_failures.py`, merged by `merge_run_log`; scheduled by `App.merge_fetch_failures` ([ADR-0022](../adr/0022-skipped-record-capture.md)) |
 | **Layout** | `{run prefix}/fetch-failures.ndjson` (merged, one per run) and `{run prefix}/fetch-failures/parts/{activity_id}.ndjson`, where the run prefix is `WORKFLOW_OUTPUT_PATH_TEMPLATE` |
-| **Line shape** | `{"record_id", "entity_type", "reason", "endpoint", "http_status", "detail"}`; `reason` is a `FetchFailureReason` value (`source_unavailable`, `not_found`, `forbidden`, `rate_limited`) |
+| **Line shape** | `{"record_id", "entity_type", "reason", "endpoint", "http_status", "detail"}`; `reason` is a `FetchFailureReason` value (`source_unavailable`, `not_found`, `forbidden`, `rate_limited`); `detail` is capped as for skipped records (2 KB of UTF-8, `…[truncated N bytes]` marker) |
 | **Run outputs** | artifact `fetch-failures`; metrics `fetch-failures`, `fetch-failures-<reason>` (kebab-case), `fetch-failures-truncated`, `fetch-failures-unpersisted`; status `partial_success` |
 | **Read by** | Run-output consumers (the Automation Engine UI) and anyone aggregating extraction gaps across the fleet |
 | **Pinned by** | `tests/unit/outputs/test_fetch_failures.py`, `TestFetchFailuresThroughInterceptors` in `tests/unit/execution/_temporal/interceptors/test_output_interceptor.py`, `tests/unit/app/test_merge_fetch_failures.py` |
@@ -384,7 +384,7 @@ than the handler's list, and it is empty on the `frame_lost` block the workflow 
 a killed attempt that left no evidence. A consumer must attribute from `details[0]` and
 treat `checks` as supplementary, never index `checks[0]`.
 
-`details[0]` is `_primary_failure()` in `application_sdk/handler/_preflight_outcome.py`: the
+`details[0]` is `_primary_failure()` in `application_sdk/preflight/outcome.py` (re-exported from `application_sdk/handler/_preflight_outcome.py`): the
 verdict's aggregate `result.error` when set, else the most decisive failed check (the first in
 <!-- gate-policy:deterministic-blocking -->`AUTH`, `PERMISSION`, `NOT_FOUND`, `INVALID_INPUT`, `PRECONDITION`<!-- /gate-policy -->, then the first in
 <!-- gate-policy:retried -->`RATE_LIMITED`, `SOURCE_UNAVAILABLE`<!-- /gate-policy -->, then the first typed error;
@@ -419,7 +419,7 @@ producer. It holds another repo's address, route path and request shape.
 
 | | |
 |---|---|
-| **Produced by** | `PREFLIGHT_RESULTS_ENDPOINT` in `application_sdk/constants.py`; the row is built by `build_check_result()` and sent by `post_check_result()` in `application_sdk/execution/_temporal/preflight_persist.py`, from the injected preflight gate |
+| **Produced by** | `PREFLIGHT_RESULTS_ENDPOINT` in `application_sdk/constants.py`; the row is built by `build_check_result()` from the `verdict` of the gate's `OutcomeRow` (`application_sdk/preflight/outcome.py`), the same object the gate logs, and sent by `post_check_result()` in `application_sdk/execution/_temporal/preflight_persist.py`, from the injected preflight gate |
 | **Sent to** | `POST http://system-workflows.system-workflows-app.svc.cluster.local:8000/continuous-preflight/check-results` — the **whole URL is one constant**, never composed from a base plus a path |
 | **Body** | `PreflightCheckResult`: `workflow_slug`, `origin`, `payload`, `extraction_method`, `connection_qualified_name`, `app_id`, `app_version`. Field names must match the receiver's request model exactly; `origin` and `extraction_method` are validated server-side against closed enums |
 | **Read by** | The `system-workflows` app (`atlanhq/atlan-system-workflows-app`, `app/continuous_preflight/api.py`), which holds the only writer principal for the tenant's `apps.system-workflows` Iceberg namespace and derives the table's own columns from `payload` |
@@ -522,7 +522,7 @@ breaking change for the UI and the dashboards, adding one is not.
 
 | | |
 |---|---|
-| **Produced by** | `gate_outcome_row()` in `application_sdk/execution/_temporal/preflight_gate.py`, from the `GateAction` that `gate_decision()` returns and the gate enforces; the vocabularies are `GateDecision` and `GateReason` in `application_sdk/preflight/policy.py` |
+| **Produced by** | `gate_outcome_row()` in `application_sdk/execution/_temporal/preflight_gate.py` (the log view of the gate's `OutcomeRow`; the keys are written by `GateFields` in `application_sdk/preflight/outcome.py`), from the `GateAction` that `gate_action()` returns and the gate enforces (the activity and the workflow frame each call it once per decision); the vocabularies are `GateDecision` and `GateReason` in `application_sdk/preflight/policy.py` |
 | **Shape** | Two keys on the `Preflight gate outcome` log row. `gate_decision` is `blocked` / `proceeded` (`deferred` is in the vocabulary, but a deferring attempt emits no row). `gate_decision_reason` is the `GateReason` value of the `gate_action()` table row that decided: `ready`, `soft_posture`, `blocking_category`, `non_blocking_category`, `unidentifiable_connection`, `duplicate_workflow`, `gate_broken`, `deprecated_fail_open`, `warmup_posture` (`retried_category` and `storage_retry` are deferrals, so no row carries them). Present on every row the worker gate decided on; absent on a `skipped` row, which ran no gate |
 | **Read by** | Dashboards built on the gate row (connector-pulse's preflight boards). Additive: a reader that ignores the keys sees the row it always did |
 | **Pinned by** | `TestTheVocabulary`, `TestTheActivityRow` and `TestTheWorkflowFrameRow` in `tests/unit/execution/test_preflight_gate_decision.py`; the warmup rows in `TestUnavailable` and `TestTheCeiling` in `tests/unit/execution/test_preflight_warmup.py` |
@@ -554,7 +554,7 @@ produces the event shape an app's DAG reads through paths the toolkit renders.
 
 | | |
 |---|---|
-| **Produced by (toolkit → AE)** | The `triggers.events[].trigger_config` block rendered by `contract-toolkit/src/App.pkl` and `NativeApp.pkl` from `EventTriggerConfig` |
+| **Produced by (toolkit → AE)** | The `triggers.events[].trigger_config` block rendered by `contract-toolkit/src/App.pkl` from `EventTriggerConfig` |
 | **Produced by (AE → app)** | `event_context` in `automation_engine/workflows/streaming_batch.py`, constructed there and nowhere else; `workflows/executor.py` forwards it unchanged into `$.event.*` |
 | **Key (toolkit → AE)** | `streaming_enabled`, `ack_paths`; `max_retries` is deliberately **not** rendered under streaming |
 | **Key (AE → app)** | Exactly four: `batch_key` (always set), `batch` (the events inline, or `null` above AE's inline cap), `event_count`, `topic` |

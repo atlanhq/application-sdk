@@ -74,6 +74,8 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `system-app`: `type = "system"` — no `entrypoints` block or card, no credential config, no `uiConfig`; typed `inputs` render `_input.py` with no manifest, and `contract/generated/input.pkl`, the caller node (its planned toolkit home, `src/system/<name>.pkl`, does not exist yet).
 - `system-bundle`: `type = "system"` with two UI-less system sub-contracts; each renders an importable `app/generated/<ep_snake>/`, `contract/generated/<ep>/input.pkl`, and a `SystemAppE2ETest` e2e base.
 - `system-triggers`: `type = "system"` bundle whose entrypoints declare `schedules` / `events`; `atlan.yaml` renders an `entrypoints` block with `marketplace_card: false` so Local Marketplace reconciles the triggers.
+- `dag-required-nodes`: bundle entrypoints with no `extract`/`publish` step — single-node
+  fallback, `e2eOverrides.requiredDagNodes`, and `()` plus a comment when nothing is declared.
 - `connection-ref`: `ConnectionRefInput` widget next to the qualified-name `ConnectionSelector` (single- and multi-select), `pipeline.publish = null`.
 - `connection-tree`: `ConnectionTreeSelector` widget, with and without its optional settings.
 - `publish-controls`: publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.

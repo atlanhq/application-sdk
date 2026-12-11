@@ -195,39 +195,32 @@ class CredentialRef(BaseModel, frozen=True):
 
     @classmethod
     def resolve_or_none(cls, source: CredentialResolvable) -> CredentialRef | None:
-        """Resolve a :class:`CredentialRef` with graceful fallback.
+        """Resolve a :class:`CredentialRef`, or ``None`` when the input names none.
 
         Prefers a ref the source already carries on its ``credential_ref``
-        attribute; otherwise routes via :meth:`resolve`. Returns ``None`` when
-        the source carries no credential routing at all (e.g. a source-less app
-        input). On a routing/type error, falls back to a GUID ref when a
-        ``credential_guid`` is present, else ``None``.
+        attribute. Returns ``None`` only when the source names no credential at
+        all: no ``credential_guid``, no ``extraction_method="agent"`` and no
+        populated ``agent_json`` (e.g. a source-less app input). Anything else
+        routes through the strict :meth:`resolve`, the same reader
+        :func:`~application_sdk.credentials.routing.route_credentials` uses, and
+        its errors propagate: a misrouted input (agent mode with an empty or
+        placeholder spec, or an unknown ``extraction_method``) raises
+        :class:`~application_sdk.credentials.errors.CredentialRoutingError`
+        rather than being sent to the vault GUID.
 
-        Shared by the extraction task path and the injected preflight gate so
-        both degrade identically instead of erroring on a routing edge case.
+        Shared by the extraction task path and the injected preflight gate, so
+        the gate refuses the same inputs the tasks refuse.
+
+        Raises:
+            CredentialRoutingError: The input names a credential that cannot
+                be routed.
+            CredentialResolvableTypeError: The input names a credential only
+                through an agent signal but is not :class:`CredentialResolvable`.
         """
         prebuilt = getattr(source, "credential_ref", None)
         if prebuilt is not None:
             return prebuilt
-
-        guid = getattr(source, "credential_guid", "") or ""
-        agent = getattr(source, "agent_json", None)
-        if not (guid or agent):
-            return None
-
-        from application_sdk.credentials.errors import (  # noqa: PLC0415 — circular: credentials/__init__ loads sibling modules
-            CredentialResolvableTypeError,
-            CredentialRoutingError,
-        )
-
-        try:
-            return cls.resolve(source)
-        except (CredentialResolvableTypeError, CredentialRoutingError):
-            logger.warning(
-                "CredentialRef.resolve failed; falling back to GUID ref or None",
-                exc_info=True,
-            )
-            return _guid_credential_ref(guid) if guid else None
+        return _route_named_credential(source)
 
     @classmethod
     @deprecated(
@@ -393,6 +386,45 @@ def _guid_credential_ref(guid: str, credential_type: str = "unknown") -> Credent
     return CredentialRef(
         name=guid, credential_type=credential_type, credential_guid=guid
     )
+
+
+def _names_a_credential(source: object) -> bool:
+    """Whether the input names a credential: a GUID, agent mode, or an agent spec.
+
+    Agent mode counts on its own: an ``extraction_method="agent"`` run with an
+    empty spec is a misroute, and must reach the strict resolver to be refused
+    rather than be read as naming no credential. An unpopulated spec (the AE's
+    name-only placeholder) does not count: AE replays it onto direct runs.
+    """
+    if getattr(source, "credential_guid", ""):
+        return True
+    method = getattr(source, "extraction_method", "")
+    if isinstance(method, str) and method.strip().lower() == "agent":
+        return True
+    agent = getattr(source, "agent_json", None)
+    return isinstance(agent, AgentCredentialSpec) and agent.is_populated()
+
+
+def _route_named_credential(source: object) -> CredentialRef | None:
+    """The one strict reader of an input's GUID / agent channels.
+
+    ``None`` when the input names no credential (:func:`_names_a_credential`).
+    Otherwise :meth:`CredentialRef.resolve`, whose errors propagate. An input
+    that is not :class:`CredentialResolvable` (no ``agent_json`` field) but has a
+    ``credential_guid`` gets a GUID ref. Shared by
+    :meth:`CredentialRef.resolve_or_none` (the preflight gate and
+    ``SqlApp.resolve_credential_ref``) and
+    :func:`~application_sdk.credentials.routing.route_credentials`, so every
+    route reads one input the same way.
+    """
+    if not _names_a_credential(source):
+        return None
+    guid: str = getattr(source, "credential_guid", "") or ""
+    if isinstance(source, CredentialResolvable) or not guid:
+        # A non-resolvable input with only an agent signal raises
+        # CredentialResolvableTypeError here, naming the missing fields.
+        return CredentialRef.resolve(source)  # pyright: ignore[reportArgumentType]
+    return _guid_credential_ref(guid)
 
 
 @deprecated(

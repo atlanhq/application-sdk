@@ -4,6 +4,11 @@ A hard gate blocks only on failures the customer can act on: deterministic ones,
 and an unreachable source that is still unreachable on the gate's final attempt
 (FND-3774). Everything else — transient, Atlan-side, or an app fault — is
 reported as ``would_block`` and the run proceeds, exactly as in soft mode.
+
+Which category blocks is the decision table's to pin
+(``tests/unit/preflight/test_gate_action.py``). These tests cover the
+activity's glue around it: which failure a verdict is attributed to, and the
+retry a non-final attempt hands an unreachable source.
 """
 
 from __future__ import annotations
@@ -22,17 +27,11 @@ from application_sdk.errors.leaves import (
     RateLimitedError,
     SourceUnavailableError,
 )
-from application_sdk.errors.wire import FailureDetails
 from application_sdk.execution._temporal.preflight_gate import (
-    DEPRECATED_FAIL_OPEN_CATEGORIES,
-    GATE_BLOCKING_CATEGORIES,
-    GATE_NEVER_BLOCKING_CATEGORIES,
-    GATE_RETRIED_CATEGORIES,
     PREFLIGHT_FAILED_ERROR_TYPE,
     PREFLIGHT_NO_VERDICT_ERROR_TYPE,
     PreflightGateInput,
     build_preflight_gate_activity,
-    gate_blocks,
 )
 from application_sdk.execution.errors import ApplicationError
 from application_sdk.handler.base import DefaultHandler
@@ -45,18 +44,6 @@ from application_sdk.handler.contracts import (
 )
 from application_sdk.handler.source_probe_errors import SourceConnectTimeoutError
 from application_sdk.templates.sql_app_errors import SqlProbeTimeoutError
-
-_ALL_CATEGORIES = list(FailureCategory)
-
-
-def _category_id(category: FailureCategory) -> str:
-    return category.value
-
-
-def _details(category: FailureCategory, code: str = "SOURCE_CHECK") -> FailureDetails:
-    return FailureDetails(
-        category=category, code=code, retryable=False, message=f"{code} failed"
-    )
 
 
 class _ReturningHandler(DefaultHandler):
@@ -99,58 +86,6 @@ def _on_attempt(attempt: int):
     return mock.patch(f"{_GATE}.activity.info", return_value=info)
 
 
-class TestThePolicy:
-    def test_the_blocking_set_is_exactly_the_customer_actionable_categories(
-        self,
-    ) -> None:
-        assert GATE_BLOCKING_CATEGORIES == {
-            FailureCategory.AUTH,
-            FailureCategory.PERMISSION,
-            FailureCategory.INVALID_INPUT,
-            FailureCategory.PRECONDITION,
-            FailureCategory.NOT_FOUND,
-            FailureCategory.SOURCE_UNAVAILABLE,
-            FailureCategory.RATE_LIMITED,
-        }
-
-    def test_the_never_blocking_set_is_the_fail_open_train_plus_timeout(
-        self,
-    ) -> None:
-        assert GATE_NEVER_BLOCKING_CATEGORIES == DEPRECATED_FAIL_OPEN_CATEGORIES | {
-            FailureCategory.TIMEOUT,
-        }
-
-    def test_only_an_unreachable_or_rate_limited_source_is_retried(self) -> None:
-        assert GATE_RETRIED_CATEGORIES == {
-            FailureCategory.SOURCE_UNAVAILABLE,
-            FailureCategory.RATE_LIMITED,
-        }
-        assert GATE_RETRIED_CATEGORIES <= GATE_BLOCKING_CATEGORIES
-
-    def test_the_two_sets_never_overlap(self) -> None:
-        assert not GATE_BLOCKING_CATEGORIES & GATE_NEVER_BLOCKING_CATEGORIES
-
-    @pytest.mark.parametrize("category", _ALL_CATEGORIES, ids=_category_id)
-    def test_soft_never_blocks(self, category: FailureCategory) -> None:
-        assert not gate_blocks(PreflightGateMode.SOFT, category)
-
-    @pytest.mark.parametrize("category", _ALL_CATEGORIES, ids=_category_id)
-    def test_hard_blocks_only_on_the_blocking_set(
-        self, category: FailureCategory
-    ) -> None:
-        assert gate_blocks(PreflightGateMode.HARD, category) is (
-            category in GATE_BLOCKING_CATEGORIES
-        )
-
-    @pytest.mark.parametrize(
-        "category", sorted(GATE_NEVER_BLOCKING_CATEGORIES, key=_category_id)
-    )
-    def test_hard_never_blocks_on_the_never_blocking_set(
-        self, category: FailureCategory
-    ) -> None:
-        assert not gate_blocks(PreflightGateMode.HARD, category)
-
-
 # Every leaf that reports "the source did not answer the connect in time". The
 # gate decides on the category, so a connect timeout must land in the same one
 # whichever path saw it (FND-4298). Before, the SQL client's was TIMEOUT, which
@@ -173,41 +108,8 @@ class TestAConnectTimeoutIsOneFailure:
         assert leaf.category is FailureCategory.SOURCE_UNAVAILABLE
         assert leaf.code.startswith("SOURCE_UNAVAILABLE_")
 
-    @pytest.mark.parametrize(
-        "leaf", _CONNECT_TIMEOUT_LEAVES, ids=lambda leaf: leaf.__name__
-    )
-    def test_a_hard_gate_blocks_on_it_on_the_final_attempt(
-        self, leaf: type[AppError]
-    ) -> None:
-        assert gate_blocks(PreflightGateMode.HARD, leaf.category)
-        assert leaf.category in GATE_RETRIED_CATEGORIES
-
 
 class TestAHardVerdictBlocksOnItsCategory:
-    @pytest.mark.parametrize("category", _ALL_CATEGORIES, ids=_category_id)
-    async def test_a_not_ready_verdict_blocks_only_on_a_blocking_category(
-        self, category: FailureCategory, capture_preflight_outcomes
-    ) -> None:
-        verdict = PreflightOutput(
-            status=PreflightStatus.NOT_READY,
-            checks=[
-                PreflightCheck(name="source", passed=False, error=_details(category))
-            ],
-        )
-        gate = _hard_gate(verdict)
-        if category in GATE_BLOCKING_CATEGORIES:
-            with pytest.raises(ApplicationError) as excinfo:
-                await gate(PreflightGateInput())
-            assert excinfo.value.type == PREFLIGHT_FAILED_ERROR_TYPE
-            expected = "blocked"
-        else:
-            result = await gate(PreflightGateInput())
-            assert result.status is PreflightStatus.NOT_READY
-            expected = "would_block"
-        row = capture_preflight_outcomes.one
-        assert row["outcome"] == expected
-        assert row["reason"] == "SOURCE_CHECK"
-
     async def test_an_untyped_not_ready_verdict_still_blocks(
         self, capture_preflight_outcomes
     ) -> None:

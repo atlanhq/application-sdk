@@ -43,8 +43,11 @@ from application_sdk.clients._interface import ClientInterface
 from application_sdk.clients.azure import AZURE_MANAGEMENT_API_ENDPOINT
 from application_sdk.clients.azure.auth import AzureAuthProvider
 from application_sdk.clients.azure.azure_errors import (
+    _AZURE_TRANSPORT_ERRORS,
     AzureClientAuthError,
     AzureInputValidationError,
+    _transport_failure,
+    _unreachable,
 )
 from application_sdk.errors import AppError
 from application_sdk.observability.logger_adaptor import get_logger
@@ -176,7 +179,10 @@ class AzureClient(ClientInterface):
                 Must include tenant_id, client_id, and client_secret.
 
         Raises:
-            AzureClientAuthError: If connection fails due to authentication or connection issues
+            AzureClientAuthError: If Azure rejects the credentials, or the client
+                has been closed
+            AzureClientUnreachableError: If Azure could not be reached (DNS
+                failure, connection refused or reset, timeout); retryable
             AzureInputValidationError: If connection fails due to invalid input parameters
         """
         if credentials:
@@ -240,7 +246,12 @@ class AzureClient(ClientInterface):
             logger.info("Azure client loaded successfully")
 
         except ClientAuthenticationError as e:
+            transport = _transport_failure(e)
+            if transport is not None:
+                raise _unreachable(transport) from transport
             raise AzureClientAuthError(cause=e) from e
+        except _AZURE_TRANSPORT_ERRORS as e:
+            raise _unreachable(e) from e
         except AzureError as e:
             raise AzureClientAuthError(cause=e) from e
         except ValueError as e:
@@ -357,7 +368,8 @@ class AzureClient(ClientInterface):
         Test the Azure connection by attempting to get a token.
 
         Raises:
-            AzureClientAuthError: If connection test fails.
+            AzureClientAuthError: If Azure rejects the credentials.
+            AzureClientUnreachableError: If Azure could not be reached.
         """
         if not self.credential:
             raise AzureClientAuthError(
@@ -370,7 +382,12 @@ class AzureClient(ClientInterface):
                 self.credential.get_token, AZURE_MANAGEMENT_API_ENDPOINT
             )
         except ClientAuthenticationError as e:
+            transport = _transport_failure(e)
+            if transport is not None:
+                raise _unreachable(transport) from transport
             raise AzureClientAuthError(cause=e) from e
+        except _AZURE_TRANSPORT_ERRORS as e:
+            raise _unreachable(e) from e
         except AzureError as e:
             raise AzureClientAuthError(cause=e) from e
         except ValueError as e:

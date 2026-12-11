@@ -1,6 +1,6 @@
 [project]
 name = "atlan-application-sdk-api"
-version = "3.63.1"
+version = "3.64.0"
 description = "Experimental: the handler surface of the Atlan Application SDK, for the consolidated API host"
 license = "Apache-2.0"
 authors = [
@@ -118,6 +118,11 @@ core = [
     # The gate's run decision (gate_action) and category policy: pure, so a
     # host can answer what a run would do without a worker.
     "application_sdk.preflight.policy",
+    # The shared preflight runner (FND-4113): budget, cancellation, tier
+    # filter, typed output and row redaction, for every surface. Temporal,
+    # storage and worker code reach it only through the steps a surface
+    # passes in.
+    "application_sdk.preflight.runner",
 ]
 sql = [
     "application_sdk.clients.sql",

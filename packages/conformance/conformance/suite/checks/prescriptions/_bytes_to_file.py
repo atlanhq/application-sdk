@@ -71,7 +71,9 @@ from conformance.suite.checks._ast_common import (
     UNTRUSTED,
     NameResolver,
     _IgnoreDirective,
+    dotted_name,
     make_finding,
+    resolve_in_scopes,
     scope_bindings,
     scoped_calls,
 )
@@ -192,14 +194,7 @@ class _CloudStoreParams(ast.NodeVisitor):
         self.hits: set[tuple[int, str]] = set()
 
     def _resolve(self, name: str) -> str | None:
-        innermost = True
-        for bindings, is_class in reversed(self._stack):
-            if is_class and not innermost:
-                continue
-            if name in bindings:
-                return bindings[name]
-            innermost = False
-        return None
+        return resolve_in_scopes(self._stack, name)
 
     def _check_params(self, func: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
         a = func.args
@@ -435,17 +430,6 @@ class _Scope:
         return False
 
 
-def _dotted(node: ast.expr) -> str | None:
-    parts: list[str] = []
-    while isinstance(node, ast.Attribute):
-        parts.append(node.attr)
-        node = node.value
-    if not isinstance(node, ast.Name):
-        return None
-    parts.append(node.id)
-    return ".".join(reversed(parts))
-
-
 def _mode_arg(call: ast.Call, position: int) -> ast.expr | None:
     for kw in call.keywords:
         if kw.arg == "mode":
@@ -456,7 +440,7 @@ def _mode_arg(call: ast.Call, position: int) -> ast.expr | None:
 def _opens_for_write(call: ast.Call, *, binary: bool) -> bool:
     """True when *call* opens a local file with a literal write mode."""
     func = call.func
-    name = _dotted(func)
+    name = dotted_name(func)
     if name in _PATH_FIRST_OPENERS:
         mode = _mode_arg(call, 1)
     elif isinstance(func, ast.Attribute) and func.attr == "open":
@@ -484,7 +468,7 @@ def _sink_payload(call: ast.Call, scope: _Scope) -> tuple[ast.expr, str] | None:
         and scope.is_write_handle(func.value, binary=True)
     ):
         return call.args[0], "a file opened for binary write"
-    if func.attr == "dump" and _dotted(func.value) == "json":
+    if func.attr == "dump" and dotted_name(func.value) == "json":
         # Only a dump into a local file: ``json.dump(v, io.StringIO())`` or a
         # handle of unknown origin writes nothing to disk that we can see.
         obj = _call_arg(call, 0, "obj")

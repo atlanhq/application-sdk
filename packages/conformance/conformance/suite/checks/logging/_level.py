@@ -637,15 +637,22 @@ def _is_failure_result(
 ) -> bool:
     """True if *value* reports a failure to the caller.
 
-    Direct call/dict markers retain the original allowlist. A call to a unique
-    local helper is included only when its sole normal return is itself a
-    recognised failure result; names, annotations, and arbitrary call results
+    Direct call/dict markers retain the original allowlist. A conventional
+    ``to_failure_details()`` call is itself a typed failure payload, including
+    when a returned tuple carries it beside an ordinary value. A call to a
+    unique local helper is included only when its sole normal return is itself
+    a recognised failure result; names, annotations, and arbitrary call results
     are not evidence of failure. *helpers* maps each such helper's name to
     whether it is ``async``.
     """
     if isinstance(value, ast.Await):
         return _is_helper_call(value.value, helpers, awaited=True)
     if isinstance(value, ast.Call):
+        if (
+            isinstance(value.func, ast.Attribute)
+            and value.func.attr == "to_failure_details"
+        ):
+            return True
         if any(_is_failure_keyword(kw.arg, kw.value) for kw in value.keywords):
             return True
         return _is_helper_call(value, helpers, awaited=False)
@@ -656,6 +663,8 @@ def _is_failure_result(
             and _is_failure_keyword(key.value, item)
             for key, item in zip(value.keys, value.values)
         )
+    if isinstance(value, ast.Tuple):
+        return any(_is_failure_result(item, helpers) for item in value.elts)
     return False
 
 

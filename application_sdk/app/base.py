@@ -463,9 +463,13 @@ class _RunOnWorker:
     app_name: str
     """The App the run's tasks ran under, which names its scratch directory."""
 
-    keep_scratch_dir: bool = False
+    keep_local_files: bool = False
     """Whether some task of the run here ran with the run's cleanup off, so
-    its scratch directory stays, as ``cleanup_files`` would leave it."""
+    the run's local files on this worker stay when it is released: its
+    scratch directory, as ``cleanup_files`` would leave it, and the local
+    files of the ``FileReference`` objects it tracked. The run's pinned flag
+    decides, not this worker's ``APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR``:
+    a pool-queue worker is its own deployment with its own environment."""
 
 
 #: Every run a task of which started on this worker and that has not been
@@ -510,14 +514,15 @@ def _note_run_on_worker(run: tuple[str, str], app_name: str, *, cleanup: bool) -
         run: ``(workflow_id, run_id)`` of the run.
         app_name: The App the task runs under.
         cleanup: The run's end-of-run cleanup flag, as pinned on the run.
-            ``False`` keeps the run's scratch directory here.
+            ``False`` keeps the run's scratch directory and tracked local
+            files here.
     """
     with _app_state_lock:
         known = _runs_on_worker.get(run)
         if known is None:
-            _runs_on_worker[run] = _RunOnWorker(app_name, keep_scratch_dir=not cleanup)
+            _runs_on_worker[run] = _RunOnWorker(app_name, keep_local_files=not cleanup)
         elif not cleanup:
-            known.keep_scratch_dir = True
+            known.keep_local_files = True
 
 
 async def _drop_run_if_nothing_to_release(run: tuple[str, str]) -> bool:
@@ -546,7 +551,7 @@ async def _drop_run_if_nothing_to_release(run: tuple[str, str]) -> bool:
             return False
         path = (
             None
-            if known.keep_scratch_dir
+            if known.keep_local_files
             else _checked_run_scratch_dir(run, known.app_name)
         )
     if path is not None and await run_in_thread(os.path.lexists, path):
@@ -645,9 +650,8 @@ async def _release_run_state(
     """Release *run*'s state on this worker.
 
     Removes the run's app-state slot, deletes the local files of the
-    ``FileReference`` objects it tracked (when cleanup is enabled, as for
-    ``cleanup_files``) and the run's scratch directory on this worker (unless
-    the run's pinned cleanup was off), and closes every value that has
+    ``FileReference`` objects it tracked and the run's scratch directory on
+    this worker (unless the run's pinned cleanup was off), and closes every value that has
     ``aclose()`` or ``close()`` — a cached client, a connection pool. Called
     by the worker's run-state sweeper once Temporal reports the run closed,
     and for every remaining run at worker shutdown. Each failure is logged and
@@ -682,11 +686,23 @@ async def _release_run_state(
         return
     scratch_owner = (
         None
-        if keep_scratch_dir or held or known is None or known.keep_scratch_dir
+        if keep_scratch_dir or held or known is None or known.keep_local_files
         else known.app_name
     )
+    # A slot no task here recorded a run for (app state set outside a task's
+    # start) has no pinned flag to go by: this worker's env decides.
+    delete_tracked_files = (
+        env_bool("APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR", True)
+        if known is None
+        else not known.keep_local_files
+    )
     release = asyncio.create_task(
-        _release_slot(run, slot or {}, scratch_owner=scratch_owner),
+        _release_slot(
+            run,
+            slot or {},
+            scratch_owner=scratch_owner,
+            delete_tracked_files=delete_tracked_files,
+        ),
         name="app-state-release",
     )
     _releases_in_flight.add(release)
@@ -755,11 +771,16 @@ async def _remove_run_scratch_dir(run: tuple[str, str], app_name: object) -> Non
 
 
 async def _release_slot(
-    run: tuple[str, str], slot: dict[str, Any], *, scratch_owner: str | None
+    run: tuple[str, str],
+    slot: dict[str, Any],
+    *,
+    scratch_owner: str | None,
+    delete_tracked_files: bool,
 ) -> None:
     """Delete a removed slot's local files and close its values.
 
-    The local files are the ``FileReference`` paths the slot tracked and, when
+    The local files are the ``FileReference`` paths the slot tracked, when
+    *delete_tracked_files* (the run's pinned cleanup flag), and, when
     *scratch_owner* names the run's App, the run's scratch directory on this
     worker.
     """
@@ -767,9 +788,8 @@ async def _release_slot(
         TRACKED_FILE_REFS_KEY,
     )
 
-    cleanup_enabled = env_bool("APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR", True)
     tracked_refs = slot.get(TRACKED_FILE_REFS_KEY) or ()
-    if tracked_refs and cleanup_enabled:
+    if tracked_refs and delete_tracked_files:
         for ref in tracked_refs:
             local_path: str | None = getattr(ref, "local_path", None)
             if not local_path:
@@ -1643,6 +1663,13 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
             async with self.holding_progress("full table scan", timeout=7200):
                 rows = await self.run_in_thread(cursor.execute, sql)
 
+        Every keyword reaches ``func``, so this method takes no deadline of its
+        own. To stop waiting after a deadline, call the module-level
+        :func:`~application_sdk.execution.heartbeat.run_in_thread` with
+        ``offload_timeout=``: on expiry it fires the call's cancel handle, counts
+        the call stranded, and raises ``TimeoutError``. A deadline frees the
+        caller, not the thread, so ``func`` still needs a driver-level timeout.
+
         Args:
             func: Blocking function to run. Bind a
                 :class:`~application_sdk.execution.heartbeat.CancelHandle` to it
@@ -2486,6 +2513,7 @@ async def _run_preflight_gate(
         )
         from application_sdk.errors.categories import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
             Audience,
+            FailureCategory,
         )
         from application_sdk.errors.wire import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
             FailureDetails,
@@ -2504,7 +2532,6 @@ async def _run_preflight_gate(
             coerce_gate_mode,
             frame_death_details,
             gate_budget_seconds,
-            gate_decision,
             gate_heartbeat_timings,
             gate_outcome_level,
             gate_outcome_row,
@@ -2539,14 +2566,32 @@ async def _run_preflight_gate(
             WarmupState,
         )
         from application_sdk.preflight.policy import (  # noqa: PLC0415 — temporal workflow sandbox: import must be inside imports_passed_through()
+            Attempt,
             GateAction,
             GateActionKind,
+            GateVerdict,
+            Posture,
             VerdictKind,
+            gate_action,
         )
 
     entry = entrypoint or "<implicit>"
     mode = coerce_gate_mode(gate_mode)
+    warmup_posture = coerce_gate_mode(warmup_mode)
     budget, _ = gate_budget_seconds(budget_seconds)
+    # Every decision this frame makes about the run is gate_action(verdict,
+    # posture, attempt), the same call the gate activity makes: the frame only
+    # classifies what it saw into a GateVerdict, so a category follows one
+    # policy whichever frame sees it (FND-4102). The frame decides after the
+    # activity's retries are spent and the warmup phase has none, so its
+    # attempt is always the final one.
+    posture = Posture(gate_mode=mode, warmup_mode=warmup_posture)
+    final_attempt = Attempt(final=True)
+
+    def _decide(
+        kind: VerdictKind, category: FailureCategory | None = None
+    ) -> GateAction:
+        return gate_action(GateVerdict(kind, category), posture, final_attempt)
 
     def _emit_row(
         outcome: PreflightRowOutcome,
@@ -2621,7 +2666,7 @@ async def _run_preflight_gate(
         Re-raises the activity's deliberate block unchanged; otherwise
         classifies from the chain, fails open on the gate's own plumbing, and
         blocks or reports anything attributed to the source, as
-        ``gate_decision`` decides from the posture and the evidence's category.
+        :func:`gate_action` decides from the posture and the evidence's category.
         """
         # The activity emits the blocked outcome event before it raises; the
         # workflow re-raises the deliberate block unchanged.
@@ -2635,7 +2680,7 @@ async def _run_preflight_gate(
                 failure.classification,
                 _elapsed_ms(),
                 attempt=failure.attempt,
-                decision=gate_decision(VerdictKind.GATE_BROKEN, mode=mode),
+                decision=_decide(VerdictKind.GATE_BROKEN),
                 audience=Audience.APP_OWNER.value,
                 # The plumbing error's own details[0], read off the chain by
                 # classify_gate_failure when it can be parsed — _plumbing_error
@@ -2649,9 +2694,7 @@ async def _run_preflight_gate(
             )
             return
         evidence = failure.evidence or frame_death_details(e, app_name, budget)
-        decision = gate_decision(
-            VerdictKind.NOT_READY, mode=mode, category=evidence.category
-        )
+        decision = _decide(VerdictKind.NOT_READY, evidence.category)
         blocks = decision.action is GateActionKind.BLOCK
         _emit_row(
             PreflightRowOutcome.BLOCKED if blocks else PreflightRowOutcome.WOULD_BLOCK,
@@ -2677,7 +2720,6 @@ async def _run_preflight_gate(
         warmup_probe_timeout_seconds, ceiling
     )
     dispatched_at = workflow.now()
-    warmup_posture = coerce_gate_mode(warmup_mode)
     deadline = dispatched_at + timedelta(seconds=ceiling)
     transitions: list[WarmupTransition] = []
     warmup_s2c, warmup_sc2 = warmup_activity_timeouts(probe_timeout)
@@ -2715,9 +2757,7 @@ async def _run_preflight_gate(
         on the source like any handler raise, so category gating under the
         gate posture."""
         _set_health_line("")
-        decision = gate_decision(
-            VerdictKind.NOT_READY, mode=mode, category=error.category
-        )
+        decision = _decide(VerdictKind.NOT_READY, error.category)
         blocks = decision.action is GateActionKind.BLOCK
         _emit_row(
             PreflightRowOutcome.BLOCKED if blocks else PreflightRowOutcome.WOULD_BLOCK,
@@ -2853,7 +2893,7 @@ async def _run_preflight_gate(
             PreflightClassification.GATE_BROKEN,
             _elapsed_ms(),
             attempt=0,
-            decision=gate_decision(VerdictKind.GATE_BROKEN, mode=mode),
+            decision=_decide(VerdictKind.GATE_BROKEN),
             audience=Audience.APP_OWNER.value,
             exc_info=True,
             tier=CheckTier.WARMUP,
@@ -2879,12 +2919,10 @@ async def _run_preflight_gate(
     # decides here, never the category: both are SOURCE_UNAVAILABLE, which a
     # hard gate would block on, and waiting for compute is the warmup
     # posture's call (FND-3036, FND-3774).
-    decision = gate_decision(
+    decision = _decide(
         VerdictKind.WARMUP_UNAVAILABLE
         if seen.state is WarmupState.UNAVAILABLE
-        else VerdictKind.WARMUP_EXHAUSTED,
-        mode=mode,
-        warmup_mode=warmup_posture,
+        else VerdictKind.WARMUP_EXHAUSTED
     )
     blocks = decision.action is GateActionKind.BLOCK
     if seen.state is WarmupState.UNAVAILABLE:

@@ -106,7 +106,7 @@ Log a short summary of what the codemods changed and what FAILs remain.
 uv run python -m tools.migrate_v3.extract_context <target-path>
 ```
 
-The output lists: connector type and confidence, difficulty estimate, classes with their roles and method inventories, infrastructure usage patterns, and any warnings about complex entry points or dynamic dispatch. Include this summary at the start of your Phase 2b analysis.
+The output lists: connector type and confidence (plus every other connector type detected, e.g. a v2 app with both a metadata and a query workflow), difficulty estimate, classes with their roles and method inventories, infrastructure usage patterns, and any warnings about complex entry points or dynamic dispatch. Include this summary at the start of your Phase 2b analysis.
 
 ---
 

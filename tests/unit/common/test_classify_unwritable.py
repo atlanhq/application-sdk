@@ -227,10 +227,8 @@ class TestActivityBoundaryTranslatesIt:
         assert exc_info.value.type == "LocalVolumeUnwritableError"
 
     async def test_an_unrelated_eacces_stays_untranslated(self) -> None:
-        # The other half of the wiring: a non-provenanced OSError must reach the
-        # caller as itself. Note it is not even wrapped in ApplicationError —
-        # the boundary bare-`raise`s once the classifier declines, so this
-        # asserts the original exception object survives, type and all.
+        # The other half of the wiring: a non-provenanced OSError must not be
+        # typed as a volume fault. It keeps its own class as the wire type.
         from application_sdk.app.base import App
         from application_sdk.app.registry import TaskRegistry
         from application_sdk.app.task import task
@@ -239,6 +237,7 @@ class TestActivityBoundaryTranslatesIt:
             TaskContext,
             create_activity_from_task,
         )
+        from application_sdk.execution.errors import ApplicationError
 
         class _UnrelatedDenialApp(App):
             @task(timeout_seconds=60)
@@ -272,12 +271,16 @@ class TestActivityBoundaryTranslatesIt:
                 "application_sdk.infrastructure.context.get_infrastructure",
                 return_value=None,
             ),
-            pytest.raises(PermissionError) as exc_info,
+            pytest.raises(ApplicationError) as exc_info,
         ):
             await activity_fn(ctx, _WriteIn(x=""))
 
-        assert exc_info.value.errno == errno.EACCES
-        assert not isinstance(exc_info.value, LocalVolumeUnwritableError)
+        # Untranslated: the wire type is the OSError's own class, not the typed
+        # leaf. Since FND-6125 an untyped exception still crosses the boundary
+        # as an ApplicationError, so its text is redacted on the way out.
+        assert exc_info.value.type == "PermissionError"
+        assert exc_info.value.type != LocalVolumeUnwritableError.__name__
+        assert exc_info.value.details == ()
 
 
 class TestClassifyDiskFullOSError:
@@ -414,6 +417,12 @@ class TestActivityBoundaryTypesDiskFull:
     async def test_an_enospc_outside_the_roots_stays_untyped(self) -> None:
         exc = OSError(errno.ENOSPC, "No space left on device", "/mnt/other/x")
 
+        from application_sdk.execution.errors import ApplicationError
+
         raised = await _run_task_raising("_ForeignDiskFullApp", exc)
 
-        assert raised is exc
+        # Untyped: the wire type is the OSError's own class (FND-6125 wraps it
+        # only to redact its text).
+        assert isinstance(raised, ApplicationError)
+        assert raised.type == "OSError"
+        assert raised.details == ()

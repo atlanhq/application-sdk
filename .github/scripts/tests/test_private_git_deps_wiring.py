@@ -35,13 +35,25 @@ from typing import Any
 import pytest
 from _scoped_mint import (
     NOT_REQUIRED,
+    PREPARE_ID,
     assert_action_shape,
     assert_inline_scoped_mint,
+    assert_prepare_app_job_mint,
+    assert_prepared_mint,
     assert_scoped_mint,
     calls,
     load_action,
 )
-from _workflows import ACTIONS, WORKFLOWS, job, load_workflow, steps, triggers
+from _workflows import (
+    ACTIONS,
+    PREPARE_APP_JOB,
+    WORKFLOWS,
+    job,
+    load_workflow,
+    steps,
+    triggers,
+)
+from _workflows import load_action as load_composite
 
 Step = dict[str, Any]
 
@@ -64,6 +76,13 @@ E2E_UNGATED = {("e2e-tests-reusable.yaml", "e2e")}
 #: it cannot call an action that is not on main yet. Moves to the action in a
 #: follow-up once this one has merged.
 INLINE = {("conformance-reusable.yaml", "suite")}
+#: Mint through the prepare-app-job composite (FND-6176), so the token is its
+#: ``token`` output.
+PREPARED = {
+    ("unit-tests-reusable.yaml", "unit"),
+    ("integration-tests-reusable.yaml", "integration"),
+    ("unit-tests-reusable.yaml", "api-member"),
+}
 
 #: Composites that receive the token as ``git-auth-token``.
 COMPOSITES = [
@@ -75,6 +94,15 @@ COMPOSITES = [
 
 MINT_ID = "git-deps-token"
 TOKEN_REF = f"steps.{MINT_ID}.outputs.token"
+PREPARED_TOKEN_REF = f"steps.{PREPARE_ID}.outputs.token"
+
+
+def _token_ref(workflow_file: str, job_id: str) -> str:
+    if (workflow_file, job_id) in PREPARED:
+        return PREPARED_TOKEN_REF
+    return TOKEN_REF
+
+
 REPOS_ID = "git-deps-repos"
 REPOS_REF = f"steps.{REPOS_ID}.outputs.repositories"
 #: ``python3 <path>/git_auth.py run -- <cmd>``; the path may be quoted and hold
@@ -123,7 +151,9 @@ def test_no_job_level_token(workflow_file: str, job_id: str, flag: str) -> None:
     env = job(load_workflow(workflow_file), job_id).get("env") or {}
     assert "GIT_TOKEN" not in env
     leaked = [
-        k for k, v in env.items() if "ORG_PAT_GITHUB" in str(v) or TOKEN_REF in str(v)
+        k
+        for k, v in env.items()
+        if "ORG_PAT_GITHUB" in str(v) or _token_ref(workflow_file, job_id) in str(v)
     ]
     assert leaked == [], "job-level env reaches every step"
 
@@ -141,6 +171,8 @@ def test_token_is_minted_scoped_to_the_apps_private_repos(
         assert_inline_scoped_mint(
             job_steps, mint_id=MINT_ID, repos_id=REPOS_ID, cond=f"inputs.{flag}"
         )
+    elif (workflow_file, job_id) in PREPARED:
+        assert_prepared_mint(job_steps, flag=flag)
     elif (workflow_file, job_id) in E2E_UNGATED:
         assert_scoped_mint(
             job_steps, mint_id=MINT_ID, cond=None, require=f"${{{{ inputs.{flag} }}}}"
@@ -152,6 +184,10 @@ def test_token_is_minted_scoped_to_the_apps_private_repos(
 
 def test_the_action_fails_closed() -> None:
     assert_action_shape(load_action())
+
+
+def test_prepare_app_job_mints_through_the_action() -> None:
+    assert_prepare_app_job_mint(load_composite(PREPARE_APP_JOB))
 
 
 def _workflow_calls() -> list[tuple[tuple[str, str, str], Step]]:
@@ -167,7 +203,9 @@ def _workflow_calls() -> list[tuple[tuple[str, str, str], Step]]:
 def test_every_call_requires_the_token_or_says_why_not() -> None:
     """``require: "false"`` only where an empty token fails visibly later on."""
     found = _workflow_calls()
-    assert len(found) == 11
+    # Plus prepare-app-job's own call, which leaves `require` at its default
+    # (test_prepare_app_job_mints_through_the_action).
+    assert len(found) == 8
     opted_out = {site for site, step in found if _with(step).get("require") == "false"}
     assert opted_out == set(NOT_REQUIRED)
     for site, step in found:
@@ -240,17 +278,17 @@ def test_inline_guard_that_succeeds_is_caught() -> None:
 # ── Who reads the token ───────────────────────────────────────────────────────
 
 
-def _readers(steps: list[Step]) -> list[tuple[Step, str]]:
+def _readers(steps: list[Step], token_ref: str = TOKEN_REF) -> list[tuple[Step, str]]:
     """(step, where) for every place a step reads the minted token."""
     found: list[tuple[Step, str]] = []
     for step in steps:
         for key, value in (step.get("env") or {}).items():
-            if TOKEN_REF in str(value):
+            if token_ref in str(value):
                 found.append((step, f"env.{key}"))
         for key, value in (step.get("with") or {}).items():
-            if TOKEN_REF in str(value):
+            if token_ref in str(value):
                 found.append((step, f"with.{key}"))
-        if TOKEN_REF in step.get("run", ""):
+        if token_ref in step.get("run", ""):
             found.append((step, "run"))
     return found
 
@@ -259,7 +297,10 @@ def _readers(steps: list[Step]) -> list[tuple[Step, str]]:
 def test_token_reaches_only_git_auth(
     workflow_file: str, job_id: str, flag: str
 ) -> None:
-    readers = _readers(steps(job(load_workflow(workflow_file), job_id)))
+    readers = _readers(
+        steps(job(load_workflow(workflow_file), job_id)),
+        _token_ref(workflow_file, job_id),
+    )
     assert readers, "the minted token is never used"
     for step, where in readers:
         name = step.get("name") or step.get("uses")
@@ -283,7 +324,10 @@ def test_token_reaches_only_git_auth(
 def test_git_auth_steps_require_the_token_only_when_opted_in(
     workflow_file: str, job_id: str, flag: str
 ) -> None:
-    for step, where in _readers(steps(job(load_workflow(workflow_file), job_id))):
+    for step, where in _readers(
+        steps(job(load_workflow(workflow_file), job_id)),
+        _token_ref(workflow_file, job_id),
+    ):
         if where != "env.GIT_TOKEN":
             continue
         required = str(step["env"]["PRIVATE_GIT_DEPS"])
@@ -300,11 +344,14 @@ def test_git_auth_steps_require_the_token_only_when_opted_in(
 def test_composite_gets_the_token_only_when_opted_in(
     workflow_file: str, job_id: str, flag: str
 ) -> None:
-    for step, where in _readers(steps(job(load_workflow(workflow_file), job_id))):
+    for step, where in _readers(
+        steps(job(load_workflow(workflow_file), job_id)),
+        _token_ref(workflow_file, job_id),
+    ):
         if where == "with.git-auth-token":
             assert (
                 step["with"]["git-auth-token"]
-                == f"${{{{ inputs.{flag} && {TOKEN_REF} || '' }}}}"
+                == f"${{{{ inputs.{flag} && {_token_ref(workflow_file, job_id)} || '' }}}}"
             )
 
 
