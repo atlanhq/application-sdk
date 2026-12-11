@@ -4283,9 +4283,9 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     "        logger.debug(\"String-map input was not a JSON object; using an empty map.\")\n" +
     "        return {}\n\n"
   else ""
-  // An APITree's configmap default used to be the object `{}`, and the setup
-  // form's `.toString()` of it submitted an untouched field as the string
-  // "[object Object]". Workflows saved that way still carry it. For an apitree
+  // An APITree's configmap default is the object `{}` unless set, and the setup
+  // form's `.toString()` of it submits an untouched field as the string
+  // "[object Object]". Workflows saved that way keep it. For an apitree
   // field typed `FilterTree` (which rejects any non-JSON string) the toolkit
   // reads exactly that string as no selection. An untouched field held only the
   // default, so `{}` is what was meant. Other FilterTree fields keep rejecting it.

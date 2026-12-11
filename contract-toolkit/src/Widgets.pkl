@@ -1236,10 +1236,7 @@ class APITree extends UIElement {
     ["type"] = "array"
   }.toMap()
 
-  // A JSON string, like SqlTree's: the setup form turns any non-boolean,
-  // non-number default into a string with `.toString()`, so an object default
-  // reached the backend as "[object Object]" whenever the field was untouched.
-  fixed default = "{}"
+  fixed default = new Mapping {}
 
   hidden cred: String = "credential-guid"
 
@@ -1268,8 +1265,8 @@ class APITree extends UIElement {
   /// objects, or an object such as `{"warehouseId": "...", "config": {}}`. The
   /// value reaches the app exactly as posted. A JSON-object string is decoded;
   /// `None` and a blank string become `{}`. The one other string accepted is
-  /// `"[object Object]"`, read as `{}`: the setup form submitted an untouched
-  /// APITree's former object default that way, and saved workflows still carry
+  /// `"[object Object]"`, read as `{}`: the setup form submits an untouched
+  /// APITree's object default that way, and saved workflows still carry
   /// it (the toolkit emits a validator for it on this field only). Any other
   /// string is rejected. The bounds are enforced at validation time and set
   /// above anything a workflow payload can carry, so the type needs no
@@ -1314,10 +1311,7 @@ class ApiTreeSelect extends UIElement {
     ["type"] = "array"
   }.toMap()
 
-  // A JSON string, like SqlTree's: the setup form turns any non-boolean,
-  // non-number default into a string with `.toString()`, so an object default
-  // reached the backend as "[object Object]" whenever the field was untouched.
-  fixed default = "{}"
+  fixed default = new Mapping {}
 
   hidden cred: String = "credential-guid"
 

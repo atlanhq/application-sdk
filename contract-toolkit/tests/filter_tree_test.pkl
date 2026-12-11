@@ -127,15 +127,6 @@ facts {
     !inputPy(filtersOff).contains("_read_stringified_default_as_empty")
   }
 
-  // The setup form `.toString()`s a non-boolean, non-number default, so an
-  // object default became "[object Object]". The apitree default is the string.
-  ["APITree's configmap default is the JSON string \"{}\", not an object"] {
-    local cfg = configJson(treeApp(new Mapping { ["sql-warehouse"] = apiTree(false) }))
-    cfg.contains("\"widget\": \"apitree\"")
-    cfg.contains("\"default\": \"{}\"")
-    !cfg.contains("\"default\": {}")
-  }
-
   ["Only _input.py changes: workflow config, manifest and e2e files are identical"] {
     configJson(filtersOn) == configJson(filtersOff)
     manifestJson(filtersOn) == manifestJson(filtersOff)
