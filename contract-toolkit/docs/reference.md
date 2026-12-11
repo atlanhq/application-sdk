@@ -888,7 +888,7 @@ class LineagePublishStep {               // wraps LineagePublishNode
 | `credentialAuthDefault` | String? | null | Default auth type (defaults to first key). |
 | `credentialAuthRules` | Listing<ValidationRule>? | null | Validation rules for auth-type radio. |
 | `credentialAuthPlaceholder` | String? | null | Placeholder for auth-type radio. |
-| `credentialAuthHelp` | String? | null | Tooltip below auth-type radio. |
+| `credentialAuthHelp` | String? | null | Help text below the auth-type radio (`auth-type.ui.help`), on the plain radio and on the `credentialUrlGroup` one. Earlier versions rendered it only on the `credentialUrlGroup` radio, so a plain-radio contract that set it gains a `ui.help` key when regenerated; nothing else in the credential config or the submitted credential changes. |
 | `credentialAuthWidth` | Int? | null | Grid width for auth-type radio. |
 | `credentialAuthHiddenEnumListForCreating` | Listing<String>? | null | Auth-type enum values hidden during credential creation. |
 | `credentialNamePlaceholder` | String | `"Host Name"` | Placeholder for hidden credential `name` field. |
@@ -1718,6 +1718,7 @@ class CredentialConfig {
   authTitle: String = "Authentication"
   authDefault: String?                          // Defaults to the first authOptions key
   authRules: Listing<Dynamic>?; authPlaceholder: String?; authWidth: Int?
+  authHelp: String?                             // Radio ui.help; omitted when null
   authHiddenEnumListForCreating: Listing<String>?
   authHidden: Boolean?                          // Radio ui.hidden; null = hidden iff one authOption
   namePlaceholder: String?                      // Hidden `name` placeholder (default "Host Name"). Refused when !identityProperties

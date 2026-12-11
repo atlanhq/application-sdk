@@ -14,6 +14,8 @@ icon = "https://assets.atlan.com/assets/download.svg"
 connector = Connectors.S3
 // Named after the bundle so every entrypoint can share the credType.
 connectorConfigName = "atlan-connectors-credential-configs"
+// Help under the plain auth-type radio (`auth-type.ui.help`).
+credentialAuthHelp = "Authenticate with an Atlan API token."
 
 credentialAuthOptions {
   ["api"] = new AuthOption {
@@ -30,6 +32,7 @@ additionalCredentialConfigs {
   new CredentialConfig {
     name = "atlan-connectors-credential-configs-delivery"
     authTitle = "Output destination"
+    authHelp = "Where the export is delivered."
     authOptions {
       ["s3"] = new AuthOption {
         label = "S3"
