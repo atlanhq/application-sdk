@@ -478,6 +478,42 @@ credentialNamePlaceholder: String = "Host Name"
 /// Optional default for the hidden credential `connector` field.
 credentialConnectorDefault: String?
 
+/// Extra top-level keys for the primary credential config
+/// (`app/generated/<connectorConfigName>.json`). Default: none.
+///
+/// An escape hatch for keys the platform reads from the credential configmap
+/// but the toolkit does not model: for example `jdbcCredentialTemplate`,
+/// `sageTemplate`, `errorMappingTemplate` or `TestAuthV2`. Use it instead of a
+/// `contract/post-generate.sh` step that loads the generated JSON and adds keys.
+/// Load a template file with `read("templates/jdbc.j2").text`, and a JSON
+/// template with `new json.Parser { useMapping = true }.parse(read("x.json").text)`
+/// (`import "pkl:json"`), which keeps the file's key order.
+///
+/// Output: each key is written after `config`, in declaration order, with its
+/// value rendered as JSON. Nothing else in the file changes, and an empty
+/// mapping (the default) leaves the file byte-identical.
+///
+/// Caveats:
+/// - The toolkit's JSON renderer omits `null` values, including nested ones, so a
+///   template that relies on an explicit `null` loses it.
+/// - The SDK's `/workflows/v1/configmap/{name}` route serves only `config` and
+///   `defaultConnectorType`; these keys reach the platform only through the
+///   generated file itself, as the post-generate keys they replace did.
+/// - In a bundle, every entrypoint contract that emits the same credential
+///   config must declare the same keys: the hoisted copies must be identical.
+/// - Values must be JSON-representable (no `Duration`, `DataSize` or class
+///   instances). A key a later release renders from a typed property becomes
+///   refused, and the error names that property.
+///
+/// Refused at generation when a key is one the toolkit renders (`icon`,
+/// `helpdeskLink`, `logo`, `connector`, `defaultConnectorType`, `config`); the
+/// error names the typed property to set instead. Also refused when the primary
+/// config is not emitted (no `uiConfig`, `hasCredentialConfig = false`, or no
+/// `credentialAuthOptions`) and on a multi-entrypoint bundle root, since the
+/// keys would be dropped. For an additional credential config use
+/// `CredentialConfig.extraTopLevel`.
+credentialExtraTopLevel: Mapping<String, Any> = new Mapping {}
+
 /// Field name for the app's credential reference in the generated Input class.
 credentialFieldName: String? = if (hasCredentialConfig) "\(name.replaceAll("-", "_"))_credential" else null
 
@@ -512,6 +548,27 @@ additionalCredentialConfigs: Listing<CredentialConfig> = new Listing {}
 
 /// The workflow configmap name (e.g., "redshift").
 workflowConfigName: String = name
+
+/// Extra top-level keys for the workflow (setup) config
+/// (`app/generated/<workflowConfigName>.json`). Default: none.
+///
+/// An escape hatch for keys the platform reads from the workflow configmap but
+/// the toolkit does not model, such as legacy parallelism or semaphore keys
+/// (`"tables": "10"`). Use it instead of a `contract/post-generate.sh` step that
+/// loads the generated JSON and adds keys. Values may be any JSON value.
+///
+/// Output: each key is written after `config`, in declaration order. Nothing
+/// else in the file changes (the setup form under `config` is still rendered
+/// from `uiConfig`), and an empty mapping (the default) leaves the file
+/// byte-identical. The JSON renderer omits `null` values. The SDK's
+/// `/workflows/v1/configmap/{name}` route serves only `config`, so the keys
+/// reach the platform only through the generated file itself.
+///
+/// Refused at generation when a key is one the toolkit renders (`id`, `name`,
+/// `logo`, `config`); the error names the typed property to set instead. Also
+/// refused when no workflow config is emitted (`uiConfig` is null) and on a
+/// multi-entrypoint bundle root: declare it on each entrypoint's `contract`.
+workflowConfigExtraTopLevel: Mapping<String, Any> = new Mapping {}
 
 /// UI configuration for the workflow setup form.
 /// Required for single-entrypoint apps (when `entrypoints` is empty).
@@ -1128,6 +1185,15 @@ class CredentialConfig {
 
   /// Default for the hidden `connector` property. Requires `identityProperties`.
   connectorDefault: String?
+
+  /// Extra top-level keys, written after `config` in declaration order. Default:
+  /// none. The same escape hatch as the primary config's `credentialExtraTopLevel`,
+  /// with the same caveats (`null` values are omitted).
+  ///
+  /// Refused when a key is one the toolkit renders (`icon`, `helpdeskLink`,
+  /// `logo`, `connector`, `defaultConnectorType`, `config`), whether or not
+  /// `wrapper` is set; the error names the typed property to set instead.
+  extraTopLevel: Mapping<String, Any> = new Mapping {}
 }
 
 // ── JDBC URL credential types ─────────────────────────────────────────────────
@@ -3270,6 +3336,7 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
   authHiddenEnumListForCreating = credentialAuthHiddenEnumListForCreating
   namePlaceholder = credentialNamePlaceholder
   connectorDefault = credentialConnectorDefault
+  extraTopLevel = credentialExtraTopLevel
 }
 
 /// Render one credential configmap. `urlGroup` is the primary's JDBC Host↔URL
@@ -3377,6 +3444,11 @@ local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDB
         }
       }
     }
+  }
+  // Escape-hatch keys, after everything the toolkit renders. Owned keys are
+  // refused by `_extraTopLevelCheck`, so these never replace a rendered key.
+  for (k, v in c.extraTopLevel) {
+    [k] = v
   }
 }
 
@@ -4085,6 +4157,10 @@ local workflowConfigOutput: FileOutput = new FileOutput {
     ["name"] = displayName
     ["logo"] = logo
     ["config"] = connectorInjectedUiConfig
+    // Owned keys are refused by `_extraTopLevelCheck`.
+    for (k, v in workflowConfigExtraTopLevel) {
+      [k] = v
+    }
   }
   renderer = new JsonRenderer {}
 }
@@ -6060,10 +6136,69 @@ local _additionalCredentialConfigsCheck: Any =
       + "`connectorDefault` or `namePlaceholder`, which only the hidden identity properties carry. Remove them.")
   else null
 
+/// Top-level keys the credential renderer owns, mapped to the typed property
+/// that sets each on the primary config and on a `CredentialConfig`.
+local credentialOwnedTopLevelKeys: Map<String, Pair<String, String>> = Map(
+  "icon", Pair("icon", "icon"),
+  "helpdeskLink", Pair("helpdeskLink", "helpdeskLink"),
+  "logo", Pair("logo", "logo"),
+  "connector", Pair("connector", "connector"),
+  "defaultConnectorType", Pair("credentialConnectorType", "connectorType"),
+  "config", Pair("credentialAuthOptions / credentialCommonFields / credentialSharedExtraFields",
+    "authOptions / commonFields / sharedExtraFields")
+)
+
+/// Top-level keys the workflow config renderer owns, mapped to the typed
+/// property that sets each.
+local workflowConfigOwnedTopLevelKeys: Map<String, String> = Map(
+  "id", "workflowConfigName",
+  "name", "displayName",
+  "logo", "logo",
+  "config", "uiConfig"
+)
+
+/// Refuse an extra top-level key that would replace a rendered one, or a
+/// declaration that would be dropped. `local` so a contract cannot assign it
+/// away; forced in `output` because a bundle root never renders these files.
+local _extraTopLevelCheck: Any =
+  let (credOwned = credentialExtraTopLevel.keys.filter((k) -> credentialOwnedTopLevelKeys.containsKey(k)))
+  let (addOwned = additionalCredentialConfigs.toList().flatMap((c) ->
+    c.extraTopLevel.keys.filter((k) -> credentialOwnedTopLevelKeys.containsKey(k)).toList()
+      .map((k) -> "\(c.name): \"\(k)\" (set "
+        + (if (!c.wrapper && k != "config") "`wrapper = true` and " else "")
+        + "`\(credentialOwnedTopLevelKeys[k].second)`)")))
+  let (wfOwned = workflowConfigExtraTopLevel.keys.filter((k) -> workflowConfigOwnedTopLevelKeys.containsKey(k)))
+  if (!credOwned.isEmpty)
+    throw("credentialExtraTopLevel sets \(credOwned.toList().map((k) -> "\"\(k)\"").join(", ")), which the toolkit "
+      + "renders itself. Set the typed property instead: "
+      + credOwned.toList().map((k) -> "\"\(k)\" -> `\(credentialOwnedTopLevelKeys[k].first)`").join(", ")
+      + ". credentialExtraTopLevel is only for keys the toolkit does not render.")
+  else if (!addOwned.isEmpty)
+    throw("additionalCredentialConfigs extraTopLevel sets key(s) the toolkit renders itself: \(addOwned.join(", ")). "
+      + "Set the typed CredentialConfig property instead; extraTopLevel is only for keys the toolkit does not render.")
+  else if (!wfOwned.isEmpty)
+    throw("workflowConfigExtraTopLevel sets \(wfOwned.toList().map((k) -> "\"\(k)\"").join(", ")), which the toolkit "
+      + "renders itself. Set the typed property instead: "
+      + wfOwned.toList().map((k) -> "\"\(k)\" -> `\(workflowConfigOwnedTopLevelKeys[k])`").join(", ")
+      + ". workflowConfigExtraTopLevel is only for keys the toolkit does not render.")
+  else if (!entrypoints.isEmpty && (!credentialExtraTopLevel.isEmpty || !workflowConfigExtraTopLevel.isEmpty))
+    throw("credentialExtraTopLevel / workflowConfigExtraTopLevel are declared on a multi-entrypoint bundle root, "
+      + "which renders no credential or workflow config of its own, so the keys would be dropped. Declare them "
+      + "on the `contract` of the entrypoint that emits the config.")
+  else if (!credentialExtraTopLevel.isEmpty && !primaryConfigmapWritten)
+    throw("credentialExtraTopLevel is set, but this contract emits no primary credential config (it needs a "
+      + "uiConfig, hasCredentialConfig = true and credentialAuthOptions), so the keys would be dropped. "
+      + "For an additional credential config use CredentialConfig.extraTopLevel.")
+  else if (!workflowConfigExtraTopLevel.isEmpty && uiConfig == null)
+    throw("workflowConfigExtraTopLevel is set, but this contract has no uiConfig, so it emits no workflow "
+      + "config and the keys would be dropped. Declare a uiConfig, or remove the keys.")
+  else null
+
 hidden _credentialConflictCheck: Any =
   if (!credentialConflictNames.isEmpty)
     throw("App.pkl found credential config filename(s) generated with different content: \(credentialConflictNames.join(", ")). "
-      + "Use unique connectorConfigName values for different credentials, or share one identical config definition.")
+      + "Use unique connectorConfigName values for different credentials, or share one identical config definition "
+      + "(including identical credentialExtraTopLevel keys, assigned from one shared module in each contract).")
   else null
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -6075,6 +6210,7 @@ output =
   let (_connectorCheck = connectorInvariant)
   let (_credCheck = _credentialConflictCheck)
   let (_addCredCheck = _additionalCredentialConfigsCheck)
+  let (_extraTopLevelKeysCheck = _extraTopLevelCheck)
   // Forced here because nothing that renders atlan.yaml reads it, so it would
   // otherwise never be evaluated.
   let (_sysAppCheck = _systemAppCheck)
