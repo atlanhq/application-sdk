@@ -12,8 +12,6 @@
 @ModuleInfo { minPklVersion = "0.33.0" }
 module com.atlan.app.contract.Widgets
 
-import "pkl:json"
-
 /// Visual style variants supported by the workflows v2 InfoBanner component.
 typealias InfoBannerType = "info"|"warning"|"error"|"prerequisites"|"side-note"
 
@@ -39,11 +37,6 @@ const local function jsonStringArray(values: List<String>): String =
 /// properties are dropped, as the JSON renderer drops them.
 const local function uiWithTrailing(w: Widget, extra: Map<String, Any>): Mapping<String, Any> =
   (w.toMap().filter((_, v) -> v != null) + extra).toMapping()
-
-/// Whether `s` is the text of a JSON object, such as `"{}"`.
-const local function isJsonObjectText(s: String): Boolean =
-  let (trimmed = s.trim())
-    trimmed.startsWith("{") && new json.Parser {}.parse(trimmed) is Dynamic
 
 /// External link shown inside widgets such as `InfoBanner`.
 class WidgetLink {
@@ -687,23 +680,12 @@ class ConnectionCreator extends UIElement {
   /// in which case the key is omitted and behaviour is unchanged.
   hidden connectorType: String?
 
-  /// The connection widget's `ui.mode`, emitted verbatim after `ui.connector`.
-  ///
-  /// Unset (the default) emits no key, so the widget renders exactly as
-  /// before. Set it to reproduce a legacy workflow configmap that carries a
-  /// connection mode, such as `mode = "multiple"`. The value is passed through
-  /// unchecked: the toolkit does not interpret it. Only `ui` changes; the
-  /// manifest arg, `_input.py` (`ConnectionRef | None`) and the e2e codegen do
-  /// not.
-  hidden mode: String?
-
-  fixed ui = let (base = (super.ui as Widget) {
+  fixed ui {
     widget = "connection"
     placeholder = placeholderText
     connectionOptions = showConnectionOptions
     connector = connectorType
-  })
-    if (mode == null) base else uiWithTrailing(base, Map("mode", mode))
+  }
 }
 
 /// Widget that allows you to select an existing connection from a drop-down list.
@@ -1260,20 +1242,21 @@ class APITree extends UIElement {
     ["type"] = "array"
   }.toMap()
 
-  /// The property's `default`: an empty object (`{}`) unless set.
+  /// The property's `default`: the string `"{}"`, an empty JSON object.
   ///
-  /// Set it to a string holding a JSON object, such as `default = "{}"`, to
-  /// emit `"default": "{}"` instead of `"default": {}`. Use the string form for
-  /// a filter whose manifest arg is a string template such as
-  /// `"{{include-filter}}"`: when the user leaves the tree empty, the platform
-  /// substitutes the object default into that template as `[object Object]`,
-  /// while the string default substitutes cleanly as `{}`. A string that is
-  /// not a JSON object is refused at generation.
+  /// The frontend seeds an empty form value from `default` with
+  /// `default.toString()` for every type but boolean and number, so an object
+  /// default (`{}`) became the string `"[object Object]"`. The widget cannot
+  /// parse that, and the config-tab save path keeps it, so a workflow saved
+  /// with an untouched tree could store `"[object Object]"` as the filter. The
+  /// string `"{}"` parses cleanly, and it is what the widget's own prop default
+  /// is. `DsnTreeMap` already renders it.
   ///
   /// Only the workflow config's `default` changes. `_input.py` is unchanged:
-  /// the field still defaults to an empty dict, and its JSON-string coercion
-  /// already accepts `"{}"`.
-  default: Mapping<String, Any>|String(isJsonObjectText(this)) = new Mapping {}
+  /// the field still defaults to an empty dict (or `TreeSelection`), and its
+  /// JSON-string coercion accepts `"{}"`. A stored workflow keeps its saved
+  /// value, because the frontend applies `default` only to an empty field.
+  fixed default = "{}"
 
   hidden cred: String = "credential-guid"
 
@@ -1363,7 +1346,21 @@ class ApiTreeSelect extends UIElement {
     ["type"] = "array"
   }.toMap()
 
-  fixed default = new Mapping {}
+  /// The property's `default`: the string `"{}"`, an empty JSON object.
+  ///
+  /// The frontend seeds an empty form value from `default` with
+  /// `default.toString()` for every type but boolean and number, so an object
+  /// default (`{}`) became the string `"[object Object]"`. The widget cannot
+  /// parse that, and the config-tab save path keeps it, so a workflow saved
+  /// with an untouched tree could store `"[object Object]"` as the filter. The
+  /// string `"{}"` parses cleanly, and it is what the widget's own prop default
+  /// is. `APITree` and `DsnTreeMap` render the same.
+  ///
+  /// Only the workflow config's `default` changes. `_input.py` is unchanged:
+  /// the field still defaults to an empty dict (or `TreeSelection`), and its
+  /// JSON-string coercion accepts `"{}"`. A stored workflow keeps its saved
+  /// value, because the frontend applies `default` only to an empty field.
+  fixed default = "{}"
 
   hidden cred: String = "credential-guid"
 

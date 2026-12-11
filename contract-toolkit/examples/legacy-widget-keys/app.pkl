@@ -1,13 +1,13 @@
-/// Legacy widget keys example — three widget properties that reproduce keys
-/// some legacy workflow configmaps carry, each unset by default:
+/// Legacy widget keys example — a credential selected in a property other than
+/// `credential-guid`:
 ///
-///   - `ConnectionCreator.mode`: `ui.mode`, verbatim, after `ui.connector`.
 ///   - `SageV2.cred`: `ui.credential`, the form property Heracles reads the
-///     credential GUID from while the workflow is being created.
-///   - `APITree.default = "{}"`: a string default instead of the object `{}`,
-///     for a filter whose manifest arg is a string template.
+///     credential GUID from while the workflow is being created. Unset by
+///     default.
+///   - `APITree.cred` names the same property for the trees, and every
+///     `APITree` renders the string default `"{}"`.
 ///
-/// `_input.py`, the manifest and the e2e codegen are the same as without them.
+/// `_input.py`, the manifest and the e2e codegen are the same as without `cred`.
 amends "../../src/App.pkl"
 
 import "../../src/Connectors.pkl"
@@ -41,27 +41,24 @@ uiConfig {
       inputs {
         ["connection"] = new ConnectionCreator {
           placeholderText = "Connection Name"
-          mode = "multiple"
         }
       }
     }
     ["Metadata"] {
       inputs {
         // `treeSelection` keeps `_input.py` payload-safe; the filters' JSON-string
-        // coercion accepts the "{}" default.
+        // coercion accepts the "{}" default every APITree renders.
         ["include-filter"] = new APITree {
           title = "Include Projects"
           cred = "api-credential-guid"
           credentialType = "atlan-connectors-legacy-widget-keys"
           treeSelection = true
-          default = "{}"
         }
         ["exclude-filter"] = new APITree {
           title = "Exclude Projects"
           cred = "api-credential-guid"
           credentialType = "atlan-connectors-legacy-widget-keys"
           treeSelection = true
-          default = "{}"
         }
         ["preflight-check"] = new SageV2 {
           title = ""

@@ -63,8 +63,8 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `minimal`: smallest possible contract; uses all defaults. Start here.
 - `tree-filters`: include/exclude filter tree pickers with `treeSelection = true`;
   the input class extends `TreeSelectionExtractionInput`.
-- `legacy-widget-keys`: `ConnectionCreator.mode`, `SageV2.cred` and a string
-  `APITree.default` — legacy workflow-configmap widget keys.
+- `legacy-widget-keys`: `SageV2.cred` (`ui.credential`) with trees whose
+  `cred` names the same property; every `APITree` renders `"default": "{}"`.
 - `list-or-map`: filters typed with `listOrMap = true` — a bounded list-or-map
   `_input.py` field (payload-safe, no opt-out) and its `_coerce_list_or_map` validator.
 - `date-default`: `DateInput.default` — a top-level `default` next to `ui`; the

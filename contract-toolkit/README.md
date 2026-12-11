@@ -101,7 +101,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 
 - [`examples/minimal/`](examples/minimal/) — smallest possible contract; uses all defaults. Start here.
 - [`examples/tree-filters/`](examples/tree-filters/) — extraction app whose include/exclude filters are tree pickers with `treeSelection = true`; `AppInputContract` extends `TreeSelectionExtractionInput`.
-- [`examples/legacy-widget-keys/`](examples/legacy-widget-keys/) — legacy workflow-configmap widget keys: `ConnectionCreator.mode`, `SageV2.cred` (`ui.credential`) and a string `APITree.default`.
+- [`examples/legacy-widget-keys/`](examples/legacy-widget-keys/) — `SageV2.cred` (`ui.credential`) for a credential selected in a property other than `credential-guid`, with `APITree`s that render the string default `"{}"`.
 - [`examples/list-or-map/`](examples/list-or-map/) — filters typed with `listOrMap = true` (an apitree `ConditionalInput` and an `APITree`): a bounded list of IDs or a bounded map keyed by them, payload-safe with no opt-out.
 - [`examples/date-default/`](examples/date-default/) — `DateInput.default`: a top-level `default` next to `ui` on a date property (legacy configmap shape), set to 0, set non-zero, and unset; the `_input.py` and e2e defaults follow it.
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
@@ -692,14 +692,14 @@ widget's `ui` block; the default leaves generated output unchanged. Keep it in
 step with the handler. See
 [docs/reference.md](docs/reference.md#sagev2-warmup).
 
-Three optional properties reproduce legacy workflow-configmap keys, each
-unset by default (output unchanged): `SageV2.cred` renders `ui.credential`,
+`SageV2.cred` (unset by default, output unchanged) renders `ui.credential`,
 the form property Heracles reads the credential GUID from during first-time
-setup; `ConnectionCreator.mode` renders `ui.mode` after `ui.connector`; and
-`APITree.default = "{}"` renders a string default instead of the object `{}`,
-for a filter whose manifest arg is a string template. `_input.py` and the
+setup. Every `APITree` and `ApiTreeSelect` renders the string default `"{}"`
+instead of the object `{}`: the frontend seeds an empty value with
+`default.toString()`, which turned the object into `"[object Object]"`. This
+changes one line in every workflow config that has a tree; `_input.py` and the
 manifest do not change. See
-[docs/reference.md](docs/reference.md#legacy-widget-keys-connectioncreatormode-sagev2cred-apitree-string-default)
+[docs/reference.md](docs/reference.md#sagev2cred-and-the-apitree-default)
 and [`examples/legacy-widget-keys/`](examples/legacy-widget-keys/).
 
 `ConditionalInput` with `baseWidgetType = "apitree"` takes the apitree props

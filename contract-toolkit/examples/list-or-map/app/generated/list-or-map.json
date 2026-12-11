@@ -46,7 +46,7 @@
         "additionalProperties": {
           "type": "array"
         },
-        "default": {}
+        "default": "{}"
       }
     },
     "steps": [

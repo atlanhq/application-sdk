@@ -27,8 +27,7 @@
           "help": "",
           "placeholder": "Connection Name",
           "grid": 8,
-          "connector": "postgres",
-          "mode": "multiple"
+          "connector": "postgres"
         }
       },
       "include-filter": {
