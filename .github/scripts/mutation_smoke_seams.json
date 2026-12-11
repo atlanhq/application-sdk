@@ -372,10 +372,10 @@
       "old": "    event = _enrich_event_metadata(event)\n",
       "new": "    event = _enrich_event_metadata(event)\n    _send_lifecycle_event_to_segment(event)\n",
       "tests": [
-        "tests/unit/execution/_temporal/interceptors/test_events.py"
+        "tests/unit/execution/_temporal/interceptors/test_events_segment.py"
       ],
       "killed_by": [
-        "tests/unit/execution/_temporal/interceptors/test_events.py::TestSegmentCountsOnlyPublishedEvents::test_three_failed_attempts_send_nothing_to_segment"
+        "tests/unit/execution/_temporal/interceptors/test_events_segment.py::TestSegmentCountsOnlyPublishedEvents::test_three_failed_attempts_send_nothing_to_segment"
       ],
       "why": "FND-6153: a lifecycle Segment count is sent only after the event is published, so a retried or failed publish is not counted"
     },
@@ -385,10 +385,10 @@
       "old": "if str(key) in _RESERVED_SEGMENT_LABELS:",
       "new": "if False:",
       "tests": [
-        "tests/unit/execution/_temporal/interceptors/test_events.py"
+        "tests/unit/execution/_temporal/interceptors/test_events_segment.py"
       ],
       "killed_by": [
-        "tests/unit/execution/_temporal/interceptors/test_events.py::TestSegmentCountsOnlyPublishedEvents::test_data_keys_cannot_override_reserved_labels"
+        "tests/unit/execution/_temporal/interceptors/test_events_segment.py::TestSegmentCountsOnlyPublishedEvents::test_data_keys_cannot_override_reserved_labels"
       ],
       "why": "FND-6153: an event.data key must not override the tenant, workflow or event_id label a Segment count is attributed to"
     },
