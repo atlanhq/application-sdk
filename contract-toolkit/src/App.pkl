@@ -689,7 +689,8 @@ local _inputsCheck: Any =
 /// A `DAGNode` (or a typed subclass) starts a child workflow through
 /// `execute_workflow`. An `AEActivityNode` (`FetchEntitiesNode`, `MergeNode`,
 /// or the generic `ActivityNode`) calls an Automation Engine activity directly
-/// with that activity's own inputs.
+/// with that activity's own inputs. A `DAGNode` that runs another workflow of
+/// this app with the same form spreads `extractFormArgs` into its `args`.
 extraNodes: Mapping<String, DAGNode|AEActivityNode> = new Mapping {}
 
 /// Background-job schedules (DISTR-815). When non-empty, the toolkit renders a
@@ -3964,10 +3965,97 @@ local workflowTypeResolved: String =
     .replaceAll(Regex("([a-z0-9])([A-Z])"), "$1-$2")
     .toLowerCase()
 
+/// The extract node's form args: the `inputs.args` the built-in `extract` node
+/// renders from the form, in the same order. Read-only.
+///
+/// Use it when a `DAGNode` in `extraNodes` runs another workflow of this app
+/// with the same setup form, for example a second root that reads a different
+/// part of the source in parallel with `extract`:
+///
+/// ```pkl
+/// extraNodes {
+///   ["history-extract"] = new DAGNode {
+///     displayName = "Extract Query History"
+///     workflowType = "my-app:history"
+///     appName = name
+///     taskQueue = "\(module.taskQueuePrefix)-{deployment_name}"
+///     args { ...module.extractFormArgs }
+///   }
+/// }
+/// ```
+///
+/// Inside a `new DAGNode { }` body, qualify it as `module.extractFormArgs`:
+/// an unqualified name there resolves against the node first.
+///
+/// The node's args then follow the form as it changes, which a `DAGNode`
+/// listing every `{{placeholder}}` by hand cannot promise.
+///
+/// What it holds: `app_name` (the contract `name`, the log identity),
+/// `credential`, the SDR routing pair (`agent_json`, `extraction_method`) unless
+/// the form models them itself, the `manifestTopLevelArgs`, and every uiConfig
+/// property with `includeInManifest`. It does not hold a streaming entrypoint's
+/// `batch` / `batch_key`, which only the extract node reads.
+///
+/// What does not change: the `extract` node renders exactly as before. A
+/// `DAGNode` that spreads these args still renders its own `app_name`,
+/// `task_queue`, `depends_on` and `error_handling`; set `appName` and
+/// `taskQueue` (both default to Automation Engine's) when the workflow runs on
+/// this app's worker, as above.
+///
+/// Caveat: the routing pair is copied as is. Heracles stamps an SDR agent's
+/// task queue only on the node named `extract`, so whether another node that
+/// carries the pair runs on the agent depends on the app's own routing. Drop
+/// the pair (filter the mapping) for a step that needs nothing from the
+/// customer's network.
+hidden fixed extractFormArgs: Mapping<String, Any> =
+  let (topLevelFormFields = manifestTopLevelArgs.toMap().values.toList())
+  let (_isStreaming = events.toList().any((e) -> e.triggerConfig.streaming.enabled))
+  new Mapping {
+    // CNCT-93: extract-node app_name is the contract identity (`name`, the
+    // same value baked at the node's `app_name` and into ATLAN_APPLICATION_NAME),
+    // and it is authoritative — a tenant-typed form value must not replace it
+    // or failure logs stop being attributable (HYP-1678). `app_name` is
+    // therefore a reserved uiConfig name: the loops below skip it to avoid a
+    // duplicate-key crash, and `reservedUiFieldInvariant` fails generation up
+    // front so the skip can never silently drop a live form field.
+    ["app_name"] = name
+    ["credential"] = "{{credential}}"
+    // SDR / agent-mode credential slot. Emitted whenever the app does not
+    // model `agent-json` — the gap that silently broke MSSQL's SDR rollout
+    // (atlan-mssql-app#177). When the app DOES model `agent-json`, the loop
+    // below emits it (AgentSelector constrains includeInManifest to true, so the
+    // loop always fires); this guard skips to avoid a duplicate key.
+    when (uiConfig == null || !uiConfig!!.properties.containsKey("agent-json")) {
+      ["agent_json"] = "{{agent-json}}"
+    }
+    // The other half of the SDR routing pair. Heracles/AE derives the agent
+    // task queue AND fills the credential-routing spec from `agent_json` +
+    // `extraction_method` together at dispatch, so emitting only the first
+    // leaves an SDR-declaring app half-wired — the same shape as the
+    // agent-json gap above, and what P029 reports. Emitted only when the app
+    // does not model `extraction-method` itself; when it does, the loop below
+    // emits it and this guard avoids a duplicate key.
+    when (uiConfig == null || !uiConfig!!.properties.containsKey("extraction-method")) {
+      ["extraction_method"] = "{{extraction-method}}"
+    }
+    // The `_isStreaming` skip below never drops a live form field: a uiConfig
+    // property named `batch` / `batch_key` on a streaming contract is refused
+    // by `streamingReservedUiFieldInvariant` (forced from `output`) first.
+    for (argName, formField in manifestTopLevelArgs) {
+      when (argName != "app_name" && !(_isStreaming && streamingReservedArgNames.contains(argName)) && uiConfig != null && uiConfig!!.properties.containsKey(formField) && uiConfig!!.properties[formField].includeInManifest) {
+        [argName] = "{{" + formField + "}}"
+      }
+    }
+    for (paramKey, param in (uiConfig?.properties ?? Map())) {
+      when (toPyName(paramKey) != "app_name" && !(_isStreaming && streamingReservedArgNames.contains(toPyName(paramKey))) && param.includeInManifest && !topLevelFormFields.contains(paramKey)) {
+        [toPyName(paramKey)] = "{{" + paramKey + "}}"
+      }
+    }
+  }
+
 local function generateExtractNode(): Mapping<String, Any> =
   let (step = pipeline.extract!!)
   let (_extractEhCheck = validateWorkflowNodeErrorHandling(step.errorHandling, "pipeline.extract.errorHandling"))
-  let (topLevelFormFields = manifestTopLevelArgs.toMap().values.toList())
   let (_streamingEpCheck = _streamingEntrypointCheck)
   let (_isStreaming = events.toList().any((e) -> e.triggerConfig.streaming.enabled))
   new Mapping {
@@ -4002,46 +4090,7 @@ local function generateExtractNode(): Mapping<String, Any> =
           ["batch"] = "$.event.batch"
           ["batch_key"] = "$.event.batch_key"
         }
-        // CNCT-93: extract-node app_name is the contract identity (`name`, the
-        // same value baked at `app_name` above and into ATLAN_APPLICATION_NAME),
-        // and it is authoritative — a tenant-typed form value must not replace it
-        // or failure logs stop being attributable (HYP-1678). `app_name` is
-        // therefore a reserved uiConfig name: the loops below skip it to avoid a
-        // duplicate-key crash, and `reservedUiFieldInvariant` fails generation up
-        // front so the skip can never silently drop a live form field.
-        ["app_name"] = name
-        ["credential"] = "{{credential}}"
-        // SDR / agent-mode credential slot. Emitted whenever the app does not
-        // model `agent-json` — the gap that silently broke MSSQL's SDR rollout
-        // (atlan-mssql-app#177). When the app DOES model `agent-json`, the loop
-        // below emits it (AgentSelector constrains includeInManifest to true, so the
-        // loop always fires); this guard skips to avoid a duplicate key.
-        when (uiConfig == null || !uiConfig!!.properties.containsKey("agent-json")) {
-          ["agent_json"] = "{{agent-json}}"
-        }
-        // The other half of the SDR routing pair. Heracles/AE derives the agent
-        // task queue AND fills the credential-routing spec from `agent_json` +
-        // `extraction_method` together at dispatch, so emitting only the first
-        // leaves an SDR-declaring app half-wired — the same shape as the
-        // agent-json gap above, and what P029 reports. Emitted only when the app
-        // does not model `extraction-method` itself; when it does, the loop below
-        // emits it and this guard avoids a duplicate key.
-        when (uiConfig == null || !uiConfig!!.properties.containsKey("extraction-method")) {
-          ["extraction_method"] = "{{extraction-method}}"
-        }
-        // The `_isStreaming` skip below never drops a live form field: a uiConfig
-        // property named `batch` / `batch_key` on a streaming contract is refused
-        // by `streamingReservedUiFieldInvariant` (forced from `output`) first.
-        for (argName, formField in manifestTopLevelArgs) {
-          when (argName != "app_name" && !(_isStreaming && streamingReservedArgNames.contains(argName)) && uiConfig != null && uiConfig!!.properties.containsKey(formField) && uiConfig!!.properties[formField].includeInManifest) {
-            [argName] = "{{" + formField + "}}"
-          }
-        }
-        for (paramKey, param in (uiConfig?.properties ?? Map())) {
-          when (toPyName(paramKey) != "app_name" && !(_isStreaming && streamingReservedArgNames.contains(toPyName(paramKey))) && param.includeInManifest && !topLevelFormFields.contains(paramKey)) {
-            [toPyName(paramKey)] = "{{" + paramKey + "}}"
-          }
-        }
+        ...extractFormArgs
       }
     }
     when (step.errorHandling != null) {

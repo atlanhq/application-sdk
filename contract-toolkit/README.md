@@ -116,6 +116,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/connection-tree/`](examples/connection-tree/) — `ConnectionTreeSelector` widget: connections picked from a tree grouped by connector, with and without its optional settings.
 - [`examples/publish-controls/`](examples/publish-controls/) — publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
+- [`examples/extract-form-args/`](examples/extract-form-args/) — a `DAGNode` that runs a second workflow of the app with the extract node's form args (`extractFormArgs`), next to a narrow hand-off `DAGNode`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
 - [`examples/agent-e2e/`](examples/agent-e2e/) — agent/SDR e2e codegen: `_e2e_credential.py` emits both `<Name>CredentialBody` (direct) and `<Name>AgentCredentialBody` (lightweight), plus an `extraction-method` ConditionalInput whose `overrideEnum` widens the substitutions `Literal` to `["direct", "agent"]`.
 - [`examples/scheduled/`](examples/scheduled/) — cron background job via `schedules`; renders `triggers.schedules` into `manifest.json` (multiple schedules, non-UTC timezone, a `PAUSED` one). See [Schedules](docs/reference.md#schedules-background-jobs).
@@ -408,6 +409,8 @@ To replace the generated node, define `extraNodes["notifications"]`.
 | `extraNodes { ["lineage-publish"] = new LineagePublishNode { ... } }` | `pipeline.publish.lineagePublish = new LineagePublishStep { ... }` |
 
 `extraNodes` is still available as an escape hatch for nodes that fall outside the canonical pipeline (e.g. custom fan-in steps).
+
+**Reusing the extract node's form args.** `extractFormArgs` is the read-only mapping of form args the built-in `extract` node renders (`app_name`, `credential`, the SDR routing pair, `manifestTopLevelArgs` and every `includeInManifest` form field). A `DAGNode` that runs another workflow of this app with the same form spreads it into its `args` (`args { ...module.extractFormArgs }`), so its args follow the form instead of listing every `{{placeholder}}` by hand. Set the node's `appName` and `taskQueue` when it runs on the app's own worker. Nothing else in the DAG changes. See [extractFormArgs](docs/reference.md#extractformargs) and [`examples/extract-form-args/`](examples/extract-form-args/).
 
 **AE activity nodes.** A `DAGNode` always starts a child workflow (`execute_workflow`). To call an Automation Engine activity directly, put a `FetchEntitiesNode`, a `MergeNode`, or the generic `ActivityNode` in `extraNodes`. These render `node_type: "activity"` with the activity's own `inputs`, and allow `errorHandling.heartbeatTimeoutSeconds`. Their `errorHandling` defaults to `null`, so AE's per-activity timeouts apply. See [AE Activity Nodes](docs/reference.md#ae-activity-nodes-fetchentitiesnode-mergenode-activitynode) and [`examples/ae-activities/`](examples/ae-activities/).
 

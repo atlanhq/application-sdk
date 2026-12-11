@@ -799,7 +799,7 @@ The typed `pipeline` block replaces per-flag properties. Each step is nullable t
 | `pipeline.publish` | PublishStep? | `new PublishStep {}` | Publish node (default-on). `errorHandling` defaults to 3-day (259200s) `startToCloseTimeoutSeconds`. Set null for utility apps. |
 
 `publish` and `lineage-publish` both default to a **3-day (259200s)** `startToCloseTimeoutSeconds` — both write to Atlas and can be heavy on large tenants. Every other node — `extract`, `qi`, `popularity`, `lineage-app`, `extraNodes`, and the `notifications` node — inherits a **1-day (86400s)** default from `DAGNode`. AE's own default for workflow nodes is 2h, which is too tight for non-trivial work. Override `errorHandling` on any node for a different value (up to the 10-day cap), or set it to `null` to fall back to AE's default.
-| `extraNodes` | Mapping<String, DAGNode> | `{}` | Custom nodes outside the typed pipeline. `"publish"` key replaces auto-generated publish. |
+| `extraNodes` | Mapping<String, DAGNode> | `{}` | Custom nodes outside the typed pipeline. `"publish"` key replaces auto-generated publish. A `DAGNode` can reuse the extract node's form args through [extractFormArgs](#extractformargs). |
 
 **Pipeline step classes:**
 
@@ -3362,6 +3362,54 @@ Use `upstream`, `assetPublishNode`, and `extractNode` only when your DAG uses
 non-standard node ids. Use `waitForAssetPublish = false` when the Lineage app
 node already depends on asset publish. Use `dependsOn = new Listing { ... }`
 when replacing the default fan-in entirely.
+
+### extractFormArgs
+
+`extractFormArgs: Mapping<String, Any>` (read-only). The form args the built-in
+`extract` node renders into `inputs.args`, in the same order.
+
+Use it when a `DAGNode` in `extraNodes` runs another workflow of this app with
+the same setup form, for example a second root that reads a different part of
+the source in parallel with `extract`. The node's args then follow the form as
+it changes; a `DAGNode` listing every `{{placeholder}}` by hand can drift.
+
+```pkl
+extraNodes {
+  ["history-extract"] = new DAGNode {
+    displayName = "Extract Query History"
+    workflowType = "my-app:history"
+    appName = name
+    taskQueue = "\(module.taskQueuePrefix)-{deployment_name}"
+    args { ...module.extractFormArgs }
+  }
+}
+```
+
+Inside a `new DAGNode { }` body, write `module.extractFormArgs`: an unqualified
+name there resolves against the node first.
+
+**What it holds:** `app_name` (the contract `name`, the log identity),
+`credential`, the SDR routing pair (`agent_json`, `extraction_method`) unless the
+form models those fields itself, the `manifestTopLevelArgs`, and every uiConfig
+property with `includeInManifest`. It does not hold a streaming entrypoint's
+`batch` / `batch_key`, which only the extract node reads.
+
+**What does not change:** the `extract` node renders exactly as before. The
+`DAGNode` still renders its own `app_name`, `task_queue`, `depends_on` and
+`error_handling`. `appName` and `taskQueue` default to Automation Engine's, so
+set both when the workflow runs on this app's worker.
+
+**Caveats:**
+
+- The routing pair is copied as is. Heracles stamps an SDR agent's task queue
+  only on the node named `extract`, so whether another node carrying the pair
+  runs on the agent depends on the app's own routing. Filter the pair out for a
+  step that needs nothing from the customer's network.
+- A follow-on step that only reads extract's output needs no form args: give it
+  a `DAGNode` with narrow `$.extract.outputs.*` hand-off args instead.
+- Assigning `extractFormArgs` is refused at `pkl eval` (it is `fixed`).
+
+See [`examples/extract-form-args/`](../examples/extract-form-args/).
 
 ### AE Activity Nodes (`FetchEntitiesNode`, `MergeNode`, `ActivityNode`)
 
