@@ -1979,6 +1979,35 @@ def sync_event(event):
     assert "L022" not in _ids(src)
 
 
+def test_l022_silent_when_failure_details_are_returned_in_a_tuple() -> None:
+    handler = (
+        "    except Exception as exc:\n"
+        "        logger.error('operation failed', exc_info=True)\n"
+        "        mapped = classify_failure(exc)\n"
+        "        return None, mapped.to_failure_details()\n"
+    )
+    assert _l022(handler) == []
+
+
+@pytest.mark.parametrize(
+    "result",
+    [
+        pytest.param("None, None", id="empty-error-slot"),
+        pytest.param("None, diagnostic", id="ordinary-diagnostic"),
+        pytest.param(
+            "None, mapped.to_diagnostic_details()", id="non-failure-details-call"
+        ),
+    ],
+)
+def test_l022_still_fires_for_a_tuple_without_failure_details(result: str) -> None:
+    handler = (
+        "    except Exception as exc:\n"
+        "        logger.error('operation failed', exc_info=True)\n"
+        f"        return {result}\n"
+    )
+    assert _l022(handler) == ["L022"]
+
+
 def test_l022_still_fires_for_helper_returning_diagnostic_flag() -> None:
     src = """
 from application_sdk.observability import get_logger
