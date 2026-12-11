@@ -38,11 +38,19 @@ it ships SDK code no SDK release contains.
 
 **2. The connector reviewer's verdict is green on the head** (FND-5321). Every
 pull request the reviewer would review needs the ``connector-reviewer`` commit
-status on its head to be ``success``: a review with every finding fixed or
-dismissed, or a ``/review waive`` for this head by someone other than the
-pull request's author (FND-5706: the author's own waive never passes), or
-``/review`` answering ``exempt``. Only a status the reviewer's App posted counts
-(``connector_reviewer.github.bot_login``), for the same reason as above.
+status on its head to be ``success``: a complete review with every finding
+fixed or dismissed, or a ``/review waive`` for this head by someone other than
+the pull request's author, or ``/review`` answering ``exempt``. Only a status
+the reviewer's App posted counts (``connector_reviewer.github.bot_login``), for
+the same reason as above.
+
+Dismiss and waive differ in reach, so they differ in who may use them
+(FND-6150). A dismiss closes one finding, with its own reason on record, and
+the author may dismiss a finding of any severity (FND-5993): some findings are
+computed in code, and ``/review recheck`` sends those to dismiss. A dismiss
+never turns an incomplete review green. A waive sets the head's whole verdict
+aside, an incomplete review included, without closing any finding, so it needs
+a second person: the author's own waive never passes (FND-5706).
 ``pending`` is a review still running, ``error`` a review that failed or
 could not read everything, ``failure`` open findings, and none means nobody
 asked. A push moves the head to a commit with no status, so the gate blocks
@@ -343,7 +351,20 @@ class ReviewFacts:
 SELF_WAIVED = (
     "a waive needs someone other than the pull request's author. Ask a "
     "reviewer to comment `/review waive <reason>`, or fix the findings and "
-    "comment `/review force`."
+    "comment `/review force`, or close the ones the team will not fix with "
+    "`/review dismiss F-... <reason>`."
+)
+
+
+# What to do about open findings. Dismiss and waive differ in reach, so they
+# differ in who may use them (FND-6150; the module docstring's second duty).
+NEXT_STEPS = (
+    "Fix a finding and comment `/review`. `/review dismiss F-... <reason>` "
+    "closes a finding the team decided not to fix, at any severity, with the "
+    "reason on record; the pull request's author may dismiss too. A dismiss "
+    "never turns an incomplete review green. `/review waive <reason>` sets "
+    "this head's whole verdict aside, an incomplete review included, and "
+    "needs someone other than the author."
 )
 
 
@@ -496,13 +517,7 @@ def render_summary(outcome: Outcome, review: ReviewFacts) -> str:
                 f"- **{f.id}**: {_cell(f.suggestion, SUGGESTION_KEEP)}"
                 for f in suggested
             ]
-        out += [
-            "",
-            "Fix a finding and comment `/review`; `/review dismiss F-... <reason>` "
-            "closes a medium or low one (a critical or high one needs someone "
-            "other than the author); `/review waive <reason>`, from someone other "
-            "than the author, sets the verdict aside for this head.",
-        ]
+        out += ["", NEXT_STEPS]
     if review.advisories and review_failed:
         out += ["", "### Reminders", ""]
         out += [f"- {_cell(a, SUGGESTION_KEEP)}" for a in review.advisories]

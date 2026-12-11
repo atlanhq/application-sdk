@@ -99,11 +99,13 @@ reply and nothing runs):
   request is exempt, and redo the approach check. Add `verify-budget` only
   when the summary suggests it.
 - `/review dismiss F-xxxxxx <reason>`: close a wrong finding, with the real
-  reason, never to get green. The author cannot dismiss a high or critical
-  finding.
+  reason, never to get green. Anyone who may comment `/review` may dismiss,
+  the author included, at any severity; the reason is on record. A dismiss
+  never makes an incomplete review green.
 - `/review recheck F-xxxxxx <why>`: judge one finding again against the code.
-- `/review waive <reason>`: set the review aside for this head only, when the
-  reviewer is unavailable.
+- `/review waive <reason>`: set the review aside for this head only, an
+  incomplete one included, when the reviewer is unavailable. Someone other
+  than the author must waive.
 
 After `dismiss`, `recheck` or `waive`, the following lines are part of the
 reason. Under a plain `/review`, the next line is a note for people; do not

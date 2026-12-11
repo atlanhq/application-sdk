@@ -488,7 +488,8 @@ def test_a_waiver_for_this_head_passes_and_names_who() -> None:
 def test_the_pr_authors_own_waiver_fails_the_gate() -> None:
     """FND-5706: an author who waives their own pull request turns the
     reviewer's status green over an open high finding. The gate must not read
-    that as a pass: a waive needs a second person, as a dismissal does."""
+    that as a pass: a waive needs a second person, because it also sets an
+    incomplete review aside, which no dismissal can (FND-6150)."""
     state = PRState(
         round=1,
         waiver={"by": AUTHOR, "by_id": AUTHOR_ID, "reason": "ship it", "head": HEAD},
@@ -502,7 +503,12 @@ def test_the_pr_authors_own_waiver_fails_the_gate() -> None:
     outcome = rg.decide("feat/x", [], "", [], facts, HEAD)
     assert not outcome.passes
     # The findings the waive set aside are listed, though the status is green.
-    assert "| F-aaaaaa | high |" in rg.render_summary(outcome, facts)
+    summary = rg.render_summary(outcome, facts)
+    assert "| F-aaaaaa | high |" in summary
+    # The next steps say the rule as it is (FND-6150): the author may dismiss
+    # at any severity, and only a waive needs someone else.
+    assert rg.NEXT_STEPS in summary
+    assert "critical or high one needs someone" not in summary
 
 
 def test_a_self_waiver_under_a_login_renamed_since_still_fails() -> None:
