@@ -1,0 +1,17 @@
+# AUTO-GENERATED from contract/app.pkl — DO NOT EDIT MANUALLY.
+# To regenerate: pkl eval -m . contract/app.pkl
+name: setup-tile
+display_name: Setup Tile Example
+type: connector
+execution_mode: native
+icon_url: https://assets.atlan.com/assets/openlineage.svg
+visibility: public
+build_tag: v1
+self_deployed_runtime: true
+entrypoints:
+- name: setup-tile
+  display_name: Setup Tile Example
+  icon_url: https://assets.atlan.com/assets/openlineage.svg
+  type: connector
+  package_id: '@atlan/setup-tile'
+  marketplace_card: true

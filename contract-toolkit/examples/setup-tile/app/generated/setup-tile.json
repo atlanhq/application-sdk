@@ -1,0 +1,46 @@
+{
+  "id": "setup-tile",
+  "name": "Setup Tile Example",
+  "logo": "https://assets.atlan.com/assets/openlineage.svg",
+  "config": {
+    "properties": {
+      "credential-guid": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "credential",
+          "label": "Credential",
+          "hidden": false,
+          "help": "",
+          "grid": 8,
+          "credentialType": "atlan-connectors-setup-tile",
+          "isTestAuthenticationDisabled": false
+        }
+      },
+      "connection": {
+        "type": "string",
+        "required": false,
+        "ui": {
+          "widget": "connection",
+          "label": "Connection",
+          "hidden": false,
+          "help": "",
+          "placeholder": "Connection Name",
+          "grid": 8,
+          "connector": "openlineage"
+        }
+      }
+    },
+    "steps": [
+      {
+        "title": "Configuration",
+        "description": "",
+        "id": "configuration",
+        "properties": [
+          "credential-guid",
+          "connection"
+        ]
+      }
+    ]
+  }
+}

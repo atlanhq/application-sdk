@@ -1,0 +1,101 @@
+// `setupOnly`: a Marketplace setup tile renders an empty, event-driven manifest,
+// defaults its pipeline to no extract and no publish, and leaves the setup form,
+// credential config and `_input.py` as any other contract renders them. Every way
+// to declare work the empty DAG would drop is refused at generation.
+
+amends "pkl:test"
+
+import "pkl:json"
+import "../examples/setup-tile/app.pkl" as tile
+import "../examples/minimal/app.pkl" as minimal
+import "../examples/scheduled/app.pkl" as scheduled
+import "../src/App.pkl" as App
+
+local function files(m) = m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local function refusal(m) = module.catch(() -> files(m))
+
+local tileManifest = new json.Parser { useMapping = true }.parse(
+  tile.output.files["app/generated/manifest.json"].text
+)
+
+// The same tile with setupOnly off: everything but the manifest must match.
+local plainTile = (tile) {
+  setupOnly = false
+  pipeline { extract = null; publish = null }
+}
+
+facts {
+  ["manifest is exactly an empty, event-driven DAG"] {
+    tile.output.files["app/generated/manifest.json"].text
+      == "{\n  \"execution_mode\": \"event-driven\",\n  \"dag\": {}\n}\n"
+    tileManifest.keys == Set("execution_mode", "dag")
+  }
+
+  ["pipeline defaults to no extract and no publish"] {
+    tile.pipeline.extract == null
+    tile.pipeline.publish == null
+  }
+
+  ["setup form, credential config and _input.py are unchanged by setupOnly"] {
+    for (path in List(
+      "app/generated/setup-tile.json",
+      "app/generated/atlan-connectors-setup-tile.json",
+      "app/generated/_input.py",
+      "atlan.yaml"
+    )) {
+      tile.output.files[path].text == plainTile.output.files[path].text
+    }
+  }
+
+  ["without setupOnly, an extract-less contract still renders an automation-engine manifest"] {
+    plainTile.output.files["app/generated/manifest.json"].text.contains("\"execution_mode\": \"automation-engine\"")
+  }
+
+  ["setupOnly defaults to false and leaves existing manifests unchanged"] {
+    minimal.setupOnly == false
+    minimal.output.files["app/generated/manifest.json"].text.contains("\"execution_mode\": \"automation-engine\"")
+    minimal.output.files["app/generated/manifest.json"].text.contains("\"extract\"")
+  }
+
+  ["refuses setupOnly with no uiConfig"] {
+    refusal((tile) { uiConfig = null })
+      .contains("setupOnly is set but uiConfig is null. A setup tile is a form")
+  }
+
+  ["refuses setupOnly with a workflow step, naming each one"] {
+    refusal((tile) { pipeline { extract = new App.ExtractStep {} } })
+      .contains("declares workflow steps: pipeline.extract.")
+    refusal((tile) { pipeline { publish = new App.PublishStep {} } })
+      .contains("declares workflow steps: pipeline.publish.")
+    refusal((tile) { notifications = true })
+      .contains("declares workflow steps: notifications.")
+    refusal((tile) {
+      extraNodes { ["notify"] = new App.DAGNode { workflowType = "x:y"; args {} } }
+    }).contains("declares workflow steps: extraNodes[\"notify\"].")
+  }
+
+  ["refuses setupOnly with triggers"] {
+    refusal((tile) { schedules = scheduled.schedules })
+      .contains("setupOnly is set together with `schedules` / `events`")
+  }
+
+  ["refuses setupOnly on a bundle root"] {
+    refusal((tile) {
+      entrypoints {
+        new App.Entrypoint { name = "tile"; type = "connector"; contract = tile }
+      }
+    }).contains("setupOnly is set on a multi-entrypoint bundle root")
+  }
+
+  ["a bundle entrypoint whose contract is setupOnly gets the empty manifest"] {
+    let (bundle = (minimal) {
+      entrypoints {
+        new App.Entrypoint { name = "crawler"; type = "connector"; contract = minimal }
+        new App.Entrypoint { name = "tile"; type = "connector"; contract = tile }
+      }
+    })
+      bundle.output.files["app/generated/tile/manifest.json"].text
+        == tile.output.files["app/generated/manifest.json"].text
+  }
+}

@@ -1,0 +1,50 @@
+/// Setup-tile example — demonstrates `setupOnly`.
+///
+/// A Marketplace tile that only creates a connection and its credential: an API key
+/// the source uses to post events to Atlan. The tile runs no workflow; the events it
+/// sets up are processed by another entrypoint's event trigger. `setupOnly = true`
+/// renders `manifest.json` as `{"execution_mode": "event-driven", "dag": {}}` and
+/// defaults `pipeline` to no extract and no publish. The setup form, credential config
+/// and `_input.py` render as for any other contract.
+amends "../../src/App.pkl"
+
+import "../../src/Connectors.pkl"
+
+name = "setup-tile"
+displayName = "Setup Tile Example"
+connector = Connectors.OPENLINEAGE
+icon = "https://assets.atlan.com/assets/openlineage.svg"
+
+setupOnly = true
+
+credentialConnectorType = "event"
+credentialAuthOptions {
+  ["api_key"] = new AuthOption {
+    label = "API Key"
+    fields {
+      new FieldSpec {
+        name = "password"
+        displayName = "API Key"
+        sensitive = true
+        fieldType = "password"
+      }
+    }
+  }
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Configuration"] {
+      inputs {
+        ["credential-guid"] = new CredentialInput {
+          title = "Credential"
+          credType = "atlan-connectors-setup-tile"
+        }
+        ["connection"] = new ConnectionCreator {
+          title = "Connection"
+          placeholderText = "Connection Name"
+        }
+      }
+    }
+  }
+}
