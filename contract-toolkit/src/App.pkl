@@ -689,31 +689,9 @@ local _inputsCheck: Any =
 /// A `DAGNode` (or a typed subclass) starts a child workflow through
 /// `execute_workflow`. An `AEActivityNode` (`FetchEntitiesNode`, `MergeNode`,
 /// or the generic `ActivityNode`) calls an Automation Engine activity directly
-/// with that activity's own inputs. An `ExtractCloneNode` runs another
-/// workflow of this app with the extract node's inputs.
-///
-/// Rendered after the built-in pipeline nodes, in declaration order, except
-/// an `extraNodes["publish"]` override, which takes the built-in publish
-/// node's position unless `extraNodesOrder = "declared"`.
-extraNodes: Mapping<String, DAGNode|AEActivityNode|ExtractCloneNode> = new Mapping {}
-
-/// Where an `extraNodes["publish"]` override sits in the generated DAG.
-///
-/// - `"pipeline"` (default): at the built-in publish node's position, after
-///   `extract` / `qi` / `popularity` / `lineage-app` and before the other
-///   `extraNodes`. This is the order every existing manifest has.
-/// - `"declared"`: among the other `extraNodes`, in the order they are
-///   declared. The built-in pipeline nodes still come first.
-///
-/// Key order matters to Automation Engine: it starts the nodes that become
-/// ready together in the DAG's key order. Use `"declared"` when the publish
-/// override must start after a sibling declared before it, for example a `qi`
-/// node that waits on the same upstream as `publish`.
-///
-/// Only the position of the `publish` key changes; every node's content, and
-/// the order of every other key, is the same. Without an
-/// `extraNodes["publish"]` override the setting changes nothing.
-extraNodesOrder: "pipeline"|"declared" = "pipeline"
+/// with that activity's own inputs. A `DAGNode` that runs another workflow of
+/// this app with the same form spreads `extractFormArgs` into its `args`.
+extraNodes: Mapping<String, DAGNode|AEActivityNode> = new Mapping {}
 
 /// Background-job schedules (DISTR-815). When non-empty, the toolkit renders a
 /// `triggers.schedules` block into `manifest.json` (AE ScheduleTrigger shape) so a
@@ -1488,84 +1466,6 @@ class MergeNode extends AEActivityNode {
       when (declaredTier != null) { ["declared_tier"] = declaredTier }
       ...extraInputs
     }
-}
-
-/// An `extraNodes` entry that runs another workflow of this app with the
-/// extract node's inputs: a copy of the rendered `extract` node under its own
-/// node id, `workflow_type`, display name, dependencies and error handling.
-///
-/// Use it when one form feeds several workflows of the same app, for example a
-/// second root that mines a different source in parallel with `extract`, or a
-/// follow-on step that re-reads extract's raw output. Because the clone is
-/// rendered from the same form args as `extract`, its args can never drift from
-/// extract's as the form changes, which a hand-written `DAGNode` listing every
-/// form field cannot promise.
-///
-/// What it renders, in the extract node's key order:
-/// - `activity_name`, `app_name`, `inputs.app_name`, `inputs.app_id`,
-///   `inputs.argo_workflow_slug` and `inputs.task_queue`: extract's.
-/// - `inputs.workflow_type`: [workflowType].
-/// - `activity_display_name`: [displayName], else extract's.
-/// - `inputs.args`: extract's args (without the SDR routing pair when
-///   [inheritRouting] is `false`), then [extraArgs].
-/// - `depends_on` and `error_handling`: as a `DAGNode` renders them.
-///   [errorHandling] defaults to `pipeline.extract.errorHandling`.
-///
-/// Nothing else changes: the `extract` node and every other node render as
-/// before. Downstream nodes still name their upstream explicitly; to read the
-/// clone's outputs, reference `$.<clone id>.outputs.*` (for example
-/// `QueryIntelligenceNode.upstream = "<clone id>"`).
-///
-/// Refused at generation: with no `pipeline.extract` (nothing to clone), on a
-/// streaming entrypoint, under the `publish` or `notifications` keys (which
-/// replace built-in nodes), with the extract node's own `workflowType`, with
-/// both `dependsOn` and `dependsOnCondition`, and when an [extraArgs] key is an
-/// arg the clone already inherits.
-class ExtractCloneNode {
-  /// The workflow the clone starts (`inputs.workflow_type`), in the same
-  /// `"<app>:<entrypoint>"` form as `workflowType`. Must differ from the extract
-  /// node's, or the clone would run extract a second time.
-  workflowType: String(!isEmpty)
-
-  /// `activity_display_name`. Default `null`: extract's display name. Set it so
-  /// the two nodes are told apart in the run UI.
-  displayName: String?
-
-  /// Upstream dependencies, as on `DAGNode`. Default `null`: the clone is a DAG
-  /// root and starts alongside `extract`.
-  dependsOn: Listing<String>?
-
-  /// Explicit AE dependency condition, as on `DAGNode`. Cannot be combined
-  /// with `dependsOn`.
-  dependsOnCondition: DependencyCondition?
-
-  /// Retry and timeout settings. Default `null`: the extract node's
-  /// (`pipeline.extract.errorHandling`). As on the extract node,
-  /// `heartbeatTimeoutSeconds` is refused, since this is a workflow node.
-  errorHandling: ErrorHandlingConfig?
-
-  /// Keep the SDR routing pair (`extraction_method`, `agent_json`) in the
-  /// clone's args. Default `true`: the clone runs wherever extract runs, on the
-  /// customer's agent in agent mode.
-  ///
-  /// `false` drops both keys, so Heracles routes the clone to Atlan's own
-  /// workers even when extract runs on an agent. Use it only for a step that
-  /// needs nothing from the customer's network (no source connection, no
-  /// credential): it then reads whatever extract handed over from Atlan's
-  /// store. Both keys are dropped together; dropping one would leave the pair
-  /// half-wired.
-  inheritRouting: Boolean = true
-
-  /// Args appended after the inherited ones, typically upstream output refs
-  /// such as `"$.extract.outputs.raw_prefix"`. Default empty. A key that the
-  /// clone already inherits is refused: the inherited form arg would be
-  /// silently replaced.
-  extraArgs: Mapping<String, String|Boolean|Number> = new Mapping {}
-
-  hidden _dependencyConfigCheck: Any =
-    if (dependsOn != null && dependsOnCondition != null)
-      throw("ExtractCloneNode cannot set both dependsOn and dependsOnCondition. Use dependsOn for shorthand or dependsOnCondition for explicit AE conditions.")
-    else null
 }
 
 /// A value an AE DAG resolves at run time: an upstream node's output
@@ -3708,13 +3608,7 @@ local manifestData: Mapping<String, Any> = new Mapping {
   }
 }
 
-local function generateDAG(): Mapping<String, Any> =
-  let (_cloneKeyCheck = extractCloneKeyCheck)
-  let (publishOverride = extraNodes.toMap().containsKey("publish"))
-  // `extraNodesOrder = "declared"`: the publish override renders in the
-  // trailing loop at its declared position instead of the built-in slot.
-  let (publishInSlot = !publishOverride || extraNodesOrder == "pipeline")
-  new Mapping {
+local function generateDAG(): Mapping<String, Any> = new Mapping {
   when (pipeline.extract != null) {
     ["extract"] = generateExtractNode()
   }
@@ -3727,7 +3621,7 @@ local function generateDAG(): Mapping<String, Any> =
   when (pipeline.lineage != null) {
     ["lineage-app"] = renderNode(pipeline.lineage!!)
   }
-  when ((pipeline.publish != null || publishOverride) && publishInSlot) {
+  when (pipeline.publish != null || extraNodes.toMap().containsKey("publish")) {
     // If the app overrides the publish node via `extraNodes["publish"]`, emit
     // the override here so it keeps the typed publish node's position in the
     // generated DAG (between `lineage-app` and `lineage-publish`). Without
@@ -3759,9 +3653,8 @@ local function generateDAG(): Mapping<String, Any> =
   for (nodeId, node in extraNodes) {
     // `publish` is already emitted above (at its in-pipeline position) when
     // overridden via `extraNodes["publish"]`; skip it here to avoid emitting
-    // a duplicate trailing entry. Under `extraNodesOrder = "declared"` it was
-    // not, and renders here at its declared position.
-    when (nodeId != "publish" || !publishInSlot) {
+    // a duplicate trailing entry.
+    when (nodeId != "publish") {
       [nodeId] = renderExtraNode(node)
     }
   }
@@ -3821,71 +3714,8 @@ local function renderNode(node: DAGNode): Mapping<String, Any> =
 
 /// Renders an `extraNodes` entry: an `AEActivityNode` as a direct AE activity
 /// call, anything else as an `execute_workflow` node.
-local function renderExtraNode(node: DAGNode|AEActivityNode|ExtractCloneNode): Mapping<String, Any> =
-  if (node is AEActivityNode) renderActivityNode(node)
-  else if (node is ExtractCloneNode) renderExtractClone(node)
-  else renderNode(node as DAGNode)
-
-/// Refuse an `ExtractCloneNode` under a key that replaces a built-in node.
-local extractCloneKeyCheck: Any =
-  let (badKeys = extraNodes.toMap()
-    .filter((k, n) -> n is ExtractCloneNode && (k == "publish" || k == "notifications")).keys.toList())
-  if (badKeys.isEmpty) null
-  else throw("extraNodes key(s) \(badKeys.join(", ")) hold an ExtractCloneNode, but those keys replace the "
-    + "built-in node of the same name. Give the clone its own node id.")
-
-/// Renders an `ExtractCloneNode`: the extract node's rendering with the clone's
-/// workflow type, display name, args, dependencies and error handling. Keys keep
-/// the extract node's order; `depends_on` / `error_handling` render as on every
-/// other node.
-local function renderExtractClone(node: ExtractCloneNode): Mapping<String, Any> =
-  let (_depCheck = node._dependencyConfigCheck)
-  let (_extractCheck =
-    if (pipeline.extract == null)
-      throw("ExtractCloneNode needs the extract node it copies, but pipeline.extract is null. "
-        + "Declare pipeline.extract, or use a DAGNode.")
-    else if (events.toList().any((e) -> e.triggerConfig.streaming.enabled))
-      throw("ExtractCloneNode is not supported on a streaming entrypoint: the extract node there runs the "
-        + "streaming workflow on the event batch, which a clone would re-read. Use a DAGNode.")
-    else null)
-  let (base = generateExtractNode())
-  let (baseInputs = base["inputs"] as Mapping<String, Any>)
-  let (baseArgs = (baseInputs["args"] as Mapping<String, Any>).toMap())
-  let (_wtCheck =
-    if (node.workflowType == baseInputs["workflow_type"])
-      throw("ExtractCloneNode.workflowType \"\(node.workflowType)\" is the extract node's own workflow type, "
-        + "so the clone would run extract a second time. Set the workflow this node starts.")
-    else null)
-  let (args = if (node.inheritRouting) baseArgs
-    else baseArgs.filter((k, _) -> k != "extraction_method" && k != "agent_json"))
-  let (collisions = node.extraArgs.keys.toList().filter((k) -> args.containsKey(k)))
-  let (_argCheck =
-    if (collisions.isEmpty) null
-    else throw("ExtractCloneNode.extraArgs sets \(collisions.join(", ")), which the clone already inherits from "
-      + "the extract node's form args. Rename the arg, or read it from the form."))
-  let (_ehCheck = validateWorkflowNodeErrorHandling(node.errorHandling, "ExtractCloneNode.errorHandling"))
-  let (eh = node.errorHandling ?? pipeline.extract!!.errorHandling)
-  new Mapping {
-    for (k, v in base) {
-      when (k != "error_handling") {
-        [k] =
-          if (k == "activity_display_name") node.displayName ?? v
-          else if (k == "inputs") new Mapping {
-            for (ik, iv in baseInputs) {
-              [ik] =
-                if (ik == "workflow_type") node.workflowType
-                else if (ik == "args") new Mapping {
-                  for (ak, av in args) { [ak] = av }
-                  for (ak, av in node.extraArgs) { [ak] = av }
-                }
-                else iv
-            }
-          }
-          else v
-      }
-    }
-    ...renderDependsOnAndErrorHandling(node.dependsOn, node.dependsOnCondition, eh)
-  }
+local function renderExtraNode(node: DAGNode|AEActivityNode): Mapping<String, Any> =
+  if (node is AEActivityNode) renderActivityNode(node) else renderNode(node as DAGNode)
 
 local function renderActivityNode(node: AEActivityNode): Mapping<String, Any> =
   let (_depCheck = node._dependencyConfigCheck)
@@ -4077,10 +3907,97 @@ local workflowTypeResolved: String =
     .replaceAll(Regex("([a-z0-9])([A-Z])"), "$1-$2")
     .toLowerCase()
 
+/// The extract node's form args: the `inputs.args` the built-in `extract` node
+/// renders from the form, in the same order. Read-only.
+///
+/// Use it when a `DAGNode` in `extraNodes` runs another workflow of this app
+/// with the same setup form, for example a second root that reads a different
+/// part of the source in parallel with `extract`:
+///
+/// ```pkl
+/// extraNodes {
+///   ["history-extract"] = new DAGNode {
+///     displayName = "Extract Query History"
+///     workflowType = "my-app:history"
+///     appName = name
+///     taskQueue = "\(module.taskQueuePrefix)-{deployment_name}"
+///     args { ...module.extractFormArgs }
+///   }
+/// }
+/// ```
+///
+/// Inside a `new DAGNode { }` body, qualify it as `module.extractFormArgs`:
+/// an unqualified name there resolves against the node first.
+///
+/// The node's args then follow the form as it changes, which a `DAGNode`
+/// listing every `{{placeholder}}` by hand cannot promise.
+///
+/// What it holds: `app_name` (the contract `name`, the log identity),
+/// `credential`, the SDR routing pair (`agent_json`, `extraction_method`) unless
+/// the form models them itself, the `manifestTopLevelArgs`, and every uiConfig
+/// property with `includeInManifest`. It does not hold a streaming entrypoint's
+/// `batch` / `batch_key`, which only the extract node reads.
+///
+/// What does not change: the `extract` node renders exactly as before. A
+/// `DAGNode` that spreads these args still renders its own `app_name`,
+/// `task_queue`, `depends_on` and `error_handling`; set `appName` and
+/// `taskQueue` (both default to Automation Engine's) when the workflow runs on
+/// this app's worker, as above.
+///
+/// Caveat: the routing pair is copied as is. Heracles stamps an SDR agent's
+/// task queue only on the node named `extract`, so whether another node that
+/// carries the pair runs on the agent depends on the app's own routing. Drop
+/// the pair (filter the mapping) for a step that needs nothing from the
+/// customer's network.
+hidden fixed extractFormArgs: Mapping<String, Any> =
+  let (topLevelFormFields = manifestTopLevelArgs.toMap().values.toList())
+  let (_isStreaming = events.toList().any((e) -> e.triggerConfig.streaming.enabled))
+  new Mapping {
+    // CNCT-93: extract-node app_name is the contract identity (`name`, the
+    // same value baked at the node's `app_name` and into ATLAN_APPLICATION_NAME),
+    // and it is authoritative — a tenant-typed form value must not replace it
+    // or failure logs stop being attributable (HYP-1678). `app_name` is
+    // therefore a reserved uiConfig name: the loops below skip it to avoid a
+    // duplicate-key crash, and `reservedUiFieldInvariant` fails generation up
+    // front so the skip can never silently drop a live form field.
+    ["app_name"] = name
+    ["credential"] = "{{credential}}"
+    // SDR / agent-mode credential slot. Emitted whenever the app does not
+    // model `agent-json` — the gap that silently broke MSSQL's SDR rollout
+    // (atlan-mssql-app#177). When the app DOES model `agent-json`, the loop
+    // below emits it (AgentSelector constrains includeInManifest to true, so the
+    // loop always fires); this guard skips to avoid a duplicate key.
+    when (uiConfig == null || !uiConfig!!.properties.containsKey("agent-json")) {
+      ["agent_json"] = "{{agent-json}}"
+    }
+    // The other half of the SDR routing pair. Heracles/AE derives the agent
+    // task queue AND fills the credential-routing spec from `agent_json` +
+    // `extraction_method` together at dispatch, so emitting only the first
+    // leaves an SDR-declaring app half-wired — the same shape as the
+    // agent-json gap above, and what P029 reports. Emitted only when the app
+    // does not model `extraction-method` itself; when it does, the loop below
+    // emits it and this guard avoids a duplicate key.
+    when (uiConfig == null || !uiConfig!!.properties.containsKey("extraction-method")) {
+      ["extraction_method"] = "{{extraction-method}}"
+    }
+    // The `_isStreaming` skip below never drops a live form field: a uiConfig
+    // property named `batch` / `batch_key` on a streaming contract is refused
+    // by `streamingReservedUiFieldInvariant` (forced from `output`) first.
+    for (argName, formField in manifestTopLevelArgs) {
+      when (argName != "app_name" && !(_isStreaming && streamingReservedArgNames.contains(argName)) && uiConfig != null && uiConfig!!.properties.containsKey(formField) && uiConfig!!.properties[formField].includeInManifest) {
+        [argName] = "{{" + formField + "}}"
+      }
+    }
+    for (paramKey, param in (uiConfig?.properties ?? Map())) {
+      when (toPyName(paramKey) != "app_name" && !(_isStreaming && streamingReservedArgNames.contains(toPyName(paramKey))) && param.includeInManifest && !topLevelFormFields.contains(paramKey)) {
+        [toPyName(paramKey)] = "{{" + paramKey + "}}"
+      }
+    }
+  }
+
 local function generateExtractNode(): Mapping<String, Any> =
   let (step = pipeline.extract!!)
   let (_extractEhCheck = validateWorkflowNodeErrorHandling(step.errorHandling, "pipeline.extract.errorHandling"))
-  let (topLevelFormFields = manifestTopLevelArgs.toMap().values.toList())
   let (_streamingEpCheck = _streamingEntrypointCheck)
   let (_isStreaming = events.toList().any((e) -> e.triggerConfig.streaming.enabled))
   new Mapping {
@@ -4115,46 +4032,7 @@ local function generateExtractNode(): Mapping<String, Any> =
           ["batch"] = "$.event.batch"
           ["batch_key"] = "$.event.batch_key"
         }
-        // CNCT-93: extract-node app_name is the contract identity (`name`, the
-        // same value baked at `app_name` above and into ATLAN_APPLICATION_NAME),
-        // and it is authoritative — a tenant-typed form value must not replace it
-        // or failure logs stop being attributable (HYP-1678). `app_name` is
-        // therefore a reserved uiConfig name: the loops below skip it to avoid a
-        // duplicate-key crash, and `reservedUiFieldInvariant` fails generation up
-        // front so the skip can never silently drop a live form field.
-        ["app_name"] = name
-        ["credential"] = "{{credential}}"
-        // SDR / agent-mode credential slot. Emitted whenever the app does not
-        // model `agent-json` — the gap that silently broke MSSQL's SDR rollout
-        // (atlan-mssql-app#177). When the app DOES model `agent-json`, the loop
-        // below emits it (AgentSelector constrains includeInManifest to true, so the
-        // loop always fires); this guard skips to avoid a duplicate key.
-        when (uiConfig == null || !uiConfig!!.properties.containsKey("agent-json")) {
-          ["agent_json"] = "{{agent-json}}"
-        }
-        // The other half of the SDR routing pair. Heracles/AE derives the agent
-        // task queue AND fills the credential-routing spec from `agent_json` +
-        // `extraction_method` together at dispatch, so emitting only the first
-        // leaves an SDR-declaring app half-wired — the same shape as the
-        // agent-json gap above, and what P029 reports. Emitted only when the app
-        // does not model `extraction-method` itself; when it does, the loop below
-        // emits it and this guard avoids a duplicate key.
-        when (uiConfig == null || !uiConfig!!.properties.containsKey("extraction-method")) {
-          ["extraction_method"] = "{{extraction-method}}"
-        }
-        // The `_isStreaming` skip below never drops a live form field: a uiConfig
-        // property named `batch` / `batch_key` on a streaming contract is refused
-        // by `streamingReservedUiFieldInvariant` (forced from `output`) first.
-        for (argName, formField in manifestTopLevelArgs) {
-          when (argName != "app_name" && !(_isStreaming && streamingReservedArgNames.contains(argName)) && uiConfig != null && uiConfig!!.properties.containsKey(formField) && uiConfig!!.properties[formField].includeInManifest) {
-            [argName] = "{{" + formField + "}}"
-          }
-        }
-        for (paramKey, param in (uiConfig?.properties ?? Map())) {
-          when (toPyName(paramKey) != "app_name" && !(_isStreaming && streamingReservedArgNames.contains(toPyName(paramKey))) && param.includeInManifest && !topLevelFormFields.contains(paramKey)) {
-            [toPyName(paramKey)] = "{{" + paramKey + "}}"
-          }
-        }
+        ...extractFormArgs
       }
     }
     when (step.errorHandling != null) {
