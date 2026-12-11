@@ -10,7 +10,10 @@ to be made by hand in the others, and the copies had already drifted (e2e took
 no ``java-version``, with nothing saying whether on purpose).
 
 Now the prep is ``.github/actions/prepare-app-job``, the repin is a
-``setup-deps`` input, and the export is ``.github/actions/export-extra-env``.
+``setup-deps`` input, the export is ``.github/actions/export-extra-env``, and
+the integration and e2e tiers' dataforge fetch-and-export is
+``.github/actions/fetch-dataforge-source`` (FND-6239), so the clone check
+below holds with no step excepted.
 The properties each carries are pinned where they live (apt:
 test_apt_packages_and_summary_parse.py; checkout:
 test_setup_deps_checkout_wiring.py; mint: test_private_git_deps_wiring.py via
@@ -22,7 +25,6 @@ keeps a new copy from growing back.
 
 from __future__ import annotations
 
-import hashlib
 import re
 from pathlib import Path
 
@@ -164,44 +166,6 @@ def test_prepare_id_is_the_one_the_token_is_read_from() -> None:
 
 CLONE_LINES = 10
 
-#: Steps that are still copied, by name, each with the issue that removes it
-#: and the SHA-256 of the step's text (its lines, blank lines dropped and
-#: dedented to the `- name:` line). Only a step whose name AND text match is
-#: skipped, so the exception cannot hide a different step that takes the name;
-#: editing the copied step means updating the digest here. The list only
-#: shrinks.
-KNOWN_COPIES = {
-    # Its payload exists only in the step's own shell (captured from the fetch,
-    # never the log), so it cannot be handed to export-extra-env; the fetch and
-    # export need one composite of their own.
-    "Fetch connector source credentials from dataforge": (
-        "FND-6239",
-        "8617d49a754055b98a5cbbd8169a9fffbbdf1729570f01357a5c81265adc8242",
-    ),
-}
-
-
-def _steps_named(lines: list[str]) -> list[tuple[int, int, str]]:
-    """(start, end, name) of every ``- name:`` step block in *lines*, which
-    must be non-blank. The block runs until a line indented no deeper."""
-    found: list[tuple[int, int, str]] = []
-    for i, line in enumerate(lines):
-        named = re.match(r"(\s*)- name: (.+)$", line)
-        if not named:
-            continue
-        indent = len(named.group(1))
-        end = i + 1
-        while end < len(lines) and len(lines[end]) - len(lines[end].lstrip()) > indent:
-            end += 1
-        found.append((i, end, named.group(2).strip()))
-    return found
-
-
-def _digest(block: list[str]) -> str:
-    indent = len(block[0]) - len(block[0].lstrip())
-    text = "\n".join(line[indent:] for line in block)
-    return hashlib.sha256(text.encode("utf-8")).hexdigest()
-
 
 def _non_blank(path: Path, key: str) -> list[str]:
     """The non-blank lines from the top-level ``key:`` to the end of the file
@@ -211,24 +175,6 @@ def _non_blank(path: Path, key: str) -> list[str]:
     if key == "runs":
         start = lines.index("  steps:", start) + 1
     return [line for line in lines[start:] if line.strip()]
-
-
-def _is_known_copy(name: str, block: list[str]) -> bool:
-    known = KNOWN_COPIES.get(name)
-    return known is not None and _digest(block) == known[1]
-
-
-def _without_known_copies(lines: list[str]) -> list[str]:
-    """*lines* less every step that is a KNOWN_COPIES entry, name and text."""
-    skipped: set[int] = set()
-    for start, end, name in _steps_named(lines):
-        if _is_known_copy(name, lines[start:end]):
-            skipped.update(range(start, end))
-    return [line for i, line in enumerate(lines) if i not in skipped]
-
-
-def _section(path: Path, key: str) -> list[str]:
-    return _without_known_copies(_non_blank(path, key))
 
 
 def _clones(files: dict[str, list[str]], size: int = CLONE_LINES) -> list[str]:
@@ -252,12 +198,12 @@ TIER_FILES = (
 
 
 def _tier_jobs() -> dict[str, list[str]]:
-    return {wf: _section(WORKFLOWS / wf, "jobs") for wf in TIER_FILES}
+    return {wf: _non_blank(WORKFLOWS / wf, "jobs") for wf in TIER_FILES}
 
 
 def _test_actions() -> dict[str, list[str]]:
     return {
-        a: _section(ACTIONS / a / "action.yaml", "runs")
+        a: _non_blank(ACTIONS / a / "action.yaml", "runs")
         for a in ("connector-unit-tests", "connector-integration-tests")
     }
 
@@ -270,48 +216,29 @@ def test_the_test_actions_share_no_block_of_steps() -> None:
     assert _clones(_test_actions()) == []
 
 
-def _known_copy_holders(name: str) -> list[list[str]]:
-    """The text of every step called *name* in the three tiers' jobs."""
-    return [
-        lines[start:end]
-        for lines in _tier_lines().values()
-        for start, end, found in _steps_named(lines)
-        if found == name
-    ]
-
-
-def _tier_lines() -> dict[str, list[str]]:
-    return {wf: _non_blank(WORKFLOWS / wf, "jobs") for wf in TIER_FILES}
-
-
-@pytest.mark.parametrize("name", sorted(KNOWN_COPIES))
-def test_every_known_copy_is_still_the_pinned_copy(name: str) -> None:
-    """Each step of that name is the pinned text, in two tiers or more. A step
-    that drifted from the digest is scanned, not skipped, so this fails first
-    and says why; one that is gone or no longer copied is a stale entry."""
-    holders = _known_copy_holders(name)
-    assert len(holders) >= 2, f"{name!r} is no longer copied: drop it"
-    for block in holders:
-        assert _digest(block) == KNOWN_COPIES[name][1], (
-            f"{name!r} no longer matches its pinned text. If it is still the "
-            "copy FND-6239 removes, update the digest; otherwise drop the entry"
-        )
-
-
-def test_a_step_that_only_borrows_a_known_name_is_still_scanned() -> None:
-    """Red-green: a copied block renamed to a KNOWN_COPIES name is not skipped."""
-    name = next(iter(KNOWN_COPIES))
-    borrowed = [f"      - name: {name}"] + [
-        f"        run: echo copied line {i}" for i in range(CLONE_LINES)
+def test_the_clone_check_catches_the_dataforge_fetch_copy() -> None:
+    """Red-green: put the inline dataforge fetch-and-export back in the
+    integration and e2e tiers and it is found (FND-6239, which moved it into
+    .github/actions/fetch-dataforge-source)."""
+    old_fetch = [
+        "      - name: Fetch connector source credentials from dataforge",
+        "        if: inputs.dataforge-datasource != '' && env.E2E_SOURCE_ENV_JSON == ''",
+        "        continue-on-error: true",
+        "        env:",
+        "          DF_DATASOURCE: ${{ inputs.dataforge-datasource }}",
+        "          DF_MODE: ${{ inputs.dataforge-mode }}",
+        "          DF_ENV_TIER: ${{ inputs.dataforge-env-tier }}",
+        "          DF_OUTPUT_PREFIX: ${{ inputs.dataforge-output-prefix }}",
+        "        run: |",
+        "          set -euo pipefail",
     ]
     files = _tier_jobs()
-    files["unit-tests-reusable.yaml"] = _without_known_copies(
-        files["unit-tests-reusable.yaml"] + borrowed
+    files["integration-tests-reusable.yaml"] += old_fetch
+    files["e2e-tests-reusable.yaml"] += old_fetch
+    found = _clones(files)
+    assert found and all("Fetch connector source credentials" in f for f in found), (
+        found
     )
-    files["e2e-tests-reusable.yaml"] = _without_known_copies(
-        files["e2e-tests-reusable.yaml"] + borrowed
-    )
-    assert _clones(files), "a borrowed name hid a copied block"
 
 
 def test_the_clone_check_catches_the_copy_this_issue_removed() -> None:

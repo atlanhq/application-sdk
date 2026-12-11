@@ -17,28 +17,28 @@ do-not-edit:   re-run the skill instead of hand-editing
 
 | Subpackage | Purpose | Exports |
 |---|---|---|
-| `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 75 |
+| `application_sdk.app` | Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPolicy, mcp_tool | 74 |
 | `application_sdk.clients` | Connection clients (SQL, Redis, Azure) and ClientInterface ABC | 61 |
 | `application_sdk.common` | Shared utilities — SQL filters, concurrency helpers, TaskStatistics, DataframeType | 250 |
 | `application_sdk.constants` | Import-time configuration read from env vars once at import — paths, Dapr component names, observability and validation settings (use AppConfig for anything read after startup) | 163 |
 | `application_sdk.contracts` | Typed Pydantic Input/Output base classes, payload safety, storage and type helpers | 73 |
-| `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 88 |
+| `application_sdk.credentials` | Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec | 85 |
 | `application_sdk.dev` | Local-iteration helpers — embedded Dapr and Temporal daemons managed by the SDK, no host install needed | 11 |
 | `application_sdk.discovery` | Dynamic App and Handler loading from "module.path:ClassName" strings at container startup | 5 |
-| `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 87 |
+| `application_sdk.errors` | Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundError, …), FailureCategory and the FailureDetails wire envelope; each class's code ClassVar is the one error vocabulary | 86 |
 | `application_sdk.execution` | Task/workflow execution — retry, heartbeat, sandbox, AppWorker, Temporal client | 69 |
 | `application_sdk.handler` | HTTP handler framework — Handler ABC, DefaultHandler, preflight, auth, service factory | 128 |
-| `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 58 |
+| `application_sdk.infrastructure` | Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, CapacityPool) | 56 |
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
-| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 158 |
+| `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 155 |
 | `application_sdk.outputs` | Output collectors and record models for Automation Engine | 45 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.preflight` | _(no description)_ | 78 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
 | `application_sdk.storage` | Object-store abstraction — factory, formats, batch, transfer, cloud bindings | 149 |
-| `application_sdk.templates` | SQL metadata extractor templates and their contracts | 38 |
-| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 532 |
+| `application_sdk.templates` | SQL metadata extractor templates and their contracts | 32 |
+| `application_sdk.testing` | Test infrastructure — mocks, fixtures, hypothesis strategies, integration helpers | 528 |
 | `application_sdk.tools` | Developer command-line tools — provision-credentials for local development | 1 |
 | `application_sdk.transformers` | Legacy daft+YAML transformer stack (back-compat only — migrate to pyatlan record mappers; see upgrade-guide-v3.md). | 31 |
 | `application_sdk.validation` | Offline artifact & asset validation — format-agnostic wrapper (ADR-0020) plus pyatlan_v9 .validate() wrappers, no network call | 96 |
@@ -585,13 +585,6 @@ Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPol
 - **Import:** `from application_sdk.app.entrypoint import CONTRACT_VALIDATION`
 - **Also importable from:** `application_sdk.app.task`
 - **Signature:** `CONTRACT_VALIDATION`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `get_all_versions` (deprecated)
-
-- **Deprecated:** AppRegistry.get_all_versions is deprecated; use AppRegistry.get(name, version) for a known version or AppRegistry.get(name) for the latest. No replacement enumerates every version, and it has no caller in the SDK. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.app.registry import get_all_versions`
-- **Signature:** `get_all_versions`
 - **Summary:** Deprecated alias, served with a warning.
 
 #### `get_execution_context` (deprecated)
@@ -5227,13 +5220,6 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/credentials/spec.py`
 
-#### `build_token_request_data` (deprecated)
-
-- **Deprecated:** AtlanOAuthClient.build_token_request_data is deprecated and will be removed in v4.0.0. No SDK token exchange sends this payload (OAuthTokenService always form-encodes, and the Atlan OAuth exchange runs in pyatlan's token manager), so ATLAN_INTERNAL_HERACLES_URL has no effect through it. Use create_async_atlan_client(). Do not use in new code.
-- **Import:** `from application_sdk.credentials.atlan import build_token_request_data`
-- **Signature:** `build_token_request_data`
-- **Summary:** Deprecated alias, served with a warning.
-
 #### `CREDENTIAL_ERROR` (deprecated)
 
 - **Deprecated:** CREDENTIAL_ERROR is deprecated; use the code ClassVar of a typed application_sdk.errors.AppError subclass — AAF-* codes are a second error vocabulary beside code. Will be removed in v4.0.0. Do not use in new code.
@@ -5260,20 +5246,6 @@ Credential resolvers (Atlan, OAuth, Git, agent), registry, vault spec
 - **Deprecated:** CREDENTIAL_VALIDATION_ERROR is deprecated; use the code ClassVar of a typed application_sdk.errors.AppError subclass — AAF-* codes are a second error vocabulary beside code. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.credentials.errors import CREDENTIAL_VALIDATION_ERROR`
 - **Signature:** `CREDENTIAL_VALIDATION_ERROR`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `effective_token_url` (deprecated)
-
-- **Deprecated:** AtlanOAuthClient.effective_token_url is deprecated and will be removed in v4.0.0. Nothing in the SDK exchanges an AtlanOAuthClient against this URL: create_async_atlan_client() hands client_id/client_secret to pyatlan's AsyncAtlanClient, whose token manager resolves the token endpoint itself. Use create_async_atlan_client(). Do not use in new code.
-- **Import:** `from application_sdk.credentials.atlan import effective_token_url`
-- **Signature:** `effective_token_url`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `from_workflow_args` (deprecated)
-
-- **Deprecated:** CredentialRef.from_workflow_args is deprecated; use CredentialRef.resolve(input) instead, passing the typed Input itself (a dict-only caller validates it first: CredentialRef.resolve(ExtractionInput.model_validate(workflow_args))) — resolve routes on extraction_method, where this falls through to the GUID. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.credentials.ref import from_workflow_args`
-- **Signature:** `from_workflow_args`
 - **Summary:** Deprecated alias, served with a warning.
 
 ## `application_sdk.dev`
@@ -5889,13 +5861,6 @@ Typed error hierarchy — AppError, the categorical leaves (AuthError, NotFoundE
 - **Signature:** `DISCOVERY_ERROR`
 - **Summary:** Deprecated alias, served with a warning.
 - **Defined in:** `application_sdk/errors/_legacy_codes.py`
-
-#### `error_code` (deprecated)
-
-- **Deprecated:** error_code is deprecated; use the error's code (or qualified_code) instead — AAF-* codes are a second error vocabulary beside code. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.errors.base import error_code`
-- **Signature:** `error_code`
-- **Summary:** Deprecated alias, served with a warning.
 
 #### `EVENT_BUS` (deprecated)
 
@@ -7939,13 +7904,6 @@ Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, Capaci
 - **Signature:** `CREDENTIAL_VAULT_ERROR`
 - **Summary:** Deprecated alias, served with a warning.
 
-#### `list_keys` (deprecated)
-
-- **Deprecated:** StateStore.list_keys is deprecated and will be removed in v4.0.0. A Dapr state store cannot list keys, so DaprStateStore.list_keys always raises DaprListKeysUnsupportedError. Track the keys you need explicitly in a saved state document instead: save() one key whose value lists them, and load() it back. Do not use in new code.
-- **Import:** `from application_sdk.infrastructure.state import list_keys`
-- **Signature:** `list_keys`
-- **Summary:** Deprecated alias, served with a warning.
-
 #### `MessageHandler` (deprecated)
 
 - **Deprecated:** MessageHandler is deprecated; use SubscriptionConfig.handler in application_sdk.handler.contracts — it typed PubSub.subscribe handlers, which DaprPubSub never called. Will be removed in v4.0.0. Do not use in new code.
@@ -7980,13 +7938,6 @@ Protocol-based infrastructure (StateStore, SecretStore, PubSub, Bindings, Capaci
 - **Deprecated:** STATE_STORE_ERROR is deprecated; use the code ClassVar of a typed application_sdk.errors.AppError subclass — AAF-* codes are a second error vocabulary beside code. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.infrastructure.state import STATE_STORE_ERROR`
 - **Signature:** `STATE_STORE_ERROR`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `subscribe` (deprecated)
-
-- **Deprecated:** PubSub.subscribe is deprecated and will be removed in v4.0.0. DaprPubSub.subscribe never delivered a message to its handler; declare a SubscriptionConfig (application_sdk.handler.contracts) and pass it to create_app_handler_service(subscriptions=...) instead. Do not use in new code.
-- **Import:** `from application_sdk.infrastructure.pubsub import subscribe`
-- **Signature:** `subscribe`
 - **Summary:** Deprecated alias, served with a warning.
 
 ## `application_sdk.main`
@@ -9105,13 +9056,6 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/observability/logger_adaptor.py`
 
-#### `activity` (deprecated)
-
-- **Deprecated:** AtlanLoggerAdapter.activity is deprecated; use AtlanLoggerAdapter.info and pass log_type='activity' if a reader needs the tag — it has no caller in the SDK. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.observability.logger_adaptor import activity`
-- **Signature:** `activity`
-- **Summary:** Deprecated alias, served with a warning.
-
 #### `env_str` (deprecated)
 
 - **Deprecated:** env_str is deprecated; use application_sdk.common._env.env_str — it was only ever re-exported here as a side effect of an import. Will be removed in v4.0.0. Do not use in new code.
@@ -9145,20 +9089,6 @@ Logging context — ExecutionContext, CorrelationContext, request/correlation he
 - **Deprecated:** METRICS_RETENTION_DAYS is deprecated; use an object-store bucket lifecycle rule — the SDK retention sweep never deleted exported metric files. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.observability.metrics_adaptor import METRICS_RETENTION_DAYS`
 - **Signature:** `METRICS_RETENTION_DAYS`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `objectstore_sink` (deprecated)
-
-- **Deprecated:** AtlanLoggerAdapter.objectstore_sink is deprecated; use AtlanLoggerAdapter.add_record — the SDK registers no sink by this name, so a record routed here skips the path production uses. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.observability.logger_adaptor import objectstore_sink`
-- **Signature:** `objectstore_sink`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `otlp_sink` (deprecated)
-
-- **Deprecated:** AtlanLoggerAdapter.otlp_sink is deprecated; use AtlanLoggerAdapter.add_record for the object store, and leave OTLP export to the SDK — no sink by this name is registered. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.observability.logger_adaptor import otlp_sink`
-- **Signature:** `otlp_sink`
 - **Summary:** Deprecated alias, served with a warning.
 
 #### `SIZING_CLEANUP_ENABLED` (deprecated)
@@ -11601,13 +11531,6 @@ SQL metadata extractor templates and their contracts
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/templates/incremental_sql_metadata_extractor.py`
 
-#### `_build_transform_input` (deprecated)
-
-- **Deprecated:** SqlApp._build_transform_input is deprecated; use the public SqlApp.build_transform_input instead. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.templates.sql_app import _build_transform_input`
-- **Signature:** `_build_transform_input`
-- **Summary:** Deprecated alias, served with a warning.
-
 #### `_error_from_failure_details` (deprecated)
 
 - **Deprecated:** _error_from_failure_details is deprecated; use application_sdk.errors.wire.error_from_failure_details — the FailureDetails rebuild moved to errors.wire so non-SQL apps can use it. Will be removed in v4.0.0. Do not use in new code.
@@ -11615,39 +11538,11 @@ SQL metadata extractor templates and their contracts
 - **Signature:** `_error_from_failure_details`
 - **Summary:** Deprecated alias, served with a warning.
 
-#### `_extract_entity` (deprecated)
-
-- **Deprecated:** SqlApp._extract_entity is deprecated; use the public SqlApp.extract_entity instead. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.templates.sql_app import _extract_entity`
-- **Signature:** `_extract_entity`
-- **Summary:** Deprecated alias, served with a warning.
-
 #### `_redacted_validation_reason` (deprecated)
 
 - **Deprecated:** _redacted_validation_reason is deprecated; use application_sdk.errors.wire.redacted_validation_reason — the FailureDetails rebuild moved to errors.wire so non-SQL apps can use it. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.templates.sql_app import _redacted_validation_reason`
 - **Signature:** `_redacted_validation_reason`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `_resolve_credential_ref` (deprecated)
-
-- **Deprecated:** SqlApp._resolve_credential_ref is deprecated; use the public SqlApp.resolve_credential_ref instead. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.templates.sql_app import _resolve_credential_ref`
-- **Signature:** `_resolve_credential_ref`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `_resolve_output_path` (deprecated)
-
-- **Deprecated:** SqlApp._resolve_output_path is deprecated; use the public SqlApp.resolve_output_path instead. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.templates.sql_app import _resolve_output_path`
-- **Signature:** `_resolve_output_path`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `_transform_entity` (deprecated)
-
-- **Deprecated:** SqlApp._transform_entity is deprecated; use the public SqlApp.transform_entity instead. Will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.templates.sql_app import _transform_entity`
-- **Signature:** `_transform_entity`
 - **Summary:** Deprecated alias, served with a warning.
 
 #### `Audience` (deprecated)
@@ -11700,13 +11595,6 @@ SQL metadata extractor templates and their contracts
 - **Signature:** `TEMPORARY_PATH`
 - **Summary:** Deprecated alias, served with a warning.
 - **Defined in:** `application_sdk/constants.py`
-
-#### `upload_to_atlan` (deprecated)
-
-- **Deprecated:** upload_to_atlan is deprecated and will be removed in v4.0.0. Migrate to App.upload(UploadInput(local_path=..., tier=StorageTier.RETAINED)). See docs/concepts/file-reference.md for migration guidance. Do not use in new code.
-- **Import:** `from application_sdk.templates.base_metadata_extractor import upload_to_atlan`
-- **Signature:** `upload_to_atlan`
-- **Summary:** Deprecated alias, served with a warning.
 
 #### `UploadInput` (deprecated)
 
@@ -15385,13 +15273,6 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Signature:** `auth_credentials_strategy`
 - **Summary:** Deprecated alias, served with a warning.
 
-#### `client` (deprecated)
-
-- **Deprecated:** BaseE2ETest.client is deprecated and will be removed in v4.0. Use application_sdk.testing.harness.automation_engine.AEClient and application_sdk.testing.harness.atlas directly, reaching them from synchronous code through application_sdk.testing.harness.run_sync. Do not use in new code.
-- **Import:** `from application_sdk.testing.e2e.base import client`
-- **Signature:** `client`
-- **Summary:** Deprecated alias, served with a warning.
-
 #### `common_credential_keys` (deprecated)
 
 - **Deprecated:** common_credential_keys is deprecated; use a strategy built from your app's own credential model — no SDK code or test uses this module. Will be removed in v4.0.0. Do not use in new code.
@@ -15482,20 +15363,6 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Signature:** `Handler`
 - **Summary:** Deprecated alias, served with a warning.
 - **Defined in:** `application_sdk/testing/__init__.py`
-
-#### `list_keys` (deprecated)
-
-- **Deprecated:** MockStateStore.list_keys is deprecated and will be removed in v4.0.0. A Dapr state store cannot list keys, so DaprStateStore.list_keys always raises DaprListKeysUnsupportedError. Track the keys you need explicitly in a saved state document instead: save() one key whose value lists them, and load() it back. Do not use in new code.
-- **Import:** `from application_sdk.testing.mocks import list_keys`
-- **Signature:** `list_keys`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `list_workflow_slugs` (deprecated)
-
-- **Deprecated:** AEClient.list_workflow_slugs is deprecated; use AEClient.scan_workflow_slugs, which keeps the slugs it read when it could not read the whole listing and says whether it did — will be removed in v4.0.0. Do not use in new code.
-- **Import:** `from application_sdk.testing.harness.automation_engine.client import list_workflow_slugs`
-- **Signature:** `list_workflow_slugs`
-- **Summary:** Deprecated alias, served with a warning.
 
 #### `logger` (deprecated)
 
@@ -15683,13 +15550,6 @@ Test infrastructure — mocks, fixtures, hypothesis strategies, integration help
 - **Deprecated:** state_store_key_strategy is deprecated; use a strategy built from your app's own state-store keys — no SDK code or test uses this module. Will be removed in v4.0.0. Do not use in new code.
 - **Import:** `from application_sdk.testing.hypothesis.strategies.outputs.statestore import state_store_key_strategy`
 - **Signature:** `state_store_key_strategy`
-- **Summary:** Deprecated alias, served with a warning.
-
-#### `subscribe` (deprecated)
-
-- **Deprecated:** MockPubSub.subscribe is deprecated and will be removed in v4.0.0. It delivers published messages, but DaprPubSub.subscribe never did, so a test that passed here received nothing in production. Declare a SubscriptionConfig (application_sdk.handler.contracts) and call its handler directly in the test instead. Do not use in new code.
-- **Import:** `from application_sdk.testing.mocks import subscribe`
-- **Signature:** `subscribe`
 - **Summary:** Deprecated alias, served with a warning.
 
 #### `uuid_strategy` (deprecated)

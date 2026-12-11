@@ -388,6 +388,12 @@ measures app fields and third-party `extra=` keys, which the test cannot see.
 fields; an explicit keyword field wins over an `extra` entry with the same name. The SDK installs the
 adapter as Temporal's `workflow.logger`, so code written for a stdlib logger keeps its fields.
 
+Each record's source location names the code that logged it: the OTLP attributes `code.filepath`,
+`code.function` and `code.lineno`, and the object-store row's `file`, `function` and `line`. This holds
+for `get_logger(...)` calls (every level method, `log()`, `exception()` and `opt(...)`) and for stdlib or
+third-party loggers routed through the bridge; the SDK's and stdlib `logging`'s own frames are skipped,
+as stdlib `Logger.findCaller` skips them.
+
 ### Log provenance: the `source` field
 
 Every record carries a low-cardinality `source` attribute answering *which layer emitted this line*.
