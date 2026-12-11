@@ -902,7 +902,11 @@ The auth-type radio's `ui.hidden` is auto-derived from `credentialAuthOptions.le
 | Property | Type | Description |
 |---|---|---|
 | `uiConfig` | UIConfig | Setup form definition with tasks, rules. |
-| `inputs` | Mapping<FieldName, InputField> | Typed inputs with no setup-form widget. System apps only; see [System App Inputs](#system-app-inputs). |
+| `inputs` | Mapping<FieldName, InputField> | Typed inputs with no setup-form widget. System apps, and contracts with `inputBase = "Input"`; see [System App Inputs](#system-app-inputs). |
+| `inputBase` | `"Input"` \| `"ExtractionInput"` \| null | Base class of `_input.py`. Default `null` derives it. See [Input Model Options](#input-model-options). |
+| `inputModelExtra` | `"allow"` \| `"ignore"` \| `"forbid"` \| null | The `_input.py` class's `extra` setting. Default `null` keeps the base's. |
+| `widgetInputTypes` | Mapping<String, InputField> | Replaces the field type a `uiConfig` widget derives in `_input.py`, keyed by property name. |
+| `emitInputContractNode` | Boolean | Default `true`. `false` stops a system app with `inputs` writing its caller node. |
 
 ### Deploy Configuration
 
@@ -1102,6 +1106,21 @@ Use the typed `vpa` field rather than `overrides`: the chart key is `vpa`, and a
 
 For the single-pool case use key `"default"`. See `examples/deploy/` for the full single-pool example and `examples/pools/` for the two-pool example.
 
+### Input Model Options
+
+The SDK publishes an entrypoint's generated `AppInputContract` as its input contract (`/workflows/v1/input-contract`), and Heracles validates callers against it. These options make `_input.py` describe what the entrypoint's run actually receives. Every option defaults to the existing output.
+
+- **`inputBase`**: `"Input"` makes the class extend the SDK's plain `Input` instead of `ExtractionInput`. Use it on an entrypoint that is not an extraction run (an event drain, a scheduled job): `ExtractionInput` declares a connector run's fields (`connection`, `credential_ref`, `agent_json`, the filters, `output_prefix`, ...), which such an entrypoint never reads. It also allows `inputs` on the contract, for args the Automation Engine, Heracles or a trigger sets. Default `null`: `Input` for a system app, otherwise `ExtractionInput` (or `TreeSelectionExtractionInput`).
+- **`inputModelExtra`**: renders `model_config = ConfigDict(extra=...)`. Use `"allow"` when the runtime model keeps undeclared keys, so the published schema reports `additionalProperties: true`.
+- **`widgetInputTypes`**: replaces the field a `uiConfig` widget derives, keyed by its property name. Use it when the run receives a richer value than the widget's type: a `TextInput` that Heracles parses from JSON into a map of objects, a text field that must match a pattern, a blank value that means "the default". The field keeps the widget's help text unless the entry sets `doc`. The form, manifest and configmap are unchanged. `_e2e_substitutions.py` still follows the widget, so keep its default (`""` for a text widget) valid for the new type.
+- **`emitInputContractNode`**: `false` stops a system app with `inputs` writing `contract/generated/input.pkl`. Use it on a trigger-started system entrypoint, whose inputs no caller should set.
+
+**What changes:** only `_input.py` (and, for `emitInputContractNode`, the caller node).
+
+**Refused at `pkl eval`:** a `widgetInputTypes` key that names no `uiConfig` property rendering a field of its own; an opaque `JsonObjectField` there; `alias` or `blankIsDefault` inside an `ObjectField`; `blankIsDefault` with `required` or `coerceJsonString`.
+
+See `examples/input-model`.
+
 ### System Apps
 
 A system app runs only inside a tenant and is started by other apps' DAG nodes (popularity, publish, query intelligence, ...). It has no marketplace card. Set `type = "system"`:
@@ -1140,17 +1159,20 @@ inputs {
 
 | Field class | Renders | Notes |
 |---|---|---|
-| `StringField` | `str` | |
+| `StringField` | `str` | `pattern` renders `pattern=`; an explicit `default` must match it. |
 | `IntField` / `FloatField` | `int` / `float` | `min` / `max` render `ge=` / `le=`. A `default` outside them fails at `pkl eval`: the generated model does not validate defaults, so it would reach the app unchecked. |
 | `BoolField` | `bool` | |
 | `EnumField` | `Literal[...]` | `default` must be one of `values`. |
-| `ListField` | `Annotated[list[T], MaxItems(n)]` | `items` is a scalar field; `maxItems` defaults to 1000. Default elements are checked against `items`, bounds included. |
-| `MapField` | `Annotated[dict[str, V], MaxItems(n)]` | `values` is a scalar field or a `ListField`. Its only default is `{}`. |
+| `ListField` | `Annotated[list[T], MaxItems(n)]` | `items` is a scalar field or a `UnionField` of scalars; `maxItems` defaults to 1000. Default elements are checked against `items`, bounds included. `enforceMaxItems = true` also renders `max_length=n`, so validation refuses a longer list and the schema reports `maxItems`. |
+| `MapField` | `Annotated[dict[str, V], MaxItems(n)]` | `values` is a scalar field, a `ListField` or an `ObjectField`. Its only default is `{}`. `enforceMaxItems` as on `ListField`. |
+| `UnionField` | `A \| B \| ...` | `members` (two or more) are scalar fields or `ListField`s, tried in order. No default of its own: set `nullable` or `required`. |
 | `ObjectField` | its own model class | `className` must be unique. `extra="forbid"` by default; `allowExtra = true` renders `extra="ignore"`. |
 | `ConnectionRefField` / `FileReferenceField` / `TreeSelectionField` | the SDK types of the same name | `FileReferenceField` is the way to hand over large or binary payloads. |
 | `JsonObjectField` | `Annotated[dict[str, Any], MaxItems(n)]` | Opaque. Exists for widgets that post free-form JSON; `inputs` refuses it. |
 
-Every field also takes `doc` (rendered as a docstring), `required`, `nullable` (renders `T | None`), `lifecycle` / `lifecycleMessage` (as on widgets) and `coerceJsonString` (also accept the value as a JSON-encoded string, via one generated `field_validator`).
+Every field also takes `doc` (rendered as a docstring), `required`, `nullable` (renders `T | None`), `lifecycle` / `lifecycleMessage` (as on widgets) and `coerceJsonString` (also accept the value as a JSON-encoded string, via one generated `field_validator`; a `ListField` gets its own, which parses a JSON array). Top-level fields also take `alias` (the key callers send when it is not a valid field name, rendered `Field(alias=...)` with `populate_by_name=True` on the class) and `blankIsDefault` (`""` and `None` become the field's default, via one generated `field_validator`).
+
+`pattern` and `enforceMaxItems` render `Field(...)` arguments, so they are refused on a type nested inside another (a list's `items`, a map's `values`, a union's `members`).
 
 **Defaults** resolve in one order for every field:
 
@@ -1167,7 +1189,8 @@ A scalar that reaches step 4 fails at `pkl eval`. It has no natural empty value,
 
 **Refused at `pkl eval`:**
 
-- `inputs` on a non-system app. No manifest arg would pass them, so every run would see only their defaults.
+- `inputs` on an app that is neither a system app nor `inputBase = "Input"`. No manifest arg would pass them, so every run would see only their defaults.
+- `alias` on a system app's input: its caller node names each arg by field name.
 - `inputs` on a multi-entrypoint bundle root, which renders no `_input.py`.
 - A key that is also a `uiConfig` field, or that the generated class already declares (base, credential, publish or streaming fields).
 - Two different `ObjectField`s with the same `className`, or a `className` that would shadow a name `_input.py` declares or imports (`Input`, `AppInputContract`, `Field`, `ConnectionRef`, ...).

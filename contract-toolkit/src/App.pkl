@@ -123,6 +123,7 @@ typealias BoolField = InputsPkg.BoolField
 typealias EnumField = InputsPkg.EnumField
 typealias ListField = InputsPkg.ListField
 typealias MapField = InputsPkg.MapField
+typealias UnionField = InputsPkg.UnionField
 typealias ObjectField = InputsPkg.ObjectField
 typealias ConnectionRefField = InputsPkg.ConnectionRefField
 typealias FileReferenceField = InputsPkg.FileReferenceField
@@ -517,10 +518,13 @@ workflowConfigName: String = name
 /// Required for single-entrypoint apps (when `entrypoints` is empty).
 uiConfig: Widgets.UIConfig?
 
-/// Typed inputs that have no setup-form widget. System apps only (`type = "system"`).
+/// Typed inputs that have no setup-form widget. System apps (`type = "system"`)
+/// and contracts that set `inputBase = "Input"`.
 ///
 /// A system app is started by other apps' DAG nodes, so its inputs are the
-/// args those nodes pass, not form fields. Declare each one here, keyed by
+/// args those nodes pass, not form fields. An `inputBase = "Input"` entrypoint
+/// (an event drain, a scheduled job) also receives args no form posts, set by
+/// the Automation Engine, Heracles or a trigger. Declare each one here, keyed by
 /// the arg name callers send (snake_case, used as-is), and the toolkit renders
 /// them into `app/generated/_input.py`. The app imports the generated
 /// `AppInputContract` (subclassing it to add validators or properties) instead
@@ -536,12 +540,63 @@ uiConfig: Widgets.UIConfig?
 /// `manifest.json` and the workflow configmap still follow `uiConfig` only,
 /// so declaring inputs never creates a manifest.
 ///
-/// Refused at eval: `inputs` on a non-system app (no manifest arg would
-/// populate them, so they would always hold their defaults), on a
-/// multi-entrypoint bundle root (which renders no `_input.py`), a key that
-/// collides with a field the generated class already declares, and two
-/// different `ObjectField`s sharing a `className`.
+/// Refused at eval: `inputs` on an app that is neither a system app nor
+/// `inputBase = "Input"` (an extraction run's args come from its form, so
+/// they would always hold their defaults), on a multi-entrypoint bundle root
+/// (which renders no `_input.py`), a key that collides with a field the
+/// generated class already declares, two different `ObjectField`s sharing a
+/// `className`, and `alias` on a system app's input (its caller node names
+/// each arg by field name).
 inputs: Mapping<InputsPkg.FieldName, InputsPkg.InputField> = new Mapping {}
+
+/// Base class of the generated input model (`_input.py`). Default `null`
+/// derives it: `Input` for a system app; otherwise `ExtractionInput`, or
+/// `TreeSelectionExtractionInput` when the filter widgets set
+/// `treeSelection`.
+///
+/// Set `"Input"` on a contract whose entrypoint is not an extraction run (an
+/// event drain, a scheduled job, a background task). `ExtractionInput`
+/// declares a connector run's fields (`connection`, `credential_ref`,
+/// `agent_json`, the include/exclude filters, `output_prefix` and others), and
+/// the SDK publishes the generated class as the entrypoint's input contract,
+/// so an `ExtractionInput` base advertises fields the entrypoint never reads.
+/// `"Input"` also lets the contract declare `inputs`.
+///
+/// What changes: the class's base and import in `_input.py`, and which form
+/// fields count as declared by the base (`Input` declares only
+/// `workflow_id`, `correlation_id`, `app_name` and `workflow_slug`, so an
+/// `output_prefix` widget, for example, now renders its own field). What does
+/// not: the manifest, the configmaps, `atlan.yaml` and the e2e files.
+inputBase: ("Input" | "ExtractionInput")?
+
+/// The generated input model's `extra` setting: what validation does with a
+/// key the class does not declare. Default `null` keeps the base class's
+/// setting (`Input` and `ExtractionInput` ignore such keys).
+///
+/// `"allow"` keeps them on the model, and the published schema then reports
+/// `additionalProperties: true`; use it when the entrypoint's runtime model
+/// allows extra keys, so the published contract does not claim to drop args
+/// the run receives. `"forbid"` refuses them.
+///
+/// What changes: `_input.py` gains a `model_config = ConfigDict(extra=...)`
+/// line. What does not: every other file.
+inputModelExtra: ("allow" | "ignore" | "forbid")?
+
+/// Replaces the field type a `uiConfig` widget derives in `_input.py`, keyed
+/// by the widget's `uiConfig` property name. The form, the manifest and the
+/// configmap are unchanged: only the Python field changes.
+///
+/// Use it when the value the run receives is richer than the widget suggests,
+/// for example a `TextInput` that Heracles parses from JSON into an object
+/// map before substituting it (`MapField` of an `ObjectField`, with
+/// `coerceJsonString = true`), or a text field that must match a pattern and
+/// is required (`StringField` with `pattern` and `required`). The field keeps
+/// the widget's help text as its docstring unless the override sets `doc`.
+///
+/// Refused at eval: a key that is not a `uiConfig` property, or whose widget
+/// renders no field (`includeInInput = false`, or a field the base class
+/// declares), and an opaque `JsonObjectField`.
+widgetInputTypes: Mapping<String, InputsPkg.InputField> = new Mapping {}
 
 /// (Derived) An extraction app's `include-filter` / `exclude-filter` widgets.
 /// `ExtractionInput` declares both fields, so they generate no field of their own.
@@ -567,14 +622,15 @@ local treeFilterMode: Boolean = filterWidgets.values.any((u) -> setsTreeSelectio
 /// the args its callers pass, not an extraction run's, so it extends the SDK's
 /// plain `Input` instead of `ExtractionInput`.
 local inputBaseClass: String =
-  if (isSystemApp) "Input"
+  if (inputBase == "Input") "Input"
+  else if (isSystemApp && inputBase == null) "Input"
   else if (treeFilterMode) "TreeSelectionExtractionInput"
   else "ExtractionInput"
 
 /// (Derived) Fields the base input class already declares. A generated field
 /// with one of these names is skipped (UI) or refused (`inputs`).
 local inputBaseProvidedFields: Set<String> =
-  if (isSystemApp) SdkNamesPkg.inputFields
+  if (inputBaseClass == "Input") SdkNamesPkg.inputFields
   else SdkNamesPkg.extractionInputFields
 
 /// (Derived) Skipped form fields the base class declares only from a recent SDK
@@ -599,6 +655,16 @@ local inputAllObjects: List<InputsPkg.ObjectField> =
 /// (Derived) One class per `className`, in dependency order.
 local inputNestedClasses: List<InputsPkg.ObjectField> =
   inputAllObjects.fold(List(), (acc: List<InputsPkg.ObjectField>, o: InputsPkg.ObjectField) ->
+    if (acc.any((a) -> a.className == o.className)) acc else acc.add(o))
+
+/// (Derived) Every nested object `_input.py` declares: those of `inputs` and
+/// of `widgetInputTypes`, dependencies first.
+local modelAllObjects: List<InputsPkg.ObjectField> =
+  inputAllObjects + widgetInputTypes.toMap().values.flatMap((f) -> f.nestedClasses).toList()
+
+/// (Derived) One class per `className` for `_input.py`, in dependency order.
+local modelNestedClasses: List<InputsPkg.ObjectField> =
+  modelAllObjects.fold(List(), (acc: List<InputsPkg.ObjectField>, o: InputsPkg.ObjectField) ->
     if (acc.any((a) -> a.className == o.className)) acc else acc.add(o))
 
 /// Name of the generated caller node class (`contract/generated/input.pkl`).
@@ -633,6 +699,18 @@ inputContractPath: String = "contract/generated/input.pkl"
 /// place (as the toolkit's own example does) sets this.
 inputContractToolkitImport: String = "../App.pkl"
 
+/// Whether a system app with `inputs` renders its caller node
+/// (`inputContractPath`). Default `true`.
+///
+/// Set `false` on a system entrypoint that no other app starts, such as an
+/// event- or schedule-triggered job: the Automation Engine sets its args, and
+/// a caller node would invite callers to set inputs the app owns (a default
+/// that a DAG-node arg would override, for example).
+///
+/// What changes: the caller node is not written. What does not: `_input.py`
+/// and every other file.
+emitInputContractNode: Boolean = true
+
 /// (Set by a bundle root) The `appName` the caller node defaults to. A
 /// single-entrypoint system app leaves it at `name`. A system bundle sets it
 /// on each system sub-contract to the bundle's `name`: one App class, one
@@ -651,8 +729,10 @@ local _inputsCheck: Any =
   if (inputs.isEmpty) null
   else if (!entrypoints.isEmpty)
     throw("App.pkl: `inputs` is declared on a multi-entrypoint bundle root, which renders no `_input.py` of its own, so the inputs would be dropped. Declare `inputs` on each entrypoint's `contract` instead.")
-  else if (!isSystemApp)
-    throw("App.pkl: `inputs` is only supported on system apps (`type = \"system\"`). Nothing in this app's manifest would pass them, so every run would see only their defaults. Use `uiConfig` for setup-form inputs.")
+  else if (!isSystemApp && inputBaseClass != "Input")
+    throw("App.pkl: `inputs` is only supported on system apps (`type = \"system\"`) and on contracts with `inputBase = \"Input\"`. Nothing in this app's manifest would pass them, so every run would see only their defaults. Use `uiConfig` for setup-form inputs, or set `inputBase = \"Input\"` when the Automation Engine, Heracles or a trigger sets these args.")
+  else if (isSystemApp && inputs.toMap().values.any((f) -> f.alias != null))
+    throw("App.pkl: `inputs` field(s) \(inputs.toMap().filter((_, f) -> f.alias != null).keys.toList().sort().join(", ")) set `alias` on a system app. Its caller node (`contract/generated/input.pkl`) names each arg by field name, so callers would send a key the model does not read. Use the arg name as the field name.")
   else
     let (keys = inputs.keys)
     let (uiNames = (uiConfig?.properties ?? Map()).keys.map((k) -> toPyFieldName(k)))
@@ -678,6 +758,39 @@ local _inputsCheck: Any =
     else if (!clashPyNames.isEmpty)
       throw("App.pkl: ObjectField className(s) \(clashPyNames.toList().sort()) would shadow a class `_input.py` declares or imports. Rename the object(s).")
     else null
+
+/// The `_input.py` fields `widgetInputTypes` may replace: each `uiConfig`
+/// property that renders a field of its own, keyed by property name.
+local overridableWidgetFields: Set<String> = (uiConfig?.properties ?? Map())
+  .filter((k, u) -> u.includeInInput && !inputBaseProvidedFields.contains(toPyFieldName(k)))
+  .keys
+
+/// Refuses `widgetInputTypes` entries that would replace nothing, and
+/// field options that `_input.py` cannot honour where they are set.
+local _widgetInputTypesCheck: Any =
+  let (unknownKeys = widgetInputTypes.keys.filter((k) -> !overridableWidgetFields.contains(k)))
+  let (opaque = widgetInputTypes.toMap().filter((_, f) -> f.opaque).keys)
+  let (shadowing = modelAllObjects.map((o) -> o.className).toSet().filter((c) -> SdkNamesPkg.inputModuleNames.contains(c)))
+  let (nested = modelAllObjects.flatMap((o) -> o.fields.toMap().entries.toList())
+    .filter((e) -> e.value.alias != null || e.value.blankIsDefault))
+  let (blankBad = (inputs.toMap() + widgetInputTypes.toMap())
+    .filter((_, f) -> f.blankIsDefault && (f.required || f.coerceJsonString)))
+  let (dupClasses = modelAllObjects
+    .filter((o) -> modelAllObjects.any((p) -> p.className == o.className && p != o))
+    .map((o) -> o.className).toSet())
+  if (!unknownKeys.isEmpty)
+    throw("App.pkl: `widgetInputTypes` key(s) \(unknownKeys.toList().sort().join(", ")) name no uiConfig property that renders an `_input.py` field of its own. Use the uiConfig property name of a widget with `includeInInput = true` whose field the base class (\(inputBaseClass)) does not declare.")
+  else if (!opaque.isEmpty)
+    throw("App.pkl: `widgetInputTypes` field(s) \(opaque.toList().sort().join(", ")) are or contain a JsonObjectField, an opaque dict[str, Any]. Declare the shape with an ObjectField, or a MapField of a known value type.")
+  else if (!nested.isEmpty)
+    throw("App.pkl: ObjectField field(s) \(nested.map((e) -> e.key).distinct.sort().join(", ")) set `alias` or `blankIsDefault`, which apply to top-level fields only. Set them on a field of `inputs` or `widgetInputTypes`.")
+  else if (!blankBad.isEmpty)
+    throw("App.pkl: field(s) \(blankBad.keys.toList().sort().join(", ")) set `blankIsDefault` with `required = true` or `coerceJsonString = true`. A required field has no default to fall back to, and `coerceJsonString` already reads a blank string as empty. Drop one of the two.")
+  else if (!dupClasses.isEmpty)
+    throw("App.pkl: different ObjectFields share className(s) \(dupClasses.toList().sort()). Give each nested object a unique className, or reuse one ObjectField value.")
+  else if (!shadowing.isEmpty)
+    throw("App.pkl: ObjectField className(s) \(shadowing.toList().sort().join(", ")) would shadow a class `_input.py` declares or imports. Rename the object(s).")
+  else null
 
 // ── MANIFEST CONFIG ───────────────────────────────────────────────────────────
 
@@ -4219,17 +4332,70 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
   local props = uiConfig?.properties ?? Map()
   local skipFields: Set<String> = inputBaseProvidedFields
   // Every class field, in order: widget-derived first, then `inputs`.
+  // A `widgetInputTypes` entry replaces the widget's derived field, keeping the
+  // widget's help text as its docstring unless the entry sets its own.
   local classFields: List<Pair<String, InputsPkg.InputField>> = (new Listing {
     for (k, u in props) {
       when (u.includeInInput && !skipFields.contains(toPyFieldName(k))) {
-        Pair(toPyFieldName(k), widgetInputField(u))
+        Pair(toPyFieldName(k),
+          let (typed = widgetInputTypes.getOrNull(k))
+          if (typed == null) widgetInputField(u)
+          else
+            let (typedDoc = if (typed.doc == "") u.helpText else typed.doc)
+            (typed) { doc = typedDoc })
       }
     }
   }).toList() + inputs.toMap().entries.toList()
   local fieldLines: String =
     classFields.fold("", (acc: String, e: Pair<String, InputsPkg.InputField>) -> acc + InputsPkg.renderField(e.first, e.second, "    "))
+  // A JSON-string list field is parsed by its own validator: the object one
+  // passes a parsed list through as the raw string.
   local objectStringCoercionFields: List<String> =
-    classFields.filter((e) -> e.second.coerceJsonString).map((e) -> e.first)
+    classFields.filter((e) -> e.second.coerceJsonString && !(e.second is InputsPkg.ListField)).map((e) -> e.first)
+  local arrayStringCoercionFields: List<String> =
+    classFields.filter((e) -> e.second.coerceJsonString && e.second is InputsPkg.ListField).map((e) -> e.first)
+  local arrayStringCoercionBlock: String = if (!arrayStringCoercionFields.isEmpty)
+    "    @field_validator(\(pyQuotedCsv(arrayStringCoercionFields)), mode=\"before\")\n" +
+    "    @classmethod\n" +
+    "    def _coerce_json_array_strings(cls, value: Any) -> Any:\n" +
+    "        if not isinstance(value, str):\n" +
+    "            return value\n" +
+    "        stripped = value.strip()\n" +
+    "        if not stripped:\n" +
+    "            return []\n" +
+    "        try:\n" +
+    "            parsed = orjson.loads(stripped)\n" +
+    "        except orjson.JSONDecodeError:\n" +
+    "            logger.debug(\n" +
+    "                \"Coercion input was not valid JSON; passing the raw \"\n" +
+    "                \"string through for downstream validation.\"\n" +
+    "            )\n" +
+    "            return value\n" +
+    "        if isinstance(parsed, list):\n" +
+    "            return parsed\n" +
+    "        return value\n\n"
+  else ""
+  local blankIsDefaultFields: List<String> =
+    classFields.filter((e) -> e.second.blankIsDefault).map((e) -> e.first)
+  local blankIsDefaultBlock: String = if (!blankIsDefaultFields.isEmpty)
+    "    @field_validator(\(pyQuotedCsv(blankIsDefaultFields)), mode=\"before\")\n" +
+    "    @classmethod\n" +
+    "    def _blank_is_default(cls, value: Any, info: ValidationInfo) -> Any:\n" +
+    "        if value is None or value == \"\":\n" +
+    "            return cls.model_fields[info.field_name or \"\"].get_default(\n" +
+    "                call_default_factory=True\n" +
+    "            )\n" +
+    "        return value\n\n"
+  else ""
+  local hasAliases: Boolean = classFields.any((e) -> e.second.alias != null)
+  local modelConfigLine: String =
+    if (inputModelExtra == null && !hasAliases) ""
+    else
+      let (kws = List(
+        if (inputModelExtra != null) "extra=\"\(inputModelExtra)\"" else null,
+        if (hasAliases) "populate_by_name=True" else null
+      ).filterNonNull())
+      "    model_config = ConfigDict(\(kws.join(", ")))\n\n"
   local objectStringCoercionBlock: String = if (!objectStringCoercionFields.isEmpty)
     "    @field_validator(\(pyQuotedCsv(objectStringCoercionFields)), mode=\"before\")\n" +
     "    @classmethod\n" +
@@ -4260,13 +4426,13 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     "if not _SDK_FLOOR_FIELDS <= \(inputBaseClass).model_fields.keys():\n" +
     "    raise ImportError(\"This input contract requires atlan-application-sdk>=\(sdkFloorVersion!!)\")\n\n\n"
   local nestedClassText: String =
-    inputNestedClasses.fold("", (acc: String, o: InputsPkg.ObjectField) -> acc + InputsPkg.renderClass(o) + "\n\n")
+    modelNestedClasses.fold("", (acc: String, o: InputsPkg.ObjectField) -> acc + InputsPkg.renderClass(o) + "\n\n")
   // The declaration line of every field the module renders, top-level and
   // nested, with string literals emptied: the code imports are chosen from.
   // Docstrings (help text) and string defaults are left out, so prose that
   // mentions `Literal[` or `: ConnectionRef` adds no import ruff would delete.
   local fieldText: String = PyFormatPkg.blankStrings(
-    (classFields + inputNestedClasses.flatMap((o) -> o.fields.toMap().entries.toList()))
+    (classFields + modelNestedClasses.flatMap((o) -> o.fields.toMap().entries.toList()))
       .map((e) -> InputsPkg.renderFieldLine(e.first, e.second))
       .join("\n"))
   local stringMapCoercionFields: List<String> = (new Listing {
@@ -4308,8 +4474,10 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
   else ""
   local coercionFieldsPresent: Boolean =
     !objectStringCoercionFields.isEmpty || !stringMapCoercionFields.isEmpty
+      || !arrayStringCoercionFields.isEmpty
+  local validatorsPresent: Boolean = coercionFieldsPresent || !blankIsDefaultFields.isEmpty
   local objectStringCoercionSeparator: String =
-    if (!fieldLines.isEmpty && coercionFieldsPresent) "\n" else ""
+    if (!fieldLines.isEmpty && validatorsPresent) "\n" else ""
   local credFieldLine: String = if (credentialFieldName != null && !skipFields.contains(credentialFieldName!!))
     "    \(credentialFieldName!!): CredentialRef | None = None\n"
   else ""
@@ -4372,16 +4540,19 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     "    \"\"\"Object-store key holding this micro-batch's events; AE always sets it.\"\"\"\n"
   else ""
   local classBody: String =
+    modelConfigLine +
     publishHashExcludeBlock +
     fieldLines +
     objectStringCoercionSeparator +
     objectStringCoercionBlock +
     stringMapCoercionBlock +
+    arrayStringCoercionBlock +
+    blankIsDefaultBlock +
     credFieldLine +
     publishFieldBlock +
     streamingFieldBlock
   local usesAnnotated: Boolean = fieldText.contains("Annotated[")
-  local usesAny: Boolean = fieldText.contains("dict[str, Any]") || coercionFieldsPresent
+  local usesAny: Boolean = fieldText.contains("dict[str, Any]") || validatorsPresent
   local usesLiteral: Boolean = fieldText.contains("Literal[")
   local usesClassVar: Boolean = includePublishInputFields
   local typingImports: List<String> = (new Listing {
@@ -4408,13 +4579,18 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
   local pydanticImports: List<String> = (new Listing {
     when (!nestedClassText.isEmpty) {
       "BaseModel"
+    }
+    when (!nestedClassText.isEmpty || !modelConfigLine.isEmpty) {
       "ConfigDict"
     }
     when (fieldText.contains(" = Field(")) {
       "Field"
     }
-    when (coercionFieldsPresent) {
+    when (validatorsPresent) {
       "field_validator"
+    }
+    when (!blankIsDefaultFields.isEmpty) {
+      "ValidationInfo"
     }
   }).toList()
   local pydanticImportLines: String =
@@ -6082,6 +6258,7 @@ output =
   // atlan.yaml forces this when it renders; without atlan.yaml nothing else does.
   let (_sysRootTriggerCheck = if (emitAtlanYaml) null else _systemRootTriggersCheck)
   let (_inputsDeclCheck = _inputsCheck)
+  let (_widgetTypesCheck = _widgetInputTypesCheck)
   // Forced here because a bundle root never evaluates manifestData, which is the only
   // other reader of legacyWorkflowTypes — the misplacement would otherwise stay lazy.
   let (_legacyAliasPlacementCheck = _legacyWorkflowTypesPlacementCheck)
@@ -6144,7 +6321,7 @@ output =
         }
         // The DAG node a system app's callers add to start it, derived from
         // `inputs` so no caller restates the app's args by hand.
-        when (isSystemApp && !inputs.isEmpty) {
+        when (isSystemApp && !inputs.isEmpty && emitInputContractNode) {
           [inputContractPath] = new FileOutput {
             text = InputContractPkg.render(
               inputContractClassName,

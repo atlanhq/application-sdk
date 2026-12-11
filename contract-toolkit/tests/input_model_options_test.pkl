@@ -1,0 +1,120 @@
+// FND-6243: options that make a generated `_input.py` describe what an
+// entrypoint's run receives: `inputBase`, `inputModelExtra`,
+// `widgetInputTypes`, `inputs` on an `inputBase = "Input"` contract, and the
+// field options `pattern`, `alias`, `blankIsDefault`, `enforceMaxItems`,
+// `UnionField`, `MapField` of an `ObjectField`, plus `emitInputContractNode`.
+
+amends "pkl:test"
+
+import "../examples/input-model/app.pkl" as inputModel
+import "../examples/minimal/app.pkl" as minimalApp
+import "../examples/system-app/app.pkl" as systemApp
+import "../src/App.pkl" as App
+
+local inputPy: String = inputModel.output.files["app/generated/_input.py"].text
+local minimalPy: String = minimalApp.output.files["app/generated/_input.py"].text
+
+local function render(m: App): Map<String, String> =
+  m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local function refusal(m: App): String =
+  module.catch(() -> render(m))
+
+local function inputPyOf(m: App): String = render(m)["app/generated/_input.py"]
+
+local plain = (minimalApp) {
+  inputBase = "Input"
+}
+
+facts {
+  ["inputBase = Input extends the plain SDK Input"] {
+    inputPy.contains("from application_sdk.contracts.base import Input\n")
+    inputPy.contains("class AppInputContract(Input):")
+    !inputPy.contains("ExtractionInput")
+    inputPyOf(plain).contains("class AppInputContract(Input):")
+  }
+  ["The default base is unchanged"] {
+    minimalPy.contains("class AppInputContract(ExtractionInput):")
+  }
+  ["inputModelExtra and alias render one model_config line"] {
+    inputPy.contains("    model_config = ConfigDict(extra=\"allow\", populate_by_name=True)\n")
+    inputPyOf((plain) { inputModelExtra = "forbid" }).contains("model_config = ConfigDict(extra=\"forbid\")")
+    !minimalPy.contains("model_config")
+  }
+  ["widgetInputTypes retypes a form field and keeps its help text"] {
+    inputPy.contains("    report_id: str = Field(\n        default=\"\",\n        pattern=")
+    inputPy.contains("    schedule_id: str\n")
+    inputPy.contains("\"\"\"GUID of the report to run.\"\"\"")
+    inputPy.contains("variables: Annotated[dict[str, Variable], MaxItems(100)] = Field(")
+  }
+  ["enforceMaxItems renders max_length beside the factory"] {
+    inputPy.contains("default_factory=list, max_length=100")
+  }
+  ["UnionField renders its members in order"] {
+    inputPy.contains("value: str | int | bool | Annotated[list[str | int], MaxItems(1000)] | None = None")
+  }
+  ["A JSON-string list field gets its own validator"] {
+    inputPy.contains("@field_validator(\"recipients\", mode=\"before\")\n    @classmethod\n    def _coerce_json_array_strings(")
+    inputPy.contains("@field_validator(\"variables\", mode=\"before\")\n    @classmethod\n    def _coerce_json_object_strings(")
+  }
+  ["blankIsDefault adds one validator over its fields"] {
+    inputPy.contains("@field_validator(\"output_format\", \"run_count\", mode=\"before\")")
+    inputPy.contains("def _blank_is_default(cls, value: Any, info: ValidationInfo) -> Any:")
+    inputPy.contains("ValidationInfo")
+  }
+  ["alias renders Field(alias=...)"] {
+    inputPy.contains("user_id: str = Field(default=\"\", alias=\"user-id\")")
+  }
+  ["inputs on a non-system contract is refused unless inputBase = Input"] {
+    refusal((minimalApp) { inputs { ["x"] = new App.StringField { default = "" } } })
+      .contains("`inputs` is only supported on system apps (`type = \"system\"`) and on contracts with `inputBase = \"Input\"`")
+    inputPyOf((plain) { inputs { ["x"] = new App.StringField { default = "" } } })
+      .contains("    x: str = \"\"\n")
+  }
+  ["widgetInputTypes refuses a key that names no rendered form field"] {
+    refusal((minimalApp) { widgetInputTypes { ["nope"] = new App.StringField { default = "" } } })
+      .contains("`widgetInputTypes` key(s) nope name no uiConfig property")
+    inputPyOf((minimalApp) { widgetInputTypes { ["target"] = new App.StringField { default = "" } } })
+      .contains("target: str = \"\"")
+  }
+  ["widgetInputTypes refuses an opaque field"] {
+    refusal((minimalApp) { widgetInputTypes { ["target"] = new App.JsonObjectField {} } })
+      .contains("`widgetInputTypes` field(s) target are or contain a JsonObjectField")
+  }
+  ["blankIsDefault is refused on a required or coerced field"] {
+    refusal((plain) { inputs { ["x"] = new App.StringField { required = true; blankIsDefault = true } } })
+      .contains("set `blankIsDefault` with `required = true` or `coerceJsonString = true`")
+  }
+  ["alias and blankIsDefault are refused inside a nested object"] {
+    refusal((plain) {
+      inputs {
+        ["o"] = new App.ObjectField {
+          className = "Thing"
+          fields { ["a"] = new App.StringField { default = ""; alias = "a-b" } }
+        }
+      }
+    }).contains("ObjectField field(s) a set `alias` or `blankIsDefault`")
+  }
+  ["alias is refused on a system app's inputs"] {
+    refusal((systemApp) { inputs { ["user_id"] = new App.StringField { default = ""; alias = "user-id" } } })
+      .contains("set `alias` on a system app")
+  }
+  ["A StringField default must match its pattern"] {
+    refusal((plain) { inputs { ["x"] = new App.StringField { default = "abc"; pattern = "^[0-9]+$" } } })
+      .contains("StringField default \"abc\" does not match its pattern")
+  }
+  ["pattern and enforceMaxItems are refused where they cannot render"] {
+    module.catch(() -> new App.ListField { items = new App.StringField { pattern = "^a$" } }.pyType)
+      .contains("Type constraint")
+    module.catch(() -> new App.UnionField {
+      nullable = true
+      members { new App.StringField {}; new App.ListField { items = new App.StringField {}; enforceMaxItems = true } }
+    }.pyType).contains("Type constraint")
+  }
+  ["emitInputContractNode = false drops only the caller node"] {
+    systemApp.output.files.containsKey("contract/generated/input.pkl")
+    !render((systemApp) { emitInputContractNode = false }).containsKey("contract/generated/input.pkl")
+    render((systemApp) { emitInputContractNode = false })["app/generated/_input.py"]
+      == systemApp.output.files["app/generated/_input.py"].text
+  }
+}

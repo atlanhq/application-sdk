@@ -1,0 +1,104 @@
+/// Input-model example: a scheduled job (not an extraction run) whose
+/// generated `_input.py` describes exactly what its run receives.
+///
+/// - `inputBase = "Input"`: the class extends the SDK's plain `Input`, not
+///   `ExtractionInput`, so it advertises no connector fields.
+/// - `inputModelExtra = "allow"`: keys the class does not declare are kept.
+/// - `widgetInputTypes`: the form's text widgets post strings, but the run
+///   receives a GUID, a bounded list parsed from JSON, a map of
+///   typed objects parsed from JSON, and blank values read as the default.
+/// - `inputs`: args no form posts (the scheduler sets them), one of them
+///   under a kebab-case alias.
+amends "../../src/App.pkl"
+
+name = "input-model"
+displayName = "Input Model Example"
+icon = "https://assets.atlan.com/assets/ph-calendar-light.svg"
+hasCredentialConfig = false
+
+inputBase = "Input"
+inputModelExtra = "allow"
+
+pipeline {
+  publish = null
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Report"] {
+      inputs {
+        ["report_id"] = new TextInput {
+          title = "Report"
+          required = true
+          helpText = "GUID of the report to run."
+        }
+        ["recipients"] = new TagsInput {
+          title = "Recipients"
+          helpText = "Email addresses that receive the report."
+        }
+        ["variables"] = new TextInput {
+          title = "Variables"
+          helpText = "JSON object of variable name to {\"value\", \"type\"}."
+          defaultValue = "{}"
+        }
+        ["output_format"] = new DropDown {
+          title = "Format"
+          possibleValues { ["csv"] = "CSV" }
+          default = "csv"
+        }
+      }
+    }
+  }
+}
+
+widgetInputTypes {
+  // Empty, or a GUID. `_e2e_substitutions.py` still follows the widget (default ""),
+  // so a pattern that refused "" would fail every default e2e run.
+  ["report_id"] = new StringField {
+    default = ""
+    pattern = "^([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})?$"
+  }
+  ["recipients"] = new ListField {
+    items = new StringField {}
+    maxItems = 100
+    enforceMaxItems = true
+    coerceJsonString = true
+  }
+  ["variables"] = new MapField {
+    maxItems = 100
+    coerceJsonString = true
+    values = new ObjectField {
+      className = "Variable"
+      doc = "One variable's value."
+      allowExtra = true
+      fields {
+        ["value"] = new UnionField {
+          nullable = true
+          members {
+            new StringField {}
+            new IntField {}
+            new BoolField {}
+            new ListField {
+              items = new UnionField {
+                members { new StringField {}; new IntField {} }
+              }
+            }
+          }
+        }
+        ["type"] = new StringField { default = "" }
+      }
+    }
+  }
+  ["output_format"] = new StringField { default = "csv"; blankIsDefault = true }
+}
+
+inputs {
+  // The scheduler always sets it: no default.
+  ["schedule_id"] = new StringField { required = true }
+  ["run_count"] = new IntField { default = 0; min = 0; blankIsDefault = true }
+  ["user_id"] = new StringField {
+    default = ""
+    alias = "user-id"
+    doc = "The schedule owner's user id; the scheduler sets it."
+  }
+}

@@ -84,7 +84,8 @@ inputModuleNames: Set<String> = Set(
   "Annotated",
   "Any",
   "ClassVar",
-  "Literal"
+  "Literal",
+  "ValidationInfo"
 )
 
 /// Fields `application_sdk.testing.e2e.substitutions.MustacheSubstitutions`

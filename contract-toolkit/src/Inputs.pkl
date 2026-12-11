@@ -99,6 +99,19 @@ abstract class InputField {
   /// this set.
   coerceJsonString: Boolean = false
 
+  /// The key callers send for this field, when it differs from the field name
+  /// (for example `user-id`, which is not a valid Python name). Renders
+  /// `Field(alias=...)`, and the generated class sets `populate_by_name=True`,
+  /// so the field name is accepted as well. The published schema names the
+  /// property by its alias. Top-level fields only.
+  alias: String(!isEmpty)?
+
+  /// Treat `""` and `None` as "not given": the generated class adds one
+  /// `field_validator` (`mode="before"`) that replaces either with the
+  /// field's default, so a caller that posts a blank form value gets the
+  /// default instead of a validation error. Top-level fields only.
+  blankIsDefault: Boolean = false
+
   /// Whether this field is, or contains, an opaque `JsonObjectField`.
   hidden opaque: Boolean = false
 
@@ -127,9 +140,19 @@ abstract class InputField {
 class StringField extends InputField {
   default: String?
 
+  /// A regular expression the value must match, rendered as `pattern=`.
+  /// An explicit `default` must match it too.
+  pattern: String(!isEmpty)?
+
   pyType = "str"
-  pyExplicitDefault = if (default != null) pyStr(default!!) else null
-  function accepts(value: ScalarValue): Boolean = value is String
+  pyExplicitDefault =
+    if (default == null) null
+    else if (pattern != null && !default!!.contains(Regex(pattern!!)))
+      throw("StringField default \(pyStr(default!!)) does not match its pattern \(pyStr(pattern!!)).")
+    else pyStr(default!!)
+  pyConstraints = if (pattern != null) List("pattern=\(pyStr(pattern!!))") else List()
+  function accepts(value: ScalarValue): Boolean =
+    value is String && (pattern == null || value.contains(Regex(pattern!!)))
 }
 
 class IntField extends InputField {
@@ -223,16 +246,42 @@ class JsonObjectField extends InputField {
 
 typealias ElementField = StringField | IntField | FloatField | BoolField | EnumField | ConnectionRefField
 
+/// Whether `f` sets `pattern` or `enforceMaxItems`. Both render as `Field(...)`
+/// arguments, which a type nested inside another (a list's items, a map's
+/// values, a union's members) has no place for, so they are refused there.
+const local function setsFieldKwargs(f: InputField): Boolean =
+  (f is StringField && f.pattern != null)
+    || (f is ListField && f.enforceMaxItems)
+    || (f is MapField && f.enforceMaxItems)
+
+/// A value that may take any one of several field types: `A | B | ...`, in the
+/// order given (pydantic tries each in turn). Every member is bounded, so the
+/// union is too. It has no default of its own: set `nullable = true` (default
+/// `None`) or `required = true`.
+class UnionField extends InputField {
+  members: Listing<ElementField | ListField>(length >= 2, toList().every((m) -> !setsFieldKwargs(m)))
+
+  pyType = members.toList().map((m) -> m.pyType).join(" | ")
+  function accepts(value: ScalarValue): Boolean = members.toList().any((m) -> m.accepts(value))
+}
+
 /// A bounded list of scalars. Renders `Annotated[list[T], MaxItems(n)]`.
 class ListField extends InputField {
-  items: ElementField
+  /// The element type. A `UnionField` may list scalar members only.
+  items: (ElementField | UnionField(members.toList().every((m) -> !(m is ListField))))(!setsFieldKwargs(this))
 
   maxItems: Int(isPositive) = 1000
 
   /// Explicit default elements. Each must be valid for `items`.
   default: Listing<ScalarValue>?
 
+  /// Also refuse more than `maxItems` entries at validation (`max_length=`),
+  /// which the published schema then reports as `maxItems`. Without it,
+  /// `MaxItems(n)` only bounds the SDK's payload-safety check.
+  enforceMaxItems: Boolean = false
+
   pyType = "Annotated[list[\(items.pyType)], MaxItems(\(maxItems))]"
+  pyConstraints = if (enforceMaxItems) List("max_length=\(maxItems)") else List()
   pyDefaultIsFactory = true
   pyNaturalDefault = "list"
   pyExplicitDefault =
@@ -248,15 +297,24 @@ class ListField extends InputField {
 }
 
 /// A bounded string-keyed map. Renders `Annotated[dict[str, V], MaxItems(n)]`.
-/// Its only default is the empty map.
+/// Its only default is the empty map. A value may be a nested `ObjectField`,
+/// rendered as its own class.
 class MapField extends InputField {
-  values: ElementField | ListField
+  values: (ElementField | ListField | ObjectField)(!setsFieldKwargs(this))
 
   maxItems: Int(isPositive) = 1000
 
+  /// Also refuse more than `maxItems` entries at validation (`max_length=`),
+  /// which the published schema then reports as `maxItems`. Without it,
+  /// `MaxItems(n)` only bounds the SDK's payload-safety check.
+  enforceMaxItems: Boolean = false
+
   pyType = "Annotated[dict[str, \(values.pyType)], MaxItems(\(maxItems))]"
+  pyConstraints = if (enforceMaxItems) List("max_length=\(maxItems)") else List()
   pyDefaultIsFactory = true
   pyNaturalDefault = "dict"
+  opaque = values.opaque
+  nestedClasses = values.nestedClasses
 }
 
 /// A nested object, rendered as its own pydantic model class.
@@ -321,9 +379,12 @@ function renderFieldLine(name: String, f: InputField): String =
     else if (f.pyNaturalDefault != null) f.pyNaturalDefault
     else throw("Input field `\(name)` has no default: set `default`, `required = true` or `nullable = true`."))
   let (isFactory = dflt != null && dflt != "None" && f.pyDefaultIsFactory)
-  let (constraints = f.pyConstraints.join(", "))
+  let (aliasKw = if (f.alias != null) "alias=\(pyStr(f.alias!!))" else null)
+  let (constraints = (f.pyConstraints + List(aliasKw).filterNonNull()).join(", "))
   let (base =
-    if (isFactory) "\(name): \(typ) = Field(default_factory=\(dflt))"
+    if (isFactory)
+      if (constraints.isEmpty) "\(name): \(typ) = Field(default_factory=\(dflt))"
+      else "\(name): \(typ) = Field(default_factory=\(dflt), \(constraints))"
     else if (dflt == null)
       if (constraints.isEmpty) "\(name): \(typ)" else "\(name): \(typ) = Field(\(constraints))"
     else if (constraints.isEmpty) "\(name): \(typ) = \(dflt)"
