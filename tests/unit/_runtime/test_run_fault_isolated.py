@@ -250,6 +250,79 @@ def test_only_the_discard_that_removes_the_pool_names_its_caller():
     assert live.discarded_by is peer
 
 
+def test_isolation_pool_exposes_a_broken_flag():
+    """``run_fault_isolated`` reads the executor's private ``_broken`` flag to
+    tell a broken pool's IPC failure from any other ``OSError`` on submit. A
+    CPython that renames it fails here by name rather than letting a crashed
+    peer's pool leak a raw ``OSError`` again."""
+    with ProcessPoolExecutor(max_workers=1) as executor:
+        assert executor._broken is False
+
+
+def _pool_whose_submit_raises(
+    monkeypatch: pytest.MonkeyPatch, width: int, *, breaks_pool: bool
+) -> "offload._IsolationPool":
+    """The live width-``width`` pool, with a submit that fails the way CPython
+    3.11's does when a crash breaks the pool while it is spawning a child: it
+    marks the pool broken, then pickling the closed call-queue reader raises
+    ``OSError('handle is closed')`` (FND-6248). Spawns no child."""
+    pool = offload._acquire_process_pool(width)
+    offload._release_process_pool(width, pool)
+
+    def submit(*_args: object, **_kwargs: object) -> None:
+        if breaks_pool:
+            pool.executor._broken = "A child process terminated abruptly"
+        raise OSError("handle is closed")
+
+    monkeypatch.setattr(pool.executor, "submit", submit)
+    return pool
+
+
+async def test_a_pool_broken_during_submit_surfaces_as_broken_pool(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """A sibling whose submit lost the race with a peer's native crash gets
+    ``BrokenProcessPool``, not the ``OSError`` CPython raised. The pool is
+    discarded with no culprit, so the crash is not retried."""
+    width = 12  # a width no other test uses, so the pool is this test's own
+    pool = _pool_whose_submit_raises(monkeypatch, width, breaks_pool=True)
+
+    with pytest.raises(BrokenProcessPool) as caught:
+        await run_fault_isolated(_echo, "x", max_workers=width)
+
+    assert type(caught.value.__cause__) is OSError
+    assert offload._PROCESS_POOLS.get(width) is not pool
+    assert pool.discarded_by is None
+    assert pool.in_flight == 0
+
+
+async def test_an_os_error_from_submit_on_a_healthy_pool_propagates(
+    monkeypatch: pytest.MonkeyPatch,
+):
+    """Only a broken pool's ``OSError`` is converted; any other passes through."""
+    width = 13  # a width no other test uses, so the pool is this test's own
+    pool = _pool_whose_submit_raises(monkeypatch, width, breaks_pool=False)
+    try:
+        with pytest.raises(OSError, match="handle is closed") as caught:
+            await run_fault_isolated(_echo, "x", max_workers=width)
+        assert not isinstance(caught.value, BrokenProcessPool)
+        assert offload._PROCESS_POOLS.get(width) is pool
+        assert pool.in_flight == 0
+    finally:
+        offload._discard_process_pool(width, pool)
+
+
+def _raise_os_error() -> None:
+    raise OSError("handle is closed")
+
+
+async def test_an_os_error_raised_by_func_passes_through():
+    """The caller's own ``OSError`` is never mistaken for a broken pool."""
+    with pytest.raises(OSError, match="handle is closed") as caught:
+        await run_fault_isolated(_raise_os_error)
+    assert not isinstance(caught.value, BrokenProcessPool)
+
+
 # ---------------------------------------------------------------------------
 # max_workers — the concurrency lever (default parallel; opt-in serialise)
 # ---------------------------------------------------------------------------

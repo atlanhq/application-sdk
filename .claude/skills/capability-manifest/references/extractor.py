@@ -45,6 +45,10 @@ DEPRECATED_SYMBOLS_PATH = (
     / "deprecated_symbols.json"
 )
 
+# The ``kind`` values in deprecated_symbols.json that name something importable
+# from its module. ``method``, ``property`` and ``enum_member`` live on a class.
+MODULE_LEVEL_DEPRECATION_KINDS = frozenset({"class", "function", "constant"})
+
 # Subpackages are not hand-listed: every public module that declares ``__all__`` is
 # discovered by walking the tree (see ``discover_public_modules``). A hand-maintained
 # list is exactly how the manifest came to omit ``application_sdk.execution.heartbeat``
@@ -164,8 +168,12 @@ def _deprecated_constant_names(tree: ast.Module) -> frozenset[str]:
 def load_deprecations(path: Path = DEPRECATED_SYMBOLS_PATH) -> dict[str, str]:
     """``"module:symbol"`` -> deprecation notice, from ``deprecated_symbols.json``.
 
-    Only module-level names (no ``.`` in the symbol): a deprecated method or
-    parameter does not make its class deprecated.
+    Only module-level names: a deprecated method, property or enum member does
+    not make its class deprecated, and it cannot be imported from the module.
+    The JSON records a method or property by its bare name (``get_all_versions``,
+    not ``AppRegistry.get_all_versions``), so the record's ``kind`` decides, not
+    a ``.`` in the symbol; an unknown kind is left out rather than rendered as
+    an import line that may not resolve.
     """
     if not path.is_file():
         return {}
@@ -173,7 +181,8 @@ def load_deprecations(path: Path = DEPRECATED_SYMBOLS_PATH) -> dict[str, str]:
     return {
         f"{entry['module']}:{entry['symbol']}": entry["message"]
         for entry in data.get("symbols", [])
-        if "." not in entry["symbol"]
+        if entry.get("kind") in MODULE_LEVEL_DEPRECATION_KINDS
+        and "." not in entry["symbol"]
     }
 
 

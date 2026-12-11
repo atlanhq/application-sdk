@@ -54,6 +54,23 @@ The check sees only Python blocks; a deprecated name in prose or in a table is
 on the author. Run it on its own with
 `uv run --frozen python .github/scripts/check_docs_deprecated_imports.py [FILE.md ...]`.
 
+## Workflow examples pin actions to a commit SHA
+
+A YAML example under `docs/` is a workflow an app copies, so it must pass the
+conformance rule that app's CI will face. Conformance rule C001 (block tier)
+requires every `uses:` outside the `atlanhq/` org to name a full 40-hex commit
+SHA. `.github/scripts/check_docs_action_pins.py` (pre-commit hook
+`check-docs-action-pins`) runs C001's own matcher over every `yaml` and `yml`
+block in `docs/**/*.md` and fails on any finding, so docs and apps are judged
+by one reader: `atlanhq/` refs, local `./` actions, `docker://` refs and
+`${{ ... }}` refs are exempt in both.
+
+Pin with the tag as a comment, as the SDK's own workflows do:
+`uses: actions/checkout@<40-hex> # v7.0.1`. An example that names an action
+without a version writes the ref as a placeholder (`actions/checkout@<sha>`);
+a reader cannot run that as copied. There is no other opt-out. Run it on its
+own with `uv run --frozen python .github/scripts/check_docs_action_pins.py [FILE.md ...]`.
+
 ## Site build (`mkdocs build --strict`)
 
 CI builds the docs site with `mkdocs build --strict` on every PR that touches `docs/` or `mkdocs.yml` (the Docs area of the SDK Gate, `.github/workflows/docs.yaml`). The `validation:` block in `mkdocs.yml` makes each of these a failure:

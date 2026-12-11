@@ -669,8 +669,8 @@ _PROSE_ONLY_FILES = {
 # read as unmasked writes.
 #
 # fetch_dataforge_source.py is the fourth and fifth (with its tests): it never
-# invokes this script — its call sites do, and those are YAML files this guard
-# audits — but its module docstring documents the required call-site shape with
+# invokes this script — its one call site does, the fetch-dataforge-source
+# composite, which this guard audits — but its module docstring documents the required call-site shape with
 # a literal `--json … --mask-only` / `>> "$GITHUB_ENV"` pair, and its test file
 # pins the same shape in regex fixtures. Both would otherwise be audited as
 # call sites. The capture-side property those call sites add (fetch stdout into
@@ -777,11 +777,10 @@ def test_call_sites_are_the_expected_files():
     assert relative == {
         # Every whole-payload export (FND-6176).
         ".github/actions/export-extra-env/action.yaml",
-        # The dataforge fetch in the integration and e2e tiers tests-reusable.yaml
-        # calls (FND-4676): its payload exists only in that step's shell, so the
-        # step captures it and exports it itself.
-        ".github/workflows/e2e-tests-reusable.yaml",
-        ".github/workflows/integration-tests-reusable.yaml",
+        # The integration and e2e tiers' dataforge fetch (FND-6239): its payload
+        # exists only in that step's shell, so the composite captures it and
+        # exports it itself.
+        ".github/actions/fetch-dataforge-source/action.yaml",
     }
 
 
