@@ -97,7 +97,6 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
   `hiddenExtractionMethod` (hidden single-mode radio), `UIConfig.emitEmptyAnyOf`.
 - `agent-e2e`: agent/SDR e2e codegen — direct and agent credential bodies, an
   `extraction-method` ConditionalInput.
-- `own-input-model`: `emitInputContract = false` — no `_input.py`; `__init__.py` and the rest still emitted.
 - `scheduled`: cron background job via `schedules`.
 - `streaming`: streaming dispatch via `streaming.enabled`.
 

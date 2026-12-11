@@ -1062,7 +1062,7 @@ property); these properties do not reach into the form. Regenerate and check tha
   | credential | `config` | `credentialAuthOptions` / `credentialCommonFields` / `credentialSharedExtraFields` |
   | workflow | `id` | `workflowConfigName` |
   | workflow | `name` | `displayName` |
-  | workflow | `logo` | `workflowConfigLogo` |
+  | workflow | `logo` | `logo` |
   | workflow | `config` | `uiConfig` |
 
   A `CredentialConfig` with `wrapper = false` is refused the envelope keys too:
@@ -1344,36 +1344,6 @@ A scalar that reaches step 4 fails at `pkl eval`. It has no natural empty value,
 - Two different `ObjectField`s with the same `className`, or a `className` that would shadow a name `_input.py` declares or imports (`Input`, `AppInputContract`, `Field`, `ConnectionRef`, ...).
 - A field name or `className` that is a Python keyword (`class`, `lambda`, `None`, ...).
 - A `JsonObjectField`, at any depth. Declare the shape with an `ObjectField`, or a `MapField` of a known value type.
-
-### emitInputContract
-
-`emitInputContract: Boolean = true`. Whether to write `app/generated/_input.py`,
-the typed input model.
-
-Set `false` for an entrypoint with no input model to generate: one whose form
-posts no arguments (an event- or schedule-triggered job), or an app that keeps
-its own hand-written input model and would otherwise delete the generated file
-after every generation. In a bundle, set it on the entrypoint's `contract`; only
-that entrypoint's `app/generated/<entrypoint>/_input.py` is skipped.
-
-**What changes:** `_input.py` is not written.
-
-**What does not:** `app/generated/__init__.py` (a bundle entrypoint's
-`app/generated/<entrypoint>/__init__.py`) is still emitted, so the generated tree
-stays a package. The workflow config, credential config, `manifest.json` and the
-e2e files are unchanged.
-
-**Caveats:** without the file the SDK serves no generated input contract for the
-entrypoint: its input-contract route falls back to the app's own types, or 404s.
-Conformance's missing-artifact check (K004, a warning) still expects `_input.py`;
-suppress it with a reason.
-
-**Refused at `pkl eval`:**
-
-- `emitInputContract = false` with non-empty `inputs`: they render only into `_input.py`, so they would be dropped.
-- `emitInputContract = false` on a multi-entrypoint bundle root, which renders no `_input.py` of its own. Set it on each entrypoint's `contract`.
-
-See [`examples/own-input-model/`](../examples/own-input-model/).
 
 ### System App Input Contract
 
@@ -1660,7 +1630,6 @@ Example: `examples/extra-files/`.
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `workflowConfigName` | String | `name` | Workflow configmap name / output filename. |
-| `workflowConfigLogo` | String | `logo` | Top-level `logo` of the workflow config only. Use it to give one bundle entrypoint's setup form its own logo while the shared credential config (which must be byte-identical across entrypoints) keeps the app `logo`. Changes no other file or key. The SDK's configmap route serves only the file's `config`, not `logo`, and the tile icon comes from `iconUrl`, so this keeps the generated file what the app commits rather than changing what the SDK route shows. Refused on a bundle root. |
 | `workflowConfigAliases` | Listing<String> | `[]` | Extra file names for the workflow config: each writes a byte-identical copy to `app/generated/<alias>.json` (`app/generated/<entrypoint>/<alias>.json` in a bundle), so a legacy configmap name still resolves on the SDK's configmap route. The copy's `id` stays `workflowConfigName` (the route matches the file stem and serves only `config`). Each alias is one more setup form in the directory: when no single file names the entrypoint, the SDK serves the alphabetically first with a warning (the copies are identical). Refused on a bundle root, with no `uiConfig`, and for a name that is not lowercase kebab-case, starts with `atlan-connectors-` / `csa-connectors-`, is `manifest`, repeats, or collides with the workflow or a credential config. |
 | `credentialFieldName` | String? | `"{name}_credential"` | Credential ref field in Input class. Null to omit. |
 | `atlanYamlOverrides` | Mapping<String, Any> | `{}` | Deep overrides applied to the rendered `atlan.yaml` after typed fields and `metadata`. May not set `entrypoints`, and neither may `metadata` (both refused at `pkl eval`): the typed fields render that block. See [Marketplace Tiles](#marketplace-tiles). |

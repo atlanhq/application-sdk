@@ -1,6 +1,5 @@
 /// `EventTriggerConfig.minIntervalSeconds`, `workflowConfigAliases`,
-/// `workflowConfigLogo`, `FieldSpec.addonBefore` and an explicit empty
-/// `FieldSpec.defaultValue`.
+/// `FieldSpec.addonBefore` and an explicit empty `FieldSpec.defaultValue`.
 amends "pkl:test"
 
 import "pkl:json"
@@ -57,7 +56,6 @@ local function formApp(aliases: Listing<String>) = (App) {
 local function refusal(m: App): String = module.catch(() -> outputText(m))
 
 local bundleRootAlias = (bundleApp) { workflowConfigAliases { "legacy" } }
-local bundleRootLogo = (bundleApp) { workflowConfigLogo = "https://example.com/other.svg" }
 local noUiAlias = (App) {
   name = "no-ui"
   icon = "https://example.com/icon.svg"
@@ -149,22 +147,12 @@ facts {
     refusal(formApp(new Listing { "manifest" })).contains("collide with a file this contract already emits")
   }
 
-  // ── workflowConfigLogo ──────────────────────────────────────────────────
-  ["workflowConfigLogo sets only the workflow config's logo"] {
+  // The workflow config's top-level `logo` is always the app's `logo`.
+  ["the workflow config carries the app logo"] {
     parser.parse(bundleApp.output.files["app/generated/miner/miner.json"].text)["logo"]
-      == "https://assets.atlan.com/assets/ph-gear-light.svg"
-    parser.parse(bundleApp.output.files["app/generated/atlan-connectors-bundle.json"].text)["logo"]
       == "https://assets.atlan.com/assets/snowflake.svg"
-  }
-
-  // Control: unset, the workflow config keeps the app logo.
-  ["workflowConfigLogo defaults to logo"] {
     parser.parse(bundleApp.output.files["app/generated/crawler/crawler.json"].text)["logo"]
       == "https://assets.atlan.com/assets/snowflake.svg"
-  }
-
-  ["workflowConfigLogo on a bundle root is refused"] {
-    refusal(bundleRootLogo).contains("workflowConfigLogo is set on a multi-entrypoint bundle root")
   }
 
   // ── FieldSpec.addonBefore and an explicit empty default ─────────────────
