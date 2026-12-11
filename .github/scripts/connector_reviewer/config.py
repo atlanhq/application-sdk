@@ -18,6 +18,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
+from reviewer_core.dismiss_policy import DismissPolicy, policy_error
 from reviewer_core.llm import Price
 
 from .agent import AgentLimits
@@ -60,6 +61,8 @@ class Config:
     facts: FactsConfig = field(default_factory=FactsConfig)
     # The skeptic pass on new blocking findings (skeptic.py).
     skeptic: SkepticConfig = field(default_factory=SkepticConfig)
+    # Who may dismiss a blocking finding (`[dismiss] blocking`).
+    dismiss_blocking: DismissPolicy = DismissPolicy.ANYONE
     limits: AgentLimits = field(default_factory=AgentLimits)
     raw_hash: str = ""
     # Values config.toml gives with the wrong type; `validate` refuses them.
@@ -99,6 +102,11 @@ def load_config(config_dir: Path) -> Config:
     cfg.concurrency = int(s.get("concurrency", cfg.concurrency))
     cfg.max_changed_files = int(s.get("max_changed_files", cfg.max_changed_files))
     cfg.exclude = list(s.get("exclude", []))
+    blocking = data.get("dismiss", {}).get("blocking", cfg.dismiss_blocking.value)
+    if err := policy_error(blocking):
+        cfg.load_errors.append(err)
+    else:
+        cfg.dismiss_blocking = DismissPolicy(blocking)
     st = data.get("stages", {})
     cfg.reflect = bool(st.get("reflect", cfg.reflect))
     cfg.verify = bool(st.get("verify", cfg.verify))

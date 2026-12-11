@@ -39,6 +39,7 @@ from reviewer_core.diff import (
     parse_unified_diff,
     snippet_in_text,
 )
+from reviewer_core.dismiss_policy import DismissPolicy, refusal
 from reviewer_core.index import build_index
 from reviewer_core.inert import inert, tag_pattern
 from reviewer_core.llm import BudgetExhausted, Client, Ledger, LLMError
@@ -961,6 +962,7 @@ def dismiss(
     *,
     actor: str,
     pr_author: str,
+    policy: DismissPolicy = Config.dismiss_blocking,
     post: bool = True,
     run_url: str = "",
 ) -> RunResult:
@@ -968,8 +970,8 @@ def dismiss(
 
     No model call and no review: the findings are marked dismissed with who and
     why, the summary and the `lens` status are refreshed, and the dismissal is a
-    row in the round history. A blocking finding cannot be dismissed by the PR's
-    own author — someone else has to agree it can ship."""
+    row in the round history. Who may dismiss a blocking finding is `policy`,
+    declared in config.toml (`[dismiss] blocking`, `reviewer_core.dismiss_policy`)."""
     state, _ = find_state(gh, number)
     if state is None:
         return RunResult(
@@ -983,10 +985,8 @@ def dismiss(
         if f is None or f.status != "open":
             refused.append(f"`{fid}` is not an open finding")
             continue
-        if f.severity in BLOCKING and actor and actor == pr_author:
-            refused.append(
-                f"`{fid}` is {f.severity}: the PR author can't dismiss a blocking finding — ask a reviewer"
-            )
+        if why := refusal(policy, fid, f.severity, actor=actor, pr_author=pr_author):
+            refused.append(why)
             continue
         f.status, f.fixed_round, f.fixed_by = "wontfix", state.round, "dismissed"
         f.dismissed_by, f.dismiss_reason = actor, reason

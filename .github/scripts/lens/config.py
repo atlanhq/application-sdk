@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from reviewer_core import select
+from reviewer_core.dismiss_policy import DismissPolicy, policy_error
 from reviewer_core.llm import Price
 
 from .agent import AgentLimits
@@ -42,8 +43,12 @@ class Config:
     approach: bool = True
     preflight: bool = True
     exclude: list[str] = field(default_factory=list)
+    # Who may dismiss a blocking finding (`[dismiss] blocking`).
+    dismiss_blocking: DismissPolicy = DismissPolicy.NOT_AUTHOR
     limits: AgentLimits = field(default_factory=AgentLimits)
     raw_hash: str = ""
+    # Values config.toml gives that are not allowed; `validate` refuses them.
+    load_errors: list[str] = field(default_factory=list)
 
 
 def load_config(config_dir: Path) -> Config:
@@ -79,6 +84,11 @@ def load_config(config_dir: Path) -> Config:
     cfg.concurrency = int(s.get("concurrency", cfg.concurrency))
     cfg.max_changed_files = int(s.get("max_changed_files", cfg.max_changed_files))
     cfg.exclude = list(s.get("exclude", []))
+    blocking = data.get("dismiss", {}).get("blocking", cfg.dismiss_blocking.value)
+    if err := policy_error(blocking):
+        cfg.load_errors.append(err)
+    else:
+        cfg.dismiss_blocking = DismissPolicy(blocking)
     st = data.get("stages", {})
     cfg.reflect = bool(st.get("reflect", cfg.reflect))
     cfg.verify = bool(st.get("verify", cfg.verify))
@@ -98,7 +108,7 @@ def load_config(config_dir: Path) -> Config:
 
 def validate(cfg: Config) -> list[str]:
     """Refuse to run on a config that cannot enforce its own cap."""
-    errs: list[str] = []
+    errs: list[str] = list(cfg.load_errors)
     prices = (
         cfg.price.input_per_mtok,
         cfg.price.output_per_mtok,
