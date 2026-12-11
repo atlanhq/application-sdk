@@ -1,0 +1,60 @@
+/// Extract-form-args example: one setup form feeding a second workflow of the
+/// same app through a plain `DAGNode`.
+///
+/// DAG:
+///   extract ──→ transform
+///   history-extract          (parallel root, same form args)
+///
+/// - `history-extract` is a `DAGNode` whose args are `extractFormArgs`, the
+///   built-in extract node's form args. It runs on this app's worker
+///   (`appName` and `taskQueue`), so it follows the form as the form changes.
+/// - `transform` is the usual follow-on step: a `DAGNode` with narrow hand-off
+///   args read from extract's outputs, and no form args at all.
+amends "../../src/App.pkl"
+
+name = "extract-form-args"
+displayName = "Extract Form Args Example"
+icon = "https://assets.atlan.com/assets/fullscreen-exit.svg"
+hasCredentialConfig = false
+workflowType = "extract-form-args:extract"
+
+pipeline {
+  publish = null
+}
+
+extraNodes {
+  ["history-extract"] = new DAGNode {
+    displayName = "Extract Query History"
+    workflowType = "extract-form-args:history"
+    appName = name
+    taskQueue = "\(module.taskQueuePrefix)-{deployment_name}"
+    args { ...module.extractFormArgs }
+  }
+  ["transform"] = new DAGNode {
+    displayName = "Transform Lineage"
+    workflowType = "extract-form-args:transform"
+    appName = name
+    taskQueue = "\(module.taskQueuePrefix)-{deployment_name}"
+    dependsOn { "extract" }
+    args {
+      ["raw_prefix"] = "$.extract.outputs.raw_prefix"
+      ["connection_qualified_name"] = "$.extract.outputs.connection_qualified_name"
+    }
+  }
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Configuration"] {
+      inputs {
+        ["connection"] = new ConnectionCreator {
+          placeholderText = "Connection Name"
+        }
+        ["lookback-days"] = new NumericInput {
+          title = "Lookback Days"
+          default = 30
+        }
+      }
+    }
+  }
+}

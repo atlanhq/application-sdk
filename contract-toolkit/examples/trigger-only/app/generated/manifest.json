@@ -1,0 +1,41 @@
+{
+  "execution_mode": "automation-engine",
+  "dag": {
+    "extract": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Extract Trigger-Only Job Example Metadata",
+      "app_name": "trigger-only",
+      "inputs": {
+        "workflow_type": "trigger-only:apply",
+        "app_name": "trigger-only",
+        "app_id": "",
+        "argo_workflow_slug": "",
+        "task_queue": "atlan-trigger-only-{deployment_name}",
+        "args": {
+          "app_name": "trigger-only"
+        }
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    }
+  },
+  "triggers": {
+    "events": [
+      {
+        "name": "glossary-changes",
+        "source": {
+          "name": "atlan-kafka",
+          "topic": "example.glossary.changes"
+        },
+        "trigger_config": {
+          "max_retries": 3,
+          "ack_paths": [
+            "$.extract.outputs.ack_path"
+          ]
+        },
+        "status": "ACTIVE"
+      }
+    ]
+  }
+}

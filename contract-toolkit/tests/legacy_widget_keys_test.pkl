@@ -1,0 +1,111 @@
+/// Tests for `SageV2.cred` and the `"{}"` string default of every `APITree`
+/// and `ApiTreeSelect` (Widgets.pkl).
+///
+/// `SageV2.cred` defaults to the pre-knob rendering, byte for byte; set, it
+/// adds `ui.credential` after every other `ui` key. The tree default is the
+/// string `"{}"` for every tree, with no knob: an object default reached the
+/// frontend's `default.toString()` as `"[object Object]"`.
+amends "pkl:test"
+
+import "pkl:json"
+import "../src/App.pkl" as App
+import "../src/Connectors.pkl"
+import "../src/Widgets.pkl" as Widgets
+
+local renderer = new JsonRenderer {}
+local function parse(text: String) = new json.Parser { useMapping = true }.parse(text)
+local function render(w: Widgets.UIElement): String = renderer.renderDocument(w)
+
+// ── SageV2.cred ──────────────────────────────────────────────────────────────
+
+local sageBase = new Widgets.SageV2 {
+  title = ""
+  checks { new Dynamic { id = 1; name = "accountCheck" } }
+}
+local sageCred = (sageBase) { cred = "api-credential-guid" }
+local sageCredWarmup = (sageBase) { cred = "api-credential-guid"; warmup = true }
+
+// ── APITree / ApiTreeSelect default ──────────────────────────────────────────
+
+local treeBase = new Widgets.APITree { title = "Include"; credentialType = "atlan-connectors-example" }
+local treeSelect = new Widgets.ApiTreeSelect { title = "Include"; credentialType = "atlan-connectors-example" }
+
+local treeApp = (App) {
+  name = "legacy-keys-test"
+  displayName = "Legacy Keys Test"
+  connector = Connectors.POSTGRES
+  icon = "https://example.com/icon.svg"
+
+  uiConfig = new App.UIConfig {
+    tasks {
+      ["Configuration"] {
+        inputs {
+          ["connection"] = new App.ConnectionCreator { placeholderText = "Connection Name" }
+          ["include-filter"] = new App.APITree {
+            title = "Include"
+            credentialType = "atlan-connectors-legacy-keys-test"
+          }
+          ["preflight-check"] = new App.SageV2 { title = ""; cred = "api-credential-guid" }
+        }
+      }
+    }
+  }
+}
+
+local function allFiles(m) = m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local treeConfig = parse(treeApp.output.files["app/generated/legacy-keys-test.json"].text)
+
+local overriddenDefault = (treeApp) {
+  uiConfig {
+    tasks {
+      ["Configuration"] {
+        inputs {
+          ["include-filter"] = new App.APITree {
+            title = "Include"
+            credentialType = "atlan-connectors-legacy-keys-test"
+            default = new Mapping {}
+          }
+        }
+      }
+    }
+  }
+}
+
+facts {
+  ["SageV2: unset cred renders exactly as before"] {
+    !parse(render(sageBase))["ui"].containsKey("credential")
+    render(sageBase).contains("\"widget\": \"sageV2\"")
+  }
+
+  ["SageV2: cred is ui.credential after config and warmup"] {
+    parse(render(sageCred))["ui"].keys.last == "credential"
+    parse(render(sageCred))["ui"]["credential"] == "api-credential-guid"
+    parse(render(sageCred))["ui"].toMap().remove("credential") == parse(render(sageBase))["ui"].toMap()
+    parse(render(sageCredWarmup))["ui"].keys.toList().takeLast(3) == List("config", "warmup", "credential")
+  }
+
+  ["APITree and ApiTreeSelect render the string default \"{}\""] {
+    render(treeBase).contains("\"default\": \"{}\"")
+    !render(treeBase).contains("\"default\": {}")
+    parse(render(treeSelect))["default"] == "{}"
+    treeConfig["config"]["properties"]["include-filter"]["default"] == "{}"
+  }
+
+  ["APITree: only the default changes; the key order and the ui are as before"] {
+    parse(render(treeBase)).keys.toList().contains("default")
+    parse(render(treeBase))["ui"]["widget"] == "apitree"
+    treeConfig["config"]["properties"]["preflight-check"]["ui"]["credential"] == "api-credential-guid"
+    !treeConfig["config"]["properties"]["connection"]["ui"].containsKey("mode")
+  }
+
+  // The default is fixed: a contract cannot put the object default back.
+  ["APITree: assigning default is refused"] {
+    module.catch(() -> allFiles(overriddenDefault)).contains("fixed property `default`")
+  }
+
+  // Control for the refusal: the same contract without the assignment generates.
+  ["APITree: the contract without a default assignment generates"] {
+    allFiles(treeApp).containsKey("app/generated/legacy-keys-test.json")
+  }
+}

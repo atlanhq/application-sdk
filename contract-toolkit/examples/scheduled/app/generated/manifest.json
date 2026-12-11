@@ -56,7 +56,8 @@
           "max_retries": 3,
           "ack_paths": [
             "$.extract.outputs.ack_path"
-          ]
+          ],
+          "min_interval_seconds": 60
         },
         "status": "ACTIVE"
       },

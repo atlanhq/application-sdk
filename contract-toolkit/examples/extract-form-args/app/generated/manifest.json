@@ -1,0 +1,71 @@
+{
+  "execution_mode": "automation-engine",
+  "dag": {
+    "extract": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Extract Extract Form Args Example Metadata",
+      "app_name": "extract-form-args",
+      "inputs": {
+        "workflow_type": "extract-form-args:extract",
+        "app_name": "extract-form-args",
+        "app_id": "",
+        "argo_workflow_slug": "",
+        "task_queue": "atlan-extract-form-args-{deployment_name}",
+        "args": {
+          "app_name": "extract-form-args",
+          "credential": "{{credential}}",
+          "agent_json": "{{agent-json}}",
+          "extraction_method": "{{extraction-method}}",
+          "connection": "{{connection}}",
+          "lookback_days": "{{lookback-days}}"
+        }
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    },
+    "history-extract": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Extract Query History",
+      "app_name": "extract-form-args",
+      "inputs": {
+        "workflow_type": "extract-form-args:history",
+        "app_name": "extract-form-args",
+        "task_queue": "atlan-extract-form-args-{deployment_name}",
+        "args": {
+          "app_name": "extract-form-args",
+          "credential": "{{credential}}",
+          "agent_json": "{{agent-json}}",
+          "extraction_method": "{{extraction-method}}",
+          "connection": "{{connection}}",
+          "lookback_days": "{{lookback-days}}"
+        }
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    },
+    "transform": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Transform Lineage",
+      "app_name": "extract-form-args",
+      "inputs": {
+        "workflow_type": "extract-form-args:transform",
+        "app_name": "extract-form-args",
+        "task_queue": "atlan-extract-form-args-{deployment_name}",
+        "args": {
+          "raw_prefix": "$.extract.outputs.raw_prefix",
+          "connection_qualified_name": "$.extract.outputs.connection_qualified_name",
+          "app_name": "extract-form-args"
+        }
+      },
+      "depends_on": {
+        "node_id": "extract",
+        "tag": "success"
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    }
+  }
+}

@@ -1,0 +1,201 @@
+// Tests for `UIElement.conditions` and its `hideWhen` shorthand: a field
+// rendered as a conditional with its conditions in front of its own keys. Only
+// the workflow config changes.
+
+amends "pkl:test"
+
+import "pkl:json"
+import "../examples/hide-when/app.pkl" as example
+import "../src/App.pkl" as App
+
+local parser = new json.Parser { useMapping = true }
+local formText: String = example.output.files["app/generated/hide-when.json"].text
+local props = parser.parse(formText)["config"]["properties"]
+local inputPy: String = example.output.files["app/generated/_input.py"].text
+local args = parser.parse(example.output.files["app/generated/manifest.json"].text)["dag"]["extract"]["inputs"]["args"]
+
+local function err(m: Module): String =
+  module.catch(() -> m.output.files.toMap().mapValues((_, f) -> f.text))
+
+local function render(m: Module) = m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local jdbc = new App.Condition { property = "strategy"; value = "jdbc" }
+
+local function withField(field: App.UIElement) = (App) {
+  name = "hide-check"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  uiConfig = new App.UIConfig {
+    tasks {
+      ["Metadata"] {
+        inputs {
+          ["strategy"] = new App.Radio { title = "Strategy"; possibleValues { ["jdbc"] = "JDBC" } }
+          ["field"] = field
+        }
+      }
+    }
+  }
+}
+
+local function radioWith(conds: Listing<App.Condition>) = new App.Radio {
+  title = "Field"
+  possibleValues { ["a"] = "A" }
+  hideWhen = conds
+}
+
+facts {
+  ["a field with hideWhen renders type conditional, its conditions, then its own keys in order"] {
+    props["enable-tags"].keys.toList() == List("type", "conditions", "required", "ui", "default", "enum", "enumNames")
+    props["enable-tags"]["type"] == "conditional"
+    props["enable-tags"]["conditions"].toList() == List(new Mapping {
+      ["property"] = "extract-strategy"
+      ["value"] = "jdbc"
+      ["ui"] = new Mapping { ["widget"] = ""; ["hidden"] = true; ["grid"] = 4 }
+    })
+    props["enable-tags"]["ui"]["widget"] == "radio"
+  }
+
+  ["a $and filter condition renders as given, with the hidden ui"] {
+    props["use-source-filtering"]["conditions"][2] == new Mapping {
+      ["filter"] = new Mapping {
+        ["$and"] = new Listing {
+          new Mapping { ["extract-strategy"] = "jdbc" }
+          new Mapping { ["advanced-config-strategy"] = "default" }
+        }
+      }
+      ["ui"] = new Mapping { ["widget"] = ""; ["hidden"] = true; ["grid"] = 4 }
+    }
+  }
+
+  ["a feature-flagged BooleanInput keeps ui.flag and stays bool in _input.py"] {
+    props["enable-dashboards"]["ui"]["flag"] == "example-dashboards"
+    props["enable-dashboards"]["default"] == false
+    inputPy.contains("    enable_dashboards: bool = False\n")
+  }
+
+  ["hideWhen changes neither the manifest args nor the _input.py fields"] {
+    args["enable_tags"] == "{{enable-tags}}"
+    args["use_source_filtering"] == "{{use-source-filtering}}"
+    inputPy.contains("    enable_tags: str = \"false\"\n")
+  }
+
+  ["a field without hideWhen renders unchanged"] {
+    props["extract-strategy"]["type"] == "string"
+    !props["extract-strategy"].containsKey("conditions")
+    props["advanced-config-strategy"]["type"] == "string"
+  }
+
+  // The converter re-renders the element from its properties; an unset optional
+  // property must stay omitted, as it is without hideWhen, not become `null`.
+  ["hideWhen on a field with unset optional properties renders no null"] {
+    let (text = render(withField(new App.TextInput { title = "Field"; required = null; hideWhen { jdbc } }))["app/generated/hide-check.json"])
+    let (field = parser.parse(text)["config"]["properties"]["field"])
+      !text.contains("null")
+      && field.keys.toList() == List("type", "conditions", "ui")
+  }
+
+  ["a valid hideWhen generates"] {
+    render(withField(radioWith(new Listing { jdbc }))).containsKey("app/generated/hide-check.json")
+  }
+
+  ["hideWhen on a ConditionalInput is refused"] {
+    err(withField(new App.ConditionalInput { title = "Field"; hideWhen { jdbc } })).contains(
+      "'field' sets hideWhen, but it is a ConditionalInput: add the hide conditions to its `conditions` instead."
+    )
+  }
+
+  ["hideWhen with hide = true is refused"] {
+    err(withField((radioWith(new Listing { jdbc })) { hide = true })).contains(
+      "'field' sets both hide = true and hideWhen."
+    )
+  }
+
+  ["a condition with both forms, or neither, is refused"] {
+    err(withField(radioWith(new Listing { new App.Condition { property = "strategy"; value = "jdbc"; filter = new Dynamic { strategy = "jdbc" } } }))).contains(
+      "'field' has a hideWhen condition with both `property` / `value` and `filter`; set exactly one."
+    )
+    err(withField(radioWith(new Listing { new App.Condition {} }))).contains(
+      "'field' has a hideWhen condition with neither `property` / `value` and `filter`; set exactly one."
+    )
+  }
+
+  ["a property condition with no value is refused"] {
+    err(withField(radioWith(new Listing { new App.Condition { property = "strategy" } }))).contains(
+      "'field' has a hideWhen condition on 'strategy' with no `value`."
+    )
+  }
+
+  ["a hideWhen condition with an override is refused"] {
+    err(withField(radioWith(new Listing { (jdbc) { overrideRequired = true } }))).contains(
+      "'field' has a hideWhen condition that sets an override; hideWhen only hides."
+    )
+  }
+
+  ["a condition on a field that is not a top-level input is refused"] {
+    err(withField(radioWith(new Listing { new App.Condition { property = "missing"; value = "x" } }))).contains(
+      "'field' has a condition on 'missing', which is not a top-level input of this form, so it can never match."
+    )
+    err(withField(new App.Radio { title = "Field"; possibleValues { ["a"] = "A" }; conditions { new App.Condition { property = "missing"; value = "x" } } })).contains(
+      "'field' has a condition on 'missing', which is not a top-level input of this form, so it can never match."
+    )
+  }
+
+  ["an empty hideWhen or conditions listing is refused"] {
+    err(withField(radioWith(new Listing {}))).contains("Type constraint `!isEmpty` violated.")
+    err(withField(new App.Radio { title = "Field"; possibleValues { ["a"] = "A" }; conditions = new Listing {} })).contains("Type constraint `!isEmpty` violated.")
+  }
+
+  // ---- UIElement.conditions: the general API --------------------------------
+
+  ["conditions on any widget render type conditional, its conditions, then its own keys"] {
+    let (field = parser.parse(render(withField(new App.Radio {
+      title = "Field"
+      possibleValues { ["a"] = "A" }
+      hide = true
+      conditions {
+        new App.Condition {
+          property = "strategy"
+          value = "jdbc"
+          overrideRequired = true
+          overrideUi = new Mapping { ["widget"] = "radio"; ["label"] = "Field"; ["hidden"] = false }
+        }
+      }
+    }))["app/generated/hide-check.json"])["config"]["properties"]["field"])
+      field.keys.toList() == List("type", "conditions", "required", "ui", "enum", "enumNames")
+        && field["type"] == "conditional"
+        && field["ui"]["hidden"] == true
+        && field["conditions"][0] == new Mapping {
+          ["property"] = "strategy"
+          ["value"] = "jdbc"
+          ["required"] = true
+          ["ui"] = new Mapping { ["widget"] = "radio"; ["label"] = "Field"; ["hidden"] = false }
+        }
+  }
+
+  ["hideWhen conditions come first, then conditions"] {
+    let (field = parser.parse(render(withField((radioWith(new Listing { jdbc })) {
+      conditions { new App.Condition { property = "strategy"; value = "other"; overrideRequired = true } }
+    }))["app/generated/hide-check.json"])["config"]["properties"]["field"])
+      field["conditions"].toList().map((c) -> c["value"]) == List("jdbc", "other")
+        && field["conditions"][0]["ui"]["hidden"] == true
+  }
+
+  ["conditions change neither the _input.py type nor the manifest arg"] {
+    let (plain = withField(new App.BooleanInput { title = "Field" }))
+    let (cond = withField(new App.BooleanInput { title = "Field"; conditions { jdbc } }))
+      plain.output.files["app/generated/_input.py"].text == cond.output.files["app/generated/_input.py"].text
+        && plain.output.files["app/generated/manifest.json"].text == cond.output.files["app/generated/manifest.json"].text
+  }
+
+  // Control: a ConditionalInput renders its own conditions in its usual place,
+  // after `default`.
+  ["a ConditionalInput keeps its key order"] {
+    let (field = parser.parse(render(withField(new App.ConditionalInput {
+      title = "Field"
+      default = "x"
+      conditions { new App.Condition { property = "strategy"; value = "jdbc" } }
+    }))["app/generated/hide-check.json"])["config"]["properties"]["field"])
+      field.keys.toList().indexOf("default") + 1 == field.keys.toList().indexOf("conditions")
+        && field["type"] == "conditional"
+  }
+}

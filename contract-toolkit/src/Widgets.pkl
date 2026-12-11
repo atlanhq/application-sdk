@@ -28,6 +28,16 @@ const local function escapeJsonStr(s: String): String =
 const local function jsonStringArray(values: List<String>): String =
   "[" + values.map((v) -> "\"\(escapeJsonStr(v))\"").join(",") + "]"
 
+/// `w` as a plain mapping with `extra` appended after every key it renders.
+///
+/// A `Widget` renders its keys in the order `Widget` declares them, not the
+/// order a widget's `ui` block sets them. Some legacy configmaps carry a key
+/// after the ones the widget renders (`ui.mode` after `ui.connector`,
+/// `ui.credential` after `ui.config`); this keeps that order. Null `Widget`
+/// properties are dropped, as the JSON renderer drops them.
+const local function uiWithTrailing(w: Widget, extra: Map<String, Any>): Mapping<String, Any> =
+  (w.toMap().filter((_, v) -> v != null) + extra).toMapping()
+
 /// External link shown inside widgets such as `InfoBanner`.
 class WidgetLink {
   /// Button/link label.
@@ -277,6 +287,27 @@ abstract class UIElement {
   /// Ignored when `lifecycle` is `"active"`.
   hidden lifecycleMessage: String?
 
+  /// Shorthand for hide conditions: hide this field while another form value
+  /// matches, without changing the field itself.
+  ///
+  /// Each entry is a [Condition] that sets only `property` + `value`, or
+  /// `filter` (for example `filter = new Dynamic { `$and` { ... } }` for
+  /// several values at once); the toolkit gives it the hidden `ui`
+  /// (`{"widget": "", "hidden": true, "grid": <width>}`). It renders exactly
+  /// like [conditions] (below), with the hide conditions first, so a hide wins
+  /// when a reveal condition matches too.
+  ///
+  /// Default `null` changes nothing. Only the workflow config changes: the
+  /// manifest arg, the `_input.py` field (a `BooleanInput` stays `bool`) and the
+  /// e2e substitutions are unchanged.
+  ///
+  /// The field must be visible by default, so `hide = true` together with
+  /// `hideWhen` is refused. So is `hideWhen` on a `ConditionalInput` (add the
+  /// conditions to its own `conditions`), an entry that sets an override
+  /// (`overrideUi`, `overrideRequired`, ...), an entry with neither or both of
+  /// `property` and `filter`, and a `property` that is not a top-level input.
+  hidden hideWhen: Listing<Condition>(!isEmpty)?
+
   /// (Generated) UI configuration for the element.
   fixed ui: Widget|Mapping<String, Any> = new Widget {
     label = if (emitUiLabel) title else null
@@ -286,6 +317,26 @@ abstract class UIElement {
     `class` = uiClass
     required = uiRequired
   }
+
+  /// Conditions that change this field while another form value matches: the
+  /// same [Condition] list `FieldSpec.conditions` takes on a credential field
+  /// and `ConditionalInput.conditions` takes. Default `null` changes nothing.
+  ///
+  /// When set on any widget, the workflow config renders the property as
+  /// `"type": "conditional"`, then `conditions`, then every key the widget
+  /// already renders (its own `type` is replaced). The frontend merges the
+  /// first matching condition's keys over the base, and a condition's `ui`
+  /// replaces the base `ui`; with no match it draws the widget as declared.
+  /// Use it to reveal a field (a hidden base with `hide = true` and a condition
+  /// whose `overrideUi` shows it), to make it required per mode
+  /// (`overrideRequired`), or to swap its options (`overrideEnum`).
+  ///
+  /// Only the workflow config changes: the widget keeps its base keys, its
+  /// `ui.flag`, its manifest arg and its `_input.py` type. `ConditionalInput`
+  /// keeps rendering its own conditions as before; [hideWhen] is the
+  /// shorthand for conditions that only hide. A condition whose `property` is
+  /// not a top-level input is refused, since it could never match.
+  conditions: Listing<Condition>(!isEmpty)?
 }
 
 /// Base class for all UI elements that use some enumeration of valid values.
@@ -567,6 +618,18 @@ class Widget {
   /// For ConnectionTreeSelector — once a connection is checked, connections
   /// under every other connector become uncheckable.
   shouldRestrictToSingleConnector: Boolean?
+
+  /// For sqltree widgets — keep the current selection when a form value the
+  /// tree's query depends on changes. Set from `SqlTree.keepSelectionOnExtraChange`.
+  shouldKeepSelectionOnExtraChange: Boolean?
+
+  /// For AssetSelection — maps the composer's own regex slot names to the form
+  /// keys that hold them. Set from `AssetSelection.fieldMappings`.
+  fieldMappings: Mapping<String, String>?
+
+  /// For CriteriaBuilder — the criteria rows a user can add. Set from
+  /// `CriteriaBuilder.criteria`.
+  criteria: Listing<CriteriaGroup>?
 }
 
 /// Widget that allows you to enter arbitrary text into a single-line text input field.
@@ -683,6 +746,12 @@ class ConnectionSelector extends UIElement {
   fixed type = "string"
   required: Boolean? = false
 
+  /// Let the user pick several connections (`ui.mode = "multiple"`). The
+  /// widget then submits a list of connection qualified names, and the field
+  /// in `_input.py` is `str | Annotated[list[str], MaxItems(1000)] = ""`, so
+  /// a single string is still accepted. Single-select (the default) keeps
+  /// `str = ""`, as does
+  /// `emitMode = false`, which renders no `ui.mode` and so a single-select picker.
   hidden multiSelect: Boolean = false
 
   hidden begin: Int = 1
@@ -1213,7 +1282,21 @@ class APITree extends UIElement {
     ["type"] = "array"
   }.toMap()
 
-  fixed default = new Mapping {}
+  /// The property's `default`: the string `"{}"`, an empty JSON object.
+  ///
+  /// The frontend seeds an empty form value from `default` with
+  /// `default.toString()` for every type but boolean and number, so an object
+  /// default (`{}`) became the string `"[object Object]"`. The widget cannot
+  /// parse that, and the config-tab save path keeps it, so a workflow saved
+  /// with an untouched tree could store `"[object Object]"` as the filter. The
+  /// string `"{}"` parses cleanly, and it is what the widget's own prop default
+  /// is. `DsnTreeMap` already renders it.
+  ///
+  /// Only the workflow config's `default` changes. `_input.py` is unchanged:
+  /// the field still defaults to an empty dict (or `TreeSelection`), and its
+  /// JSON-string coercion accepts `"{}"`. A stored workflow keeps its saved
+  /// value, because the frontend applies `default` only to an empty field.
+  fixed default = "{}"
 
   hidden cred: String = "credential-guid"
 
@@ -1267,7 +1350,21 @@ class ApiTreeSelect extends UIElement {
     ["type"] = "array"
   }.toMap()
 
-  fixed default = new Mapping {}
+  /// The property's `default`: the string `"{}"`, an empty JSON object.
+  ///
+  /// The frontend seeds an empty form value from `default` with
+  /// `default.toString()` for every type but boolean and number, so an object
+  /// default (`{}`) became the string `"[object Object]"`. The widget cannot
+  /// parse that, and the config-tab save path keeps it, so a workflow saved
+  /// with an untouched tree could store `"[object Object]"` as the filter. The
+  /// string `"{}"` parses cleanly, and it is what the widget's own prop default
+  /// is. `APITree` and `DsnTreeMap` render the same.
+  ///
+  /// Only the workflow config's `default` changes. `_input.py` is unchanged:
+  /// the field still defaults to an empty dict (or `TreeSelection`), and its
+  /// JSON-string coercion accepts `"{}"`. A stored workflow keeps its saved
+  /// value, because the frontend applies `default` only to an empty field.
+  fixed default = "{}"
 
   hidden cred: String = "credential-guid"
 
@@ -1501,13 +1598,30 @@ class SageV2 extends UIElement {
   /// surface only when the gate runs them on a real run.
   hidden warmup: Boolean = false
 
-  fixed ui {
+  /// The form property holding the credential GUID the checks run against,
+  /// emitted as `ui.credential` after every other `ui` key.
+  ///
+  /// Heracles reads the GUID from that property of the live form, so the
+  /// checks work during first-time setup. `selectedCredentialGuid`
+  /// (`ui.selectedConnectionCredentialGuidProperty`) resolves only from a
+  /// saved connection, so it cannot serve a workflow that is being created.
+  /// Use it when the form selects the credential in a property such as
+  /// `cred = "api-credential-guid"`; the name matches `APITree.cred`, which
+  /// renders the same key.
+  ///
+  /// Unset (the default) emits no key, so the widget renders exactly as
+  /// before. Only `ui` changes; the manifest and `_input.py` do not. The
+  /// toolkit does not check that the named property exists in the form.
+  hidden cred: String?
+
+  fixed ui = let (base = (super.ui as Widget) {
     widget = "sageV2"
     config = checks
     connectorConfigName = connectorConfig
     selectedConnectionCredentialGuidProperty = selectedCredentialGuid
     warmup = if (outer.warmup) true else null
-  }
+  })
+    if (cred == null) base else uiWithTrailing(base, Map("credential", cred))
 }
 
 /// Widget that renders a cloud provider selector (AWS/GCP/Azure).
@@ -1577,6 +1691,12 @@ class SqlTree extends UIElement {
 
   hidden additionalPropertiesToIncludeInCredentialBody: Listing<String>?
 
+  /// Keep the current selection when a form value the tree's query depends on
+  /// (for example one listed in `additionalPropertiesToIncludeInCredentialBody`)
+  /// changes. Renders as `ui.shouldKeepSelectionOnExtraChange`. Unset (the
+  /// default) emits no key, so the frontend clears the selection as before.
+  hidden keepSelectionOnExtraChange: Boolean?
+
   hidden validationRules: Listing<ValidationRule>?
 
   hidden includeDefault: Boolean = true
@@ -1605,6 +1725,7 @@ class SqlTree extends UIElement {
     dependentConnectionField = dependsOn
     areDatabasesUnselectable = databasesUnselectable
     additionalPropertiesToIncludeInCredentialBody = outer.additionalPropertiesToIncludeInCredentialBody
+    shouldKeepSelectionOnExtraChange = keepSelectionOnExtraChange
     rules = validationRules
     placeholder = placeholderText
   }
@@ -1893,6 +2014,12 @@ class CustomWidget extends UIElement {
 
   hidden props: Mapping<String, Any>?
 
+  /// The property's top-level `default`. Unset (the default) emits no key, as
+  /// before. Set it to reproduce a hand-authored form that carries one, such as
+  /// `""` on a text row inside a `CriteriaBuilder`. It does not change the
+  /// generated `_input.py` field, which stays `str = ""`.
+  hidden defaultValue: (String|Boolean|Int)?
+
   fixed ui: Mapping<String, Any> = new Mapping {
     ["widget"] = widgetName
     when (props != null) {
@@ -1900,5 +2027,157 @@ class CustomWidget extends UIElement {
         [k] = v
       }
     }
+  }
+
+  fixed default: (String|Boolean|Int)? = defaultValue
+}
+
+/// One branch of an `AssetSelection` composer: while the form value `property`
+/// equals `value`, the composer draws `inputs`.
+class AssetSelectionCase {
+  /// Form key whose value selects this case, such as `"extract-strategy"`. It
+  /// must be a top-level input of the same form.
+  property: String(!isEmpty)
+
+  /// Value of `property` that selects this case.
+  value: String
+
+  /// Inputs the composer draws for this case, keyed by form key. Each key must
+  /// also be a top-level input of the same form (usually hidden): the
+  /// top-level input owns the value, its manifest arg and its `_input.py`
+  /// field; the nested copy only says how the composer draws it.
+  hidden inputs: Mapping<String, UIElement>(!isEmpty)
+
+  /// (Generated) The nested inputs, rendered as the case's `properties`.
+  fixed properties: Map<String, UIElement> = inputs.toMap()
+}
+
+/// The setup-form asset-selection composer (frontend `AssetSelection`): one
+/// widget that draws the include/exclude trees and regex inputs of a SQL
+/// connector, with a different set per extraction strategy or method.
+///
+/// It renders as a `type: "conditional"` property with one condition per
+/// [cases] entry. Each condition carries its own nested `properties`: the
+/// inputs the composer draws while that case is selected.
+///
+/// The composer holds no value of its own. Every nested key is a view onto a
+/// top-level input of the same form, which you declare as usual (usually with
+/// `hide = true`). That top-level input owns the value: the frontend's form-key
+/// set registers it, Heracles substitutes its `{{key}}`, and `_input.py` types
+/// it. So the composer itself is never a manifest arg or an `_input.py` field.
+///
+/// Generation fails when a nested key or a case's `property` is not a
+/// top-level input of the form (the frontend would drop the value on save, or
+/// the case could never match), or when a `fieldMappings` value names no
+/// nested key.
+///
+/// ```pkl
+/// ["asset-selection"] = new AssetSelection {
+///   title = "Asset selection"
+///   helpText = "Select the assets you want to crawl."
+///   cases {
+///     new AssetSelectionCase {
+///       property = "extract-strategy"
+///       value = "information-schema"
+///       inputs {
+///         ["include-filter"] = new SqlTree { ... }
+///       }
+///     }
+///   }
+/// }
+/// ```
+class AssetSelection extends UIElement {
+  fixed type = "conditional"
+
+  /// Default `null`: the composer renders no `required` key. List it in a
+  /// `UIRule` to show it only in some states.
+  required: Boolean? = null
+
+  hidden emitUiHidden: Boolean = false
+  hidden emitUiGrid: Boolean = false
+
+  /// The composer holds no value, so it is never a manifest arg.
+  hidden includeInManifest: Boolean(!this) = false
+
+  /// The composer holds no value, so it is never an `_input.py` field.
+  hidden includeInInput: Boolean(!this) = false
+
+  /// One entry per value of the selecting property. At least one.
+  hidden cases: Listing<AssetSelectionCase>(!isEmpty)
+
+  /// Maps the composer's own regex slot names (such as
+  /// `"include-database-regex"`) to the form keys that hold them in this form
+  /// (such as `"catalog-include-regex"`). Renders as `ui.fieldMappings`. Unset
+  /// (the default) emits no key: the slot names are the form keys. Each value
+  /// must be a key some case draws.
+  hidden fieldMappings: Mapping<String, String>?
+
+  /// (Generated) One condition per case. Set [cases], not this.
+  ///
+  /// Not `fixed`, so the class stays compatible with a `conditions` property
+  /// declared on `UIElement` (#5567), which a `fixed` override cannot replace.
+  conditions: List<AssetSelectionCase> = cases.toList()
+
+  fixed ui {
+    widget = "AssetSelection"
+    fieldMappings = outer.fieldMappings
+  }
+}
+
+/// One choice inside a `CriteriaGroup`: a label and the nested form key it edits.
+class CriteriaOption {
+  label: String
+
+  /// A key of the enclosing `CriteriaBuilder.inputs`.
+  field: String(!isEmpty)
+}
+
+/// One criterion a user can add in a `CriteriaBuilder`, such as "Asset type",
+/// with its operators.
+class CriteriaGroup {
+  label: String
+
+  options: Listing<CriteriaOption>(!isEmpty)
+}
+
+/// A criteria-builder block (frontend `CriteriaBuilder`): the user adds rows,
+/// each a criterion and an operator, and each row edits one nested input.
+///
+/// It renders as a `type: "object"` property whose `properties` are [inputs]
+/// and whose `ui.criteria` lists the criteria. Like `AssetSelection`, it holds
+/// no value of its own: each nested key is a view onto a top-level input of the
+/// same form (usually hidden), which owns the value, its manifest arg and its
+/// `_input.py` field.
+///
+/// Generation fails when a nested key is not a top-level input, when a
+/// criteria option names a key that is not in [inputs], or when an input is
+/// named by no option (the user could never reach it).
+class CriteriaBuilder extends UIElement {
+  fixed type = "object"
+
+  /// Default `null`: the block renders no `required` key.
+  required: Boolean? = null
+
+  hidden emitUiHidden: Boolean = false
+  hidden emitUiGrid: Boolean = false
+
+  /// The block holds no value, so it is never a manifest arg.
+  hidden includeInManifest: Boolean(!this) = false
+
+  /// The block holds no value, so it is never an `_input.py` field.
+  hidden includeInInput: Boolean(!this) = false
+
+  /// The inputs the rows edit, keyed by form key.
+  hidden inputs: Mapping<String, UIElement>(!isEmpty)
+
+  /// The criteria a user can add, in display order.
+  hidden criteria: Listing<CriteriaGroup>(!isEmpty)
+
+  /// (Generated) The nested inputs.
+  fixed properties: Map<String, UIElement> = inputs.toMap()
+
+  fixed ui {
+    widget = "CriteriaBuilder"
+    criteria = outer.criteria
   }
 }
