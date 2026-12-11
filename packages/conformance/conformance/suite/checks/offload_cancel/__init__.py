@@ -32,14 +32,13 @@ line, or on the comment-only line directly above it.
 
 from __future__ import annotations
 
-import ast
 import sys
 from pathlib import Path
 
 from conformance.suite.checks._ast_common import (
-    _parse_directives,
     discover,
     make_cli_main,
+    make_scan_text,
     read_source,
 )
 from conformance.suite.checks._version import locked_sdk_reaches
@@ -75,14 +74,8 @@ def sdk_has_offload_cancel(root: Path) -> bool:
     return locked_sdk_reaches(root, OFFLOAD_CANCEL_SDK_FLOOR)
 
 
-def scan_text(text: str, file: str) -> list[Finding]:
-    """Scan one source *text* for P064/P065 (ungated)."""
-    try:
-        tree = ast.parse(text, filename=file)
-    except SyntaxError:
-        return []
-    directives = _parse_directives(text)
-    return [*check_p064(tree, file, directives), *check_p065(tree, file, directives)]
+#: Scan one source *text* for P064/P065 (ungated).
+scan_text = make_scan_text(check_p064, check_p065)
 
 
 def scan_path(path: Path, root: Path) -> list[Finding]:
