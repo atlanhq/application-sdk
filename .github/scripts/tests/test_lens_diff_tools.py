@@ -849,9 +849,7 @@ def test_state_from_a_newer_lens_with_unknown_fields_still_decodes():
     )
     raw["some_future_field"] = [1]
     raw["findings"][0]["some_future_finding_field"] = "x"  # nested, too
-    blob = base64.b64encode(
-        zlib.compress(json.dumps(raw).encode())
-    ).decode()
+    blob = base64.b64encode(zlib.compress(json.dumps(raw).encode())).decode()
     back = decode_state(f"<!-- {findings_mod.STATE_MARKER}:{blob} -->")
     assert back.round == 2
     assert [f.title for f in back.findings] == ["t"]
