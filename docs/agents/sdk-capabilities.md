@@ -11533,7 +11533,7 @@ SQL metadata extractor templates and their contracts
 
 - **Import:** `from application_sdk.templates.contracts.sql_metadata import FILTER_TREE_MAX_CHILDREN`
 - **Signature:** `FILTER_TREE_MAX_CHILDREN`
-- **Summary:** Most keys in one object of a ``FilterTree``.
+- **Summary:** Most keys in one object of a ``FilterTree`` (the whole tree's bound).
 - **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
 
 #### `FILTER_TREE_MAX_DEPTH`
@@ -11547,7 +11547,7 @@ SQL metadata extractor templates and their contracts
 
 - **Import:** `from application_sdk.templates.contracts.sql_metadata import FILTER_TREE_MAX_LIST_ITEMS`
 - **Signature:** `FILTER_TREE_MAX_LIST_ITEMS`
-- **Summary:** Most items in one list leaf of a ``FilterTree``.
+- **Summary:** Most items in one list leaf of a ``FilterTree`` (the whole tree's bound).
 - **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
 
 #### `FILTER_TREE_MAX_NODES`
@@ -11561,7 +11561,7 @@ SQL metadata extractor templates and their contracts
 
 - **Import:** `from application_sdk.templates.contracts.sql_metadata import FILTER_TREE_MAX_STRING_LENGTH`
 - **Signature:** `FILTER_TREE_MAX_STRING_LENGTH`
-- **Summary:** Longest key, string leaf or list item in a ``FilterTree``, in characters.
+- **Summary:** Longest key, string leaf or list item in a ``FilterTree`` (the whole tree's bound).
 - **Defined in:** `application_sdk/templates/contracts/sql_metadata.py`
 
 #### `FILTER_TREE_MAX_TOTAL_CHARS`

@@ -101,28 +101,45 @@ FilterMap = Annotated[
 #
 # Every bound below is enforced at runtime by ``_coerce_filter_tree`` before
 # pydantic walks the value, unlike MaxItems, which is only a declaration for
-# the payload-safety check. Worst case for one tree: 10,000 nodes and 256 KiB
-# of key/string characters, so about 256 KiB of text plus about 60 KB of JSON
-# punctuation (about 1 MiB if every character takes four UTF-8 bytes).
+# the payload-safety check.
+#
+# The size bounds are set so that no tree that could ever have started a
+# workflow is refused: every workflow input travels in one Temporal payload,
+# whose default error limit is 2 MiB (``limit.blobSize.error``). With a 2x
+# margin for a namespace that raises it, the budget is 4 MiB, and each bound is
+# what a tree's JSON must exceed that budget to break:
+#
+# - characters (total, and so per string): every character of a key or string
+#   is at least one byte of JSON, so 4 MiB of characters is at least 4 MiB;
+# - keys and list items (total, and so per object and per list): each costs at
+#   least three bytes of JSON (``"",``), so 1,400,000 of them is over 4 MiB.
+#
+# They are far above any real selection (Unity Catalog, for one, caps a
+# metastore at 1,000 catalogs and a catalog at 10,000 schemas), so they bound
+# the work a hostile payload can cause without refusing a stored config. Depth
+# cannot be derived from size; legacy shapes nest at most four object levels
+# (the previous bound), and this one is four times that.
 # ---------------------------------------------------------------------------
 
-FILTER_TREE_MAX_DEPTH = 4
+_FILTER_TREE_BUDGET_BYTES = 4 * 1024 * 1024
+
+FILTER_TREE_MAX_DEPTH = 16
 """Most object levels in a ``FilterTree``, the root included."""
 
-FILTER_TREE_MAX_CHILDREN = 1000
-"""Most keys in one object of a ``FilterTree``."""
-
-FILTER_TREE_MAX_LIST_ITEMS = 1000
-"""Most items in one list leaf of a ``FilterTree``."""
-
-FILTER_TREE_MAX_NODES = 10_000
+FILTER_TREE_MAX_NODES = 1_400_000
 """Most keys and list items in one ``FilterTree``, counted over the whole tree."""
 
-FILTER_TREE_MAX_STRING_LENGTH = 1024
-"""Longest key, string leaf or list item in a ``FilterTree``, in characters."""
+FILTER_TREE_MAX_CHILDREN = FILTER_TREE_MAX_NODES
+"""Most keys in one object of a ``FilterTree`` (the whole tree's bound)."""
 
-FILTER_TREE_MAX_TOTAL_CHARS = 256 * 1024
+FILTER_TREE_MAX_LIST_ITEMS = FILTER_TREE_MAX_NODES
+"""Most items in one list leaf of a ``FilterTree`` (the whole tree's bound)."""
+
+FILTER_TREE_MAX_TOTAL_CHARS = _FILTER_TREE_BUDGET_BYTES
 """Most characters of keys, string leaves and list items in one ``FilterTree``."""
+
+FILTER_TREE_MAX_STRING_LENGTH = FILTER_TREE_MAX_TOTAL_CHARS
+"""Longest key, string leaf or list item in a ``FilterTree`` (the whole tree's bound)."""
 
 _FilterTreeString = Annotated[str, Field(max_length=FILTER_TREE_MAX_STRING_LENGTH)]
 
@@ -180,7 +197,8 @@ def _filter_tree_chars(strings: list[object]) -> int:
 
 
 def _check_filter_tree_bounds(value: dict[object, object]) -> None:
-    """Raise ``ValueError`` when *value* exceeds a ``FilterTree`` bound.
+    """Raise ``ValueError`` when *value* exceeds a ``FilterTree`` bound or
+    holds a sequence the SDK filters' SQL deny-list refuses.
 
     Runs on the raw value before pydantic walks it, and iteratively, so an
     oversized or hostile tree is refused cheaply and cannot exhaust the stack.
@@ -203,6 +221,11 @@ def _check_filter_tree_bounds(value: dict[object, object]) -> None:
             # The key, plus each list item; a scalar leaf adds no node.
             nodes += 1 + (len(child) if isinstance(child, list) else 0)
             chars += _filter_tree_chars(strings)
+            # The SDK filters' SQL deny-list, one level at a time: its own walk
+            # stops at four levels, which would cap the tree's depth.
+            validate_filter_no_sql_injection(
+                {key: None if isinstance(child, dict) else child}
+            )
             if isinstance(child, dict):
                 stack.append((child, depth + 1))
         if nodes > FILTER_TREE_MAX_NODES:
@@ -241,7 +264,6 @@ def _coerce_filter_tree(value: object) -> object:
         value = parsed
     if isinstance(value, dict):
         _check_filter_tree_bounds(value)
-        validate_filter_no_sql_injection(value)
     return value
 
 
