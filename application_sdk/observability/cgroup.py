@@ -7,6 +7,7 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import contextlib
+import errno
 import os
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -203,10 +204,39 @@ def reset_memory_peak() -> bool:
     return after is not None and after < before
 
 
-#: Set once a cgroup v2 ``memory.peak`` write has failed (EPERM before Linux
-#: 6.12, or no write access): every later block in the process skips the write
-#: rather than retrying it per activity.
+#: Set once a cgroup v2 ``memory.peak`` open-for-write or write has failed in a
+#: way that cannot change for this process (EPERM before Linux 6.12, or no
+#: write access): every later block skips the write rather than retrying it per
+#: activity.
 _v2_peak_reset_unsupported = False
+
+#: Errors that mean the kernel or the mount will never let this process reset
+#: ``memory.peak``. Anything else (``EMFILE`` under descriptor pressure, say)
+#: may clear, so it costs that block its watermark and is tried again.
+_PEAK_RESET_REFUSED_ERRNOS = frozenset(
+    {errno.EPERM, errno.EACCES, errno.EROFS, errno.EINVAL}
+)
+
+
+def _peak_reset_failed(action: str, exc: OSError) -> None:
+    """Remember a permanent refusal; let a transient failure be retried."""
+    global _v2_peak_reset_unsupported
+    if exc.errno in _PEAK_RESET_REFUSED_ERRNOS:
+        _v2_peak_reset_unsupported = True
+        _logger.info(
+            "memory.peak %s refused (errno %s; a kernel before 6.12, or no write "
+            "access); sizing reads the shared peak where nothing stale is left, "
+            "and polls otherwise",
+            action,
+            exc.errno,
+        )
+    else:
+        # DEBUG: transient, and can fire per activity while the pressure lasts.
+        _logger.debug(
+            "memory.peak %s failed (errno %s); this block polls, the next retries",
+            action,
+            exc.errno,
+        )
 
 
 class _PeakDescriptor:
@@ -246,21 +276,14 @@ class _PeakDescriptor:
 
 
 def _open_peak_descriptor(path: str) -> _PeakDescriptor | None:
-    """``path`` opened read-write, or ``None`` when it does not exist."""
-    global _v2_peak_reset_unsupported
+    """``path`` opened read-write, or ``None`` when it cannot be."""
     try:
         fd = os.open(path, os.O_RDWR | getattr(os, "O_CLOEXEC", 0))
     # conformance: ignore[E014] no v2 memory.peak (v1 host, off Linux); the caller tries the shared counter instead
     except FileNotFoundError:
         return None
     except OSError as exc:
-        # Read-only before 6.12, or no write access: no write can succeed.
-        _v2_peak_reset_unsupported = True
-        _logger.info(
-            "memory.peak cannot be opened for writing (errno %s); sizing reads "
-            "the shared peak where nothing stale is left, and polls otherwise",
-            exc.errno,
-        )
+        _peak_reset_failed("open for writing", exc)
         return None
     return _PeakDescriptor(fd)
 
@@ -273,7 +296,6 @@ def _private_watermark(current: int) -> _PeakDescriptor | None:
     a reset that took reads back below it. With nothing stale, the descriptor's
     peak is this block's either way.
     """
-    global _v2_peak_reset_unsupported
     if _v2_peak_reset_unsupported:
         return None
     before = _read_int((_MEMORY_PEAK_V2,))
@@ -286,13 +308,7 @@ def _private_watermark(current: int) -> _PeakDescriptor | None:
         descriptor.reset()
     except OSError as exc:
         descriptor.close()
-        _v2_peak_reset_unsupported = True
-        _logger.info(
-            "memory.peak reset refused (errno %s; the kernel predates 6.12?); "
-            "sizing reads the shared peak where nothing stale is left, and "
-            "polls otherwise",
-            exc.errno,
-        )
+        _peak_reset_failed("reset", exc)
         return None
     after = descriptor.read()
     if after is None or (before > current and after >= before):
@@ -538,57 +554,62 @@ async def track_container_usage(
     task: asyncio.Task[None] | None = None
     descriptor: _PeakDescriptor | None = None
 
-    # Guarded as a whole: an unguarded setup read is the one place this could
-    # still fail the activity it measures.
+    # The descriptor is closed here, outside everything else: a cancel during
+    # setup's awaits skips both the setup guard and the yield's finally, and
+    # would leak one descriptor per cancelled activity.
     try:
-        trace.memory_limit_bytes = memory_limit_bytes()
-        start_cpu = cpu_stat()
-        trace.cpu_quota_cores = cpu_quota_cores()
-
-        # One read: it is both the cgroup-present test and the baseline, and two
-        # reads would sample two different instants.
-        trace.start_memory_bytes = memory_usage_bytes()
-
-        descriptor = _choose_peak_source(
-            trace, poll_interval_seconds, allow_watermark_reset
-        )
-
-        # The working set has no watermark, so it is polled in watermark mode
-        # too — but only where memory.stat exists, so a host without it pays
-        # nothing extra. Seeded from the same baseline reading.
-        start_working_set = (
-            await _read_working_set(trace.start_memory_bytes)
-            if trace.start_memory_bytes is not None
-            else None
-        )
-        trace.observe_working_set(start_working_set, trace.memory_limit_bytes)
-        usage_peak = trace.peak_source == "poll"
-        if poll_interval_seconds > 0 and (usage_peak or start_working_set is not None):
-
-            async def _poll() -> None:
-                while True:
-                    await asyncio.sleep(poll_interval_seconds)
-                    await trace._sample(usage_peak=usage_peak)
-
-            task = asyncio.create_task(_poll())
-    # conformance: ignore[E004] telemetry setup; an instrument must never fail the block it measures
-    except Exception:
-        _logger.debug("container usage setup failed", exc_info=True)
-
-    try:
-        yield trace
-    finally:
-        if task is not None:
-            task.cancel()
-            # Exception too: a failed cgroup read would be re-raised by await.
-            # conformance: ignore[E003] deliberate; the poller's failure is telemetry loss and must not become the activity's failure
-            with contextlib.suppress(asyncio.CancelledError, Exception):
-                await task
+        # Guarded as a whole: an unguarded setup read is the one place this could
+        # still fail the activity it measures.
         try:
-            await _finalise(trace, start_cpu, descriptor)
+            trace.memory_limit_bytes = memory_limit_bytes()
+            start_cpu = cpu_stat()
+            trace.cpu_quota_cores = cpu_quota_cores()
+
+            # One read: it is both the cgroup-present test and the baseline, and two
+            # reads would sample two different instants.
+            trace.start_memory_bytes = memory_usage_bytes()
+
+            descriptor = _choose_peak_source(
+                trace, poll_interval_seconds, allow_watermark_reset
+            )
+
+            # The working set has no watermark, so it is polled in watermark mode
+            # too — but only where memory.stat exists, so a host without it pays
+            # nothing extra. Seeded from the same baseline reading.
+            start_working_set = (
+                await _read_working_set(trace.start_memory_bytes)
+                if trace.start_memory_bytes is not None
+                else None
+            )
+            trace.observe_working_set(start_working_set, trace.memory_limit_bytes)
+            usage_peak = trace.peak_source == "poll"
+            if poll_interval_seconds > 0 and (
+                usage_peak or start_working_set is not None
+            ):
+
+                async def _poll() -> None:
+                    while True:
+                        await asyncio.sleep(poll_interval_seconds)
+                        await trace._sample(usage_peak=usage_peak)
+
+                task = asyncio.create_task(_poll())
+        # conformance: ignore[E004] telemetry setup; an instrument must never fail the block it measures
+        except Exception:
+            _logger.debug("container usage setup failed", exc_info=True)
+
+        try:
+            yield trace
         finally:
-            if descriptor is not None:
-                descriptor.close()
+            if task is not None:
+                task.cancel()
+                # Exception too: a failed cgroup read would be re-raised by await.
+                # conformance: ignore[E003] deliberate; the poller's failure is telemetry loss and must not become the activity's failure
+                with contextlib.suppress(asyncio.CancelledError, Exception):
+                    await task
+            await _finalise(trace, start_cpu, descriptor)
+    finally:
+        if descriptor is not None:
+            descriptor.close()
 
 
 async def _finalise(

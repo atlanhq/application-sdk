@@ -340,7 +340,8 @@ class _FakeV2Memcg:
     cannot model that, which is how the old reopen-and-compare check passed
     its tests and failed on every v2 kernel.
 
-    ``writable=False`` is a kernel before 6.12, where the write fails (EPERM).
+    ``writable=False`` is a write failing with ``write_errno``: EPERM is a
+    kernel before 6.12.
     ``reset_takes=False`` is a write that succeeds and resets nothing.
     """
 
@@ -352,11 +353,13 @@ class _FakeV2Memcg:
         usage: int,
         lifetime_peak: int | None = None,
         writable: bool = True,
+        write_errno: int = errno.EPERM,
         reset_takes: bool = True,
     ) -> None:
         self.usage = usage
         self.lifetime = max(usage, lifetime_peak or 0)
         self.writable = writable
+        self.write_errno = write_errno
         self.reset_takes = reset_takes
         self.writes = 0
         self.opened: list[_FakeV2Descriptor] = []
@@ -402,7 +405,7 @@ class _FakeV2Descriptor:
     def reset(self) -> None:
         self._memcg.writes += 1
         if not self._memcg.writable:
-            raise PermissionError(errno.EPERM, "Operation not permitted")
+            raise OSError(self._memcg.write_errno, os.strerror(self._memcg.write_errno))
         if self._memcg.reset_takes:
             self.local = self._memcg.usage
 
@@ -482,6 +485,57 @@ class TestV2PrivateWatermark:
         assert memcg.writes == 1
         assert memcg.all_closed
 
+    async def test_a_transient_reset_failure_is_retried(self, tmp_path, monkeypatch):
+        """EMFILE under descriptor pressure can clear; latching it would cost
+        the rest of the pod's life its watermark."""
+        memcg = _FakeV2Memcg(
+            tmp_path,
+            monkeypatch,
+            usage=1000,
+            lifetime_peak=4000,
+            writable=False,
+            write_errno=errno.EMFILE,
+        )
+        for _ in range(2):
+            async with cgroup.track_container_usage(poll_interval_seconds=60) as trace:
+                pass
+            assert trace.peak_source == "poll"
+        assert memcg.writes == 2
+        assert cgroup._v2_peak_reset_unsupported is False
+
+        memcg.writable = True  # the pressure cleared
+        async with cgroup.track_container_usage(poll_interval_seconds=60) as trace:
+            memcg.set_usage(2500)
+            memcg.set_usage(1000)
+        assert trace.peak_source == "watermark"
+        assert trace.peak_memory_bytes == 2500
+
+    async def test_a_cancel_during_setup_closes_the_descriptor(
+        self, tmp_path, monkeypatch
+    ):
+        """A cancel at setup's await skips the setup guard (CancelledError is
+        not an Exception) and never reaches the yield's finally."""
+        memcg = _FakeV2Memcg(tmp_path, monkeypatch, usage=1000)
+        reached = asyncio.Event()
+
+        async def _stuck(current):
+            reached.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(cgroup, "_read_working_set", _stuck)
+
+        async def _activity():
+            async with cgroup.track_container_usage(poll_interval_seconds=60):
+                pass
+
+        task = asyncio.create_task(_activity())
+        await asyncio.wait_for(reached.wait(), _TIMEOUT)
+        assert memcg.opened and not memcg.all_closed
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert memcg.all_closed
+
     async def test_a_refused_reset_still_reads_a_peak_with_nothing_stale(
         self, tmp_path, monkeypatch
     ):
@@ -529,11 +583,26 @@ class TestPeakDescriptor:
         assert cgroup._open_peak_descriptor(str(tmp_path / "nope")) is None
         assert cgroup._v2_peak_reset_unsupported is False
 
-    def test_a_file_that_cannot_be_opened_for_writing_is_remembered(self, tmp_path):
+    def test_a_refused_open_is_remembered(self, tmp_path, monkeypatch):
         """Opening read-write fails before 6.12 or without write access; later
         blocks skip it rather than retrying per activity."""
-        assert cgroup._open_peak_descriptor(str(tmp_path)) is None  # EISDIR
+
+        def _refused(path, flags):
+            raise PermissionError(errno.EACCES, "Permission denied")
+
+        monkeypatch.setattr(cgroup.os, "open", _refused)
+        assert cgroup._open_peak_descriptor(str(tmp_path / "memory.peak")) is None
         assert cgroup._v2_peak_reset_unsupported is True
+
+    def test_a_transient_open_failure_is_not_remembered(self, tmp_path, monkeypatch):
+        """EMFILE under descriptor pressure clears; the next block retries."""
+
+        def _exhausted(path, flags):
+            raise OSError(errno.EMFILE, "Too many open files")
+
+        monkeypatch.setattr(cgroup.os, "open", _exhausted)
+        assert cgroup._open_peak_descriptor(str(tmp_path / "memory.peak")) is None
+        assert cgroup._v2_peak_reset_unsupported is False
 
 
 class TestPeakDelta:
