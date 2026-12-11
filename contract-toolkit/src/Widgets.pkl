@@ -1344,7 +1344,7 @@ class APITree extends UIElement {
   /// `Annotated[dict[str, Any], MaxItems(1000)]`.
   ///
   /// Use it when the stored value can be a legacy tree that `treeSelection`
-  /// rejects: values that are a list of strings, `"*"`, `""` or `null` as well as
+  /// rejects: values that are a list of strings, `"*"`, `""`, a boolean or `null` as well as
   /// objects, or an object such as `{"warehouseId": "...", "config": {}}`. The
   /// value reaches the app exactly as posted. A JSON-object string is decoded;
   /// `None` and a blank string become `{}`. The one other string accepted is

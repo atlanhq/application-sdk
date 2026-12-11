@@ -1,5 +1,5 @@
 /// Filter-tree example — an extraction app whose stored filters are legacy
-/// trees: values can be an object, a list of strings, `"*"`, `""` or `null` at
+/// trees: values can be an object, a list of strings, `"*"`, `""`, a boolean or `null` at
 /// any level. `filterTree = true` types those fields as the SDK's bounded
 /// `FilterTree`, so the generated class needs no `allow_unbounded_fields`
 /// opt-out:

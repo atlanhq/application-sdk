@@ -210,7 +210,7 @@ class TreeSelectionField extends InputField {
 }
 
 /// An SDK `FilterTree`: a legacy filter tree whose values can be an object, a
-/// list of strings, `"*"`, `""` or `null` at any level. Bounded, and enforced at
+/// list of strings, `"*"`, `""`, a boolean or `null` at any level. Bounded, and enforced at
 /// validation time by the SDK type, which also decodes a JSON-object string and
 /// turns `None` or a blank string into `{}`. Defaults to the empty map. Imports
 /// `application_sdk.templates.contracts.FilterTree` (first released after
