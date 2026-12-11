@@ -218,6 +218,12 @@ class DeprecationSite:
     lineno: int
     """Line of the symbol definition (1-based)."""
 
+    owner: str | None = None
+    """The class whose body defines a ``method`` / ``property``; ``None`` for
+    every other kind.  B001 matches a deprecated method call only when its
+    receiver is provably this class (or a subclass), so two classes'
+    same-named methods are kept apart."""
+
 
 # ---------------------------------------------------------------------------
 # Message helpers
@@ -496,7 +502,13 @@ def _emits_deprecation_warning(node: ast.AST) -> bool:
 
 
 def _build_site(
-    *, symbol: str, kind: str, node: ast.AST, marker_via: str | None, message: str
+    *,
+    symbol: str,
+    kind: str,
+    node: ast.AST,
+    marker_via: str | None,
+    message: str,
+    owner: str | None = None,
 ) -> DeprecationSite:
     return DeprecationSite(
         symbol=symbol,
@@ -508,6 +520,7 @@ def _build_site(
         docstring_claim=_docstring_claims(node),
         emits_warning=_emits_deprecation_warning(node),
         lineno=getattr(node, "lineno", 1),
+        owner=owner,
     )
 
 
@@ -742,7 +755,11 @@ def extract_sites(tree: ast.Module) -> list[DeprecationSite]:
                 return True
         return False
 
-    def _visit_def(node: ast.FunctionDef | ast.AsyncFunctionDef, kind: str) -> None:
+    def _visit_def(
+        node: ast.FunctionDef | ast.AsyncFunctionDef,
+        kind: str,
+        owner: str | None = None,
+    ) -> None:
         dec_message = _deprecated_decorator_message(node)
         warn_message = (
             _opening_warn_message(node, constants, bindings)
@@ -757,6 +774,7 @@ def extract_sites(tree: ast.Module) -> list[DeprecationSite]:
                     node=node,
                     marker_via="decorator",
                     message=dec_message,
+                    owner=owner,
                 )
             )
         elif warn_message is not None:
@@ -767,6 +785,7 @@ def extract_sites(tree: ast.Module) -> list[DeprecationSite]:
                     node=node,
                     marker_via="warn",
                     message=warn_message,
+                    owner=owner,
                 )
             )
         elif _docstring_claims(node):
@@ -777,6 +796,7 @@ def extract_sites(tree: ast.Module) -> list[DeprecationSite]:
                     node=node,
                     marker_via=None,
                     message="",
+                    owner=owner,
                 )
             )
 
@@ -829,7 +849,11 @@ def extract_sites(tree: ast.Module) -> list[DeprecationSite]:
             _visit_class(node)
             for item in node.body:
                 if isinstance(item, ast.FunctionDef | ast.AsyncFunctionDef):
-                    _visit_def(item, "property" if _is_property(item) else "method")
+                    _visit_def(
+                        item,
+                        "property" if _is_property(item) else "method",
+                        owner=node.name,
+                    )
 
     # Constants served by a PEP 562 ``__getattr__`` shim. Emitted last because
     # they are synthesised from a mapping rather than found at a def site, so

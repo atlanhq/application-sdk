@@ -732,17 +732,33 @@ idiom. Until <!-- gate-policy:removed-in -->3.40.0<!-- /gate-policy --> such a r
 removal version, and stamps `deprecated_fail_open` on the row so the fleet can count which apps
 still rely on it. The row and the log line are the observable signal. From <!-- gate-policy:removed-in -->3.40.0<!-- /gate-policy --> it is reported
 as `source_unverifiable` like any other raise, and it still never blocks: the three remaining
-categories are in the never-block set for good. Migrate by returning `READY` with the failed check as an advisory
-row, as below, which keeps the other checks.
+categories are in the never-block set for good. Migrate by choosing, from the list below, the
+signal that says what actually happened.
 
-A handler signals "I could not verify, and extraction can cope" — a 429, a database still
-resuming — by **returning** `READY` with the failed check carrying the typed retryable error, never
-by raising. `PARTIAL` is deprecated and the gate treats it exactly like `READY`, so it adds nothing
-but a warning. The run proceeds in both modes, the row carries the check's code as `reason`, and
-the check list is preserved. Returning an *untyped* `NOT_READY` for a transient makes hard mode
-fail *closed* on a blip, because it is attributed to `PRECONDITION`; raising it gets the retry (a hard gate
-still blocks a `SOURCE_UNAVAILABLE` or `RATE_LIMITED` that persists to the final attempt) but loses
-every other check.
+**How a handler signals a transient.** There is one answer, and it depends on what the source said:
+
+- **The source answered with a definitive state** (bad credentials, a missing grant, an absent
+  object): **return** `NOT_READY`, with the typed error on the failed mandatory check.
+- **The source could not be asked this time, on a check the run needs** (it did not answer, it
+  answered 429, the probe overran): **raise** a retryable `SourceUnavailableError`,
+  `RateLimitedError` or `AppTimeoutError` leaf. This is not a verdict, so do not return one. The gate
+  records the raise as an unverifiable source (`source_unverifiable`). A hard gate retries
+  SOURCE_UNAVAILABLE and RATE_LIMITED and blocks only if they persist to its final attempt; it never
+  blocks on TIMEOUT. Conformance rule F008 flags any other raise, and a transient returned as the
+  only evidence of a `NOT_READY` verdict.
+- **An advisory check fails**, a transient included: it stays a failed row, carrying its typed
+  error, on a `READY` output. The run proceeds in both modes, the outcome row carries the check's
+  code as `reason`, and the other checks survive.
+- **The source's compute is cold, warming or queued:** report it from `Handler.warmup`, not from
+  `preflight_check` (see [Waiting for a warmup](#waiting-for-a-warmup-opt-in)).
+
+Two shapes are wrong for a transient on a check the run needs. A `READY` that carries it as a failed
+row starts the run against a source nobody verified, which is the failure the final-attempt block
+exists to stop. An *untyped* `NOT_READY` is attributed to `PRECONDITION`, so a hard gate blocks on
+the first attempt and never retries the blip. `PARTIAL` is deprecated and the gate treats it exactly
+like `READY`, so it adds nothing but a warning. Raising a `DEPENDENCY_UNAVAILABLE`,
+`RESOURCE_EXHAUSTED` or `CANCELLED` leaf is the retired fail-open idiom above: those categories
+never block, so a source that is down would not stop the run.
 
 A running attempt that Temporal has to kill is one the gate's own cancel could not end — a probe
 holding the event loop, an uncancellable thread — so the workflow applies the mode from the failure
@@ -1107,7 +1123,8 @@ The SDK then does the rest:
 
 A run that skips nothing has no artifact, no skip metrics and keeps its status, so the artifact's
 presence alone says there is something to review. `reason` must be a `SkipReason`; put specifics in
-`detail`, which reaches the file only. The file and the per-record warnings are capped at
+`detail`, which reaches the file only, cut to 2 KB of UTF-8 with a `…[truncated N bytes]` marker
+when longer. The file and the per-record warnings are capped at
 `MAX_SKIPPED_RECORDS` (10,000); the counts never are, and `skipped-records-truncated` /
 `skipped-records-unpersisted` account for every skip not in the file. Storage failures fail open.
 
@@ -1194,7 +1211,9 @@ Three rules make the pattern work:
 
 `reason` is a closed `FetchFailureReason`: `SOURCE_UNAVAILABLE`, `NOT_FOUND`, `FORBIDDEN`,
 `RATE_LIMITED`. Put specifics in `detail`, and give `endpoint` as a template (`/reports/{id}`), not
-a URL with ids or query strings; both reach the file only.
+a URL with ids or query strings; both reach the file only. `detail` is cut to 2 KB of UTF-8 with
+a `…[truncated N bytes]` marker, so `detail=str(exc)` is safe even when the error carries a whole
+response body.
 
 `record_fetch_failure` is a plain function, not a coroutine. It is safe from the event loop, from
 `gather`/`TaskGroup` child tasks, and from a sync function run through `run_in_thread`, which

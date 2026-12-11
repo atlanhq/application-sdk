@@ -3,9 +3,10 @@
 Two halves. First, that the checkers label each F019 correctly: a *value-level*
 gap (the handler was analysed, one expression's value was not resolved) names
 F016 in ``cleared_by``, a *structural* gap (the analysis never reached the code)
-names nothing. Second, that the preflight pass acts on the label: when every
-F016 scenario is defined it drops the first kind and keeps the second, and a
-matrix that is anything less than fully defined drops neither. Nothing is
+names nothing. Second, that the preflight pass acts on the label: when the
+F016 scenarios a gap names are defined it drops the first kind and keeps the
+second, and while any of them is undefined it drops neither. Per-gap scenario
+selection is proven in ``test_preflight_f019_per_behaviour``. Nothing is
 executed on either path; whether the scenarios pass is the test gate's measure.
 """
 

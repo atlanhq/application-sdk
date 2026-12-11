@@ -22,7 +22,7 @@ on:
       app-image-name:
         type: string
         required: true
-        description: "Forwarded by tests-reusable.yaml; see the input of the same name there."
+        description: "Deprecated and ignored (FND-6109): forwarded by tests-reusable.yaml only into build-app-image's and sdr-e2e's deprecated input of the same name. Will be removed in v3.76.0 (FND-6156), with tests-reusable.yaml's forward."
       app-name:
         type: string
         required: true
@@ -1062,12 +1062,13 @@ jobs:
     # only after a failed install and so sits on top of the install budget, not
     # inside it. The lease TTL rose to 16800s with it (1.5 × (65 + 120) min).
     #
-    # 105 for a hosted api app (FND-5377): ~5 min of setup, the 8-min Twingate
-    # connect, the 30-min common-app-server install, then the app's 45-min
+    # 109 for a hosted api app (FND-5377): ~5 min of setup, the 12-min Twingate
+    # connect (8 until its install learned to ride out a package-host outage,
+    # FND-6223), the 30-min common-app-server install, then the app's 45-min
     # install and 15-min restore, so the restore still fits after a slow connect.
-    # Its lease TTL is HOSTED_TTL_SECONDS (> 1.5 × (40 + 105 + 120) min, the 40
+    # Its lease TTL is HOSTED_TTL_SECONDS (> 1.5 × (40 + 109 + 120) min, the 40
     # being the shared lease's wait).
-    timeout-minutes: ${{ needs.prepare-host-image.outputs.hosted == 'true' && 105 || 65 }}
+    timeout-minutes: ${{ needs.prepare-host-image.outputs.hosted == 'true' && 109 || 65 }}
     concurrency:
       # Run-unique, i.e. deliberately NOT a serialising group. Tenant exclusion
       # is the lease's job now (lease-tenant above), and the lease is strictly
@@ -1182,7 +1183,7 @@ jobs:
       # It follows the resolve step because the probe target is the resolved
       # tenant: a connected client alone does not prove the tenant is routed.
       - name: Connect to Twingate (e2e tenant)
-        timeout-minutes: 8
+        timeout-minutes: 12
         uses: ./application-sdk-scripts/.github/actions/twingate-connect
         with:
           service-key: ${{ secrets.TWINGATE_SHARED_KEY }}
@@ -1595,42 +1596,29 @@ jobs:
           DISTINCT_ID: ${{ inputs.distinct-id }}
         run: echo "Dispatched with distinct-id=$DISTINCT_ID"
 
-      # See the unit job: the sdr-e2e action runs `uv sync` on the RUNNER as
-      # well as in the image, so a native sdist build needs its headers here
-      # too. The IMAGE build is not covered — the Dockerfile owns its own
-      # system deps.
-      - name: Fetch install_apt_packages.py from SDK
-        if: inputs.apt-packages != ''
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # See the unit job. apt-packages because the sdr-e2e action runs `uv sync`
+      # on the RUNNER as well as in the image, so a native sdist build needs
+      # its headers here too; the IMAGE build is not covered, the Dockerfile
+      # owns its own system deps. No java-version, on purpose: the app runs in
+      # its image, whose Dockerfile owns its JDK, and tests-reusable.yaml
+      # forwards java-version to the unit and integration tiers only. No
+      # mint-token either: the mint below runs on every leg, not only with
+      # private-git-deps, because the image build consumes it too.
+      - name: Prepare the job (apt, checkout)
+        uses: atlanhq/application-sdk/.github/actions/prepare-app-job@main
         with:
-          repository: atlanhq/application-sdk
-          ref: ${{ job.workflow_sha }}
-          sparse-checkout: .github/scripts/install_apt_packages.py
-          sparse-checkout-cone-mode: false
-          path: .sdk-apt
-          persist-credentials: false
-
-      - name: Install system packages (apt-packages)
-        if: inputs.apt-packages != ''
-        env:
-          APT_PACKAGES: ${{ inputs.apt-packages }}
-        run: |
-          set -euo pipefail
-          python3 .sdk-apt/.github/scripts/install_apt_packages.py --env APT_PACKAGES
-          rm -rf .sdk-apt
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
+          apt-packages: ${{ inputs.apt-packages }}
 
       # SDK CI scripts. Used here rather than passing the payloads to the
       # composite action below, because every action this workflow calls is
       # pinned @main: an input added on a feature branch is silently ignored
-      # until it lands. Sparse-checks-out only .github/scripts.
+      # until it lands. Sparse-checks-out .github/scripts, the VPN action and
+      # the dataforge fetch action, which run from this checkout at this
+      # revision.
       #
       # Unconditional since FND-6: resolve_e2e_tenant.py lives in the same sparse
-      # path and every leg needs it, whereas export_extra_env.py is only needed
-      # when the connector declares source credentials.
+      # path and every leg needs it, whereas the dataforge fetch is only needed
+      # when the connector opts into a dataforge source.
       - name: Fetch SDK CI scripts (tenant resolution, source-credential export)
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -1640,6 +1628,7 @@ jobs:
           sparse-checkout: |
             .github/scripts
             .github/actions/twingate-connect
+            .github/actions/fetch-dataforge-source
           sparse-checkout-cone-mode: false
           path: application-sdk-scripts
           # The run's own token: application-sdk is public, so github.token
@@ -1657,9 +1646,10 @@ jobs:
       # Must precede every step that touches the tenant, so it sits ahead of the
       # source-credential export as well as the action itself.
       #
-      # Two invocations for the same reason as the export below: `--mask-only`
-      # writes ::add-mask:: to the log, and the second call's stdout is the env
-      # file. Masks first, so nothing reaches $GITHUB_ENV before it is redactable.
+      # Two invocations for the same reason as the export-extra-env composite
+      # below: `--mask-only` writes ::add-mask:: to the log, and the second
+      # call's stdout is the env file. Masks first, so nothing reaches
+      # $GITHUB_ENV before it is redactable.
       - name: Resolve e2e tenant for this leg
         run: |
           set -euo pipefail
@@ -1682,16 +1672,12 @@ jobs:
             --fallback-api-key "$FALLBACK_ATLAN_API_KEY" \
             >> "$GITHUB_ENV"
 
-      # See the integration job above for why this is two invocations, why the
-      # `--mask-only` pass has to come first, and why `set -e` is explicit.
+      # See the integration job above.
       - name: Export connector source credentials
         if: env.E2E_SOURCE_ENV_JSON != ''
-        run: |
-          set -euo pipefail
-          python3 application-sdk-scripts/.github/scripts/export_extra_env.py \
-            --json "$E2E_SOURCE_ENV_JSON" --mask-only
-          python3 application-sdk-scripts/.github/scripts/export_extra_env.py \
-            --json "$E2E_SOURCE_ENV_JSON" >> "$GITHUB_ENV"
+        uses: atlanhq/application-sdk/.github/actions/export-extra-env@main
+        with:
+          json: ${{ secrets.E2E_SOURCE_ENV_JSON }}
 
       # ── Twingate (FND-5584) ───────────────────────────────────────────────
       # The e2e tenants sit behind the VPN: Cloudflare answers 403 to anything
@@ -1711,7 +1697,7 @@ jobs:
       # fetch below (dataforge's api host and provisioned sources admit only
       # the VPN egress IPs too), so that path no longer dials its own.
       - name: Connect to Twingate (e2e tenant and dataforge)
-        timeout-minutes: 8
+        timeout-minutes: 12
         uses: ./application-sdk-scripts/.github/actions/twingate-connect
         with:
           service-key: ${{ secrets.TWINGATE_SHARED_KEY }}
@@ -1749,23 +1735,12 @@ jobs:
       - name: Fetch connector source credentials from dataforge
         if: inputs.dataforge-datasource != '' && env.E2E_SOURCE_ENV_JSON == ''
         continue-on-error: true
-        env:
-          DF_DATASOURCE: ${{ inputs.dataforge-datasource }}
-          DF_MODE: ${{ inputs.dataforge-mode }}
-          DF_ENV_TIER: ${{ inputs.dataforge-env-tier }}
-          DF_OUTPUT_PREFIX: ${{ inputs.dataforge-output-prefix }}
-        run: |
-          set -euo pipefail
-          DF_ENV_JSON="$(python3 application-sdk-scripts/.github/scripts/fetch_dataforge_source.py \
-            --datasource "$DF_DATASOURCE" \
-            --mode "$DF_MODE" \
-            --resource-id "$DATAFORGE_RESOURCE_ID" \
-            --env-tier "$DF_ENV_TIER" \
-            --output-prefix "$DF_OUTPUT_PREFIX")"
-          python3 application-sdk-scripts/.github/scripts/export_extra_env.py \
-            --json "$DF_ENV_JSON" --mask-only
-          python3 application-sdk-scripts/.github/scripts/export_extra_env.py \
-            --json "$DF_ENV_JSON" >> "$GITHUB_ENV"
+        uses: ./application-sdk-scripts/.github/actions/fetch-dataforge-source
+        with:
+          datasource: ${{ inputs.dataforge-datasource }}
+          mode: ${{ inputs.dataforge-mode }}
+          env-tier: ${{ inputs.dataforge-env-tier }}
+          output-prefix: ${{ inputs.dataforge-output-prefix }}
 
       # E2E_SOURCE_DATASOURCE is a non-secret breadcrumb the fetch exports on
       # success — its presence is the source-selection signal. When nothing

@@ -94,6 +94,7 @@ Implementation references:
 - [Discovery](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/suite/checks/preflight/_common.py), [typed failure detector](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/suite/checks/preflight/_untyped_failure.py), and [metadata parity detector](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/suite/checks/preflight/_metadata_parity.py).
 - [Rule schema](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/suite/schema/disposition.py) and [suite runner](https://github.com/atlanhq/application-sdk/blob/main/packages/conformance/conformance/suite/runner.py).
 - [Outcome assertion helpers](https://github.com/atlanhq/application-sdk/blob/main/application_sdk/testing/preflight.py).
+- [Scenario harness](https://github.com/atlanhq/application-sdk/blob/main/application_sdk/testing/preflight_harness.py): `run_preflight_scenarios` runs the standard faults against a handler on the worker gate and the hosted ASGI app, through the real runner.
 
 ## Proposed rule allocation
 
@@ -168,6 +169,8 @@ Run tests without production credentials or live customer systems. Isolate delib
 | Cancellation and cleanup | Cancellation is not swallowed into success; owned resources have bounded cleanup; no uncontrolled residual test processes/threads. |
 | Budget exhaustion and retry | Connect plus probes plus retry waits plus cleanup fit remaining time; Retry-After and driver/wrapper boundaries cannot silently reset the deadline. |
 | Typed/actionable/safe output | All failed rows meet the result contract; aggregate cause matches blocker; synthetic secret absent from message, action, evidence, cause, and captured logs. |
+
+**Ownership.** The hung probe, cancellation and budget rows test the SDK's preflight runner, not the app: the probe is injected in place of the app's handler, so the observation is the same for every app. The SDK proves them once, in its own suite, through the scenario harness (`run_preflight_scenarios` faults `hung_probe`, `cancellation`, `budget_overrun`). F016 does not ask an app for them once its `uv.lock` resolves atlan-application-sdk 3.65.0 or later; below that, or with no readable lock, they stay required. Every other row drives the app's own handler and is app-owned. The split is `conformance.preflight_scenarios.SDK_OWNED_SCENARIOS`.
 
 The adapter must explicitly mark unsupported scenario families with a reason. Skips, xfails, zero collected tests, missing adapters, or fixture setup failures cannot establish conformance. Measure evidence coverage per entrypoint and scenario rather than test-file presence.
 

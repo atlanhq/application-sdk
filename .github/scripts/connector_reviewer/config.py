@@ -12,12 +12,13 @@ silently mixing verdicts from two different reviewers.
 from __future__ import annotations
 
 import hashlib
-import math
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import cast
 
+from reviewer_core.config_check import validate  # noqa: F401 - re-exported
+from reviewer_core.dismiss_policy import DismissPolicy, policy_error
 from reviewer_core.llm import Price
 
 from .agent import AgentLimits
@@ -60,6 +61,8 @@ class Config:
     facts: FactsConfig = field(default_factory=FactsConfig)
     # The skeptic pass on new blocking findings (skeptic.py).
     skeptic: SkepticConfig = field(default_factory=SkepticConfig)
+    # Who may dismiss a blocking finding (`[dismiss] blocking`).
+    dismiss_blocking: DismissPolicy = DismissPolicy.ANYONE
     limits: AgentLimits = field(default_factory=AgentLimits)
     raw_hash: str = ""
     # Values config.toml gives with the wrong type; `validate` refuses them.
@@ -99,6 +102,11 @@ def load_config(config_dir: Path) -> Config:
     cfg.concurrency = int(s.get("concurrency", cfg.concurrency))
     cfg.max_changed_files = int(s.get("max_changed_files", cfg.max_changed_files))
     cfg.exclude = list(s.get("exclude", []))
+    blocking = data.get("dismiss", {}).get("blocking", cfg.dismiss_blocking.value)
+    if err := policy_error(blocking):
+        cfg.load_errors.append(err)
+    else:
+        cfg.dismiss_blocking = DismissPolicy(blocking)
     st = data.get("stages", {})
     cfg.reflect = bool(st.get("reflect", cfg.reflect))
     cfg.verify = bool(st.get("verify", cfg.verify))
@@ -180,29 +188,3 @@ def _skeptic(table: object, errors: list[str]) -> SkepticConfig:
 
 # The smallest value each whole-number key of `[skeptic]` may take.
 _SKEPTIC_MIN = {"max_lookups": 0, "max_tokens": 1000, "max_findings": 1}
-
-
-def validate(cfg: Config) -> list[str]:
-    """Refuse to run on a config that cannot enforce its own cap, or that gives
-    a value with the wrong type."""
-    errs: list[str] = list(cfg.load_errors)
-    prices = (
-        cfg.price.input_per_mtok,
-        cfg.price.output_per_mtok,
-    )
-    # `nan <= 0` is false, so a NaN price would pass a plain comparison and
-    # then pass every budget check too.
-    if any(not math.isfinite(p) or p <= 0 for p in prices):
-        errs.append(
-            "model.price.input_per_mtok / output_per_mtok must be set: the $ cap is enforced from them."
-        )
-    cache_prices = (cfg.price.cached_input_per_mtok, cfg.price.cache_write_per_mtok)
-    if any(p is not None and (not math.isfinite(p) or p < 0) for p in cache_prices):
-        errs.append(
-            "model.price.cached_input_per_mtok / cache_write_per_mtok must be finite and not negative."
-        )
-    if not (math.isfinite(cfg.cap_usd_per_pr) and 0 < cfg.cap_usd_per_pr <= 5):
-        errs.append("budget.cap_usd_per_pr must be in (0, 5].")
-    if not 0 < cfg.first_round_share <= 1:
-        errs.append("budget.first_round_share must be in (0, 1].")
-    return errs

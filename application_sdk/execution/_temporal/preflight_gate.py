@@ -9,7 +9,8 @@ The activity raises ``ApplicationError(type="PreflightFailed")`` — red in Temp
 attributed to preflight — for anything it can attribute to the **source** while the
 app is in hard mode: a ``NOT_READY`` verdict, anything the handler raises (a typed
 leaf is its statement about the source, an untyped crash is an app fault), a probe
-overrunning the budget, or a provably absent credential. Failures of the gate's own
+overrunning the budget, a provably absent credential, or an input whose credential
+routing is refused (``CredentialRoutingError``). Failures of the gate's own
 **plumbing** — its credential-resolution frame and the secret-store lookups inside
 it — propagate instead, so the workflow fails open in either mode; a platform blip
 must never fail a healthy run. The line is drawn by *who raised*, never by the
@@ -2152,8 +2153,10 @@ class GateCredentialSource:
     workflow forwarded only references. Apps that declare
     ``credential_ref_fields`` take the named path (``credentials`` stays empty,
     handlers read ``credentials_by_name``); every other app takes the
-    single-triple path, where any resolution error propagates and the gate
-    fails open. The runner waits on :meth:`resolve` under the gate's budget,
+    single-triple path through :meth:`CredentialRef.resolve_or_none`, the
+    strict reader the tasks use. Any resolution error propagates: a
+    :class:`CredentialRoutingError` (a misrouted input) or a provable
+    credential absence is a verdict on the run, anything else fails open. The runner waits on :meth:`resolve` under the gate's budget,
     so a hung vault ends at the budget as the gate's own fault.
     """
 
@@ -2683,10 +2686,15 @@ def build_preflight_gate_activity(
             if isinstance(run, _runner.CredentialsFailed):
                 # Resolution is gate plumbing, so the default here is the
                 # opposite of the handler path below: only a *provable*
-                # credential absence is a config fact this run can be blamed
-                # for. Everything else — including the resolver's collapsed
+                # credential absence, or an input whose credential routing is
+                # refused, is a config fact this run can be blamed for. The
+                # tasks refuse a misrouted input with the same error, so
+                # failing open would only move the failure past the gate.
+                # Everything else — including the resolver's collapsed
                 # "unexpected vault error" not-founds — fails open.
-                if _is_definitive_credential_absence(run.exc):
+                if _is_definitive_credential_absence(run.exc) or isinstance(
+                    run.exc, CredentialRoutingError
+                ):
                     return _no_verdict(run.exc)
                 if run.deadline_reached:
                     raise _plumbing_error(

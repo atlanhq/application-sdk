@@ -337,7 +337,9 @@ def _enrich_event_metadata(event: Event) -> Event:
     except Exception:  # noqa: BLE001 — probe to detect activity context; exception is expected when called outside an activity
         logger.debug("Not in activity context, cannot enrich event metadata")
 
-    if event.metadata.event_id is None:
+    # An empty id is as useless for dedupe as a missing one: replace both, so
+    # the payload and its Segment count always carry the same usable id.
+    if not event.metadata.event_id:
         event.metadata.event_id = _event_id(event)
 
     return event
@@ -379,10 +381,34 @@ def _event_id(event: Event) -> str:
     return str(uuid.uuid5(_EVENT_ID_NAMESPACE, "\x1f".join(parts)))
 
 
+#: Labels the SDK sets on a lifecycle Segment metric. An ``event.data`` key with
+#: one of these names is dropped, so a payload field cannot re-attribute the
+#: count to another tenant, workflow or event.
+_RESERVED_SEGMENT_LABELS = frozenset(
+    {
+        "send_to_segment",
+        "event_id",
+        "workflow_id",
+        "workflow_run_id",
+        "workflow_type",
+        "workflow_state",
+        "activity_id",
+        "activity_type",
+        "attempt",
+        "application_name",
+        "tenant_id",
+        "atlan_base_url",
+    }
+)
+
+
 def _send_lifecycle_event_to_segment(event: Event) -> None:
     """Send lifecycle event to Segment (best-effort side-channel).
 
-    Never raises — failures are logged at DEBUG level.
+    Called only after the event was published (binding or direct fallback),
+    so a failed attempt is not counted and a retried publish is counted once.
+    The metric carries ``event_id`` so a consumer can dedupe the rare
+    at-least-once re-send. Never raises — failures are logged at DEBUG level.
     """
     if event.event_name not in LIFECYCLE_EVENTS:
         return
@@ -415,8 +441,19 @@ def _send_lifecycle_event_to_segment(event: Event) -> None:
             event.event_name, event.event_name
         )
 
-        labels: dict[str, str] = {"send_to_segment": "true"}
+        labels: dict[str, str] = {}
+        # Payload fields first, minus the reserved names, so a data key such as
+        # ``tenant_id`` cannot change who or what the count is attributed to.
+        if event.data:
+            for key, value in event.data.items():
+                if str(key) in _RESERVED_SEGMENT_LABELS:
+                    continue
+                if isinstance(value, (str, int, float, bool)):
+                    labels[str(key)] = str(value)
 
+        labels["send_to_segment"] = "true"
+        if event.metadata.event_id:
+            labels["event_id"] = event.metadata.event_id
         if event.metadata.workflow_id:
             labels["workflow_id"] = event.metadata.workflow_id
         if event.metadata.workflow_run_id:
@@ -437,11 +474,6 @@ def _send_lifecycle_event_to_segment(event: Event) -> None:
         labels["tenant_id"] = APP_TENANT_ID
         if ATLAN_BASE_URL:
             labels["atlan_base_url"] = ATLAN_BASE_URL
-
-        if event.data:
-            for key, value in event.data.items():
-                if isinstance(value, (str, int, float, bool)):
-                    labels[str(key)] = str(value)
 
         timestamp = (
             event.metadata.created_timestamp / 1000.0
@@ -469,15 +501,43 @@ def _send_lifecycle_event_to_segment(event: Event) -> None:
         logger.debug("Failed to send lifecycle event to Segment", exc_info=True)
 
 
+# Set by the first publish that finds no event binding, so that case logs once
+# per process rather than once per event.
+_no_event_binding_warned: bool = False
+
+
+def _warn_no_event_binding_once(event_name: str) -> None:
+    """Log that lifecycle events are skipped, once per process.
+
+    The event store is opt-in, so a missing binding is usually by design: say
+    so on the first skip, then stay quiet so an app that never enabled it is
+    not flooded with one line per activity.
+    """
+    global _no_event_binding_warned
+    if _no_event_binding_warned:
+        return
+    _no_event_binding_warned = True
+    logger.warning(
+        "Lifecycle event %s not published: no event binding. The event store "
+        "is off (deploy.dapr.eventstore in atlan.yaml) or was not found at "
+        "startup; further lifecycle events from this process are skipped "
+        "without logging",
+        event_name,
+    )
+
+
 async def _publish_event_via_binding(
     event: Event,
     *,
     direct_publish_timeout: float | None = None,
-) -> None:
+) -> bool:
     """Publish an event using the v3 infrastructure event binding.
 
-    Silently skips if no event binding is configured. Enriches event
-    metadata and sends Segment metrics as a side-channel.
+    Returns ``True`` when the event was published (through the binding or the
+    direct-HTTPS fallback) and ``False`` when it was skipped: no infrastructure,
+    or no event binding configured, which logs one WARNING per process on the
+    first skip. Enriches event metadata and, once the event is published,
+    sends its Segment metric as a side-channel: a failed attempt sends none.
 
     If the binding call fails in a way that proves the event never reached
     Event Ingress, re-sends it directly over HTTPS (see
@@ -492,11 +552,13 @@ async def _publish_event_via_binding(
     )
 
     infra = get_infrastructure()
-    if infra is None or infra.event_binding is None:
-        return
+    if infra is None:
+        return False
+    if infra.event_binding is None:
+        _warn_no_event_binding_once(event.event_name)
+        return False
 
     event = _enrich_event_metadata(event)
-    _send_lifecycle_event_to_segment(event)
 
     import orjson  # lazy import: avoid top-level for interceptor module load time  # noqa: PLC0415 — cold path: only on auth refresh
 
@@ -522,7 +584,8 @@ async def _publish_event_via_binding(
             event.event_type,
             event.get_topic_name(),
         )
-        return
+        _send_lifecycle_event_to_segment(event)
+        return True
 
     # ---- direct-HTTPS fallback (decided outside the except block so the
     # success line below carries no traceback) ----
@@ -615,6 +678,8 @@ async def _publish_event_via_binding(
         event.get_topic_name(),
         url,
     )
+    _send_lifecycle_event_to_segment(event)
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -705,52 +770,30 @@ def _reset_direct_publish_state() -> None:
 def _read_http_binding_url(components_dir: str, name: str) -> str | None:
     """Return the ``url`` of the ``bindings.http`` Component *name* in *components_dir*.
 
-    Reads every ``*.yaml`` file with a per-file guard, so one malformed or
-    unrendered sibling cannot hide a valid eventstore component. Returns
+    Reads the directory through the shared component loader, so one malformed
+    or unrendered sibling cannot hide a valid eventstore component, and
+    ``*.yml`` and multi-document files are read as Dapr reads them. Returns
     ``None`` when the component is absent, is not ``bindings.http`` (e.g. the
     SDK's local-dev ``bindings.localstorage`` eventstore), or has no ``url``.
     """
-    from pathlib import Path  # noqa: PLC0415 — cold path
+    from application_sdk.infrastructure._components import (  # noqa: PLC0415 — cold path
+        find_component,
+    )
 
-    import yaml  # noqa: PLC0415 — cold path
-
-    directory = Path(components_dir)
-    if not directory.is_dir():
+    doc = find_component(name, components_dir)
+    if doc is None:
         return None
-    for yaml_file in sorted(directory.glob("*.yaml")):
-        try:
-            with yaml_file.open(encoding="utf-8") as fh:
-                doc = yaml.safe_load(fh)
-        # conformance: ignore[E004] a sibling component that fails to parse must not hide the eventstore component; skip it and keep looking
-        except Exception:
-            logger.debug(
-                "Skipping unreadable Dapr component file %s", yaml_file, exc_info=True
-            )
-            continue
-        metadata = doc.get("metadata") if isinstance(doc, dict) else None
-        if not (
-            isinstance(doc, dict)
-            and doc.get("kind") == "Component"
-            and isinstance(metadata, dict)
-            and metadata.get("name") == name
-        ):
-            continue
-        spec = doc.get("spec") or {}
-        if spec.get("type") != "bindings.http":
-            logger.debug(
-                "Dapr component %s is %s, not bindings.http; no direct HTTPS fallback",
-                name,
-                spec.get("type"),
-            )
-            return None
-        for item in spec.get("metadata") or []:
-            if (
-                isinstance(item, dict)
-                and item.get("name") == "url"
-                and item.get("value")
-            ):
-                return str(item["value"])
+    spec = doc.get("spec") or {}
+    if spec.get("type") != "bindings.http":
+        logger.debug(
+            "Dapr component %s is %s, not bindings.http; no direct HTTPS fallback",
+            name,
+            spec.get("type"),
+        )
         return None
+    for item in spec.get("metadata") or []:
+        if isinstance(item, dict) and item.get("name") == "url" and item.get("value"):
+            return str(item["value"])
     return None
 
 
@@ -808,8 +851,10 @@ async def publish_event(event_data: dict) -> None:
     """
     try:
         event = Event(**event_data)
-        await _publish_event_via_binding(event)
-        logger.info("Published event: %s", event_data.get("event_name", ""))
+        # A skip (event store off) already warned once per process; logging
+        # "Published" for it would claim a success on every workflow event.
+        if await _publish_event_via_binding(event):
+            logger.info("Published event: %s", event_data.get("event_name", ""))
     # conformance: ignore[E004] re-raises as typed EventPublishError; exception is propagated to caller
     except Exception as e:
         raise EventPublishError(cause=e) from e

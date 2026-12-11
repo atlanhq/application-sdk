@@ -362,6 +362,12 @@ PREMATURE_REUSABLE_DELETIONS: dict[str, str] = {
 # stricter than this repo's, and ``.github/ci-system-deps.txt``, whose
 # bytes come from the ``--system-deps`` flag rather than a template,
 # separately. Keep new templates inside it.
+#
+# Each entry is a byte copy of the same path in application-sdk, which runs
+# that copy itself and tests it under ``.github/scripts/tests``. The two are
+# kept equal by ``tests/test_bootstrap.py::
+# test_managed_action_template_matches_canonical_source``, which fails when
+# either copy is edited alone, so the template ships what those tests cover.
 MANAGED_ACTION_FILES: tuple[tuple[str, str], ...] = (
     (
         ".github/actions/run-conformance-detect/action.yaml",

@@ -463,9 +463,13 @@ class _RunOnWorker:
     app_name: str
     """The App the run's tasks ran under, which names its scratch directory."""
 
-    keep_scratch_dir: bool = False
+    keep_local_files: bool = False
     """Whether some task of the run here ran with the run's cleanup off, so
-    its scratch directory stays, as ``cleanup_files`` would leave it."""
+    the run's local files on this worker stay when it is released: its
+    scratch directory, as ``cleanup_files`` would leave it, and the local
+    files of the ``FileReference`` objects it tracked. The run's pinned flag
+    decides, not this worker's ``APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR``:
+    a pool-queue worker is its own deployment with its own environment."""
 
 
 #: Every run a task of which started on this worker and that has not been
@@ -510,14 +514,15 @@ def _note_run_on_worker(run: tuple[str, str], app_name: str, *, cleanup: bool) -
         run: ``(workflow_id, run_id)`` of the run.
         app_name: The App the task runs under.
         cleanup: The run's end-of-run cleanup flag, as pinned on the run.
-            ``False`` keeps the run's scratch directory here.
+            ``False`` keeps the run's scratch directory and tracked local
+            files here.
     """
     with _app_state_lock:
         known = _runs_on_worker.get(run)
         if known is None:
-            _runs_on_worker[run] = _RunOnWorker(app_name, keep_scratch_dir=not cleanup)
+            _runs_on_worker[run] = _RunOnWorker(app_name, keep_local_files=not cleanup)
         elif not cleanup:
-            known.keep_scratch_dir = True
+            known.keep_local_files = True
 
 
 async def _drop_run_if_nothing_to_release(run: tuple[str, str]) -> bool:
@@ -546,7 +551,7 @@ async def _drop_run_if_nothing_to_release(run: tuple[str, str]) -> bool:
             return False
         path = (
             None
-            if known.keep_scratch_dir
+            if known.keep_local_files
             else _checked_run_scratch_dir(run, known.app_name)
         )
     if path is not None and await run_in_thread(os.path.lexists, path):
@@ -645,9 +650,8 @@ async def _release_run_state(
     """Release *run*'s state on this worker.
 
     Removes the run's app-state slot, deletes the local files of the
-    ``FileReference`` objects it tracked (when cleanup is enabled, as for
-    ``cleanup_files``) and the run's scratch directory on this worker (unless
-    the run's pinned cleanup was off), and closes every value that has
+    ``FileReference`` objects it tracked and the run's scratch directory on
+    this worker (unless the run's pinned cleanup was off), and closes every value that has
     ``aclose()`` or ``close()`` — a cached client, a connection pool. Called
     by the worker's run-state sweeper once Temporal reports the run closed,
     and for every remaining run at worker shutdown. Each failure is logged and
@@ -682,11 +686,23 @@ async def _release_run_state(
         return
     scratch_owner = (
         None
-        if keep_scratch_dir or held or known is None or known.keep_scratch_dir
+        if keep_scratch_dir or held or known is None or known.keep_local_files
         else known.app_name
     )
+    # A slot no task here recorded a run for (app state set outside a task's
+    # start) has no pinned flag to go by: this worker's env decides.
+    delete_tracked_files = (
+        env_bool("APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR", True)
+        if known is None
+        else not known.keep_local_files
+    )
     release = asyncio.create_task(
-        _release_slot(run, slot or {}, scratch_owner=scratch_owner),
+        _release_slot(
+            run,
+            slot or {},
+            scratch_owner=scratch_owner,
+            delete_tracked_files=delete_tracked_files,
+        ),
         name="app-state-release",
     )
     _releases_in_flight.add(release)
@@ -755,11 +771,16 @@ async def _remove_run_scratch_dir(run: tuple[str, str], app_name: object) -> Non
 
 
 async def _release_slot(
-    run: tuple[str, str], slot: dict[str, Any], *, scratch_owner: str | None
+    run: tuple[str, str],
+    slot: dict[str, Any],
+    *,
+    scratch_owner: str | None,
+    delete_tracked_files: bool,
 ) -> None:
     """Delete a removed slot's local files and close its values.
 
-    The local files are the ``FileReference`` paths the slot tracked and, when
+    The local files are the ``FileReference`` paths the slot tracked, when
+    *delete_tracked_files* (the run's pinned cleanup flag), and, when
     *scratch_owner* names the run's App, the run's scratch directory on this
     worker.
     """
@@ -767,9 +788,8 @@ async def _release_slot(
         TRACKED_FILE_REFS_KEY,
     )
 
-    cleanup_enabled = env_bool("APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR", True)
     tracked_refs = slot.get(TRACKED_FILE_REFS_KEY) or ()
-    if tracked_refs and cleanup_enabled:
+    if tracked_refs and delete_tracked_files:
         for ref in tracked_refs:
             local_path: str | None = getattr(ref, "local_path", None)
             if not local_path:
@@ -1642,6 +1662,13 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
 
             async with self.holding_progress("full table scan", timeout=7200):
                 rows = await self.run_in_thread(cursor.execute, sql)
+
+        Every keyword reaches ``func``, so this method takes no deadline of its
+        own. To stop waiting after a deadline, call the module-level
+        :func:`~application_sdk.execution.heartbeat.run_in_thread` with
+        ``offload_timeout=``: on expiry it fires the call's cancel handle, counts
+        the call stranded, and raises ``TimeoutError``. A deadline frees the
+        caller, not the thread, so ``func`` still needs a driver-level timeout.
 
         Args:
             func: Blocking function to run. Bind a

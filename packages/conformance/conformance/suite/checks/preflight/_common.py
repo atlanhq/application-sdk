@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import ast
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -47,10 +48,10 @@ from conformance.suite.checks.prescriptions._typed_boundaries import (
 _PREFLIGHT_INPUT = "PreflightInput"
 _PREFLIGHT_CHECK = "PreflightCheck"
 
-#: Rules whose fully defined scenario matrix closes a *value-level* F019
-#: gap.  ``conformance.preflight_testing.assert_preflight_result`` asserts,
-#: in every F016 scenario, exactly the properties those
-#: findings say the static pass could not resolve: every failed check carries
+#: Rules whose scenarios close a *value-level* F019 gap.
+#: ``conformance.preflight_testing.assert_preflight_result`` asserts, in the
+#: F016 scenarios ``_behaviours`` names for each gap, exactly the properties
+#: those findings say the static pass could not resolve: every failed check carries
 #: a typed ``FailureDetails`` with a nonblank message and suggested action, no
 #: passed check carries one, and the verdict agrees with the
 #: mandatory/advisory roles and the short-circuit order.  A *structural* gap —
@@ -431,9 +432,15 @@ def reachable_preflight_sites(reg: Registry):
                     pending.append(target)
 
 
-def entrypoint_contracts(reg: Registry) -> dict[str, str | None]:
-    """Resolve literal SDK entrypoint names to their input annotations."""
-    result = {}
+def iter_entrypoints(
+    reg: Registry,
+) -> Iterator[tuple[str, ast.FunctionDef | ast.AsyncFunctionDef, Source]]:
+    """Yield ``(name, function, source)`` for each SDK ``@entrypoint``.
+
+    *name* is the literal ``name=`` the decorator gives, else the function's
+    own name, with ``-`` normalised to ``_``. An entrypoint whose ``name=`` is
+    not a literal string is skipped: nothing can say which entrypoint it is.
+    """
     for src in reg.sources:
         for node in ast.walk(src.tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
@@ -452,10 +459,15 @@ def entrypoint_contracts(reg: Registry) -> dict[str, str | None]:
                         ):
                             continue
                         name = named.value
-                result[name.replace("-", "_")] = _first_param_annotation_name(
-                    node, src.aliases
-                )
-    return result
+                yield name.replace("-", "_"), node, src
+
+
+def entrypoint_contracts(reg: Registry) -> dict[str, str | None]:
+    """Resolve literal SDK entrypoint names to their input annotations."""
+    return {
+        name: _first_param_annotation_name(func, src.aliases)
+        for name, func, src in iter_entrypoints(reg)
+    }
 
 
 def contracts_for_site(reg: Registry, src: Source) -> frozenset[str]:

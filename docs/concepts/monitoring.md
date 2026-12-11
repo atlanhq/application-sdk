@@ -98,7 +98,9 @@ ATLAN_PROMETHEUS_PUSHGATEWAY_SHUTDOWN_DELETE_DELAY_SECONDS=35   # default; deriv
 
 Hardening behaviors that ship by default: graceful exits DELETE the
 group from the gateway (no leak); each new worker sweeps stale
-predecessor groups left by OOM/eviction; every gateway HTTP call is
+predecessor groups left by OOM/eviction, in the background so the sweep
+never delays the worker's first poll, stopping at the first DELETE that
+times out; every gateway HTTP call is
 bounded to 10 s; the final push is held for 35 s before DELETE so
 Prometheus has a full scrape window. The final push, hold and DELETE run
 under the post-drain exit deadline. When the pod's grace period is
@@ -337,8 +339,10 @@ env:
 | `workflow_run_id` | Temporal workflow run ID (canonical name; `run_id` is a backwards-compat alias) |
 | `correlation_id` | Platform-level correlation identifier |
 | `source` | Which layer emitted the line — `sdk`, `dependency`, or the app's own name (see [Log provenance](#log-provenance-the-source-field)) |
+| `deployment_name` | The deployment the worker runs in |
+| `workflow_id`, `workflow_type`, `activity_id`, `activity_type`, `attempt`, `task_queue`, `namespace` | In a `@task`: the Temporal identity of the activity that logged, the same fields the SDK's `activity.started` / `activity.ended` lifecycle lines carry |
 
-These fields appear on every log entry without any manual binding — use `self.logger` directly.
+These fields appear on every log entry without any manual binding — use `self.logger` directly. In a `@task`, `self.logger` writes through the same SDK logger as `get_logger`, so an app's own lines filter and join on workflow id, activity type and attempt exactly as the SDK's lines do.
 
 > **`app_name` is per-entry-point (CNCT-93).** It is resolved from the workflow's
 > own input args, which the contract toolkit stamps with each DAG node's own
@@ -387,6 +391,12 @@ measures app fields and third-party `extra=` keys, which the test cannot see.
 `AtlanLoggerAdapter` accepts a stdlib-style `extra={...}` dict and spreads its entries into the bound
 fields; an explicit keyword field wins over an `extra` entry with the same name. The SDK installs the
 adapter as Temporal's `workflow.logger`, so code written for a stdlib logger keeps its fields.
+
+Each record's source location names the code that logged it: the OTLP attributes `code.filepath`,
+`code.function` and `code.lineno`, and the object-store row's `file`, `function` and `line`. This holds
+for `get_logger(...)` calls (every level method, `log()`, `exception()` and `opt(...)`) and for stdlib or
+third-party loggers routed through the bridge; the SDK's and stdlib `logging`'s own frames are skipped,
+as stdlib `Logger.findCaller` skips them.
 
 ### Log provenance: the `source` field
 
@@ -843,13 +853,15 @@ The console writer stays a separate thread on purpose. It does blocking writes t
 
 A full batch is written by a background flush task. At most four run per signal at once; while an object-store outage holds them, new records wait in the buffer and the next flush takes them. Shutdown (`AtlanObservability.flush_all()`) waits for in-flight flushes before writing what is left, so the last records before a worker drains are not lost. A failed periodic flush is logged and retried on the next interval.
 
-`logger.error()` and `logger.critical()` also request a log flush. On an event loop the flush runs as a task. On a worker thread with no loop (a sync activity, a `run_in_thread` body) the request goes to the background flush loop and the call returns without waiting for the upload; requests made while one is pending or running join it, so a burst of errors costs one or two uploads, not one per line. A call on the main thread with no event loop running in that thread (a short script) still flushes synchronously, whether or not the background flush loop is running; so does a worker thread once that loop has shut down. To wait until the lines are stored, run `AtlanLoggerAdapter.flush_all()` (for example `asyncio.run(AtlanLoggerAdapter.flush_all())` on a worker thread): it waits for a flush requested this way too, within `ATLAN_OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS`.
+`logger.error()` and `logger.critical()` also request a log flush. On an event loop or on a worker thread with no loop (a sync activity, a `run_in_thread` body), the request goes to the background flush loop and the call returns without waiting for the upload; requests made while one is pending or running join it, so a burst of errors costs one or two uploads, not one per line. If the background flush loop is not running, a call on an event loop starts a flush task there instead, at most four at once, as batch flushes do; past that, the lines wait in the buffer for the next flush. A call on the main thread with no event loop running in that thread (a short script) still flushes synchronously, whether or not the background flush loop is running; so does a worker thread once that loop has shut down. To wait until the lines are stored, run `AtlanLoggerAdapter.flush_all()` (for example `asyncio.run(AtlanLoggerAdapter.flush_all())` on a worker thread): it waits for a flush requested this way too, within `ATLAN_OBSERVABILITY_SHUTDOWN_TIMEOUT_SECONDS`.
 
 An unhandled asyncio exception schedules a flush too, but only one at a time and at most one every 5 seconds, so an exception storm against an unreachable OTLP collector does not pile up flushes or `otlp-log-flush` threads. Only one `otlp-log-flush` thread is alive at a time; a flush that finds an earlier one still exporting waits for it within its own timeout instead of starting another.
 
 `flush_otlp_logs(timeout_seconds=...)` and `flush_console_logs(timeout_seconds=...)` both take their bound in seconds (default 5). The older `flush_otlp_logs(timeout_millis=...)`, also its first positional argument, and `flush_console_logs(timeout=...)` still work until 4.0.0 and raise a `DeprecationWarning`; a positional `flush_otlp_logs(5)` therefore still means 5 milliseconds until then, so pass `timeout_seconds` by keyword.
 
 Segment metrics are bounded twice: at most 10,000 events (`max_queue_size`) wait to be handed to the client's worker loop, and at most 10,000 sit in its queue. Past either cap, new events are dropped and counted (`SegmentClient.dropped_count`), with one warning per overflow episode. A negative `max_queue_size` raises `ValueError`. A flush sends the backlog in `ATLAN_SEGMENT_BATCH_SIZE` chunks. After `close()`, further metrics are dropped.
+
+The workflow and activity start/end counts (`workflow_started`, `workflow_completed`, `activity_started`, `activity_ended`) are sent only after the lifecycle event is published, through the event binding or its direct-HTTPS fallback. A failed publish attempt sends no count, so the `publish_event` activity's retries do not inflate them, and an event Atlan never received is not counted. Each count carries the event's `event_id` label, the same `metadata.event_id` the event itself carries, so a consumer can dedupe the rare re-send of an event that was delivered but not acknowledged. A field in the event's `data` becomes a label too, unless its name is one the SDK sets (`tenant_id`, `workflow_id`, `event_id` and the other workflow, activity and application labels): those are dropped, so a payload field cannot change which tenant or run a count is attributed to.
 
 ---
 
@@ -874,7 +886,7 @@ Records what one activity execution actually consumed — peak container memory,
 ```bash
 APPLICATION_SDK_ENABLE_SIZING_TELEMETRY=true          # master switch (default: false)
 APPLICATION_SDK_SIZING_TELEMETRY_ACTIVITIES=merge     # comma-separated; "*" for all
-APPLICATION_SDK_SIZING_TELEMETRY_POLL_SECONDS=1.0     # peak-memory poll interval
+APPLICATION_SDK_SIZING_TELEMETRY_POLL_SECONDS=1.0     # memory poll interval (usage and working-set peaks)
 ```
 
 The allow-list is **fail-closed**: with the switch on and the list empty, nothing is collected and the worker logs a warning at startup saying so. Names match either the bare task name (`merge`) or the qualified form (`my-app:merge`).
@@ -883,14 +895,15 @@ Attached as a Temporal `ActivityInboundInterceptor`, so an app is covered withou
 
 ### What a row contains
 
-One row per activity execution, emitted two ways: six OTel histograms under `activity.sizing.*` for dashboards, and a `sizing` prefix in the object store (see [Observability Store Sink](#observability-store-sink)) plus one `activity_sizing_observation` JSON log line for offline fitting.
+One row per activity execution, emitted two ways: eight OTel histograms under `activity.sizing.*` for dashboards, and a `sizing` prefix in the object store (see [Observability Store Sink](#observability-store-sink)) plus one `activity_sizing_observation` JSON log line for offline fitting.
 
-Four fields decide how a row may be used:
+Five fields decide how a row may be used:
 
 | field | why it matters |
 |---|---|
 | `peak_delta_bytes` | Peak **above** the memory already resident when the activity started. Fit multipliers on this. `memory.current` is pod-wide and cumulative, and allocators do not return freed pages promptly, so the Nth activity in a pod starts from whatever the (N−1)th left pooled — pooling absolute peaks across pods with different histories fits the slope to that carryover as much as to the workload. |
-| `peak_memory_bytes` | The absolute peak. **Provision on this**, because it is the number the OOM killer compares. Both travel together for that reason. |
+| `peak_working_set_bytes` | The peak of usage less inactive file cache (`memory.current` minus `inactive_file` from `memory.stat`; on cgroup v1, `total_inactive_file`), which is the kubelet's working set. **Provision and fit tiers on this.** The kernel reclaims that cache before any OOM kill, and the SDK writes every chunk to local disk before upload, so an activity heavy on file I/O can read near its limit in `peak_memory_bytes` while its working set is a few percent of it. `peak_working_set_fraction` is the same as a fraction of the limit. The kernel keeps no working-set high-water mark, so this is always polled (at the poll interval, plus once at entry and once at exit) and can miss a spike shorter than the interval. Files on tmpfs count as `shmem`, not `inactive_file`, so they stay in the working set: without swap they cannot be reclaimed. `None` when `memory.stat` cannot be read. Added in schema version 4. |
+| `peak_memory_bytes` | The absolute peak of container usage, **page cache included**. It is the counter the limit is charged against, not what the OOM path acts on: a value near the limit with a small working set is reclaimable cache, not an OOM risk. `peak_delta_bytes` includes cache too, so for a file-heavy activity it grows with bytes written rather than memory held. |
 | `is_attributable` | `False` means the peak is pod-wide rather than this activity's, because other activities shared the process (`concurrency_max > 1`). Still useful — for fitting a *pod* envelope, not an activity's. Written out rather than left to be derived, since a consumer that forgets it pools two different quantities. |
 | `peak_source` | `watermark` (kernel high-water mark, catches a spike of any duration), `poll` (background sampling, blind to sub-interval spikes), or `unavailable` (no cgroup). A tier fitted to a silent mix of the first two is fitted to an unknown error profile. |
 

@@ -495,16 +495,7 @@ def create_activity_from_task(
             correlation_id=correlation_id,
         )
 
-        from application_sdk.infrastructure.context import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
-            get_infrastructure,
-        )
-
-        infra = get_infrastructure()
-        if infra is not None:
-            app_context._state_store = infra.state_store
-            app_context._secret_store = infra.secret_store
-            app_context._storage = infra.storage
-            app_context._upstream_storage = infra.upstream_storage
+        app_context._attach_infrastructure()
 
         app_instance._context = app_context
 
@@ -690,7 +681,7 @@ def create_activity_from_task(
                 task_method = getattr(app_instance, method_name)
 
                 # Resolve the store once for both FileReference hooks.
-                store = infra.storage if infra is not None else None
+                store = app_context._storage
 
                 # ADR-0020 step 7: both artifact-validation enforcement points ride
                 # this seam, and both sit *outside* the `store is not None` guards
@@ -710,9 +701,7 @@ def create_activity_from_task(
                     input_data = await materialize_file_refs(
                         store,
                         input_data,
-                        upstream_store=(
-                            infra.upstream_storage if infra is not None else None
-                        ),
+                        upstream_store=app_context._upstream_storage,
                     )
 
                 # Consumer side, after materialise: the bytes this task is about to
