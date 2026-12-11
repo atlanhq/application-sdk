@@ -97,6 +97,8 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `system-bundle`: `type = "system"` with two UI-less system sub-contracts; each renders an importable `app/generated/<ep_snake>/`, `contract/generated/<ep>/input.pkl`, and a `SystemAppE2ETest` e2e base.
 - `snake-input-packages`: `emitSnakeCaseInputPackages` — a hyphenated bundle entrypoint's `_input.py` also renders under an importable `app/generated/<ep_snake>/`; its kebab dir drops `__init__.py`.
 - `system-triggers`: `type = "system"` bundle whose entrypoints declare `schedules` / `events`; `atlan.yaml` renders an `entrypoints` block with `marketplace_card: false` so Local Marketplace reconciles the triggers.
+- `dag-required-nodes`: bundle entrypoints with no `extract`/`publish` step — single-node
+  fallback, `e2eOverrides.requiredDagNodes`, and `()` plus a comment when nothing is declared.
 - `connection-ref`: `ConnectionRefInput` widget next to the qualified-name `ConnectionSelector` (single- and multi-select), `pipeline.publish = null`.
 - `connection-tree`: `ConnectionTreeSelector` widget, with and without its optional settings.
 - `hide-when`: `UIElement.conditions` (a field revealed per condition) and its

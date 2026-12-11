@@ -24,6 +24,10 @@ What a suite declares:
   the connector manifest that declares the node.
 * ``required_dag_nodes`` — the nodes that must succeed. The default names a
   connector's ``extract`` / ``publish`` and will not match a system app's DAG.
+  It must name at least one node: with ``expect_connection`` False nothing in
+  Atlas is checked after the DAG gate, so an empty tuple would grade a DAG that
+  never ran as green, and setup rejects it
+  (:class:`~application_sdk.testing.e2e._errors.EmptyRequiredDAGNodesError`).
 * Run-scoped arguments go through :meth:`BaseE2ETest._mustache_substitutions`
   exactly as for a connector: the seed DAG's exact-match ``{{...}}`` strings are
   replaced from the model it returns. Subclass the substitutions model with an

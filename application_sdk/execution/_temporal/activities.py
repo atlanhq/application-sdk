@@ -11,6 +11,7 @@ create_activity_from_task(). The activity:
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import dataclasses
 from collections.abc import Callable
 from datetime import timedelta
@@ -18,6 +19,7 @@ from typing import TYPE_CHECKING, Any, cast
 from uuid import uuid4
 
 from temporalio import activity
+from temporalio.exceptions import FailureError
 from typing_extensions import deprecated
 
 from application_sdk._runtime.progress import ProgressTracker, bind_progress_tracker
@@ -42,6 +44,7 @@ from application_sdk.execution._temporal._failure_wire import (
     _redacted_cause_chain,
     _sever_cause_chain,
     _to_application_error,
+    _untyped_to_application_error,
 )
 from application_sdk.execution._temporal.run_flags import CLEANUP_ENV
 from application_sdk.execution.progress import (
@@ -492,16 +495,7 @@ def create_activity_from_task(
             correlation_id=correlation_id,
         )
 
-        from application_sdk.infrastructure.context import (  # noqa: PLC0415 — circular: execution/__init__.py loads sibling modules + app.base imports execution
-            get_infrastructure,
-        )
-
-        infra = get_infrastructure()
-        if infra is not None:
-            app_context._state_store = infra.state_store
-            app_context._secret_store = infra.secret_store
-            app_context._storage = infra.storage
-            app_context._upstream_storage = infra.upstream_storage
+        app_context._attach_infrastructure()
 
         app_instance._context = app_context
 
@@ -687,7 +681,7 @@ def create_activity_from_task(
                 task_method = getattr(app_instance, method_name)
 
                 # Resolve the store once for both FileReference hooks.
-                store = infra.storage if infra is not None else None
+                store = app_context._storage
 
                 # ADR-0020 step 7: both artifact-validation enforcement points ride
                 # this seam, and both sit *outside* the `store is not None` guards
@@ -707,9 +701,7 @@ def create_activity_from_task(
                     input_data = await materialize_file_refs(
                         store,
                         input_data,
-                        upstream_store=(
-                            infra.upstream_storage if infra is not None else None
-                        ),
+                        upstream_store=app_context._upstream_storage,
                     )
 
                 # Consumer side, after materialise: the bytes this task is about to
@@ -908,7 +900,22 @@ def create_activity_from_task(
                     _typed = classify_disk_full_oserror(e)
                 if _typed is not None:
                     raise _to_application_error(_typed) from _redacted_cause_chain(e)
-                raise
+                # Temporal-native failures (including its CancelledError) keep
+                # their own wire handling, and a BrokenExecutor must reach the
+                # worker as itself so it fails the worker.
+                if isinstance(e, (FailureError, concurrent.futures.BrokenExecutor)):
+                    raise
+                # Any other untyped exception would reach history through
+                # Temporal's default converter, which writes str(e) and every
+                # __cause__ verbatim — a driver error can quote its DSN. Record
+                # the same shape (class name as the wire type, retryable, e's
+                # own stack trace) with the text redacted and capped.
+                _cause = e.__cause__
+                raise _untyped_to_application_error(
+                    e, non_retryable=False
+                ).with_traceback(e.__traceback__) from (
+                    _redacted_cause_chain(_cause) if _cause is not None else None
+                )
 
             finally:
                 try:

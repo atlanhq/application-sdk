@@ -6,8 +6,12 @@ Other areas live beside it in ``test_logger_adaptor_*.py``.
 """
 
 import asyncio
+import contextvars
 import gc
+import gzip
 import os
+import subprocess
+import sys
 import threading
 import time
 from collections.abc import Awaitable, Callable, Generator
@@ -16,6 +20,7 @@ from contextlib import contextmanager
 from datetime import UTC, datetime
 from unittest import mock
 
+import orjson
 import pytest
 from hypothesis import given
 from hypothesis import strategies as st
@@ -868,6 +873,102 @@ class TestAsyncErrorFlushIsTracked:
         assert unretrieved == []
 
 
+class TestAsyncErrorFlushIsBounded:
+    """A burst of ``error()`` calls in async code against a stalled store
+    starts a bounded number of flushes, not one per line (FND-6145).
+
+    The common extractor shape logs an error per failed record. Each flush
+    swaps a batch out of the buffer and holds it until the upload ends, so an
+    uncapped burst piles up tasks, batches and uploads while the store stalls.
+    """
+
+    async def test_errors_coalesce_into_at_most_two_requested_flushes(self, tmp_path):
+        """With a periodic flush running, async errors join one requested
+        flush on the observability loop, as worker-thread errors do."""
+        release = threading.Event()
+        uploads: list[str] = []
+        requested_flushes = 0
+        peak_tracked = 0
+        test_loop = asyncio.get_running_loop()
+
+        async def _held_upload(local_path: str, remote_key: str) -> None:
+            uploads.append(threading.current_thread().name)
+            await asyncio.get_running_loop().run_in_executor(None, release.wait, 5)
+            os.unlink(local_path)
+
+        with _live_store_sink(tmp_path, _held_upload) as owner:
+            run_requested_flush = owner._run_requested_flush
+
+            async def _counted_requested_flush(request) -> None:
+                nonlocal requested_flushes
+                requested_flushes += 1
+                await run_requested_flush(request)
+
+            with mock.patch.object(
+                owner, "_run_requested_flush", _counted_requested_flush
+            ):
+                try:
+                    for i in range(200):
+                        owner.error("bad row %d", i)
+                        peak_tracked = max(peak_tracked, len(owner._flush_tasks))
+                        await asyncio.sleep(0.001)
+                    on_test_loop = [
+                        t for t in owner._flush_tasks if t.get_loop() is test_loop
+                    ]
+                finally:
+                    release.set()
+                _wait_for_requested_flush(owner)
+
+        assert requested_flushes == 1
+        assert peak_tracked <= 2, f"{peak_tracked} flush tasks in flight"
+        assert on_test_loop == []
+        assert 1 <= len(uploads) <= 2, f"{len(uploads)} uploads"
+        assert set(uploads) == {THREAD_NAME}
+
+    async def test_errors_without_a_periodic_flush_respect_the_inflight_cap(self):
+        """With no periodic flush to ask, async errors flush on the caller's
+        loop, at most ``_MAX_INFLIGHT_FLUSHES`` at a time, and ``flush_all``
+        still writes every line."""
+        from application_sdk.observability import observability as obs_module
+
+        release = asyncio.Event()
+        started = 0
+        peak_inflight = 0
+        inflight = 0
+        written: list[str] = []
+
+        async def _stalled_flush_records(records: list[dict[str, object]]) -> None:
+            nonlocal started, inflight, peak_inflight
+            started += 1
+            inflight += 1
+            peak_inflight = max(peak_inflight, inflight)
+            try:
+                await release.wait()
+                written.extend(str(r["message"]) for r in records)
+            finally:
+                inflight -= 1
+
+        with _store_sink_adapters() as (owner, other):
+            with mock.patch.object(
+                owner, "_flush_records", side_effect=_stalled_flush_records
+            ):
+                for i in range(200):
+                    other.error("bad row %d", i)
+                    await asyncio.sleep(0.001)
+                tracked = len(owner._flush_tasks)
+                started_during_burst = started
+                release.set()
+                await AtlanObservability.flush_all()
+
+        cap = obs_module._MAX_INFLIGHT_FLUSHES
+        assert started_during_burst <= cap, f"{started_during_burst} flushes started"
+        assert peak_inflight <= cap, f"{peak_inflight} flushes in flight"
+        assert tracked <= cap
+        assert sorted(written, key=lambda m: int(m.rsplit(" ", 1)[1])) == [
+            f"bad row {i}" for i in range(200)
+        ]
+
+
 @contextmanager
 def _live_store_sink(
     tmp_path, upload: Callable[[str, str], Awaitable[None]]
@@ -902,8 +1003,15 @@ def _live_store_sink(
 
 
 def _wait_for_requested_flush(owner: AtlanLoggerAdapter) -> None:
+    """Wait until the flush ``error()`` requested is over.
+
+    Waits for the request only, not for an empty buffer: a record no
+    requested flush covers (an INFO line logged by anything else meanwhile)
+    stays buffered until the periodic flush, ten seconds on, and waiting for
+    it would count that flush as one more upload.
+    """
     deadline = time.monotonic() + 10
-    while owner._flush_request is not None or owner._buffer:
+    while owner._flush_request is not None:
         assert time.monotonic() < deadline, "requested flush hung"
         time.sleep(0.01)
 
@@ -922,10 +1030,26 @@ class TestWorkerThreadErrorFlush:
         the calling thread.
         """
         uploads: list[str] = []
+        # Rows uploaded by a flush error() requested. A periodic flush's
+        # upload is kept out, so it cannot stand in for a lost rerun on a
+        # slow run.
+        requested_uploads: list[list[str]] = []
+        in_requested_flush: contextvars.ContextVar[bool] = contextvars.ContextVar(
+            "in_requested_flush", default=False
+        )
         all_logged = threading.Event()
 
         async def _counting_upload(local_path: str, remote_key: str) -> None:
             uploads.append(threading.current_thread().name)
+            if in_requested_flush.get():
+                with gzip.open(local_path, "rb") as batch:
+                    requested_uploads.append(
+                        [
+                            orjson.loads(line)["message"]
+                            for line in batch
+                            if line.strip()
+                        ]
+                    )
             # Held only on the observability loop: an upload on the logging
             # thread itself (the old behaviour) would wait on its own errors.
             if threading.current_thread().name == THREAD_NAME:
@@ -939,16 +1063,31 @@ class TestWorkerThreadErrorFlush:
                 owner.error("bad row %d", i)
 
         with _live_store_sink(tmp_path, _counting_upload) as owner:
-            try:
-                with ThreadPoolExecutor(max_workers=1) as pool:
-                    pool.submit(_log_errors).result(timeout=30)
-            finally:
-                all_logged.set()
-            _wait_for_requested_flush(owner)
+            run_requested_flush = owner._run_requested_flush
 
-        assert 1 <= len(uploads) <= 2, f"{len(uploads)} uploads"
+            async def _marked_requested_flush(request) -> None:
+                in_requested_flush.set(True)
+                await run_requested_flush(request)
+
+            with mock.patch.object(
+                owner, "_run_requested_flush", _marked_requested_flush
+            ):
+                try:
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        pool.submit(_log_errors).result(timeout=30)
+                finally:
+                    all_logged.set()
+                _wait_for_requested_flush(owner)
+
+        assert 1 <= len(requested_uploads) <= 2, f"{len(requested_uploads)} uploads"
         # Uploaded on the observability loop, not on the logging thread.
         assert set(uploads) == {THREAD_NAME}
+        # The requested flushes carried every row, in order: none was left
+        # for the periodic flush.
+        rows = [
+            m for batch in requested_uploads for m in batch if m.startswith("bad row ")
+        ]
+        assert rows == [f"bad row {i}" for i in range(100)]
         console = capsys.readouterr()
         assert "bad row 99" in console.out + console.err
 
@@ -1289,3 +1428,66 @@ class TestCorrelationContextIntegration:
                 assert self.WORKFLOW_NODE_HEADER in kwargs
         finally:
             set_execution_context(ExecutionContext())
+
+
+class TestLogLevelAtImport:
+    """FND-6143: ``ATLAN_LOG_LEVEL=WARN`` (daprd's spelling), ``TRACE`` or a typo
+    used to raise ``KeyError`` while the logger module imported, before any
+    startup-error handling, so the pod crash-looped.
+
+    A fresh interpreter, because the level is fixed when the module imports.
+    """
+
+    _PROBE = (
+        "import logging\n"
+        "from application_sdk.observability.console_sink import flush_console_logs\n"
+        "from application_sdk.observability.logger_adaptor import get_logger\n"
+        "log = get_logger('fnd6143-probe')\n"
+        "log.info('fnd6143-info-canary')\n"
+        "log.warning('fnd6143-warning-canary')\n"
+        "flush_console_logs()\n"
+        "print('ROOT_LEVEL', logging.getLogger().level)\n"
+    )
+
+    def _run(self, value: str) -> "subprocess.CompletedProcess[str]":
+        # Drop every inherited OTEL_* setting: a remote OTEL_EXPORTER_OTLP_ENDPOINT
+        # turns the primary exporter on even with ENABLE_OTLP_LOGS off, and the
+        # canary records would be flushed to a real collector at shutdown.
+        env = {
+            k: v
+            for k, v in os.environ.items()
+            if k not in {"ATLAN_LOG_LEVEL", "LOG_LEVEL"} and not k.startswith("OTEL_")
+        }
+        env["ATLAN_LOG_LEVEL"] = value
+        env["ENABLE_OBSERVABILITY_STORE_SINK"] = "false"
+        env["ENABLE_OTLP_LOGS"] = "false"
+        env["ENABLE_OTLP_WORKFLOW_LOGS"] = "false"
+        env["OTEL_EXPORTER_OTLP_ENDPOINT"] = "http://localhost:4317"
+        return subprocess.run(
+            [sys.executable, "-c", self._PROBE],
+            capture_output=True,
+            text=True,
+            env=env,
+            check=False,
+            timeout=120,
+        )
+
+    @pytest.mark.parametrize(
+        ("value", "levelno"),
+        [("WARN", 30), ("TRACE", 20), ("bogus", 20)],
+    )
+    def test_import_succeeds(self, value: str, levelno: int) -> None:
+        result = self._run(value)
+        assert result.returncode == 0, result.stderr
+        assert f"ROOT_LEVEL {levelno}" in result.stdout
+
+    def test_warn_gates_at_warning(self) -> None:
+        result = self._run("WARN")
+        output = result.stdout + result.stderr
+        assert "fnd6143-warning-canary" in output
+        assert "fnd6143-info-canary" not in output
+
+    @pytest.mark.parametrize("value", ["TRACE", "bogus"])
+    def test_unknown_value_is_reported(self, value: str) -> None:
+        result = self._run(value)
+        assert f"ATLAN_LOG_LEVEL={value!r} is not a log level" in result.stderr

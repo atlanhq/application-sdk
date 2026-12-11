@@ -302,16 +302,28 @@ class _E2EPollMixin(_E2EDagMixin):
             ``Omitted``, or ``Pending`` from an older service that downgrades
             Skipped) are tolerated.
 
+        A run the poll stopped watching (ceiling or progress watchdog) passes
+        only when every required node already succeeded, and an empty
+        ``required_dag_nodes`` never passes one: its node states are the last
+        observation, not a verdict, and an empty tuple would otherwise make a
+        DAG whose nodes are all still Pending grade green. ``resolve_dag``
+        rejects an empty tuple up front; this keeps the gate closed for a
+        resolved run built some other way.
+
         The Atlas-side floors + non-empty backstop still run afterwards, so a
         crawl that passes this gate but silently landed nothing still fails.
+        A suite with ``expect_connection`` False has no Atlas check behind this
+        gate, which is why the gate must not pass a run that never ran.
         """
         if self._dag.expect_lineage:
             return ae_result.all_nodes_succeeded
+        required = self._dag.required_dag_nodes
         by_name = {n.name: n for n in ae_result.nodes}
         required_ok = all(
-            name in by_name and by_name[name].status.is_success
-            for name in self._dag.required_dag_nodes
+            name in by_name and by_name[name].status.is_success for name in required
         )
+        if ae_result.stopped_watching and not (required and required_ok):
+            return False
         no_hard_failure = not any(
             n.status in _HARD_FAIL_NODE_STATUSES or n.error_message
             for n in ae_result.nodes

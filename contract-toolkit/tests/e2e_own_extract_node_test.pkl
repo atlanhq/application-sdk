@@ -112,8 +112,10 @@ facts {
     base(ownDagExtract).contains("    required_dag_nodes = (\"extract\", \"publish\")\n")
   }
 
-  ["control: an entrypoint with no extract node still requires none"] {
-    base(noExtract).contains("    required_dag_nodes = ()\n")
+  // Control: with no extract node, the single-node fallback applies (the one
+  // `fetch` node), not "extract".
+  ["control: an entrypoint with no extract node does not require extract"] {
+    base(noExtract).contains("    required_dag_nodes = (\"fetch\",)\n")
   }
 
   ["control: the built-in extract gives the same line as an extraNodes extract"] {

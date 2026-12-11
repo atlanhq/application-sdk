@@ -73,6 +73,22 @@ def _deadline(node: ast.AST, parents: dict[ast.AST, ast.AST], src: Source) -> bo
     return False
 
 
+def _self_bounded(node: ast.Call, src: Source) -> bool:
+    """The SDK's module-level ``run_in_thread`` given its own ``offload_timeout=``.
+
+    Only the module-level function takes the deadline; ``App.run_in_thread``
+    and ``TaskContext.run_in_thread`` pass every keyword to the offloaded
+    callable, so a ``offload_timeout=`` there bounds nothing and still fires.
+    """
+    if not _sdk(src, node.func, "run_in_thread"):
+        return False
+    return any(
+        kw.arg == "offload_timeout"
+        and not (isinstance(kw.value, ast.Constant) and kw.value.value is None)
+        for kw in node.keywords
+    )
+
+
 def _exception_text(node: ast.AST, names: set[str], src: Source) -> bool:
     if isinstance(node, ast.Call) and _qualified(src, node.func) in {
         "application_sdk.errors.redact_secrets",
@@ -132,7 +148,11 @@ def scan(reg: Registry) -> list[Finding]:
                 or isinstance(node.func, ast.Name)
                 and _sdk(src, node.func, "run_in_thread")
             )
-            if is_executor and not _deadline(node, parents, src):
+            if (
+                is_executor
+                and not _self_bounded(node, src)
+                and not _deadline(node, parents, src)
+            ):
                 emit(
                     src,
                     node,

@@ -215,7 +215,7 @@ async def test_verify_timeout_classified_as_connectivity(monkeypatch) -> None:
 
     monkeypatch.setattr(constants_mod, "ENABLE_ATLAN_UPLOAD", True)
 
-    # Patch _probe_store to block indefinitely; asyncio.wait_for will fire TimeoutError
+    # Patch the probe to block indefinitely; asyncio.wait_for will fire TimeoutError
     async def _stall(*args, **kwargs):
         await asyncio.sleep(9999)
 
@@ -227,7 +227,10 @@ async def test_verify_timeout_classified_as_connectivity(monkeypatch) -> None:
     infra = _make_infra(storage=_fake_store(), upstream_storage=fake_upstream)
 
     with (
-        patch("application_sdk.storage.preflight._probe_store", side_effect=_stall),
+        patch(
+            "application_sdk.storage.preflight._probe_store_structured",
+            side_effect=_stall,
+        ),
         patch("application_sdk.storage.preflight._PROBE_TIMEOUT_SECS", 0.01),
         pytest.raises(ObjectStorePreflightError) as exc_info,
     ):
@@ -235,6 +238,133 @@ async def test_verify_timeout_classified_as_connectivity(monkeypatch) -> None:
 
     msg = str(exc_info.value).lower()
     assert "timed out" in msg or "connectivity" in msg
+
+
+# ---------------------------------------------------------------------------
+# verify_object_store_access — which category the aggregate error carries
+# ---------------------------------------------------------------------------
+
+
+async def _verify_with_put_error(monkeypatch, *errors: Exception | None):
+    """Run the boot preflight with one put outcome per probed store.
+
+    ``None`` passes that store's probe. Returns the raised error.
+    """
+    import application_sdk.constants as constants_mod
+    from application_sdk.storage.errors import ObjectStorePreflightError
+
+    monkeypatch.setattr(constants_mod, "ENABLE_ATLAN_UPLOAD", True)
+    fake_obstore = MagicMock()
+    fake_obstore.put_async = AsyncMock(side_effect=list(errors))
+    fake_obstore.head_async = AsyncMock()
+    infra = _make_infra(storage=_fake_store(), upstream_storage=_fake_store())
+
+    with patch.dict("sys.modules", {"obstore": fake_obstore}):
+        with pytest.raises(ObjectStorePreflightError) as exc_info:
+            await verify_object_store_access(infra)
+    return exc_info.value
+
+
+async def test_verify_timeout_is_dependency_unavailable(monkeypatch) -> None:
+    """A probe timeout needs no config change, so it stays a retryable outage."""
+    import application_sdk.constants as constants_mod
+    from application_sdk.errors.categories import FailureCategory
+    from application_sdk.storage.errors import ObjectStorePreflightError
+
+    monkeypatch.setattr(constants_mod, "ENABLE_ATLAN_UPLOAD", True)
+
+    async def _stall(*args, **kwargs):
+        await asyncio.sleep(9999)
+
+    infra = _make_infra(storage=_fake_store(), upstream_storage=_fake_store())
+    with (
+        patch(
+            "application_sdk.storage.preflight._probe_store_structured",
+            side_effect=_stall,
+        ),
+        patch("application_sdk.storage.preflight._PROBE_TIMEOUT_SECS", 0.01),
+        pytest.raises(ObjectStorePreflightError) as exc_info,
+    ):
+        await verify_object_store_access(infra)
+
+    err = exc_info.value
+    assert err.category is FailureCategory.DEPENDENCY_UNAVAILABLE
+    assert err.code == "DEPENDENCY_UNAVAILABLE_STORAGE_PREFLIGHT"
+    assert err.effective_retryable is True
+    assert err.failure_count == 2
+
+
+async def test_verify_connectivity_failure_is_dependency_unavailable(
+    monkeypatch,
+) -> None:
+    """An unclassified network failure on every failed store is an outage."""
+    from application_sdk.storage.errors import ObjectStorePreflightError
+
+    err = await _verify_with_put_error(
+        monkeypatch, Exception("connection reset by peer"), None
+    )
+    assert type(err) is ObjectStorePreflightError
+    assert err.failure_count == 1
+
+
+async def test_verify_relocation_is_dependency_unavailable(monkeypatch) -> None:
+    """A bucket relocation clears on its own, so it is not a precondition."""
+    from application_sdk.storage.errors import ObjectStorePreflightError
+
+    err = await _verify_with_put_error(
+        monkeypatch,
+        Exception("PreconditionFailed: the bucket relocation is in progress"),
+        None,
+    )
+    assert type(err) is ObjectStorePreflightError
+
+
+@pytest.mark.parametrize(
+    "message",
+    ["403 Forbidden", "401 Unauthorized: InvalidAccessKeyId"],
+    ids=["permission-denied", "invalid-credentials"],
+)
+async def test_verify_credential_failure_is_precondition(monkeypatch, message) -> None:
+    """A denied or invalid credential clears only once the config changes."""
+    from application_sdk.errors.categories import FailureCategory
+    from application_sdk.storage.errors import ObjectStorePreflightConfigError
+
+    err = await _verify_with_put_error(monkeypatch, Exception(message), None)
+    assert type(err) is ObjectStorePreflightConfigError
+    assert err.category is FailureCategory.PRECONDITION
+    assert err.code == "PRECONDITION_STORAGE_PREFLIGHT"
+    assert err.effective_retryable is False
+
+
+async def test_verify_mixed_failures_are_precondition(monkeypatch) -> None:
+    """One store needing a config change makes the whole report PRECONDITION."""
+    from application_sdk.storage.errors import ObjectStorePreflightConfigError
+
+    err = await _verify_with_put_error(
+        monkeypatch, Exception("connection reset by peer"), Exception("403 Forbidden")
+    )
+    assert type(err) is ObjectStorePreflightConfigError
+    assert err.failure_count == 2
+
+
+async def test_verify_missing_upstream_is_precondition(monkeypatch) -> None:
+    """A missing upstream binding is a config fact, whatever the probes say."""
+    import application_sdk.constants as constants_mod
+    from application_sdk.storage.errors import (
+        ObjectStorePreflightConfigError,
+        ObjectStorePreflightError,
+    )
+
+    monkeypatch.setattr(constants_mod, "ENABLE_ATLAN_UPLOAD", True)
+    fake_obstore = MagicMock()
+    fake_obstore.put_async = AsyncMock(side_effect=Exception("connection reset"))
+    fake_obstore.head_async = AsyncMock()
+    infra = _make_infra(storage=_fake_store(), upstream_storage=None)
+
+    with patch.dict("sys.modules", {"obstore": fake_obstore}):
+        with pytest.raises(ObjectStorePreflightError) as exc_info:
+            await verify_object_store_access(infra)
+    assert type(exc_info.value) is ObjectStorePreflightConfigError
 
 
 async def test_verify_probe_failure_propagates_to_preflight_error(monkeypatch) -> None:

@@ -37,7 +37,7 @@ on:
         type: string
         default: "release"
       sdk_scripts_ref:
-        description: "Deprecated and ignored (FND-4905): the SDK helper scripts are always checked out from main, like the @main this reusable is called at, so a caller cannot pin them to another ref. Still declared so callers that pass it keep validating."
+        description: "Deprecated and ignored (FND-4905): the SDK helper scripts are always checked out from main, like the @main this reusable is called at, so a caller cannot pin them to another ref. Still declared so callers that pass it keep validating. Will be removed in v3.68.0 (FND-6156)."
         required: false
         type: string
         default: "main"

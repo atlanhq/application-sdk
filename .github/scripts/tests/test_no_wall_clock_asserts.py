@@ -21,6 +21,14 @@ This scans every test module under the repo's test roots — ``tests/unit``,
 an ``assert`` that orders (``<``, ``<=``,
 ``>``, ``>=``) a clock reading delta, a variable assigned from one, or a value
 named like one (``elapsed``, ``lag``, ``ticks``, ``gap``/``gaps``, ``took``).
+
+The guard lives here, in the CI script tests, and not in ``tests/unit``, for
+the module-size guard's reason (FND-5877): it reads every test root, so it must
+run whichever one a PR touches. In ``tests/unit`` it ran only when
+``sdk-gate.yaml``'s ``sdk`` filter matched, which a change under
+``.github/scripts/tests`` does not, and two such assertions merged unseen and
+failed every later SDK PR (FND-6119). ``test_this_guard_runs_on_every_pr``
+holds it to an unconditional job.
 """
 
 from __future__ import annotations
@@ -32,8 +40,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
+from _every_pr import assert_runs_on_every_pr
 
-_REPO = Path(__file__).resolve().parents[2]
+_REPO = Path(__file__).resolve().parents[3]
 _ROOTS = ("tests/unit", ".github/scripts/tests", "packages/conformance/tests")
 
 #: Attribute calls that read a clock: ``time.monotonic()``, ``loop.time()``.
@@ -240,7 +249,7 @@ def _scan(path: Path, root: Path = _REPO) -> list[_Finding]:
         name for name, value in pairs if value.is_clock_delta(clock_vars)
     }
     rel = path.relative_to(root).as_posix()
-    findings = []
+    findings: list[_Finding] = []
     for node in asserts:
         for compare in ast.walk(node.test):
             if not isinstance(compare, ast.Compare):
@@ -351,3 +360,8 @@ def test_the_scan_leaves_deterministic_shapes_alone(
     probe = tmp_path / "test_probe.py"
     probe.write_text(snippet + "\n", encoding="utf-8")
     assert not _scan(probe, tmp_path), f"flagged: {snippet!r}"
+
+
+def test_this_guard_runs_on_every_pr() -> None:
+    """An unconditional job runs this module on every PR, unfiltered."""
+    assert_runs_on_every_pr(Path(__file__).relative_to(_REPO).as_posix())

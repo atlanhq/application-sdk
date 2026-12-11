@@ -110,16 +110,20 @@ def test_a_report_without_asset_counts_keeps_only_its_outcome_and_reason() -> No
 def test_the_outcome_does_not_grow_with_the_number_of_failing_records(
     tmp_path: Path,
 ) -> None:
-    small = pickle.dumps(_summarize(_failing_batch(tmp_path / "small", 50)))
+    small_target = _failing_batch(tmp_path / "small", 50)
+    small = pickle.dumps(_summarize(small_target))
     large_target = _failing_batch(tmp_path / "large", 5_000)
     large = pickle.dumps(_summarize(large_target))
 
     # Counts gain digits and nothing else grows: the matrix and the report text
     # are capped per axis, and the summary aggregates by (kind, type, rule).
     assert len(large) - len(small) < 64
-    # The test can tell: what crossed the process boundary before grows linearly.
-    full = pickle.dumps(validate_assets_as_artifact([str(large_target)]))
-    assert len(full) > 100 * len(large)
+    # Since FND-6146 the full report is bounded too: it keeps a capped sample on
+    # both vocabularies and counts the rest, so it no longer grows with the
+    # number of failing records either.
+    full_small = pickle.dumps(validate_assets_as_artifact([str(small_target)]))
+    full_large = pickle.dumps(validate_assets_as_artifact([str(large_target)]))
+    assert len(full_large) - len(full_small) < 256
 
 
 def test_the_report_text_does_not_grow_with_the_length_of_record_values(

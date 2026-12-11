@@ -45,7 +45,7 @@ import asyncio
 import math
 import time
 from collections.abc import Awaitable, Callable, Collection
-from dataclasses import replace
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from types import TracebackType
 from typing import Any
@@ -54,6 +54,7 @@ from urllib.parse import quote
 import httpx
 import orjson
 
+from application_sdk._deprecation import deprecated
 from application_sdk.errors.base import AppError
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.testing.harness._poll import (
@@ -91,6 +92,7 @@ from application_sdk.testing.harness.automation_engine.retry import (
     requested_retry_after,
     retry_gap,
     rotate_submit_credential_name,
+    run_listing_rows,
     unsubstituted_parameter_tokens,
 )
 from application_sdk.testing.harness.automation_engine.wire import (
@@ -170,7 +172,8 @@ _RECONCILE_CLOCK_SKEW_SECONDS = 120
 _RECONCILE_PAGE_SIZE = 20
 
 # The workflow listing :meth:`AEClient.list_workflow_slugs` pages: AE's page cap,
-# and how many pages it reads before giving up on a tenant with that many.
+# and how many pages it reads before giving up (answering unknown, not the
+# prefix) on a tenant with that many.
 _WORKFLOW_SCAN_PAGE_SIZE = 100
 _WORKFLOW_SCAN_MAX_PAGES = 10
 
@@ -335,6 +338,24 @@ def _retire_transport(
             "for close; its pool leaks until the process exits",
             exc_info=True,
         )
+
+
+@dataclass(frozen=True)
+class WorkflowSlugScan:
+    """The slugs one pass over AE's workflow listing read, and whether it read them all.
+
+    Returned by :meth:`AEClient.scan_workflow_slugs`. A slug in :attr:`slugs`
+    is on the tenant whatever :attr:`complete` says. A slug's *absence* only
+    means "no such workflow" when :attr:`complete` is ``True``.
+    """
+
+    slugs: tuple[str, ...]
+    """The matching slugs read, in listing order."""
+
+    complete: bool
+    """``True`` when the listing was read to its last page. ``False`` when a
+    page could not be read, carried no ``data`` list or no boolean
+    ``has_more``, or the page budget ran out with AE still reporting more."""
 
 
 class _DAGProgress:
@@ -1301,10 +1322,19 @@ class AEClient:
                     exc_info=True,
                 )
                 continue
-            if status >= 300 or not isinstance(body, dict):
+            # Only a body carrying the listing's ``data`` list has been read.
+            # A 2xx in any other shape is a response we cannot parse, not AE
+            # saying "no such run": counting it as answered would authorise the
+            # duplicate submit this read exists to prevent.
+            if (
+                status >= 300
+                or not isinstance(body, dict)
+                or run_listing_rows(body) is None
+            ):
                 logger.warning(
-                    "reconcile read for slug %s returned HTTP %d — treating "
-                    "this attempt as inconclusive\nresponse=%r",
+                    "reconcile read for slug %s returned HTTP %d without a "
+                    "run listing — treating this attempt as inconclusive"
+                    "\nresponse=%r",
                     slug,
                     status,
                     body,
@@ -1340,7 +1370,11 @@ class AEClient:
         Only the newest page is read: an older run is also older than any
         time floor taken after this read.
 
-        Never raises for a failed read; a failure answers ``None``.
+        Never raises for a failed read; a failure answers ``None``. So does a
+        listing that was not read to its end: a page without a ``data`` list,
+        or *max_pages* pages read with the last still reporting ``has_more``.
+        A prefix is never returned as the whole list, because a caller reads a
+        slug's absence from it as "no such workflow".
 
         Returns:
             The listed run ids (possibly none) with the response's ``Date``, or
@@ -1359,37 +1393,42 @@ class AEClient:
             )
             return None
         body = response.body
-        if response.status >= 300 or not isinstance(body, dict):
+        # A 2xx whose body carries no ``data`` list was not read: answering an
+        # empty snapshot for it would read a change of shape as "no runs".
+        rows = run_listing_rows(body) if response.status < 300 else None
+        if rows is None:
             logger.warning(
-                "run listing for slug %s returned HTTP %d\nresponse=%r",
+                "run listing for slug %s returned HTTP %d without a run "
+                "listing\nresponse=%r",
                 slug,
                 response.status,
                 body,
             )
             return None
-        rows = body.get("data")
         run_ids = frozenset(
             run_id
-            for row in (rows if isinstance(rows, list) else ())
+            for row in rows
             if isinstance(row, dict)
             for run_id in (row.get("guid") or row.get("run_id"),)
             if isinstance(run_id, str) and run_id
         )
         return RunSnapshot(run_ids=run_ids, server_time=response.server_time)
 
-    async def list_workflow_slugs(
+    async def scan_workflow_slugs(
         self,
         *,
         description: str | None = None,
         max_pages: int = _WORKFLOW_SCAN_MAX_PAGES,
-    ) -> list[str] | None:
+    ) -> WorkflowSlugScan:
         """Slugs of the AE workflows, or those whose ``description`` is exactly *description*.
 
         Pages ``GET /automation/api/v1/workflows`` with ``include_system=true``,
         which a system-sourced workflow needs to be listed at all. A tenant-wide
         scan, so it is meant for a failure path, not a hot one.
 
-        Never raises for a failed read; a failure answers ``None``.
+        Never raises for a failed read. It answers what it read before the
+        failure, marked incomplete, so a caller can still use a slug it found
+        but never reads a slug's absence from a listing it did not finish.
 
         Args:
             description: The description to match, for example the marker a
@@ -1398,8 +1437,12 @@ class AEClient:
             max_pages: Pages of 100 to read at most.
 
         Returns:
-            The matching slugs, in listing order, or ``None`` when a page could
-            not be read.
+            The matching slugs read, and whether the listing was read to its
+            end: an empty page, or a page whose ``has_more`` is ``False``. It
+            is not when a page could not be read, a page carried no ``data``
+            list, a non-empty page carried no boolean ``has_more``, or
+            *max_pages* pages were read with the last still reporting
+            ``has_more``.
         """
         slugs: list[str] = []
         for page in range(max_pages):
@@ -1414,15 +1457,16 @@ class AEClient:
                 logger.warning(
                     "workflow listing page %d did not get through", page, exc_info=True
                 )
-                return None
+                return WorkflowSlugScan(slugs=tuple(slugs), complete=False)
             if status >= 300 or not isinstance(body, dict):
                 logger.warning(
                     "workflow listing page %d returned HTTP %d", page, status
                 )
-                return None
+                return WorkflowSlugScan(slugs=tuple(slugs), complete=False)
             rows = body.get("data")
             if not isinstance(rows, list):
-                break
+                logger.warning("workflow listing page %d carried no data list", page)
+                return WorkflowSlugScan(slugs=tuple(slugs), complete=False)
             slugs.extend(
                 row["slug"]
                 for row in rows
@@ -1430,10 +1474,57 @@ class AEClient:
                 and (description is None or row.get("description") == description)
                 and isinstance(row.get("slug"), str)
             )
+            if not rows:
+                return WorkflowSlugScan(slugs=tuple(slugs), complete=True)
             pagination = body.get("pagination_info")
-            if not (isinstance(pagination, dict) and pagination.get("has_more")):
-                break
-        return slugs
+            has_more = (
+                pagination.get("has_more") if isinstance(pagination, dict) else None
+            )
+            # A missing or non-boolean flag is not "no more pages", the same
+            # rule as application_sdk.common.published_workflows.
+            if not isinstance(has_more, bool):
+                logger.warning(
+                    "workflow listing page %d carried no boolean has_more", page
+                )
+                return WorkflowSlugScan(slugs=tuple(slugs), complete=False)
+            if not has_more:
+                return WorkflowSlugScan(slugs=tuple(slugs), complete=True)
+        logger.warning(
+            "workflow listing still had more after %d page(s); marking it incomplete",
+            max_pages,
+        )
+        return WorkflowSlugScan(slugs=tuple(slugs), complete=False)
+
+    @deprecated(
+        "AEClient.list_workflow_slugs is deprecated; use "
+        "AEClient.scan_workflow_slugs, which keeps the slugs it read when it "
+        "could not read the whole listing and says whether it did — will be "
+        "removed in v4.0.0."
+    )
+    async def list_workflow_slugs(
+        self,
+        *,
+        description: str | None = None,
+        max_pages: int = _WORKFLOW_SCAN_MAX_PAGES,
+    ) -> list[str] | None:
+        """Slugs of the AE workflows, or ``None`` unless the listing was read to its end.
+
+        .. deprecated:: 3.65
+            Use :meth:`scan_workflow_slugs`. Will be removed in v4.0.0.
+
+        Args:
+            description: As for :meth:`scan_workflow_slugs`.
+            max_pages: As for :meth:`scan_workflow_slugs`.
+
+        Returns:
+            The matching slugs, in listing order, or ``None`` when the listing
+            could not be read to its end. A prefix is never returned as the
+            whole list.
+        """
+        scan = await self.scan_workflow_slugs(
+            description=description, max_pages=max_pages
+        )
+        return list(scan.slugs) if scan.complete else None
 
     async def probe_run_is_listed(self, slug: str, run_id: str) -> bool | None:
         """Log-only check that *run_id* is visible in AE's run listing for *slug*.

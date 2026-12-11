@@ -12,21 +12,22 @@ import json
 from pathlib import Path
 from typing import Any
 
+from lens import agent as agent_mod
 from lens import event as event_mod
 from lens import review as review_mod
 from lens.config import Config
-from lens.findings import PRState
+from lens.findings import Finding, PRState
 from lens.identity import IDENTITY, LAYOUT
 from lens.review import (
     SUMMARY_MARKER,
     RunResult,
     run,
 )
-from lens.rules import load_rules
+from lens.rules import RuleSet, load_rules
 from lens.tools import (
     Workspace,
 )
-from reviewer_core.bundle import group
+from reviewer_core.bundle import Bundle, group
 from reviewer_core.diff import (
     parse_unified_diff,
 )
@@ -684,3 +685,84 @@ def decode_state(comment_body: str) -> PRState:
     st = PRState.decode(comment_body)
     assert st is not None, "no state marker in the comment"
     return st
+
+
+# ---- prompts built from forged PR text (FND-5708, FND-6147) ----
+
+SRC_INERT = "application_sdk"
+
+
+def _main_context(
+    ws: Workspace, bundle: Bundle, meta: dict[str, Any], confirmed: list[Finding]
+) -> str:
+    return agent_mod.build_context(ws, bundle, RuleSet([], {}), meta, confirmed)
+
+
+def main_review_context(tmp_path: Path, payload: str) -> str:
+    """The main-review context for a two-file PR whose diff, second path, title,
+    description and one earlier finding all carry `payload`."""
+    quoted = f'{SRC_INERT}/a"b.py'
+    added = "".join(f"+# {line}\n" for line in payload.splitlines()) if payload else ""
+    n = len(payload.splitlines()) if payload else 0
+    diff = (
+        f"diff --git a/{SRC_INERT}/x.py b/{SRC_INERT}/x.py\n--- a/{SRC_INERT}/x.py\n+++ b/{SRC_INERT}/x.py\n"
+        f"@@ -1,2 +1,{2 + n} @@\n def f():\n{added}     return 1\n"
+        f"diff --git a/{quoted} b/{quoted}\nnew file mode 100644\n--- /dev/null\n+++ b/{quoted}\n"
+        f"@@ -0,0 +1,{1 + n} @@\n{added}+y = 1\n"
+    )
+    files = parse_unified_diff(diff)
+    assert [f.path for f in files] == [f"{SRC_INERT}/x.py", quoted]
+    head = {
+        f"{SRC_INERT}/x.py": "def f():\n" + added.replace("+", "") + "    return 1\n",
+        quoted: added.replace("+", "") + "y = 1\n",
+    }
+    ws = Workspace(
+        root=tmp_path,
+        head_text=head,
+        diffs={f.path: f for f in files},
+        index=build_index(tmp_path, overrides=head),
+    )
+    earlier = Finding(
+        path=f"{SRC_INERT}/x.py",
+        line=1,
+        severity="low",
+        category="other",
+        title=f"t {payload}",
+        body="b",
+        evidence="e",
+        id="F1",
+    )
+    meta = {
+        "title": f"t {payload}",
+        "body": f"d {payload}",
+        "understanding": f"u {payload}",
+        "paths_added": f"p {payload}",
+        "symbols_added": f"s {payload}",
+    }
+    return _main_context(ws, Bundle("b", files), meta, [earlier])
+
+
+def recheck_request(payload: str) -> str:
+    """The recheck request for one finding whose path, prose, quote, code now
+    and at the merge base, facts, cited lines and author's claim all carry
+    `payload`."""
+    f = Finding(
+        f"{SRC_INERT}/x{payload}.py",
+        1,
+        "high",
+        "bug",
+        f"t {payload}",
+        f"b {payload}",
+        f"e {payload}",
+    )
+    ev = review_mod.RecheckEvidence(
+        [f"fact {payload}"],
+        False,
+        f"now {payload}",
+        f"base {payload}",
+        [
+            review_mod.Cited(f"c{payload}.py", 1, 1, False, f"head {payload}", ""),
+            review_mod.Cited("d.py", 1, 1, True, f"head {payload}", f"base {payload}"),
+        ],
+    )
+    return review_mod.recheck_input([(f, ev)], f"claim {payload}")

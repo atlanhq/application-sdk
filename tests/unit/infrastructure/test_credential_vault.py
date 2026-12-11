@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import httpx
 import pytest
 
-from application_sdk.errors.leaves import ColdStartRaceError
+from application_sdk.errors.leaves import ColdStartRaceError, InvalidInputError
 from application_sdk.infrastructure._dapr.credential_vault import (
     DaprCredentialVault,
     _resolve_credentials,
@@ -22,6 +22,7 @@ from application_sdk.infrastructure.credential_vault import (
     CredentialConfigNotFoundError,
     CredentialVaultError,
 )
+from application_sdk.infrastructure.secrets import SecretStoreError
 from tests.unit.infrastructure._credential_vault_fakes import (
     binding_500 as _binding_500,
 )
@@ -334,19 +335,24 @@ class TestDaprCredentialVaultGetCredentials:
         assert f"sha256:{expected_hash}" in logged
 
     async def test_guid_validation_rejects_path_traversal(self) -> None:
-        """GUIDs with unsafe characters (e.g. '../') raise CredentialVaultError immediately."""
+        """GUIDs with unsafe characters (e.g. '../') raise a non-retryable
+        InvalidInputError immediately, not a retryable vault outage."""
         mock_client = _make_mock_dapr_client(config_bytes=b"", secret_data={})
         vault = self._make_vault(mock_client)
 
-        with pytest.raises(CredentialVaultError, match="Invalid credential GUID"):
+        with pytest.raises(InvalidInputError, match="Invalid credential GUID") as exc:
             await vault.get_credentials("../../etc/passwd")
+
+        assert not isinstance(exc.value, CredentialVaultError)
+        assert exc.value.effective_retryable is False
+        assert exc.value.field == "credential_guid"
 
     async def test_guid_validation_rejects_slash(self) -> None:
         """Slashes in GUIDs are rejected before any network call."""
         mock_client = _make_mock_dapr_client(config_bytes=b"", secret_data={})
         vault = self._make_vault(mock_client)
 
-        with pytest.raises(CredentialVaultError, match="Invalid credential GUID"):
+        with pytest.raises(InvalidInputError, match="Invalid credential GUID"):
             await vault.get_credentials("valid-prefix/injected")
 
         mock_client.invoke_binding.assert_not_called()
@@ -495,11 +501,15 @@ class TestDaprCredentialVaultColdStartRetry:
 
         with patch("application_sdk.constants.DEPLOYMENT_NAME", "production"):
             vault = self._make_vault(mock_client)
-            with pytest.raises(CredentialVaultError):
+            with pytest.raises(SecretStoreError) as exc_info:
                 await vault.get_credentials("my-guid")
 
-        # A definitive rejection fails fast — never retried.
+        # A definitive rejection fails fast — never retried — and leaves the
+        # vault as the classifier's non-retryable rejection, not as a
+        # retryable CredentialVaultError outage (FND-6192).
         assert calls["n"] == 1
+        assert not isinstance(exc_info.value, CredentialVaultError)
+        assert exc_info.value.effective_retryable is False
 
     async def test_definitively_absent_bundle_proceeds_with_empty_secrets(
         self,
@@ -1098,6 +1108,14 @@ class TestDaprCredentialVaultMissingConfigBlob:
             # The AWS S3 binding maps NoSuchKey to this text before it
             # reaches the sidecar's error body.
             "error invoking output binding upstream-objectstore: object not found",
+            # Older daprd GCP bucket bindings wrap the Go client's
+            # storage.ErrObjectNotExist instead of mapping the 404.
+            "error invoking output binding upstream-objectstore: gcp bucketgcp "
+            "bucket binding error while downloading object: storage: object "
+            "doesn't exist",
+            # Raw GCS JSON API 404 text.
+            "error invoking output binding upstream-objectstore: googleapi: "
+            "Error 404: No such object: example-bucket/example-key, notFound",
         ],
     )
     async def test_missing_credential_config_blob_is_not_retried_as_cold_start(
@@ -1122,6 +1140,23 @@ class TestDaprCredentialVaultMissingConfigBlob:
         assert len(delays) == 3
         for delay, step in zip(delays, (2.0, 5.0, 10.0), strict=True):
             assert 0.5 * step <= delay <= 1.5 * step
+
+    @pytest.mark.parametrize(
+        "dapr_message",
+        [
+            # A missing bucket or container is a misconfigured binding, not a
+            # missing credential: it must not be reported as "no config".
+            "gcp bucketgcp bucket binding error while downloading object: "
+            "storage: bucket doesn't exist",
+            "error downloading az blob: ContainerNotFound: The specified "
+            "container does not exist.",
+            "s3 binding error: error downloading S3 object: NoSuchBucket",
+        ],
+    )
+    def test_missing_bucket_is_not_a_missing_object(self, dapr_message: str) -> None:
+        from application_sdk.infrastructure._dapr import credential_vault
+
+        assert credential_vault._MISSING_OBJECT_RE.search(dapr_message) is None
 
     async def test_missing_config_ladder_is_jittered_through_backoff(
         self, deterministic_dapr_cold_start_deadline
