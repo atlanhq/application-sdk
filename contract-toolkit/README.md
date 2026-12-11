@@ -101,6 +101,9 @@ The `examples/` directory contains executable contracts that teach stable toolki
 
 - [`examples/minimal/`](examples/minimal/) — smallest possible contract; uses all defaults. Start here.
 - [`examples/tree-filters/`](examples/tree-filters/) — extraction app whose include/exclude filters are tree pickers with `treeSelection = true`; `AppInputContract` extends `TreeSelectionExtractionInput`.
+- [`examples/legacy-widget-keys/`](examples/legacy-widget-keys/) — `SageV2.cred` (`ui.credential`) for a credential selected in a property other than `credential-guid`, with `APITree`s that render the string default `"{}"`.
+- [`examples/list-or-map/`](examples/list-or-map/) — filters typed with `listOrMap = true` (an apitree `ConditionalInput` and an `APITree`): a bounded list of IDs or a bounded map keyed by them, payload-safe with no opt-out.
+- [`examples/date-default/`](examples/date-default/) — `DateInput.default`: a top-level `default` next to `ui` on a date property (legacy configmap shape), set to 0, set non-zero, and unset; the `_input.py` and e2e defaults follow it.
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
 - [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
@@ -111,7 +114,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/system-triggers/`](examples/system-triggers/) — `type = "system"` bundle whose entrypoints declare `schedules` and streaming `events`. `atlan.yaml` renders an `entrypoints` block listing those entrypoints (`type: utility`, `marketplace_card: false`), so Local Marketplace reconciles the triggers and no card appears.
 - [`examples/deploy/`](examples/deploy/) — single-pool deployment: KEDA, resources, env, and per-pool `overrides` under `deploy.pools["default"]`.
 - [`examples/pools/`](examples/pools/) — `pools` map (preferred): named hot/cold worker pools with per-pool KEDA `cooldownPeriod` and resources.
-- [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget, `pipeline.publish = null`.
+- [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget next to the qualified-name `ConnectionSelector` (single-select `str`, multi-select `list[str]`), `pipeline.publish = null`.
 - [`examples/connection-tree/`](examples/connection-tree/) — `ConnectionTreeSelector` widget: connections picked from a tree grouped by connector, with and without its optional settings.
 - [`examples/asset-selection/`](examples/asset-selection/) — composer widgets: an `AssetSelection` with per-strategy nested inputs and `fieldMappings`, a `CriteriaBuilder` with typed criteria, and a `CustomWidget` section header. The nested keys are also hidden top-level inputs, which own the values.
 - [`examples/publish-controls/`](examples/publish-controls/) — publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
@@ -579,6 +582,7 @@ Used inside `uiConfig.tasks` — reference them as `Widgets.*`:
 | `Widgets.TextBoxInput` | `TextInput` | `str` |
 | `Widgets.PasswordInput` | `password` | `str` |
 | `Widgets.NumericInput` | `inputNumber` | `int` |
+| `Widgets.DateInput` | `date` | `int` (epoch seconds) |
 | `Widgets.InputRepeater` | `inputRepeater` | `list[str]` |
 | `Widgets.Repeater` | `Repeater` | `list[dict]` |
 
@@ -587,6 +591,14 @@ JSON or regex validation (`new { type = "json"; formatOnBlur = true }` or
 `new { type = "regex"; pattern = "^[a-z0-9_]+$" }`). It renders into `ui.validation`
 and is UI-only — separate from `validationRules`. See `docs/reference.md` and the
 [`full`](examples/full/) example.
+
+`DateInput.default` (optional `Int`) adds a top-level `"default": <n>` next to
+`ui`, the shape some legacy workflow configmaps carry on each date property. It
+also becomes the default of the generated `_input.py` and `_e2e_substitutions.py`
+`int` fields (`0` when unset). Unset, no key is emitted. `ui.default`, the date
+the picker opens on, still comes from `defaultDay`. See
+[DateInput](docs/reference.md#dateinput-top-level-default) and
+[`examples/date-default/`](examples/date-default/).
 
 ### Selection
 
@@ -623,11 +635,20 @@ placeholders when migrating it. See `docs/reference.md`.
 | Class | Widget | Python Type |
 |---|---|---|
 | `Widgets.ConnectionCreator` | `connection` | `Connection \| None` |
-| `Widgets.ConnectionSelector` | `connectionSelector` | `str` |
+| `Widgets.ConnectionSelector` | `connectionSelector` | `str`; `Annotated[list[str], MaxItems(1000)]` with `multiSelect` |
 | `Widgets.ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` |
 | `Widgets.ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` |
 | `Widgets.CredentialInput` | `credential` | `str` |
 | `Widgets.APITokenSelector` | `apiTokenSelect` | `str` |
+
+A multi-select `ConnectionSelector` (`multiSelect = true`, `ui.mode =
+"multiple"`) submits a list of connection qualified names, so its `_input.py`
+field is a bounded `list[str]` defaulting to `[]`. Earlier versions typed it
+`str`, which rejected every multi-select value. An app that subclasses the
+generated `AppInputContract` and coerces this field back to a string (a
+`field_validator` or `model_validator` that joins or JSON-dumps the list) must
+drop that coercion or redeclare the field itself; otherwise its input fails
+validation with "Input should be a valid list". See `docs/reference.md`.
 
 `ConnectionTreeSelector` picks existing connections from a tree with one parent
 node per connector. It takes optional `connectorNames` (which connectors the
@@ -648,6 +669,8 @@ typed `str` in `_input.py`. See `docs/reference.md` and the
 | `Widgets.GlossarySelector` | `GlossarySelector` | `str` |
 
 `dict[str, Any]` fails the SDK's payload-safety check at import (`AAF-CTR-002`). For a tree selection, set `treeSelection = true` on `APITree` or an apitree `ConditionalInput`: the field is generated as the SDK's payload-safe `TreeSelection`, which keeps the widget's nested-dict value (`{"SAP": {"MM": {}}}`) unchanged in the app and on the wire. Only the Python type changes; the workflow config and manifest do not. Requires the first SDK release after 3.43.0 (which adds `TreeSelection`), so raise the app's SDK floor in the same change. On an extraction app's `include-filter` / `exclude-filter`, the flag makes the generated class extend the SDK's `TreeSelectionExtractionInput`, whose filters are `TreeSelection | str` (see the reference).
+
+For a filter whose value can be a list of IDs or a map keyed by them (a tree picker in direct mode, a typed JSON list or object in agent mode), set `listOrMap = true` instead. The field is generated as `Annotated[list[str], MaxItems(1000)] | Annotated[dict[str, Annotated[list[str], MaxItems(1000)] | TreeSelection], MaxItems(1000)]`, which is payload-safe with no `allow_unbounded_fields` opt-out, and gets a `_coerce_list_or_map` validator that decodes a JSON list or object string. The posted value reaches the app unchanged, and a list is never turned into a map. Same SDK floor as `treeSelection`. See [List-or-map selections](docs/reference.md#list-or-map-selections-listormap) and [`examples/list-or-map/`](examples/list-or-map/).
 
 For an object-valued `ConditionalInput` whose widget stores a flat string map — such as a `div` base that a condition swaps to `dsnTreeMap` (DSN name → connection qualified name) — set `stringMap = true`: the field is generated as `Annotated[dict[str, str], MaxItems(1000)]`, which passes the payload-safety check. Its own `mode="before"` validator decodes a JSON-object string and turns a blank or any non-object string (e.g. `"false"`) into `{}`; non-string map values are refused. Only the Python type changes; the workflow config and manifest do not. See [String-map conditionals](docs/reference.md#string-map-conditionals-stringmap).
 
@@ -689,6 +712,16 @@ and the [`asset-selection`](examples/asset-selection/) example.
 widget's `ui` block; the default leaves generated output unchanged. Keep it in
 step with the handler. See
 [docs/reference.md](docs/reference.md#sagev2-warmup).
+
+`SageV2.cred` (unset by default, output unchanged) renders `ui.credential`,
+the form property Heracles reads the credential GUID from during first-time
+setup. Every `APITree` and `ApiTreeSelect` renders the string default `"{}"`
+instead of the object `{}`: the frontend seeds an empty value with
+`default.toString()`, which turned the object into `"[object Object]"`. This
+changes one line in every workflow config that has a tree; `_input.py` and the
+manifest do not change. See
+[docs/reference.md](docs/reference.md#sagev2cred-and-the-apitree-default)
+and [`examples/legacy-widget-keys/`](examples/legacy-widget-keys/).
 
 `ConditionalInput` with `baseWidgetType = "apitree"` takes the apitree props
 `metadataTemplateKey`, `metadataTransformerTemplateKey`, `flatten`, `strict`,

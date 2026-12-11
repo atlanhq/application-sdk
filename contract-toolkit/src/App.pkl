@@ -132,6 +132,7 @@ typealias ObjectField = InputsPkg.ObjectField
 typealias ConnectionRefField = InputsPkg.ConnectionRefField
 typealias FileReferenceField = InputsPkg.FileReferenceField
 typealias TreeSelectionField = InputsPkg.TreeSelectionField
+typealias ListOrMapField = InputsPkg.ListOrMapField
 typealias JsonObjectField = InputsPkg.JsonObjectField
 
 // ── CONSTRAINED TYPES ────────────────────────────────────────────────────────
@@ -4102,7 +4103,7 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
         default = if ((u as Widgets.NumericInput).default != null) (u as Widgets.NumericInput).default!!.toInt() else 0
       }
     else if (u is Widgets.DateInput)
-      new InputsPkg.IntField { default = 0 }
+      new InputsPkg.IntField { default = (u as Widgets.DateInput).default ?? 0 }
     else if (u is Widgets.FileUploader)
       new InputsPkg.FileReferenceField { nullable = true }
     else if (u is Widgets.ConnectionCreator)
@@ -4113,6 +4114,16 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
       else
         new InputsPkg.ConnectionRefField { nullable = true })
     else if (u is Widgets.TagsInput || u is Widgets.InputRepeater)
+      new InputsPkg.ListField { items = new InputsPkg.StringField {} }
+    else if (u is Widgets.ConnectionSelector
+             && (u as Widgets.ConnectionSelector).multiSelect
+             && (u as Widgets.ConnectionSelector).emitMode)
+      // Rendered `ui.mode = "multiple"`: the widget submits a LIST of
+      // connection qualified names, so a `str` field rejected every
+      // multi-select value under the SDK's strict input validation. Typed like
+      // a multiSelect DropDown. Without the rendered mode (`emitMode = false`)
+      // the frontend draws a single-select picker, so that case and the
+      // single-select one keep the `str` fallback below.
       new InputsPkg.ListField { items = new InputsPkg.StringField {} }
     else if (u is Widgets.DropDown)
       (if ((u as Widgets.DropDown).multiSelect)
@@ -4127,7 +4138,11 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
       (let (ci = u as Widgets.ConditionalInput)
         // A non-apitree base with treeSelection is refused by
         // _treeSelectionWidgetCheck, which also covers fields not emitted here.
-        if (ci.treeSelection && ci.baseWidgetType == "apitree")
+        // listOrMap with treeSelection or a non-apitree base is refused by
+        // _listOrMapWidgetCheck. Coerced by `_coerce_list_or_map`.
+        if (ci.listOrMap && ci.baseWidgetType == "apitree")
+          new InputsPkg.ListOrMapField {}
+        else if (ci.treeSelection && ci.baseWidgetType == "apitree")
           new InputsPkg.TreeSelectionField { coerceJsonString = ci.outputValueType == "object" }
         else if (ci.stringMap && ci.outputValueType == "object")
           // Flat string map (e.g. dsnTreeMap). Coerced by the lenient
@@ -4143,12 +4158,14 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
       // the SDK's AAF-CTR-002 rejection of `Any`.  Pydantic's lax mode coerces non-string
       // leaf values (e.g. booleans) to str during model construction.
       new InputsPkg.MapField { values = new InputsPkg.StringField {}; coerceJsonString = true }
+    else if (u is Widgets.APITree && (u as Widgets.APITree).listOrMap)
+      new InputsPkg.ListOrMapField {}
     else if (u is Widgets.APITree && (u as Widgets.APITree).treeSelection)
       new InputsPkg.TreeSelectionField { coerceJsonString = true }
     else if (u is Widgets.NestedInput || u is Widgets.APITree || u is Widgets.ApiTreeSelect || u is Widgets.DsnTreeMap || u is Widgets.AgentSelector)
       new InputsPkg.JsonObjectField { coerceJsonString = true }
     else
-      // ConnectionSelector, ConnectionTreeSelector, CredentialInput, PasswordInput, TextBoxInput,
+      // ConnectionSelector (single-select), ConnectionTreeSelector, CredentialInput, PasswordInput, TextBoxInput,
       // CloudProvider, Sage, SageV2, InfoBanner, GlossarySelector, CustomWidget, ...
       new InputsPkg.StringField { default = "" })
   (base) {
@@ -4247,8 +4264,47 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     "        logger.debug(\"String-map input was not a JSON object; using an empty map.\")\n" +
     "        return {}\n\n"
   else ""
+  // Widget-derived list-or-map fields: a setup form may post them as a JSON
+  // string, a tree map or a hand-typed list. An `inputs` ListOrMapField is
+  // passed real JSON by its callers and needs no coercion.
+  local listOrMapCoercionFields: List<String> = (new Listing {
+    for (k, u in props) {
+      when (u.includeInInput && !skipFields.contains(toPyFieldName(k))
+        && widgetInputField(u) is InputsPkg.ListOrMapField) {
+        toPyFieldName(k)
+      }
+    }
+  }).toList()
+  local listOrMapCoercionBlock: String = if (!listOrMapCoercionFields.isEmpty)
+    "    @field_validator(\(pyQuotedCsv(listOrMapCoercionFields)), mode=\"before\")\n" +
+    "    @classmethod\n" +
+    "    def _coerce_list_or_map(cls, value: Any) -> Any:\n" +
+    "        if value is None:\n" +
+    "            return {}\n" +
+    "        if not isinstance(value, str):\n" +
+    "            return value\n" +
+    "        stripped = value.strip()\n" +
+    "        if not stripped:\n" +
+    "            return {}\n" +
+    "        try:\n" +
+    "            parsed = orjson.loads(stripped)\n" +
+    "        except orjson.JSONDecodeError:\n" +
+    // Passed through so validation fails: a typo must not widen the selection.
+    // The value is never logged; it may hold source object names.
+    "            logger.debug(\n" +
+    "                \"List-or-map input was not valid JSON; passing the raw \"\n" +
+    "                \"string through for downstream validation.\"\n" +
+    "            )\n" +
+    "            return value\n" +
+    // Any other JSON (a number, `true`) is passed through as the raw string
+    // too, so a subclass validator still sees what the form posted.
+    "        if isinstance(parsed, (dict, list)):\n" +
+    "            return parsed\n" +
+    "        return value\n\n"
+  else ""
   local coercionFieldsPresent: Boolean =
     !objectStringCoercionFields.isEmpty || !stringMapCoercionFields.isEmpty
+      || !listOrMapCoercionFields.isEmpty
   local objectStringCoercionSeparator: String =
     if (!fieldLines.isEmpty && coercionFieldsPresent) "\n" else ""
   local credFieldLine: String = if (credentialFieldName != null && !skipFields.contains(credentialFieldName!!))
@@ -4318,6 +4374,7 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     objectStringCoercionSeparator +
     objectStringCoercionBlock +
     stringMapCoercionBlock +
+    listOrMapCoercionBlock +
     credFieldLine +
     publishFieldBlock +
     streamingFieldBlock
@@ -4370,7 +4427,7 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     when (fieldText.contains("MaxItems(")) {
       "MaxItems"
     }
-    when (fieldText.contains(": TreeSelection")) {
+    when (fieldText.contains(": TreeSelection") || fieldText.contains("| TreeSelection]")) {
       "TreeSelection"
     }
   }).toList()
@@ -4519,7 +4576,7 @@ local function getSubsFieldLine(k: String, u: Widgets.UIElement): String? =
   // `_input.py` then validates. The `str` fallback below would submit `""`,
   // which neither `int` nor `FileReference | None` accepts.
   else if (u is Widgets.DateInput)
-    fmtSubsField(pyName, "int", "default=0", k)
+    fmtSubsField(pyName, "int", "default=\((u as Widgets.DateInput).default ?? 0)", k)
   else if (u is Widgets.FileUploader)
     fmtSubsField(pyName, "dict[str, Any] | None", "default=None", k)
   else if (u is Widgets.TagsInput || u is Widgets.InputRepeater)
@@ -5877,6 +5934,37 @@ local _composerWidgetCheck: Any =
   if (problems.isEmpty) null
   else throw(problems.join("\n"))
 
+// listOrMap types a field as a list-or-map selection, which only fits an
+// apitree value. Checked over every uiConfig property, like treeSelection, so a
+// field the toolkit does not emit is refused rather than silently ignored.
+local _listOrMapWidgetCheck: Any =
+  let (props = uiConfig?.properties ?? Map())
+  let (set = props.filter((_, u) ->
+    (u is Widgets.ConditionalInput && (u as Widgets.ConditionalInput).listOrMap)
+    || (u is Widgets.APITree && (u as Widgets.APITree).listOrMap)))
+  let (badBase = set
+    .filter((_, u) -> u is Widgets.ConditionalInput && (u as Widgets.ConditionalInput).baseWidgetType != "apitree")
+    .map((k, u) -> Pair(k, "'\(k)' (baseWidgetType = \"\((u as Widgets.ConditionalInput).baseWidgetType)\")"))
+    .values.toList())
+  let (badCombo = set
+    .filter((_, u) -> setsTreeSelection(u)
+      || (u is Widgets.ConditionalInput && (u as Widgets.ConditionalInput).stringMap))
+    .keys.toList().sort().map((k) -> "'\(k)'"))
+  let (badBaseField = set
+    .filter((k, _) -> inputBaseProvidedFields.contains(toPyFieldName(k)))
+    .keys.toList().sort().map((k) -> "'\(k)'"))
+  if (!badBase.isEmpty)
+    throw("ConditionalInput \(badBase.join(", ")) sets listOrMap; "
+      + "listOrMap applies only to baseWidgetType = \"apitree\".")
+  else if (!badCombo.isEmpty)
+    throw("Widget(s) \(badCombo.join(", ")) set listOrMap together with treeSelection or stringMap; "
+      + "they declare conflicting types. Set only one.")
+  else if (!badBaseField.isEmpty)
+    throw("Widget(s) \(badBaseField.join(", ")) set listOrMap, but \(inputBaseClass) already declares "
+      + "the field, so the toolkit does not emit it and the setting would do nothing. "
+      + "Remove listOrMap, or set treeSelection on the extraction filters instead.")
+  else null
+
 local _stringMapWidgetCheck: Any =
   let (stringMaps = (uiConfig?.properties ?? Map())
     .filter((_, u) -> u is Widgets.ConditionalInput && (u as Widgets.ConditionalInput).stringMap))
@@ -6023,6 +6111,7 @@ output =
   let (_treeSelectionCheck = _treeSelectionWidgetCheck)
   let (_stringMapCheck = _stringMapWidgetCheck)
   let (_composerCheck = _composerWidgetCheck)
+  let (_listOrMapCheck = _listOrMapWidgetCheck)
   let (_treeFilterCheck = _treeFilterModeCheck)
   let (_e2eCredOutput = generateE2ECredentialPy())
   let (_e2eSubsOutput = generateE2ESubstitutionsPy())

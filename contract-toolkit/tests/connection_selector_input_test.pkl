@@ -1,0 +1,52 @@
+/// A multi-select `ConnectionSelector` types its `_input.py` field as a bounded
+/// `list[str]`: the widget submits a list of connection qualified names.
+amends "pkl:test"
+
+import "../src/App.pkl" as App
+import "../examples/connection-ref/app.pkl" as connectionRefApp
+
+local function selectorApp(withMulti: Boolean, withMode: Boolean) = (App) {
+  name = "selector-test"
+  displayName = "Selector Test"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  uiConfig = new App.UIConfig {
+    tasks {
+      ["Configuration"] {
+        inputs {
+          ["conns"] = new App.ConnectionSelector {
+            title = "Connections"
+            multiSelect = withMulti
+            emitMode = withMode
+          }
+        }
+      }
+    }
+  }
+}
+
+local function inputPy(m: App): String = m.output.files["app/generated/_input.py"].text
+
+facts {
+  ["multi-select ConnectionSelector is a bounded list[str] in _input.py"] {
+    inputPy(selectorApp(true, true)).contains(
+      "    conns: Annotated[list[str], MaxItems(1000)] = Field(default_factory=list)\n")
+    inputPy(selectorApp(true, true)).contains("from application_sdk.contracts.types import MaxItems\n")
+  }
+
+  // Control: single-select keeps `str`.
+  ["single-select ConnectionSelector keeps str"] {
+    inputPy(selectorApp(false, true)).contains("    conns: str = \"\"\n")
+  }
+
+  // `emitMode = false` renders no `ui.mode`, so the frontend draws a
+  // single-select picker and submits one string.
+  ["multiSelect without a rendered mode keeps str"] {
+    inputPy(selectorApp(true, false)).contains("    conns: str = \"\"\n")
+  }
+
+  ["connection-ref example types both ConnectionSelector fields"] {
+    inputPy(connectionRefApp).contains("    source_connection: str = \"\"\n")
+    inputPy(connectionRefApp).contains("    source_connections: Annotated[list[str], MaxItems(1000)] = Field(\n")
+  }
+}

@@ -762,7 +762,7 @@ Only `_e2e_credential.py` carries both classes; the credential configmap (`atlan
 
 > **ConditionalInput value space:** when an `extraction-method` (or any radio `ConditionalInput`) exposes extra options via a condition's `overrideEnum`, the generated `_e2e_substitutions.py` types that field as the **union** of `baseEnum` and every `overrideEnum` (e.g. `Literal["direct", "agent"]`), so an agent-mode e2e run can submit `"agent"`.
 
-> **DateInput and FileUploader:** `_e2e_substitutions.py` types a `DateInput` as `int` (default `0`) and a `FileUploader` as `dict[str, Any] | None` (default `None`), matching the `int` and `FileReference | None` fields `_input.py` declares for them. The harness substitutes the dumped default into the DAG arg, so a `str` default of `""` would fail the app's own input validation on a default e2e submission.
+> **DateInput and FileUploader:** `_e2e_substitutions.py` types a `DateInput` as `int` (default `0`, or its `default` when set) and a `FileUploader` as `dict[str, Any] | None` (default `None`), matching the `int` and `FileReference | None` fields `_input.py` declares for them. The harness substitutes the dumped default into the DAG arg, so a `str` default of `""` would fail the app's own input validation on a default e2e submission.
 
 > **multiSelect DropDown — `defaultSelection`, never a stringified `default`:** a `DropDown` with `multiSelect = true` submits a *list* of keys, so `_e2e_substitutions.py` types it `list[str]` (never `Literal[...]`, which describes a single choice).
 >
@@ -2085,11 +2085,31 @@ them.
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `ConnectionCreator` | `connection` | `Connection \| None` | `placeholderText` |
-| `ConnectionSelector` | `connectionSelector` | `str` | `multiSelect`, `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
+| `ConnectionSelector` | `connectionSelector` | `str`, or `Annotated[list[str], MaxItems(1000)]` with `multiSelect` | `multiSelect`, `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
 | `ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` or `list[ConnectionRef]` | Emits `ui.shouldIncludeConnectionInfo = true`. Use when the workflow needs both `attributes.qualifiedName` and `attributes.defaultCredentialGuid` from the selected connection. Supports `multiSelect`, `connectorFilter`, `connectorFilters`, `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `displayOnlyMultiConnections`, `emitMode`, `emitStart` |
 | `ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` | Pick connections from a tree grouped by connector. `connectorNames`, `restrictToSingleConnector`, `placeholderText`. Settings below. |
 | `CredentialInput` | `credential` | `str` | `credType` (required), `placeholderText`, `authTypeVsLabel`, `hiddenFields`, `additionalDisplayFields` — triggers credential form fetch |
 | `APITokenSelector` | `apiTokenSelect` | `str` | Select existing API token. `placeholderText` |
+
+**Multi-select `ConnectionSelector`.** With `multiSelect = true` the widget
+renders `ui.mode = "multiple"` and submits a list of connection qualified
+names. The `_input.py` field is `Annotated[list[str], MaxItems(1000)]` with
+`default_factory=list`, the same type a multi-select `DropDown` gets.
+Single-select keeps `str = ""`, and so does `multiSelect = true` with
+`emitMode = false`, which renders no `ui.mode` and so a single-select picker.
+The workflow config, the manifest arg (`"{{key}}"`) and the e2e substitutions
+are unchanged.
+
+Earlier versions typed a multi-select field `str`, which the SDK's strict
+input validation rejected for every list value. Migration for an app that
+works around that: if it subclasses the generated `AppInputContract` and
+coerces the field back to a string (a `field_validator` that joins the list,
+a `model_validator` that JSON-dumps it), drop the coercion and read a list, or
+redeclare the field in the subclass with the type the app wants. Left as is,
+the coercion's string fails the inherited `list[str]` with "Input should be a
+valid list". An app that already redeclares the field, or never imports the
+generated class, is unaffected at runtime; the input-contract schema the SDK
+serves from the generated class changes from `string` to `array` either way.
 
 `ConnectionRefInput` uses the same frontend widget as `ConnectionSelector`, but
 sets `ui.shouldIncludeConnectionInfo = true`. The submitted form value is the
@@ -2221,7 +2241,7 @@ form looks the same:
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `SqlTree` | `sqltree` | `dict[str, Any]` | `sqlQuery`, `cred`, `excludePatterns`, `databaseExcludePatterns`, `desc`, `multiSelect` (emits `ui.multiple`), `dependsOn` (scope to sibling field), `databasesUnselectable` (lock DB-level selection), `additionalPropertiesToIncludeInCredentialBody`, `validationRules`, `includeDefault`, `placeholderText` |
-| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true` | Legacy API tree. Emits `{}` as the config default; generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)) |
+| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true` | Legacy API tree. Emits the string `"{}"` as the config default (see [SageV2.cred and the APITree default](#sagev2cred-and-the-apitree-default)); generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)), `listOrMap` (see [List-or-map selections](#list-or-map-selections-listormap)) |
 | `ApiTreeSelect` | `apiTreeSelect` | `dict[str, Any]` | Workflows-v2 API tree selector used by Power BI-style metadata pickers. Emits `{}` as the config default; generated input also accepts JSON object strings. `credentialType`, `cred`, `metadataTemplate`, `metadataTransformer`, `strict`, `multiSelect`, `desc`, `placeholderText` |
 | `DsnTreeMap` | `dsnTreeMap` | `dict[str, Any]` | Maps DSN names to connection qualified names. `mapConfig` carries heading/content/input/connection labels. `placeholderText` applies to the input on every DSN row. |
 | `GlossarySelector` | `GlossarySelector` | `str` | Glossary picker. `selectorMode = "multiple"`, `showGlossaryIcon`, `showGlossaryCount`, `placeholderText` |
@@ -2231,7 +2251,7 @@ form looks the same:
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `NestedInput` | `nested` | `dict[str, Any]` | `inputs` — sub-element map |
-| `Sage` / `SageV2` | `sage` / `sageV2` | `str` | `checks` — preflight definitions. `connectorConfig` + `selectedCredentialGuid` route per-dialect checks to a selected connection's configmap. `SageV2` only: `warmup` (default `false`), see [SageV2 warmup](#sagev2-warmup). |
+| `Sage` / `SageV2` | `sage` / `sageV2` | `str` | `checks` — preflight definitions. `connectorConfig` + `selectedCredentialGuid` route per-dialect checks to a selected connection's configmap. `SageV2` only: `warmup` (default `false`), see [SageV2 warmup](#sagev2-warmup); `cred`, see [SageV2.cred and the APITree default](#sagev2cred-and-the-apitree-default). |
 | `FileUploader` | `fileUpload` | `FileReference \| None` | `fileTypes`, optional `removeBeforeUpload` |
 | `AgentSelector` | `agent` | `dict[str, Any]` | `agentConfigEntries` — use `Listing<Any>` with `Mapping` for nested objects needing `"default"` keys |
 | `InfoBanner` | `infoBanner` | omitted by default | Static markdown banner with `bannerType`, `content`, optional `iconName`, `hideBannerIcon`, and `linkConfig`. Defaults to `includeInManifest=false` and `includeInInput=false`. Use `widgetName = "InfoBanner"` for credential banners that need that casing. |
@@ -2273,6 +2293,54 @@ itself. When the two disagree:
   grants on those checks are not caught at setup. The gate still runs them on
   a real run.
 
+##### `SageV2.cred` and the `APITree` default
+
+**`SageV2.cred: String?`** (default unset, no key) renders `ui.credential`,
+after every other `ui` key: the form property Heracles reads the credential
+GUID from, in the live form. That makes the checks work during first-time
+setup. `selectedCredentialGuid` (`ui.selectedConnectionCredentialGuidProperty`)
+resolves only from a saved connection. The name matches `APITree.cred`, which
+renders the same `ui.credential` key. The toolkit does not check that the
+named property exists in the form. Only `ui` changes.
+
+```pkl
+["include-filter"] = new APITree {
+  title = "Include Metadata"
+  cred = "api-credential-guid"
+  credentialType = "atlan-connectors-example"
+}
+["preflight-check-api"] = new SageV2 {
+  title = ""
+  checks { new Dynamic { id = 1; name = "accountCheck" } }
+  cred = "api-credential-guid"
+}
+```
+
+**The `APITree` / `ApiTreeSelect` default** is the string `"{}"`, for every
+tree. It is fixed; there is no knob.
+
+- **Why:** the frontend seeds an empty form value from the property's
+  `default`, and for every type but boolean and number it calls
+  `default.toString()`. The object default `{}` therefore became the string
+  `"[object Object]"`, which the tree widget cannot parse; the config-tab save
+  path keeps it, so a workflow saved with an untouched tree could store
+  `"[object Object]"` as its filter. `"{}"` parses cleanly and matches the
+  widget's own prop default. `DsnTreeMap` already renders `"{}"`.
+- **What changes:** one line in the workflow config of every app with an
+  `APITree` or `ApiTreeSelect`: `"default": {}` becomes `"default": "{}"`. This
+  is a fleet-wide output change, picked up on each app's next regeneration.
+- **What does not change:** `_input.py` (the field still defaults to an empty
+  dict, or `TreeSelection`, and its JSON-string coercion accepts `"{}"`), the
+  manifest, the credential config, the e2e codegen, and a `ConditionalInput`
+  with `baseWidgetType = "apitree"`, whose `default` is whatever it sets.
+  Stored workflows keep their saved values: the frontend applies `default`
+  only to an empty field.
+- **Caveat:** an app that already wrote `default = "{}"` through a
+  post-generation step can drop that step; assigning `default` on an `APITree`
+  is refused at `pkl eval`.
+
+See [`examples/legacy-widget-keys/`](../examples/legacy-widget-keys/).
+
 The flag lives in the contract, not in the handler service, because the
 served form must match the committed contract. The v1 `Sage` widget does not
 take the flag: the warmup flow is built on the `sageV2` component only.
@@ -2295,10 +2363,52 @@ the frontend renderer shape.
 
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
-| `DateInput` | `date` | `int` | Epoch seconds. `past`, `future`, `defaultDay` |
+| `DateInput` | `date` | `int` | Epoch seconds. `past`, `future`, `defaultDay`, `default` (see below) |
 | `KeygenInput` | `keygen` | `str` | Generates unique key. `placeholderText` |
 | `Schedule` | `schedule` | `str` | Cron schedule picker |
 | `CloudProvider` | `CloudProvider` | `str` | AWS/GCP/Azure |
+
+##### DateInput top-level default
+
+`DateInput` has two defaults:
+
+- `defaultDay` (default `0`) renders `ui.default`, the day the picker opens on.
+- `default` (optional `Int`, unset by default) renders the property's top-level
+  `default`, next to `ui`.
+
+Leave `default` unset unless you are reproducing a legacy workflow configmap
+that carries a top-level default on each date property:
+
+```pkl
+["create-date-after-filter"] = new DateInput {
+  title = "Object create date (after)"
+  past = -11000
+  future = 1000
+  defaultDay = -11000
+  default = 0
+}
+```
+
+renders
+
+```json
+"create-date-after-filter": {
+  "type": "number",
+  "required": false,
+  "ui": { "widget": "date", "...": "...", "default": -11000 },
+  "default": 0
+}
+```
+
+What changes when it is set:
+
+- The workflow config gains `"default": <n>` at the property root, after `ui`.
+- The generated `_input.py` field becomes `int = <n>`, and the
+  `_e2e_substitutions.py` field `Field(default=<n>, ...)`. Unset, both stay `0`.
+
+What does not change: `ui.default`, the manifest, and every other key of the
+property. Unset, the property renders exactly as before the property existed.
+See [`examples/date-default/`](../examples/date-default/).
 
 ---
 
@@ -4148,6 +4258,83 @@ from application_sdk.contracts.types import TreeSelection
   Its filters are `TreeSelection | str` and keep every level of the tree. A JSON-object string, the form the Automation Engine sends, is decoded into the tree, so `'{"cat": {"ns": {"t": {}}}}'` arrives as a dict. `None`, regex strings and legacy quoted-CSV strings are handled as in `ExtractionInput`. The SQL-injection check still applies, including its nesting-depth limit (trees deeper than 5 levels are refused). A `FilterMap`-shaped value (`{"db": ["schema"]}`, its JSON string, or a list) is refused: its values are regex patterns, not selected nodes. In this mode every filter widget must be a tree widget that sets `treeSelection`, or a `TextInput` (a regex fills the `str` arm); any other filter widget fails evaluation. The class is for apps that read the filters themselves: `SqlMetadataExtractor` and `SqlApp` refuse it with `SqlTreeFilterInputUnsupportedError`, because their task inputs keep two levels. Setting the flag on these widgets was ignored before, so a contract that already sets it changes base class on upgrade. See [`examples/tree-filters/`](../examples/tree-filters/).
 - **Minimum versions for the filter case:** the first contract-toolkit release after 0.33.0 (on 0.33.0 and earlier the flag is ignored on these two widgets, with no error), and the first SDK release that includes `TreeSelectionExtractionInput` (3.47.0 and earlier do not; on those the generated `_input.py` fails at import with `ImportError`). Raise the SDK floor to that release in the same change that sets the flag.
 
+
+---
+
+## List-or-map selections (`listOrMap`)
+
+`listOrMap: Boolean = false` on `APITree`, and on a `ConditionalInput` with
+`baseWidgetType = "apitree"`. `ListOrMapField` is the same type for
+`App.inputs`.
+
+**Why.** Some filters take their value in two shapes. In direct mode the tree
+picker posts a map keyed by ID (`{"id-1": {}}`). In agent mode the user types
+either a JSON list of IDs (`["id-1"]`) or a JSON object (`{"id-1": []}`).
+`dict[str, Any]` fits all of them but is refused by the SDK's payload-safety
+check (`PayloadSafetyError [AAF-CTR-002]`). `TreeSelection` refuses the list
+and the list-valued map. The only way out was an `allow_unbounded_fields=True`
+opt-out spliced in after generation, or a hand-maintained `_input.py`.
+`listOrMap = true` types the field so that every one of those shapes
+validates, with no opt-out:
+
+```python
+from application_sdk.contracts.types import MaxItems, TreeSelection
+...
+    include_workspaces: (
+        Annotated[list[str], MaxItems(1000)]
+        | Annotated[
+            dict[str, Annotated[list[str], MaxItems(1000)] | TreeSelection],
+            MaxItems(1000),
+        ]
+    ) = Field(default_factory=dict)
+```
+
+Every level is bounded and every leaf is a string or an empty map, so the
+payload-safety check accepts it. There is deliberately no knob that turns the
+check off.
+
+**What changes.** Only `_input.py`:
+
+- the field type above, plus the `TreeSelection` import;
+- the field gets its own `mode="before"` validator, `_coerce_list_or_map`,
+  instead of the shared `_coerce_json_object_strings`:
+  - `None` and a blank string become `{}` (no restriction);
+  - a string holding a JSON list or object is decoded;
+  - any other string, either not JSON (`"ws-1"`, an unrendered
+    `"{{include-workspaces}}"`) or JSON of another shape (`"5"`, `"true"`), is
+    passed through unchanged. It then fails validation instead of widening the
+    selection, and an app subclass's own `mode="before"` validator still sees
+    what the form posted.
+
+**What does not change.**
+
+- The value: `{"id": {}}`, `{"id": {"child": {}}}`, `{"id": []}`,
+  `{"id": ["x"]}` and `["id"]` all reach the app exactly as posted.
+- A list is never turned into a map. What a list means (IDs, regex patterns) is
+  the app's decision. The SDK's `ExtractionInput` reads a list as
+  `{".*": list}`, while an ID filter reads it as IDs.
+- The workflow config, credential config, manifest and widget UI are
+  byte-identical to the `listOrMap = false` output.
+
+**Caveats.**
+
+- Default `false` keeps `dict[str, Any]`, so existing apps are unaffected until
+  they opt in.
+- A map value that is neither a list of strings nor a tree (`{"id": 5}`,
+  `{"id": [1]}`) is a validation error.
+- Minimum SDK: the first release after 3.43.0, as for `treeSelection`, because
+  the module imports `TreeSelection`.
+- Refused at evaluation:
+  - on a `ConditionalInput` whose `baseWidgetType` is not `"apitree"`;
+  - together with `treeSelection` or `stringMap`;
+  - on a field the SDK base class already declares, such as `include-filter` /
+    `exclude-filter` on an extraction app. The toolkit does not emit that
+    field, so the flag would do nothing. Use `treeSelection` there.
+- `App.inputs` can declare `new ListOrMapField {}` for a system app's caller
+  arg. It renders the same type with no coercion validator, because callers
+  pass real JSON.
+
+See [`examples/list-or-map/`](../examples/list-or-map/).
 
 ---
 
