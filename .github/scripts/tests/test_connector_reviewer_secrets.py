@@ -817,7 +817,7 @@ _DIFF_RENDERERS = {
     "holistic.py": {"build_input"},
     "review.py": {"round_diff"},
     "skeptic.py": {"build_input"},
-    "tools.py": {"read_diff"},
+    "tooling.py": {"read_diff"},
 }
 
 

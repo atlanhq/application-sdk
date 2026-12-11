@@ -416,7 +416,7 @@ _DIFF_RENDERERS = {
     },  # token estimates, no prompt
     "holistic.py": {"build_input"},
     "review.py": {"round_diff"},
-    "tools.py": {"read_diff"},
+    "tooling.py": {"read_diff"},
 }
 
 
