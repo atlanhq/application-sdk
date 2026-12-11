@@ -1123,7 +1123,8 @@ The SDK then does the rest:
 
 A run that skips nothing has no artifact, no skip metrics and keeps its status, so the artifact's
 presence alone says there is something to review. `reason` must be a `SkipReason`; put specifics in
-`detail`, which reaches the file only. The file and the per-record warnings are capped at
+`detail`, which reaches the file only, cut to 2 KB of UTF-8 with a `…[truncated N bytes]` marker
+when longer. The file and the per-record warnings are capped at
 `MAX_SKIPPED_RECORDS` (10,000); the counts never are, and `skipped-records-truncated` /
 `skipped-records-unpersisted` account for every skip not in the file. Storage failures fail open.
 
@@ -1210,7 +1211,9 @@ Three rules make the pattern work:
 
 `reason` is a closed `FetchFailureReason`: `SOURCE_UNAVAILABLE`, `NOT_FOUND`, `FORBIDDEN`,
 `RATE_LIMITED`. Put specifics in `detail`, and give `endpoint` as a template (`/reports/{id}`), not
-a URL with ids or query strings; both reach the file only.
+a URL with ids or query strings; both reach the file only. `detail` is cut to 2 KB of UTF-8 with
+a `…[truncated N bytes]` marker, so `detail=str(exc)` is safe even when the error carries a whole
+response body.
 
 `record_fetch_failure` is a plain function, not a coroutine. It is safe from the event loop, from
 `gather`/`TaskGroup` child tasks, and from a sync function run through `run_in_thread`, which
