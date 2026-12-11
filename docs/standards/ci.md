@@ -1225,7 +1225,11 @@ anything destined for an artifact has to be scrubbed at the source that produces
 it, or kept out of that file in the first place.
 
 `export_extra_env.py` and `test_export_extra_env.py` are the worked example,
-including a static check that every call site masks before it writes.
+including a static check that every call site masks before it writes. A
+payload that arrives whole, as a secret or an input, goes through the
+`export-extra-env` composite (`with: json: ...`) rather than a new copy of the
+two lines; only a step that builds its payload in its own shell (the dataforge
+fetch) calls the script itself.
 
 ## Never pass a credential as a Docker `build-arg`
 
@@ -1323,6 +1327,10 @@ Instead:
    `ORG_PAT_GITHUB`, and do not inline these steps again: thirteen inline
    copies drifted until six had lost their guard (FND-4901).
    `.github/scripts/tests/_scoped_mint.py` pins the action and every call.
+   The unit and integration tiers, and the `api-member` job, reach it through
+   `prepare-app-job` (`mint-token: ${{ inputs.private-git-deps }}`), whose
+   `token` output is the minted token; see [`tests-reusable.yaml` calls its
+   tiers](#tests-reusableyaml-calls-its-tiers-fnd-4676).
 2. The action fails, naming `FLEET_APP_ID` and `FLEET_APP_PRIVATE_KEY`, when
    the app names a private repository and the token did not mint. Pass
    `require: "false"` only where an empty token already fails visibly further
@@ -2142,7 +2150,7 @@ The same list has three input names and a file, and all of them go through it:
 
 | Where it is declared | Installed by |
 | --- | --- |
-| `apt-packages` (`tests-reusable.yaml`, one job in each tier; `conformance-reusable.yaml`) | `--env APT_PACKAGES` |
+| `apt-packages` (`tests-reusable.yaml`, through `prepare-app-job` in each tier; `conformance-reusable.yaml`) | `--env APT_PACKAGES` |
 | `apt_packages` (`build-and-publish-app.yaml`, `certify` and `certify-unit`) | `--env APT_PACKAGES` |
 | `system_deps` (`checks-reusable.yaml`) | `--env SYSTEM_DEPS` |
 | `.github/ci-system-deps.txt` (bootstrap `--system-deps`) | `conformance-reusable.yaml`, `--file`, before the D series |
@@ -2157,8 +2165,10 @@ declare the same list three ways and get a different answer from each.
 
 **How the script reaches the step:** from this workflow's own commit, like any
 other driver (see [Reusing scripts from a reusable
-workflow](#reusing-scripts-from-a-reusable-workflow)). `tests-reusable.yaml`'s
-tiers and `checks-reusable.yaml` sparse-check it out into `.sdk-apt` and remove it
+workflow](#reusing-scripts-from-a-reusable-workflow)), or from the action's own
+checkout in a composite. `tests-reusable.yaml`'s tiers run it in the
+`prepare-app-job` composite, from `github.action_path`;
+`checks-reusable.yaml` sparse-checks it out into `.sdk-apt` and removes it
 after the install; `build-and-publish-app.yaml` reads it from its existing
 `sdk/` checkout; `conformance-reusable.yaml` fetches it with the lock-check
 scripts and copies it to `$RUNNER_TEMP`.
@@ -2323,8 +2333,21 @@ Two consequences to know:
   `tests-reusable.yaml` branch still runs `main`'s tiers, because `uses:` cannot
   take an expression. To pilot a change to a tier, also point that tier's
   `uses:` line in `tests-reusable.yaml` at the branch, on the pilot branch only.
-  `test_self_reference_pinning.py` fails that branch, which is what keeps it
-  from merging.
+  A change to a composite a tier calls (`prepare-app-job`, `export-extra-env`,
+  the test actions) needs the same edit on that tier's `uses:` line for the
+  composite. `test_self_reference_pinning.py` fails that branch, which is what
+  keeps it from merging.
+* **Job prep is one composite (FND-6176).** Each tier job opens with
+  `prepare-app-job`: apt-packages, the app checkout
+  (`persist-credentials: false`), the scoped private-dependency mint and
+  java-version, in that order. A whole-payload env export goes through
+  `export-extra-env`, and the connector test actions' SDK repin is
+  `setup-deps`' `application-sdk-ref` input. Change the composite, not a tier:
+  `test_prepare_app_job_wiring.py` fails on 10 or more identical step lines
+  between the tiers, or between the two connector test actions. Two
+  differences are deliberate and pinned there: e2e passes no `java-version`
+  (the app runs in its image, whose Dockerfile owns its JDK), and no
+  `mint-token`, because its own mint runs on every leg for the image build.
 
 ## `concurrency:` is not a lock, and not a queue
 
