@@ -1,0 +1,56 @@
+/// Example demonstrating `pipeline.extract.wireOnlyInputs`: extract args with no
+/// setup-form property.
+///
+/// The form draws one include filter. A legacy-workflow migration also writes
+/// strategy-specific copies of it into the stored config, which the form never
+/// shows. Each wire-only input renders a `{{key}}` extract arg, so Heracles
+/// substitutes the stored value, and a bounded `_input.py` field. A wire-only
+/// arg renders the extract arg alone, for a value the app types itself.
+amends "../../src/App.pkl"
+
+import "../../src/Connectors.pkl"
+
+name = "wire-only-inputs"
+displayName = "Wire-only Inputs Example"
+icon = "https://assets.atlan.com/assets/lineage-colored-24.svg"
+connector = Connectors.POSTGRES
+hasCredentialConfig = false
+
+pipeline {
+  extract {
+    wireOnlyInputs {
+      // A schema filter map: catalog -> schemas. Bounded at both levels, and a
+      // JSON-object string or an explicit null is accepted.
+      ["include-filter-legacy"] = new MapField {
+        values = new ListField { items = new StringField {} }
+        coerceJsonString = true
+        nullable = true
+        doc = "Wire-only: written by a legacy-workflow migration; the form never draws it."
+      }
+      ["temp-table-regex-legacy"] = new StringField {
+        default = ""
+        doc = "Wire-only: written by a legacy-workflow migration."
+      }
+    }
+    // A legacy filter tree no bounded field type describes (its leaves can be a
+    // list, "*" or a nested object): only the extract arg is rendered, and the
+    // app's own input subclass declares the field.
+    wireOnlyArgs { "exclude-filter-legacy" }
+  }
+}
+
+uiConfig = new UIConfig {
+  tasks {
+    ["Metadata"] {
+      inputs {
+        ["include-filter"] = new TextInput {
+          title = "Include filter"
+          defaultValue = "{}"
+        }
+        ["enable-lineage"] = new BooleanInput {
+          title = "Enable lineage"
+        }
+      }
+    }
+  }
+}

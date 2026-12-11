@@ -78,6 +78,9 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
   fallback, `e2eOverrides.requiredDagNodes`, and `()` plus a comment when nothing is declared.
 - `connection-ref`: `ConnectionRefInput` widget, `pipeline.publish = null`.
 - `connection-tree`: `ConnectionTreeSelector` widget, with and without its optional settings.
+- `wire-only-inputs`: `pipeline.extract.wireOnlyInputs` — extract args with no form
+  property, each a `{{key}}` arg plus a bounded `_input.py` field; `wireOnlyArgs`
+  renders the arg alone.
 - `publish-controls`: publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - `fanin`: multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - `ae-activities`: `FetchEntitiesNode`, `MergeNode` and generic `ActivityNode` in

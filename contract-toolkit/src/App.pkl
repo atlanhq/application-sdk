@@ -679,6 +679,52 @@ local _inputsCheck: Any =
       throw("App.pkl: ObjectField className(s) \(clashPyNames.toList().sort()) would shadow a class `_input.py` declares or imports. Rename the object(s).")
     else null
 
+/// (Derived) `_input.py` fields for `pipeline.extract.wireOnlyInputs`, in order.
+local wireOnlyInputFields: List<Pair<String, InputsPkg.InputField>> =
+  if (pipeline.extract == null) List()
+  else pipeline.extract!!.wireOnlyInputs.toMap().entries.map((e) -> Pair(toPyFieldName(e.first), e.second))
+
+// A wire-only input is an extract arg plus an `_input.py` field with no form
+// property. Each refusal guards a silent failure: a duplicate manifest key or
+// class member, an arg the node already owns, or an unbounded type that only an
+// `allow_unbounded_fields` opt-out would let import. Forced from `output`.
+local _wireOnlyInputsCheck: Any =
+  let (wire = if (pipeline.extract == null) Map() else pipeline.extract!!.wireOnlyInputs.toMap())
+  let (argsOnly = if (pipeline.extract == null) List() else pipeline.extract!!.wireOnlyArgs.toList())
+  if (wire.isEmpty && argsOnly.isEmpty) null
+  else
+    let (typedKeys = wire.keys.toList())
+    let (keys = typedKeys + argsOnly)
+    let (dupes = keys.filter((k) -> keys.filter((j) -> toPyName(j) == toPyName(k)).length > 1).distinct)
+    let (uiKeys = (uiConfig?.properties ?? Map()).keys)
+    let (uiPy = uiKeys.map((k) -> toPyFieldName(k)))
+    let (reservedArgs = Set("app_name", "credential", "agent_json", "extraction_method")
+      + (if (events.toList().any((e) -> e.triggerConfig.streaming.enabled)) streamingReservedArgNames else Set()))
+    let (reservedFields = inputBaseProvidedFields
+      + (if (credentialFieldName != null) Set(credentialFieldName!!) else Set())
+      + (if (pipeline.publish != null && pipeline.publish!!.includeInputFields)
+          Set("output_dir", "checkpoint_dir", "load_to_atlan", "publish_dry_run") else Set()))
+    let (clashUi = keys.filter((k) -> uiKeys.contains(k) || uiPy.contains(toPyFieldName(k))))
+    let (clashArgs = keys.filter((k) -> reservedArgs.contains(toPyName(k))))
+    let (clashFields = typedKeys.filter((k) -> reservedFields.contains(toPyFieldName(k))))
+    let (opaque = typedKeys.filter((k) -> wire[k].opaque))
+    let (objects = typedKeys.filter((k) -> !wire[k].opaque && !wire[k].nestedClasses.isEmpty))
+    if (uiConfig == null)
+      throw("pipeline.extract.wireOnlyInputs / wireOnlyArgs \(keys.join(", ")) need a uiConfig: the extract args are rendered into manifest.json, which a contract without a uiConfig does not emit.")
+    else if (!dupes.isEmpty)
+      throw("pipeline.extract.wireOnlyInputs / wireOnlyArgs declare \(dupes.join(", ")) more than once (keys are compared as snake_case arg names). Declare each wire-only key once.")
+    else if (!clashUi.isEmpty)
+      throw("pipeline.extract.wireOnlyInputs / wireOnlyArgs key(s) \(clashUi.join(", ")) are also setup-form inputs, which already render the extract arg and the `_input.py` field. Declare each input in one place.")
+    else if (!clashArgs.isEmpty)
+      throw("pipeline.extract.wireOnlyInputs / wireOnlyArgs key(s) \(clashArgs.join(", ")) would render an extract arg the node already owns (app_name, credential, agent_json, extraction_method, or a streaming batch key). Rename them.")
+    else if (!clashFields.isEmpty)
+      throw("pipeline.extract.wireOnlyInputs key(s) \(clashFields.join(", ")) are already declared by the generated input class (base \(inputBaseClass), credential or publish fields). Rename them.")
+    else if (!opaque.isEmpty)
+      throw("pipeline.extract.wireOnlyInputs key(s) \(opaque.join(", ")) are or contain a JsonObjectField, an unbounded dict[str, Any] that fails the SDK's payload-safety check. Declare the shape instead, for example `new MapField { values = new ListField { items = new StringField {} } }`.")
+    else if (!objects.isEmpty)
+      throw("pipeline.extract.wireOnlyInputs key(s) \(objects.join(", ")) are or contain an ObjectField, which wireOnlyInputs do not support. Use a MapField or ListField of a known value type.")
+    else null
+
 // ── MANIFEST CONFIG ───────────────────────────────────────────────────────────
 
 /// Additional DAG nodes beyond the pipeline.
@@ -2383,6 +2429,47 @@ class ExtractStep {
   errorHandling: ErrorHandlingConfig? = new ErrorHandlingConfig {
     startToCloseTimeoutSeconds = 86400
   }
+
+  /// Extract args that have no setup-form property, keyed by kebab-case form
+  /// key, each with its typed `_input.py` field.
+  ///
+  /// Use it for a value that reaches the workflow but that the setup form never
+  /// draws, for example a filter that only a legacy-workflow migration writes into
+  /// the stored config. Heracles substitutes `{{key}}` from that stored config, the
+  /// same as for a form field, and leaves it empty when the key is absent.
+  ///
+  /// Default: empty, which changes nothing. Each entry adds:
+  ///
+  /// - `"<key_snake>": "{{<key>}}"` to the extract node's `args`, after the form
+  ///   args;
+  /// - a `<key_snake>` field to `_input.py`, after the form fields, rendered from
+  ///   the typed `InputField` (`StringField`, `MapField`, `ListField`, ...) like an
+  ///   `inputs` field. Set `coerceJsonString = true` on a map field to accept a
+  ///   JSON-object string, and `nullable = true` to accept an explicit `null`.
+  ///
+  /// The workflow config, every other node and the e2e files do not change. The
+  /// field must be bounded: a `JsonObjectField` (an opaque `dict[str, Any]`) is
+  /// refused, and there is no opt-out. Also refused: a key that is a setup-form
+  /// input, a name the input class already declares (base-class, credential,
+  /// publish or streaming fields), an arg name the extract node reserves
+  /// (`app_name`, `credential`, `agent_json`, `extraction_method`), and an
+  /// `ObjectField`.
+  wireOnlyInputs: Mapping<KebabCase, InputsPkg.InputField> = new Mapping {}
+
+  /// Extract args that have no setup-form property and no generated `_input.py`
+  /// field, as kebab-case form keys.
+  ///
+  /// Use it instead of `wireOnlyInputs` when no bounded `InputField` describes the
+  /// value, for example a legacy filter tree whose leaves can be a list, `"*"` or
+  /// a nested object. Each key renders `"<key_snake>": "{{<key>}}"` in the extract
+  /// node's `args`, after the form args and any `wireOnlyInputs`. Nothing else
+  /// changes: the generated input class does not declare the field, so the app's
+  /// own input subclass must, or a class with `extra="forbid"` rejects the key and
+  /// one without drops it.
+  ///
+  /// Default: empty. Refused: a key that is a setup-form input, a key also in
+  /// `wireOnlyInputs` or listed twice, and an arg name the extract node reserves.
+  wireOnlyArgs: Listing<KebabCase> = new Listing {}
 }
 
 /// Query Intelligence step — opt-in. Extends `QueryIntelligenceNode` with no
@@ -4042,6 +4129,13 @@ local function generateExtractNode(): Mapping<String, Any> =
             [toPyName(paramKey)] = "{{" + paramKey + "}}"
           }
         }
+        // Args with no form property; collisions are refused by _wireOnlyInputsCheck.
+        for (wireKey, _ in step.wireOnlyInputs) {
+          [toPyName(wireKey)] = "{{" + wireKey + "}}"
+        }
+        for (wireKey in step.wireOnlyArgs) {
+          [toPyName(wireKey)] = "{{" + wireKey + "}}"
+        }
       }
     }
     when (step.errorHandling != null) {
@@ -4225,7 +4319,7 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
         Pair(toPyFieldName(k), widgetInputField(u))
       }
     }
-  }).toList() + inputs.toMap().entries.toList()
+  }).toList() + wireOnlyInputFields + inputs.toMap().entries.toList()
   local fieldLines: String =
     classFields.fold("", (acc: String, e: Pair<String, InputsPkg.InputField>) -> acc + InputsPkg.renderField(e.first, e.second, "    "))
   local objectStringCoercionFields: List<String> =
@@ -6109,6 +6203,7 @@ output =
   let (_bundleInputNameCheck = _bundleInputClassNameCheck)
   let (_treeSelectionCheck = _treeSelectionWidgetCheck)
   let (_stringMapCheck = _stringMapWidgetCheck)
+  let (_wireOnlyCheck = _wireOnlyInputsCheck)
   let (_treeFilterCheck = _treeFilterModeCheck)
   let (_e2eCredOutput = generateE2ECredentialPy())
   let (_e2eSubsOutput = generateE2ESubstitutionsPy())

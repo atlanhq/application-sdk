@@ -1,0 +1,126 @@
+// Tests for `pipeline.extract.wireOnlyInputs`: extract args with no setup-form
+// property, each with a typed, bounded `_input.py` field.
+
+amends "pkl:test"
+
+import "pkl:json"
+import "../examples/wire-only-inputs/app.pkl" as example
+import "../examples/minimal/app.pkl" as minimal
+import "../src/App.pkl" as App
+
+local parser = new json.Parser { useMapping = true }
+local args = parser.parse(example.output.files["app/generated/manifest.json"].text)["dag"]["extract"]["inputs"]["args"]
+local inputPy: String = example.output.files["app/generated/_input.py"].text
+
+local function err(m: Module): String =
+  module.catch(() -> m.output.files.toMap().mapValues((_, f) -> f.text))
+
+local function render(m: Module) = m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local filterMap = new App.MapField { values = new App.ListField { items = new App.StringField {} } }
+
+local function withWire(wire: Mapping<String, App.InputField>, hasUi: Boolean) = (App) {
+  name = "wire-check"
+  icon = "https://example.com/icon.svg"
+  hasCredentialConfig = false
+  pipeline { extract { wireOnlyInputs = wire } }
+  uiConfig = if (hasUi) new App.UIConfig {
+    tasks {
+      ["Metadata"] {
+        inputs {
+          ["include-filter"] = new App.TextInput { title = "Include"; defaultValue = "{}" }
+          ["mode"] = new App.TextInput { title = "Mode"; defaultValue = "" }
+        }
+      }
+    }
+  } else null
+}
+
+facts {
+  ["each wire-only input renders a {{key}} extract arg after the form args"] {
+    args.keys.toList().takeLast(5) == List("include_filter", "enable_lineage", "include_filter_legacy", "temp_table_regex_legacy", "exclude_filter_legacy")
+    args["include_filter_legacy"] == "{{include-filter-legacy}}"
+    args["temp_table_regex_legacy"] == "{{temp-table-regex-legacy}}"
+  }
+
+  ["a wire-only arg renders the extract arg and no _input.py field"] {
+    args["exclude_filter_legacy"] == "{{exclude-filter-legacy}}"
+    !inputPy.contains("exclude_filter_legacy")
+  }
+
+  ["a key in both wireOnlyInputs and wireOnlyArgs, or listed twice, is refused"] {
+    err((withWire(new Mapping { ["include-filter-rest"] = filterMap }, true)) {
+      pipeline { extract { wireOnlyArgs { "include-filter-rest" } } }
+    }).contains("pipeline.extract.wireOnlyInputs / wireOnlyArgs declare include-filter-rest more than once")
+    err((withWire(new Mapping {}, true)) {
+      pipeline { extract { wireOnlyArgs { "a-b"; "a-b" } } }
+    }).contains("declare a-b more than once")
+  }
+
+  ["a wire-only arg that is a setup-form input is refused"] {
+    err((withWire(new Mapping {}, true)) { pipeline { extract { wireOnlyArgs { "mode" } } } }).contains(
+      "pipeline.extract.wireOnlyInputs / wireOnlyArgs key(s) mode are also setup-form inputs"
+    )
+  }
+
+  ["each wire-only input renders a bounded _input.py field after the form fields"] {
+    inputPy.contains("    enable_lineage: bool = False\n    include_filter_legacy: (\n        Annotated[dict[str, Annotated[list[str], MaxItems(1000)]], MaxItems(1000)]\n        | None\n    ) = None\n")
+    inputPy.contains("    temp_table_regex_legacy: str = \"\"\n")
+    inputPy.contains("@field_validator(\"include_filter_legacy\", mode=\"before\")")
+    !inputPy.contains("allow_unbounded_fields")
+  }
+
+  ["a wire-only input changes neither the workflow config nor the e2e substitutions"] {
+    let (form = example.output.files["app/generated/wire-only-inputs.json"].text)
+      !form.contains("legacy")
+    !example.output.files["app/generated/_e2e_substitutions.py"].text.contains("legacy")
+  }
+
+  ["the default (no wire-only inputs) leaves the minimal example's args unchanged"] {
+    !minimal.output.files["app/generated/manifest.json"].text.contains("legacy")
+  }
+
+  ["distinct, bounded wire-only inputs generate"] {
+    render(withWire(new Mapping { ["include-filter-rest"] = filterMap }, true)).containsKey("app/generated/manifest.json")
+  }
+
+  ["a wire-only key that is also a setup-form input is refused"] {
+    err(withWire(new Mapping { ["mode"] = new App.StringField { default = "" } }, true)).contains(
+      "pipeline.extract.wireOnlyInputs / wireOnlyArgs key(s) mode are also setup-form inputs"
+    )
+  }
+
+  ["a wire-only key on a name the extract node reserves is refused"] {
+    err(withWire(new Mapping { ["agent-json"] = new App.StringField { default = "" } }, true)).contains(
+      "pipeline.extract.wireOnlyInputs / wireOnlyArgs key(s) agent-json would render an extract arg the node already owns"
+    )
+  }
+
+  ["a wire-only key the input base class already declares is refused"] {
+    err(withWire(new Mapping { ["exclude-filter"] = filterMap }, true)).contains(
+      "pipeline.extract.wireOnlyInputs key(s) exclude-filter are already declared by the generated input class"
+    )
+  }
+
+  ["an unbounded JsonObjectField is refused, with no opt-out"] {
+    err(withWire(new Mapping { ["include-filter-rest"] = new App.JsonObjectField {} }, true)).contains(
+      "are or contain a JsonObjectField, an unbounded dict[str, Any] that fails the SDK's payload-safety check"
+    )
+  }
+
+  ["an ObjectField is refused"] {
+    err(withWire(new Mapping {
+      ["target"] = new App.ObjectField { className = "Target"; fields { ["name"] = new App.StringField { default = "" } } }
+    }, true)).contains("wireOnlyInputs do not support")
+  }
+
+  ["wire-only inputs on a contract with no uiConfig are refused"] {
+    err(withWire(new Mapping { ["include-filter-rest"] = filterMap }, false)).contains(
+      "need a uiConfig: the extract args are rendered into manifest.json"
+    )
+  }
+
+  ["a key that is not kebab-case is refused"] {
+    err(withWire(new Mapping { ["Include_Filter"] = filterMap }, true)).contains("Type constraint")
+  }
+}
