@@ -160,6 +160,10 @@ class TestPushGatewayClientInit:
         # stacklevel points at the code constructing the client.
         assert record[0].filename == __file__
 
+    def test_explicit_empty_task_queue_warns_too(self):
+        with pytest.warns(DeprecationWarning, match=r"task_queue"):
+            PushGatewayClient(url="http://localhost:9091", job="j", task_queue="")
+
     def test_omitting_task_queue_does_not_warn(self):
         with warnings.catch_warnings():
             warnings.simplefilter("error", DeprecationWarning)
@@ -687,6 +691,51 @@ class TestPushGatewayClientSweepDoesNotBlockStart:
         # stop() told the sweep thread to quit: no DELETE after the first.
         await asyncio.sleep(0.05)
         assert len(delete_calls) == 1
+
+    async def test_restart_does_not_revive_a_stopped_sweep(self):
+        """stop() during a blocked DELETE, then start() again: the old sweep
+        thread must stay aborted when its DELETE returns, not resume from its
+        pre-stop snapshot beside the new sweep."""
+        release = threading.Event()
+        delete_calls: list[str] = []
+        lock = threading.Lock()
+
+        def first_call_blocks(*_a: object, **kwargs: object) -> None:
+            with lock:
+                delete_calls.append(kwargs["grouping_key"]["instance"])  # type: ignore[index]
+                first = len(delete_calls) == 1
+            if first:
+                release.wait(timeout=10)
+
+        c = self._make_client()
+        with (
+            patch(
+                "application_sdk.observability.pushgateway.httpx.Client",
+                return_value=self._client_mock(),
+            ),
+            patch(_DELETE_TARGET, side_effect=first_call_blocks),
+            patch(_PUSH_TARGET),
+        ):
+            try:
+                await c.start()
+                for _ in range(200):
+                    if delete_calls:
+                        break
+                    await asyncio.sleep(0.01)
+                assert delete_calls == ["dead-0"]
+                await c.stop()
+                # Restart while the first sweep's thread is still blocked.
+                await c.start()
+                assert c._sweep_task is not None
+                await asyncio.wait_for(asyncio.shield(c._sweep_task), timeout=5)
+                assert len(delete_calls) == 1 + self._STALE_GROUPS
+            finally:
+                release.set()
+                # Let the first sweep's thread return from its DELETE.
+                await asyncio.sleep(0.2)
+                await c.stop()
+        # The first sweep stopped after its blocked DELETE: no second pass.
+        assert len(delete_calls) == 1 + self._STALE_GROUPS
 
     @pytest.mark.parametrize(
         "timeout_error",

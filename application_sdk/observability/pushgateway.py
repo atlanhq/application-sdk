@@ -218,9 +218,10 @@ class PushGatewayClient:
         http_timeout_s: float = 10.0,
         shutdown_delete_delay_s: float = 35.0,
         registry: CollectorRegistry = REGISTRY,
-        task_queue: str = "",
+        task_queue: str | None = None,
     ) -> None:
-        if task_queue:
+        # None, not "", is the default so an explicit task_queue="" warns too.
+        if task_queue is not None:
             _warn_task_queue_deprecated()
         if not url:
             raise PushGatewayUrlRequiredError()
@@ -238,8 +239,11 @@ class PushGatewayClient:
         self._registry = registry
         self._task: asyncio.Task[None] | None = None
         self._sweep_task: asyncio.Task[None] | None = None
-        # Set by stop(): the sweep thread checks it between DELETEs, because a
-        # cancelled await does not stop the thread it was waiting on.
+        # One abort token per sweep, set by stop(): the sweep thread checks it
+        # between DELETEs, because a cancelled await does not stop the thread
+        # it was waiting on. start() makes a fresh token rather than clearing
+        # this one, so a restart cannot revive a stopped sweep whose thread is
+        # still blocked in a DELETE.
         self._sweep_abort = threading.Event()
         self._stopped = asyncio.Event()
 
@@ -254,11 +258,12 @@ class PushGatewayClient:
         if self._task is not None:
             return
         self._stopped.clear()
-        self._sweep_abort.clear()
         self._task = asyncio.create_task(self._run(), name="pushgateway-pusher")
         if self._sweep_stale_on_start:
+            self._sweep_abort = threading.Event()
             self._sweep_task = asyncio.create_task(
-                self._sweep_in_background(), name="pushgateway-stale-sweep"
+                self._sweep_in_background(self._sweep_abort),
+                name="pushgateway-stale-sweep",
             )
         logger.info(
             "Pushgateway pusher started: url=%s job=%s interval_s=%s grouping_key=%s",
@@ -271,9 +276,9 @@ class PushGatewayClient:
     async def push_now(self) -> None:
         await run_in_thread(self._push_blocking)
 
-    async def _sweep_in_background(self) -> None:
+    async def _sweep_in_background(self, abort: threading.Event) -> None:
         try:
-            await run_in_thread(self._sweep_stale_predecessors_blocking)
+            await run_in_thread(self._sweep_stale_predecessors_blocking, abort)
         except Exception:
             logger.warning(
                 "Pushgateway startup sweep failed; stale groups stay until the next pod's sweep",
@@ -379,7 +384,9 @@ class PushGatewayClient:
             timeout=self._http_timeout_s,
         )
 
-    def _sweep_stale_predecessors_blocking(self) -> None:
+    def _sweep_stale_predecessors_blocking(
+        self, abort: threading.Event | None = None
+    ) -> None:
         """Reap stale ``{job=mine, instance=other}`` groups left by previous
         worker pods that died before they could DELETE themselves (OOM kill,
         eviction, SIGKILL, node loss).
@@ -399,7 +406,8 @@ class PushGatewayClient:
         5. **Stop on the first DELETE timeout** — a gateway that lets one
            DELETE hang to the timeout will hang the next one too, so the
            sweep gives up rather than spend one full timeout per group.
-           It also stops between DELETEs once ``stop()`` is called.
+           It also stops between DELETEs once *abort* is set (``stop()``
+           sets the token of the sweep it started).
 
         Runs once on startup, in the background beside the periodic push
         loop (``start()`` does not wait for it). Failures here never block
@@ -450,7 +458,7 @@ class PushGatewayClient:
             if age <= self._sweep_staleness_seconds:
                 skipped_live += 1
                 continue
-            if self._sweep_abort.is_set():
+            if abort is not None and abort.is_set():
                 logger.info(
                     "Pushgateway startup sweep stopped: the pusher is shutting down"
                 )
