@@ -44,8 +44,15 @@ def root_cause(exc: BaseException) -> BaseException:
 # ``lock_timeout`` with SQLSTATE 57014 ("canceling statement due to statement
 # timeout"), raised by psycopg as ``QueryCanceled`` — an ``OperationalError``
 # subclass, so without these phrasings it would read as an unreachable source.
+#
+# python-oracledb raises a bare ``DatabaseError`` with ORA-12170 ("Cannot
+# connect. TCP connect timeout of 20s for host ...") when the TCP connect to
+# the listener does not finish in time. Neither its class name nor "timed out"
+# marks it, so match the phrasing and the error code.
 _TIMEOUT_MSG_HINTS = (
     "timed out",
+    "connect timeout",
+    "ora-12170",
     "login timeout",
     "timeout expired",
     "hyt00",
@@ -104,7 +111,7 @@ _NETWORK_CLASS_HINTS = (
 # a database: no listener on the port, the listener does not know the service
 # or SID, the host is unreachable or does not resolve, or the transport closed.
 # Its class names match no network hint, so only the error code can mark it.
-# ORA-12170 (connect timeout) is left to the timeout phrasings.
+# ORA-12170 (connect timeout) is matched by ``_TIMEOUT_MSG_HINTS`` instead.
 _NETWORK_MSG_HINTS = (
     "ora-12541",
     "no listener",
