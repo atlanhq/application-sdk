@@ -101,6 +101,11 @@ typealias InputRepeater = Widgets.InputRepeater
 typealias Repeater = Widgets.Repeater
 typealias Schedule = Widgets.Schedule
 typealias CustomWidget = Widgets.CustomWidget
+typealias AssetSelection = Widgets.AssetSelection
+typealias AssetSelectionCase = Widgets.AssetSelectionCase
+typealias CriteriaBuilder = Widgets.CriteriaBuilder
+typealias CriteriaGroup = Widgets.CriteriaGroup
+typealias CriteriaOption = Widgets.CriteriaOption
 
 // ── DEPLOYMENT TYPE RE-EXPORTS ────────────────────────────────────────────────
 // Typealiases so amending contracts write `new DeployConfig { }`, `new KedaConfig { }`, etc.
@@ -4167,6 +4172,21 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
         new InputsPkg.ConnectionRefField { nullable = true })
     else if (u is Widgets.TagsInput || u is Widgets.InputRepeater)
       new InputsPkg.ListField { items = new InputsPkg.StringField {} }
+    else if (u is Widgets.ConnectionSelector
+             && (u as Widgets.ConnectionSelector).multiSelect
+             && (u as Widgets.ConnectionSelector).emitMode)
+      // Rendered `ui.mode = "multiple"`: the widget submits a LIST of
+      // connection qualified names, so a `str` field rejected every
+      // multi-select value under the SDK's strict input validation. The field
+      // accepts both shapes, `str | Annotated[list[str], MaxItems(1000)]` with
+      // the `""` default unchanged, so a single string accepted today is
+      // still accepted. Without the rendered mode (`emitMode = false`) the
+      // frontend draws a single-select picker, so that case and the
+      // single-select one keep the `str` fallback below.
+      new InputsPkg.StringField {
+        default = ""
+        pyType = "str | \(new InputsPkg.ListField { items = new InputsPkg.StringField {} }.pyType)"
+      }
     else if (u is Widgets.DropDown)
       (if ((u as Widgets.DropDown).multiSelect)
         new InputsPkg.ListField { items = new InputsPkg.StringField {} }
@@ -4201,7 +4221,7 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
     else if (u is Widgets.NestedInput || u is Widgets.APITree || u is Widgets.ApiTreeSelect || u is Widgets.DsnTreeMap || u is Widgets.AgentSelector)
       new InputsPkg.JsonObjectField { coerceJsonString = true }
     else
-      // ConnectionSelector, ConnectionTreeSelector, CredentialInput, PasswordInput, TextBoxInput,
+      // ConnectionSelector (single-select), ConnectionTreeSelector, CredentialInput, PasswordInput, TextBoxInput,
       // CloudProvider, Sage, SageV2, InfoBanner, GlossarySelector, CustomWidget, ...
       new InputsPkg.StringField { default = "" })
   (base) {
@@ -5961,6 +5981,49 @@ local _treeSelectionWidgetCheck: Any =
   else throw("ConditionalInput \(bad.join(", ")) sets treeSelection; "
     + "treeSelection applies only to baseWidgetType = \"apitree\".")
 
+// AssetSelection and CriteriaBuilder only draw top-level inputs; they hold no
+// value. The frontend builds its form-key set from the top-level properties, so a
+// nested key with no top-level input is dropped on save without a word. Checked
+// over every uiConfig property and forced from `output`.
+local function assetSelectionProblems(k: String, a: Widgets.AssetSelection, topKeys: Set<String>): List<String> =
+  a.cases.toList().flatMap((c) ->
+    (if (topKeys.contains(c.property)) List()
+     else List("AssetSelection '\(k)' has a case on '\(c.property)', which is not a top-level input of this form, so the case can never be selected. Declare '\(c.property)' as an input, or fix the case's `property`."))
+    + c.inputs.keys.toList().flatMap((nk) ->
+      if (nk == k)
+        List("AssetSelection '\(k)' draws itself in its case \(c.property) = \(c.value). A composer holds no value; draw the inputs it edits instead.")
+      else if (!topKeys.contains(nk))
+        List("AssetSelection '\(k)' draws '\(nk)' in its case \(c.property) = \(c.value), but '\(nk)' is not a top-level input of this form. The frontend saves only top-level form keys, so the value would be dropped. Declare '\(nk)' as a top-level input too (usually with `hide = true`).")
+      else List()))
+  + (if (a.fieldMappings == null) List()
+     else a.fieldMappings!!.toMap().filter((_, target) -> !a.cases.toList().any((c) -> c.inputs.containsKey(target)))
+       .entries.map((e) -> "AssetSelection '\(k)' maps fieldMappings['\(e.first)'] to '\(e.second)', which no case draws. Map it to a key one of the cases declares in `inputs`."))
+
+local function criteriaBuilderProblems(k: String, cb: Widgets.CriteriaBuilder, topKeys: Set<String>): List<String> =
+  let (optionFields = cb.criteria.toList().flatMap((g) -> g.options.toList().map((o) -> o.field)))
+  cb.inputs.keys.toList().flatMap((nk) ->
+    (if (nk == k)
+      List("CriteriaBuilder '\(k)' draws itself. A criteria builder holds no value; draw the inputs its rows edit instead.")
+    else if (!topKeys.contains(nk))
+      List("CriteriaBuilder '\(k)' draws '\(nk)', but '\(nk)' is not a top-level input of this form. The frontend saves only top-level form keys, so the value would be dropped. Declare '\(nk)' as a top-level input too (usually with `hide = true`).")
+    else List())
+    + (if (optionFields.contains(nk)) List()
+       else List("CriteriaBuilder '\(k)' declares the input '\(nk)', but no criteria option edits it, so a user can never reach it. Add a `CriteriaOption` with `field = \"\(nk)\"`, or remove the input.")))
+  + optionFields.distinct.filter((f) -> !cb.inputs.containsKey(f))
+    .map((f) -> "CriteriaBuilder '\(k)' has a criteria option for '\(f)', which is not one of its `inputs`. Declare it in `inputs`, or fix the option's `field`.")
+
+local _composerWidgetCheck: Any =
+  let (props = uiConfig?.properties ?? Map())
+  let (topKeys = props.keys)
+  let (problems = props.entries.flatMap((e) ->
+    let (k = e.first)
+    let (u = e.second)
+    if (u is Widgets.AssetSelection) assetSelectionProblems(k, u as Widgets.AssetSelection, topKeys)
+    else if (u is Widgets.CriteriaBuilder) criteriaBuilderProblems(k, u as Widgets.CriteriaBuilder, topKeys)
+    else List()))
+  if (problems.isEmpty) null
+  else throw(problems.join("\n"))
+
 local _stringMapWidgetCheck: Any =
   let (stringMaps = (uiConfig?.properties ?? Map())
     .filter((_, u) -> u is Widgets.ConditionalInput && (u as Widgets.ConditionalInput).stringMap))
@@ -6109,6 +6172,7 @@ output =
   let (_bundleInputNameCheck = _bundleInputClassNameCheck)
   let (_treeSelectionCheck = _treeSelectionWidgetCheck)
   let (_stringMapCheck = _stringMapWidgetCheck)
+  let (_composerCheck = _composerWidgetCheck)
   let (_treeFilterCheck = _treeFilterModeCheck)
   let (_e2eCredOutput = generateE2ECredentialPy())
   let (_e2eSubsOutput = generateE2ESubstitutionsPy())

@@ -63,6 +63,8 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `minimal`: smallest possible contract; uses all defaults. Start here.
 - `tree-filters`: include/exclude filter tree pickers with `treeSelection = true`;
   the input class extends `TreeSelectionExtractionInput`.
+- `legacy-widget-keys`: `SageV2.cred` (`ui.credential`) with trees whose
+  `cred` names the same property; every `APITree` renders `"default": "{}"`.
 - `full`: shows every overridable feature: JDBC URL auth, all pipeline steps,
   diverse widgets, UIRules, extraNodes.
 - `bundle`: multi-entrypoint app (crawler + miner); shared credential configmap;
@@ -76,8 +78,11 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `system-triggers`: `type = "system"` bundle whose entrypoints declare `schedules` / `events`; `atlan.yaml` renders an `entrypoints` block with `marketplace_card: false` so Local Marketplace reconciles the triggers.
 - `dag-required-nodes`: bundle entrypoints with no `extract`/`publish` step — single-node
   fallback, `e2eOverrides.requiredDagNodes`, and `()` plus a comment when nothing is declared.
-- `connection-ref`: `ConnectionRefInput` widget, `pipeline.publish = null`.
+- `connection-ref`: `ConnectionRefInput` widget next to the qualified-name `ConnectionSelector` (single- and multi-select), `pipeline.publish = null`.
 - `connection-tree`: `ConnectionTreeSelector` widget, with and without its optional settings.
+- `asset-selection`: composer widgets — `AssetSelection` (per-case nested inputs,
+  `fieldMappings`), `CriteriaBuilder` (typed criteria) and a `CustomWidget` header;
+  the nested keys are hidden top-level inputs that own the values.
 - `publish-controls`: publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - `fanin`: multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - `ae-activities`: `FetchEntitiesNode`, `MergeNode` and generic `ActivityNode` in

@@ -101,6 +101,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 
 - [`examples/minimal/`](examples/minimal/) — smallest possible contract; uses all defaults. Start here.
 - [`examples/tree-filters/`](examples/tree-filters/) — extraction app whose include/exclude filters are tree pickers with `treeSelection = true`; `AppInputContract` extends `TreeSelectionExtractionInput`.
+- [`examples/legacy-widget-keys/`](examples/legacy-widget-keys/) — `SageV2.cred` (`ui.credential`) for a credential selected in a property other than `credential-guid`, with `APITree`s that render the string default `"{}"`.
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
 - [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
@@ -112,8 +113,9 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/system-triggers/`](examples/system-triggers/) — `type = "system"` bundle whose entrypoints declare `schedules` and streaming `events`. `atlan.yaml` renders an `entrypoints` block listing those entrypoints (`type: utility`, `marketplace_card: false`), so Local Marketplace reconciles the triggers and no card appears.
 - [`examples/deploy/`](examples/deploy/) — single-pool deployment: KEDA, resources, env, and per-pool `overrides` under `deploy.pools["default"]`.
 - [`examples/pools/`](examples/pools/) — `pools` map (preferred): named hot/cold worker pools with per-pool KEDA `cooldownPeriod` and resources.
-- [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget, `pipeline.publish = null`.
+- [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget next to the qualified-name `ConnectionSelector` (single-select `str`, multi-select `str | list[str]`), `pipeline.publish = null`.
 - [`examples/connection-tree/`](examples/connection-tree/) — `ConnectionTreeSelector` widget: connections picked from a tree grouped by connector, with and without its optional settings.
+- [`examples/asset-selection/`](examples/asset-selection/) — composer widgets: an `AssetSelection` with per-strategy nested inputs and `fieldMappings`, a `CriteriaBuilder` with typed criteria, and a `CustomWidget` section header. The nested keys are also hidden top-level inputs, which own the values.
 - [`examples/publish-controls/`](examples/publish-controls/) — publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
@@ -642,11 +644,19 @@ placeholders when migrating it. See `docs/reference.md`.
 | Class | Widget | Python Type |
 |---|---|---|
 | `Widgets.ConnectionCreator` | `connection` | `Connection \| None` |
-| `Widgets.ConnectionSelector` | `connectionSelector` | `str` |
+| `Widgets.ConnectionSelector` | `connectionSelector` | `str`; `str \| Annotated[list[str], MaxItems(1000)]` with `multiSelect` |
 | `Widgets.ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` |
 | `Widgets.ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` |
 | `Widgets.CredentialInput` | `credential` | `str` |
 | `Widgets.APITokenSelector` | `apiTokenSelect` | `str` |
+
+A multi-select `ConnectionSelector` (`multiSelect = true`, `ui.mode =
+"multiple"`) submits a list of connection qualified names, so its `_input.py`
+field is `str | Annotated[list[str], MaxItems(1000)]`, default `""`. Earlier
+versions typed it `str`, which rejected every multi-select value. A single
+string is still accepted, so an app that subclasses the generated
+`AppInputContract` and coerces the list back to a string keeps validating. See
+`docs/reference.md`.
 
 `ConnectionTreeSelector` picks existing connections from a tree with one parent
 node per connector. It takes optional `connectorNames` (which connectors the
@@ -681,6 +691,26 @@ For an object-valued `ConditionalInput` whose widget stores a flat string map �
 | `Widgets.CloudProvider` | `CloudProvider` | `str` |
 | `Widgets.CustomWidget` | `<widgetName>` | `str` |
 | `Widgets.Sage` / `Widgets.SageV2` | `sage`/`sageV2` | `str` |
+| `Widgets.AssetSelection` | `AssetSelection` | omitted |
+| `Widgets.CriteriaBuilder` | `CriteriaBuilder` | omitted |
+
+`AssetSelection` and `CriteriaBuilder` are composers: one widget that draws
+several other inputs. `AssetSelection` renders a `type: "conditional"` property
+with one condition per `AssetSelectionCase` (`property`, `value`, `inputs`), each
+carrying its own nested `properties`, plus optional `fieldMappings`.
+`CriteriaBuilder` renders a `type: "object"` property with nested `inputs` and
+typed `criteria` (`CriteriaGroup` / `CriteriaOption`). A composer holds no value:
+each nested key must also be a top-level input of the form (usually
+`hide = true`), which owns the value, its manifest arg and its `_input.py`
+field, so the composer itself is never a manifest arg or `_input.py` field.
+Generation fails when a nested key has no top-level input, when a case's
+`property` is not an input, when a `fieldMappings` value names no nested key,
+or when a criteria option and the builder's `inputs` disagree. Nested inputs
+usually turn off `emitUiLabel` / `emitUiHidden` / `emitUiHelp`; `SqlTree` takes
+`keepSelectionOnExtraChange` and `CustomWidget` takes `defaultValue`. A section header is a `CustomWidget { widgetName = "header";
+required = null; includeInManifest = false; includeInInput = false }`. See
+[Composer widgets](docs/reference.md#composer-widgets-assetselection-and-criteriabuilder)
+and the [`asset-selection`](examples/asset-selection/) example.
 
 `SageV2.warmup` (default `false`) declares that the app's handler overrides
 `Handler.warmup`, so the setup UI runs the warmup flow (poll `/warmup`, then
@@ -688,6 +718,16 @@ For an object-valued `ConditionalInput` whose widget stores a flat string map �
 widget's `ui` block; the default leaves generated output unchanged. Keep it in
 step with the handler. See
 [docs/reference.md](docs/reference.md#sagev2-warmup).
+
+`SageV2.cred` (unset by default, output unchanged) renders `ui.credential`,
+the form property Heracles reads the credential GUID from during first-time
+setup. Every `APITree` and `ApiTreeSelect` renders the string default `"{}"`
+instead of the object `{}`: the frontend seeds an empty value with
+`default.toString()`, which turned the object into `"[object Object]"`. This
+changes one line in every workflow config that has a tree; `_input.py` and the
+manifest do not change. See
+[docs/reference.md](docs/reference.md#sagev2cred-and-the-apitree-default)
+and [`examples/legacy-widget-keys/`](examples/legacy-widget-keys/).
 
 `ConditionalInput` with `baseWidgetType = "apitree"` takes the apitree props
 `metadataTemplateKey`, `metadataTransformerTemplateKey`, `flatten`, `strict`,

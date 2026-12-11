@@ -2119,11 +2119,29 @@ them.
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `ConnectionCreator` | `connection` | `Connection \| None` | `placeholderText` |
-| `ConnectionSelector` | `connectionSelector` | `str` | `multiSelect`, `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
+| `ConnectionSelector` | `connectionSelector` | `str`, or `str \| Annotated[list[str], MaxItems(1000)]` with `multiSelect` | `multiSelect`, `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
 | `ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` or `list[ConnectionRef]` | Emits `ui.shouldIncludeConnectionInfo = true`. Use when the workflow needs both `attributes.qualifiedName` and `attributes.defaultCredentialGuid` from the selected connection. Supports `multiSelect`, `connectorFilter`, `connectorFilters`, `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `displayOnlyMultiConnections`, `emitMode`, `emitStart` |
 | `ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` | Pick connections from a tree grouped by connector. `connectorNames`, `restrictToSingleConnector`, `placeholderText`. Settings below. |
 | `CredentialInput` | `credential` | `str` | `credType` (required), `placeholderText`, `authTypeVsLabel`, `hiddenFields`, `additionalDisplayFields` — triggers credential form fetch |
 | `APITokenSelector` | `apiTokenSelect` | `str` | Select existing API token. `placeholderText` |
+
+**Multi-select `ConnectionSelector`.** With `multiSelect = true` the widget
+renders `ui.mode = "multiple"` and submits a list of connection qualified
+names. The `_input.py` field is `str | Annotated[list[str], MaxItems(1000)]`
+with the default `""`, so a single string is still accepted. Single-select
+keeps `str = ""`, and so does `multiSelect = true` with
+`emitMode = false`, which renders no `ui.mode` and so a single-select picker.
+The workflow config, the manifest arg (`"{{key}}"`) and the e2e substitutions
+are unchanged.
+
+Earlier versions typed a multi-select field `str`, which the SDK's strict
+input validation rejected for every list value. The union keeps every value
+accepted before: an app that subclasses the generated `AppInputContract` and
+coerces the list back to a string (a `field_validator` that joins it, a
+`model_validator` that JSON-dumps it) still validates, and an app that
+redeclares the field, or never imports the generated class, is unaffected. The
+input-contract schema the SDK serves from the generated class changes from
+`string` to `anyOf [string, array of string]`.
 
 `ConnectionRefInput` uses the same frontend widget as `ConnectionSelector`, but
 sets `ui.shouldIncludeConnectionInfo = true`. The submitted form value is the
@@ -2255,7 +2273,7 @@ form looks the same:
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `SqlTree` | `sqltree` | `dict[str, Any]` | `sqlQuery`, `cred`, `excludePatterns`, `databaseExcludePatterns`, `desc`, `multiSelect` (emits `ui.multiple`), `dependsOn` (scope to sibling field), `databasesUnselectable` (lock DB-level selection), `additionalPropertiesToIncludeInCredentialBody`, `validationRules`, `includeDefault`, `placeholderText` |
-| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true` | Legacy API tree. Emits `{}` as the config default; generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)) |
+| `APITree` | `apitree` | `dict[str, Any]`, or `TreeSelection` with `treeSelection = true` | Legacy API tree. Emits the string `"{}"` as the config default (see [SageV2.cred and the APITree default](#sagev2cred-and-the-apitree-default)); generated input also accepts JSON object strings such as `"{}"` and coerces them to dicts. `credentialType`, `metadataTemplate`, `desc`, `treeSelection` (see [Payload-safe tree selections](#payload-safe-tree-selections-treeselection)) |
 | `ApiTreeSelect` | `apiTreeSelect` | `dict[str, Any]` | Workflows-v2 API tree selector used by Power BI-style metadata pickers. Emits `{}` as the config default; generated input also accepts JSON object strings. `credentialType`, `cred`, `metadataTemplate`, `metadataTransformer`, `strict`, `multiSelect`, `desc`, `placeholderText` |
 | `DsnTreeMap` | `dsnTreeMap` | `dict[str, Any]` | Maps DSN names to connection qualified names. `mapConfig` carries heading/content/input/connection labels. `placeholderText` applies to the input on every DSN row. |
 | `GlossarySelector` | `GlossarySelector` | `str` | Glossary picker. `selectorMode = "multiple"`, `showGlossaryIcon`, `showGlossaryCount`, `placeholderText` |
@@ -2265,13 +2283,15 @@ form looks the same:
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `NestedInput` | `nested` | `dict[str, Any]` | `inputs` — sub-element map |
-| `Sage` / `SageV2` | `sage` / `sageV2` | `str` | `checks` — preflight definitions. `connectorConfig` + `selectedCredentialGuid` route per-dialect checks to a selected connection's configmap. `SageV2` only: `warmup` (default `false`), see [SageV2 warmup](#sagev2-warmup). |
+| `Sage` / `SageV2` | `sage` / `sageV2` | `str` | `checks` — preflight definitions. `connectorConfig` + `selectedCredentialGuid` route per-dialect checks to a selected connection's configmap. `SageV2` only: `warmup` (default `false`), see [SageV2 warmup](#sagev2-warmup); `cred`, see [SageV2.cred and the APITree default](#sagev2cred-and-the-apitree-default). |
 | `FileUploader` | `fileUpload` | `FileReference \| None` | `fileTypes`, optional `removeBeforeUpload` |
 | `AgentSelector` | `agent` | `dict[str, Any]` | `agentConfigEntries` — use `Listing<Any>` with `Mapping` for nested objects needing `"default"` keys |
 | `InfoBanner` | `infoBanner` | omitted by default | Static markdown banner with `bannerType`, `content`, optional `iconName`, `hideBannerIcon`, and `linkConfig`. Defaults to `includeInManifest=false` and `includeInInput=false`. Use `widgetName = "InfoBanner"` for credential banners that need that casing. |
 | `Switcher` | `switcher` | `bool` | Boolean switch with `switchTitle`, `defaultSelection`, optional `begin`, and `toastConfig`. Can be used in credential configs through `NamedWidget`. |
 | `ConditionalInput` | configurable | `str` or `dict` | `baseWidgetType` (default `"radio"`), `conditions`, sqltree/connection/credential-specific properties, generic InfoBanner props, `outputValueType` for object-returning branches, and `stringMap` (see [String-map conditionals](#string-map-conditionals-stringmap)) |
-| `CustomWidget` | `<widgetName>` | `str` | Escape hatch for bespoke frontend components. `widgetName` picks the component; `props` pass through verbatim into the `ui` object. Use sparingly — prefer typed widgets. |
+| `CustomWidget` | `<widgetName>` | `str` | Escape hatch for bespoke frontend components. `widgetName` picks the component; `props` pass through verbatim into the `ui` object; optional `defaultValue` renders a top-level `default`. Use sparingly — prefer typed widgets. |
+| `AssetSelection` | `AssetSelection` | omitted | Composer that draws other inputs, per case. `cases` (`AssetSelectionCase`: `property`, `value`, `inputs`), `fieldMappings`. See [Composer widgets](#composer-widgets-assetselection-and-criteriabuilder). |
+| `CriteriaBuilder` | `CriteriaBuilder` | omitted | Composer whose rows each edit one nested input. `inputs`, `criteria` (`CriteriaGroup` / `CriteriaOption`). See [Composer widgets](#composer-widgets-assetselection-and-criteriabuilder). |
 
 ##### SageV2 warmup
 
@@ -2304,6 +2324,54 @@ itself. When the two disagree:
 - Override, flag not set: setup never runs the warmup-tier checks, so missing
   grants on those checks are not caught at setup. The gate still runs them on
   a real run.
+
+##### `SageV2.cred` and the `APITree` default
+
+**`SageV2.cred: String?`** (default unset, no key) renders `ui.credential`,
+after every other `ui` key: the form property Heracles reads the credential
+GUID from, in the live form. That makes the checks work during first-time
+setup. `selectedCredentialGuid` (`ui.selectedConnectionCredentialGuidProperty`)
+resolves only from a saved connection. The name matches `APITree.cred`, which
+renders the same `ui.credential` key. The toolkit does not check that the
+named property exists in the form. Only `ui` changes.
+
+```pkl
+["include-filter"] = new APITree {
+  title = "Include Metadata"
+  cred = "api-credential-guid"
+  credentialType = "atlan-connectors-example"
+}
+["preflight-check-api"] = new SageV2 {
+  title = ""
+  checks { new Dynamic { id = 1; name = "accountCheck" } }
+  cred = "api-credential-guid"
+}
+```
+
+**The `APITree` / `ApiTreeSelect` default** is the string `"{}"`, for every
+tree. It is fixed; there is no knob.
+
+- **Why:** the frontend seeds an empty form value from the property's
+  `default`, and for every type but boolean and number it calls
+  `default.toString()`. The object default `{}` therefore became the string
+  `"[object Object]"`, which the tree widget cannot parse; the config-tab save
+  path keeps it, so a workflow saved with an untouched tree could store
+  `"[object Object]"` as its filter. `"{}"` parses cleanly and matches the
+  widget's own prop default. `DsnTreeMap` already renders `"{}"`.
+- **What changes:** one line in the workflow config of every app with an
+  `APITree` or `ApiTreeSelect`: `"default": {}` becomes `"default": "{}"`. This
+  is a fleet-wide output change, picked up on each app's next regeneration.
+- **What does not change:** `_input.py` (the field still defaults to an empty
+  dict, or `TreeSelection`, and its JSON-string coercion accepts `"{}"`), the
+  manifest, the credential config, the e2e codegen, and a `ConditionalInput`
+  with `baseWidgetType = "apitree"`, whose `default` is whatever it sets.
+  Stored workflows keep their saved values: the frontend applies `default`
+  only to an empty field.
+- **Caveat:** an app that already wrote `default = "{}"` through a
+  post-generation step can drop that step; assigning `default` on an `APITree`
+  is refused at `pkl eval`.
+
+See [`examples/legacy-widget-keys/`](../examples/legacy-widget-keys/).
 
 The flag lives in the contract, not in the handler service, because the
 served form must match the committed contract. The v1 `Sage` widget does not
@@ -3718,6 +3786,160 @@ Emits:
 - Connector-specific frontend components that won't be reused elsewhere.
 - Prefer adding a typed widget class to `Widgets.pkl` if the component is reusable across connectors.
 - Presentational widgets (banners, warnings) still emit a Python field on `AppInputContract` (defaulting to `str = ""`). The value is whatever the frontend posts back — usually empty — so the app code can ignore it.
+
+### `defaultValue`
+
+`defaultValue: (String|Boolean|Int)?` renders a top-level `default` next to
+`ui`. Unset (the default) emits no key, so existing output is unchanged. Use it
+to reproduce a hand-authored form that carries one, such as `""` on a text row
+inside a `CriteriaBuilder`. The generated `_input.py` field stays `str = ""`.
+
+### Section header
+
+A section header is a `CustomWidget` with no value:
+
+```pkl
+["audit-trail"] = new CustomWidget {
+  title = ""
+  required = null          // no `required` key
+  widgetName = "header"
+  includeInManifest = false
+  includeInInput = false
+  props {
+    ["label"] = "Audit Trail"
+    ["class"] = "text-sm font-bold mb-2"
+  }
+}
+```
+
+renders `{"type": "string", "ui": {"widget": "header", "label": "Audit Trail", "class": "text-sm font-bold mb-2"}}`
+and no manifest arg or `_input.py` field.
+
+---
+
+## Composer widgets: AssetSelection and CriteriaBuilder
+
+A composer is one widget that draws several other inputs. It holds no value of
+its own. Each key it draws is a view onto a **top-level input of the same form**,
+which you declare as usual, usually with `hide = true`. That top-level input
+owns the value:
+
+- the frontend's form-key set is built from top-level properties, so only a
+  top-level key is saved;
+- Heracles substitutes its `{{key}}` manifest arg;
+- `_input.py` types it.
+
+So a composer is never a manifest arg, an `_input.py` field or an e2e
+substitution (`includeInManifest` and `includeInInput` are fixed to `false`;
+setting either to `true` fails a type constraint). Both composers render no
+`required`, `ui.hidden` or `ui.grid` key by default. Place a composer in its
+step like any input, and list it in a `UIRule`'s `required` to show it only in
+some states.
+
+### `AssetSelection`
+
+The asset-selection composer (frontend `AssetSelection`) draws the include and
+exclude trees and the regex inputs of a SQL connector, with a different set per
+extraction strategy or method.
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `title` / `helpText` | String | — / `""` | `ui.label` / `ui.help`. |
+| `cases` | `Listing<AssetSelectionCase>` | — (at least one) | One condition per case. |
+| `fieldMappings` | `Mapping<String, String>?` | null | `ui.fieldMappings`: the composer's own regex slot names (e.g. `include-database-regex`) to the form keys that hold them here (e.g. `catalog-include-regex`). Unset emits no key. |
+
+`AssetSelectionCase`:
+
+| Property | Type | Description |
+|---|---|---|
+| `property` | String | Form key whose value selects the case. Must be a top-level input. |
+| `value` | String | Value of `property` that selects the case. |
+| `inputs` | `Mapping<String, UIElement>` (non-empty) | The inputs drawn for this case, rendered as the condition's `properties`. Each key must be a top-level input. |
+
+```pkl
+["asset-selection"] = new AssetSelection {
+  title = "Asset selection"
+  helpText = "Select the assets you want to crawl."
+  fieldMappings { ["include-database-regex"] = "catalog-include-regex" }
+  cases {
+    new AssetSelectionCase {
+      property = "extract-strategy"
+      value = "system-tables"
+      inputs {
+        ["catalog-include-regex"] = new TextInput {
+          title = ""
+          emitUiLabel = false; emitUiHidden = false; emitUiHelp = false
+          defaultValue = ""
+          validationRules { new { type = "regexp" } }
+        }
+        ["include-filter"] = new SqlTree { /* ... */ }
+      }
+    }
+  }
+}
+["catalog-include-regex"] = new TextInput { title = "Catalog include regex"; hide = true; defaultValue = "" }
+["include-filter"] = new TextInput { title = "Include filter"; hide = true; defaultValue = "{}" }
+```
+
+renders
+
+```json
+"asset-selection": {
+  "type": "conditional",
+  "ui": {"widget": "AssetSelection", "label": "Asset selection", "help": "...",
+         "fieldMappings": {"include-database-regex": "catalog-include-regex"}},
+  "conditions": [
+    {"property": "extract-strategy", "value": "system-tables",
+     "properties": {"catalog-include-regex": {"type": "string", "required": false,
+                    "ui": {"widget": "input", "grid": 8, "rules": [{"type": "regexp"}]},
+                    "default": ""}, "include-filter": {"...": "..."}}}
+  ]
+}
+```
+
+### `CriteriaBuilder`
+
+A criteria-builder block (frontend `CriteriaBuilder`): the user adds rows, each a
+criterion and an operator, and each row edits one nested input.
+
+| Property | Type | Default | Description |
+|---|---|---|---|
+| `title` / `helpText` | String | — / `""` | `ui.label` / `ui.help`. |
+| `inputs` | `Mapping<String, UIElement>` | — (non-empty) | The inputs the rows edit, rendered as `properties`. Each key must be a top-level input. |
+| `criteria` | `Listing<CriteriaGroup>` | — (non-empty) | `ui.criteria`. `CriteriaGroup { label; options }`, `CriteriaOption { label; field }`. |
+
+Every `inputs` key must be the `field` of some option, and every option's
+`field` must be an `inputs` key.
+
+### Nested-input knobs
+
+Inputs drawn inside a composer usually carry fewer `ui` keys than a top-level
+input. These knobs exist for them; each default leaves existing output
+unchanged.
+
+| Knob | On | Effect |
+|---|---|---|
+| `emitUiLabel` / `emitUiHidden` / `emitUiHelp` / `emitUiGrid = false` | any `UIElement` | Drop that `ui` key. |
+| `required = null` | any `UIElement` | Drop the `required` key. |
+| `keepSelectionOnExtraChange` | `SqlTree` | `ui.shouldKeepSelectionOnExtraChange`. Unset emits no key. |
+| `includeDefault = false` | `SqlTree` | Drop `"default": "{}"`. |
+| `defaultValue` | `CustomWidget` | Top-level `default`. |
+
+### Refusals
+
+Generation fails, naming the composer and key, when:
+
+- a nested key is not a top-level input of the form (the frontend would drop
+  its value on save);
+- a composer draws its own key;
+- an `AssetSelectionCase.property` is not a top-level input (the case could
+  never be selected);
+- a `fieldMappings` value names a key no case draws;
+- a `CriteriaBuilder` input is named by no option, or an option names a key
+  that is not one of its `inputs`;
+- `cases`, a case's `inputs`, `CriteriaBuilder.inputs` or `criteria` is empty.
+
+See [`examples/asset-selection/`](../examples/asset-selection/).
 
 ---
 
