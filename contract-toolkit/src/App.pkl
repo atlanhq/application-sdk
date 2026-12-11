@@ -543,6 +543,19 @@ uiConfig: Widgets.UIConfig?
 /// different `ObjectField`s sharing a `className`.
 inputs: Mapping<InputsPkg.FieldName, InputsPkg.InputField> = new Mapping {}
 
+/// Whether to render `app/generated/manifest.json`. Defaults to whether the
+/// contract has a `uiConfig`, so a contract that leaves it unset renders exactly
+/// what it did before.
+///
+/// Set it to `true` on a system contract with no `uiConfig` to ship an AE DAG
+/// with no setup form or workflow configmap, for a workflow that is created and
+/// submitted through the AE API rather than from the marketplace. The extract
+/// node's args are then the `inputs` keys, each as a `{{<key>}}` placeholder
+/// that the submitter fills; no `credential`, `agent_json` or
+/// `extraction_method` arg is added. The other nodes come from `pipeline` and
+/// `extraNodes` as usual.
+emitManifest: Boolean = uiConfig != null
+
 /// (Derived) An extraction app's `include-filter` / `exclude-filter` widgets.
 /// `ExtractionInput` declares both fields, so they generate no field of their own.
 local filterWidgets: Map<String, Widgets.UIElement> =
@@ -2584,7 +2597,7 @@ class E2EOverrides {
   /// one node, or to require a different subset than the derived one. Every name
   /// must be a node of the DAG this contract generates (a key in `manifest.json`'s
   /// `dag`), listed once; the listing may not be empty. Otherwise eval fails.
-  /// Refused on a contract with no `uiConfig`: it generates no manifest, so there
+  /// Refused on a contract that generates no manifest (`emitManifest = false`): there
   /// is no DAG to check the names against; its suite sets `manifest_path` and
   /// `required_dag_nodes` itself (for a system app, to a caller's fixture DAG).
   ///
@@ -3468,7 +3481,7 @@ class EventTriggerConfig {
   /// on `StreamingDispatch`.
   /// Forced from the manifest renderer only, unlike `_streamingEntrypointCheck` which
   /// is also forced from `output`. That asymmetry is deliberate: the skip here is
-  /// `uiConfig == null`, and a contract on that path emits no manifest at all, so an
+  /// `emitManifest = false`, and a contract on that path emits no manifest at all, so an
   /// unrefused value never reaches AE. `_streamingEntrypointCheck` needed the extra
   /// force because `pipeline { extract = null }` still emits a manifest, with the
   /// trigger config in it.
@@ -4010,13 +4023,16 @@ local function generateExtractNode(): Mapping<String, Any> =
         // duplicate-key crash, and `reservedUiFieldInvariant` fails generation up
         // front so the skip can never silently drop a live form field.
         ["app_name"] = name
-        ["credential"] = "{{credential}}"
+        // A form-less manifest has no credential widget to fill this slot.
+        when (uiConfig != null) {
+          ["credential"] = "{{credential}}"
+        }
         // SDR / agent-mode credential slot. Emitted whenever the app does not
         // model `agent-json` — the gap that silently broke MSSQL's SDR rollout
         // (atlan-mssql-app#177). When the app DOES model `agent-json`, the loop
         // below emits it (AgentSelector constrains includeInManifest to true, so the
         // loop always fires); this guard skips to avoid a duplicate key.
-        when (uiConfig == null || !uiConfig!!.properties.containsKey("agent-json")) {
+        when (uiConfig != null && !uiConfig!!.properties.containsKey("agent-json")) {
           ["agent_json"] = "{{agent-json}}"
         }
         // The other half of the SDR routing pair. Heracles/AE derives the agent
@@ -4026,7 +4042,7 @@ local function generateExtractNode(): Mapping<String, Any> =
         // agent-json gap above, and what P029 reports. Emitted only when the app
         // does not model `extraction-method` itself; when it does, the loop below
         // emits it and this guard avoids a duplicate key.
-        when (uiConfig == null || !uiConfig!!.properties.containsKey("extraction-method")) {
+        when (uiConfig != null && !uiConfig!!.properties.containsKey("extraction-method")) {
           ["extraction_method"] = "{{extraction-method}}"
         }
         // The `_isStreaming` skip below never drops a live form field: a uiConfig
@@ -4040,6 +4056,15 @@ local function generateExtractNode(): Mapping<String, Any> =
         for (paramKey, param in (uiConfig?.properties ?? Map())) {
           when (toPyName(paramKey) != "app_name" && !(_isStreaming && streamingReservedArgNames.contains(toPyName(paramKey))) && param.includeInManifest && !topLevelFormFields.contains(paramKey)) {
             [toPyName(paramKey)] = "{{" + paramKey + "}}"
+          }
+        }
+        // A form-less manifest (`emitManifest` with no uiConfig): the submitter
+        // fills one placeholder per declared input.
+        when (uiConfig == null) {
+          for (key, _ in inputs) {
+            when (key != "app_name") {
+              [key] = "{{" + key + "}}"
+            }
           }
         }
       }
@@ -4688,7 +4713,7 @@ local function generateE2EBasePy(): FileOutput = new FileOutput {
     else "") +
     // No manifest.json is generated without a uiConfig, so the harness's
     // default manifest_path names a file that does not exist.
-    (if (isSystemApp && uiConfig == null)
+    (if (isSystemApp && !emitManifest)
       "    # This app generates no manifest.json: its callers declare its DAG node.\n" +
       "    # Set manifest_path in the suite to a fixture DAG copied from a calling\n" +
       "    # connector's manifest, and required_dag_nodes to the nodes it runs.\n"
@@ -5450,7 +5475,7 @@ local _systemAppCheck: Any =
     else if (!emitGeneratedArtifacts && !systemTriggerEntrypoints.isEmpty)
       throw("App.pkl: type = \"system\" with emitGeneratedArtifacts = false, but entrypoint(s) \(systemTriggerEntrypoints.map((ep) -> ep.name)) declare schedules or events. atlan.yaml lists them, but their app/generated/<entrypoint>/manifest.json, which carries the triggers and the bundle's task queue, would not be emitted, so Local Marketplace could not reconcile them. Remove emitGeneratedArtifacts = false.")
     else if (!_noManifest.isEmpty)
-      throw("App.pkl: type = \"system\" entrypoint(s) \(_noManifest.map((ep) -> ep.name)) declare schedules or events, but their contract generates no manifest.json (it has no uiConfig). Triggers render only into manifest.json, so they would be dropped. Give the entrypoint's contract a uiConfig, or remove its schedules and events.")
+      throw("App.pkl: type = \"system\" entrypoint(s) \(_noManifest.map((ep) -> ep.name)) declare schedules or events, but their contract generates no manifest.json. Triggers render only into manifest.json, so they would be dropped. Give the entrypoint's contract a uiConfig or `emitManifest = true`, or remove its schedules and events.")
     else if (!_badType.isEmpty)
       throw("App.pkl: type = \"system\" entrypoint(s) \(_badType.map((ep) -> "\(ep.name) (type = \"\(ep.type)\")")) declare schedules or events, so they are listed in atlan.yaml's `entrypoints` block. GM and CI publish reject `system` as an entrypoint type, and a system app's entrypoint is not a `connector` (the default). Set `type = \"utility\"` or another non-connector type (miner, orchestrator, custom); the app-level `type = \"system\"` already marks the app.")
     else null
@@ -5771,13 +5796,13 @@ hidden _e2eOverridesCheck: Any =
       + "pin and the harness would look for `atlan-connectors-<alias>`, which is never "
       + "generated. Drop the alias, or declare the primary credential config.")
   else if (entrypoints.isEmpty && e2eOverrides.requiredDagNodes != null)
-    requiredDagNodesCheck(e2eOverrides.requiredDagNodes!!, uiConfig != null,
+    requiredDagNodesCheck(e2eOverrides.requiredDagNodes!!, emitManifest,
       () -> _dagNodeIds, "`e2eOverrides.requiredDagNodes`")
   else
     let (_ = entrypoints.toList().map((ep) ->
       if (ep.contract == null || ep.e2eOverrides.requiredDagNodes == null) null
       else requiredDagNodesCheck(ep.e2eOverrides.requiredDagNodes!!,
-        ep.contract!!.getPropertyOrNull("uiConfig") != null,
+        ep.contract!!.getPropertyOrNull("emitManifest") == true,
         () -> ep.contract!!.getProperty("_dagNodeIds") as List<String>,
         "`e2eOverrides.requiredDagNodes` on entrypoint \"\(ep.name)\"")))
     null
@@ -5821,13 +5846,14 @@ local function normalizeContractFileName(fileName: String): String =
 local function isSystemSubContract(ep: Entrypoint): Boolean =
   ep.contract!!.getPropertyOrNull("type") == "system"
 
-// FND-3563: a system entrypoint with no setup form, typically a system app's
-// sub-contract that declares only `inputs`. It has no manifest or form, so its
-// directory is snake_case and its e2e base names no manifest. Whether a
-// contract is a system one is `isSystemSubContract`'s question, not this one's.
+// FND-3563: a system entrypoint with no manifest, typically a system app's
+// sub-contract that declares only `inputs`. Its directory is snake_case and its
+// e2e base names no manifest. One that sets `emitManifest` is not UI-less here:
+// its manifest is read under the kebab-case entrypoint name like any other.
+// Whether a contract is a system one is `isSystemSubContract`'s question.
 local function isUiLessSystemEntrypoint(ep: Entrypoint): Boolean =
   (isSystemApp || isSystemSubContract(ep))
-    && ep.contract!!.getPropertyOrNull("uiConfig") == null
+    && ep.contract!!.getPropertyOrNull("emitManifest") != true
 
 // Directory under `app/generated/` that holds an entrypoint's files. A UI-less
 // system entrypoint's is snake_case, so `app.generated.<ep_snake>._input` imports
@@ -5943,8 +5969,7 @@ local credentialConflictNames: List<String> =
 // vanish and surface later as conformance drift pointing at the wrong file.
 // Refuse a declaration that would reach no manifest. Two contracts generate none: a
 // multi-entrypoint bundle root (which re-exports each entry point's already-generated
-// files) and a single-entrypoint contract with no uiConfig (manifest.json is emitted
-// only `when (uiConfig != null)`). `local`, not `hidden`, so an amending contract cannot
+// files) and a single-entrypoint contract with `emitManifest = false`. `local`, not `hidden`, so an amending contract cannot
 // assign the guard away and generate silently.
 // treeSelection types a field as the SDK's TreeSelection, which only fits an
 // apitree value. Checked over every uiConfig property, not inside field
@@ -5998,9 +6023,9 @@ local _legacyWorkflowTypesPlacementCheck: Any =
       + "the root emits no manifest.json, so the aliases would never be generated. "
       + "The block is app-level — declare the same block on the contract of every "
       + "entrypoint, so each generated manifest carries an identical copy.")
-  else if (uiConfig == null)
+  else if (!emitManifest)
     throw("legacyWorkflowTypes requires a contract that generates a manifest.json, "
-      + "but this one declares no uiConfig, so no manifest is emitted and the aliases "
+      + "but this one does not (no uiConfig or emitManifest), so the aliases "
       + "would never be generated. Declare a uiConfig, or drop legacyWorkflowTypes and "
       + "keep App.legacy_workflow_types as the app's only declaration site.")
   else null
@@ -6134,6 +6159,8 @@ output =
           for (c in additionalCredentialConfigs) {
             ["app/generated/\(c.name).json"] = additionalCredentialConfigOutputs[c.name]
           }
+        }
+        when (emitManifest) {
           ["app/generated/manifest.json"] = manifestOutput
         }
         // The input model: from uiConfig, `inputs`, or both. `inputs` alone

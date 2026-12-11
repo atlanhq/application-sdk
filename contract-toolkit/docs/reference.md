@@ -903,6 +903,7 @@ The auth-type radio's `ui.hidden` is auto-derived from `credentialAuthOptions.le
 |---|---|---|
 | `uiConfig` | UIConfig | Setup form definition with tasks, rules. |
 | `inputs` | Mapping<FieldName, InputField> | Typed inputs with no setup-form widget. System apps only; see [System App Inputs](#system-app-inputs). |
+| `emitManifest` | Boolean | Render `manifest.json`. Defaults to `uiConfig != null`. Set `true` with no `uiConfig` for a DAG submitted through the AE API: the extract args are one `{{<key>}}` placeholder per `inputs` key, with no `credential`, `agent_json` or `extraction_method`. |
 
 ### Deploy Configuration
 
@@ -1112,7 +1113,7 @@ A system app runs only inside a tenant and is started by other apps' DAG nodes (
 
 What does **not** change:
 
-- `manifest.json` and the workflow configmap still follow `uiConfig`. A system app with a setup form keeps it; one without renders no manifest.
+- The workflow configmap still follows `uiConfig`, and so does `manifest.json` unless `emitManifest` is set. A system app with a setup form keeps both; one without renders neither, unless it sets `emitManifest = true` to render the manifest alone.
 - `_input.py` is rendered from `uiConfig`, from `inputs` (below), or both. A system app's input class extends the SDK's `Input` rather than `ExtractionInput`.
 - `_e2e_base.py` extends `SystemAppE2ETest` and omits the `argo_*` names and `app_service_url`; see [E2E Test Harness](#e2e-test-harness).
 - Hiding the app's own listing is the Global Marketplace App row's `is_system_app` flag. Only a GM admin sets it, so the toolkit does not emit it.
