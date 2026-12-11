@@ -57,6 +57,33 @@ class _Normalise(ast.NodeTransformer):
         node.annotation = None
         return node
 
+    # Bindings stored as plain strings, not ``ast.Name`` nodes.
+
+    def visit_ExceptHandler(self, node: ast.ExceptHandler) -> ast.ExceptHandler:
+        if node.name is not None:
+            node.name = self._rename(node.name)
+        self.generic_visit(node)
+        return node
+
+    def visit_Global(self, node: ast.Global) -> ast.Global:
+        node.names = [self._rename(name) for name in node.names]
+        return node
+
+    def visit_Nonlocal(self, node: ast.Nonlocal) -> ast.Nonlocal:
+        node.names = [self._rename(name) for name in node.names]
+        return node
+
+    def visit_MatchAs(self, node: ast.MatchAs) -> ast.MatchAs:
+        if node.name is not None:
+            node.name = self._rename(node.name)
+        self.generic_visit(node)
+        return node
+
+    def visit_MatchStar(self, node: ast.MatchStar) -> ast.MatchStar:
+        if node.name is not None:
+            node.name = self._rename(node.name)
+        return node
+
     def visit_Constant(self, node: ast.Constant) -> ast.Constant:
         node.value = type(node.value).__name__
         return node
@@ -150,6 +177,32 @@ def test_copy_with_other_constants_is_a_clone() -> None:
     a = _DOTTED.format(name="f", arg="n")
     b = a.replace('".".join', '"/".join')
     assert len(find_clones({"a.py": a, "b.py": b})) == 1
+
+
+_HANDLER = """
+def {name}(path):
+    try:
+        text = path.read_text()
+    except OSError as {exc}:
+        log({exc})
+        return None
+    lines = text.splitlines()
+    first = lines[0]
+    rest = lines[1:]
+    count = len(rest)
+    total = count + 1
+    return first, total
+"""
+
+
+def test_copy_with_a_renamed_exception_alias_is_a_clone() -> None:
+    clones = find_clones(
+        {
+            "a.py": _HANDLER.format(name="f", exc="exc"),
+            "b.py": _HANDLER.format(name="g", exc="err"),
+        }
+    )
+    assert clones == [["a.py:2 f", "b.py:2 g"]]
 
 
 def test_different_shape_is_not_a_clone() -> None:

@@ -16,6 +16,7 @@ import pytest
 
 from conformance.suite.checks._ast_common import (
     ModuleMembers,
+    _IgnoreDirective,
     is_sdr_app,
     iter_strings,
     make_scan_path,
@@ -25,6 +26,7 @@ from conformance.suite.checks._ast_common import (
     scoped_calls,
     sdk_app_import_aliases,
 )
+from conformance.suite.checks._ast_common import _scan_path as _scan_path_module
 from conformance.suite.schema.findings import Finding
 
 _CHECKS_ROOT = Path(__file__).resolve().parents[1] / "conformance" / "suite" / "checks"
@@ -170,7 +172,17 @@ def _named_check(rule: str) -> Callable[..., list[Finding]]:
     return check
 
 
-def test_scan_text_runs_every_check_in_order_with_one_directive_parse() -> None:
+def test_scan_text_runs_every_check_in_order_with_one_directive_parse(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    calls: list[str] = []
+    real_parse = _scan_path_module._parse_directives
+
+    def counting_parse(text: str) -> dict[int, _IgnoreDirective]:
+        calls.append(text)
+        return real_parse(text)
+
+    monkeypatch.setattr(_scan_path_module, "_parse_directives", counting_parse)
     scan_text = make_scan_text(_named_check("A"), _named_check("B"))
 
     findings = scan_text("x = 1  # conformance: ignore[A] r\n", "m.py")
@@ -179,6 +191,7 @@ def test_scan_text_runs_every_check_in_order_with_one_directive_parse() -> None:
         ("A", "m.py", "1"),
         ("B", "m.py", "1"),
     ]
+    assert len(calls) == 1
     assert scan_text.__qualname__ == "scan_text"
 
 
