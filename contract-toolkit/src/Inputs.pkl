@@ -209,6 +209,18 @@ class TreeSelectionField extends InputField {
   pyNaturalDefault = "dict"
 }
 
+/// An SDK `FilterTree`: a legacy filter tree whose values can be an object, a
+/// list of strings, `"*"`, `""`, a boolean or `null` at any level. Bounded, and enforced at
+/// validation time by the SDK type, which also decodes a JSON-object string and
+/// turns `None` or a blank string into `{}`. Defaults to the empty map. Imports
+/// `application_sdk.templates.contracts.FilterTree` (first released after
+/// atlan-application-sdk 3.64.0).
+class FilterTreeField extends InputField {
+  pyType = "FilterTree"
+  pyDefaultIsFactory = true
+  pyNaturalDefault = "dict"
+}
+
 /// A free-form JSON object: `Annotated[dict[str, Any], MaxItems(n)]`. The
 /// only opaque type, for widgets that post arbitrary JSON. `App.inputs`
 /// refuses it; declare an `ObjectField` or `MapField` instead.

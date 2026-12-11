@@ -1,0 +1,132 @@
+// FND-6070: a bundle writes each entrypoint's `_input.py` to its kebab-case wire
+// name dir, which app code cannot import. `emitSnakeCaseInputPackages = true`
+// adds an importable `app/generated/<entrypoint_snake>/` package beside it and
+// leaves the kebab dir as it was.
+
+amends "pkl:test"
+
+import "../examples/snake-input-packages/app.pkl" as snakeApp
+import "../examples/snake-input-packages/policy_sync.pkl" as PolicySync
+import "../examples/system-bundle/app.pkl" as systemBundleApp
+import "../examples/minimal/app.pkl" as minimalApp
+import "fixtures/app_bundle_entrypoint_names.pkl" as namesBundle
+import "../examples/bundle/miner.pkl" as Miner
+import "../src/App.pkl" as App
+
+local files: Mapping<String, FileOutput> = snakeApp.output.files
+
+// Every output file forced, the way `pkl eval -m` forces them.
+local function render(m: Module) = m.output.files.toMap().mapValues((_, f) -> f.text)
+
+local snakeOff = (snakeApp) { emitSnakeCaseInputPackages = false }
+
+local snakeOnSingle = (minimalApp) { emitSnakeCaseInputPackages = true }
+
+local snakeOnNoArtifacts = (snakeApp) { emitGeneratedArtifacts = false }
+
+local snakeOnSystemBundle = (systemBundleApp) { emitSnakeCaseInputPackages = true }
+
+local function clashingBundle(a: String, b: String) = (namesBundle) {
+  emitSnakeCaseInputPackages = true
+  entrypoints = new Listing {
+    new App.Entrypoint { name = a; contract = Miner }
+    new App.Entrypoint { name = b; contract = Miner }
+  }
+}
+
+local noInputBundle = (namesBundle) {
+  emitSnakeCaseInputPackages = true
+  entrypoints = new Listing {
+    new App.Entrypoint { name = "usage-stats"; contract = (minimalApp) { uiConfig = null; hasCredentialConfig = false } }
+  }
+}
+
+local function keysUnder(m: Module, prefix: String): List<String> =
+  m.output.files.keys.toList().filter((k) -> k.startsWith(prefix)).sort()
+
+facts {
+  ["A hyphenated entrypoint gets an importable snake_case package"] {
+    files["app/generated/policy_sync/__init__.py"].text == ""
+    files.containsKey("app/generated/policy_sync/_input.py")
+  }
+
+  ["The snake_case _input.py is byte-identical to the kebab-case copy"] {
+    files["app/generated/policy_sync/_input.py"].text
+      == files["app/generated/policy-sync/_input.py"].text
+    files["app/generated/policy_sync/_input.py"].text
+      .contains("\nclass PolicySyncAppInputContract(ExtractionInput):\n")
+    files["app/generated/policy_sync/_input.py"].text
+      .endsWith("\n\n\nAppInputContract = PolicySyncAppInputContract\n")
+  }
+
+  ["The snake_case package holds only _input.py and __init__.py"] {
+    keysUnder(snakeApp, "app/generated/policy_sync/")
+      == List("app/generated/policy_sync/__init__.py", "app/generated/policy_sync/_input.py")
+  }
+
+  ["The kebab-case dir keeps every file except its __init__.py"] {
+    keysUnder(snakeApp, "app/generated/policy-sync/")
+      == keysUnder(snakeOff, "app/generated/policy-sync/")
+        .filter((k) -> k != "app/generated/policy-sync/__init__.py")
+    keysUnder(snakeApp, "app/generated/policy-sync/").contains("app/generated/policy-sync/manifest.json")
+    keysUnder(snakeApp, "app/generated/policy-sync/").contains("app/generated/policy-sync/_input.py")
+    // Control: without the setting the kebab dir is marked as a package.
+    keysUnder(snakeOff, "app/generated/policy-sync/").contains("app/generated/policy-sync/__init__.py")
+  }
+
+  ["The setting adds the package, drops the kebab __init__.py, and changes no file's content"] {
+    render(snakeOff).every((k, v) -> k == "app/generated/policy-sync/__init__.py" || render(snakeApp).getOrNull(k) == v)
+    render(snakeApp).keys.filter((k) -> !render(snakeOff).containsKey(k)).toList().sort()
+      == List("app/generated/policy_sync/__init__.py", "app/generated/policy_sync/_input.py")
+    render(snakeOff).keys.filter((k) -> !render(snakeApp).containsKey(k)).toList()
+      == List("app/generated/policy-sync/__init__.py")
+  }
+
+  ["A name with no hyphen gets no extra package"] {
+    keysUnder(snakeApp, "app/generated/audit/") == keysUnder(snakeOff, "app/generated/audit/")
+    !files.keys.any((k) -> k.startsWith("app/generated/audit_"))
+  }
+
+  ["Default off: no snake_case package"] {
+    !render(snakeOff).containsKey("app/generated/policy_sync/_input.py")
+    // `usage-stats` is hyphenated; without the setting only its kebab dir renders.
+    render(namesBundle).containsKey("app/generated/usage-stats/_input.py")
+    !render(namesBundle).keys.any((k) -> k.startsWith("app/generated/usage_stats/"))
+    // With it, the same bundle gains the package.
+    render((namesBundle) { emitSnakeCaseInputPackages = true })
+      .containsKey("app/generated/usage_stats/_input.py")
+  }
+
+  ["A UI-less system entrypoint keeps its one snake_case dir"] {
+    render(snakeOnSystemBundle) == render(systemBundleApp)
+  }
+
+  ["An entrypoint whose contract renders no _input.py gets no package"] {
+    !render(noInputBundle).containsKey("app/generated/usage-stats/_input.py")
+    !render(noInputBundle).keys.any((k) -> k.startsWith("app/generated/usage_stats/"))
+  }
+
+  ["Refused on a single-entrypoint app"] {
+    module.catch(() -> render(snakeOnSingle))
+      .contains("emitSnakeCaseInputPackages = true on a single-entrypoint app")
+    // Control: the same contract without the setting generates.
+    render(minimalApp).containsKey("app/generated/_input.py")
+  }
+
+  ["Refused with emitGeneratedArtifacts = false"] {
+    module.catch(() -> render(snakeOnNoArtifacts))
+      .contains("emitSnakeCaseInputPackages = true with emitGeneratedArtifacts = false")
+    // Control: the same bundle with artifacts emitted generates.
+    render(snakeApp).containsKey("app/generated/policy_sync/_input.py")
+  }
+
+  ["Colliding snake names are refused by the class-name check, not a duplicate key"] {
+    module.catch(() -> render(clashingBundle("foo-bar", "foo_bar")))
+      .contains("generate the same input contract class name (FooBarAppInputContract)")
+  }
+
+  ["A sub-contract's own single-entrypoint output is unchanged"] {
+    PolicySync.output.files.containsKey("app/generated/_input.py")
+    !PolicySync.output.files.keys.any((k) -> k.contains("policy_sync"))
+  }
+}
