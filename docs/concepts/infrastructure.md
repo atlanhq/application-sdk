@@ -110,7 +110,7 @@ class Binding(Protocol):
     ) -> BindingResponse: ...
 ```
 
-Wraps Dapr output bindings (queues, storage, SMTP, etc.). Accessed via `get_infrastructure().event_binding`.
+Wraps Dapr output bindings (queues, storage, SMTP, etc.). Accessed via `get_infrastructure().event_binding`. Startup builds it when the sidecar lists the `EVENT_STORE_NAME` component or a component YAML for it is in the components directory; otherwise it is `None` and lifecycle events are skipped.
 
 ### CapacityPool
 

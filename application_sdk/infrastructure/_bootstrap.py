@@ -97,6 +97,105 @@ def _parse_all_component_yamls(components_dir: Path) -> dict[str, dict[str, str]
     return result
 
 
+def _log_binding_outcome(
+    comp_name: str,
+    role: str,
+    enable_var: str,
+    yaml_key: str,
+    *,
+    is_registered: bool,
+    event_yaml_on_disk: bool,
+    components_dir: Path,
+) -> None:
+    """Log how one expected binding was handled (see :func:`_log_dapr_components`).
+
+    ``event_yaml_on_disk`` is true only for the event binding when its
+    component YAML is in *components_dir*: the binding is then built whether
+    or not the sidecar listed it, so a missing listing is a WARNING.
+    """
+    from application_sdk.constants import (  # noqa: PLC0415 — cold path: lazy access to env-var-derived constants
+        DEPLOYMENT_OBJECT_STORE_NAME,
+        _read_enable_tri_state,
+    )
+
+    raw, declared = _read_enable_tri_state(enable_var)
+    if comp_name == DEPLOYMENT_OBJECT_STORE_NAME and not is_registered:
+        # Required whatever the flag says. The chart sets ATLAN_ENABLE_* only
+        # on the env-seeder init container, so the app container usually
+        # sees it unset; an absent object store is never "expected".
+        logger.error(
+            "Dapr binding %s (role=%s) is not registered in sidecar (%s=%s) — "
+            "the deployment object store is required and startup will fail; "
+            "set deploy.dapr.objectstore to true in the app contract",
+            comp_name,
+            role,
+            enable_var,
+            raw if raw is not None else "<unset>",
+        )
+    elif is_registered and declared is not False:
+        # conformance: ignore[L006] one-time startup validation over the fixed 4-element `expected` tuple, not a hot loop
+        logger.info(
+            "Dapr binding %s (role=%s) accepted: registered in sidecar (%s=%s)",
+            comp_name,
+            role,
+            enable_var,
+            raw if raw is not None else "<unset>",
+        )
+    elif is_registered and declared is False:
+        # conformance: ignore[L006] one-time startup validation over the fixed 4-element `expected` tuple, not a hot loop
+        logger.info(
+            "Dapr binding %s (role=%s) registered in sidecar despite %s=false — "
+            "possible drift between atlan.yaml deploy.dapr.%s and the deployed chart values",
+            comp_name,
+            role,
+            enable_var,
+            yaml_key,
+        )
+    elif not is_registered and event_yaml_on_disk:
+        # The sidecar loads its components from this directory, so a YAML
+        # here means the binding should exist; the metadata listing missed
+        # it (still registering, or a cold-start race). The binding is built
+        # anyway (``_event_binding_declared``) and each failed publish is
+        # reported by the binding call itself.
+        logger.warning(
+            "Dapr binding %s (role=%s) not registered in sidecar (%s=%s) but its "
+            "component YAML is in %s — building the binding anyway; a publish "
+            "that fails is reported per call",
+            comp_name,
+            role,
+            enable_var,
+            raw if raw is not None else "<unset>",
+            components_dir,
+        )
+    elif not is_registered and declared is True:
+        logger.warning(
+            "Dapr binding %s (role=%s) declared enabled (%s=true) but not registered in sidecar — "
+            "runtime calls using this component will fail; check chart values and Dapr component templates",
+            comp_name,
+            role,
+            enable_var,
+        )
+    elif not is_registered and declared is False:
+        # conformance: ignore[L006] one-time startup validation over the fixed 4-element `expected` tuple, not a hot loop
+        logger.info(
+            "Dapr binding %s (role=%s) disabled by config (%s=false); not registered in sidecar (expected)",
+            comp_name,
+            role,
+            enable_var,
+        )
+    else:  # not registered, declared is None
+        # conformance: ignore[L006] one-time startup validation over the fixed 4-element `expected` tuple, not a hot loop
+        logger.info(
+            "Dapr binding %s (role=%s) not registered in sidecar and %s is unset — "
+            "the SDK cannot determine whether your app needs it; "
+            "set deploy.dapr.%s in atlan.yaml (true or false) to silence this",
+            comp_name,
+            role,
+            enable_var,
+            yaml_key,
+        )
+
+
 async def _log_dapr_components(
     dapr_client: AsyncDaprClient,
     components_dir: Path,
@@ -135,7 +234,6 @@ async def _log_dapr_components(
         EVENT_STORE_NAME,
         SECRET_STORE_NAME,
         STATE_STORE_NAME,
-        _read_enable_tri_state,
     )
 
     try:
@@ -143,7 +241,8 @@ async def _log_dapr_components(
     except Exception:
         logger.warning(
             "Could not query Dapr metadata — component diagnostics unavailable; "
-            "optional components (e.g. event binding) will be disabled",
+            "the event binding is still built if its component YAML is in %s",
+            components_dir,
             exc_info=True,
         )
         return set()
@@ -191,70 +290,41 @@ async def _log_dapr_components(
         (EVENT_STORE_NAME, "event_binding", "ATLAN_ENABLE_EVENTSTORE", "eventstore"),
     )
     for comp_name, role, enable_var, yaml_key in expected:
-        raw, declared = _read_enable_tri_state(enable_var)
-        is_registered = comp_name in registered
-
-        if comp_name == DEPLOYMENT_OBJECT_STORE_NAME and not is_registered:
-            # Required whatever the flag says. The chart sets ATLAN_ENABLE_* only
-            # on the env-seeder init container, so the app container usually
-            # sees it unset; an absent object store is never "expected".
-            logger.error(
-                "Dapr binding %s (role=%s) is not registered in sidecar (%s=%s) — "
-                "the deployment object store is required and startup will fail; "
-                "set deploy.dapr.objectstore to true in the app contract",
-                comp_name,
-                role,
-                enable_var,
-                raw if raw is not None else "<unset>",
-            )
-        elif is_registered and declared is not False:
-            # conformance: ignore[L006] one-time startup validation over the fixed 4-element `expected` tuple, not a hot loop
-            logger.info(
-                "Dapr binding %s (role=%s) accepted: registered in sidecar (%s=%s)",
-                comp_name,
-                role,
-                enable_var,
-                raw if raw is not None else "<unset>",
-            )
-        elif is_registered and declared is False:
-            # conformance: ignore[L006] one-time startup validation over the fixed 4-element `expected` tuple, not a hot loop
-            logger.info(
-                "Dapr binding %s (role=%s) registered in sidecar despite %s=false — "
-                "possible drift between atlan.yaml deploy.dapr.%s and the deployed chart values",
-                comp_name,
-                role,
-                enable_var,
-                yaml_key,
-            )
-        elif not is_registered and declared is True:
-            logger.warning(
-                "Dapr binding %s (role=%s) declared enabled (%s=true) but not registered in sidecar — "
-                "runtime calls using this component will fail; check chart values and Dapr component templates",
-                comp_name,
-                role,
-                enable_var,
-            )
-        elif not is_registered and declared is False:
-            # conformance: ignore[L006] one-time startup validation over the fixed 4-element `expected` tuple, not a hot loop
-            logger.info(
-                "Dapr binding %s (role=%s) disabled by config (%s=false); not registered in sidecar (expected)",
-                comp_name,
-                role,
-                enable_var,
-            )
-        else:  # not registered, declared is None
-            # conformance: ignore[L006] one-time startup validation over the fixed 4-element `expected` tuple, not a hot loop
-            logger.info(
-                "Dapr binding %s (role=%s) not registered in sidecar and %s is unset — "
-                "the SDK cannot determine whether your app needs it; "
-                "set deploy.dapr.%s in atlan.yaml (true or false) to silence this",
-                comp_name,
-                role,
-                enable_var,
-                yaml_key,
-            )
+        _log_binding_outcome(
+            comp_name,
+            role,
+            enable_var,
+            yaml_key,
+            is_registered=comp_name in registered,
+            event_yaml_on_disk=comp_name == EVENT_STORE_NAME
+            and comp_name in yaml_details,
+            components_dir=components_dir,
+        )
 
     return set(registered)
+
+
+def _event_binding_declared(
+    name: str, registered: set[str], components_dir: Path
+) -> bool:
+    """Whether to build the event binding named *name*.
+
+    True when the sidecar's metadata listed it, or when a component YAML for it
+    is in *components_dir*. The second case covers a metadata read that failed
+    or ran before the component registered: deciding from the listing alone
+    would turn lifecycle events off for the life of the process. A binding
+    built from the YAML that the sidecar never loads fails per call
+    (``BindingUnavailableError``), which the publish path reports.
+    """
+    if name in registered:
+        return True
+    from application_sdk.infrastructure._components import (  # noqa: PLC0415 — cold path: startup wiring only
+        iter_components,
+    )
+
+    return any(
+        doc["metadata"]["name"] == name for doc in iter_components(components_dir)
+    )
 
 
 async def _fetch_binding_secrets(
@@ -516,7 +586,9 @@ async def _create_infrastructure() -> InfrastructureContext:
             upstream_storage_put_attributes=upstream_put_attrs,
             event_binding=(
                 DaprBinding(dapr_client, EVENT_STORE_NAME)
-                if EVENT_STORE_NAME in registered_components
+                if _event_binding_declared(
+                    EVENT_STORE_NAME, registered_components, components_dir
+                )
                 else None
             ),
             _dapr_client=dapr_client,
