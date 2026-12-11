@@ -104,7 +104,11 @@ jobs:
         run: uv run pytest --cov --cov-report=term tests/unit
 ```
 
-The coverage floor is the app's own: `pytest --cov` reads `source` from
+The step needs `pytest-cov` in the app's dev dependencies (the `dev` group
+`uv sync` installs by default, e.g. `uv add --dev pytest-cov`); without it
+pytest stops with `unrecognized arguments: --cov` before running a test.
+The SDK lists `pytest-cov` only in its own groups, so an app does not get it
+from the SDK. The coverage floor is the app's own: `pytest --cov` reads `source` from
 `[tool.coverage.run]` and fails the run below `fail_under` in
 `[tool.coverage.report]` in the app's `pyproject.toml`.
 Use `pytest --cov`, not `coverage run -m pytest`: `coverage run` traces only
