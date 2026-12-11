@@ -460,6 +460,28 @@ def test_failure_names_the_open_findings() -> None:
     assert "F-cccccc" not in message
 
 
+def test_an_incomplete_review_with_every_finding_dismissed_says_what_to_do() -> None:
+    """FND-6150: an incomplete review stays red after the author dismissed
+    every finding. With nothing open to list, the summary must still say
+    that a dismiss cannot clear it and a waive by someone else can."""
+    state = PRState(
+        round=1,
+        unread={"app/huge.py": "over 1500 changed lines"},
+        findings=[_finding("F-aaaaaa", "high", status="wontfix")],
+    )
+    rows = [_row(STATUS_CONTEXT, "error", APP, "review incomplete — 1 file not read")]
+    facts = _facts(rows, state)
+    assert facts.findings == ()
+    outcome = rg.decide("feat/x", [], "", [], facts, HEAD)
+    assert not outcome.passes
+    summary = rg.render_summary(outcome, facts)
+    assert rg.NEXT_STEPS in summary and "Open findings" not in summary
+    # A review still running has nothing to act on yet.
+    pending = _facts([_row(STATUS_CONTEXT, "pending", APP)], state)
+    running = rg.decide("feat/x", [], "", [], pending, HEAD)
+    assert rg.NEXT_STEPS not in rg.render_summary(running, pending)
+
+
 def test_failure_without_a_readable_state_still_blocks() -> None:
     facts = _facts([_row(STATUS_CONTEXT, "failure", APP, "2 blocking")])
     passes, message = rg.decide_review(facts, HEAD)
@@ -488,7 +510,8 @@ def test_a_waiver_for_this_head_passes_and_names_who() -> None:
 def test_the_pr_authors_own_waiver_fails_the_gate() -> None:
     """FND-5706: an author who waives their own pull request turns the
     reviewer's status green over an open high finding. The gate must not read
-    that as a pass: a waive needs a second person, as a dismissal does."""
+    that as a pass: a waive needs a second person, because it also sets an
+    incomplete review aside, which no dismissal can (FND-6150)."""
     state = PRState(
         round=1,
         waiver={"by": AUTHOR, "by_id": AUTHOR_ID, "reason": "ship it", "head": HEAD},
@@ -502,7 +525,12 @@ def test_the_pr_authors_own_waiver_fails_the_gate() -> None:
     outcome = rg.decide("feat/x", [], "", [], facts, HEAD)
     assert not outcome.passes
     # The findings the waive set aside are listed, though the status is green.
-    assert "| F-aaaaaa | high |" in rg.render_summary(outcome, facts)
+    summary = rg.render_summary(outcome, facts)
+    assert "| F-aaaaaa | high |" in summary
+    # The next steps say the rule as it is (FND-6150): the author may dismiss
+    # at any severity, and only a waive needs someone else.
+    assert rg.NEXT_STEPS in summary
+    assert "critical or high one needs someone" not in summary
 
 
 def test_a_self_waiver_under_a_login_renamed_since_still_fails() -> None:

@@ -1601,7 +1601,8 @@ def _exempt_line(st: PRState) -> str:
 
 SELF_WAIVE_REFUSAL = (
     "the PR author can't waive their own pull request: ask a reviewer to "
-    "comment `/review waive <reason>`"
+    "comment `/review waive <reason>`, or close the findings the team will not "
+    "fix one by one with `/review dismiss F-... <reason>`"
 )
 
 
@@ -1627,8 +1628,12 @@ def waive(
     the reviewer's verdict back (`run`). Anyone who may ask for a review may
     waive (event.py decides who that is) except the pull request's own author:
     a waive turns the status, and so the Release Gate, green over open
-    blocking findings without closing any of them, so someone else has to
-    agree it can ship. Who is who is the numeric GitHub user id, never the login, which a
+    blocking findings without closing any of them, and over an incomplete
+    review too, so someone else has to agree it can ship. The author is not
+    stuck without it: `dismiss` lets them close any finding with its own
+    reason on record (FND-5993), but never turns an incomplete review green.
+    Dismiss and waive differ in reach, so they differ in who may use them
+    (FND-6150). Who is who is the numeric GitHub user id, never the login, which a
     rename changes: the actor's from the comment event (`actor_id`), the
     author's from the pull request itself. Either one missing refuses the
     waive. The waiver records `by_id` so the Release Gate can check it too."""
