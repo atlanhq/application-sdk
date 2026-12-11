@@ -68,7 +68,10 @@ from application_sdk.observability.correlation import get_correlation_context
 from application_sdk.observability.logger_adaptor_errors import (
     UnsupportedLogRecordError,
 )
-from application_sdk.observability.observability import AtlanObservability
+from application_sdk.observability.observability import (
+    _MAX_INFLIGHT_FLUSHES,
+    AtlanObservability,
+)
 from application_sdk.observability.utils import (
     build_otel_resource,
     get_observability_dir,
@@ -1711,8 +1714,14 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         from any other logger would find nothing to write. Works in three
         contexts:
 
-        - Async context (running event loop in this thread): schedules a task
-          in the owner's ``_flush_tasks``, so ``flush_all`` waits for it.
+        - Async context (running event loop in this thread): requests one
+          flush on the loop that runs the owner's periodic flush, as a worker
+          thread does (see :meth:`_request_flush`), so a burst of errors costs
+          one or two uploads, not one per line, and none runs on the caller's
+          loop. ``flush_all`` waits for it. When no periodic flush runs,
+          starts a task in the owner's ``_flush_tasks`` instead, unless
+          ``_MAX_INFLIGHT_FLUSHES`` are already running (a stalled object
+          store): the records then wait in the buffer for the next flush.
         - Worker thread with no running loop (a sync activity or a
           ``run_in_thread`` body): requests one flush on the loop that runs
           the owner's periodic flush and returns without waiting for it (see
@@ -1738,10 +1747,18 @@ class AtlanLoggerAdapter(AtlanObservability[Any]):
         try:
             try:
                 asyncio.get_running_loop()
-                # We're in an async context: schedule a non-blocking flush,
-                # tracked so ``flush_all`` waits for the records it took.
-                with owner._buffer_lock:
-                    owner._create_flush_task_locked(owner._flush_buffer())
+                # We're in an async context. Coalesce into one requested
+                # flush, as a worker thread does: a task per error line would
+                # pile up one upload, and one swapped-out batch, per call
+                # while the store stalls (FND-6145).
+                if not owner._request_flush():
+                    # No periodic flush to ask: flush here, tracked so
+                    # ``flush_all`` waits for the records it took, within the
+                    # cap ``add_record`` honours. Past it the records wait in
+                    # the buffer for the next flush.
+                    with owner._buffer_lock:
+                        if len(owner._flush_tasks) < _MAX_INFLIGHT_FLUSHES:
+                            owner._create_flush_task_locked(owner._flush_buffer())
             except RuntimeError:
                 # No running loop in this thread. Off the main thread, hand
                 # the flush to the periodic flush's loop: a new loop and a
