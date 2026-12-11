@@ -6,6 +6,7 @@ activities for automatic exposure via Model Context Protocol.
 """
 
 import inspect
+import math
 from collections.abc import Callable
 from typing import Any
 
@@ -59,6 +60,32 @@ def _check_tool_kwargs(
         )
 
 
+def _check_tool_timeout(
+    tool_name: str, func: Callable[..., Any], kwargs: dict[str, Any]
+) -> None:
+    """Raise at decoration time for a ``timeout`` that cannot bound a call.
+
+    The server folds ``timeout`` into the task's own bound (the lower of the
+    two wins), so it must be ``None`` or a positive, finite number of seconds.
+    ``bool`` is an ``int`` subclass and is refused as well.
+    """
+    if "timeout" not in kwargs:
+        return
+    timeout = kwargs["timeout"]
+    if timeout is None:
+        return
+    if (
+        isinstance(timeout, bool)
+        or not isinstance(timeout, (int, float))
+        or not math.isfinite(timeout)
+        or timeout <= 0
+    ):
+        raise TypeError(
+            f"@mcp_tool on {func.__qualname__} (tool {tool_name!r}): "
+            f"timeout={timeout!r} must be a positive number of seconds or None"
+        )
+
+
 def mcp_tool(
     name: str | None = None,
     description: str | None = None,
@@ -84,10 +111,14 @@ def mcp_tool(
             at startup. Passing one warns; it will be removed in v4.0.0.
         **kwargs: Extra keyword arguments for ``FastMCP.tool`` (for example
             ``tags`` or ``annotations``). Checked against its signature when
-            the decorator is applied.
+            the decorator is applied. ``timeout`` is the exception: the SDK
+            enforces it, and it can only tighten the task's own bound
+            (``@task`` ``timeout_seconds``, capped by
+            ``schedule_to_close_seconds``), never loosen or remove it.
 
     Raises:
-        TypeError: A keyword in ``**kwargs`` is not one ``FastMCP.tool`` accepts.
+        TypeError: A keyword in ``**kwargs`` is not one ``FastMCP.tool`` accepts,
+            or ``timeout`` is not ``None`` or a positive number of seconds.
 
     Examples:
         >>> @mcp_tool(name="add_numbers", description="Add two numbers", visible=True)
@@ -115,6 +146,7 @@ def mcp_tool(
     def decorator(f: Callable[..., Any]) -> Callable[..., Any]:
         tool_name = name if name else f.__name__
         _check_tool_kwargs(tool_name, f, kwargs)
+        _check_tool_timeout(tool_name, f, kwargs)
         mcp_metadata = MCPMetadata(
             name=tool_name,
             description=description if description else f.__doc__,

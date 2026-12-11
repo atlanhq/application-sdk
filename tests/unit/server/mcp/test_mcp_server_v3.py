@@ -35,7 +35,10 @@ Test Case Summary:
 +-------------------------------------------+-------------------------------------------+
 """
 
+import asyncio
 import json
+import os
+from collections.abc import AsyncIterator
 
 import pytest
 from fastmcp import Client
@@ -43,8 +46,10 @@ from fastmcp import Client
 from application_sdk.app.base import App
 from application_sdk.app.registry import AppRegistry, TaskRegistry
 from application_sdk.app.task import task
+from application_sdk.constants import MCP_METADATA_KEY
 from application_sdk.server.mcp import MCPServer
 from application_sdk.server.mcp.decorators import mcp_tool
+from application_sdk.server.mcp.server import _tool_timeout_seconds
 from tests.unit.server.mcp.conftest import APP_NAME, ProbeApp, ProbeInput, ProbeOutput
 
 
@@ -217,3 +222,199 @@ class TestDecoratorExtrasAtRegistration:
         (tool,) = await server.server.list_tools()
         assert tool.tags == {"metadata"}
         assert tool.title == "Tagged tool"
+
+
+# ---------------------------------------------------------------------------
+# Time bound — a call is bounded by the task's own timeout
+# ---------------------------------------------------------------------------
+
+TIMEOUT_APP_NAME = "mcp-timeout-app"
+#: How long a hung call may take before the test fails; well above the 1 s
+#: task bound, so a loaded runner does not trip it.
+REGRESSION_BOUND_SECONDS = 30.0
+
+
+@pytest.fixture
+async def timeout_server(
+    clean_app_registry: AppRegistry,
+    clean_task_registry: TaskRegistry,
+) -> AsyncIterator[tuple[MCPServer, list[str]]]:
+    """A server whose tools declare every source of a call's time bound."""
+    scratch_dirs: list[str] = []
+
+    class TimeoutApp(App):
+        name = TIMEOUT_APP_NAME
+
+        async def run(self, input: ProbeInput) -> ProbeOutput:
+            return ProbeOutput(result=input.value)
+
+        @task(timeout_seconds=1)
+        @mcp_tool(name="slow_tool", description="Outlives its task timeout")
+        async def slow_tool(self, input: ProbeInput) -> ProbeOutput:
+            path = self.run_scratch_dir
+            os.makedirs(path, exist_ok=True)
+            scratch_dirs.append(path)
+            await asyncio.Event().wait()  # hangs, as on a dead source socket
+            return ProbeOutput(result="finished")
+
+        @task(timeout_seconds=1)
+        @mcp_tool(name="swallowing_tool", description="Swallows its cancellation")
+        async def swallowing_tool(self, input: ProbeInput) -> ProbeOutput:
+            try:
+                await asyncio.Event().wait()
+            except asyncio.CancelledError:
+                pass  # deliberately swallowed: the bound must still hold
+            return ProbeOutput(result="late")
+
+        @task(timeout_seconds=60)
+        @mcp_tool(name="fast_tool", description="Finishes inside its timeout")
+        async def fast_tool(self, input: ProbeInput) -> ProbeOutput:
+            return ProbeOutput(result="fast")
+
+        @task(timeout_seconds=600, schedule_to_close_seconds=30)
+        @mcp_tool(name="capped_tool", description="Total ceiling below attempt")
+        async def capped_tool(self, input: ProbeInput) -> ProbeOutput:
+            return ProbeOutput(result="capped")
+
+        @task(timeout_seconds=600)
+        @mcp_tool(name="tightened_tool", description="Tighter MCP timeout", timeout=5)
+        async def tightened_tool(self, input: ProbeInput) -> ProbeOutput:
+            return ProbeOutput(result="tightened")
+
+        @task(timeout_seconds=20)
+        @mcp_tool(name="loosened_tool", description="Looser MCP timeout", timeout=900)
+        async def loosened_tool(self, input: ProbeInput) -> ProbeOutput:
+            return ProbeOutput(result="loosened")
+
+        @task(timeout_seconds=40)
+        @mcp_tool(name="unbounded_tool", description="MCP timeout=None", timeout=None)
+        async def unbounded_tool(self, input: ProbeInput) -> ProbeOutput:
+            return ProbeOutput(result="unbounded")
+
+        @task(timeout_seconds=60)
+        @mcp_tool(name="driver_timeout_tool", description="Raises TimeoutError")
+        async def driver_timeout_tool(self, input: ProbeInput) -> ProbeOutput:
+            raise TimeoutError("socket read timed out")
+
+    server = MCPServer(application_name=TIMEOUT_APP_NAME)
+    await server.register_tools_from_registry(TIMEOUT_APP_NAME)
+    yield server, scratch_dirs
+
+
+class TestTaskTimeoutBoundsTheCall:
+    async def test_call_outliving_task_timeout_errors_at_the_timeout(
+        self, timeout_server: tuple[MCPServer, list[str]]
+    ) -> None:
+        """A hung tool declared @task(timeout_seconds=1) is answered with a timeout; it used to run forever."""
+        server, _ = timeout_server
+        async with Client(server.server) as client:
+            # The tool never returns on its own, so only the 1 s task bound
+            # can end the call. The wait_for bound only decides how long a
+            # regression takes to fail.
+            result = await asyncio.wait_for(
+                client.call_tool(
+                    "slow_tool", {"input": {"value": "a"}}, raise_on_error=False
+                ),
+                timeout=REGRESSION_BOUND_SECONDS,
+            )
+
+        assert result.is_error
+        text = "".join(getattr(block, "text", "") for block in result.content)
+        assert text == "Tool 'slow_tool' timed out after 1s"
+
+    async def test_tool_swallowing_cancellation_still_times_out(
+        self, timeout_server: tuple[MCPServer, list[str]]
+    ) -> None:
+        """A tool that catches the cancellation and returns is not answered with success."""
+        server, _ = timeout_server
+        async with Client(server.server) as client:
+            result = await asyncio.wait_for(
+                client.call_tool(
+                    "swallowing_tool", {"input": {"value": "a"}}, raise_on_error=False
+                ),
+                timeout=REGRESSION_BOUND_SECONDS,
+            )
+
+        assert result.is_error
+        text = "".join(getattr(block, "text", "") for block in result.content)
+        assert text == "Tool 'swallowing_tool' timed out after 1s"
+
+    async def test_timed_out_call_removes_its_scratch_dir(
+        self, timeout_server: tuple[MCPServer, list[str]]
+    ) -> None:
+        """Cancellation still runs the call's cleanup: its scratch directory is gone."""
+        server, scratch_dirs = timeout_server
+        async with Client(server.server) as client:
+            await asyncio.wait_for(
+                client.call_tool(
+                    "slow_tool", {"input": {"value": "a"}}, raise_on_error=False
+                ),
+                timeout=REGRESSION_BOUND_SECONDS,
+            )
+
+        (path,) = scratch_dirs
+        assert not os.path.exists(path)
+
+    async def test_call_inside_timeout_succeeds(
+        self, timeout_server: tuple[MCPServer, list[str]]
+    ) -> None:
+        server, _ = timeout_server
+        async with Client(server.server) as client:
+            result = await client.call_tool("fast_tool", {"input": {"value": "a"}})
+
+        assert result.structured_content is not None
+        assert result.structured_content["result"] == "fast"
+
+    @pytest.mark.parametrize(
+        ("tool_name", "expected_timeout"),
+        [
+            pytest.param("fast_tool", 60.0, id="task-timeout"),
+            pytest.param("capped_tool", 30.0, id="schedule-to-close-caps-it"),
+            pytest.param("tightened_tool", 5.0, id="mcp-timeout-tightens"),
+            pytest.param("loosened_tool", 20.0, id="mcp-timeout-cannot-loosen"),
+            pytest.param("unbounded_tool", 40.0, id="mcp-timeout-none-keeps-bound"),
+        ],
+    )
+    async def test_bound_resolution(
+        self,
+        timeout_server: tuple[MCPServer, list[str]],
+        tool_name: str,
+        expected_timeout: float,
+    ) -> None:
+        """The bound is the task's, never wider and never absent."""
+        (task_meta,) = [
+            meta
+            for meta in TaskRegistry.get_instance().get_tasks_for_app(TIMEOUT_APP_NAME)
+            if meta.name == tool_name
+        ]
+        mcp_metadata = getattr(task_meta.func, MCP_METADATA_KEY)
+
+        assert _tool_timeout_seconds(task_meta, mcp_metadata) == expected_timeout
+
+    async def test_bound_is_not_handed_to_fastmcp(
+        self, timeout_server: tuple[MCPServer, list[str]]
+    ) -> None:
+        """The SDK wrapper enforces the bound, so fastmcp's own timeout stays off.
+
+        fastmcp's timeout answers a masked "Error calling tool" and logs a
+        traceback through its stdlib logger; two timers would also race.
+        """
+        server, _ = timeout_server
+        tool = await server.server.get_tool("tightened_tool")
+
+        assert tool is not None
+        assert tool.timeout is None
+
+    async def test_tool_raising_timeout_error_is_a_failure_not_a_timeout(
+        self, timeout_server: tuple[MCPServer, list[str]]
+    ) -> None:
+        """A TimeoutError the tool raises itself is answered as an internal error."""
+        server, _ = timeout_server
+        async with Client(server.server) as client:
+            result = await client.call_tool(
+                "driver_timeout_tool", {"input": {"value": "a"}}, raise_on_error=False
+            )
+
+        assert result.is_error
+        text = "".join(getattr(block, "text", "") for block in result.content)
+        assert text == "Tool 'driver_timeout_tool' failed with an internal error"

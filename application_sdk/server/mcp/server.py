@@ -6,6 +6,7 @@ activities marked with @mcp_tool decorators and mounts them on FastAPI
 using streamable HTTP transport.
 """
 
+import asyncio
 import functools
 import inspect
 import traceback
@@ -20,10 +21,12 @@ from fastmcp.server.http import StarletteWithLifespan
 from application_sdk.app.base import App, _remove_run_scratch_dir
 from application_sdk.app.context import AppContext, TaskExecutionContext
 from application_sdk.app.registry import _running_app_name
+from application_sdk.app.task import TaskMetadata
 from application_sdk.common.build_identity import build_identity
 from application_sdk.constants import MCP_METADATA_KEY
 from application_sdk.errors.base import AppError, redact_secrets
 from application_sdk.execution.heartbeat import NoopHeartbeatController
+from application_sdk.execution.retry import resolve_activity_time_bounds
 from application_sdk.observability.correlation import get_correlation_context
 from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.server.mcp.models import MCPMetadata
@@ -103,10 +106,32 @@ def _tool_error_for(exc: Exception, tool_name: str, app_name: str) -> ToolError:
     return ToolError(text)
 
 
+def _timeout_error_for(tool_name: str, app_name: str, timeout: float) -> ToolError:
+    """Log a call cancelled at its time bound and build what the caller sees.
+
+    The text names the tool and the bound, nothing from the call itself, so
+    the caller can tell a timeout from a failure and retry with a narrower ask.
+    """
+    text = f"Tool {tool_name!r} timed out after {timeout:g}s"
+    logger.error(
+        "MCP tool %s timed out for app %s after %gs; the call was cancelled",
+        tool_name,
+        app_name,
+        timeout,
+    )
+    return ToolError(text)
+
+
 def _guard_tool_errors(
-    tool_name: str, app_name: str, func: Callable[..., Any]
+    tool_name: str, app_name: str, func: Callable[..., Any], timeout: float
 ) -> Callable[..., Any]:
-    """Wrap a tool callable so no raw exception text reaches the MCP caller.
+    """Wrap a tool callable to bound its time and keep raw exception text off the wire.
+
+    The call is cancelled once it has run *timeout* seconds, and answered with
+    :func:`_timeout_error_for`. The bound is enforced here rather than through
+    ``FastMCP.tool(timeout=)``: fastmcp answers its own timeout with a masked
+    "Error calling tool" that does not say it timed out, and logs it with a
+    traceback through its stdlib logger, outside the SDK's.
 
     fastmcp answers an unhandled exception with ``str(exc)``, and logs its
     traceback through its own stdlib logger, outside the SDK's redaction. The
@@ -114,26 +139,32 @@ def _guard_tool_errors(
     :func:`_tool_error_for` (``from None``, so the original is not chained),
     which fastmcp passes through as-is and logs without a traceback.
     ``functools.wraps`` keeps the signature fastmcp builds the schema from.
+
+    *func* is a coroutine function: ``@task`` accepts only ``async def``
+    methods, and :func:`_bind_task_for_mcp` keeps that.
     """
-    if inspect.iscoroutinefunction(func):
-
-        @functools.wraps(func)
-        async def _guarded_async(*args: object, **kwargs: object) -> object:
-            try:
-                return await func(*args, **kwargs)
-            except Exception as exc:  # noqa: BLE001 — the MCP error boundary: logged, then answered as a sanitized ToolError
-                raise _tool_error_for(exc, tool_name, app_name) from None
-
-        return _guarded_async
 
     @functools.wraps(func)
-    def _guarded_sync(*args: object, **kwargs: object) -> object:
+    async def _guarded(*args: object, **kwargs: object) -> object:
+        deadline = asyncio.timeout(timeout)
         try:
-            return func(*args, **kwargs)
+            async with deadline:
+                result = await func(*args, **kwargs)
+        except TimeoutError as exc:
+            if not deadline.expired():
+                # The tool itself raised TimeoutError (a driver's, say): a
+                # failure like any other, not this bound expiring.
+                raise _tool_error_for(exc, tool_name, app_name) from None
+            raise _timeout_error_for(tool_name, app_name, timeout) from None
         except Exception as exc:  # noqa: BLE001 — the MCP error boundary: logged, then answered as a sanitized ToolError
             raise _tool_error_for(exc, tool_name, app_name) from None
+        if deadline.expired():
+            # The tool caught the cancellation and returned anyway: its
+            # result arrived past the bound, so it is not a success.
+            raise _timeout_error_for(tool_name, app_name, timeout)
+        return result
 
-    return _guarded_sync
+    return _guarded
 
 
 #: Prefix of the workflow ID an MCP tool call runs under; the tool name follows.
@@ -203,6 +234,30 @@ async def _call_with_bound_context(
         app_instance._task_context = None
         app_instance._context = None
         await _remove_run_scratch_dir((workflow_id, run_id), app_name)
+
+
+def _tool_timeout_seconds(task_meta: TaskMetadata, mcp_metadata: MCPMetadata) -> float:
+    """The bound on one MCP call to *task_meta*, in seconds.
+
+    The task's own bound on one attempt: ``timeout_seconds``, capped by
+    ``schedule_to_close_seconds`` when that is lower, resolved exactly as the
+    Temporal dispatch path resolves it
+    (:func:`~application_sdk.execution.retry.resolve_activity_time_bounds`).
+    An MCP call is one attempt, never retried, so the attempt bound is the
+    whole bound.
+
+    A ``timeout`` passed to ``@mcp_tool`` can tighten that bound, never loosen
+    or remove it: the lower of the two wins, and ``timeout=None`` leaves the
+    task's bound in place. A call with no bound would hold its coroutine and
+    connections in the handler process for as long as it hangs.
+    """
+    task_bound, _ = resolve_activity_time_bounds(
+        task_meta.timeout_seconds, task_meta.schedule_to_close_seconds
+    )
+    declared = mcp_metadata.kwargs.get("timeout")
+    if declared is None:
+        return float(task_bound)
+    return min(float(task_bound), float(declared))
 
 
 def _bind_task_for_mcp(
@@ -296,8 +351,10 @@ class MCPServer:
         Tool calls execute in-process in the server (no Temporal hop), against
         a fresh App instance per call with an app and task context bound —
         matching the Temporal activity execution model (see
-        :func:`_call_with_bound_context`). ``@task`` timeout/retry semantics do
-        NOT apply on the MCP path.
+        :func:`_call_with_bound_context`). Each call is bounded by the task's
+        own timeout (see :func:`_tool_timeout_seconds`): one that outlives it
+        is cancelled and answered with a timeout error. ``@task`` retry
+        semantics do NOT apply on the MCP path: a call is one attempt.
 
         Args:
             app_name: The app name used to look up tasks in the registry.
@@ -330,10 +387,15 @@ class MCPServer:
                         mcp_metadata.name,
                         app_name,
                         _bind_task_for_mcp(app_name, mcp_metadata.name, task_meta),
+                        _tool_timeout_seconds(task_meta, mcp_metadata),
                     ),
                     name=mcp_metadata.name,
                     description=mcp_metadata.description,
-                    **mcp_metadata.kwargs,
+                    **{
+                        key: value
+                        for key, value in mcp_metadata.kwargs.items()
+                        if key != "timeout"
+                    },
                 )
             else:
                 # conformance: ignore[L006] one-time startup enumeration over a small, statically-configured tool set; production logs are collected at INFO floor, so DEBUG would delete this from observability
