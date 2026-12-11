@@ -176,3 +176,12 @@ def test_every_cross_root_guard_runs_on_every_pr(guard: ModuleType) -> None:
     path = Path(guard.__file__).resolve()
     assert path.parent == Path(__file__).resolve().parent, path
     assert_runs_on_every_pr(path.relative_to(_REPO).as_posix())
+
+
+def test_this_guard_runs_on_every_pr() -> None:
+    """An unconditional job runs this module too, not only the guards it lists.
+
+    The suite's ``pytest`` job skips ``bump-version`` branches, and nothing
+    stops one from adding a cross-root read under ``tests/``.
+    """
+    assert_runs_on_every_pr(Path(__file__).relative_to(_REPO).as_posix())
