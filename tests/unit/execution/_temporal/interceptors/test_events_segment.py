@@ -237,3 +237,21 @@ class TestSegmentCountsOnlyPublishedEvents:
         assert labels["workflow_id"] == "wf-1"
         assert labels["event_id"] == event.metadata.event_id
         assert labels["k"] == "v"
+
+    async def test_empty_event_id_is_replaced_in_payload_and_label(self) -> None:
+        """An ``event_id=""`` is regenerated, so the published payload and the
+        Segment count carry the same, non-empty id to dedupe on."""
+        import orjson
+
+        sent: list[dict[str, Any]] = []
+
+        async def _invoke(*, operation, data, metadata):
+            sent.append(orjson.loads(data))
+
+        event = self._event()
+        event.metadata.event_id = ""
+        with self._publishing(_invoke, fallback=False) as send_metric:
+            assert await _publish_event_via_binding(event) is True
+        payload_id = sent[0]["metadata"]["event_id"]
+        assert payload_id
+        assert send_metric.call_args[0][0].labels["event_id"] == payload_id

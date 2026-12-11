@@ -337,7 +337,9 @@ def _enrich_event_metadata(event: Event) -> Event:
     except Exception:  # noqa: BLE001 — probe to detect activity context; exception is expected when called outside an activity
         logger.debug("Not in activity context, cannot enrich event metadata")
 
-    if event.metadata.event_id is None:
+    # An empty id is as useless for dedupe as a missing one: replace both, so
+    # the payload and its Segment count always carry the same usable id.
+    if not event.metadata.event_id:
         event.metadata.event_id = _event_id(event)
 
     return event
