@@ -14,7 +14,7 @@ import base64
 import json
 import re
 import zlib
-from collections.abc import Callable, Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import fields
 from typing import Any, Protocol, TypeVar
 
@@ -32,6 +32,12 @@ CATEGORIES = (
 )
 BODY_KEEP = 600  # characters of an open finding's body kept in the state
 EVIDENCE_KEEP_RESOLVED = 160  # the part the fingerprint is built from
+
+
+class Quoted(Protocol):
+    """A finding's quoted code."""
+
+    evidence: str
 
 
 class StoredFinding(Protocol):
@@ -76,7 +82,7 @@ def leading_lines(text: str, limit: int) -> str:
     return "\n".join(out)
 
 
-def quote_stored(f: StoredFinding) -> bool:
+def quote_stored(f: Quoted) -> bool:
     """Whether `f` still has its quoted code. A finding is never made without
     one, so an empty quote is one the state left out (`shrink`'s
     `drop_quotes`): there is nothing to match, which proves nothing about
@@ -93,7 +99,7 @@ def known(cls: type, raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def shrink(
-    findings: list[StoredFinding],
+    findings: Sequence[StoredFinding],
     rows: list[dict[str, Any]],
     body_keep: int = BODY_KEEP,
     *,
@@ -197,8 +203,8 @@ S = TypeVar("S")
 
 
 def decode_state(
-    state_cls: Callable[..., S],
-    finding_cls: Callable[..., StoredFinding],
+    state_cls: type[S],
+    finding_cls: type[StoredFinding],
     comment_body: str,
     marker: str,
 ) -> S | None:
@@ -208,10 +214,9 @@ def decode_state(
     if raw is None:
         return None
     raw["findings"] = [
-        finding_cls(**known(finding_cls, f))  # type: ignore[arg-type]
-        for f in raw.get("findings", [])
+        finding_cls(**known(finding_cls, f)) for f in raw.get("findings", [])
     ]
-    return state_cls(**known(state_cls, raw))  # type: ignore[arg-type]
+    return state_cls(**known(state_cls, raw))
 
 
 class HoldsFindings(Protocol[F]):

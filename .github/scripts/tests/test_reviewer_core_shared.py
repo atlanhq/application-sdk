@@ -73,7 +73,8 @@ def _functions(path: Path) -> dict[str, tuple[int, int, str]]:
                         *(ast.dump(b) for b in body),
                     ]
                 )
-                out[prefix + n.name] = (start, n.end_lineno - start + 1, code)
+                end = n.end_lineno or n.lineno
+                out[prefix + n.name] = (start, end - start + 1, code)
                 walk(n, f"{prefix}{n.name}.")
             elif isinstance(n, ast.ClassDef):
                 walk(n, f"{prefix}{n.name}.")

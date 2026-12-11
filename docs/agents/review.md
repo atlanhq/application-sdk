@@ -20,10 +20,10 @@ answered with a pointer to `/lens`; other comments get no reply.
 
 | What | Where |
 |---|---|
-| Model, cost cap, round limits | `.github/lens/config.toml` |
+| Model, cost cap, round limits, who may dismiss a blocking finding (`[dismiss] blocking`) | `.github/lens/config.toml` |
 | Which review cards apply to which paths | `.github/lens/rules.toml` |
 | Review cards (what to check per area) | `.github/lens/cards/` |
-| Reviewer code | `.github/scripts/lens/` |
+| Reviewer code | `.github/scripts/lens/`, on the engine it shares with connector-reviewer: `.github/scripts/reviewer_core/` |
 
 Config is read from the base branch only, so a PR cannot retune its own
 reviewer.
