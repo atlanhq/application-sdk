@@ -517,6 +517,10 @@ def render_summary(outcome: Outcome, review: ReviewFacts) -> str:
                 f"- **{f.id}**: {_cell(f.suggestion, SUGGESTION_KEEP)}"
                 for f in suggested
             ]
+    # What to do next shows with open findings, and with an incomplete review
+    # (`error`) that has none: there, dismissing cannot help and only someone
+    # else's waive can, which the author must be told (FND-6150).
+    if review_failed and (review.findings or review.state == "error"):
         out += ["", NEXT_STEPS]
     if review.advisories and review_failed:
         out += ["", "### Reminders", ""]

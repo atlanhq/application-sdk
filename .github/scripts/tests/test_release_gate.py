@@ -460,6 +460,28 @@ def test_failure_names_the_open_findings() -> None:
     assert "F-cccccc" not in message
 
 
+def test_an_incomplete_review_with_every_finding_dismissed_says_what_to_do() -> None:
+    """FND-6150: an incomplete review stays red after the author dismissed
+    every finding. With nothing open to list, the summary must still say
+    that a dismiss cannot clear it and a waive by someone else can."""
+    state = PRState(
+        round=1,
+        unread={"app/huge.py": "over 1500 changed lines"},
+        findings=[_finding("F-aaaaaa", "high", status="wontfix")],
+    )
+    rows = [_row(STATUS_CONTEXT, "error", APP, "review incomplete — 1 file not read")]
+    facts = _facts(rows, state)
+    assert facts.findings == ()
+    outcome = rg.decide("feat/x", [], "", [], facts, HEAD)
+    assert not outcome.passes
+    summary = rg.render_summary(outcome, facts)
+    assert rg.NEXT_STEPS in summary and "Open findings" not in summary
+    # A review still running has nothing to act on yet.
+    pending = _facts([_row(STATUS_CONTEXT, "pending", APP)], state)
+    running = rg.decide("feat/x", [], "", [], pending, HEAD)
+    assert rg.NEXT_STEPS not in rg.render_summary(running, pending)
+
+
 def test_failure_without_a_readable_state_still_blocks() -> None:
     facts = _facts([_row(STATUS_CONTEXT, "failure", APP, "2 blocking")])
     passes, message = rg.decide_review(facts, HEAD)
