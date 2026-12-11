@@ -25,12 +25,16 @@ class MergeFetchFailuresInput(Input):
         scoped_unpersisted_count: The run's summed
             ``fetch-failures-scoped-unpersisted`` metric — scoped lines in a
             part that failed to upload.
+        scoped_duplicate_count: The run's summed
+            ``fetch-failures-scoped-duplicates`` metric — scoped calls an
+            activity did not keep because the same scope was already kept.
     """
 
     failure_count: int = Field(default=0, ge=0)
     unpersisted_count: int = Field(default=0, ge=0)
     scoped_truncated_count: int = Field(default=0, ge=0)
     scoped_unpersisted_count: int = Field(default=0, ge=0)
+    scoped_duplicate_count: int = Field(default=0, ge=0)
 
 
 class MergeFetchFailuresOutput(Output):

@@ -32,7 +32,7 @@ do-not-edit:   re-run the skill instead of hand-editing
 | `application_sdk.main` | Dev entry point — run_dev_combined() and AppConfig for local execution and container startup | 2 |
 | `application_sdk.main_errors` | Typed error leaves raised by the main entry point — app module resolution, run mode, Dapr detection | 4 |
 | `application_sdk.observability` | Logging context — ExecutionContext, CorrelationContext, request/correlation helpers | 157 |
-| `application_sdk.outputs` | Output collectors and record models for Automation Engine | 50 |
+| `application_sdk.outputs` | Output collectors and record models for Automation Engine | 51 |
 | `application_sdk.pkl_version` | The Pkl toolchain pin — the one version CI renders contracts with, readable by an app's own tooling so a local render predicts the freshness gate | 1 |
 | `application_sdk.preflight` | _(no description)_ | 78 |
 | `application_sdk.server` | FastAPI server, MCP integration, middleware, health endpoint | 30 |
@@ -9317,7 +9317,7 @@ Output collectors and record models for Automation Engine
 #### `merge_run_log`
 
 - **Import:** `from application_sdk.outputs.skipped import merge_run_log`
-- **Signature:** `merge_run_log(run_prefix: str, scratch_dir: str, layout: RunLogLayout) -> MergeResult`
+- **Signature:** `merge_run_log(run_prefix: str, ...)`
 - **Summary:** Concatenate one run log's parts into one capped file and register the artifact.
 - **Defined in:** `application_sdk/outputs/skipped.py`
 
@@ -9436,6 +9436,13 @@ Output collectors and record models for Automation Engine
 
 - **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_PARTS_DIR`
 - **Signature:** `FETCH_FAILURES_PARTS_DIR: Final`
+- **Summary:** _(no docstring)_
+- **Defined in:** `application_sdk/outputs/fetch_failures.py`
+
+#### `FETCH_FAILURES_SCOPED_DUPLICATES_METRIC`
+
+- **Import:** `from application_sdk.outputs.fetch_failures import FETCH_FAILURES_SCOPED_DUPLICATES_METRIC`
+- **Signature:** `FETCH_FAILURES_SCOPED_DUPLICATES_METRIC: Final`
 - **Summary:** _(no docstring)_
 - **Defined in:** `application_sdk/outputs/fetch_failures.py`
 

@@ -90,6 +90,7 @@ from application_sdk.outputs import Metric, get_outputs
 from application_sdk.outputs.fetch_failures import (
     FETCH_FAILURES_FILE,
     FETCH_FAILURES_METRIC,
+    FETCH_FAILURES_SCOPED_DUPLICATES_METRIC,
     FETCH_FAILURES_SCOPED_TRUNCATED_METRIC,
     FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC,
     FETCH_FAILURES_UNPERSISTED_METRIC,
@@ -492,6 +493,9 @@ async def _merge_fetch_failures(app_instance: App) -> None:
                 ),
                 scoped_unpersisted_count=int(
                     outputs.numeric_metric(FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC)
+                ),
+                scoped_duplicate_count=int(
+                    outputs.numeric_metric(FETCH_FAILURES_SCOPED_DUPLICATES_METRIC)
                 ),
             )
         )

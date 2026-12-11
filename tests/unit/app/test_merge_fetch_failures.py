@@ -7,6 +7,7 @@ from unittest import mock
 import orjson
 import pytest
 
+import application_sdk.outputs.fetch_failures as fetch_failures
 import application_sdk.storage as storage
 from application_sdk.app import base
 from application_sdk.contracts.base import PublishInputMixin
@@ -20,11 +21,18 @@ from application_sdk.outputs.fetch_failures import (
     FETCH_FAILURES_FILE,
     FETCH_FAILURES_INCOMPLETE_FILE,
     FETCH_FAILURES_METRIC,
+    FETCH_FAILURES_SCOPED_DUPLICATES_METRIC,
     FETCH_FAILURES_SCOPED_TRUNCATED_METRIC,
     FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC,
     FETCH_FAILURES_TRUNCATED_METRIC,
     FETCH_FAILURES_UNPERSISTED_METRIC,
     MAX_SKIPPED_RECORDS,
+    FetchFailureReason,
+    FetchFailureScope,
+    FetchFailureSink,
+    current_fetch_failures,
+    persist_activity_fetch_failures,
+    record_fetch_failure,
 )
 
 
@@ -73,10 +81,14 @@ async def test_scoped_losses_reach_the_merge_input(collector, app):
     collector.add_metric(Metric(name=FETCH_FAILURES_METRIC, value=7))
     collector.add_metric(Metric(name=FETCH_FAILURES_SCOPED_TRUNCATED_METRIC, value=3))
     collector.add_metric(Metric(name=FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC, value=1))
+    collector.add_metric(Metric(name=FETCH_FAILURES_SCOPED_DUPLICATES_METRIC, value=2))
     await app_workflow._merge_fetch_failures(app)
     app.merge_fetch_failures.assert_awaited_once_with(
         MergeFetchFailuresInput(
-            failure_count=7, scoped_truncated_count=3, scoped_unpersisted_count=1
+            failure_count=7,
+            scoped_truncated_count=3,
+            scoped_unpersisted_count=1,
+            scoped_duplicate_count=2,
         )
     )
 
@@ -224,8 +236,9 @@ async def test_marker_is_pending_while_the_merge_runs(
     collector, store, counts, pending
 ):
     with (
-        mock.patch.object(
-            base, "_merge_fetch_failure_parts", side_effect=RuntimeError("store down")
+        mock.patch(
+            "application_sdk.outputs.skipped.merge_run_log",
+            side_effect=RuntimeError("store down"),
         ),
         pytest.raises(RuntimeError),
     ):
@@ -261,6 +274,90 @@ async def test_scoped_lines_are_deduplicated(collector, store):
     await _merge(3)
 
     assert store[_FILE_KEY] == scoped + _line(1)
+    assert not collector.numeric_metric(FETCH_FAILURES_TRUNCATED_METRIC)
+
+
+async def test_merge_dedupe_ignores_the_order_of_types(collector, store):
+    def scoped(types):
+        return orjson.dumps(
+            {
+                "reason": "not_found",
+                "scope": {"prefix": "default/snowflake/1/DB1", "types": types},
+            },
+            option=orjson.OPT_APPEND_NEWLINE,
+        )
+
+    _part(store, "a.ndjson", [scoped(["Table", "View"])])
+    _part(store, "b.ndjson", [scoped(["View", "Table"])])
+
+    out = await _merge(2)
+
+    assert out.kept == 1
+
+
+async def _record_persist_and_merge(tmp_path, scopes) -> None:
+    """One activity records ``scopes`` (None = unscoped), then the run merges."""
+    sink = FetchFailureSink()
+    token = current_fetch_failures.set(sink)
+    try:
+        for i, scope in enumerate(scopes):
+            record_fetch_failure(
+                FetchFailureReason.SOURCE_UNAVAILABLE,
+                entity_type="Database",
+                record_id=f"db{i}",
+                scope=scope,
+            )
+    finally:
+        current_fetch_failures.reset(token)
+    with (
+        mock.patch(
+            "application_sdk.execution._temporal.activity_utils.build_output_path",
+            return_value=_RUN,
+        ),
+        mock.patch.object(
+            fetch_failures,
+            "_part_location",
+            return_value=(tmp_path / "part.ndjson", "part.ndjson"),
+        ),
+    ):
+        await persist_activity_fetch_failures(sink)
+
+    app = mock.MagicMock()
+    app.merge_fetch_failures = lambda inp: base.App.merge_fetch_failures(
+        mock.MagicMock(), inp
+    )
+    await app_workflow._merge_fetch_failures(app)
+
+
+async def test_repeated_scoped_calls_are_not_truncated(collector, store, tmp_path):
+    db1 = FetchFailureScope(prefix="default/snowflake/1700000000/DB1")
+
+    await _record_persist_and_merge(tmp_path, [db1] * 5)
+
+    assert len(store[_FILE_KEY].splitlines()) == 1
+    metrics = collector.to_dict()["metrics"]
+    assert metrics[FETCH_FAILURES_METRIC] == 5
+    assert metrics[FETCH_FAILURES_SCOPED_DUPLICATES_METRIC] == 4
+    assert FETCH_FAILURES_TRUNCATED_METRIC not in metrics
+    assert _MARKER_KEY not in store
+
+
+async def test_scoped_line_past_the_bound_counts_only_as_scoped_truncated(
+    collector, store, tmp_path
+):
+    with mock.patch.object(fetch_failures, "MAX_SCOPED_FETCH_FAILURES", 1):
+        await _record_persist_and_merge(
+            tmp_path,
+            [
+                FetchFailureScope(prefix="default/snowflake/1/DB1"),
+                FetchFailureScope(prefix="default/snowflake/1/DB2"),
+            ],
+        )
+
+    metrics = collector.to_dict()["metrics"]
+    assert metrics[FETCH_FAILURES_SCOPED_TRUNCATED_METRIC] == 1
+    assert FETCH_FAILURES_TRUNCATED_METRIC not in metrics
+    assert orjson.loads(store[_MARKER_KEY]) == {"truncated": 1, "unpersisted": 0}
 
 
 async def test_scoped_bound_exceeded_in_the_merge_writes_the_marker(collector, store):
@@ -278,6 +375,7 @@ async def test_scoped_bound_exceeded_in_the_merge_writes_the_marker(collector, s
     assert out.kept == 3
     assert orjson.loads(store[_MARKER_KEY]) == {"truncated": 1, "unpersisted": 0}
     assert collector.numeric_metric(FETCH_FAILURES_SCOPED_TRUNCATED_METRIC) == 1
+    assert not collector.numeric_metric(FETCH_FAILURES_TRUNCATED_METRIC)
 
 
 @pytest.mark.parametrize(

@@ -23,17 +23,17 @@ from application_sdk.outputs import (
     record_fetch_failure,
 )
 from application_sdk.outputs.fetch_failures import (
+    FETCH_FAILURES_LAYOUT,
     FETCH_FAILURES_METRIC,
     FETCH_FAILURES_SCOPED_TRUNCATED_METRIC,
     FETCH_FAILURES_SCOPED_UNPERSISTED_METRIC,
     FETCH_FAILURES_UNPERSISTED_METRIC,
     FetchFailureSink,
-    _merge_fetch_failure_parts,
     current_fetch_failures,
     persist_activity_fetch_failures,
     reason_metric_name,
 )
-from application_sdk.outputs.skipped import activity_part_stem
+from application_sdk.outputs.skipped import activity_part_stem, merge_run_log
 
 _RUN_PREFIX = "artifacts/apps/a/workflows/wf/run"
 
@@ -191,6 +191,21 @@ class TestRecordFetchFailure:
         lines = _lines(store[_PART_KEY])
         assert [line["record_id"] for line in lines] == ["db0", "r0", "r1"]
         assert collector.to_dict()["metrics"][FETCH_FAILURES_METRIC] == 5
+
+    async def test_order_of_types_makes_one_scope(self, collector, sink, store):
+        for types in (("Table", "View"), ("View", "Table", "View")):
+            record_fetch_failure(
+                FetchFailureReason.SOURCE_UNAVAILABLE,
+                entity_type="Database",
+                record_id="DB1",
+                scope=FetchFailureScope(
+                    prefix="default/snowflake/1700000000/DB1", types=types
+                ),
+            )
+        await persist_activity_fetch_failures(sink)
+
+        (line,) = _lines(store[_PART_KEY])
+        assert line["scope"]["types"] == ["Table", "View"]
 
     async def test_scoped_bound_is_counted(self, collector, sink, store):
         with mock.patch.object(fetch_failures, "MAX_SCOPED_FETCH_FAILURES", 1):
@@ -449,7 +464,7 @@ class TestMerge:
         store[f"{_RUN_PREFIX}/fetch-failures/parts/a.ndjson"] = b'{"n":1}\n'
         store[f"{_RUN_PREFIX}/fetch-failures/parts/b.ndjson"] = b'{"n":2}\n{"n":3}\n'
 
-        result, _ = await _merge_fetch_failure_parts(_RUN_PREFIX, str(tmp_path))
+        result = await merge_run_log(_RUN_PREFIX, str(tmp_path), FETCH_FAILURES_LAYOUT)
 
         key = f"{_RUN_PREFIX}/fetch-failures.ndjson"
         assert (result.key, result.kept) == (key, 3)
@@ -459,7 +474,7 @@ class TestMerge:
         }
 
     async def test_no_parts_adds_no_artifact(self, collector, store, tmp_path):
-        result, _ = await _merge_fetch_failure_parts(_RUN_PREFIX, str(tmp_path))
+        result = await merge_run_log(_RUN_PREFIX, str(tmp_path), FETCH_FAILURES_LAYOUT)
         assert result.key is None
         assert collector.to_dict() == {}
 

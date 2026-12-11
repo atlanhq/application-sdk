@@ -115,10 +115,11 @@ from application_sdk.observability.logger_adaptor import get_logger
 from application_sdk.observability.observability import AtlanObservability
 from application_sdk.outputs import Metric, get_outputs
 from application_sdk.outputs.fetch_failures import (
+    FETCH_FAILURES_LAYOUT,
     FETCH_FAILURES_SCOPED_TRUNCATED_METRIC,
     FETCH_FAILURES_TRUNCATED_METRIC,
     _clear_incomplete_marker,
-    _merge_fetch_failure_parts,
+    _ScopedFirst,
     _write_incomplete_marker,
 )
 from application_sdk.preflight.policy import Posture
@@ -2320,6 +2321,7 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         from application_sdk.execution._temporal.activity_utils import (  # noqa: PLC0415 — circular: as above
             run_temp_dir,
         )
+        from application_sdk.outputs.skipped import merge_run_log  # noqa: PLC0415
 
         run_prefix, scratch_dir = build_output_path(), run_temp_dir()
         # Pessimistic first: if the merge or anything after it fails, the
@@ -2328,10 +2330,23 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         if input.scoped_unpersisted_count:
             pending["unpersisted"] = input.scoped_unpersisted_count
         await _write_incomplete_marker(run_prefix, scratch_dir, pending)
-        merged, scoped_dropped = await _merge_fetch_failure_parts(
-            run_prefix, scratch_dir
+        scoped = _ScopedFirst()
+        merged = await merge_run_log(
+            run_prefix, scratch_dir, FETCH_FAILURES_LAYOUT, append=scoped
         )
-        truncated = max(0, input.failure_count - input.unpersisted_count - merged.kept)
+        # Lost to the line cap only: duplicate and over-bound scoped calls are
+        # not in the file either, but are counted on their own.
+        truncated = max(
+            0,
+            input.failure_count
+            - input.unpersisted_count
+            - merged.kept
+            - input.scoped_duplicate_count
+            - input.scoped_truncated_count
+            - scoped.duplicates
+            - scoped.dropped,
+        )
+        scoped_dropped = scoped.dropped
         if truncated:
             get_outputs().add_metric(
                 Metric(name=FETCH_FAILURES_TRUNCATED_METRIC, value=truncated)
