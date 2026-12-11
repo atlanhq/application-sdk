@@ -115,3 +115,21 @@ def suspect_paths(refusal: dict[str, Any]) -> list[str]:
         for p in cast(dict[str, list[str]], s.get("files") or {}):
             seen.setdefault(p, None)
     return list(seen)
+
+
+class BundleStop(Protocol):
+    """How a reviewer's `agent.BundleResult` ended."""
+
+    stop: str
+    tool_calls: dict[str, int]
+
+
+def no_answer(res: BundleStop) -> bool:
+    """Whether a bundle's loop ended without an answer: on empty turns or a
+    forced final turn (a retry's included), with no code_comment call at any
+    turn (one with no comments is an answer: "nothing found") and no
+    task_done. A failed bundle (budget, error, refusal) is not this: its stop
+    already makes the review incomplete."""
+    return res.stop in ("empty_turns", "final_round") and not res.tool_calls.get(
+        "code_comment"
+    )

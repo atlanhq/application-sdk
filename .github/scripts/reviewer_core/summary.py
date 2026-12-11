@@ -10,6 +10,7 @@ details, its verdict text) is passed in; each reviewer binds it once in its
 from __future__ import annotations
 
 import json
+import re
 import urllib.parse
 from collections.abc import Callable, Mapping
 from typing import Any
@@ -313,3 +314,33 @@ def to_json(
         indent=2,
         default=str,
     )
+
+
+def code_span(text: str) -> str:
+    """`text` as a Markdown code span it cannot break out of. Paths and code
+    come from the PR, so a backtick in one must not close the span and let the
+    rest render as Markdown in the reviewer's own summary: the fence is longer
+    than any backtick run inside, and line breaks (which would end the line the
+    span sits on) become spaces."""
+    text = re.sub(r"[\r\n]+", " ", text)
+    runs = [len(m) for m in re.findall(r"`+", text)]
+    if not runs:
+        return f"`{text}`"
+    fence = "`" * (max(runs) + 1)
+    return f"{fence} {text} {fence}"
+
+
+def capped(text: str, chars: int | None) -> str:
+    """`text` cut to `chars` characters with an ellipsis; whole when `chars` is None."""
+    return text if chars is None or len(text) <= chars else text[:chars].rstrip() + " …"
+
+
+def no_state_marker(marker: str, text: str) -> str:
+    """The summary with the state marker's name made inert.
+
+    Finding titles and bodies come from the model, which reads the pull
+    request. Text that spelled out a state block would otherwise sit in the
+    same comment as the real one. The real block is appended after this and
+    is the last in the comment, which is the one the state decoder reads; this
+    keeps the visible text from containing a second well-formed block at all."""
+    return text.replace(marker + ":", marker + "\u200b:")

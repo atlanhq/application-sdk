@@ -17,6 +17,7 @@ as any file too large to read does (FND-5647).
 from __future__ import annotations
 
 import fnmatch
+import re
 from dataclasses import dataclass
 
 from . import context
@@ -122,3 +123,19 @@ def select_files(
         else:
             reviewed.append(fd)
     return Selection(reviewed=reviewed, skipped=skipped)
+
+
+# Why a changed file the line review skipped for size was skipped, as the run
+# says it; `/<reviewer> large-files` reads such a file when it is within reach.
+LARGE_FILES_REASON = f"over {DEFAULT_MAX_CHANGED_LINES} changed lines"
+DELETED_TOO_LARGE = re.compile(r"deleted, (\d+) lines: too large")
+
+
+def large_files_can_read(why: str) -> bool:
+    """Whether the reviewer's `large-files` opt-in would read a file skipped for
+    this reason: one over the default limit and within the opt-in ceiling
+    (never one past the bundle cap, nor one already past the ceiling)."""
+    if why == LARGE_FILES_REASON:
+        return True
+    m = DELETED_TOO_LARGE.match(why)
+    return bool(m) and int(m.group(1)) <= LARGE_FILES_MAX_CHANGED_LINES

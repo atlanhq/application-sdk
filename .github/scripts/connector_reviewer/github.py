@@ -238,18 +238,6 @@ class GitHub(GitHubClient):
         if state != "pending":
             record_verdict(sha)
 
-    def react(self, comment_id: int, content: str) -> None:
-        """A reaction on the `/review` comment: 👀 started, 🚀 posted, 😕 failed/dropped.
-        Best-effort — a reaction that fails must never fail the review."""
-        try:
-            self._call(
-                "POST",
-                f"/repos/{self.repo}/issues/comments/{comment_id}/reactions",
-                {"content": content},
-            )
-        except GitHubError:
-            pass
-
     def comment(self, number: int, body: str) -> int:
         """Posts a PR comment; returns its id (0 if GitHub did not say)."""
         out = self._call(

@@ -19,10 +19,10 @@ match one of its globs carries its note.
 from __future__ import annotations
 
 import functools
-import re
 from dataclasses import dataclass
 
 from reviewer_core.diff import changed_paths  # noqa: F401 - re-exported
+from reviewer_core.summary import code_span as _code
 
 _MAX_NAMED = 3
 _PATHS = "{paths}"
@@ -130,19 +130,6 @@ def glob_match(path: str, glob: str) -> bool:
             return False
         states = _closure(steps, nxt)
     return len(steps) in states
-
-
-def _code(path: str) -> str:
-    """`path` as a Markdown code span it cannot break out of. Paths come from the PR,
-    so a backtick in one must not close the span and let the rest render as Markdown
-    in the reviewer's own summary: the fence is longer than any backtick run inside,
-    and line breaks (which would end the line the note sits on) become spaces."""
-    path = re.sub(r"[\r\n]+", " ", path)
-    runs = [len(m) for m in re.findall(r"`+", path)]
-    if not runs:
-        return f"`{path}`"
-    fence = "`" * (max(runs) + 1)
-    return f"{fence} {path} {fence}"
 
 
 def notes(

@@ -59,15 +59,18 @@ from reviewer_core.select import (
     DEFAULT_EXCLUDE,
     DEFAULT_MAX_CHANGED_LINES,
     LARGE_FILES_MAX_CHANGED_LINES,
+    LARGE_FILES_REASON,  # noqa: F401 - re-exported
     excluded,
     model_visible,
     select_files,
 )
+from reviewer_core.select import large_files_can_read as _large_files_can_read
 from reviewer_core.summary import (  # noqa: F401 - re-exported
     COMMENT_LIMIT,
     NO_REVIEW_FILES_SHOWN,
     STATE_NOT_STORED,
     STATE_TOO_LARGE,
+    capped,
     run_failed,
     shallow_note,
 )
@@ -2807,13 +2810,6 @@ def _details(f: Finding, blob_base: str, chars: int | None = None) -> str:
     text for a PR too large to show every finding in full."""
     ext = "." + f.path.rsplit(".", 1)[-1] if "." in f.path else ""
 
-    def cap(text: str) -> str:
-        return (
-            text
-            if chars is None or len(text) <= chars
-            else text[:chars].rstrip() + " …"
-        )
-
     out = [
         f"<details><summary>{_SEV_ICON[f.severity]} {f.id} · {f.severity} · {f.category} · "
         f"{_principle(f)} — {f.title}{_contested(f)}</summary>\n",
@@ -2825,9 +2821,9 @@ def _details(f: Finding, blob_base: str, chars: int | None = None) -> str:
             "against the code did not confirm every step, so it is medium and does not block. "
             f"Its reason: {f.contested}\n"
         )
-    out.append(cap(f.body.strip()))
+    out.append(capped(f.body.strip(), chars))
     if f.scenario.strip():
-        out.append(f"\n**When it fails:** {cap(f.scenario.strip())}")
+        out.append(f"\n**When it fails:** {capped(f.scenario.strip(), chars)}")
     if f.origin == gate.ORIGIN and f.suggestion.strip() and chars != 0:
         # The diff from the render to the pull request (gate.py). Fenced longer
         # than any backtick run in it: its lines are the pull request's text.
@@ -2835,7 +2831,7 @@ def _details(f: Finding, blob_base: str, chars: int | None = None) -> str:
         fence = "`" * max(3, max(runs, default=0) + 1)
         out.append(
             "\n**Diff from the render** (`-` is what bootstrap renders, `+` what this "
-            f"pull request has):\n\n{fence}diff\n{cap(f.suggestion.rstrip())}\n{fence}"
+            f"pull request has):\n\n{fence}diff\n{capped(f.suggestion.rstrip(), chars)}\n{fence}"
         )
     elif f.suggestion.strip() and chars != 0:
         # Longer than any backtick run inside, so a suggestion that itself holds a
@@ -2904,20 +2900,6 @@ def _retry_hint(res: RunResult) -> str:
         return UNREAD_HINT + _large_files_hint(st)
     hint = _failure_hint(res)
     return f"{hint} {UNREAD_HINT}{_large_files_hint(st)}" if st.unread else hint
-
-
-LARGE_FILES_REASON = f"over {DEFAULT_MAX_CHANGED_LINES} changed lines"
-_DELETED_TOO_LARGE = re.compile(r"deleted, (\d+) lines: too large")
-
-
-def _large_files_can_read(why: str) -> bool:
-    """Whether `/review large-files` would read a file skipped for this reason: one
-    over the default limit and within the opt-in ceiling (never one past the
-    bundle cap, nor one already past the ceiling)."""
-    if why == LARGE_FILES_REASON:
-        return True
-    m = _DELETED_TOO_LARGE.match(why)
-    return bool(m) and int(m.group(1)) <= LARGE_FILES_MAX_CHANGED_LINES
 
 
 def _large_files_hint(st: PRState) -> str:
@@ -3129,17 +3111,6 @@ def _facts_lines(st: PRState, res: RunResult) -> list[str]:
             line += f" *Line review:* {plain(a)}"
         out.append(line + "\n")
     return out
-
-
-def _no_state_marker(text: str) -> str:
-    """The summary with the state marker's name made inert.
-
-    Finding titles and bodies come from the model, which reads the pull
-    request. Text that spelled out a state block would otherwise sit in the
-    same comment as the real one. The real block is appended after this and
-    is the last in the comment, which is the one `PRState.decode` reads; this
-    keeps the visible text from containing a second well-formed block at all."""
-    return text.replace(STATE_MARKER + ":", STATE_MARKER + "\u200b:")
 
 
 def _without_resolved(lines: list[str]) -> list[str]:
@@ -3361,3 +3332,4 @@ _details_block = partial(summary.details_block, _details)
 verify_cut_off_report = partial(summary.verify_cut_off_report, verify_cut_off_line)
 verdict_brief = partial(summary.verdict_brief, _verdict_brief)
 to_json = partial(summary.to_json, verify_cut_off_report, verify_skipped_report)
+_no_state_marker = partial(summary.no_state_marker, STATE_MARKER)

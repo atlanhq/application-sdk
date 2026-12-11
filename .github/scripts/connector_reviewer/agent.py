@@ -48,6 +48,7 @@ from reviewer_core.manifest import (  # noqa: F401 - re-exported
     SHALLOW_BEFORE_TURN,
     initial_sources,
     is_shallow,
+    no_answer,
     prompt_locations,
     refusal_record,
     suspect_paths,
@@ -181,17 +182,6 @@ class BundleResult:
     def shallow(self) -> bool:
         """Reviewed shallowly (`reviewer_core.manifest.is_shallow`)."""
         return is_shallow(self.ceiling_turn)
-
-
-def no_answer(res: BundleResult) -> bool:
-    """Whether a bundle's loop ended without an answer: on empty turns or a
-    forced final turn (the retry's included), with no code_comment call at
-    any turn (one with no comments is an answer: "nothing found") and no
-    task_done. A failed bundle (budget, error, refusal) is not this: its
-    stop already makes the review incomplete."""
-    return res.stop in ("empty_turns", "final_round") and not res.tool_calls.get(
-        "code_comment"
-    )
 
 
 # The prompt manifest (what each request held, by path and line range) is

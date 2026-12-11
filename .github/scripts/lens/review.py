@@ -57,15 +57,18 @@ from reviewer_core.pr_range import sev_at_least as _sev_at_least
 from reviewer_core.select import (
     DEFAULT_MAX_CHANGED_LINES,
     LARGE_FILES_MAX_CHANGED_LINES,
+    LARGE_FILES_REASON,  # noqa: F401 - re-exported
     excluded,
     model_visible,
     select_files,
 )
+from reviewer_core.select import large_files_can_read as _large_files_can_read
 from reviewer_core.summary import (  # noqa: F401 - re-exported
     COMMENT_LIMIT,
     NO_REVIEW_FILES_SHOWN,
     STATE_NOT_STORED,
     STATE_TOO_LARGE,
+    capped,
     run_failed,
     shallow_note,
 )
@@ -2178,21 +2181,14 @@ def _details(f: Finding, blob_base: str, chars: int | None = None) -> str:
     text for a PR too large to show every finding in full."""
     ext = "." + f.path.rsplit(".", 1)[-1] if "." in f.path else ""
 
-    def cap(text: str) -> str:
-        return (
-            text
-            if chars is None or len(text) <= chars
-            else text[:chars].rstrip() + " …"
-        )
-
     out = [
         f"<details><summary>{_SEV_ICON[f.severity]} {f.id} · {f.severity} · {f.category} — "
         f"{f.title}</summary>\n",
         f"**Where:** {_where(f, blob_base)}\n",
-        cap(f.body.strip()),
+        capped(f.body.strip(), chars),
     ]
     if f.scenario.strip():
-        out.append(f"\n**When it fails:** {cap(f.scenario.strip())}")
+        out.append(f"\n**When it fails:** {capped(f.scenario.strip(), chars)}")
     if f.suggestion.strip() and chars != 0:
         # Longer than any backtick run inside, so a suggestion that itself holds a
         # fenced example (a Markdown doc) cannot close the block early.
@@ -2246,20 +2242,6 @@ def _retry_hint(res: RunResult) -> str:
         return UNREAD_HINT + _large_files_hint(st)
     hint = _failure_hint(res)
     return f"{hint} {UNREAD_HINT}{_large_files_hint(st)}" if st.unread else hint
-
-
-LARGE_FILES_REASON = f"over {DEFAULT_MAX_CHANGED_LINES} changed lines"
-_DELETED_TOO_LARGE = re.compile(r"deleted, (\d+) lines: too large")
-
-
-def _large_files_can_read(why: str) -> bool:
-    """Whether `/lens large-files` would read a file skipped for this reason: one
-    over the default limit and within the opt-in ceiling (never one past the
-    bundle cap, nor one already past the ceiling)."""
-    if why == LARGE_FILES_REASON:
-        return True
-    m = _DELETED_TOO_LARGE.match(why)
-    return bool(m) and int(m.group(1)) <= LARGE_FILES_MAX_CHANGED_LINES
 
 
 def _large_files_hint(st: PRState) -> str:
@@ -2418,17 +2400,6 @@ def render_summary(res: RunResult) -> str:
     # The marker, the title and the verdict.
     top = "\n".join(lines[: lines.index(verdict) + 1]) + "\n"
     return _fit_state(lean, _no_state_marker(top), st)
-
-
-def _no_state_marker(text: str) -> str:
-    """The summary with the state marker's name made inert.
-
-    Finding titles and bodies come from the model, which reads the pull
-    request. Text that spelled out a state block would otherwise sit in the
-    same comment as the real one. The real block is appended after this and
-    is the last in the comment, which is the one `PRState.decode` reads; this
-    keeps the visible text from containing a second well-formed block at all."""
-    return text.replace(STATE_MARKER + ":", STATE_MARKER + "​:")
 
 
 def _without_resolved(lines: list[str]) -> list[str]:
@@ -2637,3 +2608,4 @@ _details_block = partial(summary.details_block, _details)
 verify_cut_off_report = partial(summary.verify_cut_off_report, verify_cut_off_line)
 verdict_brief = partial(summary.verdict_brief, _verdict_brief)
 to_json = partial(summary.to_json, verify_cut_off_report, verify_skipped_report)
+_no_state_marker = partial(summary.no_state_marker, STATE_MARKER)
