@@ -49,10 +49,6 @@ class SizingObservation:
     peak_memory_bytes: int | None = None
     peak_memory_fraction: float | None = None
     peak_source: str = "unavailable"
-    # Usage less inactive file cache. peak_memory_bytes counts page cache, which
-    # the kernel reclaims before an OOM kill, so fit memory tiers on this.
-    peak_working_set_bytes: int | None = None
-    peak_working_set_fraction: float | None = None
     memory_limit_bytes: int | None = None
     start_memory_bytes: int | None = None
 
@@ -70,6 +66,12 @@ class SizingObservation:
     started_at: float | None = None
     pod: str | None = None
     concurrency_max: int = 1
+
+    # Usage less inactive file cache. peak_memory_bytes counts page cache, which
+    # the kernel reclaims before an OOM kill, so fit memory tiers on this.
+    # Appended: field order is the public positional constructor.
+    peak_working_set_bytes: int | None = None
+    peak_working_set_fraction: float | None = None
 
     @property
     def mean_cpu_cores(self) -> float | None:

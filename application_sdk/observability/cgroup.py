@@ -5,6 +5,7 @@ not the process. Readers return ``None``, never a guessed zero.
 from __future__ import annotations
 
 import asyncio
+import concurrent.futures
 import contextlib
 import os
 from collections.abc import AsyncIterator
@@ -284,11 +285,6 @@ class ContainerTrace:
     peak_memory_bytes: int | None = None
     peak_memory_fraction: float | None = None
     peak_source: str = "unavailable"
-    #: Peak of usage less inactive file cache (the kubelet's working set). Always
-    #: polled — the kernel keeps no working-set watermark — so it can miss a
-    #: spike shorter than the poll interval that ``peak_memory_bytes`` catches.
-    peak_working_set_bytes: int | None = None
-    peak_working_set_fraction: float | None = None
     memory_limit_bytes: int | None = None
     #: Memory already resident at entry. ``memory.current`` is pod-wide and
     #: cumulative, so the Nth activity starts from what the (N-1)th left pooled.
@@ -298,6 +294,13 @@ class ContainerTrace:
     cpu_throttled_periods: int | None = None
     cpu_periods: int | None = None
     cpu_quota_cores: float | None = None
+    # Appended, not grouped with the usage peak: a public dataclass's field
+    # order is its positional constructor, and an inserted field rebinds it.
+    #: Peak of usage less inactive file cache (the kubelet's working set). Always
+    #: polled — the kernel keeps no working-set watermark — so it can miss a
+    #: spike shorter than the poll interval that ``peak_memory_bytes`` catches.
+    peak_working_set_bytes: int | None = None
+    peak_working_set_fraction: float | None = None
 
     def observe(self, used: int | None, limit: int | None) -> None:
         """Fold one memory reading into the peak."""
@@ -320,14 +323,14 @@ class ContainerTrace:
             if limit:
                 self.peak_working_set_fraction = working_set / limit
 
-    def _sample(self, *, usage_peak: bool) -> None:
+    async def _sample(self, *, usage_peak: bool) -> None:
         """One poll: the working set always, usage only when polling is its source."""
         used = memory_usage_bytes()
         if usage_peak:
             self.observe(used, self.memory_limit_bytes)
         if used is not None:
             self.observe_working_set(
-                memory_working_set_bytes(used), self.memory_limit_bytes
+                await _read_working_set(used), self.memory_limit_bytes
             )
 
     @property
@@ -347,6 +350,33 @@ class ContainerTrace:
         return self.cpu_throttled_periods / self.cpu_periods
 
 
+#: Most time one memory.stat read may take before its sample is dropped. A
+#: healthy read takes microseconds; this only bounds a hung cgroup filesystem.
+_STAT_READ_TIMEOUT_SECONDS = 1.0
+
+# memory.stat is read on its own thread, not the event loop: it is read once per
+# poll per measured activity, and a slow cgroup filesystem would stall every
+# coroutine on the worker. Its own pool, not run_in_thread's: a telemetry read
+# must not take an app's offload slots or suspend its stall watchdog. One
+# worker, and every wait is bounded, so a read queued behind a hung one is
+# cancelled before it starts and a hung read pins this thread only.
+_STAT_READ_EXECUTOR = concurrent.futures.ThreadPoolExecutor(
+    max_workers=1, thread_name_prefix="sdk-cgroup-stat-"
+)
+
+
+async def _read_working_set(current: int) -> int | None:
+    """:func:`memory_working_set_bytes` off the event loop, or ``None`` past the bound."""
+    try:
+        async with asyncio.timeout(_STAT_READ_TIMEOUT_SECONDS):
+            return await asyncio.get_running_loop().run_in_executor(
+                _STAT_READ_EXECUTOR, memory_working_set_bytes, current
+            )
+    # conformance: ignore[E014] a timed-out telemetry read costs one sample; logging per poll would fire every interval while the filesystem stays slow
+    except TimeoutError:
+        return None
+
+
 @contextlib.asynccontextmanager
 async def track_container_usage(
     poll_interval_seconds: float = 1.0,
@@ -354,6 +384,11 @@ async def track_container_usage(
 ) -> AsyncIterator[ContainerTrace]:
     """Measure peak memory and CPU throttling across a block; never raises.
     ``allow_watermark_reset=False`` forces polling (memory.peak is one counter).
+
+    The working-set peak has no kernel watermark, so where ``memory.stat`` is
+    readable a poll task runs in watermark mode too, reading ``memory.current``
+    and ``memory.stat`` every ``poll_interval_seconds``. ``0`` stops it, and
+    the working set is then read only at entry and exit.
     """
     trace = ContainerTrace()
     start_cpu: CpuStat | None = None
@@ -388,7 +423,7 @@ async def track_container_usage(
         # too — but only where memory.stat exists, so a host without it pays
         # nothing extra. Seeded from the same baseline reading.
         start_working_set = (
-            memory_working_set_bytes(trace.start_memory_bytes)
+            await _read_working_set(trace.start_memory_bytes)
             if trace.start_memory_bytes is not None
             else None
         )
@@ -399,7 +434,7 @@ async def track_container_usage(
             async def _poll() -> None:
                 while True:
                     await asyncio.sleep(poll_interval_seconds)
-                    trace._sample(usage_peak=usage_peak)
+                    await trace._sample(usage_peak=usage_peak)
 
             task = asyncio.create_task(_poll())
     # conformance: ignore[E004] telemetry setup; an instrument must never fail the block it measures
@@ -415,10 +450,10 @@ async def track_container_usage(
             # conformance: ignore[E003] deliberate; the poller's failure is telemetry loss and must not become the activity's failure
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
-        _finalise(trace, start_cpu)
+        await _finalise(trace, start_cpu)
 
 
-def _finalise(trace: ContainerTrace, start_cpu: CpuStat | None) -> None:
+async def _finalise(trace: ContainerTrace, start_cpu: CpuStat | None) -> None:
     """Read the watermark and difference the CPU counters. Never raises."""
     try:
         if trace.peak_source == "watermark":
@@ -426,7 +461,7 @@ def _finalise(trace: ContainerTrace, start_cpu: CpuStat | None) -> None:
         if trace.peak_source != "unavailable":
             # Final reading, so a block shorter than the interval still yields a
             # number: the usage peak in poll mode, the working set in both.
-            trace._sample(usage_peak=trace.peak_source == "poll")
+            await trace._sample(usage_peak=trace.peak_source == "poll")
 
         end_cpu = cpu_stat()
         if start_cpu is not None and end_cpu is not None:

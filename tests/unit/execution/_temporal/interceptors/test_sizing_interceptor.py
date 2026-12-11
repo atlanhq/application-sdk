@@ -184,6 +184,16 @@ class TestSizingObservation:
         assert obs.cpu_quota_cores == 2.0
         assert obs.attempt == 2
 
+    def test_positional_construction_keeps_its_old_binding(self):
+        """The working-set fields are appended, so a pre-v4 positional call
+        still binds the usage peak, source and limit where it did."""
+        obs = SizingObservation(
+            "merge", "q", "W", 1, "OK", 10.0, 2048, 0.5, "poll", 4096, 512
+        )
+        assert obs.memory_limit_bytes == 4096
+        assert obs.start_memory_bytes == 512
+        assert obs.peak_working_set_bytes is None
+
     def test_from_trace_carries_the_working_set_peak(self):
         trace = ContainerTrace(
             peak_memory_bytes=8 * 1024**3,

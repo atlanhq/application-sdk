@@ -25,6 +25,13 @@ def _missing(tmp_path) -> tuple[str, ...]:
 _TIMEOUT = 5.0
 
 
+async def _until(condition) -> None:
+    """Yield to the loop until ``condition()`` holds, bounded by ``_TIMEOUT``."""
+    async with asyncio.timeout(_TIMEOUT):
+        while not condition():
+            await asyncio.sleep(0.005)
+
+
 class _PollReads:
     """Wraps ``memory_usage_bytes`` so a test can wait for the poller's reads.
 
@@ -439,6 +446,14 @@ class TestContainerTrace:
         assert trace.peak_working_set_bytes == 300
         assert trace.peak_working_set_fraction == pytest.approx(0.3)
 
+    def test_positional_construction_keeps_its_old_binding(self):
+        """A public dataclass's field order is its constructor: the working-set
+        fields are appended so a pre-v4 positional call binds as it did."""
+        trace = cgroup.ContainerTrace(1000, 0.5, "poll", 2048, 512)
+        assert trace.memory_limit_bytes == 2048
+        assert trace.start_memory_bytes == 512
+        assert trace.peak_working_set_bytes is None
+
     def test_throttled_fraction(self):
         trace = cgroup.ContainerTrace(cpu_periods=200, cpu_throttled_periods=50)
         assert trace.throttled_fraction == pytest.approx(0.25)
@@ -592,15 +607,15 @@ class TestTrackContainerUsage:
             cgroup, "_MEMORY_LIMIT_PATHS", (_write(tmp_path, "memory.max", "10000"),)
         )
 
-        reads = _PollReads(monkeypatch)
         async with cgroup.track_container_usage(poll_interval_seconds=0.01) as trace:
+            # Cache first, so no sample pairs the spike with the old cache.
             stat.write_text(_stat(1_000))
             current.write_text("6000")
             peak.write_text("6000")
-            await reads.until_read(6000)
+            # The stat half of a sample runs on its own thread, after the
+            # usage read: wait for the folded result, not for the usage read.
+            await _until(lambda: trace.peak_working_set_bytes == 5000)
             current.write_text("1000")  # the spike ends before the block does
-            stat.write_text(_stat(800))
-            await reads.until_read(1000)
 
         assert trace.peak_source == "watermark"
         assert trace.peak_memory_bytes == 6000
@@ -636,6 +651,56 @@ class TestTrackContainerUsage:
         before = len(asyncio.all_tasks())
         async with cgroup.track_container_usage(poll_interval_seconds=0.01) as trace:
             assert len(asyncio.all_tasks()) == before
+        assert trace.peak_source == "watermark"
+        assert trace.peak_working_set_bytes is None
+
+    async def test_memory_stat_is_read_off_the_event_loop(self, tmp_path, monkeypatch):
+        """Read once per poll per measured activity; a slow cgroup filesystem
+        on the loop would stall every coroutine on the worker."""
+        current = _write(tmp_path, "memory.current", "1000")
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (current,))
+        monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (current,))
+        threads: list[str] = []
+        real = cgroup.memory_working_set_bytes
+
+        def spy(used=None):
+            import threading
+
+            threads.append(threading.current_thread().name)
+            return real(used)
+
+        monkeypatch.setattr(cgroup, "memory_working_set_bytes", spy)
+        monkeypatch.setattr(
+            cgroup, "_MEMORY_STAT_PATHS", (_write(tmp_path, "memory.stat", _stat(1)),)
+        )
+        async with cgroup.track_container_usage(poll_interval_seconds=60):
+            pass
+        assert threads, "memory.stat was never read"
+        assert all(name.startswith("sdk-cgroup-stat-") for name in threads)
+
+    async def test_a_hung_memory_stat_read_drops_the_sample(
+        self, tmp_path, monkeypatch
+    ):
+        """A read past its bound costs the working set, never the block."""
+        import threading
+
+        current = _write(tmp_path, "memory.current", "1000")
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (current,))
+        monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (current,))
+        monkeypatch.setattr(cgroup, "_STAT_READ_TIMEOUT_SECONDS", 0.01)
+        release = threading.Event()
+
+        def hung(used=None):
+            release.wait(_TIMEOUT)
+            return 1
+
+        monkeypatch.setattr(cgroup, "memory_working_set_bytes", hung)
+        try:
+            async with cgroup.track_container_usage(poll_interval_seconds=60) as trace:
+                result = "done"
+        finally:
+            release.set()
+        assert result == "done"
         assert trace.peak_source == "watermark"
         assert trace.peak_working_set_bytes is None
 
