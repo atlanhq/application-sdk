@@ -283,7 +283,7 @@ jobs:
             doc_inputs:
               # test_policy_docs.py (gate-policy fragments), test_env_var_docs_coverage.py,
               # test_local_dev_recipe_docs.py, test_run_override_typing.py,
-              # test_capability_manifest_extractor.py.
+              # test_capability_manifest_extractor.py, test_capability_manifest_imports.py.
               - 'docs/**/*.md'
               - 'packages/conformance/conformance/docs/**/*.md'
               - '.github/connector-reviewer/**/*.md'
@@ -554,6 +554,7 @@ jobs:
           tests/unit/test_agent_skill_paths.py
           tests/unit/app/test_run_override_typing.py
           tests/unit/tools/test_capability_manifest_extractor.py
+          tests/unit/tools/test_capability_manifest_imports.py
           tests/unit/test_scaffold_app_skill.py
 
   # ── PR-wide checks (FND-5739) ───────────────────────────────────────────────
