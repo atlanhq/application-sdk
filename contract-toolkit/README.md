@@ -102,7 +102,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/minimal/`](examples/minimal/) — smallest possible contract; uses all defaults. Start here.
 - [`examples/tree-filters/`](examples/tree-filters/) — extraction app whose include/exclude filters are tree pickers with `treeSelection = true`; `AppInputContract` extends `TreeSelectionExtractionInput`.
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
-- [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders; a `workflowConfigAliases` copy of the crawler's form, a per-entrypoint `workflowConfigLogo` on the miner, and `FieldSpec.addonBefore` on the shared host field.
+- [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders; a `workflowConfigAliases` copy of the crawler's form and `FieldSpec.addonBefore` on the shared host field.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
 - [`examples/extra-files/`](examples/extra-files/) — `extraFiles` and `Entrypoint.extraFiles`: hand-maintained files written verbatim under `app/generated/` (a hand-written credential form, a contract-less tile's forms and manifest via a glob read), declared in the contract instead of copied by `contract/post-generate.sh`. See [Verbatim Files](docs/reference.md#verbatim-files-extrafiles).
 - [`examples/extra-top-level/`](examples/extra-top-level/) — `credentialExtraTopLevel`, `CredentialConfig.extraTopLevel` and `workflowConfigExtraTopLevel`: top-level configmap keys the platform reads but the toolkit does not model (a Jinja2 JDBC template read from a file, a parsed JSON preflight template, parallelism keys), declared in the contract instead of added by `contract/post-generate.sh`. See [Extra top-level keys](docs/reference.md#extra-top-level-keys-on-credential-and-workflow-configs).
@@ -139,8 +139,7 @@ UI form schema fetched by the frontend during "Setup Workflow". Contains `proper
 
 `workflowConfigAliases { "legacy-name" }` also writes the file as
 `app/generated/legacy-name.json` (byte-identical) so a legacy configmap name
-keeps resolving, and `workflowConfigLogo` sets this file's top-level `logo`
-without touching the shared credential config's. See
+keeps resolving. See
 [`docs/reference.md`](docs/reference.md#other-apppkl-properties).
 
 Top-level keys: `id`, `name`, `logo`, `config`, then any `workflowConfigExtraTopLevel` keys in declaration order (for example legacy parallelism keys). See [Extra top-level keys](docs/reference.md#extra-top-level-keys-on-credential-and-workflow-configs).

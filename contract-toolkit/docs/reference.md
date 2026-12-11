@@ -989,7 +989,7 @@ property); these properties do not reach into the form. Regenerate and check tha
   | credential | `config` | `credentialAuthOptions` / `credentialCommonFields` / `credentialSharedExtraFields` |
   | workflow | `id` | `workflowConfigName` |
   | workflow | `name` | `displayName` |
-  | workflow | `logo` | `workflowConfigLogo` |
+  | workflow | `logo` | `logo` |
   | workflow | `config` | `uiConfig` |
 
   A `CredentialConfig` with `wrapper = false` is refused the envelope keys too:
@@ -1535,7 +1535,6 @@ Example: `examples/extra-files/`.
 | Property | Type | Default | Description |
 |---|---|---|---|
 | `workflowConfigName` | String | `name` | Workflow configmap name / output filename. |
-| `workflowConfigLogo` | String | `logo` | Top-level `logo` of the workflow config only. Use it to give one bundle entrypoint's setup form its own logo while the shared credential config (which must be byte-identical across entrypoints) keeps the app `logo`. Changes no other file or key. The SDK's configmap route serves only the file's `config`, not `logo`, and the tile icon comes from `iconUrl`, so this keeps the generated file what the app commits rather than changing what the SDK route shows. Refused on a bundle root. |
 | `workflowConfigAliases` | Listing<String> | `[]` | Extra file names for the workflow config: each writes a byte-identical copy to `app/generated/<alias>.json` (`app/generated/<entrypoint>/<alias>.json` in a bundle), so a legacy configmap name still resolves on the SDK's configmap route. The copy's `id` stays `workflowConfigName` (the route matches the file stem and serves only `config`). Each alias is one more setup form in the directory: when no single file names the entrypoint, the SDK serves the alphabetically first with a warning (the copies are identical). Refused on a bundle root, with no `uiConfig`, and for a name that is not lowercase kebab-case, starts with `atlan-connectors-` / `csa-connectors-`, is `manifest`, repeats, or collides with the workflow or a credential config. |
 | `credentialFieldName` | String? | `"{name}_credential"` | Credential ref field in Input class. Null to omit. |
 | `atlanYamlOverrides` | Mapping<String, Any> | `{}` | Deep overrides applied to the rendered `atlan.yaml` after typed fields and `metadata`. May not set `entrypoints`, and neither may `metadata` (both refused at `pkl eval`): the typed fields render that block. See [Marketplace Tiles](#marketplace-tiles). |

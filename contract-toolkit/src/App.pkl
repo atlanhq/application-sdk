@@ -589,22 +589,6 @@ additionalCredentialConfigs: Listing<CredentialConfig> = new Listing {}
 /// The workflow configmap name (e.g., "redshift").
 workflowConfigName: String = name
 
-/// The top-level `logo` of the workflow config (`app/generated/{workflowConfigName}.json`).
-/// Default: the app's `logo`, so output is unchanged unless set.
-///
-/// Use it to give one bundle entrypoint's setup form its own logo while the
-/// credential config, which every entrypoint shares and which must be
-/// byte-identical across them, keeps the app-level `logo`. Only the workflow
-/// config's `logo` changes: not the credential config, `atlan.yaml`
-/// (`iconUrl`) or any other key.
-///
-/// Caveat: the SDK's configmap route serves only the file's `config` (and
-/// `defaultConnectorType`), not its top-level `logo`; the marketplace tile icon
-/// comes from `iconUrl`. Set this to keep the generated file what the app
-/// commits, not to change what the setup page shows through the SDK route.
-/// Refused on a multi-entrypoint bundle root, which renders no workflow config.
-workflowConfigLogo: String = logo
-
 /// Extra file names the workflow config is also written under, each as
 /// `app/generated/<alias>.json` (in a bundle,
 /// `app/generated/<entrypoint>/<alias>.json`). Default: none.
@@ -4228,7 +4212,7 @@ local workflowConfigOutput: FileOutput = new FileOutput {
   value = new Mapping {
     ["id"] = workflowConfigName
     ["name"] = displayName
-    ["logo"] = workflowConfigLogo
+    ["logo"] = logo
     ["config"] = connectorInjectedUiConfig
     // Owned keys are refused by `_extraTopLevelCheck`.
     for (k, v in workflowConfigExtraTopLevel) {
@@ -6136,7 +6120,7 @@ local _additionalCredentialConfigsCheck: Any =
   else null
 
 /// Refuses `workflowConfigAliases` that would be dropped or would overwrite or
-/// shadow another generated file, and a `workflowConfigLogo` on a bundle root.
+/// shadow another generated file.
 local _workflowConfigAliasesCheck: Any =
   let (aliases = workflowConfigAliases.toList())
   let (badName = aliases.filter((a) -> !a.matches(Regex(#"[a-z][a-z0-9]*(-[a-z0-9]+)*"#))))
@@ -6145,10 +6129,7 @@ local _workflowConfigAliasesCheck: Any =
   let (reserved = List(workflowConfigName, "manifest", connectorConfigName)
     + additionalCredentialConfigs.toList().map((c) -> c.name))
   let (clashes = aliases.filter((a) -> reserved.contains(a)))
-  if (!entrypoints.isEmpty && workflowConfigLogo != logo)
-    throw("workflowConfigLogo is set on a multi-entrypoint bundle root, which renders no workflow config of "
-      + "its own, so it would be dropped. Set it on the `contract` of the entrypoint whose setup form it is for.")
-  else if (aliases.isEmpty) null
+  if (aliases.isEmpty) null
   else if (!entrypoints.isEmpty)
     throw("workflowConfigAliases \(aliases.join(", ")) are declared on a multi-entrypoint bundle root, which renders "
       + "no workflow config of its own, so they would be dropped. Declare them on the `contract` of the "
@@ -6187,7 +6168,7 @@ local credentialOwnedTopLevelKeys: Map<String, Pair<String, String>> = Map(
 local workflowConfigOwnedTopLevelKeys: Map<String, String> = Map(
   "id", "workflowConfigName",
   "name", "displayName",
-  "logo", "workflowConfigLogo",
+  "logo", "logo",
   "config", "uiConfig"
 )
 
