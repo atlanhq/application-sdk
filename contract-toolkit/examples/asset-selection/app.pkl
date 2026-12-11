@@ -19,16 +19,14 @@ icon = "https://assets.atlan.com/assets/lineage-colored-24.svg"
 hasCredentialConfig = false
 
 
-// A regex input as the composer draws it: no label, help or hidden flag, and
-// (for the second strategy) no widget key at all.
-local function nestedRegex(placeholder: String?, widget: Boolean) = new TextInput {
+// A regex input as the composer draws it: no label, help or hidden flag.
+local function nestedRegex(placeholder: String, widget: Boolean) = new TextInput {
   title = ""
   emitUiLabel = false
   emitUiHidden = false
   emitUiHelp = false
   defaultValue = ""
   placeholderText = placeholder
-  emitUiWidget = widget
   feedbackEnabled = if (widget) null else true
   validationRules { new { type = "regexp" } }
 }
@@ -47,16 +45,16 @@ local function nestedTree(sql: String) = new SqlTree {
   additionalPropertiesToIncludeInCredentialBody { "extract-strategy" }
 }
 
-// A filter the composer switches between two trees by a second property; its
-// own `ui` is empty because each condition carries the widget.
+// A filter the composer switches between two trees by a second property; each
+// condition carries the widget it draws, and the base `ui` names the sqltree.
 local function nestedConditionalTree() = new ConditionalInput {
   title = ""
   required = null
+  baseWidgetType = "sqltree"
   emitUiLabel = false
   emitUiHidden = false
   emitUiHelp = false
   emitUiGrid = false
-  emitUiWidget = false
   additionalProperties = new Dynamic { type = "array" }
   conditions {
     new Condition {
@@ -135,7 +133,7 @@ uiConfig = new UIConfig {
               property = "extract-strategy"
               value = "information-schema"
               inputs {
-                ["database-include-regex"] = nestedRegex(null, true)
+                ["database-include-regex"] = nestedRegex("", true)
                 ["database-exclude-regex"] = nestedRegex(".*_TMP", true)
                 ["include-filter"] = nestedTree("show atlan schemas")
                 ["exclude-filter"] = nestedTree("show atlan schemas")
@@ -174,7 +172,6 @@ uiConfig = new UIConfig {
               emitUiHelp = false
               emitUiGrid = false
               multiSelect = true
-              default = ""
               placeholderText = "Select asset types"
               possibleValues {
                 ["Table"] = "Table"

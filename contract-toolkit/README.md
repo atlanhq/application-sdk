@@ -677,11 +677,8 @@ field, so the composer itself is never a manifest arg or `_input.py` field.
 Generation fails when a nested key has no top-level input, when a case's
 `property` is not an input, when a `fieldMappings` value names no nested key,
 or when a criteria option and the builder's `inputs` disagree. Nested inputs
-usually turn off `emitUiLabel` / `emitUiHidden` / `emitUiHelp`; `TextInput` and
-`ConditionalInput` also take `emitUiWidget = false` (nested only), `TextInput`
-takes `placeholderText = null`, `SqlTree` takes `keepSelectionOnExtraChange`,
-`CustomWidget` takes `defaultValue`, and a multi-select `DropDown` takes
-`default = ""`. A section header is a `CustomWidget { widgetName = "header";
+usually turn off `emitUiLabel` / `emitUiHidden` / `emitUiHelp`; `SqlTree` takes
+`keepSelectionOnExtraChange` and `CustomWidget` takes `defaultValue`. A section header is a `CustomWidget { widgetName = "header";
 required = null; includeInManifest = false; includeInInput = false }`. See
 [Composer widgets](docs/reference.md#composer-widgets-assetselection-and-criteriabuilder)
 and the [`asset-selection`](examples/asset-selection/) example.

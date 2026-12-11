@@ -65,6 +65,7 @@
                 "required": false,
                 "ui": {
                   "widget": "input",
+                  "placeholder": "",
                   "grid": 8,
                   "rules": [
                     {
@@ -139,6 +140,7 @@
                 "type": "string",
                 "required": false,
                 "ui": {
+                  "widget": "input",
                   "placeholder": ".*_TMP",
                   "grid": 8,
                   "rules": [
@@ -154,6 +156,7 @@
                 "type": "string",
                 "required": false,
                 "ui": {
+                  "widget": "input",
                   "placeholder": ".*_TMP",
                   "grid": 8,
                   "rules": [
@@ -167,7 +170,9 @@
               },
               "include-filter": {
                 "type": "conditional",
-                "ui": {},
+                "ui": {
+                  "widget": "sqltree"
+                },
                 "conditions": [
                   {
                     "property": "extraction-method",
@@ -195,7 +200,9 @@
               },
               "exclude-filter": {
                 "type": "conditional",
-                "ui": {},
+                "ui": {
+                  "widget": "sqltree"
+                },
                 "conditions": [
                   {
                     "property": "extraction-method",
@@ -333,7 +340,6 @@
               "placeholder": "Select asset types",
               "mode": "multiple"
             },
-            "default": "",
             "enum": [
               "Table",
               "View"

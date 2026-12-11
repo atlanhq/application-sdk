@@ -108,21 +108,22 @@ facts {
         == List("database-include-regex", "database-exclude-regex", "include-filter", "exclude-filter")
   }
 
-  ["a nested input renders without label, help or hidden flag, and the knobs drop placeholder and widget"] {
+  ["a nested input renders without label, help or hidden flag"] {
     let (cases = props["asset-selection"]["conditions"])
       cases[0]["properties"]["database-include-regex"] == new Mapping {
         ["type"] = "string"
         ["required"] = false
         ["ui"] = new Mapping {
           ["widget"] = "input"
+          ["placeholder"] = ""
           ["grid"] = 8
           ["rules"] = new Listing { new Mapping { ["type"] = "regexp" } }
         }
         ["default"] = ""
       }
-      && !cases[1]["properties"]["database-include-regex"]["ui"].containsKey("widget")
+      && cases[1]["properties"]["database-include-regex"]["ui"]["widget"] == "input"
       && cases[1]["properties"]["database-include-regex"]["ui"]["feedback"] == true
-      && cases[1]["properties"]["include-filter"]["ui"] == new Mapping {}
+      && cases[1]["properties"]["include-filter"]["ui"] == new Mapping { ["widget"] = "sqltree" }
       && cases[1]["properties"]["include-filter"]["conditions"][0]["ui"]["widget"] == "sqltree"
   }
 
@@ -143,9 +144,9 @@ facts {
       && s["properties"].keys.toList() == List("scope-asset-type-is-one-of", "scope-qualified-name-starts-with", "scope-guid-is-one-of")
   }
 
-  ["a multi-select DropDown takes an empty default and a CustomWidget renders its default"] {
+  ["a nested multi-select DropDown renders no default and a CustomWidget renders its default"] {
     let (rows = props["sync-scope"]["properties"])
-      rows["scope-asset-type-is-one-of"]["default"] == ""
+      !rows["scope-asset-type-is-one-of"].containsKey("default")
       && rows["scope-asset-type-is-one-of"]["ui"]["mode"] == "multiple"
       && rows["scope-guid-is-one-of"] == new Mapping {
         ["type"] = "string"
@@ -270,20 +271,6 @@ facts {
     err(withCriteria(regexOnly, List("regex", "missing"), regexTop)).contains(
       "CriteriaBuilder 'scope' has a criteria option for 'missing', which is not one of its `inputs`."
     )
-  }
-
-  ["a top-level input with emitUiWidget = false is refused"] {
-    err(withAssetSelection("strategy", regexOnly,
-      new Mapping { ["regex"] = (plain("Regex")) { emitUiWidget = false } }, null)).contains(
-      "Top-level input 'regex' sets `emitUiWidget = false`."
-    )
-  }
-
-  ["a top-level multi-select DropDown with default = \"\" is refused"] {
-    err(withAssetSelection("strategy", regexOnly, new Mapping {
-      ["regex"] = plain("Regex")
-      ["types"] = new App.DropDown { title = "Types"; multiSelect = true; default = ""; possibleValues { ["a"] = "A" } }
-    }, null)).contains("Top-level multi-select DropDown 'types' sets `default = \"\"`.")
   }
 
   ["the new knobs leave a default TextInput, SqlTree and CustomWidget unchanged"] {

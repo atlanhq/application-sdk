@@ -308,12 +308,7 @@ abstract class UIElementWithEnum extends UIElement {
 class Widget {
 
   /// Internal name of this widget.
-  ///
-  /// Every catalog widget sets it. It is null, and the `ui.widget` key is left
-  /// out, only on a `TextInput` or `ConditionalInput` with `emitUiWidget = false`:
-  /// an input drawn inside an `AssetSelection` composer, which renders its own
-  /// control for it.
-  widget: String?
+  widget: String
 
   /// Widget-specific type.
   type: String?
@@ -591,17 +586,7 @@ class TextInput extends UIElement {
   fixed type = "string"
   required: Boolean? = false
 
-  /// Renders as `ui.placeholder`. Default `""` renders `"placeholder": ""`, as
-  /// before. Set it to `null` to leave the key out, for example on an input
-  /// drawn inside an `AssetSelection` or `CriteriaBuilder` composer whose
-  /// hand-authored form has none.
-  hidden placeholderText: String? = ""
-
-  /// Whether to render `ui.widget = "input"`. Default `true`. Set `false` only
-  /// on an input nested in an `AssetSelection` case whose composer draws its own
-  /// control and carries no `widget` key; a top-level input without it does not
-  /// render.
-  hidden emitUiWidget: Boolean = true
+  hidden placeholderText: String = ""
 
   hidden defaultValue: String?
 
@@ -626,7 +611,7 @@ class TextInput extends UIElement {
   hidden validation: WidgetValidation?
 
   fixed ui {
-    widget = if (emitUiWidget) "input" else null
+    widget = "input"
     placeholder = placeholderText
     addonBefore = prepend
     disabled = if (enabled != null) !enabled else null
@@ -921,12 +906,8 @@ class DropDown extends UIElementWithEnum {
   /// The constraint may only name properties declared on `DropDown` itself —
   /// inherited ones (`possibleValues`) do not resolve inside a constraint — so
   /// the `possibleValues` membership check lives in the value expression below.
-  ///
-  /// On a multi-select, `""` is accepted by hand: it pre-selects nothing, the
-  /// same as leaving `default` unset, but renders `"default": ""` for a form
-  /// (such as a `CriteriaBuilder` row) that carries the key.
   default: String?(
-    if (!multiSelect || this == null || (this == "" && defaultSelection == null))
+    if (!multiSelect || this == null)
       true
     else if (defaultSelection == null)
       throw("DropDown `default` cannot be set by hand when `multiSelect` is true — the widget needs a JSON-stringified array, which the toolkit generates for you. Replace it with `defaultSelection { \"key1\"; \"key2\" }`.")
@@ -1748,18 +1729,12 @@ class ConditionalInput extends UIElement {
 
   hidden additionalDisplayFields: Listing<Dynamic>?
 
-  /// Whether to render `ui.widget` (`baseWidgetType`). Default `true`. Set
-  /// `false` only on a conditional nested in an `AssetSelection` case whose
-  /// conditions carry every widget and whose own `ui` is empty; a top-level
-  /// input without it does not render.
-  hidden emitUiWidget: Boolean = true
-
   fixed enum: List<String>? = if (baseEnum != null) baseEnum.toList() else null
 
   fixed enumNames: List<String>? = if (baseEnumNames != null) baseEnumNames.toList() else null
 
   fixed ui {
-    widget = if (emitUiWidget) baseWidgetType else null
+    widget = baseWidgetType
     placeholder = placeholderText
     rules = validationRules
     config = if (widgetConfig != null) widgetConfig else checks
