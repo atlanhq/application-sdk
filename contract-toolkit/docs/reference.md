@@ -4655,7 +4655,7 @@ from application_sdk.contracts.types import TreeSelection
 
 ## Legacy filter trees (`filterTree`)
 
-`filterTree: Boolean = false` on `TextInput`, `APITree`, and a `ConditionalInput` with `baseWidgetType = "apitree"`. For `inputs` (and `pipeline.extract.wireOnlyInputs` where available), declare a `FilterTreeField`.
+`filterTree: Boolean = false` on `TextInput`, `APITree`, and a `ConditionalInput` with `baseWidgetType = "apitree"`. For `inputs`, declare a `FilterTreeField`.
 
 **Why.** Some stored configs hold legacy filter trees whose values can be an object, a list of strings, `"*"`, `""` or `null` at any level:
 
