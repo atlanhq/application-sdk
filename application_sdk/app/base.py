@@ -116,7 +116,11 @@ from application_sdk.observability.observability import AtlanObservability
 from application_sdk.outputs import Metric, get_outputs
 from application_sdk.outputs.fetch_failures import (
     FETCH_FAILURES_LAYOUT,
+    FETCH_FAILURES_SCOPED_TRUNCATED_METRIC,
     FETCH_FAILURES_TRUNCATED_METRIC,
+    _clear_incomplete_marker,
+    _ScopedFirst,
+    _write_incomplete_marker,
 )
 from application_sdk.preflight.policy import Posture
 from application_sdk.storage import _app_tasks
@@ -2320,11 +2324,16 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         Scheduled by the workflow after ``run()`` returns, and only when the
         run's ``fetch-failures`` metric is above zero. Concatenates the
         per-activity parts under ``{run prefix}/fetch-failures/parts/`` into
-        ``{run prefix}/fetch-failures.ndjson`` (capped at
-        ``MAX_SKIPPED_RECORDS`` lines), adds it as the run artifact
-        ``fetch-failures``, and records ``fetch-failures-truncated`` for every
-        failure that was counted but neither kept nor lost to a storage
-        failure. See ``application_sdk.outputs.fetch_failures``.
+        ``{run prefix}/fetch-failures.ndjson`` (every distinct scoped line, up
+        to ``MAX_SCOPED_FETCH_FAILURES``, plus at most ``MAX_SKIPPED_RECORDS``
+        unscoped ones), adds it as the run artifact ``fetch-failures``, and
+        records ``fetch-failures-truncated`` for every failure that was counted
+        but neither kept nor lost to a storage failure.
+        ``{run prefix}/fetch-failures.incomplete.json`` is written before the
+        merge (``pending``), overwritten with the missing *scoped* counts when
+        a scoped line may be missing, and deleted otherwise: a lost unscoped
+        line protects nothing, so it is a metric only. See
+        ``application_sdk.outputs.fetch_failures``.
         """
         from application_sdk.execution import (  # noqa: PLC0415 — circular: execution/__init__.py loads _temporal which imports app.base
             build_output_path,
@@ -2334,14 +2343,52 @@ class App(ABC, Generic[_RunInputT, _RunOutputT]):
         )
         from application_sdk.outputs.skipped import merge_run_log  # noqa: PLC0415
 
+        run_prefix, scratch_dir = build_output_path(), run_temp_dir()
+        # Pessimistic first: if the merge or anything after it fails, the
+        # marker stays and readers treat the file as incomplete.
+        pending: dict[str, object] = {"pending": True}
+        if input.scoped_unpersisted_count:
+            pending["unpersisted"] = input.scoped_unpersisted_count
+        await _write_incomplete_marker(run_prefix, scratch_dir, pending)
+        scoped = _ScopedFirst()
         merged = await merge_run_log(
-            build_output_path(), run_temp_dir(), FETCH_FAILURES_LAYOUT
+            run_prefix, scratch_dir, FETCH_FAILURES_LAYOUT, append=scoped
         )
-        truncated = max(0, input.failure_count - input.unpersisted_count - merged.kept)
+        # Lost to the line cap only: duplicate and over-bound scoped calls are
+        # not in the file either, but are counted on their own.
+        truncated = max(
+            0,
+            input.failure_count
+            - input.unpersisted_count
+            - merged.kept
+            - input.scoped_duplicate_count
+            - input.scoped_truncated_count
+            - scoped.duplicates
+            - scoped.dropped,
+        )
+        scoped_dropped = scoped.dropped
         if truncated:
             get_outputs().add_metric(
                 Metric(name=FETCH_FAILURES_TRUNCATED_METRIC, value=truncated)
             )
+        if scoped_dropped:
+            get_outputs().add_metric(
+                Metric(
+                    name=FETCH_FAILURES_SCOPED_TRUNCATED_METRIC, value=scoped_dropped
+                )
+            )
+        scoped_truncated = input.scoped_truncated_count + scoped_dropped
+        if scoped_truncated or input.scoped_unpersisted_count:
+            await _write_incomplete_marker(
+                run_prefix,
+                scratch_dir,
+                {
+                    "truncated": scoped_truncated,
+                    "unpersisted": input.scoped_unpersisted_count,
+                },
+            )
+        else:
+            await _clear_incomplete_marker(run_prefix)
         return MergeFetchFailuresOutput(
             key=merged.key, kept=merged.kept, truncated=truncated
         )

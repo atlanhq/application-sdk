@@ -38,6 +38,7 @@ from application_sdk.outputs.collector import (
 )
 from application_sdk.outputs.fetch_failures import (
     FetchFailureReason,
+    FetchFailureScope,
     record_fetch_failure,
 )
 from application_sdk.outputs.models import Artifact, Metric
@@ -81,5 +82,6 @@ __all__ = [
     "MalformedRecord",
     "UnsupportedType",
     "FetchFailureReason",
+    "FetchFailureScope",
     "record_fetch_failure",
 ]

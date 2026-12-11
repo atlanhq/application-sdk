@@ -1209,10 +1209,21 @@ Three rules make the pattern work:
   run where every item failed is an outage and must fail, not end `PARTIAL_SUCCESS`.
 
 `reason` is a closed `FetchFailureReason`: `SOURCE_UNAVAILABLE`, `NOT_FOUND`, `FORBIDDEN`,
-`RATE_LIMITED`. Put specifics in `detail`, and give `endpoint` as a template (`/reports/{id}`), not
-a URL with ids or query strings; both reach the file only. `detail` is cut to 2 KB of UTF-8 with
-a `…[truncated N bytes]` marker, so `detail=str(exc)` is safe even when the error carries a whole
-response body.
+`RATE_LIMITED`, `INVALID_REQUEST`. Put specifics in `detail`, and give `endpoint` as a template
+(`/reports/{id}`), not a URL with ids or query strings; both reach the file only. `detail` is cut
+to 2 KB of UTF-8 with a `…[truncated N bytes]` marker, so `detail=str(exc)` is safe even when the
+error carries a whole response body.
+
+When a failure leaves a whole part of the source unfetched (one database, one data model), pass
+`scope=FetchFailureScope(prefix=..., types=None)` (from `application_sdk.outputs`). `prefix` is a
+qualified-name prefix such as `default/snowflake/1700000000/DB1`; `types` optionally limits it to
+some Atlan type names (`("Table", "View")`). The line gets `"scope": {"prefix", "types"}` (else
+`"scope": null`), and the Publish App keeps cached assets whose qualified name is the prefix or
+starts with `prefix + "/"` instead of deleting them, unless the reason is `NOT_FOUND`. Spaces are
+allowed (`.../My DB`); an invalid prefix (empty, `*`, a control character, a `.` or `..` segment, a
+trailing `/`, over 1024 characters) or more than 50 types raises `ValueError`. Scoped lines are never
+lost to `MAX_SKIPPED_RECORDS`: they are kept once per (prefix, types, reason), up to
+`MAX_SCOPED_FETCH_FAILURES` (1,000) distinct per task and per run.
 
 `record_fetch_failure` is a plain function, not a coroutine. It is safe from the event loop, from
 `gather`/`TaskGroup` child tasks, and from a sync function run through `run_in_thread`, which
@@ -1226,6 +1237,17 @@ and uploads its lines. A task that raises records nothing: its retry records its
 result is marked `PARTIAL_SUCCESS`. A run that records nothing is unchanged. Bounding and
 fail-open storage are as for `skip_record`: `MAX_SKIPPED_RECORDS` caps the lines and warnings, and
 `fetch-failures-truncated` / `fetch-failures-unpersisted` account for every failure not in the file.
+The merge writes `{run prefix}/fetch-failures.incomplete.json` = `{"pending": true}` *before* it
+merges, then overwrites it with `{"truncated": N, "unpersisted": M}` when a *scoped* line may be
+missing (past the scoped bound, or in a part that failed to upload), or deletes it otherwise. Lost
+unscoped lines protect nothing, so they stay metrics only. A reader can so tell from storage alone
+whether every scope is in the file; a marker left by a failed merge or delete only makes it keep
+more. A
+`record_fetch_failure` call that lands after its task returned is logged but lost: no metric or
+marker reflects it. On a `PublishInputMixin` result the workflow sets `fetch_failures_path` to the merged file's key
+(`{run prefix}/fetch-failures.ndjson`, where the merge writes, whatever `output_path` is) and
+`fetch_failure_count` to the run's `fetch-failures` count (0 when none; the default `-1` means
+unknown).
 
 Use `skip_record` for a record the app *received* and chose not to emit; use
 `record_fetch_failure` when there is no record because the fetch failed. See
