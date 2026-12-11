@@ -58,6 +58,7 @@ Notes:
 from __future__ import annotations
 
 import re
+from collections.abc import Iterable, Mapping
 
 import orjson
 
@@ -68,6 +69,12 @@ from application_sdk.errors import InvalidInputValueError
 # a list of pattern strings, the hierarchical ``{"^db$": ["^schema$"]}`` map, a
 # JSON encoding of either, or nothing.
 FilterInput = str | list[str] | dict[str, object] | None
+
+# What the matcher accepts: the wire shapes above, plus any other iterable of
+# tokens (``frozenset``, ``dict.keys()``, a generator) or read-only mapping.
+# Kept separate from ``FilterInput`` so the contract-facing alias, which the
+# conformance suite expands in app contracts, does not change.
+_FilterArg = FilterInput | Iterable[str] | Mapping[str, object]
 
 __all__ = ["FilterPattern", "filter_matches"]
 
@@ -85,7 +92,7 @@ def _compile(pattern: str, flags: int) -> re.Pattern[str]:
         ) from exc
 
 
-def _to_patterns(filter_input: FilterInput, *, exact: bool) -> list[str]:
+def _to_patterns(filter_input: _FilterArg, *, exact: bool) -> list[str]:
     """Normalise any supported filter shape into a list of regex pattern strings.
 
     * ``None`` / empty (``""``, ``{}``, ``[]``, and their JSON-string forms
@@ -106,7 +113,7 @@ def _to_patterns(filter_input: FilterInput, *, exact: bool) -> list[str]:
     if filter_input is None:
         return []
 
-    if isinstance(filter_input, dict):
+    if isinstance(filter_input, Mapping):
         if not filter_input:
             return []  # empty map ⇒ no constraint (match-all for include)
         # Validate + normalise PER KEY so a single malformed key is caught, not
@@ -162,7 +169,12 @@ def _to_patterns(filter_input: FilterInput, *, exact: bool) -> list[str]:
             if isinstance(parsed, (dict, list)):
                 return _to_patterns(parsed, exact=exact)
         tokens: list[str] = [stripped]
-    elif isinstance(filter_input, (list, tuple, set)):
+    elif isinstance(filter_input, Iterable) and not isinstance(
+        filter_input, (bytes, bytearray)
+    ):
+        # Any iterable, not only list/tuple/set: a frozenset, dict.keys() or
+        # generator stringified as one token would match nothing, silently
+        # emptying an include and disabling an exclude.
         tokens = [str(t).strip() for t in filter_input]
     else:
         tokens = [str(filter_input).strip()]
@@ -193,8 +205,8 @@ class FilterPattern:
     @classmethod
     def from_filters(
         cls,
-        include_filter: FilterInput = None,
-        exclude_filter: FilterInput = None,
+        include_filter: _FilterArg = None,
+        exclude_filter: _FilterArg = None,
         *,
         exact: bool = False,
         flags: int = 0,
@@ -245,8 +257,8 @@ class FilterPattern:
 
 def filter_matches(
     candidate: str,
-    include_filter: FilterInput = None,
-    exclude_filter: FilterInput = None,
+    include_filter: _FilterArg = None,
+    exclude_filter: _FilterArg = None,
     *,
     exact: bool = False,
     flags: int = 0,

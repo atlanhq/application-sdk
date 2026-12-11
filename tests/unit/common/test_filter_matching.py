@@ -11,7 +11,9 @@ matcher must *not* fall back to exact equality.
 from __future__ import annotations
 
 import re
+from types import MappingProxyType
 
+import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
@@ -242,3 +244,63 @@ def test_valid_multi_key_dict_matches_each():
     assert p.matches("db2.s2") is True
     assert p.matches("db1.s2") is False  # cross-product not allowed
     assert p.matches("db3.s1") is False
+
+
+class TestOtherIterables:
+    """Any non-string iterable is a list of tokens, not one stringified token.
+
+    Before the fix only list, tuple and set were unpacked. A frozenset,
+    ``dict.keys()`` or generator became one token such as
+    ``"frozenset({'sales'})"``, which matches nothing: an include filter
+    silently matched nothing and an exclude filter silently excluded nothing.
+    """
+
+    def test_frozenset_include_matches_its_members(self):
+        assert filter_matches(
+            "sales",
+            include_filter=frozenset({"sales"}),
+            exact=True,
+        )
+
+    def test_dict_keys_include_matches_its_members(self):
+        selected = {"sales": 1, "hr": 2}
+        pattern = FilterPattern.from_filters(
+            include_filter=selected.keys(),
+            exact=True,
+        )
+        assert pattern.matches("sales") is True
+        assert pattern.matches("finance") is False
+
+    def test_generator_include_matches_its_members(self):
+        assert filter_matches(
+            "sales",
+            include_filter=(s for s in ["sales"]),
+            exact=True,
+        )
+
+    def test_frozenset_exclude_excludes_its_members(self):
+        # The scope leak: an excluded id must stay out of scope.
+        assert not filter_matches(
+            "sales",
+            exclude_filter=frozenset({"sales"}),
+            exact=True,
+        )
+
+    def test_non_dict_mapping_is_a_filter_map_not_its_keys(self):
+        # A read-only Mapping must take the validated per-key map path. As a
+        # plain iterable it would yield only its keys (^sales$), dropping the
+        # schema constraint and widening scope to every schema in the db.
+        pattern = FilterPattern.from_filters(
+            include_filter=MappingProxyType({"^sales$": ["^public$"]})
+        )
+        assert pattern.matches("sales.public") is True
+        assert pattern.matches("sales.private") is False
+
+    def test_non_dict_mapping_with_bad_key_raises(self):
+        with pytest.raises(ValueError, match="produced no patterns"):
+            FilterPattern.from_filters(
+                include_filter=MappingProxyType({"^sales$": "^public$"})
+            )
+
+    def test_scalar_is_still_one_token(self):
+        assert _to_patterns(123, exact=True) == ["123"]  # type: ignore[arg-type]
