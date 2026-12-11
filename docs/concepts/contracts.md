@@ -138,6 +138,37 @@ ExtractInput(component_include_filter={"SAP": {"MM": {"MM-SRV": {}}, "FI": {}}})
 
 Each key is a selected node and its value is the selection beneath it; `{}` is a node with nothing chosen beneath it. The value is a plain nested `dict`, identical in the app and on the wire to what an untyped `dict[str, Any]` field received, so stored configs validate unchanged. It is payload-safe because every level is bounded (`MaxItems(1000)` children per node) and every leaf must be a dict. For flat database/schema filters use `FilterMap` instead. In contract-toolkit, set `treeSelection = true` on an `APITree` or apitree `ConditionalInput` to generate this type. For an extraction app's include/exclude filters, extend `TreeSelectionExtractionInput` (`application_sdk.templates.contracts`) instead of `ExtractionInput`: its filters are `TreeSelection | str`, and the toolkit selects it when the filter widgets set `treeSelection = true`.
 
+### FilterTree
+
+For a field that receives legacy filter trees, whose values can be a nested object, a list of strings, a string (`"*"`, `""`), a boolean (`true` / `false`, strict) or `null` at any level:
+
+```python
+from application_sdk.templates.contracts import ExtractionInput, FilterTree
+from pydantic import Field
+
+class CrawlerInput(ExtractionInput):
+    include_filter: FilterTree = Field(default_factory=dict)
+
+CrawlerInput(include_filter={"^cat$": "*", "^db$": ["^s1$"], "^lake$": {"^s2$": {"^t$": ""}, "^s3$": None}})
+```
+
+The value is kept exactly as posted, as a plain nested `dict`. `None` and a blank string become `{}`, and a JSON-object string is decoded. Any other string, such as `"[object Object]"`, is rejected rather than widening the filter. Keys and strings must pass the same SQL-injection deny-list as `ExtractionInput`'s filters.
+
+It is payload-safe with no `allow_unbounded_fields` opt-out. Unlike `MaxItems`, its bounds are **enforced at validation time** (constants in `application_sdk.templates.contracts.sql_metadata`). They are set so that no tree a workflow could ever have been started with is refused: a workflow's input travels in one Temporal payload (default error limit 2 MiB), and a tree breaking any size bound serializes above twice that.
+
+| Bound | Limit | Why |
+|---|---|---|
+| Characters in the whole tree (`FILTER_TREE_MAX_TOTAL_CHARS`) | 4,194,304 | A character is at least one byte of JSON |
+| Characters per key or string (`FILTER_TREE_MAX_STRING_LENGTH`) | 4,194,304 | The whole tree's bound |
+| Keys and list items in the whole tree (`FILTER_TREE_MAX_NODES`) | 1,400,000 | Each is at least three bytes of JSON (`"",`) |
+| Keys per object (`FILTER_TREE_MAX_CHILDREN`) | 1,400,000 | The whole tree's bound |
+| Items per list (`FILTER_TREE_MAX_LIST_ITEMS`) | 1,400,000 | The whole tree's bound |
+| Object levels, the root included (`FILTER_TREE_MAX_DEPTH`) | 16 | Four times the deepest legacy shape |
+
+Real selections are far smaller (Unity Catalog, for example, allows 1,000 catalogs per metastore and 10,000 schemas per catalog), so the bounds only limit what a hostile payload can cost.
+
+Overriding `ExtractionInput`'s `include_filter` / `exclude_filter` with `FilterTree` keeps every level of the tree: the base class's coercion, which collapses an APITree selection to two levels, applies only to its own declaration. The SQL extraction templates read the two-level `FilterMap` shape, so use `FilterTree` only in an app that reads the filters itself. In contract-toolkit, set `filterTree = true` on the widget to generate this type.
+
 ---
 
 ## FileReference

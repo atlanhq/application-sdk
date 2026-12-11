@@ -9,7 +9,16 @@ from __future__ import annotations
 from typing import Annotated, Any, ClassVar
 
 import orjson
-from pydantic import Field, JsonValue, ValidationInfo, field_validator, model_validator
+from pydantic import (
+    BeforeValidator,
+    Field,
+    JsonValue,
+    StrictBool,
+    ValidationInfo,
+    field_validator,
+    model_validator,
+)
+from typing_extensions import TypeAliasType
 
 from application_sdk._logging import get_logger
 from application_sdk.common.sql_filters import (
@@ -56,7 +65,14 @@ __all__ = [
     "FetchTablesOutput",
     "FetchViewsInput",
     "FetchViewsOutput",
+    "FILTER_TREE_MAX_CHILDREN",
+    "FILTER_TREE_MAX_DEPTH",
+    "FILTER_TREE_MAX_LIST_ITEMS",
+    "FILTER_TREE_MAX_NODES",
+    "FILTER_TREE_MAX_STRING_LENGTH",
+    "FILTER_TREE_MAX_TOTAL_CHARS",
     "FilterMap",
+    "FilterTree",
     "PrimeAuthOutput",
     "TransformInput",
     "TransformOutput",
@@ -74,6 +90,221 @@ FilterMap = Annotated[
     dict[str, Annotated[list[str], MaxItems(1000)]],
     MaxItems(100),
 ]
+
+# ---------------------------------------------------------------------------
+# FilterTree: a bounded legacy filter tree (FND-6212).
+#
+# Legacy filter configs are trees whose values can be a nested object, a list
+# of strings, a string ("*" or ""), a boolean or null, at any level:
+#     {"^cat$": "*", "^db$": ["^s1$"], "^lake$": {"^s2$": {"^t$": ""}, "^s3$": None}}
+# A boolean leaf (``{"project": true}``) is a selection flag some tree widgets
+# store; it is strict (a JSON ``true``/``false``), so no number or string is
+# read as one.
+# No other bounded type accepts all of these: FilterMap flattens the tree and
+# rejects "*" and nested leaves, TreeSelection allows only object leaves.
+#
+# Every bound below is enforced at runtime by ``_coerce_filter_tree`` before
+# pydantic walks the value, unlike MaxItems, which is only a declaration for
+# the payload-safety check.
+#
+# The size bounds are set so that no tree that could ever have started a
+# workflow is refused: every workflow input travels in one Temporal payload,
+# whose default error limit is 2 MiB (``limit.blobSize.error``). With a 2x
+# margin for a namespace that raises it, the budget is 4 MiB, and each bound is
+# what a tree's JSON must exceed that budget to break:
+#
+# - characters (total, and so per string): every character of a key or string
+#   is at least one byte of JSON, so 4 MiB of characters is at least 4 MiB;
+# - keys and list items (total, and so per object and per list): each costs at
+#   least three bytes of JSON (``"",``), so 1,400,000 of them is over 4 MiB.
+#
+# They are far above any real selection (Unity Catalog, for one, caps a
+# metastore at 1,000 catalogs and a catalog at 10,000 schemas), so they bound
+# the work a hostile payload can cause without refusing a stored config. Depth
+# cannot be derived from size; legacy shapes nest at most four object levels
+# (the previous bound), and this one is four times that.
+# ---------------------------------------------------------------------------
+
+_FILTER_TREE_BUDGET_BYTES = 4 * 1024 * 1024
+
+FILTER_TREE_MAX_DEPTH = 16
+"""Most object levels in a ``FilterTree``, the root included."""
+
+FILTER_TREE_MAX_NODES = 1_400_000
+"""Most keys and list items in one ``FilterTree``, counted over the whole tree."""
+
+FILTER_TREE_MAX_CHILDREN = FILTER_TREE_MAX_NODES
+"""Most keys in one object of a ``FilterTree`` (the whole tree's bound)."""
+
+FILTER_TREE_MAX_LIST_ITEMS = FILTER_TREE_MAX_NODES
+"""Most items in one list leaf of a ``FilterTree`` (the whole tree's bound)."""
+
+FILTER_TREE_MAX_TOTAL_CHARS = _FILTER_TREE_BUDGET_BYTES
+"""Most characters of keys, string leaves and list items in one ``FilterTree``."""
+
+FILTER_TREE_MAX_STRING_LENGTH = FILTER_TREE_MAX_TOTAL_CHARS
+"""Longest key, string leaf or list item in a ``FilterTree`` (the whole tree's bound)."""
+
+_FilterTreeString = Annotated[str, Field(max_length=FILTER_TREE_MAX_STRING_LENGTH)]
+
+FilterTreeNode = TypeAliasType(
+    "FilterTreeNode",
+    Annotated[
+        dict[
+            _FilterTreeString,
+            Annotated[
+                list[_FilterTreeString],
+                MaxItems(FILTER_TREE_MAX_LIST_ITEMS),
+                Field(max_length=FILTER_TREE_MAX_LIST_ITEMS),
+            ]
+            | _FilterTreeString
+            | StrictBool
+            | None
+            | "FilterTreeNode",
+        ],
+        MaxItems(FILTER_TREE_MAX_CHILDREN),
+        Field(max_length=FILTER_TREE_MAX_CHILDREN),
+    ],
+)
+
+
+def _filter_tree_error(message: str) -> ValueError:
+    """A bound violation. Names the bound, never a key or value (422 body)."""
+    # conformance: ignore[E012] Pydantic validators must raise ValueError to report a validation error
+    return ValueError(message)
+
+
+def _filter_tree_strings(key: object, child: object) -> list[object]:
+    """The key and the scalar strings directly under it, list items included."""
+    if isinstance(child, list):
+        if len(child) > FILTER_TREE_MAX_LIST_ITEMS:
+            raise _filter_tree_error(
+                f"filter tree list has more than {FILTER_TREE_MAX_LIST_ITEMS} items"
+            )
+        return [key, *child]
+    if isinstance(child, dict):
+        return [key]
+    return [key, child]
+
+
+def _filter_tree_chars(strings: list[object]) -> int:
+    """Characters in the ``str`` members of *strings*, each within its bound."""
+    total = 0
+    for item in strings:
+        if isinstance(item, str):
+            if len(item) > FILTER_TREE_MAX_STRING_LENGTH:
+                raise _filter_tree_error(
+                    "filter tree string is longer than "
+                    f"{FILTER_TREE_MAX_STRING_LENGTH} characters"
+                )
+            total += len(item)
+    return total
+
+
+def _check_filter_tree_bounds(value: dict[object, object]) -> None:
+    """Raise ``ValueError`` when *value* exceeds a ``FilterTree`` bound or
+    holds a sequence the SDK filters' SQL deny-list refuses.
+
+    Runs on the raw value before pydantic walks it, and iteratively, so an
+    oversized or hostile tree is refused cheaply and cannot exhaust the stack.
+    """
+    nodes = 0
+    chars = 0
+    stack: list[tuple[dict[object, object], int]] = [(value, 1)]
+    while stack:
+        node, depth = stack.pop()
+        if depth > FILTER_TREE_MAX_DEPTH:
+            raise _filter_tree_error(
+                f"filter tree nests deeper than {FILTER_TREE_MAX_DEPTH} levels"
+            )
+        if len(node) > FILTER_TREE_MAX_CHILDREN:
+            raise _filter_tree_error(
+                f"filter tree object has more than {FILTER_TREE_MAX_CHILDREN} keys"
+            )
+        for key, child in node.items():
+            strings = _filter_tree_strings(key, child)
+            # The key, plus each list item; a scalar leaf adds no node.
+            nodes += 1 + (len(child) if isinstance(child, list) else 0)
+            chars += _filter_tree_chars(strings)
+            # The SDK filters' SQL deny-list, one level at a time: its own walk
+            # stops at four levels, which would cap the tree's depth.
+            validate_filter_no_sql_injection(
+                {key: None if isinstance(child, dict) else child}
+            )
+            if isinstance(child, dict):
+                stack.append((child, depth + 1))
+        if nodes > FILTER_TREE_MAX_NODES:
+            raise _filter_tree_error(
+                f"filter tree has more than {FILTER_TREE_MAX_NODES} keys and items"
+            )
+        if chars > FILTER_TREE_MAX_TOTAL_CHARS:
+            raise _filter_tree_error(
+                f"filter tree holds more than {FILTER_TREE_MAX_TOTAL_CHARS} characters"
+            )
+
+
+def _coerce_filter_tree(value: object) -> object:
+    """Prepare a posted filter tree for validation as ``FilterTreeNode``.
+
+    - ``None`` and a blank string become ``{}`` (no filter).
+    - A string holding a JSON object is decoded. Any other string (not JSON,
+      or JSON of another shape) is passed through unchanged, so it fails
+      validation instead of widening the filter.
+    - An object is checked against every bound and against the SQL-injection
+      deny-list the SDK's own filter fields apply.
+    """
+    if value is None:
+        return {}
+    if isinstance(value, str):
+        stripped = value.strip()
+        if not stripped:
+            return {}
+        try:
+            parsed = orjson.loads(stripped)
+        except orjson.JSONDecodeError:
+            # The value is never logged; it may hold source object names.
+            return value
+        if not isinstance(parsed, dict):
+            return value
+        value = parsed
+    if isinstance(value, dict):
+        _check_filter_tree_bounds(value)
+    return value
+
+
+FilterTree = Annotated[FilterTreeNode, BeforeValidator(_coerce_filter_tree)]
+"""A legacy filter tree, bounded at every level and payload-safe.
+
+Each key is a filter pattern or a selected node. Its value is one of:
+
+- a nested object (the selection beneath it);
+- a list of strings (patterns beneath it);
+- a string, conventionally ``"*"`` (everything beneath it) or ``""``;
+- a boolean (``true`` / ``false``; strict, so no number or string counts);
+- ``None``.
+
+For example::
+
+    {"^cat$": "*", "^db$": ["^s1$"], "^lake$": {"^s2$": {"^t$": ""}, "^s3$": None}}
+
+The value stays a plain nested ``dict``, so a config stored in that shape
+validates unchanged and the app reads exactly what was posted. ``None`` and a
+blank string become ``{}``, and a JSON-object string is decoded. Any other
+string is rejected rather than widening the filter.
+
+Unlike ``dict[str, Any]`` it passes the payload-safety check with no
+``allow_unbounded_fields`` opt-out, and unlike ``MaxItems`` its bounds are
+enforced when a payload is validated: at most ``FILTER_TREE_MAX_DEPTH`` object
+levels, ``FILTER_TREE_MAX_CHILDREN`` keys per object,
+``FILTER_TREE_MAX_LIST_ITEMS`` items per list, ``FILTER_TREE_MAX_NODES`` keys and
+items in all, strings of at most ``FILTER_TREE_MAX_STRING_LENGTH`` characters
+and ``FILTER_TREE_MAX_TOTAL_CHARS`` characters in all. Keys and strings must
+pass the same SQL-injection deny-list as ``ExtractionInput``'s filters.
+
+Use it for a field that receives legacy filter trees. For flat database/schema
+filters use ``FilterMap``; for a tree widget whose every leaf is an object use
+``TreeSelection``.
+"""
 
 # Backward-compatible aliases: the deny-list moved to ``common.sql_filters``
 # in BLDX-518 so the same validation can be applied to raw-dict helper
