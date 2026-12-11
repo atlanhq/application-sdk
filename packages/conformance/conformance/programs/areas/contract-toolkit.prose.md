@@ -75,6 +75,9 @@ description: >
   K034 (the main worker overrides the platform's keda or vpa defaults) is a
   migration rule (autofixable = false): whether an override is deliberate is
   the app owner's call, so the lane hands a brief to a human.
+  K036 (the app keeps contract/post-generate.sh, or its generate task runs
+  it) is a migration rule (autofixable = false): each hook step maps to a
+  different toolkit feature, so the lane hands a brief to a human.
   K001, K002, K003, K009, K011, K012, K015, K032 and K035 are
   BLOCK-tier (they fail the gate in default mode); the rest of the K-series is WARN.
 ---
@@ -98,10 +101,10 @@ K009 (unresolved scaffold placeholder), K011 (missing `app_id`), K012
 floor) finding is present — those are FAILING results
 that fail the gate and must be remediated in default mode.  In **strict** mode
 the fingerprint-set also includes the unsuppressed WARNING results
-(K004/K005/K007/K008/K010/K014/K016/K017/K018/K019/K020/K021/K029/K030/K031/K033/K034), which is where the rest
+(K004/K005/K007/K008/K010/K014/K016/K017/K018/K019/K020/K021/K029/K030/K031/K033/K034/K036), which is where the rest
 of K-series remediation runs.
 
-The active scope decides which rules can appear: K001–K021, K027 and K029–K035 are all `scope=APP`,
+The active scope decides which rules can appear: K001–K021, K027 and K029–K036 are all `scope=APP`,
 so they surface only on consumer app repos.  The runner auto-detects scope, so
 the SDK repo sees 0 findings.
 
@@ -163,7 +166,7 @@ generated artifact directly** — those are outputs of `pkl eval`, and K004/K005
 catch the staleness that hand-editing causes.  The *only* sanctioned way to
 change a generated artifact is to regenerate it from the contract.  After every
 edit to `contract/**/*.pkl`, `contract/PklProject`, or the Pkl lock (K001–K005,
-K007–K011, K013, K016, K017, K029, K030, K035), the `pkl-eval` gate runs `pkl eval` to verify the contract compiled
+K007–K011, K013, K016, K017, K029, K030, K035, K036), the `pkl-eval` gate runs `pkl eval` to verify the contract compiled
 and regenerated cleanly.  **K006 and K012 are the exceptions**: K006's fix is a
 plain Python edit and K012's is a `pyproject.toml` edit (both see below), neither
 involving `.pkl` or generated artifacts, so both are verified by the standard
@@ -458,6 +461,44 @@ because the bump only evaluates once the contract is on `App.pkl`.
 A pull-request or merge-queue run excuses a K035 finding the base branch
 already carries, so an app on 0.x keeps green PRs until it migrates; a PR that
 lowers the pin below 1.0.0 introduces the finding and fails.
+
+---
+
+**K036 PostGenerateHook** — the app ships `contract/post-generate.sh`, or a
+`generate` poe task in `pyproject.toml` runs it.  The finding sits on line 1
+of the script, or on the `pyproject.toml` line that runs it.
+`classification = "judgment"`; **requires `pkl`**.  `autofixable = false`: the
+lane applies no edit and hands a brief to a human, because each hook step maps
+to a different toolkit feature and a step with no equivalent is a toolkit
+request.
+
+*Brief for the human:*
+
+1. Read the script and list its steps.  For each, find the contract-side
+   replacement in `contract-toolkit/docs/reference.md`:
+   - a `cp` of a hand-owned file into `app/generated/` → `extraFiles` (app or
+     entrypoint level), plus `hasCredentialConfig = false` when the copied
+     file replaces a generated credential config;
+   - a JSON merge that adds configmap keys the toolkit does not model →
+     `credentialExtraTopLevel`, `CredentialConfig.extraTopLevel` or
+     `workflowConfigExtraTopLevel`;
+   - a patch to a widget, DAG node or manifest field → the matching widget or
+     DAG option in the reference;
+   - a formatter run (`ruff`, `isort`) → nothing: the SDK formats generated
+     Python with a pinned ruff on every regeneration.
+2. Move every step into `contract/app.pkl`, regenerate with the repo's own
+   generate task (`uv run poe generate`) and confirm the committed artifacts
+   do not change.  Then delete `contract/post-generate.sh` and any generate-task
+   command that runs it.
+3. A step with no toolkit equivalent stays only behind a suppression:
+   `# conformance: ignore[K036] <reason>` in the first lines of the script (or
+   on, or directly above, the `pyproject.toml` line), with the reason naming
+   the toolkit ticket.  Route to residue.
+
+K036 is WARN while the last fleet hooks are removed, and is raised to BLOCK
+once that work is done.  The SDK regeneration path is dropping support for the
+hook; once it has, a hook step is lost on every CI regeneration whatever the
+tier.
 
 ---
 
