@@ -469,6 +469,31 @@ def _send_lifecycle_event_to_segment(event: Event) -> None:
         logger.debug("Failed to send lifecycle event to Segment", exc_info=True)
 
 
+# Set by the first publish that finds no event binding, so that case logs once
+# per process rather than once per event.
+_no_event_binding_warned: bool = False
+
+
+def _warn_no_event_binding_once(event_name: str) -> None:
+    """Log that lifecycle events are skipped, once per process.
+
+    The event store is opt-in, so a missing binding is usually by design: say
+    so on the first skip, then stay quiet so an app that never enabled it is
+    not flooded with one line per activity.
+    """
+    global _no_event_binding_warned
+    if _no_event_binding_warned:
+        return
+    _no_event_binding_warned = True
+    logger.warning(
+        "Lifecycle event %s not published: no event binding. The event store "
+        "is off (deploy.dapr.eventstore in atlan.yaml) or was not found at "
+        "startup; further lifecycle events from this process are skipped "
+        "without logging",
+        event_name,
+    )
+
+
 async def _publish_event_via_binding(
     event: Event,
     *,
@@ -476,8 +501,9 @@ async def _publish_event_via_binding(
 ) -> None:
     """Publish an event using the v3 infrastructure event binding.
 
-    Silently skips if no event binding is configured. Enriches event
-    metadata and sends Segment metrics as a side-channel.
+    Skips if no event binding is configured, with one WARNING per process on
+    the first skip. Enriches event metadata and sends Segment metrics as a
+    side-channel.
 
     If the binding call fails in a way that proves the event never reached
     Event Ingress, re-sends it directly over HTTPS (see
@@ -492,7 +518,10 @@ async def _publish_event_via_binding(
     )
 
     infra = get_infrastructure()
-    if infra is None or infra.event_binding is None:
+    if infra is None:
+        return
+    if infra.event_binding is None:
+        _warn_no_event_binding_once(event.event_name)
         return
 
     event = _enrich_event_metadata(event)

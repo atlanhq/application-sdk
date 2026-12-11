@@ -151,7 +151,7 @@ def _log_binding_outcome(
             enable_var,
             yaml_key,
         )
-    elif not is_registered and event_yaml_on_disk:
+    elif not is_registered and event_yaml_on_disk and declared is not False:
         # The sidecar loads its components from this directory, so a YAML
         # here means the binding should exist; the metadata listing missed
         # it (still registering, or a cold-start race). The binding is built
@@ -241,7 +241,8 @@ async def _log_dapr_components(
     except Exception:
         logger.warning(
             "Could not query Dapr metadata — component diagnostics unavailable; "
-            "the event binding is still built if its component YAML is in %s",
+            "the event binding is still built if ATLAN_ENABLE_EVENTSTORE is true, "
+            "or unset with its component YAML in %s",
             components_dir,
             exc_info=True,
         )
@@ -309,15 +310,32 @@ def _event_binding_declared(
 ) -> bool:
     """Whether to build the event binding named *name*.
 
-    True when the sidecar's metadata listed it, or when a component YAML for it
-    is in *components_dir*. The second case covers a metadata read that failed
-    or ran before the component registered: deciding from the listing alone
-    would turn lifecycle events off for the life of the process. A binding
-    built from the YAML that the sidecar never loads fails per call
-    (``BindingUnavailableError``), which the publish path reports.
+    The event store is opt-in (``deploy.dapr.eventstore``, default false).
+    Enabled, a misconfiguration should be loud; not enabled, the SDK stays
+    quiet even though it publishes lifecycle events unconditionally. So:
+
+    * registered in the sidecar → build it (it works, whatever the flag says);
+    * ``ATLAN_ENABLE_EVENTSTORE`` visible → it decides;
+    * otherwise → build it when a component YAML for it is in
+      *components_dir*. The chart sets the flag only on its env-seeder init
+      container, so the app container usually sees it unset, and renders the
+      component only when the event store is enabled.
+
+    This means a metadata read that failed, or ran before the component
+    registered, no longer turns lifecycle events off for the life of the
+    process. A binding built but never loaded by the sidecar fails per call
+    (``BindingUnavailableError``), which the publish path reports. An absent
+    binding (``None``) skips every publish, with one WARNING per process.
     """
     if name in registered:
         return True
+    from application_sdk.constants import (  # noqa: PLC0415 — cold path: lazy access to env-var-derived constants
+        _read_enable_tri_state,
+    )
+
+    _, declared = _read_enable_tri_state("ATLAN_ENABLE_EVENTSTORE")
+    if declared is not None:
+        return declared
     from application_sdk.infrastructure._components import (  # noqa: PLC0415 — cold path: startup wiring only
         iter_components,
     )
