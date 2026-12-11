@@ -19,6 +19,7 @@ class AppInputContract(ExtractionInput):
     advanced_config_strategy: str = "default"
     enable_tags: str = "false"
     enable_dashboards: bool = False
+    source_schema_pattern: str = ""
     use_source_filtering: str = "false"
     output_dir: str = ""
     """Directory for output JSONL files."""

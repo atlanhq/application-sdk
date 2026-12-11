@@ -102,7 +102,6 @@ typealias InputRepeater = Widgets.InputRepeater
 typealias Repeater = Widgets.Repeater
 typealias Schedule = Widgets.Schedule
 typealias CustomWidget = Widgets.CustomWidget
-typealias HideCondition = Widgets.HideCondition
 
 // ── DEPLOYMENT TYPE RE-EXPORTS ────────────────────────────────────────────────
 // Typealiases so amending contracts write `new DeployConfig { }`, `new KedaConfig { }`, etc.
@@ -5024,65 +5023,87 @@ local workflowConfigOutput: FileOutput =
       }
     }
     renderer = new JsonRenderer {
-      // `UIElement.hideWhen`: the field renders as a conditional with hide
-      // conditions in front of every key it already renders. Elements without it
-      // render unchanged.
+      // `UIElement.conditions` / `hideWhen`: the field renders as a conditional
+      // with its conditions in front of every key it already renders. A widget
+      // that is already conditional (`ConditionalInput`, a composer) keeps its
+      // own rendering. Elements without them render unchanged.
       converters {
-        [Widgets.UIElement] = (u) -> if (u.hideWhen == null) u else renderHideWhen(u)
+        [Widgets.UIElement] = (u) ->
+          if (u is Widgets.ConditionalInput) renderConditionalInputInOrder(u as Widgets.ConditionalInput)
+          else if (u.type == "conditional") u
+          else if (u.hideWhen == null && u.conditions == null) u
+          else renderWithConditions(u)
       }
     }
   }
 
-local function renderHideCondition(c: Widgets.HideCondition, width: Int): Mapping<String, Any> = new Mapping {
-  when (c.allOf != null) {
-    ["filter"] = new Mapping {
-      ["$and"] = c.allOf!!.toMap().entries.map((e) -> new Mapping { [e.first] = e.second })
-    }
-  } else {
-    ["property"] = c.property
-    ["value"] = c.value
-  }
-  ["ui"] = new Mapping {
+/// A `hideWhen` entry as rendered: the condition with the hidden `ui`.
+local function hideCondition(c: Widgets.Condition, width: Int): Widgets.Condition = (c) {
+  overrideUi = new Mapping {
     ["widget"] = ""
     ["hidden"] = true
     ["grid"] = width
   }
 }
 
-local function renderHideWhen(u: Widgets.UIElement): Mapping<String, Any> =
+/// A widget with `conditions` / `hideWhen`: `"type": "conditional"`, then the
+/// conditions (hide conditions first), then every other key it renders.
+local function renderWithConditions(u: Widgets.UIElement): Mapping<String, Any> =
   let (rendered = u.toMap())
   new Mapping {
     ["type"] = "conditional"
-    ["conditions"] = u.hideWhen!!.toList().map((c) -> renderHideCondition(c, u.width))
+    ["conditions"] =
+      (u.hideWhen?.toList()?.map((c) -> hideCondition(c, u.width)) ?? List())
+        + (u.conditions?.toList() ?? List())
     for (k, v in rendered) {
-      when (k != "type") { [k] = v }
+      when (k != "type" && k != "conditions") { [k] = v }
     }
   }
 
-// `hideWhen` refusals, over the top-level inputs. Forced from `output`.
+/// A `ConditionalInput` with its keys in the order it has always rendered:
+/// `conditions` after `default`. (`conditions` is declared on `UIElement`, which
+/// would otherwise put it ahead of `default`.)
+local function renderConditionalInputInOrder(u: Widgets.ConditionalInput): Mapping<String, Any> =
+  let (rendered = u.toMap())
+  let (anchor = if (rendered.containsKey("default")) "default" else "ui")
+  new Mapping {
+    for (k, v in rendered) {
+      when (k != "conditions") {
+        [k] = v
+        when (k == anchor && rendered.containsKey("conditions")) {
+          ["conditions"] = rendered["conditions"]
+        }
+      }
+    }
+  }
+
+// `conditions` / `hideWhen` refusals, over the top-level inputs. Forced from
+// `output`. `ConditionalInput.conditions` keeps its own (unchecked) rules.
 local _hideWhenCheck: Any =
   let (props = uiConfig?.properties ?? Map())
   let (topKeys = props.keys)
-  let (problems = props.entries.filter((e) -> e.second.hideWhen != null).flatMap((e) ->
+  let (problems = props.entries.flatMap((e) ->
     let (k = e.first)
     let (u = e.second)
-    (if (u is Widgets.ConditionalInput)
+    (if (u.hideWhen != null && u is Widgets.ConditionalInput)
       List("'\(k)' sets hideWhen, but it is a ConditionalInput: add the hide conditions to its `conditions` instead.")
     else List())
-    + (if (u.hide)
-      List("'\(k)' sets both hide = true and hideWhen. The frontend treats a base hidden field as a hard hide that no condition can lift; leave the field visible and list every state that hides it in hideWhen.")
+    + (if (u.hideWhen != null && u.hide)
+      List("'\(k)' sets both hide = true and hideWhen. A field that hideWhen hides must be visible by default; leave the field visible and list every state that hides it in hideWhen.")
     else List())
-    + u.hideWhen!!.toList().flatMap((c) ->
-      if ((c.property == null) == (c.allOf == null))
-        List("'\(k)' has a hideWhen condition with \(if (c.property == null) "neither" else "both") `property` / `value` and `allOf`; set exactly one.")
+    + (u.hideWhen?.toList() ?? List()).flatMap((c) ->
+      if ((c.property == null) == (c.filter == null))
+        List("'\(k)' has a hideWhen condition with \(if (c.property == null) "neither" else "both") `property` / `value` and `filter`; set exactly one.")
       else if (c.property != null && c.value == null)
         List("'\(k)' has a hideWhen condition on '\(c.property)' with no `value`.")
-      else if (c.allOf != null && c.allOf!!.isEmpty)
-        List("'\(k)' has a hideWhen condition with an empty `allOf`.")
-      else
-        (if (c.property != null) List(c.property!!) else c.allOf!!.keys.toList())
-          .filter((p) -> !topKeys.contains(p))
-          .map((p) -> "'\(k)' has a hideWhen condition on '\(p)', which is not a top-level input of this form, so it can never match."))))
+      else if (c.overrideUi != null || c.overrideRequired != null || c.overrideDefault != null
+          || c.overrideType != null || c.overrideEnum != null || c.overrideEnumNames != null)
+        List("'\(k)' has a hideWhen condition that sets an override; hideWhen only hides. Put a condition that changes the field in `conditions`.")
+      else List())
+    + (if (u is Widgets.ConditionalInput) List()
+      else ((u.hideWhen?.toList() ?? List()) + (u.conditions?.toList() ?? List()))
+        .filter((c) -> c.property != null && !topKeys.contains(c.property!!))
+        .map((c) -> "'\(k)' has a condition on '\(c.property)', which is not a top-level input of this form, so it can never match."))))
   if (problems.isEmpty) null
   else throw(problems.join("\n"))
 

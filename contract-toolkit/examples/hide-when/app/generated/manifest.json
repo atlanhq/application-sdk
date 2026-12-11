@@ -20,6 +20,7 @@
           "advanced_config_strategy": "{{advanced-config-strategy}}",
           "enable_tags": "{{enable-tags}}",
           "enable_dashboards": "{{enable-dashboards}}",
+          "source_schema_pattern": "{{source-schema-pattern}}",
           "use_source_filtering": "{{use-source-filtering}}"
         }
       },
