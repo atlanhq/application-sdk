@@ -51,6 +51,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import NamedTuple, TypeAlias, Union
 
+from application_sdk.testing.parity.comparator import _strictly_equal
+
 __all__ = [
     "UNREADABLE",
     "Absent",
@@ -376,16 +378,17 @@ class Exactly(AttributeMatcher):
             value: The value it returned.
 
         Returns:
-            True when present and equal. ``0`` never matches ``False`` and ``1``
-            never matches ``True``, though Python's ``==`` says they do: a flag
-            and a count are different findings about a connector, and quietly
-            equating them is the class of confusion this knob exists to remove.
+            True when present and equal. ``0`` never matches ``False``, ``1``
+            never matches ``True`` and ``1.0`` never matches ``1``, though
+            Python's ``==`` says they do: a flag and a count are different
+            findings about a connector, and quietly equating them is the class
+            of confusion this knob exists to remove. The rule holds at every
+            depth of a list- or struct-valued attribute — ``[True, False]``
+            does not match ``[1, 0]`` — because it is the golden diff's
+            equality (``_strictly_equal`` in
+            :mod:`application_sdk.testing.parity.comparator`), not ``==``.
         """
-        if not present:
-            return False
-        if isinstance(value, bool) != isinstance(self.expected, bool):
-            return False
-        return bool(value == self.expected)
+        return present and _strictly_equal(value, self.expected)
 
     def describe(self) -> str:
         """The claim as a phrase.

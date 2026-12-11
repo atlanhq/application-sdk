@@ -53,14 +53,10 @@ from pathlib import Path
 
 from conformance.suite.checks._ast_common import (
     _IgnoreDirective,
-    _parse_directives,
-    load_source,
     make_finding,
 )
-from conformance.suite.checks._entrypoint_contract_classes import (
-    CodeContractScan,
-    scan_file_for_entrypoint_contracts,
-)
+from conformance.suite.checks._ast_common._class_registry import build_class_registry
+from conformance.suite.checks._entrypoint_contract_classes import CodeContractScan
 from conformance.suite.checks._entrypoint_contract_fields import (
     _flatten_union,
     _normalize_type_node,
@@ -68,14 +64,7 @@ from conformance.suite.checks._entrypoint_contract_fields import (
 from conformance.suite.checks.entrypoint_alignment._contract_entrypoints import (
     scan_contract as scan_contract_entrypoints,
 )
-from conformance.suite.checks.prescriptions._decorator_provenance import (
-    collect_import_provenance,
-)
-from conformance.suite.checks.prescriptions._error_code_prefix import (
-    ClassRecord,
-    collect_classes,
-    collect_import_aliases,
-)
+from conformance.suite.checks.prescriptions._error_code_prefix import ClassRecord
 from conformance.suite.schema.findings import Finding
 
 # Reuse K018's chain-resolution machinery verbatim — same registries, same
@@ -269,39 +258,12 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
     if contract.mode == "absent":
         return []
 
-    file_trees: dict[str, ast.AST] = {}
-    file_directives: dict[str, dict[int, _IgnoreDirective]] = {}
-    file_aliases: dict[str, dict[str, str]] = {}
-    by_name: dict[str, ClassRecord] = {}
+    registry = build_class_registry(paths, root)
+    by_name = registry.by_name
 
-    for path in paths:
-        source = load_source(path)
-        if source is None:
-            continue
-        text, tree = source.text, source.tree
-        try:
-            rel = str(path.relative_to(root))
-        except ValueError:
-            rel = str(path)
-
-        file_trees[rel] = tree
-        file_directives[rel] = _parse_directives(text)
-        aliases = collect_import_aliases(tree) if isinstance(tree, ast.Module) else {}
-        file_aliases[rel] = aliases
-        for rec in collect_classes(tree, rel, aliases):
-            by_name.setdefault(rec.name, rec)
-
-    code = CodeContractScan()
-    app_cache: dict[str, bool | None] = {}
-    for rel, tree in file_trees.items():
-        if not isinstance(tree, ast.Module):
-            continue
-        prov = collect_import_provenance(tree)
-        scan_file_for_entrypoint_contracts(
-            tree, rel, file_aliases.get(rel, {}), prov, by_name, app_cache, code
-        )
-
-    input_recs = _resolve_input_contracts(code, by_name, file_trees, contract.mode)
+    input_recs = _resolve_input_contracts(
+        registry.code, by_name, registry.trees, contract.mode
+    )
 
     findings: list[Finding] = []
     for input_rec in input_recs:
@@ -309,7 +271,7 @@ def scan_all(paths: list[Path], root: Path) -> list[Finding]:
         if not fully_resolved:
             continue  # incomplete picture — stay silent rather than guess.
 
-        directives = file_directives.get(input_rec.file, {})
+        directives = registry.directives.get(input_rec.file, {})
         for name, ann_node, _declaring in _effective_filter_fields(chain_nodes):
             annotation = ann_node.annotation
             if _unions_str(annotation):

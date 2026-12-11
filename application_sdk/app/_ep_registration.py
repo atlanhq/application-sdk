@@ -20,6 +20,7 @@ from application_sdk.app.entrypoint import (
     EntryPointContractError,  # noqa: F401 — deprecated name kept importable from this module (shipped surface); removed with the class in v4.0
     EntryPointDeclarationError,
     EntryPointMetadata,
+    UnresolvableEntrypointAnnotationsError,
     get_entrypoint_metadata,
     is_entrypoint,  # noqa: F401 — importable from this module at the last release; the Symbol Removal Check keeps it
 )
@@ -175,6 +176,35 @@ def _register_tasks(cls: type, app_name: str) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _resolve_run_hints(cls: type) -> dict[str, Any]:
+    """Resolve ``cls.run``'s annotations, failing on names that do not resolve.
+
+    Resolves the same way ``@entrypoint`` and ``@task`` do. Dropping run()
+    instead would leave a run()-only app with no workflow, and in a mixed app
+    let the alphabetically first ``@entrypoint`` silently become the default.
+
+    Raises:
+        UnresolvableEntrypointAnnotationsError: If a string annotation on run()
+            cannot be resolved.
+    """
+    try:
+        return get_type_hints(cls.run)
+    except NameError:
+        raw: dict[str, Any] = getattr(cls.run, "__annotations__", {})
+        unresolvable = [k for k, v in raw.items() if isinstance(v, str)]
+        if unresolvable:
+            raise UnresolvableEntrypointAnnotationsError(
+                message=(
+                    f"run() on {cls.__name__} has unresolvable annotations for "
+                    f"{unresolvable}. Check the names for typos, and import "
+                    "Input/Output types at runtime rather than only under "
+                    "TYPE_CHECKING. With 'from __future__ import annotations', "
+                    "define them at module level."
+                ),
+            ) from None
+        return raw
+
+
 def _collect_implicit_ep(
     cls: type,
     app_run_stub: object,
@@ -187,10 +217,13 @@ def _collect_implicit_ep(
             the subclass has a concrete override.
 
     Returns:
-        An ``EntryPointMetadata`` for run(), or ``None`` when run() is absent,
-        abstract, or has unresolvable annotations.
+        An ``EntryPointMetadata`` for run(), or ``None`` when run() is absent
+        or abstract.
 
     Raises:
+        UnresolvableEntrypointAnnotationsError: If run()'s string annotations
+            cannot be resolved (a misspelt name, or a type imported only under
+            ``TYPE_CHECKING``).
         EntryPointDeclarationError: If run() annotations are present but invalid.
     """
     if "run" in cls.__dict__:
@@ -203,17 +236,7 @@ def _collect_implicit_ep(
     if run_method is None or getattr(run_method, "__isabstractmethod__", False):
         return None
 
-    try:
-        hints = get_type_hints(cls.run)
-    except Exception:
-        _logger.warning(
-            "Skipping run() as entry point for %s: get_type_hints failed "
-            "to resolve annotations (likely an unresolved forward reference "
-            "or missing import). run() will not be included as an entry point.",
-            cls.__name__,
-            exc_info=True,
-        )
-        return None
+    hints = _resolve_run_hints(cls)
 
     input_type = hints.get("input")
     output_type = hints.get("return")

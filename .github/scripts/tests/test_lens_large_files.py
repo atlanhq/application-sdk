@@ -319,6 +319,29 @@ def test_large_files_is_bounded_and_not_offered_past_its_ceiling(repo: Path):
     assert "large-files`" not in gh.comments[0]["body"]  # it could not help
 
 
+def test_a_default_run_does_not_offer_large_files_past_its_ceiling(repo: Path):
+    """A file already past the opt-in ceiling is named as over it on a plain
+    run too, so the summary does not offer an opt-in that would skip it again."""
+    lines = select_mod.LARGE_FILES_MAX_CHANGED_LINES + 1
+    huge = (
+        f"diff --git a/{BIG_PATH} b/{BIG_PATH}\n"
+        f"new file mode 100644\n--- /dev/null\n+++ b/{BIG_PATH}\n"
+        f"@@ -0,0 +1,{lines} @@\n" + "".join(f"+    x{i} = {i}\n" for i in range(lines))
+    )
+    gh = fake_github(diffs={("b0", "h1"): DIFF + huge})
+    res = run(
+        gh=cast(GitHub, gh),
+        number=1,
+        root=repo,
+        cfg=cfg_for(repo),
+        rules=RuleSet([], {}),
+        client_factory=_factory(_clean_script()),
+    )
+    assert state_of(res).unread == {BIG_PATH: "over 6000 changed lines"}
+    assert gh.statuses[-1]["state"] == "error"
+    assert "large-files`" not in gh.comments[0]["body"]
+
+
 def test_a_file_past_the_bundle_cap_is_unread_and_withdraws_the_approval():
     st = PRState(
         reviewed_head="h1",

@@ -115,6 +115,12 @@ desired end state is already true for it): it is logged as a warning naming the
 prefix and excluded from the returned count rather than failing the caller.
 Every other deletion error still raises `StorageError`.
 
+`delete_prefix` refuses a prefix that names the store root — `""`, `"."`,
+`"/"`, or the staging root `./local/tmp` itself — with `StorageRootKeyError`
+(an `InvalidInputValueError`) before it lists anything: each of those
+normalises to the empty prefix, which is every object in the bucket. With
+`normalize=False`, `""` and an all-`/` prefix are refused.
+
 ### Prefix downloads
 
 `download_prefix` writes one of two layouts, and picking the wrong one is
@@ -293,7 +299,7 @@ The ref `download()` returns gets its tier from `DownloadInput.tier`. When that 
 - **`cleanup_files()`** — removes local temp paths from tracked `FileReference` objects, then the run's scratch directory (`{TEMPORARY_PATH}/artifacts/apps/{app}/workflows/{workflow_id}/{run_id}/`), or instead the directories listed in `ATLAN_CLEANUP_BASE_PATHS` when that is set. A `download()` or materialise with no `local_path` lands in the run's scratch directory, so the default sweep removes it. `ATLAN_CLEANUP_BASE_PATHS` replaces that sweep rather than adding to it. `cleanup_files()` runs on one worker; every other worker that ran one of the run's tasks deletes its own copy of the run's scratch directory once the run has closed and nothing of it still runs there, whatever `ATLAN_CLEANUP_BASE_PATHS` says. A run started with cleanup off keeps it on every worker. That also covers a run that was terminated or timed out, which never reaches `cleanup_files()`.
 - **`cleanup_storage()`** — deletes remote files according to their `StorageTier`. It sees the refs tracked on the worker it runs on and the stored refs the workflow read off every task's input and result, so a `TRANSIENT` file uploaded by a task on another worker is deleted too. The workflow passes at most 2000 refs, durable ones first; in a run with more, a `TRANSIENT` ref left out is deleted only if the cleanup runs on the worker that tracked it, and otherwise stays until the store's own expiry.
 
-Tracked refs live in the run's in-memory app state on the worker that ran the task. Once the run has closed, each worker releases that state: it closes any cached client and, unless `APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR` is `false`, deletes the local files of the refs it tracked.
+Tracked refs live in the run's in-memory app state on the worker that ran the task. Once the run has closed, each worker releases that state: it closes any cached client and, unless the run was started with `APPLICATION_SDK_ENABLE_CLEANUP_INTERCEPTOR` `false`, deletes the local files of the refs it tracked. The value pinned on the run decides, not the releasing worker's own, so a run started with cleanup off keeps those files on every worker.
 
 Both are called automatically by the default `on_complete()` implementation. Do not call them directly from `run()` — cleanup is tied to workflow completion, not mid-run state.
 
@@ -483,6 +489,8 @@ write and reported identically.
 ## Backend Selection
 
 The object-store backend is configured via Dapr component YAML at deploy time (see `components/objectstore.yaml` in the repo). No code changes are needed to switch between S3, GCS, Azure Blob, or local filesystem. For local development, the default components target a local filesystem path.
+
+The SDK finds the component in `DAPR_COMPONENTS_PATH` the way the Dapr sidecar does: `*.yaml` and `*.yml` files, several `---`-separated components in one file, and a file that does not parse skipped with a `WARNING` rather than failing the lookup. A component the sidecar registers is one the SDK resolver sees.
 
 ---
 

@@ -13,7 +13,17 @@ from __future__ import annotations
 from typing import Any
 
 import pytest
-from _workflows import ACTIONS, load_workflow, step_named, steps, tier_job, triggers
+from _workflows import (
+    ACTIONS,
+    PREPARE_APP_JOB,
+    action_call,
+    load_action,
+    load_workflow,
+    step_named,
+    steps,
+    tier_job,
+    triggers,
+)
 
 JAVA_STEP_NAME = "Set up Java (java-version)"
 # job -> the composite it runs the tests through
@@ -61,19 +71,35 @@ def test_java_is_set_up_only_on_opt_in_and_before_the_tests(
     job_name: str,
     action: str,
 ) -> None:
+    # Through prepare-app-job (FND-6176), whose Java step is pinned below.
     test_job = tier_job(job_name)
-    step = step_named(test_job, JAVA_STEP_NAME)
+    prepare = action_call(test_job, PREPARE_APP_JOB)
+    assert prepare["with"]["java-version"] == "${{ inputs.java-version }}"
+    assert test_job["steps"].index(prepare) < test_job["steps"].index(
+        _composite_step(test_job, action)
+    ), f"{job_name}: Java must be on PATH before the tests run"
+
+
+def test_prepare_app_job_sets_up_java_only_on_opt_in() -> None:
+    spec = load_action(PREPARE_APP_JOB)
+    assert spec["inputs"]["java-version"]["default"] == ""
+    step = step_named(spec, JAVA_STEP_NAME)
     assert step["if"] == "inputs.java-version != ''"
     assert step["uses"].startswith("actions/setup-java@")
-    sha = step["uses"].split("@", 1)[1]
+    sha = step["uses"].split("@", 1)[1].split()[0]
     assert len(sha) == 40, "setup-java must be pinned by full commit SHA"
     assert step["with"] == {
         "distribution": "temurin",
         "java-version": "${{ inputs.java-version }}",
     }
-    assert test_job["steps"].index(step) < test_job["steps"].index(
-        _composite_step(test_job, action)
-    ), f"{job_name}: Java must be on PATH before the tests run"
+
+
+def test_e2e_sets_up_no_java() -> None:
+    """e2e runs the app in its image, whose Dockerfile owns its JDK, and
+    tests-reusable.yaml forwards java-version to unit and integration only.
+    Pinned so the difference stays a decision, not drift."""
+    prepare = action_call(tier_job("e2e"), PREPARE_APP_JOB)
+    assert "java-version" not in prepare["with"]
 
 
 @pytest.mark.parametrize("action", TEST_JOBS.values())

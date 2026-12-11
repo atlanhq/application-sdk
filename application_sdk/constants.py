@@ -1253,14 +1253,57 @@ DEPLOYMENT_SECRET_STORE_NAME = env_str(
 )
 
 # Logger Constants
-#: Log level for the application (DEBUG, INFO, WARNING, ERROR, CRITICAL).
+#: Level names the SDK logger gates on. Both the stdlib root logger and the
+#: loguru sinks are indexed by the resolved name, so it must be one of these.
+_LOG_LEVEL_NAMES: frozenset[str] = frozenset(
+    {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+)
+#: Other spellings of the same levels. ``warn`` is daprd's (and Go logrus's)
+#: spelling, and charts or sidecars that set the generic ``LOG_LEVEL`` use it.
+_LOG_LEVEL_ALIASES: dict[str, str] = {"WARN": "WARNING", "FATAL": "CRITICAL"}
+_LOG_LEVEL_FALLBACK = "INFO"
+
+
+def _resolve_log_level(*, warn: bool = True) -> str:
+    """The SDK logger's level name, from ``ATLAN_LOG_LEVEL`` then ``LOG_LEVEL``.
+
+    Case-insensitive, with ``WARN`` read as ``WARNING`` and ``FATAL`` as
+    ``CRITICAL``. Any other value is not a level: it warns (when *warn*) and
+    resolves to ``INFO`` rather than raising, because this runs while the SDK is
+    importing, before any startup-error handling exists, and a pod that cannot
+    import crash-loops on a traceback that names neither variable.
+
+    ``constants`` warns once, at import. Other readers that re-resolve the same
+    variables (the Dapr log forwarder, ``AppConfig``) pass ``warn=False``.
+    """
+    key = "ATLAN_LOG_LEVEL" if env_str("ATLAN_LOG_LEVEL", "") else "LOG_LEVEL"
+    raw = env_str(key, _LOG_LEVEL_FALLBACK)
+    name = _LOG_LEVEL_ALIASES.get(raw.upper(), raw.upper())
+    if name in _LOG_LEVEL_NAMES:
+        return name
+    if warn:
+        warn_rejected(
+            f"{key}={raw!r} is not a log level (one of "
+            f"{sorted(_LOG_LEVEL_NAMES | _LOG_LEVEL_ALIASES.keys())}); "
+            f"using {_LOG_LEVEL_FALLBACK!r}"
+        )
+    return _LOG_LEVEL_FALLBACK
+
+
+#: Log level for the application (DEBUG, INFO, WARNING, ERROR, CRITICAL), from
+#: ``ATLAN_LOG_LEVEL``, falling back to ``LOG_LEVEL``. ``WARN`` reads as
+#: ``WARNING`` and ``FATAL`` as ``CRITICAL``; an unknown value warns and
+#: resolves to ``INFO``, so the value is always a key of both the stdlib level
+#: mapping and ``SEVERITY_MAPPING``.
 #: Used by logger_adaptor.py at module level (logging.basicConfig runs at
-#: import time, before AppConfig exists). AppConfig.log_level is the runtime
-#: equivalent for code that has access to the config instance.
-LOG_LEVEL = env_str("ATLAN_LOG_LEVEL", env_str("LOG_LEVEL", "INFO")).upper()
+#: import time, before AppConfig exists). AppConfig.log_level is Uvicorn's
+#: level and does not drive the SDK logger.
+LOG_LEVEL: str = _resolve_log_level()
 #: Service name for OpenTelemetry.
-#: Used by traces_adaptor.py and metrics_adaptor.py at module level for
-#: tracer/meter initialization. AppConfig.service_name is the runtime equivalent.
+#: Used at import time by the OTel resource (unless OTEL_RESOURCE_ATTRIBUTES
+#: sets service.name), tracer, meter and OTLP logger. AppConfig.service_name
+#: reports the resolved name (observability.utils.resolve_service_name);
+#: nothing after import can change it.
 SERVICE_NAME: str = env_str("OTEL_SERVICE_NAME", "atlan-application-sdk")
 
 

@@ -42,6 +42,8 @@ def _observation(**overrides) -> SizingObservation:
         "peak_memory_bytes": 6 * 1024**3,
         "peak_memory_fraction": 0.375,
         "peak_source": "poll",
+        "peak_working_set_bytes": 2 * 1024**3,
+        "peak_working_set_fraction": 0.125,
         "memory_limit_bytes": 16 * 1024**3,
         "start_memory_bytes": 1024**3,
         "cpu_seconds": 78.4,
@@ -202,6 +204,19 @@ class TestProcessRecord:
         assert row["start_memory_bytes"] is None
         assert row["peak_delta_bytes"] is None
         assert row["delta_per_input_byte"] is None
+
+    def test_carries_the_working_set_peak(self, sink):
+        """The column tiers are fitted on: usage less reclaimable page cache."""
+        row = sink.process_record(_observation())
+        assert row["peak_working_set_bytes"] == 2 * 1024**3
+        assert row["peak_working_set_fraction"] == pytest.approx(0.125)
+        # Usage stays beside it: the gap between the two is the page cache.
+        assert row["peak_memory_bytes"] == 6 * 1024**3
+
+    def test_schema_version_marks_the_working_set_rows(self, sink):
+        """v4 added the working set; a v3 row has none and must not be pooled."""
+        assert SIZING_SCHEMA_VERSION == 4
+        assert sink.process_record(_observation())["schema_version"] == 4
 
     def test_carries_the_join_keys(self, sink):
         """pod + started_at + duration is how overlap is rebuilt at analysis time."""

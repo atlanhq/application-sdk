@@ -143,7 +143,11 @@ class FileReference(BaseModel, frozen=True):
 You never set `is_durable`, `file_count`, or `manifest_path` yourself — the SDK
 fills them in during persist and materialize. `storage_path` is optional: leave
 it unset and the SDK generates a unique `file_refs/{uuid}` key, or set it to pin
-a canonical key (single file) or prefix (directory).
+a canonical key (single file) or prefix (directory). Within one task result, two
+refs that pin the same key must name the same local file and tier: they then
+share one upload. Pinning one key to two different files (or tiers) fails the
+task with `StorageConfigError` before anything is uploaded, since only one of
+them could survive at that key.
 
 > **On an entry point's contract, a `FileReference` must declare its shape.** An entry point's
 > `input`/return contracts are a public boundary — another app or the platform DAG reads what you
@@ -402,6 +406,10 @@ class MyInput(Input):
     # This is LEFT AS A DURABLE REF — not downloaded automatically:
     full_export: Annotated[FileReference | None, Lazy()] = None
 ```
+
+`Lazy` covers the whole field, whatever its shape. On a
+`list[FileReference]`, a `dict[str, FileReference]` or a nested model, no ref
+under the field is downloaded.
 
 Inside the task, call `fetch()` to download on demand:
 

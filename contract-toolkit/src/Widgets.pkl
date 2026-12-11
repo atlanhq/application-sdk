@@ -61,17 +61,8 @@ class UIConfig {
   /// Listing of rules to control which [inputs][UIElement] appear based on values selected in other inputs.
   hidden rules: Listing<UIRule> = new Listing {}
 
-  /// Whether to emit `anyOf: []` when `rules` is empty.
-  ///
-  /// Default `false`: with no rules the workflow config has no `anyOf` key,
-  /// as before. Set it to reproduce a legacy workflow configmap that carries
-  /// an empty `anyOf`. The key renders in its usual place, between
-  /// `properties` and `steps`. It has no effect when `rules` is non-empty, and
-  /// changes nothing outside the workflow config.
-  hidden emitEmptyAnyOf: Boolean = false
-
   /// (Generated) Details of all UI rules to use to control the UI.
-  fixed anyOf: List<UIRule>? = if (rules.isEmpty && !emitEmptyAnyOf) null else rules.toList()
+  fixed anyOf: List<UIRule>? = if (rules.isEmpty) null else rules.toList()
 
   /// (Generated) Details about each task (top-level step) to use in the UI.
   fixed steps: List<UIStep> = tasks.fold(List(), (acc: List<UIStep>, key, value) ->

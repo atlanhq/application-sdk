@@ -174,6 +174,7 @@ def _hermetic_memory_limit(monkeypatch):
     ``K8S_POD_MEMORY_LIMIT``, so on a runner inside a memory-capped container
     the host limit would win over a test's ``setenv``. Emptying the limit paths
     makes the env var the only source unless a test sets the paths itself.
+    ``memory.stat`` is emptied for the same reason.
     ``heartbeat._memory_warn_state`` and ``heartbeat._memory_limit_cache`` are
     module globals, so without a reset one test's warning would throttle the
     next test's, and one test's limit would leak into the next.
@@ -182,6 +183,8 @@ def _hermetic_memory_limit(monkeypatch):
     from application_sdk.observability import cgroup
 
     monkeypatch.setattr(cgroup, "_MEMORY_LIMIT_PATHS", ())
+    # The host's memory.stat would be subtracted from a test's fake usage.
+    monkeypatch.setattr(cgroup, "_MEMORY_STAT_PATHS", ())
     monkeypatch.setattr(heartbeat, "_memory_warn_state", heartbeat._MemoryWarnState())
     monkeypatch.setattr(heartbeat, "_memory_limit_cache", heartbeat._MemoryLimitCache())
 
