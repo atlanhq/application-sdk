@@ -112,7 +112,7 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/system-triggers/`](examples/system-triggers/) — `type = "system"` bundle whose entrypoints declare `schedules` and streaming `events`. `atlan.yaml` renders an `entrypoints` block listing those entrypoints (`type: utility`, `marketplace_card: false`), so Local Marketplace reconciles the triggers and no card appears.
 - [`examples/deploy/`](examples/deploy/) — single-pool deployment: KEDA, resources, env, and per-pool `overrides` under `deploy.pools["default"]`.
 - [`examples/pools/`](examples/pools/) — `pools` map (preferred): named hot/cold worker pools with per-pool KEDA `cooldownPeriod` and resources.
-- [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget, `pipeline.publish = null`.
+- [`examples/connection-ref/`](examples/connection-ref/) — `ConnectionRefInput` widget next to the qualified-name `ConnectionSelector` (single-select `str`, multi-select `str | list[str]`), `pipeline.publish = null`.
 - [`examples/connection-tree/`](examples/connection-tree/) — `ConnectionTreeSelector` widget: connections picked from a tree grouped by connector, with and without its optional settings.
 - [`examples/publish-controls/`](examples/publish-controls/) — publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
@@ -642,11 +642,19 @@ placeholders when migrating it. See `docs/reference.md`.
 | Class | Widget | Python Type |
 |---|---|---|
 | `Widgets.ConnectionCreator` | `connection` | `Connection \| None` |
-| `Widgets.ConnectionSelector` | `connectionSelector` | `str` |
+| `Widgets.ConnectionSelector` | `connectionSelector` | `str`; `str \| Annotated[list[str], MaxItems(1000)]` with `multiSelect` |
 | `Widgets.ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` |
 | `Widgets.ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` |
 | `Widgets.CredentialInput` | `credential` | `str` |
 | `Widgets.APITokenSelector` | `apiTokenSelect` | `str` |
+
+A multi-select `ConnectionSelector` (`multiSelect = true`, `ui.mode =
+"multiple"`) submits a list of connection qualified names, so its `_input.py`
+field is `str | Annotated[list[str], MaxItems(1000)]`, default `""`. Earlier
+versions typed it `str`, which rejected every multi-select value. A single
+string is still accepted, so an app that subclasses the generated
+`AppInputContract` and coerces the list back to a string keeps validating. See
+`docs/reference.md`.
 
 `ConnectionTreeSelector` picks existing connections from a tree with one parent
 node per connector. It takes optional `connectorNames` (which connectors the

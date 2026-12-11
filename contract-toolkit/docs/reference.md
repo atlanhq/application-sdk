@@ -2119,11 +2119,29 @@ them.
 | Class | Widget | Python Type | Notes |
 |---|---|---|---|
 | `ConnectionCreator` | `connection` | `Connection \| None` | `placeholderText` |
-| `ConnectionSelector` | `connectionSelector` | `str` | `multiSelect`, `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
+| `ConnectionSelector` | `connectionSelector` | `str`, or `str \| Annotated[list[str], MaxItems(1000)]` with `multiSelect` | `multiSelect`, `connectorFilter` (single), `connectorFilters` (multi — emits `connectorName` as list), `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `emitMode`, `emitStart` |
 | `ConnectionRefInput` | `connectionSelector` | `ConnectionRef \| None` or `list[ConnectionRef]` | Emits `ui.shouldIncludeConnectionInfo = true`. Use when the workflow needs both `attributes.qualifiedName` and `attributes.defaultCredentialGuid` from the selected connection. Supports `multiSelect`, `connectorFilter`, `connectorFilters`, `connectionCategories`, `selectedConnectorName`, `selectedCredentialGuid`, `displayOnlyMultiConnections`, `emitMode`, `emitStart` |
 | `ConnectionTreeSelector` | `ConnectionTreeSelector` | `str` | Pick connections from a tree grouped by connector. `connectorNames`, `restrictToSingleConnector`, `placeholderText`. Settings below. |
 | `CredentialInput` | `credential` | `str` | `credType` (required), `placeholderText`, `authTypeVsLabel`, `hiddenFields`, `additionalDisplayFields` — triggers credential form fetch |
 | `APITokenSelector` | `apiTokenSelect` | `str` | Select existing API token. `placeholderText` |
+
+**Multi-select `ConnectionSelector`.** With `multiSelect = true` the widget
+renders `ui.mode = "multiple"` and submits a list of connection qualified
+names. The `_input.py` field is `str | Annotated[list[str], MaxItems(1000)]`
+with the default `""`, so a single string is still accepted. Single-select
+keeps `str = ""`, and so does `multiSelect = true` with
+`emitMode = false`, which renders no `ui.mode` and so a single-select picker.
+The workflow config, the manifest arg (`"{{key}}"`) and the e2e substitutions
+are unchanged.
+
+Earlier versions typed a multi-select field `str`, which the SDK's strict
+input validation rejected for every list value. The union keeps every value
+accepted before: an app that subclasses the generated `AppInputContract` and
+coerces the list back to a string (a `field_validator` that joins it, a
+`model_validator` that JSON-dumps it) still validates, and an app that
+redeclares the field, or never imports the generated class, is unaffected. The
+input-contract schema the SDK serves from the generated class changes from
+`string` to `anyOf [string, array of string]`.
 
 `ConnectionRefInput` uses the same frontend widget as `ConnectionSelector`, but
 sets `ui.shouldIncludeConnectionInfo = true`. The submitted form value is the
