@@ -40,8 +40,12 @@ import json
 import pytest
 from fastmcp import Client
 
+from application_sdk.app.base import App
+from application_sdk.app.registry import AppRegistry, TaskRegistry
+from application_sdk.app.task import task
 from application_sdk.server.mcp import MCPServer
-from tests.unit.server.mcp.conftest import APP_NAME, ProbeApp
+from application_sdk.server.mcp.decorators import mcp_tool
+from tests.unit.server.mcp.conftest import APP_NAME, ProbeApp, ProbeInput, ProbeOutput
 
 
 @pytest.fixture
@@ -155,3 +159,61 @@ class TestFastMCPWiring:
         await server.register_tools_from_registry("unregistered-app")
 
         assert await server.server.list_tools() == []
+
+
+# ---------------------------------------------------------------------------
+# @mcp_tool extras — what reaches FastMCP.tool at registration
+# ---------------------------------------------------------------------------
+
+EXTRAS_APP_NAME = "mcp-extras-app"
+
+
+class TestDecoratorExtrasAtRegistration:
+    async def test_positional_extra_no_longer_stops_registration(
+        self,
+        clean_app_registry: AppRegistry,
+        clean_task_registry: TaskRegistry,
+    ) -> None:
+        """A deprecated positional extra warns and registers; it used to raise TypeError at startup."""
+        with pytest.warns(DeprecationWarning, match=r"mcp_tool\(\*args\)"):
+
+            class ExtrasApp(App):
+                name = EXTRAS_APP_NAME
+
+                async def run(self, input: ProbeInput) -> ProbeOutput:
+                    return ProbeOutput(result=input.value)
+
+                @task
+                @mcp_tool("legacy_tool", "Legacy tool", True, "extra")
+                async def legacy_tool(self, input: ProbeInput) -> ProbeOutput:
+                    return ProbeOutput(result="legacy")
+
+        server = MCPServer(application_name=EXTRAS_APP_NAME)
+        await server.register_tools_from_registry(EXTRAS_APP_NAME)
+
+        assert [t.name for t in await server.server.list_tools()] == ["legacy_tool"]
+
+    async def test_keyword_extras_reach_fastmcp(
+        self,
+        clean_app_registry: AppRegistry,
+        clean_task_registry: TaskRegistry,
+    ) -> None:
+        """A keyword @mcp_tool accepts is one FastMCP.tool applies to the tool."""
+
+        class TaggedApp(App):
+            name = EXTRAS_APP_NAME
+
+            async def run(self, input: ProbeInput) -> ProbeOutput:
+                return ProbeOutput(result=input.value)
+
+            @task
+            @mcp_tool(name="tagged_tool", tags={"metadata"}, title="Tagged tool")
+            async def tagged_tool(self, input: ProbeInput) -> ProbeOutput:
+                return ProbeOutput(result="tagged")
+
+        server = MCPServer(application_name=EXTRAS_APP_NAME)
+        await server.register_tools_from_registry(EXTRAS_APP_NAME)
+
+        (tool,) = await server.server.list_tools()
+        assert tool.tags == {"metadata"}
+        assert tool.title == "Tagged tool"

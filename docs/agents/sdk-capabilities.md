@@ -431,7 +431,7 @@ Core developer abstractions — App, @task, @entrypoint, Input, Output, RetryPol
 #### `mcp_tool`
 
 - **Import:** `from application_sdk.app import mcp_tool`
-- **Signature:** `mcp_tool(name: str | None = None, description: str | None = None, visible: bool = True, *args, **kwargs)`
+- **Signature:** `mcp_tool(name: str | None = None, description: str | None = None, visible: bool = True, *args: object, **kwargs: object)`
 - **Summary:** Decorator to mark functions as MCP tools.
 - **Defined in:** `application_sdk/server/mcp/decorators.py`
 
@@ -10101,7 +10101,7 @@ FastAPI server, MCP integration, middleware, health endpoint
 - **Import:** `from application_sdk.server.mcp import MCPMetadata`
 - **Also importable from:** `application_sdk.server.mcp.models`
 - **Signature:** `class MCPMetadata`
-- **Summary:** _(no docstring)_
+- **Summary:** What ``@mcp_tool`` records on a task for the MCP server to register.
 - **Defined in:** `application_sdk/server/mcp/models.py`
 
 #### `MCPServer`
@@ -10274,7 +10274,7 @@ FastAPI server, MCP integration, middleware, health endpoint
 #### `mcp_tool`
 
 - **Import:** `from application_sdk.server.mcp.decorators import mcp_tool`
-- **Signature:** `mcp_tool(name: str | None = None, description: str | None = None, visible: bool = True, *args, **kwargs)`
+- **Signature:** `mcp_tool(name: str | None = None, description: str | None = None, visible: bool = True, *args: object, **kwargs: object)`
 - **Summary:** Decorator to mark functions as MCP tools.
 - **Defined in:** `application_sdk/server/mcp/decorators.py`
 

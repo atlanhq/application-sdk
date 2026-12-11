@@ -78,6 +78,7 @@ class MyConnector(App):
 - `name` (optional): Tool name shown to AI clients. Defaults to the function name.
 - `description` (optional): Tool description. Defaults to the docstring.
 - `visible` (bool, default `True`): Set `False` to skip MCP registration. The task stays a normal `@task`, but AI clients cannot see or call it.
+- Any other keyword (e.g. `tags`, `title`, `annotations`, `timeout`) is passed to `FastMCP.tool()`. An unknown keyword raises `TypeError` when the decorator is applied. Do not pass extra positional arguments: they are deprecated, ignored, and warn.
 
 ### 3. Set `ENABLE_MCP=true`
 
