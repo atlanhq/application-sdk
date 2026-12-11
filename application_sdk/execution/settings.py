@@ -163,7 +163,8 @@ class InterceptorSettings:
 
     sizing_telemetry_poll_seconds: float = 1.0
     """Poll interval when the kernel watermark is unusable. Two file reads a tick,
-    no RPC; ``0`` disables polling and collects no peak on kernels before 6.8.
+    no RPC; ``0`` disables polling and, on cgroup v2 kernels before 6.12, collects
+    no usage peak for a block that starts with a stale one.
     """
 
     enable_cleanup_interceptor: bool = False

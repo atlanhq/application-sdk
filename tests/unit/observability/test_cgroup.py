@@ -3,11 +3,13 @@
 """
 
 import asyncio
+import errno
 import os
 
 import pytest
 
 from application_sdk.observability import cgroup
+from tests.unit.private_stdlib import private_stdlib
 
 
 def _write(tmp_path, name: str, contents: str) -> str:
@@ -19,6 +21,18 @@ def _write(tmp_path, name: str, contents: str) -> str:
 
 def _missing(tmp_path) -> tuple[str, ...]:
     return (str(tmp_path / "does-not-exist"),)
+
+
+@pytest.fixture(autouse=True)
+def _isolated_peak(tmp_path, monkeypatch):
+    """No test reaches a Linux runner's real memory.peak, and none inherits
+    another's remembered failed v2 reset. A test that wants a peak sets one:
+    a plain file behaves like cgroup v1 (a write resets it for every reader),
+    so v2 tests use :class:`_FakeV2Memcg` instead.
+    """
+    monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V2", str(tmp_path / "no-v2-peak"))
+    monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", str(tmp_path / "no-v1-peak"))
+    monkeypatch.setattr(cgroup, "_v2_peak_reset_unsupported", False)
 
 
 #: Bound for a wait on the poller; a healthy poller answers in milliseconds.
@@ -217,7 +231,7 @@ class TestMemoryLimit:
 class TestResetMemoryPeak:
     def test_proven_reset(self, tmp_path, monkeypatch):
         peak = _write(tmp_path, "memory.peak", "5000")
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (peak,))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", peak)
         monkeypatch.setattr(
             cgroup,
             "_MEMORY_CURRENT_PATHS",
@@ -233,7 +247,7 @@ class TestResetMemoryPeak:
         True would report the pod's lifetime watermark as this peak.
         """
         monkeypatch.setattr(
-            cgroup, "_MEMORY_PEAK_PATHS", (_write(tmp_path, "memory.peak", "1000"),)
+            cgroup, "_MEMORY_PEAK_V1", _write(tmp_path, "memory.peak", "1000")
         )
         monkeypatch.setattr(
             cgroup,
@@ -243,11 +257,11 @@ class TestResetMemoryPeak:
         assert cgroup.reset_memory_peak() is False
 
     def test_read_only_peak_is_not_proven(self, tmp_path, monkeypatch):
-        """``memory.peak`` is read-only before Linux 6.8 — the common case."""
+        """A write that fails proves nothing; the block must poll."""
         peak = tmp_path / "memory.peak"
         peak.write_text("5000")
         os.chmod(peak, 0o444)
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (str(peak),))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", str(peak))
         monkeypatch.setattr(
             cgroup,
             "_MEMORY_CURRENT_PATHS",
@@ -256,9 +270,16 @@ class TestResetMemoryPeak:
         assert cgroup.reset_memory_peak() is False
 
     def test_false_when_no_cgroup(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", _missing(tmp_path))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", _missing(tmp_path)[0])
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", _missing(tmp_path))
         assert cgroup.reset_memory_peak() is False
+
+    def test_never_claims_a_v2_reset(self, tmp_path, monkeypatch):
+        """A v2 write resets only the writing descriptor's view, so no reread
+        through another one can prove it. It must not be attempted."""
+        memcg = _FakeV2Memcg(tmp_path, monkeypatch, usage=1000, lifetime_peak=5000)
+        assert cgroup.reset_memory_peak() is False
+        assert memcg.writes == 0
 
 
 class TestPrepareMemoryWatermark:
@@ -268,7 +289,7 @@ class TestPrepareMemoryWatermark:
         """
         peak = tmp_path / "memory.peak"
         peak.write_text("1000")
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (str(peak),))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", str(peak))
         monkeypatch.setattr(
             cgroup,
             "_MEMORY_CURRENT_PATHS",
@@ -282,7 +303,7 @@ class TestPrepareMemoryWatermark:
         self, tmp_path, monkeypatch
     ):
         monkeypatch.setattr(
-            cgroup, "_MEMORY_PEAK_PATHS", (_write(tmp_path, "memory.peak", "5000"),)
+            cgroup, "_MEMORY_PEAK_V1", _write(tmp_path, "memory.peak", "5000")
         )
         monkeypatch.setattr(
             cgroup,
@@ -295,11 +316,11 @@ class TestPrepareMemoryWatermark:
     def test_false_when_a_stale_watermark_cannot_be_cleared(
         self, tmp_path, monkeypatch
     ):
-        """Read-only ``memory.peak`` (pre-6.8) with a stale peak — must poll."""
+        """A peak that cannot be written, with a stale value in it — must poll."""
         peak = tmp_path / "memory.peak"
         peak.write_text("5000")
         os.chmod(peak, 0o444)
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (str(peak),))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", str(peak))
         monkeypatch.setattr(
             cgroup,
             "_MEMORY_CURRENT_PATHS",
@@ -308,9 +329,283 @@ class TestPrepareMemoryWatermark:
         assert cgroup.prepare_memory_watermark() is False
 
     def test_false_when_no_cgroup(self, tmp_path, monkeypatch):
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", _missing(tmp_path))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", _missing(tmp_path)[0])
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", _missing(tmp_path))
         assert cgroup.prepare_memory_watermark() is False
+
+
+class _FakeV2Memcg:
+    """cgroup v2 memory accounting as Linux 6.12+ does it: a write to
+    ``memory.peak`` resets the peak for reads through that descriptor only,
+    and every other descriptor keeps the cgroup-lifetime peak. A plain file
+    cannot model that, which is how the old reopen-and-compare check passed
+    its tests and failed on every v2 kernel.
+
+    ``writable=False`` is a write failing with ``write_errno``: EPERM is a
+    kernel before 6.12.
+    ``reset_takes=False`` is a write that succeeds and resets nothing.
+    """
+
+    def __init__(
+        self,
+        tmp_path,
+        monkeypatch,
+        *,
+        usage: int,
+        lifetime_peak: int | None = None,
+        writable: bool = True,
+        write_errno: int = errno.EPERM,
+        reset_takes: bool = True,
+    ) -> None:
+        self.usage = usage
+        self.lifetime = max(usage, lifetime_peak or 0)
+        self.writable = writable
+        self.write_errno = write_errno
+        self.reset_takes = reset_takes
+        self.writes = 0
+        self.opened: list[_FakeV2Descriptor] = []
+        self._current = tmp_path / "v2" / "memory.current"
+        self._peak = tmp_path / "v2" / "memory.peak"
+        self._current.parent.mkdir(parents=True, exist_ok=True)
+        self._sync()
+        monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (str(self._current),))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V2", str(self._peak))
+        monkeypatch.setattr(cgroup, "_open_peak_descriptor", self._open)
+
+    def _sync(self) -> None:
+        self._current.write_text(str(self.usage))
+        # What a fresh descriptor reads: always the lifetime peak.
+        self._peak.write_text(str(self.lifetime))
+
+    def _open(self, path: str) -> "_FakeV2Descriptor":
+        assert path == str(self._peak)
+        descriptor = _FakeV2Descriptor(self)
+        self.opened.append(descriptor)
+        return descriptor
+
+    def set_usage(self, usage: int) -> None:
+        """The workload allocating or freeing: every peak that can see it moves."""
+        self.usage = usage
+        self.lifetime = max(self.lifetime, usage)
+        for descriptor in self.opened:
+            if descriptor.local is not None:
+                descriptor.local = max(descriptor.local, usage)
+        self._sync()
+
+    @property
+    def all_closed(self) -> bool:
+        return all(descriptor.closed for descriptor in self.opened)
+
+
+class _FakeV2Descriptor:
+    def __init__(self, memcg: _FakeV2Memcg) -> None:
+        self._memcg = memcg
+        self.local: int | None = None
+        self.closed = False
+
+    def reset(self) -> None:
+        self._memcg.writes += 1
+        if not self._memcg.writable:
+            raise OSError(self._memcg.write_errno, os.strerror(self._memcg.write_errno))
+        if self._memcg.reset_takes:
+            self.local = self._memcg.usage
+
+    def read(self) -> int | None:
+        assert not self.closed
+        return self.local if self.local is not None else self._memcg.lifetime
+
+    def close(self) -> None:
+        self.closed = True
+
+
+class TestV2PrivateWatermark:
+    async def test_a_later_activity_gets_the_watermark(self, tmp_path, monkeypatch):
+        """The issue's done-when: after a first activity leaves a higher
+        lifetime peak behind, the next one in the same process still gets the
+        watermark, and catches a spike far shorter than the poll interval."""
+        memcg = _FakeV2Memcg(tmp_path, monkeypatch, usage=1000)
+
+        async with cgroup.track_container_usage(poll_interval_seconds=60) as first:
+            memcg.set_usage(4000)
+            memcg.set_usage(1000)
+        assert first.peak_source == "watermark"
+        assert first.peak_memory_bytes == 4000
+
+        # What the old check saw here: the lifetime peak stays above usage and
+        # no fresh descriptor ever sees a reset, so it fell back to polling.
+        assert cgroup.prepare_memory_watermark() is False
+
+        async with cgroup.track_container_usage(poll_interval_seconds=60) as second:
+            memcg.set_usage(2500)  # a spike far shorter than the poll interval
+            memcg.set_usage(1000)
+        assert second.peak_source == "watermark"
+        assert second.peak_memory_bytes == 2500
+        assert second.peak_delta_bytes == 1500
+        assert memcg.all_closed
+
+    async def test_used_by_a_concurrent_activity(self, tmp_path, monkeypatch):
+        """The reset is private, so the sole-occupant rule does not apply."""
+        memcg = _FakeV2Memcg(tmp_path, monkeypatch, usage=1000, lifetime_peak=9000)
+        async with cgroup.track_container_usage(
+            poll_interval_seconds=60, allow_watermark_reset=False
+        ) as trace:
+            memcg.set_usage(3000)
+            memcg.set_usage(1000)
+        assert trace.peak_source == "watermark"
+        assert trace.peak_memory_bytes == 3000
+
+    async def test_a_later_block_cannot_reset_an_earlier_ones_peak(
+        self, tmp_path, monkeypatch
+    ):
+        """The reason v1's shared reset needed a sole occupant, gone on v2."""
+        memcg = _FakeV2Memcg(tmp_path, monkeypatch, usage=1000)
+        async with cgroup.track_container_usage(poll_interval_seconds=60) as outer:
+            memcg.set_usage(5000)
+            memcg.set_usage(1000)
+            async with cgroup.track_container_usage(
+                poll_interval_seconds=60, allow_watermark_reset=False
+            ) as inner:
+                memcg.set_usage(2000)
+                memcg.set_usage(1000)
+        assert outer.peak_memory_bytes == 5000
+        assert inner.peak_source == "watermark"
+        assert inner.peak_memory_bytes == 2000
+
+    async def test_a_refused_reset_polls_and_is_not_retried(
+        self, tmp_path, monkeypatch
+    ):
+        """Before 6.12 the write fails (EPERM on 6.8). Polling, and one write
+        per process, not one per activity."""
+        memcg = _FakeV2Memcg(
+            tmp_path, monkeypatch, usage=1000, lifetime_peak=4000, writable=False
+        )
+        for _ in range(3):
+            async with cgroup.track_container_usage(poll_interval_seconds=60) as trace:
+                pass
+            assert trace.peak_source == "poll"
+        assert memcg.writes == 1
+        assert memcg.all_closed
+
+    async def test_a_transient_reset_failure_is_retried(self, tmp_path, monkeypatch):
+        """EMFILE under descriptor pressure can clear; latching it would cost
+        the rest of the pod's life its watermark."""
+        memcg = _FakeV2Memcg(
+            tmp_path,
+            monkeypatch,
+            usage=1000,
+            lifetime_peak=4000,
+            writable=False,
+            write_errno=errno.EMFILE,
+        )
+        for _ in range(2):
+            async with cgroup.track_container_usage(poll_interval_seconds=60) as trace:
+                pass
+            assert trace.peak_source == "poll"
+        assert memcg.writes == 2
+        assert cgroup._v2_peak_reset_unsupported is False
+
+        memcg.writable = True  # the pressure cleared
+        async with cgroup.track_container_usage(poll_interval_seconds=60) as trace:
+            memcg.set_usage(2500)
+            memcg.set_usage(1000)
+        assert trace.peak_source == "watermark"
+        assert trace.peak_memory_bytes == 2500
+
+    async def test_a_cancel_during_setup_closes_the_descriptor(
+        self, tmp_path, monkeypatch
+    ):
+        """A cancel at setup's await skips the setup guard (CancelledError is
+        not an Exception) and never reaches the yield's finally."""
+        memcg = _FakeV2Memcg(tmp_path, monkeypatch, usage=1000)
+        reached = asyncio.Event()
+
+        async def _stuck(current):
+            reached.set()
+            await asyncio.Event().wait()
+
+        monkeypatch.setattr(cgroup, "_read_working_set", _stuck)
+
+        async def _activity():
+            async with cgroup.track_container_usage(poll_interval_seconds=60):
+                pass
+
+        task = asyncio.create_task(_activity())
+        await asyncio.wait_for(reached.wait(), _TIMEOUT)
+        assert memcg.opened and not memcg.all_closed
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+        assert memcg.all_closed
+
+    async def test_a_refused_reset_still_reads_a_peak_with_nothing_stale(
+        self, tmp_path, monkeypatch
+    ):
+        """No earlier, higher peak: the shared one is this block's anyway."""
+        memcg = _FakeV2Memcg(tmp_path, monkeypatch, usage=1000, writable=False)
+        async with cgroup.track_container_usage(poll_interval_seconds=60) as trace:
+            memcg.set_usage(3000)
+            memcg.set_usage(1000)
+        assert trace.peak_source == "watermark"
+        assert trace.peak_memory_bytes == 3000
+
+    async def test_a_reset_that_did_not_take_is_not_trusted(
+        self, tmp_path, monkeypatch
+    ):
+        """A write can succeed and reset nothing; reading the lifetime peak as
+        this block's would size it to the pod's worst activity."""
+        memcg = _FakeV2Memcg(
+            tmp_path, monkeypatch, usage=1000, lifetime_peak=8000, reset_takes=False
+        )
+        async with cgroup.track_container_usage(poll_interval_seconds=60) as trace:
+            memcg.set_usage(2000)
+        assert trace.peak_source == "poll"
+        assert trace.peak_memory_bytes == 2000
+        assert memcg.all_closed
+
+
+class TestPeakDescriptor:
+    def test_reads_back_through_the_descriptor_that_wrote(self, tmp_path):
+        """The real descriptor on a plain file: one fd for the write and the read."""
+        path = tmp_path / "memory.peak"
+        path.write_text("5000\n")
+        descriptor = cgroup._open_peak_descriptor(str(path))
+        assert descriptor is not None
+        try:
+            assert descriptor.read() == 5000
+            descriptor.reset()
+            assert descriptor.read() == 0
+            path.write_text("7000\n")  # same file, rewritten in place
+            assert descriptor.read() == 7000
+        finally:
+            descriptor.close()
+
+    def test_absent_file_is_not_a_refusal(self, tmp_path):
+        """A v1 host or no cgroup: nothing to remember."""
+        assert cgroup._open_peak_descriptor(str(tmp_path / "nope")) is None
+        assert cgroup._v2_peak_reset_unsupported is False
+
+    def test_a_refused_open_is_remembered(self, tmp_path):
+        """Opening read-write fails before 6.12 or without write access; later
+        blocks skip it rather than retrying per activity."""
+
+        def _refused(path, flags):
+            raise PermissionError(errno.EACCES, "Permission denied")
+
+        with private_stdlib(cgroup, "os") as os_copy:
+            os_copy.open = _refused
+            assert cgroup._open_peak_descriptor(str(tmp_path / "memory.peak")) is None
+        assert cgroup._v2_peak_reset_unsupported is True
+
+    def test_a_transient_open_failure_is_not_remembered(self, tmp_path):
+        """EMFILE under descriptor pressure clears; the next block retries."""
+
+        def _exhausted(path, flags):
+            raise OSError(errno.EMFILE, "Too many open files")
+
+        with private_stdlib(cgroup, "os") as os_copy:
+            os_copy.open = _exhausted
+            assert cgroup._open_peak_descriptor(str(tmp_path / "memory.peak")) is None
+        assert cgroup._v2_peak_reset_unsupported is False
 
 
 class TestPeakDelta:
@@ -473,7 +768,7 @@ class TestTrackContainerUsage:
         """
         peak = tmp_path / "memory.peak"
         peak.write_text("5000")
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (str(peak),))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", str(peak))
         monkeypatch.setattr(
             cgroup,
             "_MEMORY_CURRENT_PATHS",
@@ -500,7 +795,7 @@ class TestTrackContainerUsage:
         """peak == current at entry: the shape of a pod's first activity."""
         peak = tmp_path / "memory.peak"
         peak.write_text("1000")
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (str(peak),))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", str(peak))
         monkeypatch.setattr(
             cgroup,
             "_MEMORY_CURRENT_PATHS",
@@ -522,7 +817,7 @@ class TestTrackContainerUsage:
         """The delta has to survive the fallback, or it is absent when most needed."""
         current = tmp_path / "memory.current"
         current.write_text("1200")
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", _missing(tmp_path))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", _missing(tmp_path)[0])
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (str(current),))
         monkeypatch.setattr(
             cgroup, "_MEMORY_LIMIT_PATHS", (_write(tmp_path, "memory.max", "10000"),)
@@ -543,7 +838,7 @@ class TestTrackContainerUsage:
     ):
         current = tmp_path / "memory.current"
         current.write_text("1000")
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", _missing(tmp_path))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", _missing(tmp_path)[0])
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (str(current),))
         monkeypatch.setattr(
             cgroup, "_MEMORY_LIMIT_PATHS", (_write(tmp_path, "memory.max", "10000"),)
@@ -572,7 +867,7 @@ class TestTrackContainerUsage:
         current.write_text("100")
         stat = tmp_path / "memory.stat"
         stat.write_text(_stat(0))
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", _missing(tmp_path))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", _missing(tmp_path)[0])
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (str(current),))
         monkeypatch.setattr(cgroup, "_MEMORY_STAT_PATHS", (str(stat),))
         monkeypatch.setattr(
@@ -600,7 +895,7 @@ class TestTrackContainerUsage:
         current.write_text("1000")
         stat = tmp_path / "memory.stat"
         stat.write_text(_stat(800))
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (str(peak),))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", str(peak))
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (str(current),))
         monkeypatch.setattr(cgroup, "_MEMORY_STAT_PATHS", (str(stat),))
         monkeypatch.setattr(
@@ -630,7 +925,7 @@ class TestTrackContainerUsage:
         current.write_text("1000")
         stat = tmp_path / "memory.stat"
         stat.write_text(_stat(900))
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (str(current),))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", str(current))
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (str(current),))
         monkeypatch.setattr(cgroup, "_MEMORY_STAT_PATHS", (str(stat),))
 
@@ -645,7 +940,7 @@ class TestTrackContainerUsage:
     ):
         """Where there is nothing to poll for, watermark mode stays free."""
         current = _write(tmp_path, "memory.current", "1000")
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (current,))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", current)
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (current,))
         monkeypatch.setattr(cgroup, "_MEMORY_STAT_PATHS", _missing(tmp_path))
         before = len(asyncio.all_tasks())
@@ -658,7 +953,7 @@ class TestTrackContainerUsage:
         """Read once per poll per measured activity; a slow cgroup filesystem
         on the loop would stall every coroutine on the worker."""
         current = _write(tmp_path, "memory.current", "1000")
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (current,))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", current)
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (current,))
         threads: list[str] = []
         real = cgroup.memory_working_set_bytes
@@ -685,7 +980,7 @@ class TestTrackContainerUsage:
         import threading
 
         current = _write(tmp_path, "memory.current", "1000")
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (current,))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", current)
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (current,))
         monkeypatch.setattr(cgroup, "_STAT_READ_TIMEOUT_SECONDS", 0.01)
         release = threading.Event()
@@ -706,7 +1001,7 @@ class TestTrackContainerUsage:
 
     async def test_zero_interval_disables_polling(self, tmp_path, monkeypatch):
         """The fleet-wide default has to be able to cost nothing."""
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", _missing(tmp_path))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", _missing(tmp_path)[0])
         monkeypatch.setattr(
             cgroup,
             "_MEMORY_CURRENT_PATHS",
@@ -720,7 +1015,7 @@ class TestTrackContainerUsage:
     async def test_unavailable_when_there_is_no_cgroup(self, tmp_path, monkeypatch):
         """macOS and local dev. Must be None, never 0."""
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", _missing(tmp_path))
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", _missing(tmp_path))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", _missing(tmp_path)[0])
         monkeypatch.setattr(cgroup, "_CPU_STAT_V2", str(tmp_path / "nope"))
         monkeypatch.setattr(cgroup, "_CPU_STAT_V1", str(tmp_path / "nope"))
 
@@ -739,7 +1034,7 @@ class TestTrackContainerUsage:
         )
         monkeypatch.setattr(cgroup, "_CPU_STAT_V2", str(stat))
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", _missing(tmp_path))
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", _missing(tmp_path))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", _missing(tmp_path)[0])
 
         async with cgroup.track_container_usage() as trace:
             stat.write_text(
@@ -756,7 +1051,7 @@ class TestTrackContainerUsage:
     async def test_never_fails_a_successful_block(self, tmp_path, monkeypatch):
         """An instrument must not fail the thing it measures."""
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", _missing(tmp_path))
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", _missing(tmp_path))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", _missing(tmp_path)[0])
         monkeypatch.setattr(
             cgroup, "cpu_stat", lambda: (_ for _ in ()).throw(RuntimeError("boom"))
         )
@@ -774,7 +1069,7 @@ class TestTrackContainerUsage:
         telemetry, not the activity's result."""
         current = tmp_path / "memory.current"
         current.write_text("1000")
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", _missing(tmp_path))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", _missing(tmp_path)[0])
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (str(current),))
 
         calls = {"n": 0}
@@ -802,7 +1097,7 @@ class TestTrackContainerUsage:
     async def test_propagates_the_blocks_own_error(self, tmp_path, monkeypatch):
         """Telemetry must not swallow the activity's failure either."""
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", _missing(tmp_path))
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", _missing(tmp_path))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", _missing(tmp_path)[0])
 
         with pytest.raises(ValueError, match="activity failed"):
             async with cgroup.track_container_usage():
@@ -810,7 +1105,7 @@ class TestTrackContainerUsage:
 
     async def test_poll_task_is_cancelled_on_exit(self, tmp_path, monkeypatch):
         """A leaked poller per activity accumulates for the pod's lifetime."""
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", _missing(tmp_path))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", _missing(tmp_path)[0])
         monkeypatch.setattr(
             cgroup,
             "_MEMORY_CURRENT_PATHS",
