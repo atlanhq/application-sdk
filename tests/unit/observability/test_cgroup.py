@@ -9,6 +9,7 @@ import os
 import pytest
 
 from application_sdk.observability import cgroup
+from tests.unit.private_stdlib import private_stdlib
 
 
 def _write(tmp_path, name: str, contents: str) -> str:
@@ -583,25 +584,27 @@ class TestPeakDescriptor:
         assert cgroup._open_peak_descriptor(str(tmp_path / "nope")) is None
         assert cgroup._v2_peak_reset_unsupported is False
 
-    def test_a_refused_open_is_remembered(self, tmp_path, monkeypatch):
+    def test_a_refused_open_is_remembered(self, tmp_path):
         """Opening read-write fails before 6.12 or without write access; later
         blocks skip it rather than retrying per activity."""
 
         def _refused(path, flags):
             raise PermissionError(errno.EACCES, "Permission denied")
 
-        monkeypatch.setattr(cgroup.os, "open", _refused)
-        assert cgroup._open_peak_descriptor(str(tmp_path / "memory.peak")) is None
+        with private_stdlib(cgroup, "os") as os_copy:
+            os_copy.open = _refused
+            assert cgroup._open_peak_descriptor(str(tmp_path / "memory.peak")) is None
         assert cgroup._v2_peak_reset_unsupported is True
 
-    def test_a_transient_open_failure_is_not_remembered(self, tmp_path, monkeypatch):
+    def test_a_transient_open_failure_is_not_remembered(self, tmp_path):
         """EMFILE under descriptor pressure clears; the next block retries."""
 
         def _exhausted(path, flags):
             raise OSError(errno.EMFILE, "Too many open files")
 
-        monkeypatch.setattr(cgroup.os, "open", _exhausted)
-        assert cgroup._open_peak_descriptor(str(tmp_path / "memory.peak")) is None
+        with private_stdlib(cgroup, "os") as os_copy:
+            os_copy.open = _exhausted
+            assert cgroup._open_peak_descriptor(str(tmp_path / "memory.peak")) is None
         assert cgroup._v2_peak_reset_unsupported is False
 
 
