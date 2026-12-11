@@ -222,8 +222,12 @@ class FetchFailureScope:
             no trailing ``/``. Spaces are allowed (``.../My DB``).
         types: Atlan type names the scope is limited to, e.g.
             ``("Table", "View")``; ``None`` means every type. When set, 1 to 50
-            non-empty names without whitespace, stored sorted and
-            deduplicated so the same set always makes the same scope.
+            non-empty names without whitespace or control characters, stored
+            sorted and deduplicated so the same set always makes the same
+            scope. A typed scope protects only the listed types: with
+            ``types=("Table",)`` the Table is kept but its Columns are still
+            deleted. To keep the children too, list their types as well, or
+            leave ``types`` as ``None``.
 
     Raises:
         ValueError: If ``prefix`` or ``types`` breaks the rules above.
@@ -258,7 +262,10 @@ class FetchFailureScope:
             )
         types = tuple(types)
         if not all(
-            isinstance(t, str) and t and not any(c.isspace() for c in t) for t in types
+            isinstance(t, str)
+            and t
+            and not any(c.isspace() or unicodedata.category(c) == "Cc" for c in t)
+            for t in types
         ):
             raise ValueError(f"scope types must be non-empty type names, got {types!r}")
         object.__setattr__(self, "types", tuple(sorted(set(types))))

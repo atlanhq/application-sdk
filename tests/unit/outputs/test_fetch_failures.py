@@ -160,6 +160,7 @@ class TestRecordFetchFailure:
             ("default/snowflake/1700000000/DB1", ()),
             ("default/snowflake/1700000000/DB1", "Table"),
             ("default/snowflake/1700000000/DB1", ("Table", "")),
+            ("default/snowflake/1700000000/DB1", ("Table\x1b",)),  # hidden control char
             ("default/snowflake/1700000000/DB1", tuple(f"T{i}" for i in range(51))),
         ],
     )
