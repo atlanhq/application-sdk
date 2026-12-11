@@ -66,13 +66,14 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `full`: shows every overridable feature: JDBC URL auth, all pipeline steps,
   diverse widgets, UIRules, extraNodes.
 - `bundle`: multi-entrypoint app (crawler + miner); shared credential configmap;
-  per-entrypoint artifact subfolders.
+  per-entrypoint artifact subfolders; a root `app/generated/__init__.py`.
 - `credential-configs`: `additionalCredentialConfigs` — more than one credential
   configmap per entrypoint, including a bare (wrapper-less) one; hoisted and deduped.
 - `deploy`: single-pool migration example — KEDA, resources, env, pool-level `overrides`; shows v0.16.x → v0.17.0 migration path.
 - `pools`: `pools` map (preferred) — named hot/cold worker pools with per-pool `cooldownPeriod` and resources.
 - `system-app`: `type = "system"` — no `entrypoints` block or card, no credential config, no `uiConfig`; typed `inputs` render `_input.py` with no manifest, and `contract/generated/input.pkl`, the caller node (its planned toolkit home, `src/system/<name>.pkl`, does not exist yet).
 - `system-bundle`: `type = "system"` with two UI-less system sub-contracts; each renders an importable `app/generated/<ep_snake>/`, `contract/generated/<ep>/input.pkl`, and a `SystemAppE2ETest` e2e base.
+- `snake-input-packages`: `emitSnakeCaseInputPackages` — a hyphenated bundle entrypoint's `_input.py` also renders under an importable `app/generated/<ep_snake>/`; its kebab dir drops `__init__.py`.
 - `system-triggers`: `type = "system"` bundle whose entrypoints declare `schedules` / `events`; `atlan.yaml` renders an `entrypoints` block with `marketplace_card: false` so Local Marketplace reconciles the triggers.
 - `dag-required-nodes`: bundle entrypoints with no `extract`/`publish` step — single-node
   fallback, `e2eOverrides.requiredDagNodes`, and `()` plus a comment when nothing is declared.
@@ -80,13 +81,19 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `connection-tree`: `ConnectionTreeSelector` widget, with and without its optional settings.
 - `publish-controls`: publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - `fanin`: multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
+- `extract-form-args`: a `DAGNode` that reuses the extract node's form args
+  (`extractFormArgs`) as a parallel root, plus a narrow hand-off `DAGNode`.
 - `ae-activities`: `FetchEntitiesNode`, `MergeNode` and generic `ActivityNode` in
   `extraNodes`; AE activity nodes mixed with a `DAGNode`, no `extract` step.
+- `own-extract-node`: a bundle entrypoint with `pipeline { extract = null }` and its own
+  `extraNodes["extract"]`; its generated `_e2e_base.py` still requires `extract`.
 - `artifact-schemas`: `artifactSchemas` data hand-off declarations — parquet + NDJSON, nested paths, arrays of structs (`[]` element step), an input artifact.
 - `card-split`: two entrypoints where only one is a visible tile (`marketplaceCard = false` on the other).
 - `behind-the-scenes`: single entrypoint with `marketplaceCard = false`; routable, hidden tile, keeps `package_id`; root `e2eOverrides` naming the e2e connection type.
 - `agent-e2e`: agent/SDR e2e codegen — direct and agent credential bodies, an
   `extraction-method` ConditionalInput.
+- `trigger-only`: `events` and no `uiConfig` — `manifest.json` with `app_name`-only extract args, no form or configs.
+- `own-input-model`: `emitInputContract = false` — no `_input.py`; `__init__.py` and the rest still emitted.
 - `scheduled`: cron background job via `schedules`.
 - `streaming`: streaming dispatch via `streaming.enabled`.
 

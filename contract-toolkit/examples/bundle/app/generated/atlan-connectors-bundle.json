@@ -41,7 +41,8 @@
           "widget": "input",
           "label": "Host",
           "hidden": false,
-          "grid": 6
+          "grid": 6,
+          "addonBefore": "https://"
         }
       },
       "auth-type": {

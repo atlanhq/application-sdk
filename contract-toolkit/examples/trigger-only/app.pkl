@@ -1,0 +1,31 @@
+/// Trigger-only example: an event-triggered job that takes no form input.
+///
+/// The contract declares `events` and no `uiConfig`. It still renders
+/// `manifest.json`, because the triggers live there, and its extract node's
+/// args are only `{"app_name": name}`, the log identity the SDK reads per
+/// entrypoint. No setup form, workflow config or credential config is written,
+/// and no placeholder field is needed to make the manifest render.
+amends "../../src/App.pkl"
+
+name = "trigger-only"
+displayName = "Trigger-Only Job Example"
+icon = "https://assets.atlan.com/assets/fullscreen-exit.svg"
+hasCredentialConfig = false
+workflowType = "trigger-only:apply"
+
+pipeline {
+  publish = null
+}
+
+events {
+  new EventTriggerSpec {
+    name = "glossary-changes"
+    source = new EventSource {
+      name = "atlan-kafka"
+      topic = "example.glossary.changes"
+    }
+    triggerConfig = new EventTriggerConfig {
+      ackPaths { "$.extract.outputs.ack_path" }
+    }
+  }
+}

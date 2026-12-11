@@ -187,8 +187,9 @@ creatorOrg: String?
 ///   - refuses `marketplaceCard = true`, an app-level `packageId`, and any
 ///     `Entrypoint.packageId` or `Entrypoint.marketplaceCard = true`, all of
 ///     which would otherwise be dropped without a word;
-///   - refuses `schedules` / `events` on the system app's own root or on an
-///     entrypoint whose contract has no `uiConfig` (no manifest to carry them);
+///   - refuses `schedules` / `events` on the system app's own root (a
+///     trigger-only entrypoint contract, with no `uiConfig`, still emits the
+///     manifest that carries them);
 ///     and a trigger-bearing entrypoint whose `type` is `system` or `connector`
 ///     (set `utility` or similar);
 ///   - renders each bundle entrypoint's `manifest.json` against the bundle's
@@ -313,7 +314,60 @@ emitAtlanYaml: Boolean = true
 emitAppYaml: Boolean = true
 
 /// Whether to re-export entrypoint contract artifacts in multi-entrypoint mode.
+///
+/// When `true` and any entrypoint declares a `contract`, the bundle also emits
+/// an empty `app/generated/__init__.py`, the same package marker a
+/// single-entrypoint app gets, so `app.generated` is a regular package above
+/// the per-entrypoint `app/generated/<entrypoint>/` packages.
 emitGeneratedArtifacts: Boolean = true
+
+/// Whether a multi-entrypoint bundle also emits each hyphenated entrypoint's
+/// input model as an importable snake_case package.
+///
+/// Default: `false`, which leaves every generated file unchanged.
+///
+/// A bundle writes each entrypoint's files to `app/generated/<entrypoint>/`,
+/// using the kebab-case wire name. A hyphen cannot appear in an `import`
+/// statement, so app code cannot import `app/generated/query-miner/_input.py`
+/// with static typing. Set this to `true` when the app's own code imports its
+/// generated input models, for example to annotate an `@entrypoint` or subclass
+/// the generated class.
+///
+/// What changes: for every entrypoint whose name contains a hyphen and whose
+/// contract renders an `_input.py`, the bundle also writes
+/// `app/generated/<entrypoint_snake>/_input.py`, byte-identical to the kebab
+/// copy, and an empty `app/generated/<entrypoint_snake>/__init__.py`
+/// (`query-miner` → `query_miner`). App code then imports
+/// `from app.generated.query_miner._input import QueryMinerAppInputContract`.
+/// The SDK's input-contract resolvers already try
+/// `app.generated.<entrypoint_snake>._input` first, so they serve this module.
+///
+/// The same entrypoint's kebab-case `app/generated/<entrypoint>/__init__.py` is
+/// no longer emitted. It marked a package that no `import` statement can name,
+/// and ruff's default rules reject it (N999, invalid module name). The snake_case
+/// package replaces it.
+///
+/// What does not change: every other file in the kebab-case
+/// `app/generated/<entrypoint>/` directory, including its own `_input.py`. The
+/// SDK still reads each entrypoint's manifest and configmaps there by file
+/// name, and conformance K004 still finds `_input.py` there. The snake_case
+/// directory holds no `manifest.json`, so tools that list entrypoints by their
+/// manifest do not count it.
+///
+/// Skipped entrypoints:
+/// - a name with no hyphen, which is already importable;
+/// - an entrypoint with no `contract`, or whose contract renders no `_input.py`;
+/// - a UI-less system entrypoint, whose directory is already snake_case.
+///
+/// Caveat: once the SDK finds the snake_case module, an entrypoint that was
+/// served its runtime input type (because no generated module was importable)
+/// is served the generated `AppInputContract` instead. Compare the
+/// `/workflows/v1/input-contract` response before and after turning this on.
+///
+/// Refused on a single-entrypoint app, whose `app/generated/_input.py` is
+/// already importable, and with `emitGeneratedArtifacts = false`, which emits
+/// no entrypoint files.
+emitSnakeCaseInputPackages: Boolean = false
 
 // ── WORKFLOW TYPE ────────────────────────────────────────────────────────────
 
@@ -513,6 +567,32 @@ additionalCredentialConfigs: Listing<CredentialConfig> = new Listing {}
 /// The workflow configmap name (e.g., "redshift").
 workflowConfigName: String = name
 
+/// Extra file names the workflow config is also written under, each as
+/// `app/generated/<alias>.json` (in a bundle,
+/// `app/generated/<entrypoint>/<alias>.json`). Default: none.
+///
+/// Use it to keep a legacy configmap name resolving, e.g. a slug older
+/// workflows or the frontend still request, so the SDK's configmap route finds
+/// a file with that stem. Each alias is a byte-identical copy of the workflow
+/// config: its `id` stays `workflowConfigName` (the route serves only the
+/// file's `config`, under the requested stem, so `id` is not what it matches).
+/// Nothing else changes: the manifest, `_input.py` and the credential config
+/// are untouched.
+///
+/// Caveat: each alias is one more setup form in the directory. The SDK picks
+/// an entrypoint's form by name when exactly one file names the entrypoint
+/// (`<entrypoint>.json` or `*-<entrypoint>.json`), and otherwise falls back to
+/// the alphabetically first file with a warning. The copies are identical, so
+/// the form served is the same either way.
+///
+/// Refused at eval on a bundle root (declare it on the entrypoint's
+/// `contract`), with no `uiConfig` (no workflow config to copy), and for a name
+/// that is not lowercase kebab-case, starts with `atlan-connectors-` /
+/// `csa-connectors-` (served as a credential template), is `manifest`, repeats,
+/// or collides with the workflow config, the primary credential config or an
+/// additional credential config.
+workflowConfigAliases: Listing<String> = new Listing {}
+
 /// UI configuration for the workflow setup form.
 /// Required for single-entrypoint apps (when `entrypoints` is empty).
 uiConfig: Widgets.UIConfig?
@@ -542,6 +622,44 @@ uiConfig: Widgets.UIConfig?
 /// collides with a field the generated class already declares, and two
 /// different `ObjectField`s sharing a `className`.
 inputs: Mapping<InputsPkg.FieldName, InputsPkg.InputField> = new Mapping {}
+
+/// (Derived) A trigger-only contract: it declares `schedules` or `events` and
+/// no `uiConfig`, such as an event- or schedule-triggered job that takes no
+/// form input.
+///
+/// It still emits `app/generated/manifest.json`, because the triggers render
+/// only there. Its extract node's args are `{"app_name": name}` (the log
+/// identity the SDK reads per entrypoint), plus a streaming trigger's `batch` /
+/// `batch_key`: no `credential`, no SDR routing pair and no form placeholders,
+/// since there is no form. It emits no workflow config and no credential
+/// config, exactly as any contract without a `uiConfig`.
+local isTriggerOnly: Boolean = uiConfig == null && (!schedules.isEmpty || !events.isEmpty)
+
+/// Whether to emit `app/generated/_input.py`, the typed input model. Default
+/// `true`.
+///
+/// Set `false` for an entrypoint that has no input model to generate: one
+/// whose form posts no arguments (an event- or schedule-triggered job), or an
+/// app that keeps its own hand-written input model and would otherwise delete
+/// the generated file after every generation. In a bundle, set it on the
+/// entrypoint's `contract`; only that entrypoint loses its
+/// `app/generated/<entrypoint>/_input.py`.
+///
+/// What changes: `_input.py` is not written. What does not:
+/// `app/generated/__init__.py` (and a bundle entrypoint's
+/// `app/generated/<entrypoint>/__init__.py`) is still emitted, so the
+/// generated tree stays a package; the workflow config, credential config,
+/// `manifest.json` and the e2e files are unchanged.
+///
+/// Caveats: without the file the SDK serves no generated input contract for
+/// the entrypoint, so its input-contract route falls back to the app's own
+/// types (or 404s); and conformance's missing-artifact check (K004, a warning)
+/// still expects `_input.py`, so suppress it with a reason.
+///
+/// Refused at eval when `inputs` is non-empty (they render only into
+/// `_input.py`, so they would be dropped) and on a multi-entrypoint bundle
+/// root, which renders no `_input.py` of its own.
+emitInputContract: Boolean = true
 
 /// (Derived) An extraction app's `include-filter` / `exclude-filter` widgets.
 /// `ExtractionInput` declares both fields, so they generate no field of their own.
@@ -646,6 +764,16 @@ hidden inputContractAppName: String = name
 /// bundle's queue. See `inputContractAppName`.
 hidden inputContractTaskQueue: String = "\(taskQueuePrefix)-{deployment_name}"
 
+/// Refuses an `emitInputContract = false` that would drop `inputs` or that a
+/// bundle root, which renders no `_input.py`, would ignore.
+local _emitInputContractCheck: Any =
+  if (emitInputContract) null
+  else if (!entrypoints.isEmpty)
+    throw("App.pkl: `emitInputContract = false` is set on a multi-entrypoint bundle root, which renders no `_input.py` of its own, so it would have no effect. Set it on each entrypoint's `contract` instead.")
+  else if (!inputs.isEmpty)
+    throw("App.pkl: `emitInputContract = false` with non-empty `inputs`: `inputs` render only into `_input.py`, so they would be dropped. Remove `inputs` or keep `emitInputContract = true`.")
+  else null
+
 /// Refuses `inputs` declarations that would be dropped or would clash.
 local _inputsCheck: Any =
   if (inputs.isEmpty) null
@@ -689,7 +817,8 @@ local _inputsCheck: Any =
 /// A `DAGNode` (or a typed subclass) starts a child workflow through
 /// `execute_workflow`. An `AEActivityNode` (`FetchEntitiesNode`, `MergeNode`,
 /// or the generic `ActivityNode`) calls an Automation Engine activity directly
-/// with that activity's own inputs.
+/// with that activity's own inputs. A `DAGNode` that runs another workflow of
+/// this app with the same form spreads `extractFormArgs` into its `args`.
 extraNodes: Mapping<String, DAGNode|AEActivityNode> = new Mapping {}
 
 /// Background-job schedules (DISTR-815). When non-empty, the toolkit renders a
@@ -945,6 +1074,10 @@ class FieldSpec {
   /// Whether file upload fields should remove the prior upload before accepting a replacement.
   removeBeforeUpload: Boolean = false
 
+  /// The field's `default`. Rendered whenever set, including `""`: set
+  /// `defaultValue = ""` to emit an explicit empty default (`"default": ""`)
+  /// on a text field. A `number` field needs a numeric string. The value is
+  /// also the field's default in the generated `_e2e_credential.py` body.
   defaultValue: String?
 
   validationRegex: String?
@@ -976,6 +1109,12 @@ class FieldSpec {
   validationRules: Listing<Dynamic>?
 
   byocDisabled: Boolean?
+
+  /// Fixed text shown before the input (`ui.addonBefore`), e.g. `"https://"`
+  /// on a host field that takes a scheme-less host. Omitted when null.
+  /// Display only: the submitted value does not include it, so the app adds
+  /// the prefix itself. Changes only this field's `ui`.
+  addonBefore: String?
 }
 
 /// A credential field whose visibility/label/placeholder is driven by a compound boolean filter.
@@ -2726,6 +2865,7 @@ local function renderField(f: FieldSpec): Mapping<String, Any> = new Mapping {
       when (f.fieldType == "fileUpload" || f.fieldType == "credentialFileInput") { ["fileMetadata"] = f.fileMetadata }
       when ((f.fieldType == "fileUpload" || f.fieldType == "credentialFileInput") && f.removeBeforeUpload) { ["removeBeforeUpload"] = true }
     }
+    when (f.addonBefore != null) { ["addonBefore"] = f.addonBefore }
     when (f.validationRules != null) {
       ["rules"] = f.validationRules
     }
@@ -3458,6 +3598,16 @@ class EventTriggerConfig {
 
   ackPaths: Listing<String> = new Listing {}
 
+  /// Rate-limit floor for the batch path: AE fires the workflow at most once
+  /// every N seconds (`trigger_config.min_interval_seconds`). Default `null`:
+  /// the key is omitted and AE applies its own default (600 seconds).
+  ///
+  /// Lower it, to AE's floor of 30, for near-real-time push-fire; AE suggests
+  /// raising `maxRetries` to match, since the retry runway shrinks with it.
+  /// Only the trigger's `trigger_config` changes. Refused below 30 (AE rejects
+  /// it) and with `streaming.enabled`, whose dispatch path never reads it.
+  minIntervalSeconds: Int(this >= 30)?
+
   streaming: StreamingDispatch = new StreamingDispatch {}
 
   /// `ackPaths` is an explicit at-least-once durability assertion by the author, and
@@ -3468,13 +3618,22 @@ class EventTriggerConfig {
   /// on `StreamingDispatch`.
   /// Forced from the manifest renderer only, unlike `_streamingEntrypointCheck` which
   /// is also forced from `output`. That asymmetry is deliberate: the skip here is
-  /// `uiConfig == null`, and a contract on that path emits no manifest at all, so an
+  /// a contract that emits no manifest at all (no uiConfig and no triggers), so an
   /// unrefused value never reaches AE. `_streamingEntrypointCheck` needed the extra
   /// force because `pipeline { extract = null }` still emits a manifest, with the
   /// trigger config in it.
   hidden _ackShapeCheck: Any =
     if (streaming.enabled && !ackPaths.isEmpty)
       throw("EventTriggerConfig: ackPaths is inert when streaming.enabled = true (the streaming path writes no acks and has no watchdog backstop); drop ackPaths or drop streaming.")
+    else null
+
+  /// `minIntervalSeconds` bounds how often AE starts a fresh top-level run; a
+  /// streaming trigger is routed before that check, so the value would be
+  /// rendered and ignored. Refused, like `ackPaths` above, rather than shipped
+  /// as a key AE does not act on. Forced from the manifest renderer.
+  hidden _minIntervalShapeCheck: Any =
+    if (streaming.enabled && minIntervalSeconds != null)
+      throw("EventTriggerConfig: minIntervalSeconds is inert when streaming.enabled = true (the streaming path dispatches each micro-batch without AE's rate-limit check); drop minIntervalSeconds or drop streaming.")
     else null
 }
 
@@ -3602,6 +3761,7 @@ local manifestData: Mapping<String, Any> = new Mapping {
                 // Hidden properties are lazy — reference the validator so its `throw`
                 // fires at eval time rather than silently rendering an inert config.
                 let (_ackCheck = e.triggerConfig._ackShapeCheck)
+                let (_minIntervalCheck = e.triggerConfig._minIntervalShapeCheck)
                 new Mapping {
                   // Suppressed under streaming: the streaming path never reads it —
                   // a run's retries are Temporal's, set by AE, not per trigger — and a
@@ -3621,6 +3781,11 @@ local manifestData: Mapping<String, Any> = new Mapping {
                   // exempts streaming — and AE must ship first, everywhere.
                   ["ack_paths"] = if (e.triggerConfig.ackPaths.isEmpty) new Listing { "" }
                                   else e.triggerConfig.ackPaths
+                  // Omitted when unset so existing manifests stay byte-identical
+                  // and AE keeps its own default.
+                  when (e.triggerConfig.minIntervalSeconds != null) {
+                    ["min_interval_seconds"] = e.triggerConfig.minIntervalSeconds
+                  }
                   // Emitted only when streaming is on, so every existing (non-streaming)
                   // manifest stays byte-identical and AE keeps applying its own defaults.
                   when (e.triggerConfig.streaming.enabled) {
@@ -3964,10 +4129,103 @@ local workflowTypeResolved: String =
     .replaceAll(Regex("([a-z0-9])([A-Z])"), "$1-$2")
     .toLowerCase()
 
+/// The extract node's form args: the `inputs.args` the built-in `extract` node
+/// renders from the form, in the same order. Read-only.
+///
+/// Use it when a `DAGNode` in `extraNodes` runs another workflow of this app
+/// with the same setup form, for example a second root that reads a different
+/// part of the source in parallel with `extract`:
+///
+/// ```pkl
+/// extraNodes {
+///   ["history-extract"] = new DAGNode {
+///     displayName = "Extract Query History"
+///     workflowType = "my-app:history"
+///     appName = name
+///     taskQueue = "\(module.taskQueuePrefix)-{deployment_name}"
+///     args { ...module.extractFormArgs }
+///   }
+/// }
+/// ```
+///
+/// Inside a `new DAGNode { }` body, qualify it as `module.extractFormArgs`:
+/// an unqualified name there resolves against the node first.
+///
+/// The node's args then follow the form as it changes, which a `DAGNode`
+/// listing every `{{placeholder}}` by hand cannot promise.
+///
+/// What it holds: `app_name` (the contract `name`, the log identity),
+/// `credential`, the SDR routing pair (`agent_json`, `extraction_method`) unless
+/// the form models them itself, the `manifestTopLevelArgs`, and every uiConfig
+/// property with `includeInManifest`. It does not hold a streaming entrypoint's
+/// `batch` / `batch_key`, which only the extract node reads. A trigger-only
+/// contract (`schedules` or `events` and no `uiConfig`) has no form, so it holds
+/// `app_name` alone.
+///
+/// What does not change: the `extract` node renders exactly as before. A
+/// `DAGNode` that spreads these args still renders its own `app_name`,
+/// `task_queue`, `depends_on` and `error_handling`; set `appName` and
+/// `taskQueue` (both default to Automation Engine's) when the workflow runs on
+/// this app's worker, as above.
+///
+/// Caveat: the routing pair is copied as is. Heracles stamps an SDR agent's
+/// task queue only on the node named `extract`, so whether another node that
+/// carries the pair runs on the agent depends on the app's own routing. Drop
+/// the pair (filter the mapping) for a step that needs nothing from the
+/// customer's network.
+hidden fixed extractFormArgs: Mapping<String, Any> =
+  let (topLevelFormFields = manifestTopLevelArgs.toMap().values.toList())
+  let (_isStreaming = events.toList().any((e) -> e.triggerConfig.streaming.enabled))
+  new Mapping {
+    // CNCT-93: extract-node app_name is the contract identity (`name`, the
+    // same value baked at the node's `app_name` and into ATLAN_APPLICATION_NAME),
+    // and it is authoritative — a tenant-typed form value must not replace it
+    // or failure logs stop being attributable (HYP-1678). `app_name` is
+    // therefore a reserved uiConfig name: the loops below skip it to avoid a
+    // duplicate-key crash, and `reservedUiFieldInvariant` fails generation up
+    // front so the skip can never silently drop a live form field.
+    ["app_name"] = name
+    // A trigger-only contract has no form, so nothing below applies: no
+    // credential to pass, no SDR routing to wire, no form field to forward.
+    when (!isTriggerOnly) {
+    ["credential"] = "{{credential}}"
+    // SDR / agent-mode credential slot. Emitted whenever the app does not
+    // model `agent-json` — the gap that silently broke MSSQL's SDR rollout
+    // (atlan-mssql-app#177). When the app DOES model `agent-json`, the loop
+    // below emits it (AgentSelector constrains includeInManifest to true, so the
+    // loop always fires); this guard skips to avoid a duplicate key.
+    when (uiConfig == null || !uiConfig!!.properties.containsKey("agent-json")) {
+      ["agent_json"] = "{{agent-json}}"
+    }
+    // The other half of the SDR routing pair. Heracles/AE derives the agent
+    // task queue AND fills the credential-routing spec from `agent_json` +
+    // `extraction_method` together at dispatch, so emitting only the first
+    // leaves an SDR-declaring app half-wired — the same shape as the
+    // agent-json gap above, and what P029 reports. Emitted only when the app
+    // does not model `extraction-method` itself; when it does, the loop below
+    // emits it and this guard avoids a duplicate key.
+    when (uiConfig == null || !uiConfig!!.properties.containsKey("extraction-method")) {
+      ["extraction_method"] = "{{extraction-method}}"
+    }
+    // The `_isStreaming` skip below never drops a live form field: a uiConfig
+    // property named `batch` / `batch_key` on a streaming contract is refused
+    // by `streamingReservedUiFieldInvariant` (forced from `output`) first.
+    for (argName, formField in manifestTopLevelArgs) {
+      when (argName != "app_name" && !(_isStreaming && streamingReservedArgNames.contains(argName)) && uiConfig != null && uiConfig!!.properties.containsKey(formField) && uiConfig!!.properties[formField].includeInManifest) {
+        [argName] = "{{" + formField + "}}"
+      }
+    }
+    for (paramKey, param in (uiConfig?.properties ?? Map())) {
+      when (toPyName(paramKey) != "app_name" && !(_isStreaming && streamingReservedArgNames.contains(toPyName(paramKey))) && param.includeInManifest && !topLevelFormFields.contains(paramKey)) {
+        [toPyName(paramKey)] = "{{" + paramKey + "}}"
+      }
+    }
+    }
+  }
+
 local function generateExtractNode(): Mapping<String, Any> =
   let (step = pipeline.extract!!)
   let (_extractEhCheck = validateWorkflowNodeErrorHandling(step.errorHandling, "pipeline.extract.errorHandling"))
-  let (topLevelFormFields = manifestTopLevelArgs.toMap().values.toList())
   let (_streamingEpCheck = _streamingEntrypointCheck)
   let (_isStreaming = events.toList().any((e) -> e.triggerConfig.streaming.enabled))
   new Mapping {
@@ -4002,46 +4260,7 @@ local function generateExtractNode(): Mapping<String, Any> =
           ["batch"] = "$.event.batch"
           ["batch_key"] = "$.event.batch_key"
         }
-        // CNCT-93: extract-node app_name is the contract identity (`name`, the
-        // same value baked at `app_name` above and into ATLAN_APPLICATION_NAME),
-        // and it is authoritative — a tenant-typed form value must not replace it
-        // or failure logs stop being attributable (HYP-1678). `app_name` is
-        // therefore a reserved uiConfig name: the loops below skip it to avoid a
-        // duplicate-key crash, and `reservedUiFieldInvariant` fails generation up
-        // front so the skip can never silently drop a live form field.
-        ["app_name"] = name
-        ["credential"] = "{{credential}}"
-        // SDR / agent-mode credential slot. Emitted whenever the app does not
-        // model `agent-json` — the gap that silently broke MSSQL's SDR rollout
-        // (atlan-mssql-app#177). When the app DOES model `agent-json`, the loop
-        // below emits it (AgentSelector constrains includeInManifest to true, so the
-        // loop always fires); this guard skips to avoid a duplicate key.
-        when (uiConfig == null || !uiConfig!!.properties.containsKey("agent-json")) {
-          ["agent_json"] = "{{agent-json}}"
-        }
-        // The other half of the SDR routing pair. Heracles/AE derives the agent
-        // task queue AND fills the credential-routing spec from `agent_json` +
-        // `extraction_method` together at dispatch, so emitting only the first
-        // leaves an SDR-declaring app half-wired — the same shape as the
-        // agent-json gap above, and what P029 reports. Emitted only when the app
-        // does not model `extraction-method` itself; when it does, the loop below
-        // emits it and this guard avoids a duplicate key.
-        when (uiConfig == null || !uiConfig!!.properties.containsKey("extraction-method")) {
-          ["extraction_method"] = "{{extraction-method}}"
-        }
-        // The `_isStreaming` skip below never drops a live form field: a uiConfig
-        // property named `batch` / `batch_key` on a streaming contract is refused
-        // by `streamingReservedUiFieldInvariant` (forced from `output`) first.
-        for (argName, formField in manifestTopLevelArgs) {
-          when (argName != "app_name" && !(_isStreaming && streamingReservedArgNames.contains(argName)) && uiConfig != null && uiConfig!!.properties.containsKey(formField) && uiConfig!!.properties[formField].includeInManifest) {
-            [argName] = "{{" + formField + "}}"
-          }
-        }
-        for (paramKey, param in (uiConfig?.properties ?? Map())) {
-          when (toPyName(paramKey) != "app_name" && !(_isStreaming && streamingReservedArgNames.contains(toPyName(paramKey))) && param.includeInManifest && !topLevelFormFields.contains(paramKey)) {
-            [toPyName(paramKey)] = "{{" + paramKey + "}}"
-          }
-        }
+        ...extractFormArgs
       }
     }
     when (step.errorHandling != null) {
@@ -4750,9 +4969,19 @@ local function epProducesLineage(c: Typed): Boolean =
 // are legitimately Skipped by AE, and the harness's skip-tolerant gate is built
 // for exactly that. This reproduces the SDK's own ("extract", "publish") default
 // on a full crawler pipeline, and narrows it to ("extract",) on a miner.
+//
+// `extract` counts whether the built-in step renders it or the contract declares
+// it itself in `extraNodes["extract"]` (with `pipeline.extract = null`), which is
+// the documented way to hand-write the extract node. Reading only
+// `pipeline.extract` rendered `required_dag_nodes = ()` for those entrypoints, so
+// the suite asserted no node succeeded at all. Mirrors `epPublishes`, which
+// already counts an `extraNodes["publish"]` override.
+local function epRunsExtract(c: Typed): Boolean =
+  c.pipeline.extract != null || c.extraNodes.toMap().containsKey("extract")
+
 local function epPipelineRequiredDagNodes(c: Typed): List<String> =
   (new Listing {
-    when (c.pipeline.extract != null) { "extract" }
+    when (epRunsExtract(c)) { "extract" }
     when (epPublishes(c)) { "publish" }
   }).toList()
 
@@ -5450,7 +5679,7 @@ local _systemAppCheck: Any =
     else if (!emitGeneratedArtifacts && !systemTriggerEntrypoints.isEmpty)
       throw("App.pkl: type = \"system\" with emitGeneratedArtifacts = false, but entrypoint(s) \(systemTriggerEntrypoints.map((ep) -> ep.name)) declare schedules or events. atlan.yaml lists them, but their app/generated/<entrypoint>/manifest.json, which carries the triggers and the bundle's task queue, would not be emitted, so Local Marketplace could not reconcile them. Remove emitGeneratedArtifacts = false.")
     else if (!_noManifest.isEmpty)
-      throw("App.pkl: type = \"system\" entrypoint(s) \(_noManifest.map((ep) -> ep.name)) declare schedules or events, but their contract generates no manifest.json (it has no uiConfig). Triggers render only into manifest.json, so they would be dropped. Give the entrypoint's contract a uiConfig, or remove its schedules and events.")
+      throw("App.pkl: type = \"system\" entrypoint(s) \(_noManifest.map((ep) -> ep.name)) declare schedules or events, but their contract generates no manifest.json. Triggers render only into manifest.json, so they would be dropped. Check that the entrypoint's contract renders its manifest (a trigger-only contract with no uiConfig does), or remove its schedules and events.")
     else if (!_badType.isEmpty)
       throw("App.pkl: type = \"system\" entrypoint(s) \(_badType.map((ep) -> "\(ep.name) (type = \"\(ep.type)\")")) declare schedules or events, so they are listed in atlan.yaml's `entrypoints` block. GM and CI publish reject `system` as an entrypoint type, and a system app's entrypoint is not a `connector` (the default). Set `type = \"utility\"` or another non-connector type (miner, orchestrator, custom); the app-level `type = \"system\"` already marks the app.")
     else null
@@ -5466,7 +5695,7 @@ local _systemAppCheck: Any =
 /// declares triggers is refused too, since it cannot tell it is a sub-contract.
 local _systemRootTriggersCheck: Any =
   if (isSystemApp && (!schedules.isEmpty || !events.isEmpty))
-    throw("App.pkl: type = \"system\" app declares schedules or events on its root contract. A system app's atlan.yaml carries no root entrypoint, so Local Marketplace would never reconcile them. Declare them on the `contract` of an entry in `entrypoints` (a system bundle) whose contract has a uiConfig; that entrypoint is then rendered with marketplace_card: false.")
+    throw("App.pkl: type = \"system\" app declares schedules or events on its root contract. A system app's atlan.yaml carries no root entrypoint, so Local Marketplace would never reconcile them. Declare them on the `contract` of an entry in `entrypoints` (a system bundle); that entrypoint is then rendered with marketplace_card: false.")
   else null
 
 local generatedAtlanYamlData: Mapping<String, Any> = new Mapping {
@@ -5771,13 +6000,13 @@ hidden _e2eOverridesCheck: Any =
       + "pin and the harness would look for `atlan-connectors-<alias>`, which is never "
       + "generated. Drop the alias, or declare the primary credential config.")
   else if (entrypoints.isEmpty && e2eOverrides.requiredDagNodes != null)
-    requiredDagNodesCheck(e2eOverrides.requiredDagNodes!!, uiConfig != null,
+    requiredDagNodesCheck(e2eOverrides.requiredDagNodes!!, uiConfig != null || isTriggerOnly,
       () -> _dagNodeIds, "`e2eOverrides.requiredDagNodes`")
   else
     let (_ = entrypoints.toList().map((ep) ->
       if (ep.contract == null || ep.e2eOverrides.requiredDagNodes == null) null
       else requiredDagNodesCheck(ep.e2eOverrides.requiredDagNodes!!,
-        ep.contract!!.getPropertyOrNull("uiConfig") != null,
+        ep.contract!!.getPropertyOrNull("uiConfig") != null || entrypointHasTriggers(ep),
         () -> ep.contract!!.getProperty("_dagNodeIds") as List<String>,
         "`e2eOverrides.requiredDagNodes` on entrypoint \"\(ep.name)\"")))
     null
@@ -5825,9 +6054,13 @@ local function isSystemSubContract(ep: Entrypoint): Boolean =
 // sub-contract that declares only `inputs`. It has no manifest or form, so its
 // directory is snake_case and its e2e base names no manifest. Whether a
 // contract is a system one is `isSystemSubContract`'s question, not this one's.
+// A trigger-only entrypoint (`schedules` / `events`, no uiConfig) is not one:
+// it emits a manifest, which the SDK and Local Marketplace read under its
+// kebab-case wire name.
 local function isUiLessSystemEntrypoint(ep: Entrypoint): Boolean =
   (isSystemApp || isSystemSubContract(ep))
     && ep.contract!!.getPropertyOrNull("uiConfig") == null
+    && !entrypointHasTriggers(ep)
 
 // Directory under `app/generated/` that holds an entrypoint's files. A UI-less
 // system entrypoint's is snake_case, so `app.generated.<ep_snake>._input` imports
@@ -5884,6 +6117,28 @@ local function bundleInputPy(entrypointName: String, file: FileOutput): FileOutp
     text = PyFormatPkg.format(
       file.text.replaceFirst(bundleInputClassDecl, "\nclass \(cls)(") + "\n\nAppInputContract = \(cls)\n")
   }
+
+// FND-6070: whether `emitSnakeCaseInputPackages` adds an importable
+// `app/generated/<ep_snake>/` package for this entrypoint. A name with no hyphen
+// is already importable under its own dir, and a UI-less system entrypoint's dir
+// is already snake_case (`bundleEntrypointDir`), so both are skipped. Two
+// entrypoints whose snake names collide (`foo-bar`, `foo_bar`) also share a class
+// name, which `_bundleInputClassNameCheck` already refuses.
+local function emitsSnakeInputPackage(ep: Entrypoint): Boolean =
+  emitSnakeCaseInputPackages
+    && ep.contract != null
+    && ep.name.contains("-")
+    && !isUiLessSystemEntrypoint(ep)
+    // No `_input.py`, no package: the kebab dir then keeps its `__init__.py` too.
+    && ep.contract!!.output.files.keys.any((k) -> normalizeContractFileName(k) == "_input.py")
+
+local _snakeCaseInputPackagesCheck: Any =
+  if (!emitSnakeCaseInputPackages) null
+  else if (entrypoints.isEmpty)
+    throw("App.pkl: emitSnakeCaseInputPackages = true on a single-entrypoint app. Its app/generated/_input.py is already importable as app.generated._input, so the setting would do nothing. Remove emitSnakeCaseInputPackages, or set it on the bundle root of a multi-entrypoint app.")
+  else if (!emitGeneratedArtifacts)
+    throw("App.pkl: emitSnakeCaseInputPackages = true with emitGeneratedArtifacts = false. No entrypoint files are emitted, so there is no _input.py to make importable. Remove one of the two settings.")
+  else null
 
 local bundleContractEntrypointNames: List<String> =
   entrypoints.toList().filter((e) -> e.contract != null).map((e) -> e.name)
@@ -5943,8 +6198,8 @@ local credentialConflictNames: List<String> =
 // vanish and surface later as conformance drift pointing at the wrong file.
 // Refuse a declaration that would reach no manifest. Two contracts generate none: a
 // multi-entrypoint bundle root (which re-exports each entry point's already-generated
-// files) and a single-entrypoint contract with no uiConfig (manifest.json is emitted
-// only `when (uiConfig != null)`). `local`, not `hidden`, so an amending contract cannot
+// files) and a single-entrypoint contract with no uiConfig and no triggers (manifest.json
+// is emitted only with a uiConfig, or for a trigger-only contract). `local`, not `hidden`, so an amending contract cannot
 // assign the guard away and generate silently.
 // treeSelection types a field as the SDK's TreeSelection, which only fits an
 // apitree value. Checked over every uiConfig property, not inside field
@@ -5998,7 +6253,7 @@ local _legacyWorkflowTypesPlacementCheck: Any =
       + "the root emits no manifest.json, so the aliases would never be generated. "
       + "The block is app-level — declare the same block on the contract of every "
       + "entrypoint, so each generated manifest carries an identical copy.")
-  else if (uiConfig == null)
+  else if (uiConfig == null && !isTriggerOnly)
     throw("legacyWorkflowTypes requires a contract that generates a manifest.json, "
       + "but this one declares no uiConfig, so no manifest is emitted and the aliases "
       + "would never be generated. Declare a uiConfig, or drop legacyWorkflowTypes and "
@@ -6060,6 +6315,38 @@ local _additionalCredentialConfigsCheck: Any =
       + "`connectorDefault` or `namePlaceholder`, which only the hidden identity properties carry. Remove them.")
   else null
 
+/// Refuses `workflowConfigAliases` that would be dropped or would overwrite or
+/// shadow another generated file.
+local _workflowConfigAliasesCheck: Any =
+  let (aliases = workflowConfigAliases.toList())
+  let (badName = aliases.filter((a) -> !a.matches(Regex(#"[a-z][a-z0-9]*(-[a-z0-9]+)*"#))))
+  let (credentialPrefix = aliases.filter((a) -> a.startsWith("atlan-connectors-") || a.startsWith("csa-connectors-")))
+  let (dupes = aliases.filter((a) -> aliases.filter((b) -> b == a).length > 1).distinct)
+  let (reserved = List(workflowConfigName, "manifest", connectorConfigName)
+    + additionalCredentialConfigs.toList().map((c) -> c.name))
+  let (clashes = aliases.filter((a) -> reserved.contains(a)))
+  if (aliases.isEmpty) null
+  else if (!entrypoints.isEmpty)
+    throw("workflowConfigAliases \(aliases.join(", ")) are declared on a multi-entrypoint bundle root, which renders "
+      + "no workflow config of its own, so they would be dropped. Declare them on the `contract` of the "
+      + "entrypoint whose workflow config they copy.")
+  else if (uiConfig == null)
+    throw("workflowConfigAliases \(aliases.join(", ")) are declared on a contract with no uiConfig, which renders no "
+      + "workflow config to copy. Remove them or declare a uiConfig.")
+  else if (!badName.isEmpty)
+    throw("workflowConfigAliases name(s) \(badName.join(", ")) must be lowercase kebab-case (a-z, 0-9, "
+      + "single hyphens): each is a file stem under app/generated/.")
+  else if (!credentialPrefix.isEmpty)
+    throw("workflowConfigAliases name(s) \(credentialPrefix.join(", ")) start with `atlan-connectors-` or "
+      + "`csa-connectors-`, which the SDK treats as credential templates, not setup forms (and a bundle "
+      + "would hoist them as credential files). Pick another name.")
+  else if (!dupes.isEmpty)
+    throw("workflowConfigAliases declares \(dupes.join(", ")) more than once. Each name is one file.")
+  else if (!clashes.isEmpty)
+    throw("workflowConfigAliases name(s) \(clashes.join(", ")) collide with a file this contract already "
+      + "emits (the workflow config, manifest, or a credential config). Rename them.")
+  else null
+
 hidden _credentialConflictCheck: Any =
   if (!credentialConflictNames.isEmpty)
     throw("App.pkl found credential config filename(s) generated with different content: \(credentialConflictNames.join(", ")). "
@@ -6075,6 +6362,7 @@ output =
   let (_connectorCheck = connectorInvariant)
   let (_credCheck = _credentialConflictCheck)
   let (_addCredCheck = _additionalCredentialConfigsCheck)
+  let (_wfAliasCheck = _workflowConfigAliasesCheck)
   // Forced here because nothing that renders atlan.yaml reads it, so it would
   // otherwise never be evaluated.
   let (_sysAppCheck = _systemAppCheck)
@@ -6082,6 +6370,7 @@ output =
   // atlan.yaml forces this when it renders; without atlan.yaml nothing else does.
   let (_sysRootTriggerCheck = if (emitAtlanYaml) null else _systemRootTriggersCheck)
   let (_inputsDeclCheck = _inputsCheck)
+  let (_emitInputCheck = _emitInputContractCheck)
   // Forced here because a bundle root never evaluates manifestData, which is the only
   // other reader of legacyWorkflowTypes — the misplacement would otherwise stay lazy.
   let (_legacyAliasPlacementCheck = _legacyWorkflowTypesPlacementCheck)
@@ -6107,6 +6396,7 @@ output =
   let (_bundleSchemaCheck = _bundleArtifactSchemaCheck)
   let (_e2eOverridesOutputCheck = _e2eOverridesCheck)
   let (_bundleInputNameCheck = _bundleInputClassNameCheck)
+  let (_snakeInputPackagesCheck = _snakeCaseInputPackagesCheck)
   let (_treeSelectionCheck = _treeSelectionWidgetCheck)
   let (_stringMapCheck = _stringMapWidgetCheck)
   let (_treeFilterCheck = _treeFilterModeCheck)
@@ -6128,6 +6418,9 @@ output =
         // uiConfig-dependent runtime artifacts
         when (uiConfig != null) {
           ["app/generated/\(workflowConfigName).json"] = workflowConfigOutput
+          for (alias in workflowConfigAliases) {
+            ["app/generated/\(alias).json"] = workflowConfigOutput
+          }
           when (primaryConfigmapWritten) {
             ["app/generated/\(connectorConfigName).json"] = credentialConfigOutput
           }
@@ -6136,10 +6429,18 @@ output =
           }
           ["app/generated/manifest.json"] = manifestOutput
         }
+        // A trigger-only contract: the triggers render only into manifest.json,
+        // so it is emitted with no form, workflow config or credential config.
+        when (isTriggerOnly) {
+          ["app/generated/manifest.json"] = manifestOutput
+        }
         // The input model: from uiConfig, `inputs`, or both. `inputs` alone
-        // (a system app) renders it with no manifest or configmap.
-        when (uiConfig != null || !inputs.isEmpty) {
-          ["app/generated/_input.py"] = generateInputClassPy()
+        // (a system app) renders it with no manifest or configmap. A
+        // trigger-only contract gets one too, so the generated tree is complete.
+        when (uiConfig != null || !inputs.isEmpty || isTriggerOnly) {
+          when (emitInputContract) {
+            ["app/generated/_input.py"] = generateInputClassPy()
+          }
           ["app/generated/__init__.py"] = new FileOutput { text = "" }
         }
         // The DAG node a system app's callers add to start it, derived from
@@ -6184,6 +6485,13 @@ output =
         for (fileName, files in credentialFileGroups) {
           ["app/generated/\(fileName)"] = files.first.output
         }
+        // The package marker for the generated tree itself, as in
+        // single-entrypoint mode: each entrypoint directory carries its own
+        // `__init__.py`, and this one makes `app.generated` a regular package
+        // rather than a namespace package.
+        when (emitGeneratedArtifacts && entrypoints.toList().any((e) -> e.contract != null)) {
+          ["app/generated/__init__.py"] = new FileOutput { text = "" }
+        }
         // per-entrypoint artifacts under app/generated/{entrypoint.name}/
         when (emitGeneratedArtifacts) {
           for (entrypoint in entrypoints) {
@@ -6196,7 +6504,11 @@ output =
                 // generator below replaces it. Every other file relocates as before.
                 when (normalizeContractFileName(fileName) != ""
                       && normalizeContractFileName(fileName) != "_e2e_base.py"
-                      && !isCredentialFile(entrypoint, fileName)) {
+                      && !isCredentialFile(entrypoint, fileName)
+                      // FND-6070: with a snake_case package, the kebab-case dir is
+                      // no longer marked as a package (see emitSnakeCaseInputPackages).
+                      && !(emitsSnakeInputPackage(entrypoint)
+                           && normalizeContractFileName(fileName) == "__init__.py")) {
                   [bundleEntrypointFilePath(entrypoint, fileName)] =
                     if (normalizeContractFileName(fileName) == "_input.py") bundleInputPy(entrypoint.name, fileOutput)
                     else if (isSystemSubContract(entrypoint) && fileName == entrypoint.contract!!.inputContractPath)
@@ -6207,6 +6519,18 @@ output =
                 }
               }
               ["app/generated/\(bundleEntrypointDir(entrypoint))/_e2e_base.py"] = generateBundleE2EBasePy(entrypoint)
+              // FND-6070: the same input model again under a snake_case package,
+              // so app code can import it. The kebab-case copy above stays.
+              when (emitsSnakeInputPackage(entrypoint)) {
+                for (fileName, fileOutput in entrypoint.contract!!.output.files) {
+                  when (normalizeContractFileName(fileName) == "_input.py") {
+                    ["app/generated/\(entrypoint.name.replaceAll("-", "_"))/_input.py"] =
+                      bundleInputPy(entrypoint.name, fileOutput)
+                    ["app/generated/\(entrypoint.name.replaceAll("-", "_"))/__init__.py"] =
+                      new FileOutput { text = "" }
+                  }
+                }
+              }
             }
           }
         }

@@ -1,0 +1,46 @@
+{
+  "execution_mode": "automation-engine",
+  "dag": {
+    "extract": {
+      "node_type": "activity",
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Apply Event Sync",
+      "app_name": "own-extract-sync",
+      "inputs": {
+        "workflow_type": "own-extract:sync",
+        "app_name": "own-extract-sync",
+        "app_id": "",
+        "argo_workflow_slug": "",
+        "task_queue": "atlan-own-extract-{deployment_name}",
+        "args": {}
+      }
+    }
+  },
+  "triggers": {
+    "events": [
+      {
+        "name": "own-extract-sync",
+        "source": {
+          "name": "atlan-kafka",
+          "topic": "ATLAS_ENTITIES"
+        },
+        "filter_rules": [
+          {
+            "field": "message.entity.typeName",
+            "operator": "in",
+            "value": [
+              "Table"
+            ]
+          }
+        ],
+        "trigger_config": {
+          "max_retries": 3,
+          "ack_paths": [
+            "$.extract.outputs.ack_path"
+          ]
+        },
+        "status": "ACTIVE"
+      }
+    ]
+  }
+}
