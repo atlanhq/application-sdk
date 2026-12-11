@@ -44,11 +44,12 @@ _MEMORY_LIMIT_PATHS = (
     "/sys/fs/cgroup/memory.max",
     "/sys/fs/cgroup/memory/memory.limit_in_bytes",
 )
-# v2 memory.peak: readable from 5.19, writable from 6.8. v1 always writable.
-_MEMORY_PEAK_PATHS = (
-    "/sys/fs/cgroup/memory.peak",
-    "/sys/fs/cgroup/memory/memory.max_usage_in_bytes",
-)
+# v2 memory.peak: readable from 5.19, writable from 6.12, and a write resets the
+# peak only for reads through the descriptor that wrote it; other descriptors
+# keep the cgroup-lifetime peak. Before 6.12 the write fails (EPERM on 6.8).
+_MEMORY_PEAK_V2 = "/sys/fs/cgroup/memory.peak"
+# v1 max_usage_in_bytes: always writable, and a write resets it for every reader.
+_MEMORY_PEAK_V1 = "/sys/fs/cgroup/memory/memory.max_usage_in_bytes"
 # Read for the inactive file cache, which the kernel reclaims before any OOM kill.
 _MEMORY_STAT_PATHS = (
     "/sys/fs/cgroup/memory.stat",
@@ -165,16 +166,26 @@ def memory_fraction() -> float | None:
 
 
 def memory_peak_bytes() -> int | None:
-    """Kernel high-water mark. Un-reset it is pod-lifetime, so attributable to
-    no single activity — see :func:`reset_memory_peak`.
+    """Kernel high-water mark, as a fresh descriptor sees it. Un-reset it is
+    pod-lifetime, so attributable to no single activity — see
+    :func:`reset_memory_peak`. On cgroup v2 a fresh descriptor always sees the
+    lifetime peak: a reset there is visible only through the descriptor that
+    wrote it, which :func:`track_container_usage` holds for its block.
     """
-    return _read_int(_MEMORY_PEAK_PATHS)
+    return _read_int((_MEMORY_PEAK_V2, _MEMORY_PEAK_V1))
 
 
 def reset_memory_peak() -> bool:
-    """Reset the high-water mark; ``True`` only if *proven* by reading it back.
-    A write can silently no-op, and an unproven reset reports a lifetime peak.
+    """Reset the cgroup v1 high-water mark; ``True`` only if *proven* by reading
+    it back. A write can silently no-op, and an unproven reset reports a
+    lifetime peak.
+
+    v1 only: a v2 ``memory.peak`` write resets nothing a later reader can see
+    through another descriptor, so it can never be proven here. Always
+    ``False`` on a v2 host.
     """
+    if _read_int((_MEMORY_PEAK_V2,)) is not None:
+        return False
     before = memory_peak_bytes()
     if before is None:
         return False
@@ -182,22 +193,119 @@ def reset_memory_peak() -> bool:
     if current is None or before <= current:
         # No headroom, so a real reset is indistinguishable from a no-op.
         return False
-    for path in _MEMORY_PEAK_PATHS:
+    try:
+        with open(_MEMORY_PEAK_V1, "w", encoding="utf-8") as fh:
+            fh.write("0")
+    # conformance: ignore[E014] absent off Linux and refused without write access; both are expected and mean "fall back to polling"
+    except OSError:
+        return False
+    after = memory_peak_bytes()
+    return after is not None and after < before
+
+
+#: Set once a cgroup v2 ``memory.peak`` write has failed (EPERM before Linux
+#: 6.12, or no write access): every later block in the process skips the write
+#: rather than retrying it per activity.
+_v2_peak_reset_unsupported = False
+
+
+class _PeakDescriptor:
+    """One open cgroup v2 ``memory.peak``. A write to it resets the peak for
+    later reads through this descriptor only, so each measured block holds its
+    own: concurrent blocks cannot reset each other's peak.
+    """
+
+    def __init__(self, fd: int) -> None:
+        self._fd = fd
+
+    def reset(self) -> None:
+        """Reset this descriptor's peak to current usage. Raises ``OSError``."""
+        # The kernel ignores the offset; rewinding keeps a read-then-write sane.
+        os.lseek(self._fd, 0, os.SEEK_SET)
+        os.write(self._fd, b"0")
+
+    def read(self) -> int | None:
+        """Peak since the last :meth:`reset` through this descriptor, or ``None``."""
         try:
-            with open(path, "w", encoding="utf-8") as fh:
-                fh.write("0")
-        # conformance: ignore[E014] read-only before Linux 6.8 and absent off Linux; both are expected and mean "fall back to polling"
+            os.lseek(self._fd, 0, os.SEEK_SET)
+            raw = os.read(self._fd, 64)
+        # conformance: ignore[E014] a cgroup removed under the block; None is the meaningful answer
         except OSError:
-            continue
-        after = memory_peak_bytes()
-        if after is not None and after < before:
-            return True
-    return False
+            return None
+        try:
+            value = int(raw.strip())
+        # conformance: ignore[E014] an unparseable read is "no usable number", as in _read_int
+        except ValueError:
+            return None
+        return value if value >= 0 else None
+
+    def close(self) -> None:
+        # conformance: ignore[E003] closing a descriptor we own; a failure leaves nothing to recover
+        with contextlib.suppress(OSError):
+            os.close(self._fd)
+
+
+def _open_peak_descriptor(path: str) -> _PeakDescriptor | None:
+    """``path`` opened read-write, or ``None`` when it does not exist."""
+    global _v2_peak_reset_unsupported
+    try:
+        fd = os.open(path, os.O_RDWR | getattr(os, "O_CLOEXEC", 0))
+    # conformance: ignore[E014] no v2 memory.peak (v1 host, off Linux); the caller tries the shared counter instead
+    except FileNotFoundError:
+        return None
+    except OSError as exc:
+        # Read-only before 6.12, or no write access: no write can succeed.
+        _v2_peak_reset_unsupported = True
+        _logger.info(
+            "memory.peak cannot be opened for writing (errno %s); sizing reads "
+            "the shared peak where nothing stale is left, and polls otherwise",
+            exc.errno,
+        )
+        return None
+    return _PeakDescriptor(fd)
+
+
+def _private_watermark(current: int) -> _PeakDescriptor | None:
+    """A v2 ``memory.peak`` descriptor whose peak was reset for this block, or
+    ``None`` (v1, no cgroup, or a kernel that cannot reset it).
+
+    The reset is proven where it can be: with a stale peak above current usage,
+    a reset that took reads back below it. With nothing stale, the descriptor's
+    peak is this block's either way.
+    """
+    global _v2_peak_reset_unsupported
+    if _v2_peak_reset_unsupported:
+        return None
+    before = _read_int((_MEMORY_PEAK_V2,))
+    if before is None:
+        return None
+    descriptor = _open_peak_descriptor(_MEMORY_PEAK_V2)
+    if descriptor is None:
+        return None
+    try:
+        descriptor.reset()
+    except OSError as exc:
+        descriptor.close()
+        _v2_peak_reset_unsupported = True
+        _logger.info(
+            "memory.peak reset refused (errno %s; the kernel predates 6.12?); "
+            "sizing reads the shared peak where nothing stale is left, and "
+            "polls otherwise",
+            exc.errno,
+        )
+        return None
+    after = descriptor.read()
+    if after is None or (before > current and after >= before):
+        descriptor.close()
+        return None
+    return descriptor
 
 
 def prepare_memory_watermark(current: int | None = None) -> bool:
-    """Whether ``memory.peak`` can later be read as this block's peak: either a
-    stale peak was cleared and proven, or there was nothing stale to clear.
+    """Whether the shared peak (a fresh descriptor's read) can later be read as
+    this block's peak: either a stale v1 peak was cleared and proven, or there
+    was nothing stale to clear. Only for a block that is the process's sole
+    occupant, since it reads and may reset the cgroup-wide counter.
     """
     before = memory_peak_bytes()
     if before is None:
@@ -382,13 +490,43 @@ async def _read_working_set(current: int) -> int | None:
         return None
 
 
+def _choose_peak_source(
+    trace: ContainerTrace, poll_interval_seconds: float, allow_watermark_reset: bool
+) -> _PeakDescriptor | None:
+    """Set ``trace.peak_source``; return the block's private v2 watermark
+    descriptor when that is the source, for the caller to read and close.
+    """
+    start = trace.start_memory_bytes
+    if start is None:
+        trace.peak_source = "unavailable"
+        return None
+    descriptor = _private_watermark(start)
+    if descriptor is not None:
+        trace.peak_source = "watermark"
+    elif allow_watermark_reset and prepare_memory_watermark(start):
+        trace.peak_source = "watermark"
+    elif poll_interval_seconds > 0:
+        trace.peak_source = "poll"
+        # Seed with the baseline (a real t=0 reading) so peak >= start even
+        # for a block shorter than one poll interval.
+        trace.observe(start, trace.memory_limit_bytes)
+    else:
+        trace.peak_source = "unavailable"
+    return descriptor
+
+
 @contextlib.asynccontextmanager
 async def track_container_usage(
     poll_interval_seconds: float = 1.0,
     allow_watermark_reset: bool = True,
 ) -> AsyncIterator[ContainerTrace]:
     """Measure peak memory and CPU throttling across a block; never raises.
-    ``allow_watermark_reset=False`` forces polling (memory.peak is one counter).
+
+    On cgroup v2 (Linux 6.12+) the usage peak comes from a ``memory.peak``
+    descriptor this block opens and resets for itself, so it is used under
+    concurrency too. Otherwise it comes from the shared counter, which only a
+    block that may reset and read it alone can use: ``allow_watermark_reset=False``
+    forbids that, and the block polls instead.
 
     The working-set peak has no kernel watermark, so where ``memory.stat`` is
     readable a poll task runs in watermark mode too, reading ``memory.current``
@@ -398,6 +536,7 @@ async def track_container_usage(
     trace = ContainerTrace()
     start_cpu: CpuStat | None = None
     task: asyncio.Task[None] | None = None
+    descriptor: _PeakDescriptor | None = None
 
     # Guarded as a whole: an unguarded setup read is the one place this could
     # still fail the activity it measures.
@@ -410,19 +549,9 @@ async def track_container_usage(
         # reads would sample two different instants.
         trace.start_memory_bytes = memory_usage_bytes()
 
-        if trace.start_memory_bytes is None:
-            trace.peak_source = "unavailable"
-        elif allow_watermark_reset and prepare_memory_watermark(
-            trace.start_memory_bytes
-        ):
-            trace.peak_source = "watermark"
-        elif poll_interval_seconds > 0:
-            trace.peak_source = "poll"
-            # Seed with the baseline (a real t=0 reading) so peak >= start even
-            # for a block shorter than one poll interval.
-            trace.observe(trace.start_memory_bytes, trace.memory_limit_bytes)
-        else:
-            trace.peak_source = "unavailable"
+        descriptor = _choose_peak_source(
+            trace, poll_interval_seconds, allow_watermark_reset
+        )
 
         # The working set has no watermark, so it is polled in watermark mode
         # too — but only where memory.stat exists, so a host without it pays
@@ -455,14 +584,25 @@ async def track_container_usage(
             # conformance: ignore[E003] deliberate; the poller's failure is telemetry loss and must not become the activity's failure
             with contextlib.suppress(asyncio.CancelledError, Exception):
                 await task
-        await _finalise(trace, start_cpu)
+        try:
+            await _finalise(trace, start_cpu, descriptor)
+        finally:
+            if descriptor is not None:
+                descriptor.close()
 
 
-async def _finalise(trace: ContainerTrace, start_cpu: CpuStat | None) -> None:
+async def _finalise(
+    trace: ContainerTrace,
+    start_cpu: CpuStat | None,
+    descriptor: _PeakDescriptor | None = None,
+) -> None:
     """Read the watermark and difference the CPU counters. Never raises."""
     try:
         if trace.peak_source == "watermark":
-            trace.observe(memory_peak_bytes(), trace.memory_limit_bytes)
+            # Through the block's own descriptor when it has one: a fresh one
+            # would see the cgroup-lifetime peak.
+            peak = descriptor.read() if descriptor is not None else memory_peak_bytes()
+            trace.observe(peak, trace.memory_limit_bytes)
         if trace.peak_source != "unavailable":
             # Final reading, so a block shorter than the interval still yields a
             # number: the usage peak in poll mode, the working set in both.

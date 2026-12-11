@@ -177,8 +177,11 @@ class _SizingActivityInboundInterceptor(ActivityInboundInterceptor):
         try:
             async with track_container_usage(
                 poll_interval_seconds=self._poll_interval_seconds,
-                # Only the sole occupant may reset the shared counter. Later
-                # arrivals inflate this peak rather than corrupting it.
+                # Only the sole occupant may reset or read the shared counter.
+                # A cgroup v2 (6.12+) watermark is private to the block, so
+                # concurrent arrivals still get one; is_attributable marks its
+                # peak as pod-wide. Later arrivals inflate this peak rather
+                # than corrupting it.
                 allow_watermark_reset=concurrency_now <= 1,
             ) as trace:
                 return await self.next.execute_activity(input)

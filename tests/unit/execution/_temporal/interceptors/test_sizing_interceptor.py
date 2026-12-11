@@ -686,6 +686,15 @@ class TestWalkIsolation:
 class TestAgainstTheRealTracker:
     """The doubles above pin the contract; this pins the wiring."""
 
+    @pytest.fixture(autouse=True)
+    def _no_host_cgroup_v2(self, tmp_path, monkeypatch):
+        """A plain file resets like cgroup v1; keep a Linux runner's real v2
+        memory.peak out of it, and start with no remembered failed reset."""
+        from application_sdk.observability import cgroup
+
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V2", str(tmp_path / "no-v2-peak"))
+        monkeypatch.setattr(cgroup, "_v2_peak_reset_unsupported", False)
+
     async def test_a_peak_reaches_the_observation(self, tmp_path, monkeypatch):
         from application_sdk.observability import cgroup
 
@@ -695,7 +704,7 @@ class TestAgainstTheRealTracker:
         current.write_text("1000")
         limit = tmp_path / "memory.max"
         limit.write_text("20000")
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (str(peak),))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", str(peak))
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (str(current),))
         monkeypatch.setattr(cgroup, "_MEMORY_LIMIT_PATHS", (str(limit),))
 
@@ -735,7 +744,7 @@ class TestAgainstTheRealTracker:
         stat.write_text("inactive_file 900\n")
         limit = tmp_path / "memory.max"
         limit.write_text("20000")
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", (str(peak),))
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", str(peak))
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", (str(current),))
         monkeypatch.setattr(cgroup, "_MEMORY_STAT_PATHS", (str(stat),))
         monkeypatch.setattr(cgroup, "_MEMORY_LIMIT_PATHS", (str(limit),))
@@ -768,7 +777,7 @@ class TestAgainstTheRealTracker:
         from application_sdk.observability import cgroup
 
         missing = (str(tmp_path / "nope"),)
-        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_PATHS", missing)
+        monkeypatch.setattr(cgroup, "_MEMORY_PEAK_V1", missing[0])
         monkeypatch.setattr(cgroup, "_MEMORY_CURRENT_PATHS", missing)
         monkeypatch.setattr(cgroup, "_MEMORY_LIMIT_PATHS", missing)
         monkeypatch.setattr(cgroup, "_CPU_STAT_V2", str(tmp_path / "nope"))
