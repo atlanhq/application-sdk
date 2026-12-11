@@ -91,10 +91,68 @@ class TestFileReferenceSizing:
         monkeypatch.setattr(mod, "_MAX_FILES_WALKED", 3)
         for i in range(10):
             _file(tmp_path, f"many/{i}", 10)
-        total, count, hit_cap = _walk(str(tmp_path / "many"))
+        total, count, hit_cap = _walk(str(tmp_path / "many"), 3)
         assert hit_cap is True
         assert count == 3
         assert total == 30
+
+    def test_cap_spans_every_reference_of_one_activity(self, tmp_path, monkeypatch):
+        """The cap is per activity: N references must not stat N times the cap."""
+        import application_sdk.observability.sizing_inputs as mod
+
+        monkeypatch.setattr(mod, "_MAX_FILES_WALKED", 3)
+        for i in range(5):
+            _file(tmp_path, f"a/{i}", 100)
+            _file(tmp_path, f"b/{i}", 100)
+        model = _Model(
+            refs=[
+                FileReference(local_path=str(tmp_path / "a")),
+                FileReference(local_path=str(tmp_path / "b")),
+            ]
+        )
+        stats = []
+        real_getsize = os.path.getsize
+
+        def _counting_getsize(path):
+            stats.append(path)
+            return real_getsize(path)
+
+        monkeypatch.setattr(mod.os.path, "getsize", _counting_getsize)
+        got = describe_inputs(model)
+        assert got == InputSize(
+            bytes=300, file_count=3, basis="file_reference", truncated=True
+        )
+        assert len(stats) == 3
+
+    def test_single_file_past_the_cap_is_truncated(self, tmp_path, monkeypatch):
+        """A file reference reached after the budget is spent is left uncounted."""
+        import application_sdk.observability.sizing_inputs as mod
+
+        monkeypatch.setattr(mod, "_MAX_FILES_WALKED", 2)
+        for i in range(2):
+            _file(tmp_path, f"a/{i}", 10)
+        model = _Model(
+            refs=[
+                FileReference(local_path=str(tmp_path / "a")),
+                FileReference(local_path=_file(tmp_path, "single", 10)),
+            ]
+        )
+        got = describe_inputs(model)
+        assert got == InputSize(
+            bytes=20, file_count=2, basis="file_reference", truncated=True
+        )
+
+    def test_walk_ending_exactly_at_the_cap_is_complete(self, tmp_path, monkeypatch):
+        """Hitting the count without a file left over is a complete walk."""
+        import application_sdk.observability.sizing_inputs as mod
+
+        monkeypatch.setattr(mod, "_MAX_FILES_WALKED", 3)
+        for i in range(3):
+            _file(tmp_path, f"a/{i}", 10)
+        got = describe_inputs(_Model(ref=FileReference(local_path=str(tmp_path / "a"))))
+        assert got is not None
+        assert got.truncated is False
+        assert got.file_count == 3
 
     def test_truncation_is_reported(self, tmp_path, monkeypatch):
         """A partial count must be labelled, not silently passed off as complete."""

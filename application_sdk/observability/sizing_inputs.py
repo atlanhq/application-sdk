@@ -26,7 +26,8 @@ __all__ = [
 _logger = get_logger(__name__)
 
 # One stat per file, so bound the walk: a partial count beats an activity slowed
-# down measuring itself.
+# down measuring itself. Per activity, across all its references, not per
+# reference: N references must not cost N times the budget.
 _MAX_FILES_WALKED = 10_000
 
 
@@ -145,10 +146,13 @@ def _size_from_file_refs(input_data: Any) -> InputSize | None:
             # Not materialised, so sizing it would cost an object-store call per
             # activity; the app that opted out reports its own bytes.
             continue
-        size, count, hit_cap = _walk(ref.local_path)
+        size, count, hit_cap = _walk(ref.local_path, _MAX_FILES_WALKED - files)
         total += size
         files += count
-        truncated = truncated or hit_cap
+        if hit_cap:
+            # The budget is spent: the remaining references go unwalked.
+            truncated = True
+            break
 
     if files == 0:
         return None
@@ -157,9 +161,13 @@ def _size_from_file_refs(input_data: Any) -> InputSize | None:
     )
 
 
-def _walk(path: str) -> tuple[int, int, bool]:
-    """``(bytes, file_count, hit_cap)`` for a file or directory tree."""
+def _walk(path: str, max_files: int) -> tuple[int, int, bool]:
+    """``(bytes, file_count, hit_cap)`` for a file or directory tree, stating at
+    most ``max_files`` files. ``hit_cap`` means a file was left uncounted.
+    """
     if os.path.isfile(path):
+        if max_files <= 0:
+            return 0, 0, True
         return os.path.getsize(path), 1, False
 
     total = 0
@@ -169,7 +177,7 @@ def _walk(path: str) -> tuple[int, int, bool]:
         # them — counting both would double the sizing metric.
         prune_internal_dirs(dirs)
         for name in names:
-            if files >= _MAX_FILES_WALKED:
+            if files >= max_files:
                 return total, files, True
             try:
                 total += os.path.getsize(os.path.join(root, name))

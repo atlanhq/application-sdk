@@ -827,6 +827,37 @@ class TestInputSizeReachesTheRecord:
         assert obs.input_bytes == 1000
         assert obs.input_basis == "file_reference"
         assert obs.peak_per_input_byte == pytest.approx(3.0)
+        assert obs.input_truncated is False
+
+    async def test_capped_walk_is_recorded_as_truncated(
+        self, mock_next, tmp_path, monkeypatch
+    ):
+        """A partial count reaches the row labelled, not passed off as complete."""
+        from pydantic import BaseModel
+
+        import application_sdk.observability.sizing_inputs as sizing_inputs
+        from application_sdk.contracts.types import FileReference
+
+        monkeypatch.setattr(sizing_inputs, "_MAX_FILES_WALKED", 1)
+        d = tmp_path / "in"
+        d.mkdir()
+        for i in range(2):
+            (d / f"{i}.parquet").write_bytes(b"x" * 100)
+
+        class _In(BaseModel):
+            ref: FileReference
+
+        activity_input = ExecuteInput(
+            args=[object(), _In(ref=FileReference(local_path=str(d)))]
+        )
+        obs = await self._run(mock_next, activity_input)
+        assert obs.input_bytes == 100
+        assert obs.input_truncated is True
+
+    async def test_unknown_input_has_no_truncation_flag(self, mock_next):
+        """No input size means "unknown", never "complete"."""
+        obs = await self._run(mock_next, ExecuteInput())
+        assert obs.input_truncated is None
 
     async def test_no_input_args_is_not_an_error(self, mock_next):
         """Activities with no Input still produce a peak row, just no driver."""
