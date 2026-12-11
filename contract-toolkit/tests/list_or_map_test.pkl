@@ -1,0 +1,117 @@
+/// Tests for `listOrMap` on `APITree` and on an apitree `ConditionalInput`
+/// (Widgets.pkl), and the `ListOrMapField` it renders (Inputs.pkl).
+///
+/// Off by default, the field stays `Annotated[dict[str, Any], MaxItems(1000)]`
+/// with the shared JSON-object coercion. On, it is a bounded list-or-map
+/// (payload-safe, no opt-out) with its own `_coerce_list_or_map` validator,
+/// and nothing outside `_input.py` changes. Misuse is refused.
+amends "pkl:test"
+
+import "../src/App.pkl" as App
+import "../src/Connectors.pkl"
+
+local listOrMapType =
+  "Annotated[list[str], MaxItems(1000)] | Annotated[dict[str, Annotated[list[str], MaxItems(1000)] | TreeSelection], MaxItems(1000)]"
+
+local function app(conditional: Boolean, flag: Boolean) = (App) {
+  name = "lom-test"
+  displayName = "LOM Test"
+  connector = Connectors.POSTGRES
+  icon = "https://example.com/icon.svg"
+  uiConfig = new App.UIConfig {
+    tasks {
+      ["Metadata"] {
+        inputs {
+          ["include-workspaces"] =
+            if (conditional)
+              new App.ConditionalInput {
+                baseWidgetType = "apitree"
+                title = "Include"
+                credentialRef = "credential-guid"
+                listOrMap = flag
+              }
+            else
+              new App.APITree { title = "Include"; credentialType = "atlan-connectors-lom-test"; listOrMap = flag }
+        }
+      }
+    }
+  }
+}
+
+local function allFiles(m) = m.output.files.toMap().mapValues((_, f) -> f.text)
+local function inputPy(m) = m.output.files["app/generated/_input.py"].text
+/// The rendered module with ruff's line wrapping undone, for type assertions.
+local function flat(m) = inputPy(m).replaceAll(Regex(#"\n\s*"#), " ").replaceAll("( ", "(").replaceAll("[ ", "[").replaceAll(", ]", "]").replaceAll(" )", ")").replaceAll(",]", "]")
+
+local function refusalApp(widget) = (App) {
+  name = "lom-test"
+  displayName = "LOM Test"
+  connector = Connectors.POSTGRES
+  icon = "https://example.com/icon.svg"
+  uiConfig = new App.UIConfig {
+    tasks { ["Metadata"] { inputs { ["include-workspaces"] = widget } } }
+  }
+}
+
+facts {
+  ["off: the field keeps dict[str, Any] and the shared coercion"] {
+    inputPy(app(false, false)).contains("include_workspaces: Annotated[dict[str, Any], MaxItems(1000)]")
+    inputPy(app(false, false)).contains("def _coerce_json_object_strings")
+    !inputPy(app(false, false)).contains("_coerce_list_or_map")
+    inputPy(app(true, false)).contains("include_workspaces: Annotated[dict[str, Any], MaxItems(1000)]")
+  }
+
+  ["on (APITree and ConditionalInput): the bounded list-or-map type, its own validator"] {
+    for (conditional in List(false, true)) {
+      flat(app(conditional, true)).contains("include_workspaces: (\(listOrMapType)) = Field(default_factory=dict)")
+      inputPy(app(conditional, true)).contains("@field_validator(\"include_workspaces\", mode=\"before\")\n    @classmethod\n    def _coerce_list_or_map(cls, value: Any) -> Any:")
+      !inputPy(app(conditional, true)).contains("_coerce_json_object_strings")
+      !inputPy(app(conditional, true)).contains("allow_unbounded_fields")
+      inputPy(app(conditional, true)).contains("from application_sdk.contracts.types import MaxItems, TreeSelection\n")
+    }
+  }
+
+  ["on: the validator decodes only a JSON list or object string"] {
+    inputPy(app(true, true)).contains("""
+            if isinstance(parsed, (dict, list)):
+                return parsed
+            return value
+    """)
+  }
+
+  ["on: nothing outside _input.py changes"] {
+    for (conditional in List(false, true)) {
+      allFiles(app(conditional, true)).remove("app/generated/_input.py")
+        == allFiles(app(conditional, false)).remove("app/generated/_input.py")
+    }
+  }
+
+  ["refused on a non-apitree ConditionalInput, with a control"] {
+    module.catch(() -> allFiles(refusalApp(new App.ConditionalInput { baseWidgetType = "sqltree"; title = "x"; listOrMap = true })))
+      .contains("ConditionalInput 'include-workspaces' (baseWidgetType = \"sqltree\") sets listOrMap")
+    allFiles(refusalApp(new App.ConditionalInput { baseWidgetType = "apitree"; title = "x"; listOrMap = true })).containsKey("app/generated/_input.py")
+  }
+
+  ["refused together with treeSelection"] {
+    module.catch(() -> allFiles(refusalApp(new App.APITree { title = "x"; credentialType = "c"; listOrMap = true; treeSelection = true })))
+      .contains("set listOrMap together with treeSelection or stringMap")
+  }
+
+  ["refused on a field the SDK base class declares, with a control"] {
+    module.catch(() -> allFiles((refusalApp(new App.TextInput { title = "x" })) {
+      uiConfig { tasks { ["Metadata"] { inputs { ["include-filter"] = new App.APITree { title = "x"; credentialType = "c"; listOrMap = true } } } } }
+    })).contains("set listOrMap, but ExtractionInput already declares the field")
+  }
+
+  ["an inputs ListOrMapField renders the same type with no coercion"] {
+    let (m = (App) {
+      name = "lom-sys"
+      displayName = "LOM Sys"
+      type = "system"
+      icon = "https://example.com/icon.svg"
+      inputs { ["selection"] = new App.ListOrMapField { doc = "Selected IDs." } }
+    })
+      flat(m).contains("selection: (\(listOrMapType)) = Field(default_factory=dict)")
+      && !inputPy(m).contains("field_validator")
+  }
+}

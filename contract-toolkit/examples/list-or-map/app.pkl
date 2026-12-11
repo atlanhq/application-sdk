@@ -1,0 +1,67 @@
+/// List-or-map example — filters typed with `listOrMap = true`.
+///
+/// Each filter's value can arrive as a list of IDs (typed by hand in agent
+/// mode) or as a map keyed by ID (from the tree picker). `listOrMap` types the
+/// generated `_input.py` field as
+///
+///     Annotated[list[str], MaxItems(1000)]
+///     | Annotated[dict[str, Annotated[list[str], MaxItems(1000)] | TreeSelection], MaxItems(1000)]
+///
+/// which passes the SDK's payload-safety check with no `allow_unbounded_fields`
+/// opt-out and keeps every posted value unchanged, and adds a
+/// `_coerce_list_or_map` validator that decodes a JSON list or object string.
+/// The workflow config and manifest are the same as without it.
+amends "../../src/App.pkl"
+
+import "../../src/Connectors.pkl"
+
+name = "list-or-map"
+displayName = "List Or Map Example"
+connector = Connectors.POSTGRES
+icon = "https://assets.atlan.com/assets/fullscreen-exit.svg"
+
+credentialAuthOptions {
+  ["basic"] = new AuthOption {
+    label = "Basic"
+    fields {
+      new FieldSpec { name = "username"; displayName = "Username"; width = 4 }
+      new FieldSpec { name = "password"; sensitive = true; displayName = "Password"; width = 4 }
+    }
+  }
+}
+
+uiConfig {
+  tasks {
+    ["Metadata"] {
+      inputs {
+        // An apitree ConditionalInput: a tree picker in direct mode, a text
+        // input (a JSON list or object) in agent mode.
+        ["include-workspaces"] = new ConditionalInput {
+          baseWidgetType = "apitree"
+          title = "Include Workspaces"
+          helpText = "Workspaces to include."
+          credentialRef = "credential-guid"
+          connectorConfig = "atlan-connectors-list-or-map"
+          listOrMap = true
+          conditions {
+            new Condition {
+              property = "extraction-method"
+              value = "agent"
+              overrideUi = new Widget {
+                widget = "input"
+                label = "Include Workspaces"
+                placeholder = "[\"<workspace-id>\"]"
+              }
+            }
+          }
+        }
+        // A plain APITree takes the same flag.
+        ["exclude-workspaces"] = new APITree {
+          title = "Exclude Workspaces"
+          credentialType = "atlan-connectors-list-or-map"
+          listOrMap = true
+        }
+      }
+    }
+  }
+}
