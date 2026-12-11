@@ -229,6 +229,27 @@ async def test_a_sibling_native_crash_is_not_retried():
     assert type(sibling) is BrokenProcessPool
 
 
+def test_only_the_discard_that_removes_the_pool_names_its_caller():
+    """A late discard of an already-removed pool must not claim it.
+
+    After a native crash one caller removes the pool with no culprit. A
+    sibling's timeout firing afterwards discards the same pool again; if that
+    stamped it, a later failure on it would read as a peer's discard and the
+    crash would be retried.
+    """
+    width = 11  # a width no other test uses, so the pool is this test's own
+    crashed = offload._acquire_process_pool(width)
+    offload._discard_process_pool(width, crashed)
+    offload._discard_process_pool(width, crashed, by=object())
+    assert crashed.discarded_by is None
+
+    live = offload._acquire_process_pool(width)
+    peer = object()
+    offload._discard_process_pool(width, live, by=peer)
+    offload._discard_process_pool(width, live, by=object())
+    assert live.discarded_by is peer
+
+
 # ---------------------------------------------------------------------------
 # max_workers — the concurrency lever (default parallel; opt-in serialise)
 # ---------------------------------------------------------------------------

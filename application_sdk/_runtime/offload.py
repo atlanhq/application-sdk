@@ -1626,14 +1626,16 @@ def _discard_process_pool(
     starts fresh.
 
     ``by`` is the caller whose cancel or timeout forced the discard; ``None``
-    after a native crash. The first discarder is recorded, before any child is
-    killed, so every sibling that then sees the pool break can read it.
+    after a native crash. It is recorded only by the discard that removes the
+    live pool, before any child is killed, so every sibling that then sees the
+    pool break can read it. A later discard of a pool already removed — say a
+    timeout racing a crash another caller has already handled — records
+    nothing, so a crash is never mistaken for a peer's discard and retried.
     """
     with _PROCESS_POOLS_LOCK:
-        if by is not None and pool.discarded_by is None:
-            pool.discarded_by = by
         if _PROCESS_POOLS.get(max_workers) is pool:
             del _PROCESS_POOLS[max_workers]
+            pool.discarded_by = by
         pool.stop_idle_timer()
     _kill_pool_children(pool.executor)
 
