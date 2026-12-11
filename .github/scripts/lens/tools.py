@@ -18,30 +18,25 @@ from __future__ import annotations
 
 import fnmatch
 from dataclasses import dataclass, field
+from functools import partial
 from pathlib import Path
-from typing import Any
 
+from reviewer_core import tooling
 from reviewer_core.diff import FileDiff
-from reviewer_core.index import SKIP_DIRS, Index
-from reviewer_core.tooling import secret_diff, secret_path
+from reviewer_core.index import Index
+from reviewer_core.tooling import (  # noqa: F401 - re-exported
+    SEARCH_EXTS,
+    read_diff,
+    secret_diff,
+    secret_path,
+    tool_schema,
+    workspace_files,
+)
 
 from .findings import CATEGORIES, SEVERITIES
 
 READ_MAX_LINES = 250
 SEARCH_MAX_MATCHES = 40
-SEARCH_EXTS = {
-    ".py",
-    ".toml",
-    ".yaml",
-    ".yml",
-    ".md",
-    ".pkl",
-    ".cfg",
-    ".ini",
-    ".json",
-    ".sh",
-    ".txt",
-}
 
 
 @dataclass
@@ -85,22 +80,7 @@ class Workspace:
 
     def files(self) -> list[str]:
         if self._files is None:
-            out: list[str] = []
-            for p in self.root.rglob("*"):
-                rel = p.relative_to(self.root)
-                if any(
-                    part in SKIP_DIRS
-                    or part.startswith(".")
-                    and part not in (".github",)
-                    for part in rel.parts[:-1]
-                ):
-                    continue
-                if p.suffix in SEARCH_EXTS and p.is_file() and not p.is_symlink():
-                    out.append(str(rel))
-            out.extend(k for k, v in self.head_text.items() if v and k not in out)
-            self._files = sorted(
-                set(out) - {k for k, v in self.head_text.items() if not v}
-            )
+            self._files = workspace_files(self.root, self.head_text)
         return self._files
 
 
@@ -182,21 +162,6 @@ def find_symbol(ws: Workspace, name: str) -> str:
     return "\n".join(out)
 
 
-def read_diff(ws: Workspace, path_array: list[str]) -> str:
-    out: list[str] = []
-    for p in path_array[:5]:
-        fd = ws.diffs.get(p)
-        # `ws.diffs` holds every changed file, including ones selection
-        # skipped, so the guard is applied here too, to both sides of a rename.
-        if secret_path(p) or (fd is not None and secret_diff(fd)):
-            out.append(f'<file path="{p}">\nnot available: may hold secrets\n</file>')
-            continue
-        out.append(
-            f'<file path="{p}">\n{fd.render(max_lines=200) if fd else "not changed in this PR"}\n</file>'
-        )
-    return "\n".join(out)
-
-
 # ---- schemas -----------------------------------------------------------------
 
 COMMENT_ITEM = {
@@ -235,27 +200,14 @@ COMMENT_ITEM = {
 }
 
 
-def _fn(
-    name: str, desc: str, props: dict[str, Any], required: list[str]
-) -> dict[str, Any]:
-    return {
-        "type": "function",
-        "function": {
-            "name": name,
-            "description": desc,
-            "parameters": {"type": "object", "properties": props, "required": required},
-        },
-    }
-
-
 TOOL_SCHEMAS = [
-    _fn(
+    tool_schema(
         "find_symbol",
         "Where a function/class/method is defined, its signature, who calls it and which tests import its module. Cheapest way to check a contract.",
         {"name": {"type": "string"}},
         ["name"],
     ),
-    _fn(
+    tool_schema(
         "read_file",
         f"Read lines of a file at the PR head (max {READ_MAX_LINES} lines per call).",
         {
@@ -265,7 +217,7 @@ TOOL_SCHEMAS = [
         },
         ["file_path"],
     ),
-    _fn(
+    tool_schema(
         "search_code",
         f"Fixed-string search across the repo (max {SEARCH_MAX_MATCHES} matches). Use path_glob to narrow, e.g. 'application_sdk/**'.",
         {
@@ -275,19 +227,19 @@ TOOL_SCHEMAS = [
         },
         ["search_text"],
     ),
-    _fn(
+    tool_schema(
         "read_diff",
         "Read the diff of other files changed in this PR (not in your review set).",
         {"path_array": {"type": "array", "items": {"type": "string"}}},
         ["path_array"],
     ),
-    _fn(
+    tool_schema(
         "code_comment",
         "Report confirmed defects. Call once with every finding; each must quote existing_code verbatim.",
         {"comments": {"type": "array", "items": COMMENT_ITEM}},
         ["comments"],
     ),
-    _fn(
+    tool_schema(
         "task_done",
         "Call when every file in <review_files> has had its pass.",
         {"state": {"type": "string", "enum": ["DONE", "FAILED"]}},
@@ -296,26 +248,6 @@ TOOL_SCHEMAS = [
 ]
 
 
-def run_tool(ws: Workspace, name: str, args: dict[str, Any]) -> str:
-    try:
-        if name == "find_symbol":
-            return find_symbol(ws, str(args.get("name", "")))
-        if name == "read_file":
-            return read_file(
-                ws,
-                str(args.get("file_path", "")),
-                args.get("start_line") or 1,
-                args.get("end_line"),
-            )
-        if name == "search_code":
-            return search_code(
-                ws,
-                str(args.get("search_text", "")),
-                args.get("path_glob"),
-                bool(args.get("case_sensitive", True)),
-            )
-        if name == "read_diff":
-            return read_diff(ws, [str(p) for p in (args.get("path_array") or [])])
-    except (TypeError, ValueError) as e:
-        return f"ERROR: bad arguments for {name}: {e}"
-    return f"ERROR: unknown tool {name!r}."
+# One lookup call against a workspace, with this reviewer's lookups
+# (`reviewer_core.tooling.run_tool`).
+run_tool = partial(tooling.run_tool, find_symbol, read_file, search_code)

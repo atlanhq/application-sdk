@@ -694,19 +694,6 @@ class TestPublishEventViaBinding:
             )
             await _publish_event_via_binding(event)  # no exception, no-op
 
-    async def test_skips_when_no_event_binding(self) -> None:
-        infra = mock.MagicMock(event_binding=None)
-        with mock.patch(
-            "application_sdk.infrastructure.context.get_infrastructure",
-            return_value=infra,
-        ):
-            event = Event(
-                event_type=EventTypes.APPLICATION_EVENT.value,
-                event_name=ApplicationEventNames.WORKFLOW_END.value,
-                data={},
-            )
-            await _publish_event_via_binding(event)
-
     async def test_publishes_with_auth_headers(
         self, _reset_event_token_service
     ) -> None:

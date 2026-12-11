@@ -281,6 +281,14 @@ On every push to `main` (non-release), the same workflow fires with `publish=fal
 - **SDR deploy-on-merge apps** (`self_deployed_runtime: true`): builds and pushes `:{branch}-{sha7}` + `:{branch}`, scans the image (blocking), copies it to Docker Hub, and dispatches the deploy. No version ladder, no marketplace publish.
 - **Every other app**: only the `Build decision` job runs (it reads `atlan.yaml`); certify, leak-scan, build and scan all skip. No image is built — the release builds the one that ships.
 
+**Reference repo exception (FND-6094).** `atlanhq/atlan-app-template` is a
+reference repo, not a deployable app. Its releases tag, build, certify and scan
+like any app's, but the `publish` and `app-deployment-dispatcher` jobs skip, and
+`tests-reusable.yaml` never runs live-tenant e2e for it. The shared workflows
+match it by GitHub repository ID, so a renamed, forked or generated repo is not
+exempt, and no input, variable or file lets another app opt in.
+`.github/scripts/tests/test_reference_repo_exemption.py` pins the sites.
+
 A caller that passes `publish: true` on push (the legacy `github.event.inputs.publish != 'false'` wiring) is unaffected and builds on every push as before.
 
 **Caller wiring** (`.github/workflows/build-and-publish.yaml`):

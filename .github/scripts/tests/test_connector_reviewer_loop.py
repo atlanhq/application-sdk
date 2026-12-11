@@ -32,6 +32,7 @@ from _connector_reviewer_support import (
     state_of,
     tool_call,
 )
+from connector_reviewer import __main__ as main_mod
 from connector_reviewer import agent as agent_mod
 from connector_reviewer import prompts as prompts_mod
 from connector_reviewer import report as report_mod
@@ -750,7 +751,7 @@ def test_a_code_bundle_whose_final_turn_comes_back_empty_gets_one_retry(repo: Pa
     """App-code bundles ended on a forced final turn whose whole output budget
     went to reasoning: no tool call, 0 findings, and the review read as clean.
     Such a bundle now gets one more final turn, with a message that asks for
-    the answer and `final_retry_max_tokens`, and what it reports is kept."""
+    the answer and `final_max_tokens`, and what it reports is kept."""
     ws, bundle = _ws(repo)
     script = Script(
         response([tool_call("find_symbol", {"name": "fetch"})]),
@@ -771,7 +772,7 @@ def test_a_code_bundle_whose_final_turn_comes_back_empty_gets_one_retry(repo: Pa
         transport=script,
     )
     lim = _one_turn_limits()
-    lim.final_retry_max_tokens = 30_000  # a raised budget is what the retry sends
+    lim.final_max_tokens = 30_000  # a raised budget is what the retry sends
     res = agent_mod.review_bundle(
         client, ws, bundle, PrincipleSet(), {}, [], lim, retry_empty=True
     )
@@ -784,16 +785,69 @@ def test_a_code_bundle_whose_final_turn_comes_back_empty_gets_one_retry(repo: Pa
     assert retry["messages"][-1]["content"] == prompts_mod.RETRY_FINAL
 
 
-def test_the_retry_never_sends_less_than_a_review_turn_and_ships_a_proven_budget():
-    """A 400 opens the client's run-wide breaker, so a retry budget the
-    gateway rejects would fail every test bundle after it: the shipped value
-    is the one the review turns already send, and the retry never sends less
-    than a review turn."""
+# The largest max_output_tokens the gateway route was shown to accept, with the
+# reviewer's model, api, effort and tools (FND-6218, probed 2026-12-10).
+PROVEN_MAX_OUTPUT_TOKENS = 128_000
+
+
+def test_the_final_turn_ships_room_to_reason_and_a_proven_budget():
+    """FND-6218: at 24,000 a forced final turn at max effort spent it all on
+    reasoning and called no tool. The shipped final budget has room beyond a
+    review turn's, and stays within what the gateway route was shown to
+    accept: a 400 opens the client's run-wide breaker, and every bundle after
+    it would fail."""
     cfg = load_config(Path(__file__).resolve().parents[2] / "connector-reviewer")
-    assert cfg.limits.final_retry_max_tokens == cfg.limits.review_max_tokens
-    assert agent_mod.AgentLimits().final_retry_max_tokens >= (
-        agent_mod.AgentLimits().review_max_tokens
+    assert cfg.reasoning_effort == "max"
+    assert cfg.limits.final_max_tokens > cfg.limits.review_max_tokens
+    assert cfg.limits.final_max_tokens <= PROVEN_MAX_OUTPUT_TOKENS
+    default = agent_mod.AgentLimits()
+    assert default.review_max_tokens < default.final_max_tokens
+    assert default.final_max_tokens <= PROVEN_MAX_OUTPUT_TOKENS
+
+
+def test_the_forced_final_turn_and_its_retry_send_the_final_budget(repo: Path):
+    """Only the forced final turn and its retry get the larger budget; every
+    other turn keeps `review_max_tokens`. A budget set below a review turn's
+    never shrinks the final turn."""
+    ws, bundle = _ws(repo)
+    script = Script(
+        response([tool_call("find_symbol", {"name": "fetch"})]),
+        response(content="still reasoning"),  # the forced final turn: no tool call
+        response(
+            [
+                tool_call("code_comment", {"comments": [COMMENT]}),
+                tool_call("task_done", {"state": "DONE"}, 1),
+            ]
+        ),
+        response([tool_call("approve_all_comments", {})]),
     )
+    client = Client(
+        identity=IDENTITY,
+        model="m",
+        price=PRICE,
+        ledger=Ledger(cap_usd=1),
+        transport=script,
+    )
+    lim = _one_turn_limits()
+    res = agent_mod.review_bundle(
+        client, ws, bundle, PrincipleSet(), {}, [], lim, retry_empty=True
+    )
+    assert res.retried and res.stop == "done"
+    review, final, retry = script.requests[:3]
+    assert review["max_tokens"] == lim.review_max_tokens
+    assert final["tool_choice"] == "required"
+    assert final["max_tokens"] == retry["max_tokens"] == lim.final_max_tokens
+    low = agent_mod.AgentLimits(final_max_tokens=1_000)
+    assert agent_mod._final_tokens(low) == low.review_max_tokens
+
+
+def test_the_client_read_timeout_outlasts_a_full_final_turn():
+    """A live 24,000-token final turn took 116 s; a full final budget at that
+    rate must not run past the read timeout the reviewer's client is built
+    with, or a turn still reasoning becomes a transport error."""
+    cfg = load_config(Path(__file__).resolve().parents[2] / "connector-reviewer")
+    seconds = cfg.limits.final_max_tokens * 116 / 24_000
+    assert main_mod.CLIENT_READ_TIMEOUT_S >= seconds * 1.5
 
 
 def test_an_empty_retry_or_a_test_bundle_ends_unanswered(repo: Path):

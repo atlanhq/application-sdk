@@ -6,8 +6,14 @@ This scanner operates on ``.pkl`` *source* (the contract files authored by app
 developers), **not** on the ``pkl eval`` generated artifacts (``atlan.yaml``,
 ``app/generated/**``).  The distinction from P016/P025 is deliberate: the
 App.pkl-vs-legacy difference lives entirely in the ``amends`` / ``extends`` /
-``import`` lines and NativeApp-only property names, all of which ``pkl eval``
-erases.
+``import`` lines, which ``pkl eval`` erases.
+
+Toolkit 1.0.0 removed the five legacy modules (FND-5564), so on 1.0.0 or later
+every shape below also fails ``pkl eval`` with a cannot-find-module error; the
+messages say so.  The NativeApp-only properties (``flatManifestArgs``,
+``manifestMetadataArgs``, ``workflowTypeOverride``) are no longer matched
+(FND-5567): on ``App.pkl`` they fail ``pkl eval`` on their own, and on a legacy
+base K001 already fires.
 
 No ``pkl`` CLI is invoked here — just stdlib ``re``.  The scanner is therefore
 safe to run in any environment, including CI runners that have no ``pkl``
@@ -77,12 +83,7 @@ _K001_RE = re.compile(
     rf'\b(?:amends|extends)\s+"(?:[^"]*/)?(?P<module>{_LEGACY_ALT})\.pkl"',
 )
 
-# K002 — NativeApp-only property names and legacy imports.
-# Split into two sub-patterns for precise column anchoring in the message.
-_K002_PROP_RE = re.compile(
-    r"\b(flatManifestArgs|manifestMetadataArgs|workflowTypeOverride)\b"
-)
-# Same anchoring as K001.  ``import*`` (glob import) is not a legacy shape.
+# K002 — an import of a legacy module.  Same anchoring as K001.  ``import*`` (glob import) is not a legacy shape.
 #
 # Connectors.pkl is deliberately NOT here: unlike Config/Credential/Renderers
 # (Argo-era, dropped by App.pkl), the Connectors registry is still imported
@@ -94,14 +95,14 @@ _K002_IMPORT_RE = re.compile(
     r"(?:\s+as\s+(?P<alias>[A-Za-z_]\w*))?"
 )
 
-# K002b exemption — a contract that *amends* Credential.pkl is a credential-config
+# K002 exemption — a contract that *amends* Credential.pkl is a credential-config
 # sub-contract, and legitimately imports Config.pkl for its widget types.
 # Credential.pkl uses ``Config.*`` internally and, unlike App.pkl, does NOT
 # re-export those widgets as unqualified typealiases, so the import is required
 # for ``pkl eval`` on that base.  The amends line itself is a K001 finding; the
 # Config.pkl import is not reported a second time.  The exemption is scoped to
 # ``Config.pkl`` only: a ``Renderers.pkl`` / ``Credential.pkl`` import on such a
-# contract is genuinely legacy and still fires K002b.
+# contract is genuinely legacy and still fires K002.
 _K002_CREDENTIAL_BASE_RE = re.compile(r'\bamends\s+"(?:[^"]*/)?Credential\.pkl"')
 
 # ---------------------------------------------------------------------------
@@ -300,7 +301,9 @@ def scan_text(text: str, rel: str) -> list[Finding]:
                     rel,
                     lineno,
                     m.start() + 1,
-                    f"Contract is based on the legacy module {module!r} — "
+                    f"Contract is based on {module!r}, which no longer exists "
+                    "in toolkit >=1.0.0, so pkl eval fails on it with a "
+                    "cannot-find-module error — "
                     + _k001_hint(m.group("module"))
                     + "  Follow the K001 entry in the conformance package's "
                     "programs/areas/contract-toolkit.prose.md.",
@@ -319,8 +322,9 @@ def scan_text(text: str, rel: str) -> list[Finding]:
                         rel,
                         lineno,
                         am.start() + 1,
-                        f"Object amends the legacy module {module!r} through "
-                        f"its import alias ({alias}) — move this "
+                        f"Object amends {module!r} through its import alias "
+                        f"({alias}); the module no longer exists in toolkit "
+                        ">=1.0.0, so pkl eval fails on it — move this "
                         "contract into App.pkl's typed entrypoints block "
                         '(amends "@app-contract-toolkit/App.pkl").  Follow the '
                         "K001 entry in the conformance package's "
@@ -329,22 +333,7 @@ def scan_text(text: str, rel: str) -> list[Finding]:
                     )
                 )
 
-        # ── K002a: NativeApp-only property names ──────────────────────────
-        for pm in _K002_PROP_RE.finditer(line):
-            prop = pm.group(1)
-            findings.append(
-                _finding(
-                    "K002",
-                    rel,
-                    lineno,
-                    pm.start() + 1,
-                    f"NativeApp-only property {prop!r} is not present in App.pkl.  "
-                    + _k002_prop_hint(prop),
-                    directives,
-                )
-            )
-
-        # ── K002b: legacy import statements ──────────────────────────────
+        # ── K002: legacy import statements ───────────────────────────────
         # Skipped only for the ``Config.pkl`` import on a credential-config
         # sub-contract (see _K002_CREDENTIAL_BASE_RE).
         im = _K002_IMPORT_RE.search(line)
@@ -356,7 +345,9 @@ def scan_text(text: str, rel: str) -> list[Finding]:
                     rel,
                     lineno,
                     im.start() + 1,
-                    f"Legacy import {import_str!r} is not needed in App.pkl.  "
+                    f"Legacy import {import_str!r} names a module that no longer "
+                    "exists in toolkit >=1.0.0, so pkl eval fails on it with a "
+                    "cannot-find-module error.  "
                     + _k002_import_hint(im.group("module")),
                     directives,
                 )
@@ -373,23 +364,7 @@ def _k001_hint(module: str) -> str:
             "additionalCredentialConfigs; fold this credential into the app's "
             "contract/app.pkl."
         )
-    return 'migrate to App.pkl (amends "@app-contract-toolkit/App.pkl").'
-
-
-def _k002_prop_hint(prop: str) -> str:
-    """Return a one-sentence migration hint for a NativeApp-only property name."""
-    if prop in ("flatManifestArgs", "manifestMetadataArgs"):
-        return (
-            "App.pkl always emits flat top-level manifest args — remove both "
-            "flatManifestArgs and manifestMetadataArgs."
-        )
-    if prop == "workflowTypeOverride":
-        return (
-            "App.pkl takes a verbatim workflowType string — compute the final "
-            "kebab-cased value and set it as workflowType, then remove "
-            "workflowTypeOverride."
-        )
-    return "Remove this NativeApp.pkl-only property."
+    return 'move the contract to App.pkl (amends "@app-contract-toolkit/App.pkl").'
 
 
 def _k002_import_hint(module: str) -> str:

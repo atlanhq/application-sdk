@@ -87,11 +87,13 @@ def _primary_details(err: BaseException):
 
 
 def _patched_resolution(*, raises: BaseException | None = None, sleep: float = 0.0):
-    async def _resolve(_input):
+    from application_sdk.preflight.runner import ResolvedCredentials
+
+    async def _resolve(_source):
         if sleep:
             await asyncio.sleep(sleep)
         if raises is not None:
             raise raises
-        return [], {}
+        return ResolvedCredentials()
 
-    return mock.patch(f"{_GATE}._resolve_gate_credentials", _resolve)
+    return mock.patch(f"{_GATE}.GateCredentialSource.resolve", _resolve)

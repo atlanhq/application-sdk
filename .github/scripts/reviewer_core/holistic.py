@@ -32,6 +32,7 @@ from . import context
 from .bundle import Layout
 from .diff import FileDiff
 from .identity import Identity
+from .inert import APPROACH, file_block, inert
 from .llm import BudgetExhausted, Client, LLMError, assistant_turn, estimate_tokens
 from .select import DEFAULT_EXCLUDE, model_visible
 from .tooling import Lookups, Workspace, parse_args
@@ -170,10 +171,22 @@ def build_input(
     max_input_tokens: int,
     layout: Layout,
 ) -> str:
-    title = (pr_meta.get("title") or "")[:200]
-    body = (pr_meta.get("body") or "")[:4000]
-    listing = "\n".join(
-        f"- {f.status:<8} {f.path} (+{f.additions}/-{f.deletions})" for f in files[:80]
+    """The approach check's request. Everything taken from the PR (its title
+    and description, paths, signatures, call-site lines, the diff) goes
+    through `inert` with the `APPROACH` tag set, so a line holding
+    `</description>` or `</file>` cannot close the block it sits in or forge
+    one; the check's answer is handed to every line reviewer."""
+
+    def safe(text: str) -> str:
+        return inert(text, APPROACH)
+
+    title = safe((pr_meta.get("title") or "")[:200])
+    body = safe((pr_meta.get("body") or "")[:4000])
+    listing = safe(
+        "\n".join(
+            f"- {f.status:<8} {f.path} (+{f.additions}/-{f.deletions})"
+            for f in files[:80]
+        )
     )
     syms: list[str] = []
     for f in files:
@@ -187,7 +200,7 @@ def build_input(
     head = (
         f"<intent>\n<title>{title}</title>\n<description>{body}</description>\n</intent>\n\n"
         f"<files>\n{listing}\n</files>\n\n<changed_symbols>\n"
-        + "\n".join(syms[:60])
+        + safe("\n".join(syms[:60]))
         + "\n</changed_symbols>\n\n"
     )
     api: list[str] = []
@@ -200,21 +213,21 @@ def build_input(
     if api:
         head += (
             "<public_api>\n"
-            + "\n".join(f"- {a}" for a in api[:10])
+            + safe("\n".join(f"- {a}" for a in api[:10]))
             + "\n</public_api>\n\n"
         )
     mechanical: list[str] = pr_meta.get("mechanical") or []
     if mechanical:
         head += (
             "<mechanical_changes>\nProven behaviour-neutral in code (not line-reviewed):\n"
-            + "\n".join(f"- {m}" for m in mechanical)
+            + safe("\n".join(f"- {m}" for m in mechanical))
             + "\n</mechanical_changes>\n\n"
         )
     # Diff excerpt: largest changes first, each file capped, until the budget is spent.
     budget = max_input_tokens - estimate_tokens(head)
     parts: list[str] = []
     for f in sorted(files, key=lambda x: -(x.additions + x.deletions)):
-        chunk = f'<file path="{f.path}">\n{f.render(max_lines=80)}\n</file>'
+        chunk = file_block(f.path, f.render(max_lines=80), APPROACH)
         t = estimate_tokens(chunk)
         if t > budget:
             break

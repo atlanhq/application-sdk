@@ -136,15 +136,14 @@ amends "@app-contract-toolkit/App.pkl"
 ```
 
 Everything else comes from the toolkit: set only what differs from the
-documented defaults. Do not import `Config.pkl`, `Credential.pkl` or
-`NativeApp.pkl` — they are legacy modules, removed in toolkit 1.0.0, and a
-contract that uses one fails `pkl eval` on 1.0.0 or later. Conformance does not
-catch every case: K001 flags only an `amends` of `NativeApp.pkl` or
-`NativeAppBundle.pkl`, and K002 flags `Config.pkl` / `Credential.pkl` /
-`Renderers.pkl` imports but exempts the `Config.pkl` import in a contract that
-amends `Credential.pkl`. Such a credential sub-contract passes K001 and K002
-yet still breaks on 1.0.0 — fold it into `additionalCredentialConfigs` (on
-each entrypoint's `contract` in a multi-entrypoint bundle). Widgets (`TextInput`, `SqlTree`, `CredentialInput`, `SageV2`, …)
+documented defaults. `App.pkl` is the only base: toolkit 1.0.0 removed
+`NativeApp.pkl`, `NativeAppBundle.pkl`, `Config.pkl`, `Credential.pkl`,
+`Renderers.pkl` and the `emitEntrypoints` property, and a contract that uses one
+fails `pkl eval`. An app still on one is moving off a removed module; see
+[Removed in 1.0.0](https://github.com/atlanhq/application-sdk/blob/main/contract-toolkit/README.md#removed-in-100).
+A second credential config goes in `additionalCredentialConfigs` (on each
+entrypoint's `contract` in a multi-entrypoint bundle), not in a separate
+`Credential.pkl` contract. Widgets (`TextInput`, `SqlTree`, `CredentialInput`, `SageV2`, …)
 are re-exported from `App.pkl` and used unqualified.
 
 For a connector with credentials and a schema filter, start from the

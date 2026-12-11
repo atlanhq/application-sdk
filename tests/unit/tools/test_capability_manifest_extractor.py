@@ -719,17 +719,55 @@ def test_a_private_name_in_all_is_not_offered_as_an_import(tmp_path: Path) -> No
 
 
 def test_load_deprecations_keeps_module_level_names_only(tmp_path: Path) -> None:
+    """Records shaped as deprecated_symbols.json writes them: a method or
+    property is stored by its bare name, so only ``kind`` tells it apart from a
+    module-level function (FND-6170)."""
     path = tmp_path / "deprecated_symbols.json"
+
+    def record(kind: str, symbol: str) -> dict[str, str]:
+        return {
+            "kind": kind,
+            "module": "application_sdk.a",
+            "symbol": symbol,
+            "message": f"{symbol} is deprecated.",
+        }
+
     path.write_text(
-        '{"symbols": ['
-        '{"module": "application_sdk.a", "symbol": "Old", "message": "Old is deprecated."},'
-        '{"module": "application_sdk.a", "symbol": "Cls.method", "message": "m."}'
-        "]}",
+        json.dumps(
+            {
+                "symbols": [
+                    record("class", "OldClass"),
+                    record("function", "old_function"),
+                    record("constant", "OLD_CONSTANT"),
+                    record("method", "get_all_versions"),
+                    record("property", "error_code"),
+                    record("enum_member", "Status.PARTIAL"),
+                    record("some_future_kind", "unknown"),
+                ]
+            }
+        ),
         encoding="utf-8",
     )
     assert extractor.load_deprecations(path) == {
-        "application_sdk.a:Old": "Old is deprecated."
+        "application_sdk.a:OldClass": "OldClass is deprecated.",
+        "application_sdk.a:old_function": "old_function is deprecated.",
+        "application_sdk.a:OLD_CONSTANT": "OLD_CONSTANT is deprecated.",
     }
+
+
+def test_load_deprecations_reads_no_method_or_property_from_the_committed_table() -> (
+    None
+):
+    """The committed table does hold methods and properties under bare names;
+    none of them becomes a module-level deprecation."""
+    data = json.loads(extractor.DEPRECATED_SYMBOLS_PATH.read_text(encoding="utf-8"))
+    on_a_class = {
+        f"{e['module']}:{e['symbol']}"
+        for e in data["symbols"]
+        if e["kind"] in {"method", "property"}
+    }
+    assert "application_sdk.app.registry:get_all_versions" in on_a_class
+    assert not on_a_class & extractor.load_deprecations().keys()
 
 
 def test_load_deprecations_reads_the_committed_table() -> None:

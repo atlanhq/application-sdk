@@ -93,7 +93,7 @@
       "minimumReleaseAge": null
     },
     {
-      "description": "app-contract-toolkit (Pkl): minor+patch, grouped into the atlan framework dependencies PR (see the SDK lane rule); auto-merge on green. Matched by the regex customManager below, and scoped to its depName so no other regex-managed dependency (a repo-local customManager, or application-sdk's own pkl pin) joins the group. postUpgradeTasks re-resolves contract/PklProject.deps.json and regenerates in-branch via the shared renovate-pkl-sync driver, with the one SDK regeneration the freshness gate also runs and certify's contract-drift check moves onto in FND-4244 (FND-4736), so the bump lands as a self-contained PR with no follow-up glue workflow. fileFilters is a fixed list, not **/*, so unrelated churn such as uv.lock stays out; it must equal renovate_file_filters() in renovate_pkl_sync.py (pinned by its test), and the driver warns when regeneration changes a path outside it. Runs ONLY under self-hosted Renovate: postUpgradeTasks commands are gated by the allowedCommands admin allowlist (set in application-sdk's central renovate workflow), so this block is an inert no-op under the Mend-hosted app. The driver is installed as a bare PATH command by that workflow (Renovate does NOT shell-expand the command, so it must not contain ${VARS}); --no-commit leaves the fileFilters commit to Renovate.",
+      "description": "app-contract-toolkit (Pkl): minor+patch, grouped into the atlan framework dependencies PR (see the SDK lane rule); auto-merge on green. Majors match here too (FND-5568), but the only one that survives is a 0.x repo's 0 → 1 step: the next rule disables every major once a repo is on 1.x, and the one after moves that 0 → 1 PR out of the framework group. Matched by the regex customManager below, and scoped to its depName so no other regex-managed dependency (a repo-local customManager, or application-sdk's own pkl pin) joins the group. postUpgradeTasks re-resolves contract/PklProject.deps.json and regenerates in-branch via the shared renovate-pkl-sync driver, with the one SDK regeneration the freshness gate also runs and certify's contract-drift check moves onto in FND-4244 (FND-4736), so the bump lands as a self-contained PR with no follow-up glue workflow. fileFilters is a fixed list, not **/*, so unrelated churn such as uv.lock stays out; it must equal renovate_file_filters() in renovate_pkl_sync.py (pinned by its test), and the driver warns when regeneration changes a path outside it. Runs ONLY under self-hosted Renovate: postUpgradeTasks commands are gated by the allowedCommands admin allowlist (set in application-sdk's central renovate workflow), so this block is an inert no-op under the Mend-hosted app. The driver is installed as a bare PATH command by that workflow (Renovate does NOT shell-expand the command, so it must not contain ${VARS}); --no-commit leaves the fileFilters commit to Renovate.",
       "matchManagers": [
         "custom.regex"
       ],
@@ -101,6 +101,7 @@
         "app-contract-toolkit"
       ],
       "matchUpdateTypes": [
+        "major",
         "minor",
         "patch"
       ],
@@ -127,7 +128,7 @@
       }
     },
     {
-      "description": "app-contract-toolkit: disable major bumps — like the SDK's, these are opt-in manual migrations. Scoped to its depName (FND-4903): matching on custom.regex alone disabled majors for every regex-managed dependency, including a repo-local customManager and application-sdk's own pkl pin, and Renovate raised nothing for them because dependencyDashboard is false fleet-wide.",
+      "description": "app-contract-toolkit: disable major bumps from 1.x onward — like the SDK's, a 2.0+ major is an opt-in manual migration. It comes after the toolkit lane rule above, which also matches majors (FND-5568), so a later rule wins for every option both set; the lane rule never sets enabled, so enabled:false holds here either way. matchCurrentVersion >=1.0.0 leaves out the one 0.x → 1.x step, so a repo still on 0.x gets that major, and once it is on 1.x this rule blocks every later major again: the carve-out closes itself with no follow-up revert. Scoped to its depName (FND-4903): matching on custom.regex alone disabled majors for every regex-managed dependency, including a repo-local customManager and application-sdk's own pkl pin, and Renovate raised nothing for them because dependencyDashboard is false fleet-wide.",
       "matchManagers": [
         "custom.regex"
       ],
@@ -137,7 +138,22 @@
       "matchUpdateTypes": [
         "major"
       ],
+      "matchCurrentVersion": ">=1.0.0",
       "enabled": false
+    },
+    {
+      "description": "app-contract-toolkit 0 → 1 major on its own PR (FND-5568): a repo on 0.x gets the 1.x major under groupName 'app-contract-toolkit 1.0' rather than in the atlan framework dependencies PR, which also carries the SDK and conformance bumps, so a red toolkit regeneration cannot hold them and a red SDK half cannot hold the toolkit move. Everything else (auto-merge on green, priority, concurrency exemption, rebaseWhen, the renovate-pkl-sync --regenerate postUpgradeTasks) comes from the toolkit lane rule above. Scoped to majors so a 0.x repo's minor and patch bumps stay in the framework group, and to matchCurrentVersion <1.0.0 so it drops out once the repo is on 1.x. Pre-release tags such as contract-toolkit-v1.0.0-rc.N are never offered: the preset keeps Renovate's ignoreUnstable default (true), and under semver versioning a prerelease is unstable.",
+      "matchManagers": [
+        "custom.regex"
+      ],
+      "matchDepNames": [
+        "app-contract-toolkit"
+      ],
+      "matchUpdateTypes": [
+        "major"
+      ],
+      "matchCurrentVersion": "<1.0.0",
+      "groupName": "app-contract-toolkit 1.0"
     },
     {
       "description": "Conformance package: give in-range bumps a uv.lock-only PR, grouped into the atlan framework dependencies PR (see the SDK lane rule), instead of riding the batched lockFileMaintenance refresh. Apps declare atlan-application-sdk-conformance as an in-range dev dep, so without update-lockfile a new release only reaches an app inside the full lock refresh — which soft-mode apps hold for human review. Renovate auto-merges a group only when every member does, so the soft-mode template splits this package back out under groupName 'conformance package' to carve out auto-merge for it while everything else keeps requiring approval. The lock refresh never picks up the same bump: it holds this package at the base branch's version (FND-3481), so this lane is the only one that moves it. Auto-merged on green for EVERY update type, majors included (FND-378) — deliberately unlike the SDK and contract-toolkit lanes, which disable majors as opt-in migrations. Those two ship runtime code; this one ships a checker, whose worst case is a red check on the very PR that introduced it, so the conformance suite is its own gate and a major it cannot pass simply never merges. Treating majors as opt-in instead would be a silent hold, not a reviewed one: dependencyDashboard is false fleet-wide, so a disabled lane raises nothing and announces nothing, and the fleet would drift on the one package whose job is to propagate fleet policy. minimumReleaseAge is explicitly null: first-party releases are never subject to the cooldown. CONTRACT LEDGER (FND-607): postUpgradeTasks regenerates contract_schema.lock.json at the version this PR locks. That file is a generated artifact whose content depends on the generating version — the SDK contract-base field registry the generator reads grows as the SDK gains fields on Input/Output/PublishInputMixin — while CI runs the B006 checker from an unpinned `uvx` install, i.e. always the latest release. So a release that adds a base field makes B006 fire on every repo whose lock still trails it, this PR included, and the lane whose whole job is to adopt that release is then the one thing that cannot go green. Regenerating in-branch is what makes the lane self-healing rather than self-blocking; the driver is a no-op in a repo with no committed ledger, and the append-only invariant means it can only add entries, never launder a removal past B005.",
@@ -274,6 +290,21 @@
       ],
       "matchManagers": [
         "github-actions"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Never pin application-sdk's reusable workflows and actions (FND-6118). Fleet repos call them at @main by design, as the bootstrap canonical and conformance rule C002 expect, so an SDK fix reaches every repo on its next run. The Mend org-inherited config (atlanhq/renovate-config) turns on pinDigests org-wide, and its connector-app opt-out glob atlanhq/atlan-*-app misses repos such as atlan-app-template. Renovate PR atlan-app-template#51 pinned all 12 of its workflows to acfd7ff, which froze it on a 9-day-old SDK and failed its release gate. The inherited config is merged before the repo config, so this later rule wins for every repo that extends this preset.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "atlanhq/application-sdk"
+      ],
+      "matchUpdateTypes": [
+        "pin",
+        "pinDigest",
+        "digest"
       ],
       "enabled": false
     },

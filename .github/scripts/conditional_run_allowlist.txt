@@ -7,7 +7,6 @@
 #
 # Format: <file>::jobs.<job_id>.<step id|name> (workflows)
 #         <file>::runs.<step id|name>          (composite actions)
-.github/actions/build-app-image/action.yaml::runs.Pin application-sdk to dispatched ref (pre-build)
 .github/actions/build-app-image/action.yaml::runs.build
 .github/actions/connector-integration-tests/action.yaml::runs.Cleanup
 .github/actions/connector-integration-tests/action.yaml::runs.Install daprd runtime (no Dapr CLI)

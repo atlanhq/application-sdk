@@ -103,12 +103,10 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/tree-filters/`](examples/tree-filters/) — extraction app whose include/exclude filters are tree pickers with `treeSelection = true`; `AppInputContract` extends `TreeSelectionExtractionInput`.
 - [`examples/full/`](examples/full/) — every overridable feature: JDBC URL auth, all pipeline steps, diverse widgets, UIRules, extraNodes.
 - [`examples/bundle/`](examples/bundle/) — multi-entrypoint app (crawler + miner); shared credential configmap; per-entrypoint artifact subfolders; a `workflowConfigAliases` copy of the crawler's form and `FieldSpec.addonBefore` on the shared host field.
-- [`examples/credential-extra-group/`](examples/credential-extra-group/) — the shared `extra` group's knobs (`credentialSharedExtraLabel` / `Header` / `NestedValue` / `Rules`, a conditional-required `extra.anyOf`) and `credentialIdentityProperties = false` on the primary credential config.
 - [`examples/credential-configs/`](examples/credential-configs/) — `additionalCredentialConfigs`: an entrypoint that emits more than one credential configmap (primary + wrapped delivery + bare object-store), and one whose only credential is the shared bare config. The bundle hoists and dedupes them. See [CredentialConfig](docs/reference.md#credentialconfig--additional-credential-configmaps).
-- [`examples/extra-files/`](examples/extra-files/) — `extraFiles` and `Entrypoint.extraFiles`: hand-maintained files written verbatim under `app/generated/` (a hand-written credential form, a contract-less tile's forms and manifest via a glob read), declared in the contract instead of copied by `contract/post-generate.sh`. See [Verbatim Files](docs/reference.md#verbatim-files-extrafiles).
-- [`examples/extra-top-level/`](examples/extra-top-level/) — `credentialExtraTopLevel`, `CredentialConfig.extraTopLevel` and `workflowConfigExtraTopLevel`: top-level configmap keys the platform reads but the toolkit does not model (a Jinja2 JDBC template read from a file, a parsed JSON preflight template, parallelism keys), declared in the contract instead of added by `contract/post-generate.sh`. See [Extra top-level keys](docs/reference.md#extra-top-level-keys-on-credential-and-workflow-configs).
 - [`examples/card-split/`](examples/card-split/) — two entrypoints where only one is a visible tile: `extract` pins its ID with `packageId`, `extract-lineage` sets `marketplaceCard = false` and stays routable.
 - [`examples/behind-the-scenes/`](examples/behind-the-scenes/) — single-entrypoint app with `marketplaceCard = false`: routable, no visible tile, and it keeps its default `package_id`. Also sets root `e2eOverrides` (`connectionType` / `connectionCategory`) for an app with no `connector`.
+- [`examples/dag-required-nodes/`](examples/dag-required-nodes/) — bundle entrypoints with no `extract` or `publish` step: a single-node DAG whose node is required, a multi-node DAG naming its required node in `e2eOverrides.requiredDagNodes`, and one declaring nothing (`()` plus a comment).
 - [`examples/system-app/`](examples/system-app/) — `type = "system"`: an in-tenant app started by other apps' DAG nodes. No `entrypoints` block, no card, no credential config, no manifest. Typed `inputs` (string, number, enum, bounded list/map, nested object) render `_input.py` without a `uiConfig`. They also render `contract/generated/input.pkl`, the typed DAG node for callers. Its planned toolkit home, `src/system/<name>.pkl`, does not exist yet, so callers cannot import it through the toolkit today.
 - [`examples/snake-input-packages/`](examples/snake-input-packages/) — `emitSnakeCaseInputPackages`: a hyphenated bundle entrypoint's `_input.py` also renders under an importable `app/generated/<entrypoint_snake>/` package.
 - [`examples/system-bundle/`](examples/system-bundle/) — `type = "system"` with two entrypoints, each a UI-less system sub-contract with its own `inputs`. Each renders `app/generated/<entrypoint_snake>/` (importable), `contract/generated/<entrypoint>/input.pkl`, and an `_e2e_base.py` extending `SystemAppE2ETest`.
@@ -120,7 +118,6 @@ The `examples/` directory contains executable contracts that teach stable toolki
 - [`examples/publish-controls/`](examples/publish-controls/) — publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - [`examples/fanin/`](examples/fanin/) — multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - [`examples/ae-activities/`](examples/ae-activities/) — Automation Engine activity nodes in `extraNodes`: `FetchEntitiesNode` → `MergeNode` branches fanning in to an app workflow, plus a generic `ActivityNode`.
-- [`examples/legacy-form-keys/`](examples/legacy-form-keys/) — legacy configmap parity without a post-generate hook: `FieldSpec.byocDisabledAtRoot`, a hidden single-mode `extraction-method` radio via `hiddenExtractionMethod`, and `anyOf: []` via `UIConfig.emitEmptyAnyOf`.
 - [`examples/agent-e2e/`](examples/agent-e2e/) — agent/SDR e2e codegen: `_e2e_credential.py` emits both `<Name>CredentialBody` (direct) and `<Name>AgentCredentialBody` (lightweight), plus an `extraction-method` ConditionalInput whose `overrideEnum` widens the substitutions `Literal` to `["direct", "agent"]`.
 - [`examples/scheduled/`](examples/scheduled/) — cron background job via `schedules`; renders `triggers.schedules` into `manifest.json` (multiple schedules, non-UTC timezone, a `PAUSED` one). See [Schedules](docs/reference.md#schedules-background-jobs).
 - [`examples/streaming/`](examples/streaming/) — streaming dispatch via `streaming.enabled`: AE starts one short run per Kafka micro-batch and hands it the batch (the generated input model reads it from `batch_key`), instead of a per-batch run that reads the Iceberg events table. Two streaming triggers and `streamingWorkflowType` on the entrypoint. Its own app because a streaming entrypoint cannot also carry schedules or batch triggers — one extract node cannot serve both shells. See [Streaming Dispatch](docs/reference.md#streaming-dispatch-on-event-triggers).
@@ -145,17 +142,11 @@ UI form schema fetched by the frontend during "Setup Workflow". Contains `proper
 keeps resolving. See
 [`docs/reference.md`](docs/reference.md#other-apppkl-properties).
 
-Top-level keys: `id`, `name`, `logo`, `config`, then any `workflowConfigExtraTopLevel` keys in declaration order (for example legacy parallelism keys). See [Extra top-level keys](docs/reference.md#extra-top-level-keys-on-credential-and-workflow-configs).
-
-Legacy configmap parity, all off by default: `hiddenExtractionMethod` adds a hidden single-option `extraction-method` radio (workflow config only; the manifest and `_input.py` do not change), `UIConfig.emitEmptyAnyOf` renders `anyOf: []` when there are no rules, and `FieldSpec.byocDisabledAtRoot` renders a credential field's `BYOCdisabled` at the property root, after `ui`. See [docs/reference.md](docs/reference.md#legacy-workflow-and-credential-form-keys) and [`examples/legacy-form-keys/`](examples/legacy-form-keys/).
-
 ### Credential Config (`app/generated/atlan-connectors-{name}.json`)
 
 Auth form schema. Contains common fields (host, port), auth-type radio, and nested input panes per auth type. Auth panes are hidden by default and revealed via `anyOf` rules when the corresponding auth type is selected.
 
 Credentials are shared — a user creates credentials once and reuses them across crawler and miner workflows.
-
-Top-level keys: `icon`, `helpdeskLink`, `logo`, `connector`, `defaultConnectorType`, `config`, then any `credentialExtraTopLevel` keys (`CredentialConfig.extraTopLevel` on an additional config) in declaration order. Use them for keys the platform reads but the toolkit does not model, such as `jdbcCredentialTemplate` or `sageTemplate`, instead of a `contract/post-generate.sh` step. A key the toolkit renders is refused. See [Extra top-level keys](docs/reference.md#extra-top-level-keys-on-credential-and-workflow-configs).
 
 Credential `FieldSpec` values render to frontend widget schemas. For boolean
 credential checkboxes, use `fieldType = "checkbox"`; the generated JSON keeps
@@ -182,17 +173,6 @@ and every per-mode/per-auth condition, and the frontend's
 `AdvancedJDBCUrlGroup.vue` rewrites the separators before parsing the URL. The
 flag is opt-in, defaults to `false`, and is omitted (not emitted as `false`)
 when unset, so existing generated output is unchanged.
-
-The shared `extra` group (`credentialSharedExtraFields`) has its own knobs. Each default reproduces the group as it has always rendered, so contracts that don't set them generate unchanged output:
-
-- `credentialSharedExtraLabel` (default `""`) sets `extra.ui.label`.
-- `credentialSharedExtraHeader` (default `"Advanced"`) sets `extra.ui.header`; `null` omits it.
-- `credentialSharedExtraNestedValue` (default `null`, omitted) emits `extra.ui.nestedValue` after `hidden`.
-- `credentialSharedExtraRules` (default empty) is a listing of `UIRule`, rendered as `extra.anyOf` after `extra.properties` in the same `{"properties": {<field>: {"const": <value>}}, "required": [...]}` shape as `uiConfig.rules`. Use it when which `extra` fields are required depends on another `extra` field, such as a network-mode select that makes a private-link list required only in private mode.
-
-The knobs change only the `extra` group: the fields inside it, the top-level auth-type `anyOf`, `_input.py` and the e2e credential models are unchanged. Setting one when the group isn't rendered (no shared extra fields, or `credentialUrlGroup`) is refused, and so is a rule that names a field outside the group. `CredentialConfig` mirrors them as `sharedExtraLabel` / `sharedExtraHeader` / `sharedExtraNestedValue` / `sharedExtraRules`.
-
-`credentialIdentityProperties = false` leaves the hidden `name` / `connector` / `connectorType` properties out of the primary config, as `CredentialConfig.identityProperties` does for an additional one. Use it only to reproduce a legacy form that never had them: the frontend submits these properties in every credential body. With `false`, `credentialConnectorDefault` and a non-default `credentialNamePlaceholder` are refused. See [`examples/credential-extra-group/`](examples/credential-extra-group/).
 
 ### Manifest (`app/generated/manifest.json`)
 
@@ -258,10 +238,6 @@ apps declare it per entrypoint and each copy lands under
 `app/generated/{entrypoint}/`. See
 [`docs/reference.md`](docs/reference.md#artifact-schemas-data-hand-off-declarations).
 
-### Verbatim files (`extraFiles`)
-
-Files the app maintains by hand, written unchanged under `app/generated/` (or `app/generated/<entrypoint>/` for `Entrypoint.extraFiles`) from `read("path")` or a string. They replace `cp contract/<file> app/generated/` steps in `contract/post-generate.sh`. Add-only: a path that collides with a generated file, or that is not a plain relative path, is refused. See [Verbatim Files](docs/reference.md#verbatim-files-extrafiles) for the migration table.
-
 ## Modules
 
 ### `App.pkl` — Canonical Template
@@ -270,9 +246,8 @@ The single entry point for all new native app contracts. Amend this module and d
 
 - App metadata: `name`, `displayName`, `connector`, `icon`
 - Marketplace metadata: `shortDescription`, `longDescription`, `tags` (emitted top-level into `atlan.yaml`; Build & Publish syncs `tags` to the Global Marketplace App row after each publish, where marketplace search reads them as keywords; `atlan app register` sends all three when it creates the app); `docsUrl` (emitted top-level into `atlan.yaml`)
-- Credential config: `credentialCommonFields`, `credentialAuthOptions`, `credentialConnectorType`; extra or bare (wrapper-less) credential configmaps via `additionalCredentialConfigs`; unmodelled top-level keys via `credentialExtraTopLevel`
-- Workflow config: `uiConfig` (form steps and fields using `Widgets.*` types); unmodelled top-level keys via `workflowConfigExtraTopLevel`
-- Verbatim files: `extraFiles` (and `Entrypoint.extraFiles`) write hand-maintained files under `app/generated/` unchanged, replacing `cp` steps in `contract/post-generate.sh`; add-only, so a path that collides with a generated file or escapes the directory is refused
+- Credential config: `credentialCommonFields`, `credentialAuthOptions`, `credentialConnectorType`; extra or bare (wrapper-less) credential configmaps via `additionalCredentialConfigs`
+- Workflow config: `uiConfig` (form steps and fields using `Widgets.*` types)
 - Pipeline: typed `pipeline` block (extract → parseQueries → popularity → lineage → publish)
 - Deployment: `deploy` (typed `DeployConfig?` — app-level `dapr` / `overrides` plus a named `pools` map; pool keys must match `@task(pool="…")` strings) — see `Deployment.pkl`. `dapr.objectstore` defaults to `true` and must stay on: the SDK requires the deployment object store and fails at startup without it (conformance rule K029 flags `false`)
 
@@ -599,6 +574,23 @@ See [`examples/system-bundle/`](examples/system-bundle/).
 
 See [`examples/system-triggers/`](examples/system-triggers/).
 
+### Required DAG nodes
+
+`required_dag_nodes` (the nodes that must succeed for an e2e run to pass; the harness refuses an empty tuple) is derived as `extract` and/or `publish` when the pipeline has them. With neither, a single-node DAG requires its one node (`notifications = true` adds a node). With neither and several nodes, nothing can be derived: the base keeps `()` with a comment, and the suite fails at setup until you name the nodes, either in the suite or, preferably, in the contract:
+
+```pkl
+new Entrypoint {
+  name = "asset-export"
+  e2eOverrides {
+    // fetch → post_fetch → notify; notify may legitimately be Skipped.
+    requiredDagNodes { "post_fetch" }
+  }
+  contract = AssetExport
+}
+```
+
+Every name must be a node of that entrypoint's generated DAG (a key of its `manifest.json` `dag`), listed once, and the listing may not be empty; otherwise eval fails. It replaces the derived value, so it can also narrow or change a crawler's `("extract", "publish")`. Refused on a contract with no `uiConfig`, which generates no manifest. The harness reads it only when `expect_lineage` is False (with lineage it requires every node), and refuses `()` only from the SDK release that ships FND-6185. See [`examples/dag-required-nodes/`](examples/dag-required-nodes/).
+
 ## E2E Harness Overrides
 
 `app/generated/_e2e_base.py` derives the e2e harness identity from the contract. When an app enriches a connection of a source it does not declare as its `connector` (a query-history miner whose user picks any database connection), name that connection in `e2eOverrides` instead of pinning it in the test module:
@@ -610,7 +602,9 @@ e2eOverrides {
 }
 ```
 
-At a single-entrypoint root only `connectorShortName`, `connectionType` and `connectionCategory` apply; it changes only `_e2e_base.py`. The Argo names come from the root `argoPackageNames` and `argoTemplateName`. `connector_config_name` is emitted only for a `connectorShortName` alias on an app that generates a primary credential config; an alias on an app whose only credential configs are `additionalCredentialConfigs` is refused. Bundles declare `e2eOverrides` per `Entrypoint` (see above).
+At a single-entrypoint root only `connectorShortName`, `connectionType`, `connectionCategory` and `requiredDagNodes` apply; it changes only `_e2e_base.py`. The Argo names come from the root `argoPackageNames` and `argoTemplateName`. `connector_config_name` is emitted only for a `connectorShortName` alias on an app that generates a primary credential config; an alias on an app whose only credential configs are `additionalCredentialConfigs` is refused. Bundles declare `e2eOverrides` per `Entrypoint` (see above).
+
+A single-entrypoint base names no `required_dag_nodes` unless `e2eOverrides.requiredDagNodes` is set, so the harness default `("extract", "publish")` applies. Set it when the DAG lacks `extract` or `publish`; every name must be a node of the generated DAG. It is refused on a contract with no `uiConfig` (no manifest, so nothing to check it against).
 
 ## Widget Types
 

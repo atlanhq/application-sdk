@@ -367,40 +367,6 @@ emitGeneratedArtifacts: Boolean = true
 /// already importable, and with `emitGeneratedArtifacts = false`, which emits
 /// no entrypoint files.
 emitSnakeCaseInputPackages: Boolean = false
-/// Files written verbatim under `app/generated/`, keyed by path relative to it.
-/// Default: none.
-///
-/// For a file the toolkit cannot generate and the app maintains by hand: a
-/// hand-written credential or setup form, the `app/generated/__init__.py` of a
-/// bundle with no contract entrypoint (with one, the toolkit emits it).
-/// It replaces a `contract/post-generate.sh` step that runs
-/// `cp contract/<file> app/generated/`. The value is either a `Resource`, whose
-/// bytes are written unchanged (`read("atlan-connectors-x.json")`, resolved
-/// against the module that calls `read`), or a `String`, which is the file's
-/// content. A path string is content too: `["x.json"] = "contract/x.json"`
-/// writes the text `contract/x.json`. To copy a directory, iterate a glob read:
-/// `for (p, r in read*("tiles/a/*.json")) { [p.split("/").last] = r }`.
-///
-/// Output: one file per entry. On a single-entrypoint app and on a bundle root
-/// the path is under `app/generated/`. On an entrypoint's `contract` in a
-/// bundle it is relocated, like every file that contract generates, to
-/// `app/generated/<entrypoint>/` (and, like them, is not written when the bundle
-/// sets `emitGeneratedArtifacts = false`). For an entrypoint with no `contract`, use
-/// `Entrypoint.extraFiles`. Nothing the toolkit generates changes, and an empty
-/// mapping (the default) leaves the output byte-identical.
-///
-/// Add-only: it cannot delete or replace a file the toolkit generates. A path
-/// that collides with one is refused, as is a path that is absolute, empty, has
-/// an empty, `.` or `..` segment (or any segment starting with `.`), or uses a
-/// character outside `A-Z a-z 0-9 . _ -`; so is a `.json` file whose stem
-/// another JSON file under `app/generated/` already uses with other content,
-/// since the SDK serves configmaps by stem. Regeneration replaces
-/// `app/generated/` wholesale, so removing an entry removes its file.
-///
-/// Caveat: the SDK treats a non-credential `*.json` directly in a form's
-/// directory as a candidate setup form. Put data files in a subdirectory or
-/// give them another extension.
-extraFiles: Mapping<String, String|Resource> = new Mapping {}
 
 // ── WORKFLOW TYPE ────────────────────────────────────────────────────────────
 
@@ -532,64 +498,6 @@ credentialCommonFields: Listing<CredentialFieldEntry> = new Listing {}
 /// Additional fields nested under a shared top-level `extra` object in the credential payload.
 credentialSharedExtraFields: Listing<CredentialFieldEntry> = new Listing {}
 
-/// Label of the shared `extra` group in the credential form (`extra.ui.label`).
-///
-/// Default `""`, the label the group has always had. Set it when the group
-/// should carry a visible title. Only `extra.ui.label` changes; the fields
-/// inside the group, the credential body and the e2e credential models stay
-/// the same.
-///
-/// The `credentialSharedExtra*` knobs apply only when the group is rendered:
-/// `credentialSharedExtraFields` is non-empty and `credentialUrlGroup` is null.
-/// Setting one otherwise is refused, since it would be dropped.
-credentialSharedExtraLabel: String = ""
-
-/// Header of the shared `extra` group (`extra.ui.header`).
-///
-/// Default `"Advanced"`, the header the group has always had. `null` omits the
-/// key, for a form whose group has no header. Display only.
-credentialSharedExtraHeader: String? = "Advanced"
-
-/// `extra.ui.nestedValue` on the shared `extra` group, rendered after `hidden`.
-///
-/// Default `null` omits the key, and the frontend applies its own default.
-/// Set it only to reproduce a form that carries it. Display only.
-credentialSharedExtraNestedValue: Boolean?
-
-/// Conditional-required rules on the shared `extra` group, rendered as
-/// `extra.anyOf` after `extra.properties`.
-///
-/// Each [UIRule] renders as `{"properties": {<field>: {"const": <value>}},
-/// "required": [...]}`, the same shape as the setup form's `uiConfig.rules`.
-/// Use it when which `extra` fields are required depends on another `extra`
-/// field, for example a network-mode select that makes a private-link field
-/// required only in private mode. `FieldSpec.required` defaults to `true`, so
-/// set `required = false` on a field that must not be required in every mode;
-/// the rules add the requirement per mode.
-///
-/// Default empty omits `anyOf`. Only `extra.anyOf` changes: the top-level
-/// `config.anyOf` auth-type rules, the fields and the e2e credential models are
-/// unchanged.
-///
-/// Refused when a rule's `whenInputs` key or `required` entry is not one of
-/// `credentialSharedExtraFields`, since the form could never satisfy it.
-credentialSharedExtraRules: Listing<UIRule> = new Listing {}
-
-/// Emit the hidden `name` / `connector` / `connectorType` properties in the
-/// primary credential config. Default `true`.
-///
-/// `false` leaves them out, as `CredentialConfig.identityProperties` does for an
-/// additional config. Use it only to reproduce a legacy credential form that
-/// never had them: the frontend submits these properties in every credential
-/// body, so removing them changes what new credentials of this type carry.
-/// Nothing else changes: the envelope keys, the auth-type radio, the panes,
-/// `_input.py` and the e2e credential models are the same either way.
-///
-/// With `false`, setting `credentialConnectorDefault` or a non-default
-/// `credentialNamePlaceholder` is refused, since only those properties carry
-/// them.
-credentialIdentityProperties: Boolean = true
-
 /// Auth type options. Each key becomes a radio option.
 credentialAuthOptions: Mapping<String, AuthOption>?
 
@@ -622,42 +530,6 @@ credentialNamePlaceholder: String = "Host Name"
 
 /// Optional default for the hidden credential `connector` field.
 credentialConnectorDefault: String?
-
-/// Extra top-level keys for the primary credential config
-/// (`app/generated/<connectorConfigName>.json`). Default: none.
-///
-/// An escape hatch for keys the platform reads from the credential configmap
-/// but the toolkit does not model: for example `jdbcCredentialTemplate`,
-/// `sageTemplate`, `errorMappingTemplate` or `TestAuthV2`. Use it instead of a
-/// `contract/post-generate.sh` step that loads the generated JSON and adds keys.
-/// Load a template file with `read("templates/jdbc.j2").text`, and a JSON
-/// template with `new json.Parser { useMapping = true }.parse(read("x.json").text)`
-/// (`import "pkl:json"`), which keeps the file's key order.
-///
-/// Output: each key is written after `config`, in declaration order, with its
-/// value rendered as JSON. Nothing else in the file changes, and an empty
-/// mapping (the default) leaves the file byte-identical.
-///
-/// Caveats:
-/// - The toolkit's JSON renderer omits `null` values, including nested ones, so a
-///   template that relies on an explicit `null` loses it.
-/// - The SDK's `/workflows/v1/configmap/{name}` route serves only `config` and
-///   `defaultConnectorType`; these keys reach the platform only through the
-///   generated file itself, as the post-generate keys they replace did.
-/// - In a bundle, every entrypoint contract that emits the same credential
-///   config must declare the same keys: the hoisted copies must be identical.
-/// - Values must be JSON-representable (no `Duration`, `DataSize` or class
-///   instances). A key a later release renders from a typed property becomes
-///   refused, and the error names that property.
-///
-/// Refused at generation when a key is one the toolkit renders (`icon`,
-/// `helpdeskLink`, `logo`, `connector`, `defaultConnectorType`, `config`); the
-/// error names the typed property to set instead. Also refused when the primary
-/// config is not emitted (no `uiConfig`, `hasCredentialConfig = false`, or no
-/// `credentialAuthOptions`) and on a multi-entrypoint bundle root, since the
-/// keys would be dropped. For an additional credential config use
-/// `CredentialConfig.extraTopLevel`.
-credentialExtraTopLevel: Mapping<String, Any> = new Mapping {}
 
 /// Field name for the app's credential reference in the generated Input class.
 credentialFieldName: String? = if (hasCredentialConfig) "\(name.replaceAll("-", "_"))_credential" else null
@@ -720,82 +592,9 @@ workflowConfigName: String = name
 /// additional credential config.
 workflowConfigAliases: Listing<String> = new Listing {}
 
-/// Extra top-level keys for the workflow (setup) config
-/// (`app/generated/<workflowConfigName>.json`). Default: none.
-///
-/// An escape hatch for keys the platform reads from the workflow configmap but
-/// the toolkit does not model, such as legacy parallelism or semaphore keys
-/// (`"tables": "10"`). Use it instead of a `contract/post-generate.sh` step that
-/// loads the generated JSON and adds keys. Values may be any JSON value.
-///
-/// Output: each key is written after `config`, in declaration order. Nothing
-/// else in the file changes (the setup form under `config` is still rendered
-/// from `uiConfig`), and an empty mapping (the default) leaves the file
-/// byte-identical. The JSON renderer omits `null` values. The SDK's
-/// `/workflows/v1/configmap/{name}` route serves only `config`, so the keys
-/// reach the platform only through the generated file itself.
-///
-/// Refused at generation when a key is one the toolkit renders (`id`, `name`,
-/// `logo`, `config`); the error names the typed property to set instead. Also
-/// refused when no workflow config is emitted (`uiConfig` is null) and on a
-/// multi-entrypoint bundle root: declare it on each entrypoint's `contract`.
-workflowConfigExtraTopLevel: Mapping<String, Any> = new Mapping {}
-
 /// UI configuration for the workflow setup form.
 /// Required for single-entrypoint apps (when `entrypoints` is empty).
 uiConfig: Widgets.UIConfig?
-
-/// A hidden, single-option `extraction-method` radio in the workflow config.
-///
-/// Some legacy workflow configmaps carry `extraction-method` even for a
-/// connector that runs in one mode, so the form always posts the mode. Set
-/// this to render that radio:
-///
-/// ```pkl
-/// hiddenExtractionMethod {
-///   task = "Credential"
-///   help = "Method for extracting metadata from the source"
-/// }
-/// ```
-///
-/// Default `null`: nothing is rendered. Set, the workflow config gains
-///
-/// ```json
-/// "extraction-method": {
-///   "type": "string", "enum": ["direct"], "default": "direct", "required": true,
-///   "ui": { "widget": "radio", "hidden": true, "label": "Extraction Method", "help": "..." }
-/// }
-/// ```
-///
-/// after every `uiConfig` property, and `"extraction-method"` is listed first
-/// in `task`'s step. Nothing else changes: it is not a `uiConfig` property, so
-/// the manifest still passes `extraction_method` from `{{extraction-method}}`
-/// as it does for any app that does not model the field, `_input.py` gains no
-/// field (the SDK base class declares `extraction_method`), and the e2e codegen
-/// is unchanged.
-///
-/// For a connector with more than one mode, model `extraction-method` in
-/// `uiConfig` instead (a `Radio` or an apitree-style `ConditionalInput`).
-///
-/// Refused when there is no `uiConfig` (including on a bundle root: set it on
-/// each entrypoint's `contract`), when `uiConfig` already declares
-/// `extraction-method`, or when `task` is not a `uiConfig.tasks` key.
-hiddenExtractionMethod: HiddenExtractionMethod?
-
-/// See `hiddenExtractionMethod`.
-class HiddenExtractionMethod {
-  /// The one mode the connector runs in: the radio's only option and its default.
-  mode: "direct"|"agent" = "direct"
-
-  /// The `uiConfig.tasks` key whose step lists the radio first.
-  task: String
-
-  /// `ui.label`.
-  label: String = "Extraction Method"
-
-  /// `ui.help`.
-  help: String = ""
-}
 
 /// Typed inputs that have no setup-form widget. System apps only (`type = "system"`).
 ///
@@ -1261,16 +1060,6 @@ class FieldSpec {
 
   byocDisabled: Boolean?
 
-  /// `BYOCdisabled` at the property root, after `ui`.
-  ///
-  /// `byocDisabled` renders `ui.BYOCdisabled`; this renders the same key one
-  /// level up, where some legacy credential configmaps carry it. The two are
-  /// independent: set both to emit both. Unset (the default) emits nothing at
-  /// the root, so the field renders exactly as before. Only the credential
-  /// config changes; `_input.py` and the e2e credential codegen do not.
-  byocDisabledAtRoot: Boolean?
-
-
   /// Fixed text shown before the input (`ui.addonBefore`), e.g. `"https://"`
   /// on a host field that takes a scheme-less host. Omitted when null.
   /// Display only: the submitted value does not include it, so the app adds
@@ -1396,23 +1185,6 @@ class CredentialConfig {
   /// Fields nested under a shared top-level `extra` object.
   sharedExtraFields: Listing<CredentialFieldEntry> = new Listing {}
 
-  /// Label of the shared `extra` group (`extra.ui.label`). Default `""`.
-  /// Mirrors `credentialSharedExtraLabel`; see it for details.
-  sharedExtraLabel: String = ""
-
-  /// Header of the shared `extra` group (`extra.ui.header`). Default
-  /// `"Advanced"`; `null` omits the key. Mirrors `credentialSharedExtraHeader`.
-  sharedExtraHeader: String? = "Advanced"
-
-  /// `extra.ui.nestedValue`, rendered after `hidden`. Default `null` omits it.
-  /// Mirrors `credentialSharedExtraNestedValue`.
-  sharedExtraNestedValue: Boolean?
-
-  /// Conditional-required rules on the shared `extra` group, rendered as
-  /// `extra.anyOf`. Default empty omits the key. Mirrors
-  /// `credentialSharedExtraRules`.
-  sharedExtraRules: Listing<Widgets.UIRule> = new Listing {}
-
   /// Label of the auth-type radio.
   authTitle: String = "Authentication"
 
@@ -1445,15 +1217,6 @@ class CredentialConfig {
 
   /// Default for the hidden `connector` property. Requires `identityProperties`.
   connectorDefault: String?
-
-  /// Extra top-level keys, written after `config` in declaration order. Default:
-  /// none. The same escape hatch as the primary config's `credentialExtraTopLevel`,
-  /// with the same caveats (`null` values are omitted).
-  ///
-  /// Refused when a key is one the toolkit renders (`icon`, `helpdeskLink`,
-  /// `logo`, `connector`, `defaultConnectorType`, `config`), whether or not
-  /// `wrapper` is set; the error names the typed property to set instead.
-  extraTopLevel: Mapping<String, Any> = new Mapping {}
 }
 
 // ── JDBC URL credential types ─────────────────────────────────────────────────
@@ -2892,6 +2655,38 @@ class E2EOverrides {
   /// entrypoint's `sourceCategory` on a bundle entrypoint, else the contract's
   /// `connector.category`.
   connectionCategory: ConnectorsPkg.AtlanConnectionCategory?
+
+  /// `required_dag_nodes` — the DAG nodes that must genuinely succeed for an e2e
+  /// run to pass. The harness's DAG gate tolerates a Skipped node everywhere
+  /// else, and refuses an empty tuple at setup.
+  ///
+  /// Default: `null`, which keeps the derived value. On a bundle entrypoint that
+  /// is `extract` and/or `publish` when the pipeline has them; with neither, the
+  /// one node of a single-node DAG (the toolkit's own `notifications` node counts
+  /// as a node); otherwise `()` plus a comment asking for this field (no rule can
+  /// tell which of several custom nodes must succeed). A single-entrypoint root
+  /// emits no `required_dag_nodes` at all unless this is set, so the harness
+  /// default `("extract", "publish")` applies; set it there when the DAG lacks
+  /// `extract` or `publish`.
+  ///
+  /// Set it when the entrypoint's DAG is built from `extraNodes` with more than
+  /// one node, or to require a different subset than the derived one. Every name
+  /// must be a node of the DAG this contract generates (a key in `manifest.json`'s
+  /// `dag`), listed once; the listing may not be empty. Otherwise eval fails.
+  /// Refused on a contract with no `uiConfig`: it generates no manifest, so there
+  /// is no DAG to check the names against; its suite sets `manifest_path` and
+  /// `required_dag_nodes` itself (for a system app, to a caller's fixture DAG).
+  ///
+  /// Caveat: the harness reads `required_dag_nodes` only when `expect_lineage` is
+  /// False. With lineage expected it requires every node to succeed, so this
+  /// field cannot narrow a lineage-producing entrypoint's gate. The empty-tuple
+  /// refusal is in the SDK's e2e harness from the release that ships FND-6185;
+  /// on an older SDK `()` passes the gate without checking any node.
+  ///
+  /// Changes only the `required_dag_nodes` line of that entrypoint's
+  /// `_e2e_base.py`, never the DAG itself, `expect_connection`,
+  /// `require_nonempty_assets` or `expect_lineage`.
+  requiredDagNodes: Listing<String>?
 }
 
 // ── Entrypoint class ──────────────────────────────────────────────────────────
@@ -2958,19 +2753,6 @@ open class Entrypoint {
   /// `app/generated/{name_snake}/`, so its Python imports. Any system
   /// contract's caller node goes to `contract/generated/{name}/input.pkl`.
   contract: Typed?
-
-  /// Files written verbatim under this entrypoint's directory,
-  /// `app/generated/{name}/` (`{name_snake}` for a UI-less system entrypoint),
-  /// keyed by path relative to it. Default: none.
-  ///
-  /// The per-entrypoint form of the app-level `extraFiles`, with the same value
-  /// types, path rules and collision refusal. Use it for an entrypoint with no
-  /// `contract` whose setup form, credential config and manifest are
-  /// hand-maintained (a tile), replacing a hook that copies them into
-  /// `app/generated/{name}/`. An entrypoint with a `contract` can also set the
-  /// contract's own `extraFiles`, which lands in the same directory.
-  /// Written whether or not `emitGeneratedArtifacts` is set.
-  extraFiles: Mapping<String, String|Resource> = new Mapping {}
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -3047,8 +2829,6 @@ local function renderField(f: FieldSpec): Mapping<String, Any> = new Mapping {
       }
     }
   }
-
-  when (f.byocDisabledAtRoot != null) { ["BYOCdisabled"] = f.byocDisabledAtRoot }
 }
 
 local function renderConditionalField(cf: ConditionalFieldSpec): Mapping<String, Any> = new Mapping {
@@ -3517,6 +3297,23 @@ local reservedUiFieldInvariant: Any =
     + "log identity set `name`, or `appName` on the specific node. "
     + "See contract-toolkit/docs/reference.md → Per-node `app_name` in `inputs.args`.")
 
+/// A setup-form widget that reaches `_input.py` becomes a class attribute named
+/// `toPyFieldName(key)`. The widget key type (`[a-z0-9_-]*`) admits a Python
+/// keyword (`class`) or a leading digit (`2fa`), which would render a module
+/// that does not parse. Hold the attribute to the rule `inputs` fields follow
+/// (`InputsPkg.FieldName`), and name the key, instead of failing at import.
+local widgetFieldNameInvariant: Any =
+  let (offenders = (uiConfig?.properties ?? Map()).toMap()
+    .filter((k, u) -> u.includeInInput && !InputsPkg.isFieldName(toPyFieldName(k)))
+    .keys.toList())
+  if (offenders.isEmpty) null
+  else throw("uiConfig property \(offenders.map((k) -> "`\(k)`").join(", ")) is not a valid "
+    + "Python field name. Each widget with `includeInInput = true` becomes an "
+    + "`_input.py` attribute (dashes become underscores, leading underscores are "
+    + "dropped), which must start with a letter, hold only lowercase letters, digits "
+    + "and underscores, and not be a Python keyword. Rename the key, or set "
+    + "`includeInInput = false` if the app does not read it.")
+
 /// The streaming half of `reservedUiFieldInvariant`. The arg-rendering loops skip a
 /// uiConfig property named `batch` / `batch_key` while streaming so the event
 /// jsonpath can own that key; without this the skip is silent, and the author gets a
@@ -3555,11 +3352,6 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
   authOptions = credentialAuthOptions!!
   commonFields = credentialCommonFields
   sharedExtraFields = credentialSharedExtraFields
-  sharedExtraLabel = credentialSharedExtraLabel
-  sharedExtraHeader = credentialSharedExtraHeader
-  sharedExtraNestedValue = credentialSharedExtraNestedValue
-  sharedExtraRules = credentialSharedExtraRules
-  identityProperties = credentialIdentityProperties
   authTitle = credentialAuthTitle
   authDefault = credentialAuthDefault
   authRules = credentialAuthRules
@@ -3568,13 +3360,11 @@ local primaryCredentialConfig: CredentialConfig = new CredentialConfig {
   authHiddenEnumListForCreating = credentialAuthHiddenEnumListForCreating
   namePlaceholder = credentialNamePlaceholder
   connectorDefault = credentialConnectorDefault
-  extraTopLevel = credentialExtraTopLevel
 }
 
 /// Render one credential configmap. `urlGroup` is the primary's JDBC Host↔URL
 /// form (`credentialUrlGroup`); additional configs pass null.
 local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDBCUrlGroup?): Mapping<String, Any> =
-  let (_sharedExtraCheck = checkSharedExtraGroup(c, urlGroup))
   // Same rule as `credentialAuthHidden` (a one-option radio adds nothing),
   // unless the config forces it.
   let (authHidden = c.authHidden ?? (c.authOptions.length == 1))
@@ -3648,18 +3438,14 @@ local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDB
           ["type"] = "object"
           ["ui"] = new Mapping {
             ["widget"] = "nested"
-            ["label"] = c.sharedExtraLabel
-            when (c.sharedExtraHeader != null) { ["header"] = c.sharedExtraHeader }
+            ["label"] = ""
+            ["header"] = "Advanced"
             ["hidden"] = false
-            when (c.sharedExtraNestedValue != null) { ["nestedValue"] = c.sharedExtraNestedValue }
           }
           ["properties"] = new Mapping {
             for (f in c.sharedExtraFields) {
               [f.name] = renderAnyField(f)
             }
-          }
-          when (!c.sharedExtraRules.isEmpty) {
-            ["anyOf"] = c.sharedExtraRules.toList()
           }
         }
       }
@@ -3682,47 +3468,10 @@ local function renderCredentialConfig(c: CredentialConfig, urlGroup: AdvancedJDB
       }
     }
   }
-  // Escape-hatch keys, after everything the toolkit renders. Owned keys are
-  // refused by `_extraTopLevelCheck`, so these never replace a rendered key.
-  for (k, v in c.extraTopLevel) {
-    [k] = v
-  }
 }
-
-/// Refuse shared-extra group knobs the renderer would drop, and rules that name
-/// a field the group does not have. The knobs are the `sharedExtra*` properties
-/// of a [CredentialConfig] (`credentialSharedExtra*` on the primary).
-local function checkSharedExtraGroup(c: CredentialConfig, urlGroup: AdvancedJDBCUrlGroup?): Any =
-  let (knobsSet = c.sharedExtraLabel != "" || c.sharedExtraHeader != "Advanced"
-    || c.sharedExtraNestedValue != null || !c.sharedExtraRules.isEmpty)
-  let (groupNames = c.sharedExtraFields.toList().map((f) -> f.name))
-  let (ruleNames = c.sharedExtraRules.toList()
-    .flatMap((r) -> r.whenInputs.keys.toList() + r.required.toList()).distinct)
-  let (unknownNames = ruleNames.filter((n) -> !groupNames.contains(n)))
-  if (knobsSet && (c.sharedExtraFields.isEmpty || urlGroup != null))
-    throw("Credential config `\(c.name)` sets a shared-extra group knob (sharedExtraLabel, sharedExtraHeader, "
-      + "sharedExtraNestedValue or sharedExtraRules; credentialSharedExtra* on the primary config), but renders "
-      + "no shared `extra` group: it has no shared extra fields, or it uses credentialUrlGroup. The knob would "
-      + "be dropped. Remove it, or declare the shared extra fields it applies to.")
-  else if (!unknownNames.isEmpty)
-    throw("Credential config `\(c.name)` has a shared-extra rule that names \(unknownNames.join(", ")), which is "
-      + "not a shared extra field (\(groupNames.join(", "))). A rule's `whenInputs` keys and `required` "
-      + "entries must name fields inside the `extra` group, or the form can never satisfy it.")
-  else null
-
-/// Refuse primary identity knobs that `credentialIdentityProperties = false`
-/// would drop.
-local _primaryIdentityCheck: Any =
-  if (!credentialIdentityProperties
-      && (credentialConnectorDefault != null || credentialNamePlaceholder != "Host Name"))
-    throw("credentialIdentityProperties = false omits the hidden `name` / `connector` / `connectorType` "
-      + "properties, but credentialConnectorDefault or credentialNamePlaceholder is set, and only those "
-      + "properties carry them. Remove them.")
-  else null
 
 local function generateCredentialConfig(): Mapping<String, Any> =
   let (_ = jdbcInvariant)
-  let (_identityCheck = _primaryIdentityCheck)
   renderCredentialConfig(primaryCredentialConfig, credentialUrlGroup)
 
 // ── Manifest / DAG generation ─────────────────────────────────────────────────
@@ -4076,6 +3825,15 @@ local function generateDAG(): Mapping<String, Any> = new Mapping {
     ["notifications"] = renderNode(new NotificationNode {})
   }
 }
+
+/// Node ids of the DAG this contract generates, in `manifest.json` order.
+/// Internal; not a stable API.
+///
+/// Derived, not settable: read by a bundle to check an entrypoint's
+/// `e2eOverrides.requiredDagNodes` and to pick a single-node DAG's required
+/// node. It is the same `generateDAG()` the manifest renders, so the two cannot
+/// disagree.
+hidden fixed _dagNodeIds: List<String> = generateDAG().keys.toList()
 
 local function validateWorkflowNodeErrorHandling(errorHandling: ErrorHandlingConfig?, propertyName: String): Any =
   if (errorHandling != null && errorHandling.heartbeatTimeoutSeconds != null)
@@ -4436,70 +4194,12 @@ local connectorInjectedUiConfig: Widgets.UIConfig? =
     }
   }
 
-/// Refusals for `hiddenExtractionMethod`; forced from `output`, because a
-/// contract with no `uiConfig` never renders the workflow config.
-local _hiddenExtractionMethodCheck: Any =
-  if (hiddenExtractionMethod == null) null
-  else if (uiConfig == null)
-    throw("hiddenExtractionMethod is set on a contract with no uiConfig, so there is no workflow config to "
-      + "render it into. On a multi-entrypoint bundle, set it on the `contract` of each entrypoint whose form needs it.")
-  else if (uiConfig!!.properties.containsKey("extraction-method"))
-    throw("hiddenExtractionMethod is set, but uiConfig already declares `extraction-method`. Use one or the "
-      + "other: remove the uiConfig property, or unset hiddenExtractionMethod.")
-  else if (!uiConfig!!.tasks.containsKey(hiddenExtractionMethod!!.task))
-    throw("hiddenExtractionMethod.task = \"\(hiddenExtractionMethod!!.task)\" is not a uiConfig.tasks key. "
-      + "Use one of: \(uiConfig!!.tasks.keys.toList().join(", ")).")
-  else null
-
-/// The workflow config's `config`. The `UIConfig` itself unless
-/// `hiddenExtractionMethod` is set; then the same keys, in the same order, with
-/// the radio appended to `properties` and listed first in its task's step.
-local workflowConfigBody: Any =
-  if (hiddenExtractionMethod == null) connectorInjectedUiConfig
-  else
-    let (cfg = connectorInjectedUiConfig!!)
-    let (h = hiddenExtractionMethod!!)
-    new Mapping {
-      ["properties"] = new Mapping {
-        for (k, v in cfg.properties) { [k] = v }
-        ["extraction-method"] = new Mapping {
-          ["type"] = "string"
-          ["enum"] = List(h.mode)
-          ["default"] = h.mode
-          ["required"] = true
-          ["ui"] = new Mapping {
-            ["widget"] = "radio"
-            ["hidden"] = true
-            ["label"] = h.label
-            ["help"] = h.help
-          }
-        }
-      }
-      when (cfg.anyOf != null) { ["anyOf"] = cfg.anyOf }
-      ["steps"] = new Listing {
-        for (key, task in cfg.tasks) {
-          let (step = Widgets.resolveStep(key, task))
-            if (key != h.task) step
-            else new Mapping {
-              ["title"] = step.title
-              ["description"] = step.description
-              ["id"] = step.id
-              ["properties"] = List("extraction-method") + step.properties
-            }
-        }
-      }
-    }
-
 local workflowConfigOutput: FileOutput = new FileOutput {
   value = new Mapping {
     ["id"] = workflowConfigName
     ["name"] = displayName
     ["logo"] = logo
-    ["config"] = workflowConfigBody
-    // Owned keys are refused by `_extraTopLevelCheck`.
-    for (k, v in workflowConfigExtraTopLevel) {
-      [k] = v
-    }
+    ["config"] = connectorInjectedUiConfig
   }
   renderer = new JsonRenderer {}
 }
@@ -4676,8 +4376,14 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
     "    raise ImportError(\"This input contract requires atlan-application-sdk>=\(sdkFloorVersion!!)\")\n\n\n"
   local nestedClassText: String =
     inputNestedClasses.fold("", (acc: String, o: InputsPkg.ObjectField) -> acc + InputsPkg.renderClass(o) + "\n\n")
-  // Everything the module declares, for import detection.
-  local fieldText: String = fieldLines + nestedClassText
+  // The declaration line of every field the module renders, top-level and
+  // nested, with string literals emptied: the code imports are chosen from.
+  // Docstrings (help text) and string defaults are left out, so prose that
+  // mentions `Literal[` or `: ConnectionRef` adds no import ruff would delete.
+  local fieldText: String = PyFormatPkg.blankStrings(
+    (classFields + inputNestedClasses.flatMap((o) -> o.fields.toMap().entries.toList()))
+      .map((e) -> InputsPkg.renderFieldLine(e.first, e.second))
+      .join("\n"))
   local stringMapCoercionFields: List<String> = (new Listing {
     for (k, u in props) {
       when (u.includeInInput && !skipFields.contains(toPyFieldName(k))
@@ -4880,10 +4586,6 @@ local function generateInputClassPy(): FileOutput = new FileOutput {
 
 // ── e2e code generation ───────────────────────────────────────────────────────
 
-// Escape a string for use inside a Python double-quoted literal.
-local function escapePyStr(s: String): String =
-  s.replaceAll("\\", "\\\\").replaceAll("\"", "\\\"").replaceAll("\n", "\\n").replaceAll("\r", "\\r")
-
 // Strip one layer of matching JSON/Python string quotes from a token.
 local function unquoteToken(tok: String): String =
   let (t = tok.trim())
@@ -4916,7 +4618,7 @@ local function multiSelectDefaultValues(raw: String?): List<String> =
 
 // Render a list of strings as a Python list literal, escaping each element.
 local function pyStrListLiteral(values: List<String>): String =
-  "[" + values.map((v) -> "\"\(escapePyStr(v))\"").join(", ") + "]"
+  "[" + values.map((v) -> InputsPkg.pyStr(v)).join(", ") + "]"
 
 local function capitalizeFirst(s: String): String =
   if (s.isEmpty) s else s.take(1).toUpperCase() + s.drop(1)
@@ -4996,11 +4698,11 @@ local function getSubsFieldLine(k: String, u: Widgets.UIElement): String? =
     let (radio = u as Widgets.Radio)
     let (vals = radio.possibleValues.keys.toList())
     if (!vals.isEmpty)
-      let (litStr = (new Listing { for (v in vals) { "\"\(escapePyStr(v))\"" } }).toList().join(", "))
+      let (litStr = (new Listing { for (v in vals) { InputsPkg.pyStr(v) } }).toList().join(", "))
       let (defVal = if (radio.default != null) radio.default!! else vals.first)
-      fmtSubsField(pyName, "Literal[\(litStr)]", "default=\"\(escapePyStr(defVal))\"", k)
+      fmtSubsField(pyName, "Literal[\(litStr)]", "default=\(InputsPkg.pyStr(defVal))", k)
     else
-      fmtSubsField(pyName, "str", "default=\"\(escapePyStr(if (radio.default != null) radio.default!! else ""))\"", k)
+      fmtSubsField(pyName, "str", "default=\(InputsPkg.pyStr(if (radio.default != null) radio.default!! else ""))", k)
   else if (u is Widgets.DropDown)
     let (dd = u as Widgets.DropDown)
     let (vals = dd.possibleValues.keys.toList())
@@ -5018,11 +4720,11 @@ local function getSubsFieldLine(k: String, u: Widgets.UIElement): String? =
       else
         fmtSubsField(pyName, "list[str]", "default_factory=lambda: \(pyStrListLiteral(defVals))", k)
     else if (!vals.isEmpty)
-      let (litStr = (new Listing { for (v in vals) { "\"\(escapePyStr(v))\"" } }).toList().join(", "))
+      let (litStr = (new Listing { for (v in vals) { InputsPkg.pyStr(v) } }).toList().join(", "))
       let (defVal = if (dd.default != null) dd.default!! else vals.first)
-      fmtSubsField(pyName, "Literal[\(litStr)]", "default=\"\(escapePyStr(defVal))\"", k)
+      fmtSubsField(pyName, "Literal[\(litStr)]", "default=\(InputsPkg.pyStr(defVal))", k)
     else
-      fmtSubsField(pyName, "str", "default=\"\(escapePyStr(if (dd.default != null) dd.default!! else ""))\"", k)
+      fmtSubsField(pyName, "str", "default=\(InputsPkg.pyStr(if (dd.default != null) dd.default!! else ""))", k)
   else if (u is Widgets.ConditionalInput)
     let (ci = u as Widgets.ConditionalInput)
     if (ci.outputValueType == "object" && ci.stringMap)
@@ -5047,11 +4749,11 @@ local function getSubsFieldLine(k: String, u: Widgets.UIElement): String? =
           }).toList())
       let (allVals = (baseVals + overrideVals)
             .fold(List(), (acc: List<String>, v: String) -> if (acc.contains(v)) acc else acc.add(v)))
-      let (litStr = (new Listing { for (v in allVals) { "\"\(escapePyStr(v))\"" } }).toList().join(", "))
+      let (litStr = (new Listing { for (v in allVals) { InputsPkg.pyStr(v) } }).toList().join(", "))
       let (defVal = if (ci.default != null) ci.default!!.toString() else baseVals.first)
-      fmtSubsField(pyName, "Literal[\(litStr)]", "default=\"\(escapePyStr(defVal))\"", k)
+      fmtSubsField(pyName, "Literal[\(litStr)]", "default=\(InputsPkg.pyStr(defVal))", k)
     else
-      fmtSubsField(pyName, "str", "default=\"\(escapePyStr(if (ci.default != null) ci.default!!.toString() else ""))\"", k)
+      fmtSubsField(pyName, "str", "default=\(InputsPkg.pyStr(if (ci.default != null) ci.default!!.toString() else ""))", k)
   else if (u is Widgets.SqlTree || u is Widgets.NestedInput || u is Widgets.APITree ||
       u is Widgets.ApiTreeSelect || u is Widgets.DsnTreeMap || u is Widgets.AgentSelector)
     fmtSubsField(pyName, "dict[str, Any] | None", "default=None", k)
@@ -5061,7 +4763,7 @@ local function getSubsFieldLine(k: String, u: Widgets.UIElement): String? =
       if (u is Widgets.TextInput && (u as Widgets.TextInput).default != null)
         (u as Widgets.TextInput).default!!
       else "")
-    fmtSubsField(pyName, "str", "default=\"\(escapePyStr(defVal))\"", k)
+    fmtSubsField(pyName, "str", "default=\(InputsPkg.pyStr(defVal))", k)
 
 local primaryConfigmapWritten: Boolean =
   uiConfig != null && hasCredentialConfig && credentialAuthOptions != null
@@ -5069,9 +4771,9 @@ local primaryConfigmapWritten: Boolean =
 local function e2eConnectionLines(o: E2EOverrides, fallbackType: String?, fallbackCategory: String?): String =
   let (connType = o.connectionType ?? fallbackType)
   let (connCat = o.connectionCategory ?? fallbackCategory)
-    (if (connType != null) e2eAttr("connection_type") + "\"\(escapePyStr(connType))\"\n" else "")
+    (if (connType != null) e2eAttr("connection_type") + "\(InputsPkg.pyStr(connType))\n" else "")
       + (if (connCat != null && connCat != SdkNamesPkg.e2eConnectionCategoryDefault)
-          e2eAttr("connection_category") + "\"\(escapePyStr(connCat))\"\n" else "")
+          e2eAttr("connection_category") + "\(InputsPkg.pyStr(connCat))\n" else "")
 
 local function generateE2EBasePy(): FileOutput = new FileOutput {
   local baseClass = e2eBaseClass()
@@ -5088,16 +4790,16 @@ local function generateE2EBasePy(): FileOutput = new FileOutput {
     "# Regenerate with: pkl eval -m . contract/app.pkl\n" +
     "from application_sdk.testing.e2e import \(baseClass)\n\n\n" +
     "class \(cname)GeneratedE2EBase(\(baseClass)):\n" +
-    e2eAttr("connector_short_name") + "\"\(escapePyStr(e2eOverrides.connectorShortName ?? name))\"\n" +
+    e2eAttr("connector_short_name") + "\(InputsPkg.pyStr(e2eOverrides.connectorShortName ?? name))\n" +
     // SystemAppE2ETest submits straight to AE and never sends the Heracles
     // envelope these name, so a system app's base leaves them out.
     (if (isSystemApp) "" else
-      e2eAttr("argo_package_name") + "\"\(escapePyStr(resolvedArgoPackageName))\"\n" +
-      e2eAttr("argo_template_name") + "\"\(escapePyStr(argoTemplateName))\"\n" +
-      e2eAttr("app_service_url") + "\"\(escapePyStr(appServiceUrl))\"\n") +
+      e2eAttr("argo_package_name") + "\(InputsPkg.pyStr(resolvedArgoPackageName))\n" +
+      e2eAttr("argo_template_name") + "\(InputsPkg.pyStr(argoTemplateName))\n" +
+      e2eAttr("app_service_url") + "\(InputsPkg.pyStr(appServiceUrl))\n") +
     e2eConnectionLines(e2eOverrides, connector?.value, connector?.category) +
     (if (!isSystemApp && primaryConfigmapWritten && e2eOverrides.connectorShortName != null)
-      e2eAttr("connector_config_name") + "\"\(escapePyStr(connectorConfigName))\"\n"
+      e2eAttr("connector_config_name") + "\(InputsPkg.pyStr(connectorConfigName))\n"
     else "") +
     // No manifest.json is generated without a uiConfig, so the harness's
     // default manifest_path names a file that does not exist.
@@ -5105,6 +4807,11 @@ local function generateE2EBasePy(): FileOutput = new FileOutput {
       "    # This app generates no manifest.json: its callers declare its DAG node.\n" +
       "    # Set manifest_path in the suite to a fixture DAG copied from a calling\n" +
       "    # connector's manifest, and required_dag_nodes to the nodes it runs.\n"
+    // Only when declared: without it the base names no required nodes and the
+    // harness default applies, exactly as before the field existed.
+    else if (e2eOverrides.requiredDagNodes != null)
+      "    # Declared in contract/app.pkl (e2eOverrides.requiredDagNodes).\n" +
+      e2eAttr("required_dag_nodes") + pyStrTuple(e2eOverrides.requiredDagNodes!!.toList()) + "\n"
     else ""))
 }
 
@@ -5158,13 +4865,45 @@ local function epProducesLineage(c: Typed): Boolean =
 // are legitimately Skipped by AE, and the harness's skip-tolerant gate is built
 // for exactly that. This reproduces the SDK's own ("extract", "publish") default
 // on a full crawler pipeline, and narrows it to ("extract",) on a miner.
-local function epRequiredDagNodes(c: Typed): String =
-  let (parts = (new Listing {
-    when (c.pipeline.extract != null) { "\"extract\"" }
-    when (epPublishes(c)) { "\"publish\"" }
-  }).toList())
+local function epPipelineRequiredDagNodes(c: Typed): List<String> =
+  (new Listing {
+    when (c.pipeline.extract != null) { "extract" }
+    when (epPublishes(c)) { "publish" }
+  }).toList()
+
+// `names` as a Python tuple of string literals.
+local function pyStrTuple(names: List<String>): String =
+  let (parts = names.map((n) -> InputsPkg.pyStr(n)))
   // A 1-tuple needs its trailing comma or Python reads it as a parenthesised string.
   if (parts.length == 1) "(\(parts.first),)" else "(\(parts.join(", ")))"
+
+// Refuses an `e2eOverrides.requiredDagNodes` that cannot be asserted: empty,
+// repeating a node, naming a node the generated DAG does not have, or on a
+// contract that generates no manifest at all. Forced from `_e2eOverridesCheck`
+// before any file is written, so the renderers only format the value. `label`
+// names the declaring property; `dagNodeIds` is read only when a manifest exists.
+local function requiredDagNodesCheck(declared: Listing<String>, hasManifest: Boolean, dagNodeIds: () -> List<String>, label: String): Any =
+  let (names = declared.toList())
+  let (repeated = names.filter((n) -> names.filter((m) -> m == n).length > 1).distinct)
+  if (!hasManifest)
+    throw("App.pkl: \(label) is set on a contract with no `uiConfig`. It generates no "
+      + "manifest.json, so there is no DAG to check the names against. Set "
+      + "`required_dag_nodes` in the suite instead, next to its `manifest_path`.")
+  else if (names.isEmpty)
+    throw("App.pkl: \(label) is empty. The e2e harness refuses an empty "
+      + "`required_dag_nodes`, because a run whose nodes never started would pass. "
+      + "Name at least one node that must succeed, or drop the field to keep the derived value.")
+  else if (!repeated.isEmpty)
+    throw("App.pkl: \(label) lists \(repeated.join(", ")) more than once.")
+  else
+    let (ids = dagNodeIds.apply())
+    let (missing = names.filter((n) -> !ids.contains(n)))
+    if (!missing.isEmpty)
+      throw("App.pkl: \(label) names \(missing.join(", ")), which "
+        + (if (missing.length == 1) "is not a node" else "are not nodes")
+        + " of the generated DAG. Its nodes are: "
+        + (if (ids.isEmpty) "(none)" else ids.join(", ")) + ".")
+    else null
 
 local function pyBool(b: Boolean): String = if (b) "True" else "False"
 
@@ -5231,6 +4970,31 @@ local function generateBundleE2EBasePy(ep: Entrypoint): FileOutput = new FileOut
   local configName = ep.e2eOverrides.connectorConfigName ?? connectorConfigName
   local publishes = epPublishes(c)
   local expectsLineage = epProducesLineage(c)
+  // Precedence: the contract's declaration, then extract/publish from the
+  // pipeline, then a single-node DAG's one node. With several custom nodes and
+  // nothing declared no rule picks the right subset, so `()` is kept and the
+  // author is told where to state it (the harness refuses `()` at setup).
+  local declaredNodes = ep.e2eOverrides.requiredDagNodes
+  local pipelineNodes = epPipelineRequiredDagNodes(c)
+  local requiredDagNodesLines: String =
+    if (declaredNodes != null)
+      "    # Declared on this entrypoint in contract/app.pkl\n" +
+      "    # (e2eOverrides.requiredDagNodes).\n" +
+      e2eAttr("required_dag_nodes") + pyStrTuple(declaredNodes.toList()) + "\n"
+    else if (!pipelineNodes.isEmpty)
+      "    # Derived from this entrypoint's pipeline, so the assertions match the\n" +
+      "    # DAG that was generated rather than the crawler-shaped SDK defaults.\n" +
+      e2eAttr("required_dag_nodes") + pyStrTuple(pipelineNodes) + "\n"
+    else if (c._dagNodeIds.length == 1)
+      "    # This entrypoint's DAG has no extract or publish step and one node,\n" +
+      "    # which must succeed for the run to pass.\n" +
+      e2eAttr("required_dag_nodes") + pyStrTuple(c._dagNodeIds) + "\n"
+    else
+      "    # This entrypoint's DAG has no extract or publish step and is not a single\n" +
+      "    # node, so no required node can be derived, and the harness refuses an\n" +
+      "    # empty tuple. Set e2eOverrides.requiredDagNodes on this entrypoint in\n" +
+      "    # contract/app.pkl, or override required_dag_nodes in the suite.\n" +
+      e2eAttr("required_dag_nodes") + "()\n"
   // `connection_type` is always emitted (never gated on `value != name`): the SDK
   // falls back to `connector_short_name`, which is now the BUNDLE name and so is
   // wrong for every bundle whose source differs from it.
@@ -5239,12 +5003,12 @@ local function generateBundleE2EBasePy(ep: Entrypoint): FileOutput = new FileOut
     "# Regenerate with: pkl eval -m . contract/app.pkl\n" +
     "from application_sdk.testing.e2e import \(baseClass)\n\n\n" +
     "class \(cname)GeneratedE2EBase(\(baseClass)):\n" +
-    e2eAttr("connector_short_name") + "\"\(escapePyStr(shortName))\"\n" +
+    e2eAttr("connector_short_name") + "\(InputsPkg.pyStr(shortName))\n" +
     // As for a single-entrypoint system app: no Heracles envelope is sent.
     (if (isSystemEp) "" else
-      e2eAttr("argo_package_name") + "\"\(escapePyStr(pkgName))\"\n" +
-      e2eAttr("argo_template_name") + "\"\(escapePyStr(tmplName))\"\n" +
-      e2eAttr("app_service_url") + "\"\(escapePyStr(appServiceUrl))\"\n") +
+      e2eAttr("argo_package_name") + "\(InputsPkg.pyStr(pkgName))\n" +
+      e2eAttr("argo_template_name") + "\(InputsPkg.pyStr(tmplName))\n" +
+      e2eAttr("app_service_url") + "\(InputsPkg.pyStr(appServiceUrl))\n") +
     e2eConnectionLines(ep.e2eOverrides, ep.source ?? c.connector?.value, ep.sourceCategory ?? c.connector?.category) +
     // FND-3563: a UI-less system entrypoint has no manifest.json, credential or
     // extract/publish DAG of its own. As for a single-entrypoint system app, the
@@ -5253,22 +5017,20 @@ local function generateBundleE2EBasePy(ep: Entrypoint): FileOutput = new FileOut
       "    # This entrypoint generates no manifest.json: its callers declare its DAG node.\n" +
       "    # Set manifest_path in the suite to a fixture DAG copied from a calling\n" +
       "    # connector's manifest, and required_dag_nodes to the nodes it runs.\n" +
-      e2eAttr("entrypoint") + "\"\(escapePyStr(ep.name))\"\n"
+      e2eAttr("entrypoint") + "\(InputsPkg.pyStr(ep.name))\n"
     else
       // A system entrypoint has no credential config of its own and submits
       // straight to AE, so no connector config is named.
-      (if (isSystemEp) "" else e2eAttr("connector_config_name") + "\"\(escapePyStr(configName))\"\n") +
+      (if (isSystemEp) "" else e2eAttr("connector_config_name") + "\(InputsPkg.pyStr(configName))\n") +
       "    # This entrypoint's own manifest. Without it the harness reads the\n" +
       "    # single-entrypoint default (app/generated/manifest.json), which a bundle\n" +
       "    # does not have, and fails with ManifestFileNotFoundError.\n" +
-      e2eAttr("manifest_path") + "\"app/generated/\(escapePyStr(ep.name))/manifest.json\"\n" +
+      e2eAttr("manifest_path") + InputsPkg.pyStr("app/generated/\(ep.name)/manifest.json") + "\n" +
       "    # Sent as metadata.entrypoint on the AE submit so Automation Engine\n" +
       "    # fetches THIS entrypoint's manifest from the deployed pod. A bare fetch\n" +
       "    # 404s \"No manifest available\" on a multi-entrypoint app.\n" +
-      e2eAttr("entrypoint") + "\"\(escapePyStr(ep.name))\"\n" +
-      "    # Derived from this entrypoint's pipeline, so the assertions match the\n" +
-      "    # DAG that was generated rather than the crawler-shaped SDK defaults.\n" +
-      e2eAttr("required_dag_nodes") + "\(epRequiredDagNodes(c))\n" +
+      e2eAttr("entrypoint") + "\(InputsPkg.pyStr(ep.name))\n" +
+      requiredDagNodesLines +
       e2eAttr("expect_connection") + "\(pyBool(publishes))\n" +
       e2eAttr("require_nonempty_assets") + "\(pyBool(publishes))\n" +
       e2eAttr("expect_lineage") + "\(pyBool(expectsLineage))\n"))
@@ -5288,8 +5050,10 @@ local function generateE2ESubstitutionsPy(): FileOutput? =
   else new FileOutput {
     local parentClass = e2eSubsParent()
     local cname = pascalCase(name)
-    local usesLiteral = fieldLines.contains("Literal[")
-    local usesAny = fieldLines.contains("dict[str, Any]")
+    // String defaults emptied: a default that mentions `Literal[` needs no import.
+    local codeText = PyFormatPkg.blankStrings(fieldLines)
+    local usesLiteral = codeText.contains("Literal[")
+    local usesAny = codeText.contains("dict[str, Any]")
     local typingLine =
       if (usesLiteral && usesAny) "from typing import Any, Literal\n"
       else if (usesLiteral) "from typing import Literal\n"
@@ -5318,7 +5082,7 @@ local function credFieldLine(f: FieldSpec, authSpecific: Boolean): String =
   let (pyType = if (f.fieldType == "number") "int" else "str")
   let (defExpr =
     if (f.defaultValue != null)
-      if (f.fieldType == "number") f.defaultValue!! else "\"" + escapePyStr(f.defaultValue!!) + "\""
+      if (f.fieldType == "number") f.defaultValue!! else InputsPkg.pyStr(f.defaultValue!!)
     else if (authSpecific || !f.required)
       if (f.fieldType == "number") "0" else "\"\""
     else "")
@@ -6121,7 +5885,17 @@ hidden _e2eOverridesCheck: Any =
       + "configs are `additionalCredentialConfigs`, so _e2e_base.py has no primary config to "
       + "pin and the harness would look for `atlan-connectors-<alias>`, which is never "
       + "generated. Drop the alias, or declare the primary credential config.")
-  else null
+  else if (entrypoints.isEmpty && e2eOverrides.requiredDagNodes != null)
+    requiredDagNodesCheck(e2eOverrides.requiredDagNodes!!, uiConfig != null,
+      () -> _dagNodeIds, "`e2eOverrides.requiredDagNodes`")
+  else
+    let (_ = entrypoints.toList().map((ep) ->
+      if (ep.contract == null || ep.e2eOverrides.requiredDagNodes == null) null
+      else requiredDagNodesCheck(ep.e2eOverrides.requiredDagNodes!!,
+        ep.contract!!.getPropertyOrNull("uiConfig") != null,
+        () -> ep.contract!!.getProperty("_dagNodeIds") as List<String>,
+        "`e2eOverrides.requiredDagNodes` on entrypoint \"\(ep.name)\"")))
+    null
 
 // A bundle root has no contract model of its own, so a key here could never name a
 // real `FileReference` field. Emitting it anyway would put a shared
@@ -6455,336 +6229,15 @@ local _workflowConfigAliasesCheck: Any =
       + "emits (the workflow config, manifest, or a credential config). Rename them.")
   else null
 
-/// Top-level keys the credential renderer owns, mapped to the typed property
-/// that sets each on the primary config and on a `CredentialConfig`.
-local credentialOwnedTopLevelKeys: Map<String, Pair<String, String>> = Map(
-  "icon", Pair("icon", "icon"),
-  "helpdeskLink", Pair("helpdeskLink", "helpdeskLink"),
-  "logo", Pair("logo", "logo"),
-  "connector", Pair("connector", "connector"),
-  "defaultConnectorType", Pair("credentialConnectorType", "connectorType"),
-  "config", Pair("credentialAuthOptions / credentialCommonFields / credentialSharedExtraFields",
-    "authOptions / commonFields / sharedExtraFields")
-)
-
-/// Top-level keys the workflow config renderer owns, mapped to the typed
-/// property that sets each.
-local workflowConfigOwnedTopLevelKeys: Map<String, String> = Map(
-  "id", "workflowConfigName",
-  "name", "displayName",
-  "logo", "logo",
-  "config", "uiConfig"
-)
-
-/// Refuse an extra top-level key that would replace a rendered one, or a
-/// declaration that would be dropped. `local` so a contract cannot assign it
-/// away; forced in `output` because a bundle root never renders these files.
-local _extraTopLevelCheck: Any =
-  let (credOwned = credentialExtraTopLevel.keys.filter((k) -> credentialOwnedTopLevelKeys.containsKey(k)))
-  let (addOwned = additionalCredentialConfigs.toList().flatMap((c) ->
-    c.extraTopLevel.keys.filter((k) -> credentialOwnedTopLevelKeys.containsKey(k)).toList()
-      .map((k) -> "\(c.name): \"\(k)\" (set "
-        + (if (!c.wrapper && k != "config") "`wrapper = true` and " else "")
-        + "`\(credentialOwnedTopLevelKeys[k].second)`)")))
-  let (wfOwned = workflowConfigExtraTopLevel.keys.filter((k) -> workflowConfigOwnedTopLevelKeys.containsKey(k)))
-  if (!credOwned.isEmpty)
-    throw("credentialExtraTopLevel sets \(credOwned.toList().map((k) -> "\"\(k)\"").join(", ")), which the toolkit "
-      + "renders itself. Set the typed property instead: "
-      + credOwned.toList().map((k) -> "\"\(k)\" -> `\(credentialOwnedTopLevelKeys[k].first)`").join(", ")
-      + ". credentialExtraTopLevel is only for keys the toolkit does not render.")
-  else if (!addOwned.isEmpty)
-    throw("additionalCredentialConfigs extraTopLevel sets key(s) the toolkit renders itself: \(addOwned.join(", ")). "
-      + "Set the typed CredentialConfig property instead; extraTopLevel is only for keys the toolkit does not render.")
-  else if (!wfOwned.isEmpty)
-    throw("workflowConfigExtraTopLevel sets \(wfOwned.toList().map((k) -> "\"\(k)\"").join(", ")), which the toolkit "
-      + "renders itself. Set the typed property instead: "
-      + wfOwned.toList().map((k) -> "\"\(k)\" -> `\(workflowConfigOwnedTopLevelKeys[k])`").join(", ")
-      + ". workflowConfigExtraTopLevel is only for keys the toolkit does not render.")
-  else if (!entrypoints.isEmpty && (!credentialExtraTopLevel.isEmpty || !workflowConfigExtraTopLevel.isEmpty))
-    throw("credentialExtraTopLevel / workflowConfigExtraTopLevel are declared on a multi-entrypoint bundle root, "
-      + "which renders no credential or workflow config of its own, so the keys would be dropped. Declare them "
-      + "on the `contract` of the entrypoint that emits the config.")
-  else if (!credentialExtraTopLevel.isEmpty && !primaryConfigmapWritten)
-    throw("credentialExtraTopLevel is set, but this contract emits no primary credential config (it needs a "
-      + "uiConfig, hasCredentialConfig = true and credentialAuthOptions), so the keys would be dropped. "
-      + "For an additional credential config use CredentialConfig.extraTopLevel.")
-  else if (!workflowConfigExtraTopLevel.isEmpty && uiConfig == null)
-    throw("workflowConfigExtraTopLevel is set, but this contract has no uiConfig, so it emits no workflow "
-      + "config and the keys would be dropped. Declare a uiConfig, or remove the keys.")
-  else null
-
 hidden _credentialConflictCheck: Any =
   if (!credentialConflictNames.isEmpty)
     throw("App.pkl found credential config filename(s) generated with different content: \(credentialConflictNames.join(", ")). "
-      + "Use unique connectorConfigName values for different credentials, or share one identical config definition "
-      + "(including identical credentialExtraTopLevel keys, assigned from one shared module in each contract).")
+      + "Use unique connectorConfigName values for different credentials, or share one identical config definition.")
   else null
-
-// ── Verbatim files (`extraFiles`, `Entrypoint.extraFiles`) ───────────────────
-
-/// A relative path whose segments are non-empty, do not start with `.` (so no
-/// `.`, `..` or hidden file) and use only `A-Z a-z 0-9 . _ -`. An allowlist, so
-/// an absolute path, a backslash or an escape out of `app/generated/` fails it.
-local extraFilePathRegex: Regex = Regex(#"[A-Za-z0-9_-][A-Za-z0-9._-]*(/[A-Za-z0-9_-][A-Za-z0-9._-]*)*"#)
-
-/// The directory a contract-less entrypoint's files go in. `bundleEntrypointDir`
-/// reads the contract, so it is used only when there is one.
-local function extraFilesEntrypointDir(ep: Entrypoint): String =
-  if (ep.contract == null) ep.name else bundleEntrypointDir(ep)
-
-class ExtraFileDecl {
-  /// Where it is declared, for error messages.
-  owner: String
-  /// The path as declared, relative to `base`.
-  path: String
-  /// The output path, from the repo root.
-  outputPath: String
-  value: String|Resource
-}
-
-local extraFileDecls: List<ExtraFileDecl> =
-  extraFiles.toMap().entries.map((e) -> new ExtraFileDecl {
-    owner = "extraFiles"
-    path = e.key
-    outputPath = "app/generated/\(e.key)"
-    value = e.value
-  })
-  + entrypoints.toList().flatMap((ep) -> ep.extraFiles.toMap().entries.map((e) -> new ExtraFileDecl {
-    owner = "entrypoint \"\(ep.name)\" extraFiles"
-    path = e.key
-    outputPath = "app/generated/\(extraFilesEntrypointDir(ep))/\(e.key)"
-    value = e.value
-  }))
-
-/// Each bundle entrypoint contract's own `extraFiles`, at the path the bundle
-/// relocates them to. They are already among `toolkitOutputFiles` (the bundle
-/// re-exports them with the contract's other files), so they are listed here
-/// only for the bundle-wide duplicate and stem checks.
-local contractExtraFileDecls: List<ExtraFileDecl> =
-  if (!emitGeneratedArtifacts) List()
-  else entrypoints.toList().filter((ep) -> ep.contract != null).flatMap((ep) ->
-    let (m = ep.contract!!.getPropertyOrNull("extraFiles"))
-    if (!(m is Mapping)) List()
-    else (m as Mapping).toMap().entries.map((e) -> new ExtraFileDecl {
-      owner = "entrypoint \"\(ep.name)\" contract extraFiles"
-      path = e.key as String
-      outputPath = "app/generated/\(bundleEntrypointDir(ep))/\(e.key)"
-      value = e.value as String|Resource
-    }))
-
-local function verbatimFile(v: String|Resource): FileOutput =
-  if (v is Resource)
-    let (r = v as Resource)
-    new FileOutput { text = r.text; bytes = r.bytes }
-  else new FileOutput { text = v as String }
-
-local extraFileOutputs: Map<String, FileOutput> =
-  extraFileDecls.toMap((d) -> d.outputPath, (d) -> verbatimFile(d.value))
-
-/// Refuse a verbatim file that would escape `app/generated/`, replace a file the
-/// toolkit generates, or collide with another verbatim file. Forced in `output`.
-local _extraFilesCheck: Any =
-  let (verbatimDecls = extraFileDecls + contractExtraFileDecls)
-  if (verbatimDecls.isEmpty) null
-  else
-    // The whole path under app/generated/ is checked, so an entrypoint name
-    // (the directory of `Entrypoint.extraFiles`) cannot escape it either.
-    let (badPaths = extraFileDecls
-      .filter((d) -> !d.path.matches(extraFilePathRegex)
-        || !d.outputPath.drop("app/generated/".length).matches(extraFilePathRegex))
-      .map((d) -> "\(d.owner) \"\(d.path)\""))
-    // The bundle re-export rewrites, drops or hoists a contract file by name, so
-    // a contract's verbatim file with one of these names would not land verbatim.
-    let (rewrittenNames = Set("_input.py", "_e2e_base.py", "manifest.json"))
-    let (rewritten = entrypoints.toList().filter((ep) -> ep.contract != null).flatMap((ep) ->
-      contractExtraFileDecls.filter((d) -> d.outputPath.startsWith("app/generated/\(bundleEntrypointDir(ep))/")
-        && (rewrittenNames.contains(d.path) || isCredentialFile(ep, "app/generated/\(d.path)")))
-      .map((d) -> "\(d.owner) \"\(d.path)\"")))
-    // Compared case-insensitively: on a case-insensitive filesystem `Manifest.json`
-    // overwrites `manifest.json`.
-    let (generated = toolkitOutputFiles.keys.map((k) -> k.toLowerCase()))
-    let (contractExtraPaths = contractExtraFileDecls.map((d) -> d.outputPath.toLowerCase()).toSet())
-    // A path already taken by a contract's own extraFiles is a duplicate
-    // declaration, not a generated file; the duplicate check below reports it.
-    let (collisions = extraFileDecls
-      .filter((d) -> generated.contains(d.outputPath.toLowerCase())
-        && !contractExtraPaths.contains(d.outputPath.toLowerCase()))
-      .map((d) -> "\(d.owner) \"\(d.path)\" (\(d.outputPath))"))
-    let (outputPaths = verbatimDecls.map((d) -> d.outputPath.toLowerCase()))
-    let (dupes = outputPaths.filter((o) -> outputPaths.filter((x) -> x == o).length > 1).distinct)
-    // The SDK serves `/workflows/v1/configmap/{stem}` from the first
-    // `app/generated/**/<stem>.json` it finds, so two JSON files with one stem
-    // in different directories make the served one depend on filesystem order.
-    // Identical content is harmless (as for hoisted credential configs).
-    let (allJson = generated.toList().filter((p) -> p.startsWith("app/generated/") && p.endsWith(".json"))
-      .map((p) -> Pair(p, toolkitOutputFiles[p].text))
-      + extraFileDecls.filter((d) -> d.outputPath.endsWith(".json"))
-        .map((d) -> Pair(d.outputPath, verbatimFile(d.value).text)))
-    let (stemOf = (p: String) -> p.split("/").last.dropLast(".json".length))
-    let (stemClashes = verbatimDecls
-      .filter((d) -> d.outputPath.endsWith(".json") && stemOf.apply(d.outputPath) != "manifest")
-      .filter((d) -> let (mine = verbatimFile(d.value).text)
-        allJson.any((o) -> o.first != d.outputPath && stemOf.apply(o.first) == stemOf.apply(d.outputPath)
-          && o.second != mine))
-      .map((d) -> "\(d.owner) \"\(d.path)\" (\(d.outputPath))"))
-    if (!badPaths.isEmpty)
-      throw("\(badPaths.join(", ")): an extraFiles path must be relative to app/generated/ (or to the "
-        + "entrypoint's directory), with non-empty segments that do not start with `.` and use only "
-        + "A-Z a-z 0-9 . _ - (no leading `/`, no `..`, no `\\`).")
-    else if (!rewritten.isEmpty)
-      throw("\(rewritten.join(", ")): a bundle re-exports an entrypoint contract's files and rewrites, drops "
-        + "or hoists `_input.py`, `_e2e_base.py`, `manifest.json` and the contract's credential config by "
-        + "name, so this file would not be written verbatim. Declare it on `Entrypoint.extraFiles` or the "
-        + "bundle root's `extraFiles` instead.")
-    else if (!collisions.isEmpty)
-      throw("\(collisions.join(", ")) would replace a file the toolkit generates. extraFiles only adds "
-        + "files. To ship a hand-written form instead of the generated one, stop generating it (for a "
-        + "credential config, `hasCredentialConfig = false`) or rename the file.")
-    else if (!dupes.isEmpty)
-      throw("extraFiles declares \(dupes.join(", ")) more than once (app-level, entrypoint-level and "
-        + "entrypoint contract extraFiles resolve to the same path). Declare each file once.")
-    else if (!stemClashes.isEmpty)
-      throw("\(stemClashes.join(", ")) has the same file name as another JSON file under app/generated/ "
-        + "with different content. The SDK serves configmaps by file stem from anywhere under "
-        + "app/generated/, so which one is served would depend on filesystem order. Rename the file.")
-    else null
 
 // ────────────────────────────────────────────────────────────────────────────
 // OUTPUT BLOCK
 // ────────────────────────────────────────────────────────────────────────────
-
-/// Every file the toolkit generates, before `extraFiles` is added. Kept apart
-/// from `output` so `_extraFilesCheck` can refuse a verbatim file whose path
-/// collides with one of these, rather than let it silently replace it.
-local toolkitOutputFiles: Mapping<String, FileOutput> =
-  let (_e2eCredOutput = generateE2ECredentialPy())
-  let (_e2eSubsOutput = generateE2ESubstitutionsPy())
-  new Mapping {
-
-    // ── repo-root files ────────────────────────────────────────────────────
-    when (emitAtlanYaml) {
-      ["atlan.yaml"] = atlanYamlOutput
-    }
-    when (emitAppYaml) {
-      ["app.yaml"] = appYamlOutput
-    }
-
-    // ── single-entrypoint mode ────────────────────────────────────────────
-    when (entrypoints.isEmpty) {
-      // uiConfig-dependent runtime artifacts
-      when (uiConfig != null) {
-        ["app/generated/\(workflowConfigName).json"] = workflowConfigOutput
-        for (alias in workflowConfigAliases) {
-          ["app/generated/\(alias).json"] = workflowConfigOutput
-        }
-        when (primaryConfigmapWritten) {
-          ["app/generated/\(connectorConfigName).json"] = credentialConfigOutput
-        }
-        for (c in additionalCredentialConfigs) {
-          ["app/generated/\(c.name).json"] = additionalCredentialConfigOutputs[c.name]
-        }
-        ["app/generated/manifest.json"] = manifestOutput
-      }
-      // The input model: from uiConfig, `inputs`, or both. `inputs` alone
-      // (a system app) renders it with no manifest or configmap.
-      when (uiConfig != null || !inputs.isEmpty) {
-        ["app/generated/_input.py"] = generateInputClassPy()
-        ["app/generated/__init__.py"] = new FileOutput { text = "" }
-      }
-      // The DAG node a system app's callers add to start it, derived from
-      // `inputs` so no caller restates the app's args by hand.
-      when (isSystemApp && !inputs.isEmpty) {
-        [inputContractPath] = new FileOutput {
-          text = InputContractPkg.render(
-            inputContractClassName,
-            name,
-            inputContractAppName,
-            displayName,
-            workflowTypeResolved,
-            inputContractTaskQueue,
-            inputs.toMap(),
-            inputNestedClasses,
-            inputContractToolkitImport
-          )
-        }
-      }
-      // e2e test-harness artifacts (independent of uiConfig)
-      ["app/generated/_e2e_base.py"] = generateE2EBasePy()
-      when (_e2eCredOutput != null) {
-        ["app/generated/_e2e_credential.py"] = _e2eCredOutput!!
-      }
-      when (_e2eSubsOutput != null) {
-        ["app/generated/_e2e_substitutions.py"] = _e2eSubsOutput!!
-      }
-      // artifact schema declarations (ADR-0020) — also independent of uiConfig:
-      // a declaration describes data hand-offs, which an app has whether or not
-      // it renders a setup form. Gated on non-empty so an app that declares
-      // nothing generates byte-identical output to before this block existed.
-      // Multi-entrypoint apps declare these on each entrypoint's contract; the
-      // re-export loop below relocates each one to `app/generated/{entrypoint}/`.
-      when (!artifactSchemas.isEmpty) {
-        ["app/generated/artifact_schemas.json"] = artifactSchemasOutput
-      }
-    }
-
-    // ── multi-entrypoint mode (entrypoints is non-empty) ──────────────────
-    when (!entrypoints.isEmpty) {
-      // hoisted credential files (deduped by filename)
-      for (fileName, files in credentialFileGroups) {
-        ["app/generated/\(fileName)"] = files.first.output
-      }
-      // The package marker for the generated tree itself, as in
-      // single-entrypoint mode: each entrypoint directory carries its own
-      // `__init__.py`, and this one makes `app.generated` a regular package
-      // rather than a namespace package.
-      when (emitGeneratedArtifacts && entrypoints.toList().any((e) -> e.contract != null)) {
-        ["app/generated/__init__.py"] = new FileOutput { text = "" }
-      }
-      // per-entrypoint artifacts under app/generated/{entrypoint.name}/
-      when (emitGeneratedArtifacts) {
-        for (entrypoint in entrypoints) {
-          when (entrypoint.contract != null) {
-            for (fileName, fileOutput in entrypoint.contract!!.output.files) {
-              // `_e2e_base.py` is deliberately NOT relocated: the sub-contract
-              // rendered it believing it was a standalone app, so its identity
-              // fields name the entrypoint instead of the bundle and it carries
-              // neither `manifest_path` nor `entrypoint`. The bundle-scoped
-              // generator below replaces it. Every other file relocates as before.
-              when (normalizeContractFileName(fileName) != ""
-                    && normalizeContractFileName(fileName) != "_e2e_base.py"
-                    && !isCredentialFile(entrypoint, fileName)
-                    // FND-6070: with a snake_case package, the kebab-case dir is
-                    // no longer marked as a package (see emitSnakeCaseInputPackages).
-                    && !(emitsSnakeInputPackage(entrypoint)
-                         && normalizeContractFileName(fileName) == "__init__.py")) {
-                [bundleEntrypointFilePath(entrypoint, fileName)] =
-                  if (normalizeContractFileName(fileName) == "_input.py") bundleInputPy(entrypoint.name, fileOutput)
-                  else if (isSystemSubContract(entrypoint) && fileName == entrypoint.contract!!.inputContractPath)
-                    bundleCallerNode(entrypoint)
-                  else if (isSystemApp && fileName == systemBundleManifestKey)
-                    systemBundleManifest(entrypoint)
-                  else fileOutput
-              }
-            }
-            ["app/generated/\(bundleEntrypointDir(entrypoint))/_e2e_base.py"] = generateBundleE2EBasePy(entrypoint)
-            // FND-6070: the same input model again under a snake_case package,
-            // so app code can import it. The kebab-case copy above stays.
-            when (emitsSnakeInputPackage(entrypoint)) {
-              for (fileName, fileOutput in entrypoint.contract!!.output.files) {
-                when (normalizeContractFileName(fileName) == "_input.py") {
-                  ["app/generated/\(entrypoint.name.replaceAll("-", "_"))/_input.py"] =
-                    bundleInputPy(entrypoint.name, fileOutput)
-                  ["app/generated/\(entrypoint.name.replaceAll("-", "_"))/__init__.py"] =
-                    new FileOutput { text = "" }
-                }
-              }
-            }
-          }
-        }
-      }
-    }
-
-  }
 
 output =
   let (_jdbcCheck = jdbcInvariant)
@@ -6792,7 +6245,6 @@ output =
   let (_credCheck = _credentialConflictCheck)
   let (_addCredCheck = _additionalCredentialConfigsCheck)
   let (_wfAliasCheck = _workflowConfigAliasesCheck)
-  let (_extraTopLevelKeysCheck = _extraTopLevelCheck)
   // Forced here because nothing that renders atlan.yaml reads it, so it would
   // otherwise never be evaluated.
   let (_sysAppCheck = _systemAppCheck)
@@ -6807,6 +6259,9 @@ output =
   // is a supported opt-out, and a lazily-evaluated check inside that node would
   // let a reserved-name collision through for exactly those contracts.
   let (_reservedUiCheck = reservedUiFieldInvariant)
+  // Forced for the same reason: `_input.py` and `_e2e_substitutions.py` both
+  // emit these attributes, and a bundle root renders neither.
+  let (_widgetFieldNameCheck = widgetFieldNameInvariant)
   // Same reasoning, streaming-conditional: the arg loops skip these names rather
   // than refusing them, so without this force the collision is silent.
   let (_streamingReservedUiCheck = streamingReservedUiFieldInvariant)
@@ -6826,12 +6281,133 @@ output =
   let (_treeSelectionCheck = _treeSelectionWidgetCheck)
   let (_stringMapCheck = _stringMapWidgetCheck)
   let (_treeFilterCheck = _treeFilterModeCheck)
-  let (_hiddenExtractionMethodOutputCheck = _hiddenExtractionMethodCheck)
-  let (_extraFilesPathCheck = _extraFilesCheck)
+  let (_e2eCredOutput = generateE2ECredentialPy())
+  let (_e2eSubsOutput = generateE2ESubstitutionsPy())
   new ModuleOutput {
-    files = (toolkitOutputFiles) {
-      for (path, file in extraFileOutputs) {
-        [path] = file
+    files = new Mapping {
+
+      // ── repo-root files ────────────────────────────────────────────────────
+      when (emitAtlanYaml) {
+        ["atlan.yaml"] = atlanYamlOutput
       }
+      when (emitAppYaml) {
+        ["app.yaml"] = appYamlOutput
+      }
+
+      // ── single-entrypoint mode ────────────────────────────────────────────
+      when (entrypoints.isEmpty) {
+        // uiConfig-dependent runtime artifacts
+        when (uiConfig != null) {
+          ["app/generated/\(workflowConfigName).json"] = workflowConfigOutput
+          for (alias in workflowConfigAliases) {
+            ["app/generated/\(alias).json"] = workflowConfigOutput
+          }
+          when (primaryConfigmapWritten) {
+            ["app/generated/\(connectorConfigName).json"] = credentialConfigOutput
+          }
+          for (c in additionalCredentialConfigs) {
+            ["app/generated/\(c.name).json"] = additionalCredentialConfigOutputs[c.name]
+          }
+          ["app/generated/manifest.json"] = manifestOutput
+        }
+        // The input model: from uiConfig, `inputs`, or both. `inputs` alone
+        // (a system app) renders it with no manifest or configmap.
+        when (uiConfig != null || !inputs.isEmpty) {
+          ["app/generated/_input.py"] = generateInputClassPy()
+          ["app/generated/__init__.py"] = new FileOutput { text = "" }
+        }
+        // The DAG node a system app's callers add to start it, derived from
+        // `inputs` so no caller restates the app's args by hand.
+        when (isSystemApp && !inputs.isEmpty) {
+          [inputContractPath] = new FileOutput {
+            text = InputContractPkg.render(
+              inputContractClassName,
+              name,
+              inputContractAppName,
+              displayName,
+              workflowTypeResolved,
+              inputContractTaskQueue,
+              inputs.toMap(),
+              inputNestedClasses,
+              inputContractToolkitImport
+            )
+          }
+        }
+        // e2e test-harness artifacts (independent of uiConfig)
+        ["app/generated/_e2e_base.py"] = generateE2EBasePy()
+        when (_e2eCredOutput != null) {
+          ["app/generated/_e2e_credential.py"] = _e2eCredOutput!!
+        }
+        when (_e2eSubsOutput != null) {
+          ["app/generated/_e2e_substitutions.py"] = _e2eSubsOutput!!
+        }
+        // artifact schema declarations (ADR-0020) — also independent of uiConfig:
+        // a declaration describes data hand-offs, which an app has whether or not
+        // it renders a setup form. Gated on non-empty so an app that declares
+        // nothing generates byte-identical output to before this block existed.
+        // Multi-entrypoint apps declare these on each entrypoint's contract; the
+        // re-export loop below relocates each one to `app/generated/{entrypoint}/`.
+        when (!artifactSchemas.isEmpty) {
+          ["app/generated/artifact_schemas.json"] = artifactSchemasOutput
+        }
+      }
+
+      // ── multi-entrypoint mode (entrypoints is non-empty) ──────────────────
+      when (!entrypoints.isEmpty) {
+        // hoisted credential files (deduped by filename)
+        for (fileName, files in credentialFileGroups) {
+          ["app/generated/\(fileName)"] = files.first.output
+        }
+        // The package marker for the generated tree itself, as in
+        // single-entrypoint mode: each entrypoint directory carries its own
+        // `__init__.py`, and this one makes `app.generated` a regular package
+        // rather than a namespace package.
+        when (emitGeneratedArtifacts && entrypoints.toList().any((e) -> e.contract != null)) {
+          ["app/generated/__init__.py"] = new FileOutput { text = "" }
+        }
+        // per-entrypoint artifacts under app/generated/{entrypoint.name}/
+        when (emitGeneratedArtifacts) {
+          for (entrypoint in entrypoints) {
+            when (entrypoint.contract != null) {
+              for (fileName, fileOutput in entrypoint.contract!!.output.files) {
+                // `_e2e_base.py` is deliberately NOT relocated: the sub-contract
+                // rendered it believing it was a standalone app, so its identity
+                // fields name the entrypoint instead of the bundle and it carries
+                // neither `manifest_path` nor `entrypoint`. The bundle-scoped
+                // generator below replaces it. Every other file relocates as before.
+                when (normalizeContractFileName(fileName) != ""
+                      && normalizeContractFileName(fileName) != "_e2e_base.py"
+                      && !isCredentialFile(entrypoint, fileName)
+                      // FND-6070: with a snake_case package, the kebab-case dir is
+                      // no longer marked as a package (see emitSnakeCaseInputPackages).
+                      && !(emitsSnakeInputPackage(entrypoint)
+                           && normalizeContractFileName(fileName) == "__init__.py")) {
+                  [bundleEntrypointFilePath(entrypoint, fileName)] =
+                    if (normalizeContractFileName(fileName) == "_input.py") bundleInputPy(entrypoint.name, fileOutput)
+                    else if (isSystemSubContract(entrypoint) && fileName == entrypoint.contract!!.inputContractPath)
+                      bundleCallerNode(entrypoint)
+                    else if (isSystemApp && fileName == systemBundleManifestKey)
+                      systemBundleManifest(entrypoint)
+                    else fileOutput
+                }
+              }
+              ["app/generated/\(bundleEntrypointDir(entrypoint))/_e2e_base.py"] = generateBundleE2EBasePy(entrypoint)
+              // FND-6070: the same input model again under a snake_case package,
+              // so app code can import it. The kebab-case copy above stays.
+              when (emitsSnakeInputPackage(entrypoint)) {
+                for (fileName, fileOutput in entrypoint.contract!!.output.files) {
+                  when (normalizeContractFileName(fileName) == "_input.py") {
+                    ["app/generated/\(entrypoint.name.replaceAll("-", "_"))/_input.py"] =
+                      bundleInputPy(entrypoint.name, fileOutput)
+                    ["app/generated/\(entrypoint.name.replaceAll("-", "_"))/__init__.py"] =
+                      new FileOutput { text = "" }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+
     }
   }

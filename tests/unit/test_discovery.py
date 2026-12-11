@@ -101,15 +101,9 @@ class TestLoadAppClass:
         mod_name = "_test_discovery_app_module"
         mod = types.ModuleType(mod_name)
 
-        class _In(Input):
-            x: str = ""
-
-        class _Out(Output):
-            y: str = ""
-
         class _MyDiscApp(App):
-            async def run(self, input: _In) -> _Out:
-                return _Out()
+            async def run(self, input: _DiscInput) -> _DiscOutput:
+                return _DiscOutput()
 
         _MyDiscApp.__module__ = mod_name
         mod.MyDiscApp = _MyDiscApp  # type: ignore[attr-defined]
@@ -159,16 +153,10 @@ class TestLoadHandlerClass:
     ) -> types.ModuleType:
         mod = types.ModuleType(mod_name)
 
-        class _In(Input):
-            x: str = ""
-
-        class _Out(Output):
-            y: str = ""
-
         # Create a proper App subclass
         class _ConcreteApp(App):
-            async def run(self, input: _In) -> _Out:
-                return _Out()
+            async def run(self, input: _DiscInput) -> _DiscOutput:
+                return _DiscOutput()
 
         _ConcreteApp.__name__ = app_class_name
         _ConcreteApp.__qualname__ = app_class_name
@@ -201,15 +189,9 @@ class TestLoadHandlerClass:
 
         app_module = types.ModuleType(app_mod)
 
-        class _In(Input):
-            x: str = ""
-
-        class _Out(Output):
-            y: str = ""
-
         class _AppForHandler(App):
-            async def run(self, input: _In) -> _Out:
-                return _Out()
+            async def run(self, input: _DiscInput) -> _DiscOutput:
+                return _DiscOutput()
 
         _AppForHandler.__module__ = app_mod
         app_module.MyApp = _AppForHandler  # type: ignore[attr-defined]
@@ -239,15 +221,9 @@ class TestLoadHandlerClass:
         mod_name = "_test_disc_convention"
         mod = types.ModuleType(mod_name)
 
-        class _In(Input):
-            x: str = ""
-
-        class _Out(Output):
-            y: str = ""
-
         class ConventionApp(App):
-            async def run(self, input: _In) -> _Out:
-                return _Out()
+            async def run(self, input: _DiscInput) -> _DiscOutput:
+                return _DiscOutput()
 
         class ConventionAppHandler(Handler):
             pass
@@ -268,15 +244,9 @@ class TestLoadHandlerClass:
         mod_name = "_test_disc_fallback"
         mod = types.ModuleType(mod_name)
 
-        class _In(Input):
-            x: str = ""
-
-        class _Out(Output):
-            y: str = ""
-
         class FallbackApp(App):
-            async def run(self, input: _In) -> _Out:
-                return _Out()
+            async def run(self, input: _DiscInput) -> _DiscOutput:
+                return _DiscOutput()
 
         class CustomNamedHandler(Handler):
             pass
@@ -298,15 +268,9 @@ class TestLoadHandlerClass:
         mod_name = "_test_disc_no_handler"
         mod = types.ModuleType(mod_name)
 
-        class _In(Input):
-            x: str = ""
-
-        class _Out(Output):
-            y: str = ""
-
         class NoHandlerApp(App):
-            async def run(self, input: _In) -> _Out:
-                return _Out()
+            async def run(self, input: _DiscInput) -> _DiscOutput:
+                return _DiscOutput()
 
         NoHandlerApp.__module__ = mod_name
         mod.NoHandlerApp = NoHandlerApp  # type: ignore[attr-defined]

@@ -21,6 +21,7 @@ from application_sdk.contracts.types import (
     ConnectionRef,
     FileReference,
 )
+from application_sdk.credentials.errors import CredentialRoutingError
 from application_sdk.credentials.ref import CredentialRef
 from application_sdk.templates.contracts.sql_metadata import (
     ExtractionInput,
@@ -1128,7 +1129,7 @@ class TestResolveCredentialRefConnectionFallback:
         assert ref is not None
         assert ref.credential_guid == "explicit"
 
-    def test_agent_mode_is_not_sent_to_the_vault(self) -> None:
+    def test_agent_mode_without_spec_is_refused_not_sent_to_the_vault(self) -> None:
         from types import SimpleNamespace  # noqa: PLC0415
 
         agent_mode = SimpleNamespace(
@@ -1138,11 +1139,16 @@ class TestResolveCredentialRefConnectionFallback:
             credential_ref=None,
             connection=self._input().connection,
         )
-        assert SqlApp().resolve_credential_ref(agent_mode) is None  # type: ignore[arg-type]
+        # Refused, as route_credentials refuses it: neither None (a run with no
+        # credential) nor the connection's vault GUID (FND-6133).
+        with pytest.raises(CredentialRoutingError):
+            SqlApp().resolve_credential_ref(agent_mode)  # type: ignore[arg-type]
 
-    def test_agent_spec_without_agent_method_is_not_sent_to_the_vault(self) -> None:
+    def test_agent_spec_without_agent_method_is_refused_not_sent_to_the_vault(
+        self,
+    ) -> None:
         # A populated agent spec with no extraction_method: the gate skips the
-        # fallback, so the task path must too.
+        # connection fallback, so the task path must too.
         from types import SimpleNamespace  # noqa: PLC0415
 
         from application_sdk.credentials.ingress import (  # noqa: PLC0415
@@ -1158,7 +1164,10 @@ class TestResolveCredentialRefConnectionFallback:
             credential_ref=None,
             connection=self._input().connection,
         )
-        assert SqlApp().resolve_credential_ref(inp) is None  # type: ignore[arg-type]
+        # A spec on a direct-mode input with no GUID is refused, as
+        # route_credentials refuses it (FND-6133).
+        with pytest.raises(CredentialRoutingError):
+            SqlApp().resolve_credential_ref(inp)  # type: ignore[arg-type]
 
     def test_declared_named_refs_skip_the_fallback(self) -> None:
         from application_sdk.templates.contracts.sql_query import (  # noqa: PLC0415

@@ -57,6 +57,7 @@ def _service():
         app_name="lazy-temporal",
         app_class=_LazyTemporalApp,
         temporal_host="127.0.0.1:1",
+        serve_workflow_start=True,
     )
 
 

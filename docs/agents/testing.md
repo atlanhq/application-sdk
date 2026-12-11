@@ -5,6 +5,7 @@
 - Current tests live in `tests/unit/`, which mirrors `application_sdk/`: `application_sdk/a/b/c.py` → `tests/unit/a/b/test_c.py` (so `_runtime/` → `tests/unit/_runtime/`, `execution/_temporal/interceptors/` → `tests/unit/execution/_temporal/interceptors/`). `tests/unit/test_unit_tree_mirrors_package.py` fails a test directory with no package counterpart; a deliberate exception goes in its `_NOT_MIRRORED` with what it tests instead.
 - Before writing a local double, look for a shared one. `tests/unit/_doubles.py` holds `FakeClock` (an injected monotonic clock with `advance`), `StaticHandler` (a `Handler` whose entry points succeed empty), `SiblingProbe` (fan-out first-failure), `loaded_after_importing` / `loaded_after_running` (fresh-interpreter import probes), `record_connect_params` (SQLAlchemy `do_connect` recorder) and the Temporal interceptor inputs; `MockSecretStore` records `get_optional` calls (`get_get_optional_calls()`), so a store that only records or answers from a dict is a `MockSecretStore`. Directory fixtures live in the nearest `conftest.py`: `store` in `tests/unit/storage/` (memory) and `tests/integration/` (local), `mock_next` in `tests/unit/execution/_temporal/interceptors/`, and the emulator guards `require_minio` / `require_azurite` / `require_testbench` in `tests/integration/storage/` (opt in with `pytestmark = pytest.mark.usefixtures("require_minio")`). A double used by one module stays in it; move it to `_doubles.py` when a second module needs it.
 - Keep a test module under 1,500 lines. When one grows past that, split it by the area it covers and move shared handlers and factories into a support module beside it — `tests/unit/handler/test_service_*.py` share `_service_support.py`. `.github/scripts/tests/test_module_size.py` fails any `.py` file under `tests/unit`, `.github/scripts/tests` or `packages/conformance/tests` over 1,500 lines, support modules included; the files that were already over it are listed in its `_BASELINE` and may not grow. It runs in the CI script tests, which run on every PR, so a PR touching only one test root still runs it.
+- Delete a fixture nothing requests, or a support-module function or class nothing uses. `.github/scripts/tests/test_no_dead_fixtures.py` fails on one under `tests`, `.github/scripts/tests` or `packages/conformance/tests`, and runs on every PR beside the module-size guard. A new guard that reads more than one test root goes in `.github/scripts/tests` and its `test-root guards` job, not under `tests/`; `.github/scripts/tests/test_test_root_guards.py` fails otherwise.
 - A unit test that takes ≥10s on its own (a throughput comparison, a 100k-key scale probe) gets `@pytest.mark.perf`. `addopts` excludes it from the 12-leg matrix; the `Unit Perf Tests` job runs it once, in one process, with `uv run pytest tests/unit -m perf`. Every other unit test runs under a 120s per-test `--timeout` in CI, and only the ubuntu 3.12 leg measures coverage.
 - An unconditional `@pytest.mark.skip`, or an unconditional strict `@pytest.mark.xfail` (`strict=True`, or `xfail_strict` set in the ini), must name its ticket in the reason (`reason="waits on FND-1234"`); the hook in `tests/conftest.py` fails the test otherwise (FND-4286, FND-5241). Fix or delete a broken test instead of skipping it. `skipif`, a conditional `xfail` and a non-strict `xfail` are not checked.
 - For how a *consumer app's* tests should be laid out, read `docs/agents/canonical-apps.md` and then the app itself — not an arbitrary `atlan-*-app`, which may be mid-migration or carry deprecated patterns.
@@ -95,8 +96,9 @@ and one matrix leg goes red at random (FND-4233). Assert the property instead:
   A ratio of two millisecond timings swings past any bar under load, even
   fastest-of-five.
 
-`tests/unit/test_no_wall_clock_asserts.py` fails on any new ordered assertion,
+`.github/scripts/tests/test_no_wall_clock_asserts.py` fails on any new ordered assertion,
 in any of those three test roots, over a clock delta or a value named `elapsed`/`lag`/`ticks`/`gap(s)`/`took`.
+It runs in the CI script tests, which run on every PR, so a PR touching only one test root still runs it.
 
 ## A "Must Not Raise" Test Asserts the Failure Was Reached
 
@@ -150,6 +152,54 @@ Boundary: the capture covers rows the gate **activity** emits. The workflow
 wrapper's `skipped` / `no_verdict` rows go through Temporal's `workflow.logger`
 (`app/base.py`), which the capture does not read — pin those paths against
 `workflow.logger` directly.
+
+## Running the Preflight Scenarios
+
+`run_preflight_scenarios` runs the standard preflight faults against an app's
+handler on both surfaces that serve it: the worker's gate activity (in a real
+Temporal activity context, hard posture, final attempt) and `POST
+/workflows/v1/check` on the API host's app from `build_asgi_app`. Nothing
+between the surface and the handler is mocked; the run goes through the shared
+preflight runner. One call, inside a suite that already uses the integration
+kit:
+
+```python
+from application_sdk.testing.preflight import run_preflight_scenarios
+
+
+async def test_preflight_scenarios(integration_handler, source_credentials):
+    await run_preflight_scenarios(
+        integration_handler,
+        app_name="mysql",
+        credentials=source_credentials,
+        unreachable_credentials={**source_credentials, "port": 1},
+    )
+```
+
+| Fault | Runs | Expected |
+| --- | --- | --- |
+| `none` | the app's handler, `credentials` | READY or PARTIAL; the gate proceeds |
+| `auth_failure` | the app's handler, every secret-named value replaced | NOT_READY, `AUTH`; the gate blocks |
+| `unreachable_source` | the app's handler, `unreachable_credentials` | NOT_READY, `SOURCE_UNAVAILABLE`; the gate blocks |
+| `hung_probe` | an injected probe that never answers | `TIMEOUT` within the budget (504 on the host); the probe is cancelled |
+| `budget_overrun` | an injected probe that ignores cancellation | `TIMEOUT` within the budget; the runner asked it to stop |
+| `cancellation` | an injected probe; the caller is cancelled mid-probe | the cancellation reaches the caller; the probe stops; no gate row |
+| `malformed_output` | an injected probe returning a dict | `INTERNAL` (500 on the host); never a verdict |
+
+Every cell also fails if a failed check has no typed error, or if the value of
+a secret-named credential it ran with (`extra` included) reaches the verdict,
+the HTTP body or the gate's outcome row. Values are compared decoded, so JSON
+escaping cannot hide one. A value of four characters or more counts anywhere;
+a shorter one only as a token of its own, the rule the runner masks by. Gate
+cells run one at a time per process, because the secret store they swap is
+process-wide. It raises one `AssertionError` naming every failed cell; pass
+`check=False` for the `PreflightScenarioReport` instead. Narrow a run with
+`faults=` and `surfaces=`. The hung and overrun cells take the budget (5s at
+least) each.
+
+The injected faults test the runner, not the app, so the SDK proves them in
+its own suite (`tests/unit/testing/test_preflight_harness.py`); an app runs
+them to prove its handler is wired to the real surfaces.
 
 ## Asserting Other Log Lines
 

@@ -447,7 +447,6 @@ class AppWorker:
         self._pusher = PushGatewayClient(
             url=PROMETHEUS_PUSHGATEWAY_URL,
             job=f"{self._primary_app_name or 'application-sdk'}-worker",
-            task_queue=self._task_queue,
             interval_s=PROMETHEUS_PUSHGATEWAY_INTERVAL_SECONDS,
             delete_on_shutdown=PROMETHEUS_PUSHGATEWAY_DELETE_ON_SHUTDOWN,
             sweep_stale_on_start=PROMETHEUS_PUSHGATEWAY_SWEEP_STALE_ON_START,
@@ -495,6 +494,9 @@ class AppWorker:
     async def __aenter__(self) -> Worker:
         await _emit_worker_start_event(**self._start_event_params)
         # Metrics is best-effort: never block the worker on a metrics failure.
+        # start() returns without touching the gateway; the stale-group sweep
+        # runs in the background, so a degraded gateway cannot delay the
+        # first poll.
         try:
             await self._start_metrics_push()
         except Exception:
@@ -527,6 +529,9 @@ class AppWorker:
         """For callers that use worker.run() directly."""
         await _emit_worker_start_event(**self._start_event_params)
         # Metrics is best-effort: never block the worker on a metrics failure.
+        # start() returns without touching the gateway; the stale-group sweep
+        # runs in the background, so a degraded gateway cannot delay the
+        # first poll.
         try:
             await self._start_metrics_push()
         except Exception:
@@ -788,8 +793,14 @@ def build_interceptors(
 
     all_interceptors.extend(interceptors or [])
 
-    if interceptor_settings.enable_output_interceptor:
-        all_interceptors.append(OutputInterceptor())
+    # Always registered: it also persists skipped-record and fetch-failure
+    # parts, feeds the run-end merges and checks activity results decode. The
+    # setting gates only merging the UI metrics into the workflow result.
+    all_interceptors.append(
+        OutputInterceptor(
+            merge_outputs_into_result=interceptor_settings.enable_output_interceptor
+        )
+    )
 
     all_interceptors.append(
         EventInterceptor(activity_events=interceptor_settings.enable_event_interceptor)
@@ -919,6 +930,9 @@ def create_worker(
     from application_sdk.execution._temporal.preflight_transport import (  # noqa: PLC0415 — lazy: loaded with the gate machinery above
         InProcessPreflightTransport,
     )
+    from application_sdk.handler._dispatch import (  # noqa: PLC0415 — lazy: loaded with the gate machinery above
+        _discover_handler_fn,
+    )
     from application_sdk.handler._warmup import (  # noqa: PLC0415 — lazy: loaded with the gate machinery above
         warmup_ceiling_seconds,
         warmup_probe_timeout_seconds,
@@ -944,6 +958,12 @@ def create_worker(
         resolved_app_name
     ]
     name_to_app_cls = {m.name: m.app_cls for m in sdr_registered_apps}
+    # The version workflow registration serves (AppRegistry.get: the latest),
+    # not whichever version list_all() happens to yield last.
+    name_to_entrypoints = {
+        name: list(sdr_registry.get(name).entry_points)
+        for name in dict.fromkeys(m.name for m in sdr_registered_apps)
+    }
 
     # Every app gets the warmup poll activity (FND-3039): whether an app has a
     # warmup is its handler's answer at run time (Handler.warmup's default
@@ -1098,7 +1118,14 @@ def create_worker(
                 probe_timeout_seconds=probe_timeout,
                 # The default Handler.warmup answers READY; knowing that here
                 # spares every app without a warmup a credential read per run.
-                has_warmup=type(gate_handler).warmup is not Handler.warmup,
+                # An entry point's module hook (app.<segment>.handler.warmup)
+                # is a warmup too: the transport resolves it, as /check does.
+                has_warmup=type(gate_handler).warmup is not Handler.warmup
+                or any(
+                    _discover_handler_fn(ep, "app", "warmup") is not None
+                    for ep in name_to_entrypoints.get(name, ())
+                    if ep
+                ),
             )
         )
     task_activities = [*task_activities, *gate_activities]

@@ -44,6 +44,7 @@ import obstore
 
 from application_sdk._deprecation import deprecated
 from application_sdk._runtime.offload import run_in_thread
+from application_sdk._storage_keys import require_non_root_key
 from application_sdk.common._listing import (
     SYNC_INDEX_DIRNAME,
     has_internal_component,
@@ -379,10 +380,19 @@ async def delete_prefix(
         counted — only objects this call actually removed.
 
     Raises:
+        StorageRootKeyError: *prefix* names the store root — ``""``, ``"."``,
+            ``"/"`` or the staging root (``./local/tmp``) itself; with
+            ``normalize=False``, ``""`` or only ``/``.  As a prefix that is
+            every object in the bucket, every app's data, so the call is
+            refused before any store is resolved or listed.  Shared guard:
+            :func:`~application_sdk._storage_keys.require_non_root_key`.
         StorageError: If the listing fails, or if a deletion fails for any
             reason other than the key already being gone.
         ObjectStoreNotProvidedError: If *store* is ``None`` and no infrastructure store is set.
     """
+    # Refuse the store root before anything else: an empty normalised prefix
+    # lists, and so deletes, every object in the bucket (FND-6121).
+    require_non_root_key(prefix, field="prefix", normalize=normalize)
     resolved = _resolve_store(store)
     prefix = _normalize_listing_prefix(prefix, normalize)
 
