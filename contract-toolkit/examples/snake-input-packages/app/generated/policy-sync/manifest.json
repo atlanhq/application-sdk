@@ -1,0 +1,28 @@
+{
+  "execution_mode": "automation-engine",
+  "dag": {
+    "extract": {
+      "activity_name": "execute_workflow",
+      "activity_display_name": "Extract Policy Sync Metadata",
+      "app_name": "policy-sync",
+      "inputs": {
+        "workflow_type": "policy-sync",
+        "app_name": "policy-sync",
+        "app_id": "",
+        "argo_workflow_slug": "",
+        "task_queue": "atlan-policy-sync-{deployment_name}",
+        "args": {
+          "app_name": "policy-sync",
+          "credential": "{{credential}}",
+          "agent_json": "{{agent-json}}",
+          "extraction_method": "{{extraction-method}}",
+          "policy_guid": "{{policy-guid}}",
+          "batch_size": "{{batch-size}}"
+        }
+      },
+      "error_handling": {
+        "start_to_close_timeout_seconds": 86400
+      }
+    }
+  }
+}
