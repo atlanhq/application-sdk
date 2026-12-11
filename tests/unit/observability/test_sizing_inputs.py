@@ -91,10 +91,44 @@ class TestFileReferenceSizing:
         monkeypatch.setattr(mod, "_MAX_FILES_WALKED", 3)
         for i in range(10):
             _file(tmp_path, f"many/{i}", 10)
-        total, count, hit_cap = _walk(str(tmp_path / "many"), 3)
-        assert hit_cap is True
-        assert count == 3
-        assert total == 30
+        walked = _walk(str(tmp_path / "many"), 3)
+        assert walked.hit_cap is True
+        assert walked.file_count == 3
+        assert walked.bytes == 30
+
+    def test_failed_stats_spend_the_cap(self, tmp_path, monkeypatch):
+        """Files vanishing mid-walk must not let the walk stat past the cap."""
+        import application_sdk.observability.sizing_inputs as mod
+
+        monkeypatch.setattr(mod, "_MAX_FILES_WALKED", 3)
+        for i in range(5):
+            _file(tmp_path, f"a/{i}", 100)
+            _file(tmp_path, f"b/{i}", 100)
+        model = _Model(
+            refs=[
+                FileReference(local_path=str(tmp_path / "a")),
+                FileReference(local_path=str(tmp_path / "b")),
+            ]
+        )
+        stats = []
+        real_getsize = os.path.getsize
+
+        def _first_two_vanish(path):
+            stats.append(path)
+            if len(stats) <= 2:
+                raise FileNotFoundError(path)
+            return real_getsize(path)
+
+        with (
+            private_stdlib(sizing_inputs, "os") as local_os,
+            private_stdlib(local_os, "path") as local_path,
+        ):
+            monkeypatch.setattr(local_path, "getsize", _first_two_vanish)
+            got = describe_inputs(model)
+        assert len(stats) == 3
+        assert got == InputSize(
+            bytes=100, file_count=1, basis="file_reference", truncated=True
+        )
 
     def test_cap_spans_every_reference_of_one_activity(self, tmp_path, monkeypatch):
         """The cap is per activity: N references must not stat N times the cap."""
