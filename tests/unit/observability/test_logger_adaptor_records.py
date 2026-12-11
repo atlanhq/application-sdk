@@ -1168,3 +1168,17 @@ class TestProcessV3CorrelationBridge:
                 v3.return_value = None
                 _, kwargs = logger_adapter.process("m", {})
                 assert "correlation_id" not in kwargs
+
+
+def test_app_context_module_is_a_logging_facade_for_caller_attribution():
+    """``_caller_depth`` skips ``app/context.py`` frames, so a task's
+    ``self.logger`` record names the task, not ``_WorkflowSafeLogger``.
+
+    The facade path is built from this module's own path; this fails if
+    ``app/context.py`` moves without the set following it.
+    """
+    import application_sdk.app.context as app_context
+    from application_sdk.observability.logger_adaptor import _LOGGING_FACADE_FILES
+
+    context_file = app_context._WorkflowSafeLogger._log.__code__.co_filename
+    assert context_file in _LOGGING_FACADE_FILES

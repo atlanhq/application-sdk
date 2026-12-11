@@ -447,7 +447,6 @@ class AppWorker:
         self._pusher = PushGatewayClient(
             url=PROMETHEUS_PUSHGATEWAY_URL,
             job=f"{self._primary_app_name or 'application-sdk'}-worker",
-            task_queue=self._task_queue,
             interval_s=PROMETHEUS_PUSHGATEWAY_INTERVAL_SECONDS,
             delete_on_shutdown=PROMETHEUS_PUSHGATEWAY_DELETE_ON_SHUTDOWN,
             sweep_stale_on_start=PROMETHEUS_PUSHGATEWAY_SWEEP_STALE_ON_START,
@@ -495,6 +494,9 @@ class AppWorker:
     async def __aenter__(self) -> Worker:
         await _emit_worker_start_event(**self._start_event_params)
         # Metrics is best-effort: never block the worker on a metrics failure.
+        # start() returns without touching the gateway; the stale-group sweep
+        # runs in the background, so a degraded gateway cannot delay the
+        # first poll.
         try:
             await self._start_metrics_push()
         except Exception:
@@ -527,6 +529,9 @@ class AppWorker:
         """For callers that use worker.run() directly."""
         await _emit_worker_start_event(**self._start_event_params)
         # Metrics is best-effort: never block the worker on a metrics failure.
+        # start() returns without touching the gateway; the stale-group sweep
+        # runs in the background, so a degraded gateway cannot delay the
+        # first poll.
         try:
             await self._start_metrics_push()
         except Exception:

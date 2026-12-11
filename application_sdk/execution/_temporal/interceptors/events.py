@@ -469,15 +469,43 @@ def _send_lifecycle_event_to_segment(event: Event) -> None:
         logger.debug("Failed to send lifecycle event to Segment", exc_info=True)
 
 
+# Set by the first publish that finds no event binding, so that case logs once
+# per process rather than once per event.
+_no_event_binding_warned: bool = False
+
+
+def _warn_no_event_binding_once(event_name: str) -> None:
+    """Log that lifecycle events are skipped, once per process.
+
+    The event store is opt-in, so a missing binding is usually by design: say
+    so on the first skip, then stay quiet so an app that never enabled it is
+    not flooded with one line per activity.
+    """
+    global _no_event_binding_warned
+    if _no_event_binding_warned:
+        return
+    _no_event_binding_warned = True
+    logger.warning(
+        "Lifecycle event %s not published: no event binding. The event store "
+        "is off (deploy.dapr.eventstore in atlan.yaml) or was not found at "
+        "startup; further lifecycle events from this process are skipped "
+        "without logging",
+        event_name,
+    )
+
+
 async def _publish_event_via_binding(
     event: Event,
     *,
     direct_publish_timeout: float | None = None,
-) -> None:
+) -> bool:
     """Publish an event using the v3 infrastructure event binding.
 
-    Silently skips if no event binding is configured. Enriches event
-    metadata and sends Segment metrics as a side-channel.
+    Returns ``True`` when the event was published (through the binding or the
+    direct-HTTPS fallback) and ``False`` when it was skipped: no infrastructure,
+    or no event binding configured, which logs one WARNING per process on the
+    first skip. Enriches event metadata and sends Segment metrics as a
+    side-channel.
 
     If the binding call fails in a way that proves the event never reached
     Event Ingress, re-sends it directly over HTTPS (see
@@ -492,8 +520,11 @@ async def _publish_event_via_binding(
     )
 
     infra = get_infrastructure()
-    if infra is None or infra.event_binding is None:
-        return
+    if infra is None:
+        return False
+    if infra.event_binding is None:
+        _warn_no_event_binding_once(event.event_name)
+        return False
 
     event = _enrich_event_metadata(event)
     _send_lifecycle_event_to_segment(event)
@@ -522,7 +553,7 @@ async def _publish_event_via_binding(
             event.event_type,
             event.get_topic_name(),
         )
-        return
+        return True
 
     # ---- direct-HTTPS fallback (decided outside the except block so the
     # success line below carries no traceback) ----
@@ -615,6 +646,7 @@ async def _publish_event_via_binding(
         event.get_topic_name(),
         url,
     )
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -786,8 +818,10 @@ async def publish_event(event_data: dict) -> None:
     """
     try:
         event = Event(**event_data)
-        await _publish_event_via_binding(event)
-        logger.info("Published event: %s", event_data.get("event_name", ""))
+        # A skip (event store off) already warned once per process; logging
+        # "Published" for it would claim a success on every workflow event.
+        if await _publish_event_via_binding(event):
+            logger.info("Published event: %s", event_data.get("event_name", ""))
     # conformance: ignore[E004] re-raises as typed EventPublishError; exception is propagated to caller
     except Exception as e:
         raise EventPublishError(cause=e) from e

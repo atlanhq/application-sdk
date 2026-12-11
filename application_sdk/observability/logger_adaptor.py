@@ -2,6 +2,7 @@ import asyncio
 import atexit
 import concurrent.futures
 import logging
+import os
 import sys
 import threading
 import time
@@ -885,7 +886,8 @@ def _caller_depth() -> int:
 
     Counts frames up from the function that calls this one (depth 0) to the
     first frame outside the logging machinery: stdlib ``logging``, this module,
-    and frozen ``importlib`` bootstrap. That frame's file, function and line
+    the ``AppContext.logger`` facade in ``application_sdk/app/context.py``, and
+    frozen ``importlib`` bootstrap. That frame's file, function and line
     become loguru's ``file`` / ``function`` / ``line``, exported as OTel
     ``code.filepath`` / ``code.function`` / ``code.lineno`` and as the
     object-store row's ``file`` / ``function`` / ``line``.
@@ -901,7 +903,7 @@ def _caller_depth() -> int:
     while frame is not None:
         filename = frame.f_code.co_filename
         if not (
-            filename == _THIS_FILE
+            filename in _LOGGING_FACADE_FILES
             or filename == logging.__file__
             or filename.startswith("<frozen importlib._bootstrap")
         ):
@@ -916,6 +918,18 @@ def _caller_depth() -> int:
 # The compiled filename of this module, compared against ``co_filename`` the
 # way stdlib logging compares against its own ``_srcfile``.
 _THIS_FILE = _caller_depth.__code__.co_filename
+
+# Files whose frames are logging machinery, not the code that logged: this
+# module, and ``app/context.py``, whose ``AppContext.logger`` (what a task's
+# ``self.logger`` returns) and ``log_*`` helpers forward to this adapter. Built
+# from this file's path rather than by importing ``app.context``, which imports
+# the app layer into observability.
+_LOGGING_FACADE_FILES: frozenset[str] = frozenset(
+    {
+        _THIS_FILE,
+        os.path.join(os.path.dirname(os.path.dirname(_THIS_FILE)), "app", "context.py"),
+    }
+)
 
 
 class InterceptHandler(logging.Handler):

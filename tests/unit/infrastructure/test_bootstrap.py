@@ -351,6 +351,8 @@ class TestCreateInfrastructureEventBinding:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """event_binding is None when eventstore is not registered."""
+        # An inherited ATLAN_ENABLE_EVENTSTORE=true would build the binding.
+        monkeypatch.delenv("ATLAN_ENABLE_EVENTSTORE", raising=False)
         self._make_dapr_env(monkeypatch)
 
         with (
@@ -372,6 +374,147 @@ class TestCreateInfrastructureEventBinding:
 
         mock_binding.assert_not_called()
         assert infra.event_binding is None
+
+    @staticmethod
+    def _write_event_store_yaml(components_dir: Path) -> None:
+        from application_sdk.constants import EVENT_STORE_NAME
+
+        (components_dir / "eventstore.yaml").write_text(
+            "apiVersion: dapr.io/v1alpha1\n"
+            "kind: Component\n"
+            "metadata:\n"
+            f"  name: {EVENT_STORE_NAME}\n"
+            "spec:\n"
+            "  type: bindings.http\n"
+            "  version: v1\n",
+            encoding="utf-8",
+        )
+
+    async def _create_with_metadata(
+        self,
+        monkeypatch: pytest.MonkeyPatch,
+        tmp_path: Path,
+        get_metadata: AsyncMock,
+    ) -> Any:
+        """Run _create_infrastructure with the real metadata read and a stubbed client."""
+        self._make_dapr_env(monkeypatch)
+        monkeypatch.setenv("DAPR_COMPONENTS_PATH", str(tmp_path))
+        client = MagicMock()
+        client.get_metadata = get_metadata
+        with (
+            patch(
+                "application_sdk.infrastructure._dapr.http.AsyncDaprClient",
+                return_value=client,
+            ),
+            patch(
+                f"{self._STORAGE_MOD}.create_store_from_binding_with_put_attrs",
+                return_value=(MagicMock(), None),
+            ),
+            patch(
+                "application_sdk.storage.binding._create_store_from_binding_optional_with_put_attrs",
+                return_value=(None, None),
+            ),
+        ):
+            return await _create_infrastructure()
+
+    async def test_event_binding_built_from_yaml_when_metadata_read_fails(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A failed metadata read no longer turns lifecycle events off for the pod."""
+        monkeypatch.delenv("ATLAN_ENABLE_EVENTSTORE", raising=False)
+        self._write_event_store_yaml(tmp_path)
+        get_metadata = AsyncMock(side_effect=[Exception("sidecar busy"), {}])
+
+        infra = await self._create_with_metadata(monkeypatch, tmp_path, get_metadata)
+
+        assert get_metadata.await_count == 1
+        assert infra.event_binding is not None
+
+    async def test_event_binding_built_from_yaml_when_metadata_omits_it(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Metadata read before the event store registered: built anyway, with a WARNING."""
+        from application_sdk.constants import EVENT_STORE_NAME
+
+        self._write_event_store_yaml(tmp_path)
+        monkeypatch.delenv("ATLAN_ENABLE_EVENTSTORE", raising=False)
+        get_metadata = AsyncMock(
+            return_value={
+                "components": [{"name": "objectstore", "type": "bindings.localstorage"}]
+            }
+        )
+
+        with patch("application_sdk.infrastructure._bootstrap.logger") as mock_log:
+            infra = await self._create_with_metadata(
+                monkeypatch, tmp_path, get_metadata
+            )
+
+        assert infra.event_binding is not None
+        warnings = [
+            c.args[0] % c.args[1:] for c in mock_log.warning.call_args_list if c.args
+        ]
+        assert any(
+            EVENT_STORE_NAME in m and "building the binding anyway" in m
+            for m in warnings
+        ), warnings
+
+    async def test_event_binding_none_without_registration_or_yaml(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Neither registered nor declared on disk: still no binding."""
+        monkeypatch.delenv("ATLAN_ENABLE_EVENTSTORE", raising=False)
+        get_metadata = AsyncMock(side_effect=Exception("sidecar busy"))
+
+        infra = await self._create_with_metadata(monkeypatch, tmp_path, get_metadata)
+
+        assert infra.event_binding is None
+
+    async def test_event_binding_built_when_flag_true_without_yaml(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Enabled but misconfigured is loud: the binding is built and fails per call."""
+        monkeypatch.setenv("ATLAN_ENABLE_EVENTSTORE", "true")
+        get_metadata = AsyncMock(return_value={"components": []})
+
+        infra = await self._create_with_metadata(monkeypatch, tmp_path, get_metadata)
+
+        assert infra.event_binding is not None
+
+    async def test_event_binding_none_when_flag_false_despite_yaml(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """Not enabled stays quiet: a stray YAML does not build an unregistered binding."""
+        from application_sdk.constants import EVENT_STORE_NAME
+
+        monkeypatch.setenv("ATLAN_ENABLE_EVENTSTORE", "false")
+        self._write_event_store_yaml(tmp_path)
+        get_metadata = AsyncMock(return_value={"components": []})
+
+        with patch("application_sdk.infrastructure._bootstrap.logger") as mock_log:
+            infra = await self._create_with_metadata(
+                monkeypatch, tmp_path, get_metadata
+            )
+
+        assert infra.event_binding is None
+        warnings = [
+            c.args[0] % c.args[1:] for c in mock_log.warning.call_args_list if c.args
+        ]
+        assert not any(EVENT_STORE_NAME in m for m in warnings), warnings
+
+    async def test_registered_binding_used_even_when_flag_false(
+        self, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+    ) -> None:
+        """A binding the sidecar registered works, so it is used whatever the flag says."""
+        from application_sdk.constants import EVENT_STORE_NAME
+
+        monkeypatch.setenv("ATLAN_ENABLE_EVENTSTORE", "false")
+        get_metadata = AsyncMock(
+            return_value={"components": [{"name": EVENT_STORE_NAME}]}
+        )
+
+        infra = await self._create_with_metadata(monkeypatch, tmp_path, get_metadata)
+
+        assert infra.event_binding is not None
 
 
 class TestCreateInfrastructureUpstreamStore:
