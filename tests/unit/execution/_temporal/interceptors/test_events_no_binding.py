@@ -22,6 +22,7 @@ from application_sdk.contracts.events import (
 from application_sdk.execution._temporal.interceptors import events as events_module
 from application_sdk.execution._temporal.interceptors.events import (
     _publish_event_via_binding,
+    publish_event,
 )
 
 
@@ -78,3 +79,52 @@ class TestPublishEventWithoutBinding:
             )
 
         mock_log.warning.assert_not_called()
+
+    async def test_publish_event_activity_does_not_log_success_on_skip(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """A skipped workflow event is not logged as published, every time."""
+        monkeypatch.setattr(events_module, "_no_event_binding_warned", True)
+        infra = mock.MagicMock(event_binding=None)
+        with (
+            mock.patch(
+                "application_sdk.infrastructure.context.get_infrastructure",
+                return_value=infra,
+            ),
+            mock.patch.object(events_module, "logger") as mock_log,
+        ):
+            await publish_event(
+                {
+                    "event_type": EventTypes.APPLICATION_EVENT.value,
+                    "event_name": ApplicationEventNames.WORKFLOW_START.value,
+                    "data": {},
+                }
+            )
+
+        mock_log.info.assert_not_called()
+        mock_log.warning.assert_not_called()
+
+    async def test_publish_reports_whether_it_published(
+        self, monkeypatch: pytest.MonkeyPatch
+    ) -> None:
+        """True after a binding publish, False after a skip."""
+        monkeypatch.setattr(events_module, "_no_event_binding_warned", True)
+        monkeypatch.setattr(
+            events_module, "_get_event_auth_headers", mock.AsyncMock(return_value={})
+        )
+        event = Event(
+            event_type=EventTypes.APPLICATION_EVENT.value,
+            event_name=ApplicationEventNames.WORKFLOW_END.value,
+            data={},
+        )
+        bound = mock.MagicMock()
+        bound.event_binding.invoke = mock.AsyncMock()
+        with (
+            mock.patch(
+                "application_sdk.infrastructure.context.get_infrastructure",
+                side_effect=[bound, mock.MagicMock(event_binding=None)],
+            ),
+            mock.patch.object(events_module, "_send_lifecycle_event_to_segment"),
+        ):
+            assert await _publish_event_via_binding(event) is True
+            assert await _publish_event_via_binding(event) is False

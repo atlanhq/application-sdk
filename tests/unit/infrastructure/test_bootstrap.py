@@ -351,6 +351,8 @@ class TestCreateInfrastructureEventBinding:
         monkeypatch: pytest.MonkeyPatch,
     ) -> None:
         """event_binding is None when eventstore is not registered."""
+        # An inherited ATLAN_ENABLE_EVENTSTORE=true would build the binding.
+        monkeypatch.delenv("ATLAN_ENABLE_EVENTSTORE", raising=False)
         self._make_dapr_env(monkeypatch)
 
         with (
