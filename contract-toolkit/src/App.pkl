@@ -4155,7 +4155,7 @@ local function widgetInputField(u: Widgets.UIElement): InputsPkg.InputField =
         default = if ((u as Widgets.NumericInput).default != null) (u as Widgets.NumericInput).default!!.toInt() else 0
       }
     else if (u is Widgets.DateInput)
-      new InputsPkg.IntField { default = 0 }
+      new InputsPkg.IntField { default = (u as Widgets.DateInput).default ?? 0 }
     else if (u is Widgets.FileUploader)
       new InputsPkg.FileReferenceField { nullable = true }
     else if (u is Widgets.ConnectionCreator)
@@ -4574,7 +4574,7 @@ local function getSubsFieldLine(k: String, u: Widgets.UIElement): String? =
   // `_input.py` then validates. The `str` fallback below would submit `""`,
   // which neither `int` nor `FileReference | None` accepts.
   else if (u is Widgets.DateInput)
-    fmtSubsField(pyName, "int", "default=0", k)
+    fmtSubsField(pyName, "int", "default=\((u as Widgets.DateInput).default ?? 0)", k)
   else if (u is Widgets.FileUploader)
     fmtSubsField(pyName, "dict[str, Any] | None", "default=None", k)
   else if (u is Widgets.TagsInput || u is Widgets.InputRepeater)

@@ -840,6 +840,20 @@ class DateInput extends UIElement {
     max = future
     default = defaultDay
   }
+
+  /// The property's top-level `default`, next to `ui`.
+  ///
+  /// Unset (the default) emits no key, so the property renders exactly as
+  /// before: the only default is `ui.default` (from `defaultDay`), which sets
+  /// the date the picker opens on. Set it to reproduce a legacy workflow
+  /// configmap that also carries a top-level default on each date property,
+  /// such as `"default": 0`.
+  ///
+  /// Generated output: `"default": <n>` at the property root, after `ui`. The
+  /// generated `_input.py` `int` field takes the same value as its default; it
+  /// is `0` when this is unset. `ui.default`, the manifest and the e2e codegen
+  /// do not change.
+  default: Int?
 }
 
 /// Widget that allows you to choose either "Yes" or "No".
