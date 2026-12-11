@@ -14,6 +14,10 @@ because it cannot be regression-tested: `set -uo pipefail` (no `-e`)
 meant a failed `gh api` set `available=false` and left the job green,
 making a suppressed upload on an eligible repo indistinguishable from
 genuine ineligibility.
+
+Bootstrap ships a byte copy of this script into consumer repos
+(``MANAGED_ACTION_FILES``). These tests cover that copy too:
+``packages/conformance/tests/test_bootstrap.py`` fails when the two differ.
 """
 
 from __future__ import annotations
