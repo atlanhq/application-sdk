@@ -152,11 +152,13 @@ class TestPushGatewayClientInit:
         assert c._grouping_key["instance"]  # non-empty hostname
 
     def test_task_queue_is_deprecated_and_ignored(self):
-        with pytest.warns(DeprecationWarning, match=r"task_queue"):
+        with pytest.warns(DeprecationWarning, match=r"task_queue") as record:
             c = PushGatewayClient(
                 url="http://localhost:9091", job="j", task_queue="my-q"
             )
         assert "task_queue" not in c._grouping_key
+        # stacklevel points at the code constructing the client.
+        assert record[0].filename == __file__
 
     def test_omitting_task_queue_does_not_warn(self):
         with warnings.catch_warnings():

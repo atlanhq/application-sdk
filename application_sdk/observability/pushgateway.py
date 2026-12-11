@@ -136,6 +136,23 @@ def _is_timeout(error: BaseException) -> bool:
     return isinstance(error, URLError) and isinstance(error.reason, TimeoutError)
 
 
+def _warn_task_queue_deprecated() -> None:
+    """Warn that ``PushGatewayClient(task_queue=...)`` is accepted but ignored.
+
+    A module-level helper rather than inline in ``PushGatewayClient.__init__``:
+    the deprecation scanner attributes a warn emitted directly by ``__init__``
+    to the whole class, and only this parameter is deprecated.
+    ``stacklevel=3`` points at the code constructing the client.
+    """
+    _deprecation.warn_deprecated(
+        "PushGatewayClient(task_queue=...)",
+        "PushGatewayClient(...) without task_queue",
+        "4.0.0",
+        note="the parameter is ignored",
+        stacklevel=3,
+    )
+
+
 def _log_push_failure(error: HTTPError, request_body: bytes) -> None:
     """Log a Pushgateway 4xx with the response body and the offending request lines.
 
@@ -204,12 +221,7 @@ class PushGatewayClient:
         task_queue: str = "",
     ) -> None:
         if task_queue:
-            _deprecation.warn_deprecated(
-                "PushGatewayClient(task_queue=...)",
-                "nothing: drop the argument (the grouping key is grouping_key)",
-                "4.0.0",
-                note="the parameter is ignored",
-            )
+            _warn_task_queue_deprecated()
         if not url:
             raise PushGatewayUrlRequiredError()
         if not job:
