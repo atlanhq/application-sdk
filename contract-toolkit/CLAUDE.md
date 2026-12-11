@@ -63,6 +63,12 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `minimal`: smallest possible contract; uses all defaults. Start here.
 - `tree-filters`: include/exclude filter tree pickers with `treeSelection = true`;
   the input class extends `TreeSelectionExtractionInput`.
+- `legacy-widget-keys`: `SageV2.cred` (`ui.credential`) with trees whose
+  `cred` names the same property; every `APITree` renders `"default": "{}"`.
+- `list-or-map`: filters typed with `listOrMap = true` — a bounded list-or-map
+  `_input.py` field (payload-safe, no opt-out) and its `_coerce_list_or_map` validator.
+- `date-default`: `DateInput.default` — a top-level `default` next to `ui`; the
+  `_input.py` and e2e substitution defaults follow it.
 - `full`: shows every overridable feature: JDBC URL auth, all pipeline steps,
   diverse widgets, UIRules, extraNodes.
 - `bundle`: multi-entrypoint app (crawler + miner); shared credential configmap;
@@ -91,10 +97,13 @@ demonstrates distinct feature surface, verified by `tests/*.pkl`.
 - `system-bundle`: `type = "system"` with two UI-less system sub-contracts; each renders an importable `app/generated/<ep_snake>/`, `contract/generated/<ep>/input.pkl`, and a `SystemAppE2ETest` e2e base.
 - `snake-input-packages`: `emitSnakeCaseInputPackages` — a hyphenated bundle entrypoint's `_input.py` also renders under an importable `app/generated/<ep_snake>/`; its kebab dir drops `__init__.py`.
 - `system-triggers`: `type = "system"` bundle whose entrypoints declare `schedules` / `events`; `atlan.yaml` renders an `entrypoints` block with `marketplace_card: false` so Local Marketplace reconciles the triggers.
-- `connection-ref`: `ConnectionRefInput` widget, `pipeline.publish = null`.
+- `connection-ref`: `ConnectionRefInput` widget next to the qualified-name `ConnectionSelector` (single- and multi-select), `pipeline.publish = null`.
 - `connection-tree`: `ConnectionTreeSelector` widget, with and without its optional settings.
 - `hide-when`: `UIElement.conditions` (a field revealed per condition) and its
   `hideWhen` shorthand (`property` / `value`, a `$and` filter).
+- `asset-selection`: composer widgets — `AssetSelection` (per-case nested inputs,
+  `fieldMappings`), `CriteriaBuilder` (typed criteria) and a `CustomWidget` header;
+  the nested keys are hidden top-level inputs that own the values.
 - `publish-controls`: publish toggles, `includeInputFields`, `errorHandling`, `zeroOutConfig`.
 - `fanin`: multi-parent fan-in via `dependsOn`, explicit `DependencyCondition`.
 - `extract-form-args`: a `DAGNode` that reuses the extract node's form args
