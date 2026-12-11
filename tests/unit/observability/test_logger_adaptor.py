@@ -873,6 +873,102 @@ class TestAsyncErrorFlushIsTracked:
         assert unretrieved == []
 
 
+class TestAsyncErrorFlushIsBounded:
+    """A burst of ``error()`` calls in async code against a stalled store
+    starts a bounded number of flushes, not one per line (FND-6145).
+
+    The common extractor shape logs an error per failed record. Each flush
+    swaps a batch out of the buffer and holds it until the upload ends, so an
+    uncapped burst piles up tasks, batches and uploads while the store stalls.
+    """
+
+    async def test_errors_coalesce_into_at_most_two_requested_flushes(self, tmp_path):
+        """With a periodic flush running, async errors join one requested
+        flush on the observability loop, as worker-thread errors do."""
+        release = threading.Event()
+        uploads: list[str] = []
+        requested_flushes = 0
+        peak_tracked = 0
+        test_loop = asyncio.get_running_loop()
+
+        async def _held_upload(local_path: str, remote_key: str) -> None:
+            uploads.append(threading.current_thread().name)
+            await asyncio.get_running_loop().run_in_executor(None, release.wait, 5)
+            os.unlink(local_path)
+
+        with _live_store_sink(tmp_path, _held_upload) as owner:
+            run_requested_flush = owner._run_requested_flush
+
+            async def _counted_requested_flush(request) -> None:
+                nonlocal requested_flushes
+                requested_flushes += 1
+                await run_requested_flush(request)
+
+            with mock.patch.object(
+                owner, "_run_requested_flush", _counted_requested_flush
+            ):
+                try:
+                    for i in range(200):
+                        owner.error("bad row %d", i)
+                        peak_tracked = max(peak_tracked, len(owner._flush_tasks))
+                        await asyncio.sleep(0.001)
+                    on_test_loop = [
+                        t for t in owner._flush_tasks if t.get_loop() is test_loop
+                    ]
+                finally:
+                    release.set()
+                _wait_for_requested_flush(owner)
+
+        assert requested_flushes == 1
+        assert peak_tracked <= 2, f"{peak_tracked} flush tasks in flight"
+        assert on_test_loop == []
+        assert 1 <= len(uploads) <= 2, f"{len(uploads)} uploads"
+        assert set(uploads) == {THREAD_NAME}
+
+    async def test_errors_without_a_periodic_flush_respect_the_inflight_cap(self):
+        """With no periodic flush to ask, async errors flush on the caller's
+        loop, at most ``_MAX_INFLIGHT_FLUSHES`` at a time, and ``flush_all``
+        still writes every line."""
+        from application_sdk.observability import observability as obs_module
+
+        release = asyncio.Event()
+        started = 0
+        peak_inflight = 0
+        inflight = 0
+        written: list[str] = []
+
+        async def _stalled_flush_records(records: list[dict[str, object]]) -> None:
+            nonlocal started, inflight, peak_inflight
+            started += 1
+            inflight += 1
+            peak_inflight = max(peak_inflight, inflight)
+            try:
+                await release.wait()
+                written.extend(str(r["message"]) for r in records)
+            finally:
+                inflight -= 1
+
+        with _store_sink_adapters() as (owner, other):
+            with mock.patch.object(
+                owner, "_flush_records", side_effect=_stalled_flush_records
+            ):
+                for i in range(200):
+                    other.error("bad row %d", i)
+                    await asyncio.sleep(0.001)
+                tracked = len(owner._flush_tasks)
+                started_during_burst = started
+                release.set()
+                await AtlanObservability.flush_all()
+
+        cap = obs_module._MAX_INFLIGHT_FLUSHES
+        assert started_during_burst <= cap, f"{started_during_burst} flushes started"
+        assert peak_inflight <= cap, f"{peak_inflight} flushes in flight"
+        assert tracked <= cap
+        assert sorted(written, key=lambda m: int(m.rsplit(" ", 1)[1])) == [
+            f"bad row {i}" for i in range(200)
+        ]
+
+
 @contextmanager
 def _live_store_sink(
     tmp_path, upload: Callable[[str, str], Awaitable[None]]
