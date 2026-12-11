@@ -548,6 +548,26 @@ def test_composite_action_invokes_this_script_at_a_real_path():
         assert resolved.is_file()
 
 
+def test_composite_hands_the_json_input_to_the_variable_it_exports():
+    """The audit above pins the two passes' order and that both read one shell
+    variable; this pins where that variable comes from. A step whose env maps
+    another input, or none, fails under `set -u` or exports the wrong payload,
+    with every caller still passing `json`."""
+    action = yaml.safe_load(
+        (
+            _REPO_ROOT / ".github" / "actions" / "export-extra-env" / "action.yaml"
+        ).read_text()
+    )
+    (step,) = action["runs"]["steps"]
+    assert step["env"] == {"EXTRA_ENV": "${{ inputs.json }}"}
+    assert step["shell"] == "bash"
+    run = step["run"]
+    assert "inputs." not in run, "the payload must reach the shell through env"
+    variables = re.findall(r'--json "(\$[A-Za-z_][A-Za-z0-9_]*)"', run)
+    assert variables == ["$EXTRA_ENV", "$EXTRA_ENV"]
+    assert run.splitlines()[0].strip() == "set -euo pipefail"
+
+
 def _steps(path: Path) -> list[dict]:
     doc = yaml.safe_load(path.read_text())
     if "runs" in doc:
