@@ -14,8 +14,10 @@ from the prompt back into the code it quotes: a `‹` the PR itself holds right
 before a tag name is doubled (`‹file` reads as `‹‹file`), so a run of `‹`
 before a tag name is odd only where a `<` was.
 
-Both reviewers' main review and recheck use this one helper, each with the
-tag set its prompt is built from.
+Every prompt a reviewer builds from PR text uses this one helper, each with
+the tag set that prompt is built from: both reviewers' main review and
+recheck, connector-reviewer's skeptic (`SKEPTIC`) and the approach check
+both share (`APPROACH`).
 """
 
 from __future__ import annotations
@@ -79,6 +81,57 @@ REVIEW_TAGS = frozenset(
 
 REVIEW = tag_pattern(REVIEW_TAGS)
 
+# Every tag the skeptic's request holds (connector_reviewer/skeptic.py
+# `build_input`). The finding's fields (the reviewer's prose, which quotes
+# the PR), its chain, the file diff and the code at the head and base all go
+# through this set.
+SKEPTIC_TAGS = frozenset(
+    {
+        "finding",
+        "where",
+        "severity",
+        "category",
+        "title",
+        "body",
+        "quoted_code",
+        "causal_chain",
+        "trigger",
+        "step",
+        "code",
+        "effect",
+        "outcome",
+        "harm",
+        "normal_path",
+        "when_it_fails",
+        "cited_principle",
+        "file_diff",
+        "code_at_head",
+        "code_at_base",
+    }
+)
+
+SKEPTIC = tag_pattern(SKEPTIC_TAGS)
+
+# Every tag the approach check's request holds (reviewer_core/holistic.py
+# `build_input`): the PR's title and description, its paths, the changed
+# symbols' signatures, the public-API and mechanical-change lines and the
+# diff excerpt all go through this set.
+APPROACH_TAGS = frozenset(
+    {
+        "intent",
+        "title",
+        "description",
+        "files",
+        "changed_symbols",
+        "public_api",
+        "mechanical_changes",
+        "diff_excerpt",
+        "file",
+    }
+)
+
+APPROACH = tag_pattern(APPROACH_TAGS)
+
 
 def _mark(m: re.Match[str]) -> str:
     guillemets, lt, slash, name = m.groups()
@@ -111,18 +164,19 @@ def inert_attr(text: str, tags: Tags = REVIEW) -> str:
     return inert(text, tags).replace('"', "'")
 
 
-def real_path(named: str, paths: Iterable[str]) -> str:
+def real_path(named: str, paths: Iterable[str], tags: Tags = REVIEW) -> str:
     """The path in `paths` the model meant by `named`, which it may have copied
-    from an attribute `inert_attr` rewrote. `named` itself when it is one of
-    `paths`, or when it matches no path, or more than one."""
+    from an attribute `inert_attr` rewrote with `tags`. `named` itself when it
+    is one of `paths`, or when it matches no path, or more than one."""
     known = list(paths)
     if named in known:
         return named
-    hits = [p for p in known if inert_attr(p) == named or inert(p) == named]
+    hits = [p for p in known if inert_attr(p, tags) == named or inert(p, tags) == named]
     return hits[0] if len(hits) == 1 else named
 
 
-def file_block(path: str, rendered: str) -> str:
-    """One `<file>` block of the line review: its path and rendered diff, both
-    from the PR."""
-    return f'<file path="{inert_attr(path)}">\n{inert(rendered)}\n</file>'
+def file_block(path: str, rendered: str, tags: Tags = REVIEW) -> str:
+    """One `<file>` block of the line review (or, with `APPROACH`, of the
+    approach check's diff excerpt): its path and rendered diff, both from the
+    PR."""
+    return f'<file path="{inert_attr(path, tags)}">\n{inert(rendered, tags)}\n</file>'

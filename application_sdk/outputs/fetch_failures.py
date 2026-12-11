@@ -121,6 +121,7 @@ from application_sdk.outputs.models import Metric
 from application_sdk.outputs.skipped import (
     MAX_SKIPPED_RECORDS,
     RunLogLayout,
+    _cap_detail,
     activity_part_stem,
 )
 
@@ -405,7 +406,10 @@ def record_fetch_failure(
             (``/reports/{id}``) rather than a URL with ids or query strings.
             Written to the file only.
         http_status: The HTTP status the source returned, when there was one.
-        detail: Optional specifics for the reviewer. Written to the file only.
+        detail: Optional specifics for the reviewer. Written to the file only,
+            cut to 2 KB of UTF-8 with a ``…[truncated N bytes]`` marker when
+            longer, so ``str(exc)`` holding a whole error body is safe to pass;
+            a long ``detail`` never raises.
         scope: The part of the source this failure left unfetched, when it is
             more than the one item. The Publish App keeps cached assets in
             scope instead of deleting them. Written to the file only.
@@ -439,7 +443,7 @@ def record_fetch_failure(
             "reason": reason.value,
             "endpoint": endpoint,
             "http_status": http_status,
-            "detail": detail,
+            "detail": _cap_detail(detail),
             "scope": scope,
         },
         option=orjson.OPT_APPEND_NEWLINE,

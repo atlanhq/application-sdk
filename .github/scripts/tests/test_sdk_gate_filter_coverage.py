@@ -202,6 +202,44 @@ def test_vendored_template_sources_run_the_template_guard() -> None:
     )
 
 
+#: The byte-equality guard the test above routes PRs to. Routing to a guard
+#: that no longer exists is silent: the job runs, passes, and the two copies
+#: of every vendored file are free to diverge (FND-6175).
+BOOTSTRAP_TEST = REPO_ROOT / "packages" / "conformance" / "tests" / "test_bootstrap.py"
+TEMPLATE_GUARD = "test_managed_action_template_matches_canonical_source"
+
+
+def test_the_template_guard_exists_and_covers_every_managed_file() -> None:
+    """The guard must be parametrised over MANAGED_ACTION_FILES itself.
+
+    A hand-written list would stop covering an entry added to render.py, and
+    a renamed or deleted guard would leave the filter above routing to nothing.
+    """
+    tree = ast.parse(BOOTSTRAP_TEST.read_text(encoding="utf-8"))
+    guards = [
+        node
+        for node in tree.body
+        if isinstance(node, ast.FunctionDef) and node.name == TEMPLATE_GUARD
+    ]
+    assert len(guards) == 1, (
+        f"{BOOTSTRAP_TEST.relative_to(REPO_ROOT)} no longer defines "
+        f"{TEMPLATE_GUARD}, the test that holds each MANAGED_ACTION_FILES "
+        "template byte-equal to its copy in this repo. Without it a fix to one "
+        "copy passes CI and the fleet ships the other."
+    )
+    parametrised_over = {
+        ast.unparse(arg)
+        for decorator in guards[0].decorator_list
+        if isinstance(decorator, ast.Call)
+        and ast.unparse(decorator.func) == "pytest.mark.parametrize"
+        for arg in decorator.args[1:]
+    }
+    assert parametrised_over == {"MANAGED_ACTION_FILES"}, (
+        f"{TEMPLATE_GUARD} is parametrised over {sorted(parametrised_over)}, not "
+        "MANAGED_ACTION_FILES, so a file added to render.py is not compared."
+    )
+
+
 # ---------------------------------------------------------------------------
 # Guard 2: toolkit examples read by SDK and conformance-package tests
 # ---------------------------------------------------------------------------
@@ -445,7 +483,13 @@ MARKDOWN_READS: dict[str, tuple[str, ...]] = {
         "docs/agents/sdk-capabilities.md",
         ".claude/skills/capability-manifest/references",
     ),
+    "tests/unit/tools/test_capability_manifest_imports.py": (
+        "docs/agents/sdk-capabilities.md",
+    ),
     "tests/unit/test_scaffold_app_skill.py": (".claude/skills/scaffold-app/SKILL.md",),
+    "tests/unit/contracts/test_contract_frozenness.py": (
+        "docs/agents/coding-standards.md",
+    ),
 }
 
 # A path-like string literal ending in `.md`, or a glob for one (`*.md`,

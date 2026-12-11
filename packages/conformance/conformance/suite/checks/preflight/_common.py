@@ -48,10 +48,10 @@ from conformance.suite.checks.prescriptions._typed_boundaries import (
 _PREFLIGHT_INPUT = "PreflightInput"
 _PREFLIGHT_CHECK = "PreflightCheck"
 
-#: Rules whose fully defined scenario matrix closes a *value-level* F019
-#: gap.  ``conformance.preflight_testing.assert_preflight_result`` asserts,
-#: in every F016 scenario, exactly the properties those
-#: findings say the static pass could not resolve: every failed check carries
+#: Rules whose scenarios close a *value-level* F019 gap.
+#: ``conformance.preflight_testing.assert_preflight_result`` asserts, in the
+#: F016 scenarios ``_behaviours`` names for each gap, exactly the properties
+#: those findings say the static pass could not resolve: every failed check carries
 #: a typed ``FailureDetails`` with a nonblank message and suggested action, no
 #: passed check carries one, and the verdict agrees with the
 #: mandatory/advisory roles and the short-circuit order.  A *structural* gap —

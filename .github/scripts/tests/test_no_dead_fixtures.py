@@ -23,6 +23,14 @@ the fixtures of ``tests/integration/_example``, a template authors copy into
 their app, whose README lists its fixtures as starting points.
 
 When it fails, delete the definition.
+
+The guard lives here, in the CI script tests, and not in ``tests/unit``, for
+the module-size guard's reason (FND-5877): it reads every test root, so it must
+run whichever one a PR touches. In ``tests/unit`` it ran only when
+``sdk-gate.yaml``'s ``sdk`` filter matched, which a change under
+``.github/scripts/tests`` or ``packages/conformance/tests`` does not, so an
+unused fixture there merged green and failed the next SDK PR (FND-6148).
+``test_this_guard_runs_on_every_pr`` holds it to an unconditional job.
 """
 
 from __future__ import annotations
@@ -32,7 +40,9 @@ import functools
 from collections import Counter
 from pathlib import Path
 
-_REPO = Path(__file__).resolve().parents[2]
+from _every_pr import assert_runs_on_every_pr
+
+_REPO = Path(__file__).resolve().parents[3]
 _ROOTS = ("tests", ".github/scripts/tests", "packages/conformance/tests")
 
 #: Copied into an app as a starting point: scanned for mentions, but its own
@@ -226,3 +236,13 @@ def test_an_aliased_fixture_decorator_is_still_a_fixture() -> None:
     )
     found = {name for kind, _, _, name in _module_definitions("test_x.py", module)}
     assert found == {"plain", "called", "asynchronous", "attribute"}
+
+
+def test_this_guard_runs_on_every_pr() -> None:
+    """An unconditional job runs this module on every PR, unfiltered.
+
+    A path filter on the workflow, or an ``if:`` on the job, would bring back
+    the gap this module was moved here to close: a PR touching only one test
+    root would skip the guard for it.
+    """
+    assert_runs_on_every_pr(Path(__file__).relative_to(_REPO).as_posix())

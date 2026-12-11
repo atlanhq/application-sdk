@@ -48,6 +48,13 @@ first_round_share = 0.6   # round 1 may use at most this share; later rounds get
 max_rounds = 5                    # invocations per PR; `/lens force` bypasses (the $ cap still holds)
 later_round_min_severity = "high" # after round 1, only critical/high may be newly raised
 
+[dismiss]
+# Who may dismiss a blocking (critical or high) finding with `/lens dismiss <id> <reason>`:
+# "not-author" (someone other than the PR author: a second person agrees it can ship) or
+# "anyone" (whoever may comment `/lens`, the author included). Any finding below blocking
+# severity may be dismissed by anyone. reviewer_core/dismiss_policy.py holds the rule.
+blocking = "not-author"
+
 [scope]
 max_bundles = 16          # was 8: a 100-file, 4,000-line PR packs into 12-16 bundles of at most 9,000 diff tokens
 concurrency = 4

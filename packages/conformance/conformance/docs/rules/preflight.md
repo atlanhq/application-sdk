@@ -333,8 +333,12 @@ a retryable leaf whose category is SOURCE_UNAVAILABLE (it did not answer), RATE_
 (it answered 429) or TIMEOUT (the probe overran). The gate records that raise as an
 unverifiable source (a NOT_READY output, row classified source_unverifiable). A hard
 gate retries SOURCE_UNAVAILABLE and RATE_LIMITED and blocks only if they persist to its
-final attempt, each under its own reason; it never blocks on TIMEOUT. Compute that is
-cold, warming or queued is not a transient to raise: report it from Handler.warmup.
+final attempt, each under its own reason; it never blocks on TIMEOUT. Returning a
+SOURCE_UNAVAILABLE, RATE_LIMITED or TIMEOUT transient instead, as the only failed
+evidence of a NOT_READY verdict, is flagged too: the source said nothing, so there is no
+verdict to return, and the outcome row would record one. A transient on an advisory
+check is not a verdict either way: it stays a failed row on a READY output. Compute that
+is cold, warming or queued is not a transient to raise: report it from Handler.warmup.
 Never raise DEPENDENCY_UNAVAILABLE, RESOURCE_EXHAUSTED or CANCELLED leaves to make the
 gate fail open: the gate deprecated that idiom. A raise whose category or retryability
 the checker cannot read from the error class (or a literal `retryable=`) stays flagged.
@@ -607,8 +611,13 @@ Report unresolved preflight dispatch and contracts instead of a clean result. Tw
 of gap are reported, and only one of them is clearable by executing tests. A
 *value-level* gap — a computed aggregation or an unresolvable row inside one, an
 expanded failure constructor, an unresolved error expression, a dynamic `passed` — names
-a property every F016 scenario asserts through `assert_preflight_result`, so it is
-dropped once the F016 matrix is fully defined; the test gate proves those assertions
+one property `assert_preflight_result` asserts, and each clears on its own: it is
+dropped once the F016 scenarios that exercise that property are defined for every input
+contract, which its message names, whatever else the matrix still lacks. A failed row's
+typed details need mandatory_failure, advisory_failure and persistent_failure; a passed
+row's empty error needs healthy; a dynamic `passed` needs all four; the verdict of a
+computed aggregation or an unreadable row also needs mixed_resources,
+recoverable_transient and extraction_fallback. The test gate proves those assertions
 hold. A *structural* gap — an unparsed file, a preflight_check the analysis never
 resolved, a dynamically bound callback, an input contract class that is not in the
 registry — stands regardless of how many scenarios are defined, because a test does not

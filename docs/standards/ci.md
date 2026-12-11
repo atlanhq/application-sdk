@@ -170,8 +170,11 @@ failure mode. `sdk-gate.yaml` calls the workflow on every PR and merge-queue
 entry, independent of its path-based change detection, and the required
 `SDK Gate` check fails when either job (`pytest .github/scripts/tests` or
 `test-root guards`) fails (FND-5739). `test-root guards` runs the guards that
-read every test root, module size and wall-clock asserts, with no
-`bump-version` skip (FND-5877, FND-6119). Neither job is a ruleset context of
+read every test root, module size, wall-clock asserts and dead fixtures, with no
+`bump-version` skip (FND-5877, FND-6119, FND-6148). A guard that reads more
+than one test root belongs in `.github/scripts/tests` and that job, not in
+`tests/`: `test_test_root_guards.py` fails if a module under `tests/` reads
+another test root. Neither job is a ruleset context of
 its own, so renaming one needs no ruleset change. The pyright-on-`.github/scripts`,
 ANN401 and `application_sdk` C901/PLR0915 baseline checks below do not run in
 this workflow: their pre-commit hooks run in the required `Pre-commit Checks`
@@ -586,9 +589,12 @@ still on disk).
 
 **Release Gate requires that status** (FND-5321). A pull request merges only
 when the reviewer App's newest `connector-reviewer` status on its head is
-`success`: every finding fixed or dismissed, `/review waive` for that head by
-someone other than the pull request's author (FND-5706), or
-`/review` answering `exempt`.
+`success`: a complete review with every finding fixed or dismissed,
+`/review waive` for that head by someone other than the pull request's author
+(FND-5706), or `/review` answering `exempt`. The author may dismiss a finding
+of any severity, with the reason on record (FND-5993), but may not waive: a
+waive sets the whole verdict aside, an incomplete review included, and a
+dismiss never turns an incomplete review green (FND-6150).
 `pending` reads "still running", `error` "re-run `/review`", `failure` names
 the open findings (the gate's job summary lists each one's id, severity, title,
 principle and suggestion, read from the reviewer's own summary comment), and no
@@ -1222,7 +1228,13 @@ anything destined for an artifact has to be scrubbed at the source that produces
 it, or kept out of that file in the first place.
 
 `export_extra_env.py` and `test_export_extra_env.py` are the worked example,
-including a static check that every call site masks before it writes.
+including a static check that every call site masks before it writes. A
+payload that arrives whole, as a secret or an input, goes through the
+`export-extra-env` composite (`with: json: ...`) rather than a new copy of the
+two lines. A payload built in a step's own shell cannot be handed to that
+composite, so the step that builds it exports it too: the dataforge fetch is one
+composite, `fetch-dataforge-source`, which captures the fetch's stdout and runs
+the two passes in the same step.
 
 ## Never pass a credential as a Docker `build-arg`
 
@@ -1320,6 +1332,10 @@ Instead:
    `ORG_PAT_GITHUB`, and do not inline these steps again: thirteen inline
    copies drifted until six had lost their guard (FND-4901).
    `.github/scripts/tests/_scoped_mint.py` pins the action and every call.
+   The unit and integration tiers, and the `api-member` job, reach it through
+   `prepare-app-job` (`mint-token: ${{ inputs.private-git-deps }}`), whose
+   `token` output is the minted token; see [`tests-reusable.yaml` calls its
+   tiers](#tests-reusableyaml-calls-its-tiers-fnd-4676).
 2. The action fails, naming `FLEET_APP_ID` and `FLEET_APP_PRIVATE_KEY`, when
    the app names a private repository and the token did not mint. Pass
    `require: "false"` only where an empty token already fails visibly further
@@ -2139,7 +2155,7 @@ The same list has three input names and a file, and all of them go through it:
 
 | Where it is declared | Installed by |
 | --- | --- |
-| `apt-packages` (`tests-reusable.yaml`, one job in each tier; `conformance-reusable.yaml`) | `--env APT_PACKAGES` |
+| `apt-packages` (`tests-reusable.yaml`, through `prepare-app-job` in each tier; `conformance-reusable.yaml`) | `--env APT_PACKAGES` |
 | `apt_packages` (`build-and-publish-app.yaml`, `certify` and `certify-unit`) | `--env APT_PACKAGES` |
 | `system_deps` (`checks-reusable.yaml`) | `--env SYSTEM_DEPS` |
 | `.github/ci-system-deps.txt` (bootstrap `--system-deps`) | `conformance-reusable.yaml`, `--file`, before the D series |
@@ -2154,8 +2170,10 @@ declare the same list three ways and get a different answer from each.
 
 **How the script reaches the step:** from this workflow's own commit, like any
 other driver (see [Reusing scripts from a reusable
-workflow](#reusing-scripts-from-a-reusable-workflow)). `tests-reusable.yaml`'s
-tiers and `checks-reusable.yaml` sparse-check it out into `.sdk-apt` and remove it
+workflow](#reusing-scripts-from-a-reusable-workflow)), or from the action's own
+checkout in a composite. `tests-reusable.yaml`'s tiers run it in the
+`prepare-app-job` composite, from `github.action_path`;
+`checks-reusable.yaml` sparse-checks it out into `.sdk-apt` and removes it
 after the install; `build-and-publish-app.yaml` reads it from its existing
 `sdk/` checkout; `conformance-reusable.yaml` fetches it with the lock-check
 scripts and copies it to `$RUNNER_TEMP`.
@@ -2320,8 +2338,26 @@ Two consequences to know:
   `tests-reusable.yaml` branch still runs `main`'s tiers, because `uses:` cannot
   take an expression. To pilot a change to a tier, also point that tier's
   `uses:` line in `tests-reusable.yaml` at the branch, on the pilot branch only.
-  `test_self_reference_pinning.py` fails that branch, which is what keeps it
-  from merging.
+  A change to a composite a tier calls at `@main` (`prepare-app-job`,
+  `export-extra-env`, the test actions) needs the same edit on that tier's
+  `uses:` line for the composite. `test_self_reference_pinning.py` fails that
+  branch, which is what keeps it from merging. `twingate-connect` and
+  `fetch-dataforge-source` are the exception: a tier calls them by local path
+  from its `job.workflow_sha` sparse checkout, so they already run at the
+  tier's revision.
+* **Job prep is one composite (FND-6176).** Each tier job opens with
+  `prepare-app-job`: apt-packages, the app checkout
+  (`persist-credentials: false`), the scoped private-dependency mint and
+  java-version, in that order. A whole-payload env export goes through
+  `export-extra-env`, and the connector test actions' SDK repin is
+  `setup-deps`' `application-sdk-ref` input, and the integration and e2e
+  tiers' dataforge fetch-and-export is `fetch-dataforge-source` (FND-6239).
+  Change the composite, not a tier: `test_prepare_app_job_wiring.py` fails on
+  10 or more identical step lines between the tiers, or between the two
+  connector test actions, with no step excepted. Two
+  differences are deliberate and pinned there: e2e passes no `java-version`
+  (the app runs in its image, whose Dockerfile owns its JDK), and no
+  `mint-token`, because its own mint runs on every leg for the image build.
 
 ## `concurrency:` is not a lock, and not a queue
 

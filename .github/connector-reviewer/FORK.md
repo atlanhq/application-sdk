@@ -12,8 +12,30 @@ Both reviewers run one engine, `.github/scripts/reviewer_core/`: diff parsing
 (`context`), the approach check (`holistic`), the model client with its spend cap
 and secret redaction (`llm`), the job-log trace (`trace`), the typed JSON helpers
 (`typed`), and the parts of the tools both share (`tooling`: the secret paths,
-`parse_args`, and the `Workspace` and `Lookups` shapes). A fix there reaches both
-reviewers; nothing in it needs porting.
+`parse_args`, the `Workspace` and `Lookups` shapes, the workspace file listing,
+`read_diff`, the tool schema helper and the lookup dispatch). A fix there reaches
+both reviewers; nothing in it needs porting.
+
+FND-6149 moved the functions both reviewers still held with the same code out of
+their namesake modules and into the engine, so a fix to one is a fix to both:
+
+| Engine module | What it holds | Bound in each reviewer's |
+|---|---|---|
+| `rest` | The GitHub transport (`GitHubClient`: `_http`, `_call`, the PR, diff, compare and merge-base reads, repo visibility, comments, workflow runs, reactions) and `GitHubError` | `github.GitHub` subclasses it and adds only its own calls |
+| `run_lock` | One review per PR at a time (`RunLock`) | `lock.py`: its workflow file, command and job timeout |
+| `codec` | The findings codec: severities and categories, `normalise`, `quote_stored`, the state cut to fit a comment (`shrink`), `pack` / `decode_state`, `merge_new` | `findings.py`: its `Finding` and `PRState` dataclasses and state marker |
+| `manifest` | The prompt manifest a refused request is reported from, `is_shallow`, `no_answer` | `agent.py` |
+| `run_report` | The refusal table and writing the run report out | `report.py`: `write` bound to its `build` and `markdown` |
+| `pr_range` | What a PR's range holds: `describe_mode`, `only_pr_changes`, `base_merged_in`, the head-side text, renames and deletions, `pr_added` and its PR-head reader | `review.py`: the three that log bound to its `trace` |
+| `verify_facts` | The facts verify and recheck put beside a finding: where its code is now and on the base branch, its callers, a workflow's checkout targets, the open approach concerns; booking spend | `review.py` |
+| `summary` | The resolved table, spiral note, a finding's location, the verdict within the comment limit, the state cut to fit the summary, the JSON result | `review.py`: bound to its `_FIXED_BY` wording, `_details`, `_verdict_brief` and verify notices |
+| `config_check` | `validate`: the checks of a config before a run | `config.py` |
+| `dismiss_policy` | Who may dismiss a blocking finding (`DismissPolicy`, `refusal`) | `config.toml` declares it (`[dismiss] blocking`) |
+| `select` | Also the large-files reason and whether `large-files` can read a file | `review.py` |
+
+Where a shared function needs something only the reviewer has, the reviewer binds
+it once (`functools.partial`) and keeps the old name, so its callers and tests are
+unchanged.
 
 What differs is passed in, never held as module state (both reviewers' tests run in
 one process):
@@ -26,14 +48,17 @@ one process):
 | Files never reviewed | `select.DEFAULT_EXCLUDE`, plus the reviewer's own | adds `docs/agents/sdk-capabilities.md` (`lens.config.DEFAULT_EXCLUDE`) | the shared list |
 
 The engine is connector-reviewer's copy of each module at the move, so it carries
-the typing below and `Triage.withheld` (FND-5316), which lens now reads too. `lock.py`
-stays in each reviewer: it imports that reviewer's own `github.py` transport.
+the typing below and `Triage.withheld` (FND-5316), which lens now reads too. Each
+reviewer's `lock.py` only declares its `RunLock` (`reviewer_core.run_lock`).
 
 This file lists every intentional difference from lens outside the engine, so that a
 later lens fix to one of those modules can be ported knowingly. Update it in the same
 change as any new difference. `tests/test_reviewer_core_shared.py` fails when a
-`lens/` module and its `connector_reviewer/` namesake are 0.9 similar or more: such a
-module belongs in the engine.
+`lens/` module and its `connector_reviewer/` namesake are 0.9 similar or more, and
+when a same-named function of the two holds the same code (its signature and body
+without the docstring, 6 lines or more): such code belongs in the engine. The module
+ratio alone let 54 byte-identical functions stay copied in modules that scored 0.75
+(FND-6149).
 
 ## Fork point
 
@@ -272,8 +297,8 @@ connector profile. From here on the engine behaves differently, each on purpose.
 | Bots | Every bot is refused | A bot is honoured when it is a trusted App: `performed_via_github_app.slug` is on `[access] trusted_apps` in `config.toml` and the author is `<slug>[bot]` (`event.trusted_app`). It has the rights of a person with Write. Every other bot is refused with no reply. |
 | A refusal | Silent, except a usage error (the CLI answers a reason in `event.USAGE_ERRORS`) | `Decision.reply` says whether to answer: yes for a usage error and for a person without the role, no for a bot. Both answer an unknown word on the command's line with a usage reply (see "Fixed in both copies (FND-5314)"). |
 | A fork | Not checked | `event.is_fork`: the CLI refuses a pull request whose head is in another repository, with a short reply, whatever the command. |
-| Waive | No such command | `/review waive <reason>` (`review.waive`): no model call; `PRState.waiver` records who, why and the head sha; a history row; status `success` "waived by @login: reason" on that head; the summary says it was waived and that open findings were not resolved. Any real review clears it (`run`), so `/review force` on the same head puts the verdict back. `verdict_status` is green only for the head the waive names. The pull request's own author may not waive (FND-5706): `waive` refuses them, as `dismiss` does on a blocking finding, comparing numeric GitHub user ids (a login can be renamed), and records the waiver's `by_id`; Release Gate fails a waiver whose `by_id` is the author's, or that has no `by_id`. |
-| Dismiss | The author cannot dismiss a critical or high finding | The same rule, and it holds for a trusted App that authored the pull request. |
+| Waive | No such command | `/review waive <reason>` (`review.waive`): no model call; `PRState.waiver` records who, why and the head sha; a history row; status `success` "waived by @login: reason" on that head; the summary says it was waived and that open findings were not resolved. Any real review clears it (`run`), so `/review force` on the same head puts the verdict back. `verdict_status` is green only for the head the waive names. The pull request's own author may not waive (FND-5706), though they may dismiss any finding (see Dismiss): a waive reaches further, over every open finding at once and over an incomplete review, which no dismiss turns green, so it needs a second person (FND-6150). `waive` refuses the author, comparing numeric GitHub user ids (a login can be renamed), and records the waiver's `by_id`; Release Gate fails a waiver whose `by_id` is the author's, or that has no `by_id`. |
+| Dismiss | Declared in `config.toml`: `[dismiss] blocking = "not-author"`, so the author cannot dismiss a critical or high finding | Declared in `config.toml`: `[dismiss] blocking = "anyone"` since FND-5993, so the author may dismiss a finding of any severity, the reason and who gave it on record. One rule reads the value (`reviewer_core.dismiss_policy`); a value outside `DismissPolicy` refuses to run (FND-6149). |
 | The reviewer triggering itself | Cannot happen: bots are refused | Its App is on the trusted list, so `github.safe_body` guards every comment it posts: none may open with `/review`. |
 | A stored reason (dismiss, waive) | As the comment wrote it | Through `event.plain`, which cannot open an HTML comment. (Both copies read the last state block in the comment, and neither summary can spell out a state marker: FND-5323.) |
 | Order in the CLI | Decide from the event, then load the config | `event.addressed` first drops a comment that is not `/review` before any config or request; then the config (it holds `trusted_apps`), then `decide`. |
@@ -462,6 +487,7 @@ Gate will require this verdict.
 |---|---|
 | Which findings | New this round (`review.run`, right after `merge_new`, so a finding carried over from an earlier round, a known id, is never re-checked), open, critical or high, and made by the model (`origin == "llm"`). Medium and low are never checked. In a later round it runs after `_check_new_against_base`. |
 | What the skeptic gets | The finding (where, severity, category, title, body, quoted code), its causal chain as `<causal_chain>` (the trigger, each numbered step with where its quote was found, the quote and its effect, and the outcome; FND-5316), the principle it cites rendered as the line review saw it, the file's diff (200 lines at most), 40 lines of head code around it, and the read-only lookups `find_symbol`, `search_code`, `read_file`, `read_diff`. No `code_comment`, no `task_done`. A finding with no chain (raised before chains) gets `<when_it_fails>` from its `scenario` instead. When the base has a counterpart, the same code as it is on the base branch as `<code_at_base>` (fourth replay, above). |
+| PR text in the request | Every field taken from the PR or written by the reviewer that read it (the finding's where, prose and quote, each chain step's place, code and effect, the file diff, the code at the head and at the base) goes through `inert` with the skeptic's own tag set (`reviewer_core.inert.SKEPTIC`), so a line holding `</quoted_code>` cannot close a block or forge one (FND-6147). A refutation's path and quote and a `base_evidence` quote are `restore`d before they are looked up, so a quote copied from the inert request still matches the code. The approach check's request does the same with `APPROACH`. |
 | Its instruction | Check each step of the chain against the code (FND-5316). Until then it tried to refute the finding and defaulted to upheld when uncertain, so in the replay it upheld findings whose story the code did not support with "I cannot refute it". It answers with `skeptic_verdict`: `upheld`, `contested` or `refuted`, a reason, `steps` (`{step, holds, why}` per step), `trigger_normal` and `trigger_why` (third replay), and for a refutation up to three `{path, line, quote}`. The prompt says not being able to refute a finding is not a reason to uphold it, that a chain holding on an edge-case trigger does not block, and that a consumer's behaviour the cited principle states is the authority for the last hop. |
 | Upheld | Only when `steps` confirms every step 1..n of the chain with `holds: true` (`skeptic._parse_verdict`, in code), and `trigger_normal` is true (third replay, below). An upheld verdict that leaves a step out or marks one as not holding is contested, with `step N not confirmed: …` as the reason and the unconfirmed steps in the error. |
 | Contested | A `contested` verdict, an upheld verdict short of the above, or a refutation that falls short (no reason, or no quote found). The finding drops to medium and is marked contested, as a refuted one is. |

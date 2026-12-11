@@ -32,8 +32,9 @@ __all__ = [
 ]
 
 #: Bump on any field or meaning change; rows outlive the version that wrote them.
-#: v2 added attribution fields; v3 added the entry baseline. Do not pool versions.
-SIZING_SCHEMA_VERSION = 3
+#: v2 added attribution fields; v3 added the entry baseline; v4 added the
+#: working-set peak. Do not pool versions.
+SIZING_SCHEMA_VERSION = 4
 
 
 logger = get_logger(__name__)

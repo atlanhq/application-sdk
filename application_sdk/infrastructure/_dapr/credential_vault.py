@@ -65,11 +65,17 @@ _SAFE_GUID_RE = re.compile(r"^[a-zA-Z0-9_-]+$")
 #: Azure Blob's binding answers a GET for a missing blob with HTTP 500 and
 #: "blob not found" (or the storage error code ``BlobNotFound``); the AWS S3
 #: binding maps ``NoSuchKey`` to "object not found", and other S3-backed
-#: bindings pass ``NoSuchKey`` through. A 5xx alone cannot tell these apart
-#: from a sidecar that is still starting, so the body decides.
+#: bindings pass ``NoSuchKey`` through. The GCP bucket binding maps a 404 to
+#: "object not found" on current Dapr, but older daprd releases wrap the Go
+#: client's ``storage.ErrObjectNotExist`` ("storage: object doesn't exist"),
+#: and the raw GCS JSON API says "No such object: <bucket>/<key>". A 5xx
+#: alone cannot tell any of these apart from a sidecar that is still
+#: starting, so the body decides. A missing *bucket* or *container* is a
+#: misconfiguration, not a missing key, and deliberately does not match.
 _MISSING_OBJECT_RE = re.compile(
     r"blob not found|object not found|BlobNotFound|NoSuchKey"
-    r"|specified (?:blob|key) does not exist",
+    r"|specified (?:blob|key) does not exist"
+    r"|object doesn'?t exist|object does not exist|No such object",
     re.IGNORECASE,
 )
 
